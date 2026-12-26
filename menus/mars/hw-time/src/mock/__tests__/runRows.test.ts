@@ -103,9 +103,9 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
   it('returns each run exactly once across pages under a sort with ties', async () => {
     const params = { ...drill, motionEquipment: few };
     const seen = await walk(params, [{ id: 'equipmentId', desc: false }]);
-    expect(seen).toHaveLength(few.length * 24);
+    expect(seen).toHaveLength(few.length * 3);
     expect(new Set(seen.map(row => row.id)).size).toBe(seen.length);
-    // Sorting by equipment leaves the 24 runs of one equipment tied: every page but the last crosses a tie group.
+    // Sorting by equipment leaves the 3 runs of one equipment tied: page 0 ends inside the third equipment's tie group.
     const boundaryTies = seen.filter((row, index) => index % 7 === 6 && seen[index + 1]?.equipmentId === row.equipmentId);
     expect(boundaryTies.length).toBeGreaterThan(0);
     expect(seen.every(row => few.includes(row.equipmentId))).toBe(true);
@@ -128,7 +128,7 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect(seen.map(row => row.seconds)).toEqual(seen.map(row => row.seconds).sort((a, b) => b - a));
     expect(seen.every(row => row.at.slice(0, 10) === '2026-09-25')).toBe(true);
     const every = await walk(drill);
-    expect(every).toHaveLength(photo.length * 24);
+    expect(every).toHaveLength(photo.length * 3);
     expect(every.every(row => row.at.slice(0, 10) !== '2026-09-25')).toBe(false);
   });
 
@@ -152,7 +152,7 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect(photo).not.toContain('CVD0150');
     const params = { ...drill, motionEquipment: [...few, 'CVD0150'] };
     const { total, rows: page } = await rows(params);
-    expect(total).toBe(few.length * 24);
+    expect(total).toBe(few.length * 3);
     expect(page.every(row => few.includes(row.equipmentId))).toBe(true);
     const only = await rows({ ...drill, motionEquipment: ['CVD0150'] });
     expect(only).toEqual({ rows: [], total: 0 });
@@ -164,7 +164,7 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     const distribution = await query<{ total: number; bins: unknown[] }>('hwTime.distribution', params);
     expect(omitted.bins).toEqual(distribution.data!.bins);
     expect(countOf(omitted.days)).toBe(distribution.data!.total);
-    expect((await rows(drill)).total).toBe(photo.length * 24);
+    expect((await rows(drill)).total).toBe(photo.length * 3);
   });
 
   it('narrows motionDays to the same equipment as runRows', async () => {

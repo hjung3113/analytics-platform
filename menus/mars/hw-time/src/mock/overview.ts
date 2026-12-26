@@ -11,9 +11,12 @@ import { htmBounds, judge, rollUp } from './htm';
 import { aggregateMotionDays, countRunBin, distributionBins } from './motionDays';
 import { equipmentNumber as numberOfEquipment, OVERVIEW_EQUIPMENT_LIMIT, overviewEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
 
-const RUNS_PER_EQUIPMENT = 24;
+/** The synthetic values repeat after this many cycles: one standard week. */
+const CYCLE_PATTERN_LENGTH = 24;
 const SAMPLE_LIMIT = 400;
-const WALL_CLOCK_SECOND_MS = 1_000;
+const CYCLE_INTERVAL_MS = 7 * 3_600_000;
+/** Anchor for cycle 0 so the standard week [2026-09-19T09:00:00, 2026-09-26T09:00:00) holds cycles 0..23 at their existing times. */
+const CYCLE_ANCHOR_MS = parseDateTime('2026-09-19T12:30:00', 'from').getTime();
 /** Fixed server bin width in seconds, anchored at multiples of a quarter second. */
 const DISTRIBUTION_BIN_WIDTH = 0.25;
 /** Six seeded uniforms give the central population a bell-like spread inside the HTM band. */
@@ -100,24 +103,50 @@ function validate(params: HwTimeMatrixParams & Partial<HwTimeRunParams> & Partia
   return validateSelection(params, context);
 }
 
+interface MotionCycle {
+  readonly index: number;
+  readonly at: string;
+  readonly seconds: number;
+}
+
+function cycleIndexRange(context: Pick<GlobalContext, 'from' | 'to'>): { first: number; end: number } {
+  const overlap = fixturePeriod(context);
+  if (!overlap) return { first: 0, end: 0 };
+  const firstAtOrAfter = (ms: number) => Math.ceil((ms - CYCLE_ANCHOR_MS) / CYCLE_INTERVAL_MS);
+  return {
+    first: firstAtOrAfter(parseDateTime(overlap.from, 'from').getTime()),
+    end: firstAtOrAfter(parseDateTime(overlap.to, 'to').getTime()),
+  };
+}
+
+const cycleAtCache = new Map<number, string>();
+function cycleAt(index: number): string {
+  let at = cycleAtCache.get(index);
+  if (at === undefined) {
+    at = formatDateTime(new Date(CYCLE_ANCHOR_MS + index * CYCLE_INTERVAL_MS));
+    cycleAtCache.set(index, at);
+  }
+  return at;
+}
+
 /** Caption: LK demonstrates future Recipe-split HTM judgement (over and weaker under); other types remain Recipe-unsplit. */
-function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
+function phaseValues(equipmentId: string, params: HwTimeRunParams): number[] {
   if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const motionIndex = (type.motions as readonly string[]).indexOf(params.drillMotion);
   const moduleIndex = (type.modules as readonly string[]).indexOf(params.drillModule);
   const equipmentNumber = numberOfEquipment(equipmentId);
   const bounds = htmBounds(params.moduleType, params.drillMotion);
-  return Array.from({ length: RUNS_PER_EQUIPMENT }, (_, run) => {
+  return Array.from({ length: CYCLE_PATTERN_LENGTH }, (_, run) => {
     const jitter = ((equipmentNumber * 7 + moduleIndex * 11 + motionIndex * 3 + run * 5) % 17) / 100;
     if (!bounds) return 2 + moduleIndex * 0.7 + motionIndex * 0.5 + equipmentNumber * 0.08 + jitter;
-    if (run === RUNS_PER_EQUIPMENT - 1 && equipmentNumber % RARE_TAIL_EQUIPMENT_INTERVAL === 0) return bounds.upper + 2 + jitter;
+    if (run === CYCLE_PATTERN_LENGTH - 1 && equipmentNumber % RARE_TAIL_EQUIPMENT_INTERVAL === 0) return bounds.upper + 2 + jitter;
     // Deterministic Module-Motion tail: means, runs, daily means and distribution use the same observations.
     if (syntheticUpperTail(equipmentNumber, moduleIndex, motionIndex)) return bounds.upper + 0.25 + jitter;
     if (equipmentNumber === UNDER_EQUIPMENT) return run < UNDER_WARMUP_RUNS ? bounds.lower + 0.1 + jitter : bounds.lower - 0.25 - jitter;
     if (run === 0 && equipmentNumber % 2 === 0) return bounds.upper + 0.5 + jitter;
     if (run === 1 && equipmentNumber % 2 === 0) return bounds.lower - 0.5 - jitter;
-    const seed = ((equipmentNumber * type.modules.length + moduleIndex) * type.motions.length + motionIndex) * RUNS_PER_EQUIPMENT + run;
+    const seed = ((equipmentNumber * type.modules.length + moduleIndex) * type.motions.length + motionIndex) * CYCLE_PATTERN_LENGTH + run;
     let spread = 0;
     for (let i = 0; i < SPREAD_SAMPLES; i++) spread += seededUnit(seed * SPREAD_SAMPLES + i);
     const equipmentOffset = ((equipmentNumber - 1) % EQUIPMENT_OFFSET_PERIOD - (EQUIPMENT_OFFSET_PERIOD - 1) / 2) * EQUIPMENT_OFFSET_STEP;
@@ -128,23 +157,51 @@ function runValues(equipmentId: string, params: HwTimeRunParams): number[] {
   });
 }
 
-export function motionAverage(ids: readonly string[], params: HwTimeRunParams) {
-  const values = ids.flatMap(id => runValues(id, params));
-  const average = values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
-  return judge(params.moduleType, params.drillMotion, average);
+/** Single source of synthetic cycles for one equipment, Module and Motion in the asked period (`from <= at < to`). */
+function motionCycles(
+  equipmentId: string,
+  params: HwTimeRunParams,
+  context: Pick<GlobalContext, 'from' | 'to'>,
+): MotionCycle[] {
+  if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
+  const { first, end } = cycleIndexRange(context);
+  if (first >= end) return [];
+  const table = phaseValues(equipmentId, params);
+  const cycles: MotionCycle[] = new Array(end - first);
+  for (let n = first; n < end; n++) {
+    const phase = ((n % CYCLE_PATTERN_LENGTH) + CYCLE_PATTERN_LENGTH) % CYCLE_PATTERN_LENGTH;
+    cycles[n - first] = { index: n, at: cycleAt(n), seconds: table[phase]! };
+  }
+  return cycles;
 }
 
-function motionRunCount(equipmentId: string, params: HwTimeRunParams): HwTimeRunCount {
-  const values = runValues(equipmentId, params);
-  const total = values.length;
-  const sumSeconds = values.reduce((sum, value) => sum + value, 0);
+export function motionAverage(ids: readonly string[], params: HwTimeRunParams, context: Pick<GlobalContext, 'from' | 'to'>) {
+  let sum = 0;
+  let count = 0;
+  for (const id of ids) {
+    for (const cycle of motionCycles(id, params, context)) {
+      sum += cycle.seconds;
+      count++;
+    }
+  }
+  return judge(params.moduleType, params.drillMotion, count > 0 ? sum / count : null);
+}
+
+function motionRunCount(equipmentId: string, params: HwTimeRunParams, context: Pick<GlobalContext, 'from' | 'to'>): HwTimeRunCount {
+  const cycles = motionCycles(equipmentId, params, context);
+  const total = cycles.length;
+  let sumSeconds = 0;
   const bounds = htmBounds(params.moduleType, params.drillMotion);
-  if (!bounds) return { total, sumSeconds };
+  if (!bounds) {
+    for (const cycle of cycles) sumSeconds += cycle.seconds;
+    return { total, sumSeconds };
+  }
   let over = 0;
   let under = 0;
-  for (const value of values) {
-    if (value > bounds.upper) over++;
-    else if (value < bounds.lower) under++;
+  for (const cycle of cycles) {
+    sumSeconds += cycle.seconds;
+    if (cycle.seconds > bounds.upper) over++;
+    else if (cycle.seconds < bounds.lower) under++;
   }
   return { total, sumSeconds, over, under };
 }
@@ -158,11 +215,11 @@ function matrix(ids: string[], params: HwTimeMatrixParams, context: GlobalContex
     cells: measuredEquipment.flatMap(equipmentId => type.modules.map(moduleId => {
       const applicable = applicableMotionsFor(type, moduleId);
       const motions = Object.fromEntries(applicable
-        .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion })]));
+        .map(motion => [motion, motionAverage([equipmentId], { ...params, drillModule: moduleId, drillMotion: motion }, context)]));
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       const runCounts = params.runCounts === true
-        ? Object.fromEntries(applicable.map(motion => [motion, motionRunCount(equipmentId, { ...params, drillModule: moduleId, drillMotion: motion })]))
+        ? Object.fromEntries(applicable.map(motion => [motion, motionRunCount(equipmentId, { ...params, drillModule: moduleId, drillMotion: motion }, context)]))
         : undefined;
       return { equipmentId, moduleId, motions, module: rollUp(total, values), ...(runCounts ? { runCounts } : {}) };
     })),
@@ -170,9 +227,9 @@ function matrix(ids: string[], params: HwTimeMatrixParams, context: GlobalContex
   };
 }
 
-function motionStats(ids: string[], params: HwTimeMotionParams): HwTimeMotionStats {
+function motionStats(ids: string[], params: HwTimeMotionParams, context: GlobalContext): HwTimeMotionStats {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
-  return { rows: ids.length ? applicableMotionsFor(type, params.drillModule).map(motion => ({ motion, judgement: motionAverage(ids, { ...params, drillMotion: motion }) })) : [] };
+  return { rows: ids.length ? applicableMotionsFor(type, params.drillModule).map(motion => ({ motion, judgement: motionAverage(ids, { ...params, drillMotion: motion }, context) })) : [] };
 }
 
 /** Daily means come from all observations, never the biased outlier-preserving scatter sample. */
@@ -200,44 +257,45 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
 }
 
 function runPopulation(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeRunObservation[] {
-  const overlap = fixturePeriod(context);
-  if (!overlap || !hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
+  if (!hasModuleMotion(params.moduleType, params.drillModule, params.drillMotion)) return [];
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
-  const from = parseDateTime(overlap.from, 'from').getTime();
-  const span = parseDateTime(overlap.to, 'to').getTime() - from;
   const observed = applicableMotionsFor(type, params.drillModule);
   const source: HwTimeRunObservation[] = ids.flatMap(equipmentId => {
-    const vectors = observed.map(motion => ({ motion, values: runValues(equipmentId, { ...params, drillMotion: motion }) }));
-    return Array.from({ length: RUNS_PER_EQUIPMENT }, (_, run) => {
-      const motions = Object.fromEntries(vectors.map(({ motion, values }) => [motion, judge(params.moduleType, motion, values[run]!)]));
+    const vectors = observed.map(motion => ({ motion, cycles: motionCycles(equipmentId, { ...params, drillMotion: motion }, context) }));
+    const primary = vectors[0]?.cycles ?? [];
+    return primary.map((base, offset) => {
+      const motions = Object.fromEntries(vectors.map(({ motion, cycles }) => [motion, judge(params.moduleType, motion, cycles[offset]!.seconds)]));
       const judgement = motions[params.drillMotion]!;
       const values = Object.values(motions);
       const total = values.some(j => j.value === null) ? null : values.reduce((sum, j) => sum + j.value!, 0);
       return {
-        id: `${equipmentId}.${params.drillModule}.${params.drillMotion}.${run}`, equipmentId, moduleId: params.drillModule,
+        id: `${equipmentId}.${params.drillModule}.${params.drillMotion}.${base.index}`, equipmentId, moduleId: params.drillModule,
         motion: params.drillMotion, seconds: judgement.value!, judgement, motions,
         module: rollUp(total, values),
-        at: formatDateTime(new Date(from + Math.floor(span * (run + 0.5) / RUNS_PER_EQUIPMENT / WALL_CLOCK_SECOND_MS) * WALL_CLOCK_SECOND_MS)),
+        at: base.at,
       };
     });
   });
   return source.filter(point => (!params.verdict || point.judgement.status === params.verdict) && (!params.date || point.at.slice(0, 10) === params.date));
 }
 
-/** Server sample retains outliers of every aligned Motion, so Module roll-up outliers also survive local value changes. */
+/** Server sample retains outliers of every aligned Motion while they fit the budget, and samples them evenly when they exceed it. */
 export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext, { sample }: { sample: boolean }): HwTimeRuns {
   const bounds = htmBounds(params.moduleType, params.drillMotion);
   const points = runPopulation(ids, params, context);
   const outside = (point: HwTimeRunObservation) => Object.values(point.motions).some(j => j.status === 'over' || j.status === 'under');
-  const mandatory = points.filter(outside);
-  // The bounded synthetic source guarantees <= 400 outliers; refuse rather than silently lose any if that invariant changes.
-  if (mandatory.length > SAMPLE_LIMIT) throw new Error('Synthetic outliers exceed the sample budget');
   let shown = points;
   if (sample && points.length > SAMPLE_LIMIT) {
-    const normal = points.filter(point => !outside(point));
-    const slots = SAMPLE_LIMIT - mandatory.length;
-    const picked = new Set(mandatory.map(point => point.id));
-    for (let i = 0; i < slots; i++) picked.add(normal[Math.floor(i * normal.length / slots)]!.id);
+    const mandatory = points.filter(outside);
+    const picked = new Set<string>();
+    if (mandatory.length > SAMPLE_LIMIT) {
+      for (let i = 0; i < SAMPLE_LIMIT; i++) picked.add(mandatory[Math.floor(i * mandatory.length / SAMPLE_LIMIT)]!.id);
+    } else {
+      const normal = points.filter(point => !outside(point));
+      const slots = SAMPLE_LIMIT - mandatory.length;
+      for (const point of mandatory) picked.add(point.id);
+      for (let i = 0; i < slots; i++) picked.add(normal[Math.floor(i * normal.length / slots)]!.id);
+    }
     shown = points.filter(point => picked.has(point.id));
   }
   return { points: shown, daily: dailyMeans(points, params), shown: shown.length, total: points.length,
@@ -270,7 +328,7 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
   }),
   defineMockEndpoint(hwTimeOverview.motionStats, {
     validate: ({ params }) => validate(params, 'module'),
-    handle: ({ params, equipment, context }) => motionStats(fixturePeriod(context) ? equipmentWithType(overviewEquipmentIds(equipment), params.moduleType) : [], params),
+    handle: ({ params, equipment, context }) => motionStats(fixturePeriod(context) ? equipmentWithType(overviewEquipmentIds(equipment), params.moduleType) : [], params, context),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTimeOverview.runs, {

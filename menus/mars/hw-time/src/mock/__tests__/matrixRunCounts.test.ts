@@ -91,7 +91,8 @@ describe('hwTime.matrix runCounts (#4391)', () => {
   it('counts every unsampled cycle across a large population (exceeding the 400-point scatter sample)', async () => {
     const photoAndEtch = EQUIPMENT.filter(e => e.site === 'MEM' && (e.room === 'PHOTO' || e.room === 'ETCH'));
     expect(photoAndEtch.length).toBeGreaterThanOrEqual(20);
-    const matrixRes = await query<HwTimeMatrix>('hwTime.matrix', { moduleType: 'LK', runCounts: true }, { roomNames: ['PHOTO', 'ETCH'] });
+    const week = { from: '2026-09-25T09:00:00', to: '2026-10-02T09:00:00' };
+    const matrixRes = await query<HwTimeMatrix>('hwTime.matrix', { moduleType: 'LK', runCounts: true }, { ...week, roomNames: ['PHOTO', 'ETCH'] });
     expect(matrixRes.outcome, matrixRes.message).toBe('ok');
     const lk1Cells = matrixRes.data!.cells.filter(c => c.moduleId === 'LK1');
     const sumTotal = lk1Cells.reduce((sum, c) => sum + c.runCounts!.Pump!.total, 0);
@@ -118,7 +119,8 @@ describe('hwTime.matrix runCounts (#4391)', () => {
   });
 
   it('counts over and under per single cycle for judged Motions, including normal-average cells with over > 0', async () => {
-    const response = await query<HwTimeMatrix>('hwTime.matrix', { moduleType: 'LK', runCounts: true });
+    const week = { from: '2026-09-25T09:00:00', to: '2026-10-02T09:00:00' };
+    const response = await query<HwTimeMatrix>('hwTime.matrix', { moduleType: 'LK', runCounts: true }, week);
     expect(response.outcome, response.message).toBe('ok');
     const cells = response.data!.cells;
 
@@ -131,17 +133,17 @@ describe('hwTime.matrix runCounts (#4391)', () => {
         const overRows = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
           moduleType: 'LK', drillModule: cell.moduleId, drillMotion: motion,
           motionEquipment: [cell.equipmentId], verdict: 'over', page: 0, pageSize: 1, sorting: [],
-        });
+        }, week);
         const underRows = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
           moduleType: 'LK', drillModule: cell.moduleId, drillMotion: motion,
           motionEquipment: [cell.equipmentId], verdict: 'under', page: 0, pageSize: 1, sorting: [],
-        });
+        }, week);
         expect(counts.over).toBe(overRows.data!.total);
         expect(counts.under).toBe(underRows.data!.total);
       }
     }
 
-    // Named cell whose Motion average is normal yet has single-cycle over > 0 (equipmentNumber 2 = PHOTO0105, run 0 is upper + 0.5).
+    // Named cell whose Motion average is normal yet has single-cycle over > 0 (equipmentNumber 2 = PHOTO0105, phase 0 is upper + 0.5).
     const normalWithOver = cells.find(c => c.equipmentId === 'PHOTO0105' && c.moduleId === 'LK1')!;
     expect(normalWithOver.motions.Pump!.status).toBe('normal');
     expect(normalWithOver.runCounts!.Pump!.over).toBeGreaterThan(0);

@@ -35,16 +35,16 @@ function totalOf(values: Record<string, number | null>): number | null {
   return completeSum(Object.values(values));
 }
 
-function moduleMotions(equipmentId: string, module: string, type: HwTimeModuleType) {
+function moduleMotions(equipmentId: string, module: string, type: HwTimeModuleType, context: Pick<GlobalContext, 'from' | 'to'>) {
   return applicableMotionsFor(type, module).map(motion => ({
     motion,
     index: (type.motions as readonly string[]).indexOf(motion),
-    judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }),
+    judgement: motionAverage([equipmentId], { moduleType: type.id, drillModule: module, drillMotion: motion }, context),
   }));
 }
 
-function subItemJudgements(equipmentId: string, module: string, type: HwTimeModuleType) {
-  const motions = moduleMotions(equipmentId, module, type);
+function subItemJudgements(equipmentId: string, module: string, type: HwTimeModuleType, context: Pick<GlobalContext, 'from' | 'to'>) {
+  const motions = moduleMotions(equipmentId, module, type, context);
   // The mock's H1–H4 rows share the equipment-level Motion mean wherever the sub-item has a measurement.
   const equipmentSeed = numberOf(equipmentId) * SUB_ITEM_IDS.length;
   return SUB_ITEM_IDS.map((_, subIndex) => Object.fromEntries(motions.map(({ motion, index, judgement }) => [
@@ -65,10 +65,10 @@ function aggregate(rows: HwTimeRow[], series: HwTimeSeries[]): HwTimeBlock {
   };
 }
 
-function equipmentRows(equipmentIds: readonly string[], type: HwTimeModuleType): HwTimeRow[] {
+function equipmentRows(equipmentIds: readonly string[], type: HwTimeModuleType, context: Pick<GlobalContext, 'from' | 'to'>): HwTimeRow[] {
   return equipmentIds.map(equipmentId => {
     const judgements = Object.fromEntries(type.modules.map(module => {
-      const motions = subItemJudgements(equipmentId, module, type).flatMap(Object.values);
+      const motions = subItemJudgements(equipmentId, module, type, context).flatMap(Object.values);
       return [module, rollUp(completeSum(motions.map(motion => motion.value)), motions)];
     }));
     const values = Object.fromEntries(Object.entries(judgements).map(([module, judgement]) => [module, judgement.value]));
@@ -76,9 +76,9 @@ function equipmentRows(equipmentIds: readonly string[], type: HwTimeModuleType):
   });
 }
 
-function moduleRows(equipmentIds: readonly string[], module: string, includeMeg: boolean, type: HwTimeModuleType): HwTimeRow[] {
+function moduleRows(equipmentIds: readonly string[], module: string, includeMeg: boolean, type: HwTimeModuleType, context: Pick<GlobalContext, 'from' | 'to'>): HwTimeRow[] {
   return equipmentIds.flatMap(equipmentId => {
-    const rows: HwTimeRow[] = subItemJudgements(equipmentId, module, type).map((judgements, subItemIndex) => {
+    const rows: HwTimeRow[] = subItemJudgements(equipmentId, module, type, context).map((judgements, subItemIndex) => {
       const subItem = SUB_ITEM_IDS[subItemIndex]!;
       const values = Object.fromEntries(Object.entries(judgements).map(([motion, judgement]) => [motion, judgement.value]));
       return {
@@ -99,9 +99,9 @@ function moduleRows(equipmentIds: readonly string[], module: string, includeMeg:
   });
 }
 
-function detailRows(equipmentIds: readonly string[], module: string, motion: string, type: HwTimeModuleType): HwTimeRow[] {
+function detailRows(equipmentIds: readonly string[], module: string, motion: string, type: HwTimeModuleType, context: Pick<GlobalContext, 'from' | 'to'>): HwTimeRow[] {
   if (!hasModuleMotion(type.id, module, motion)) return [];
-  return moduleRows(equipmentIds, module, false, type).map(row => {
+  return moduleRows(equipmentIds, module, false, type, context).map(row => {
     const value = row.values[motion] ?? null;
     const values = { [motion]: value };
     return { ...row, values, total: totalOf(values), judgements: { [motion]: row.judgements![motion]! } };
@@ -132,29 +132,29 @@ function tableEquipment(equipment: Parameters<typeof syntheticEquipmentIds>[0], 
     (!selected || selected.has(equipmentId)) && hasModuleType(equipmentId, moduleType)));
 }
 
-function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill) {
+function levelRows(equipmentIds: readonly string[], drill: HwTimeDrill, context: Pick<GlobalContext, 'from' | 'to'>) {
   const type = typeOf(drill);
   const invalid = validateDrill(drill);
   if (invalid) throw new Error(invalid);
 
   if (drill.drillModule === undefined) {
-    return { ...aggregate(equipmentRows(equipmentIds, type), seriesOf(type.modules, 'module')), level: 0 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
+    return { ...aggregate(equipmentRows(equipmentIds, type, context), seriesOf(type.modules, 'module')), level: 0 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
   }
 
   const module = drill.drillModule!;
   if (drill.drillMotion === undefined) {
-    return { ...aggregate(moduleRows(equipmentIds, module, true, type), seriesOf(type.motions)), level: 1 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
+    return { ...aggregate(moduleRows(equipmentIds, module, true, type, context), seriesOf(type.motions)), level: 1 as const, moduleType: type.id, limits: { maxRows: HW_TIME_MAX_ROWS.level } };
   }
 
-  const context = aggregate(moduleRows(equipmentIds, module, false, type), seriesOf(type.motions));
+  const contextRows = aggregate(moduleRows(equipmentIds, module, false, type, context), seriesOf(type.motions));
   const motion = drill.drillMotion!;
   const detailSeries = seriesOf(type.motions).filter(series => series.id === motion);
-  const detail = aggregate(detailRows(equipmentIds, module, motion, type), detailSeries);
+  const detail = aggregate(detailRows(equipmentIds, module, motion, type, context), detailSeries);
   return {
-    ...context,
+    ...contextRows,
     level: 2 as const,
     moduleType: type.id,
-    context,
+    context: contextRows,
     detail,
     limits: { maxRows: HW_TIME_MAX_ROWS.level },
   };
@@ -184,10 +184,10 @@ function subItemTrend(seed: number, total: number, days: number): number[] {
 }
 
 /** A sub-item id gives its own daily values; an equipment id gives their per-day sum over H1–H4. */
-function trendValues(id: string, type: HwTimeModuleType, days: number): number[] {
+function trendValues(id: string, type: HwTimeModuleType, days: number, context: Pick<GlobalContext, 'from' | 'to'>): number[] {
   const [equipmentId, subItem] = id.split('.H');
   const equipmentSeed = numberOf(equipmentId!) * SUB_ITEM_IDS.length;
-  const modules = type.modules.map(module => subItemJudgements(equipmentId!, module, type));
+  const modules = type.modules.map(module => subItemJudgements(equipmentId!, module, type, context));
   const indices = subItem === undefined ? SUB_ITEM_IDS.map((_, index) => index) : [Number(subItem) - 1];
   const items = indices.map(index => {
     const measured = modules.flatMap(judgements => Object.values(judgements[index]!));
@@ -220,7 +220,7 @@ function trendRows(equipmentIds: readonly string[], rowIds: string[], context: G
   const dates = Array.from({ length: days }, (_, index) => shift(firstDay, index * hoursPerDay).slice(0, 10));
   return {
     rows: rowIds.filter(id => equipmentIds.includes(id.split('.')[0]!)).map(id => {
-      const values = trendValues(id, type, dates.length);
+      const values = trendValues(id, type, dates.length, context);
       return {
         id,
         points: values.map((value, dayIndex) => ({ at: dates[dayIndex]!, value })),
@@ -231,11 +231,11 @@ function trendRows(equipmentIds: readonly string[], rowIds: string[], context: G
 }
 
 /** The rows of the level the drill keys name, each with its series values as flat fields. */
-function tableLevelRows(equipmentIds: readonly string[], drill: HwTimeDrill): HwTimeTableRow[] {
+function tableLevelRows(equipmentIds: readonly string[], drill: HwTimeDrill, context: Pick<GlobalContext, 'from' | 'to'>): HwTimeTableRow[] {
   const type = typeOf(drill);
-  const rows = drill.drillModule === undefined ? equipmentRows(equipmentIds, type)
-    : drill.drillMotion === undefined ? moduleRows(equipmentIds, drill.drillModule!, true, type)
-      : detailRows(equipmentIds, drill.drillModule!, drill.drillMotion!, type);
+  const rows = drill.drillModule === undefined ? equipmentRows(equipmentIds, type, context)
+    : drill.drillMotion === undefined ? moduleRows(equipmentIds, drill.drillModule!, true, type, context)
+      : detailRows(equipmentIds, drill.drillModule!, drill.drillMotion!, type, context);
   return rows.map(row => ({ ...row, ...row.values }));
 }
 
@@ -252,19 +252,19 @@ function sortTableRows(rows: HwTimeTableRow[], sorting: PageSort[]): HwTimeTable
   });
 }
 
-function tableRows(equipmentIds: readonly string[], drill: HwTimeDrill, page: number, pageSize: number, sorting: PageSort[]) {
-  const sorted = sortTableRows(tableLevelRows(equipmentIds, drill), sorting);
+function tableRows(equipmentIds: readonly string[], drill: HwTimeDrill, page: number, pageSize: number, sorting: PageSort[], context: Pick<GlobalContext, 'from' | 'to'>) {
+  const sorted = sortTableRows(tableLevelRows(equipmentIds, drill, context), sorting);
   return { rows: sorted.slice(page * pageSize, (page + 1) * pageSize), total: sorted.length };
 }
 
-function exportRows(equipmentIds: readonly string[], drill: HwTimeDrill, ids: string[] | null, sorting: PageSort[]) {
-  const rows = tableLevelRows(equipmentIds, drill);
+function exportRows(equipmentIds: readonly string[], drill: HwTimeDrill, ids: string[] | null, sorting: PageSort[], context: Pick<GlobalContext, 'from' | 'to'>) {
+  const rows = tableLevelRows(equipmentIds, drill, context);
   return sortTableRows(ids === null ? rows : rows.filter(row => ids.includes(row.id)), sorting);
 }
 
 export const hwTimeMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(hwTime.levelRows, {
-    handle: ({ params, equipment, context }) => levelRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params),
+    handle: ({ params, equipment, context }) => levelRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, context),
     validate: ({ params }) => validateTableFilter(params),
     isEmpty: data => data.rows.length === 0,
   }),
@@ -274,12 +274,12 @@ export const hwTimeMock: readonly AnyMockEndpoint[] = [
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.tableRows, {
-    handle: ({ params, equipment, context }) => tableRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.page, params.pageSize, params.sorting),
+    handle: ({ params, equipment, context }) => tableRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.page, params.pageSize, params.sorting, context),
     validate: ({ params }) => validateTableFilter(params),
     isEmpty: data => data.rows.length === 0,
   }),
   defineMockEndpoint(hwTime.exportRows, {
-    handle: ({ params, equipment, context }) => exportRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.ids, params.sorting),
+    handle: ({ params, equipment, context }) => exportRows(fixturePeriod(context) ? tableEquipment(equipment, params) : [], params, params.ids, params.sorting, context),
     validate: ({ params }) => {
       const invalidFilter = validateTableFilter(params);
       if (invalidFilter) return invalidFilter;
