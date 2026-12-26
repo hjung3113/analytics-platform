@@ -125,7 +125,7 @@ export function FrameSummary({
     {!nextAnalysis && confirmPeriod}
     {canAnnotate && note !== null && selection && <form ref={noteFormRef} className="mt-2 flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (editor.saving) return; void editor.saveNote(selection); }}>
       <input autoFocus aria-label={m('chartAnnotationLabel')} value={note} onChange={e => editor.setNote(e.target.value)} placeholder={m('chartAnnotationPlaceholder')} className="h-8 min-w-64 flex-1 rounded-md border border-border-control bg-surface-card px-2" />
-      <Button size="toolbar" type="submit" aria-disabled={editor.saving || undefined} className="aria-disabled:opacity-50">{m('chartSave')}</Button>
+      <Button size="toolbar" type="submit" aria-disabled={editor.saving || undefined} className="aria-disabled:pointer-events-none aria-disabled:opacity-50">{m('chartSave')}</Button>
       <Button size="toolbar" type="button" variant="ghost" onClick={closeEditor}>{t('cancel')}</Button>
     </form>}
     {annotationAlert && <p role="alert" className="mt-2 flex items-center gap-2 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary">

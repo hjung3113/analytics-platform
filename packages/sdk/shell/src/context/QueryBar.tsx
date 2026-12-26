@@ -383,7 +383,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
       <span className={applyBlockedByHint ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
         <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyAriaDisabled ? true : undefined}
-          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:opacity-50' : undefined}
+          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:pointer-events-none aria-disabled:opacity-50' : undefined}
           aria-describedby={!applyBlockedByHint ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
             if (applyBlockedByHint || applyingNow) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;

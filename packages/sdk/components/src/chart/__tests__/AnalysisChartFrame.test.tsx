@@ -1969,6 +1969,7 @@ describe('AnalysisChartFrame annotation editor focus recovery (#4819)', () => {
     await waitFor(() => expect(f.save).toHaveBeenCalledTimes(1));
     expect(saveButton).not.toBeDisabled();
     expect(saveButton).toHaveAttribute('aria-disabled', 'true');
+    expect(saveButton).toHaveClass('aria-disabled:pointer-events-none', 'aria-disabled:opacity-50');
     await user.keyboard('{Enter}');
     expect(f.save).toHaveBeenCalledTimes(1);
     await act(async () => { resolveSave(); await new Promise(resolve => setTimeout(resolve, 20)); });

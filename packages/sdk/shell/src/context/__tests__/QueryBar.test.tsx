@@ -1228,6 +1228,7 @@ it('keeps Apply focusable via aria-disabled while applying and ignores a second 
   expect(onChange).toHaveBeenCalledTimes(1);
   expect(applyButton).not.toBeDisabled();
   expect(applyButton).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButton).toHaveClass('aria-disabled:pointer-events-none', 'aria-disabled:opacity-50');
   fireEvent.click(applyButton);
   expect(onChange).toHaveBeenCalledTimes(1);
 });

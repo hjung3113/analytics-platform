@@ -248,7 +248,6 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   const wentUp = useRef(false);
   const nav = useRef<HTMLElement>(null);
   const middleTriggerRef = useRef<HTMLButtonElement>(null);
-  const middleContentRef = useRef<HTMLDivElement>(null);
   const lostChip = useRef<{ active: HTMLElement; watched: HTMLElement; trigger: HTMLElement | null; portal: HTMLElement | null; scope: HTMLElement | null } | null>(null);
   const watchControl = useCallback((node: HTMLElement | null) => {
     if (!node) return;
@@ -278,29 +277,12 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
       middleTriggerRef.current = null;
     };
   }, [watchControl]);
-  const watchMiddleContent = useCallback((node: HTMLDivElement | null) => {
-    middleContentRef.current = node;
-    const cleanup = watchPortal(() => middleTriggerRef.current)(node);
-    return () => {
-      cleanup?.();
-      middleContentRef.current = null;
-    };
-  }, [watchPortal]);
-  const watchMiddleItem = useCallback((node: HTMLElement | null) => {
-    if (!node) return;
-    if (lostChip.current?.watched === node) lostChip.current = null;
-    return () => {
-      const active = document.activeElement;
-      if (!lostChip.current && active instanceof HTMLElement && node.contains(active)) {
-        lostChip.current = { active, watched: node, trigger: middleTriggerRef.current, portal: middleContentRef.current, scope: drillScopeOf(nav.current) };
-      }
-    };
-  }, []);
+  const watchMiddleContent = useCallback((node: HTMLDivElement | null) => watchPortal(() => middleTriggerRef.current)(node), [watchPortal]);
   useLayoutEffect(() => {
     const lost = lostChip.current;
     lostChip.current = null;
     if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
-    if (lost.portal && lost.trigger?.isConnected && !lost.portal.isConnected) return;
+    if (lost.portal && (lost.portal.isConnected || lost.trigger?.isConnected)) return;
     const source = nav.current?.isConnected ? nav.current : lost.scope;
     if (source?.isConnected) focusDrillDestination(source);
   });
@@ -347,7 +329,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
           <button ref={watchMiddleTrigger} type="button" aria-label={m('drillMiddleSteps')} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">…</button>
         </DropdownMenuTrigger>
         <DropdownMenuContent ref={watchMiddleContent} onCloseAutoFocus={event => { if (wentUp.current) { event.preventDefault(); wentUp.current = false; focusDrillDestination(nav.current); } }} align="start" className="w-56">
-          {hidden.map((step, index) => <DropdownMenuItem key={step.key} ref={watchMiddleItem} className={cn(focusRing, step.basis && 'break-keep')} onSelect={() => { wentUp.current = true; goTo(index + 1); }}>
+          {hidden.map((step, index) => <DropdownMenuItem key={step.key} className={cn(focusRing, step.basis && 'break-keep')} onSelect={() => { wentUp.current = true; goTo(index + 1); }}>
             {tx(step.label)}: {stepValue(step)}
           </DropdownMenuItem>)}
         </DropdownMenuContent>
