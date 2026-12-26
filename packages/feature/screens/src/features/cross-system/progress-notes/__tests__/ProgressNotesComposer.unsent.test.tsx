@@ -176,4 +176,91 @@ describe('ProgressNotesComposer unsent text (#4801)', () => {
     expect(editor.getText()).toBe('버린 뒤 새 메모');
     expect(dirtyGuards()).toHaveLength(1);
   });
+
+  it('C5: still clears editor when an in-flight editor event emits the exact same normalized content', async () => {
+    let resolveSend!: (value: { comment: typeof NOTE }) => void;
+    vi.mocked(createFindingComment).mockImplementation(
+      () => new Promise((resolve) => { resolveSend = resolve; }),
+    );
+    const editor = await mountEditor();
+    act(() => {
+      editor.commands.setContent('<p><a href="https://example.com">링크 메모</a></p>');
+    });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      editor
+        .chain()
+        .selectAll()
+        .setLink({ href: 'https://example.com', target: '_self' })
+        .run();
+    });
+
+    await act(async () => {
+      resolveSend({ comment: NOTE });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(editor.getText()).toBe(''));
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('C5: keeps identical text written after a route discard while previous send is in flight', async () => {
+    let resolveSend!: (value: { comment: typeof NOTE }) => void;
+    vi.mocked(createFindingComment).mockImplementation(
+      () => new Promise((resolve) => { resolveSend = resolve; }),
+    );
+    const liveGuards = new Map<symbol, FormSurfaceGuardProps>();
+    function CaptureGuard(props: FormSurfaceGuardProps) {
+      const idRef = React.useRef(Symbol());
+      liveGuards.set(idRef.current, props);
+      React.useEffect(() => {
+        const id = idRef.current;
+        return () => { liveGuards.delete(id); };
+      }, []);
+      return null;
+    }
+    const dirtyGuards = () => [...liveGuards.values()].filter((g) => g.dirty);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+          <ProgressNotesComposer resource={{ kind: 'finding', id: 'finding-1' }} />
+        </FormSurfaceHost>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('progress-notes-composer').querySelector('.ProseMirror')).not.toBeNull(),
+    );
+    const dom = screen
+      .getByTestId('progress-notes-composer')
+      .querySelector('.ProseMirror') as HTMLElement & { editor: TipTapEditor };
+    const editor = dom.editor;
+
+    act(() => { editor.commands.setContent('같은 메모'); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+
+    act(() => { dirtyGuards()[0]?.onDiscard(); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+
+    act(() => { editor.commands.setContent('같은 메모'); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    await act(async () => {
+      resolveSend({ comment: NOTE });
+      await Promise.resolve();
+    });
+
+    expect(editor.getText()).toBe('같은 메모');
+    expect(dirtyGuards()).toHaveLength(1);
+  });
 });

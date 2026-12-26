@@ -43,7 +43,10 @@ import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMuta
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import type { ApiError } from '../../../../lib/api/types';
-import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-editor-upload';
+import {
+  isDiscardedEditorUpload,
+  useRichEditorUpload,
+} from '../../../../lib/attachments/rich-editor-upload';
 import { VOC_REPLY_COPY } from '../../../../lib/copy/voc';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
@@ -132,7 +135,18 @@ export function ReporterReplyComposer({
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
-  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`);
+  const scopeKey = `${voc.id}:${discardGeneration}`;
+  const editorUpload = useRichEditorUpload(scopeKey, {
+    onUploadingChange: (uploading) => {
+      draftRevision.update({ editorUploading: uploading });
+    },
+  });
+  const draftRevision = useDraftSendRevision(scopeKey, {
+    body: draftDoc,
+    attachmentIds,
+    uploading: attachmentsUploading,
+    editorUploading: editorUpload.isUploading,
+  });
   const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
@@ -153,7 +167,7 @@ export function ReporterReplyComposer({
   }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
-  const extraDirty = attachmentIds.length > 0 || attachmentsUploading;
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading || editorUpload.isUploading;
   const onExtraDirtyChangeRef = useRef(onExtraDirtyChange);
   useLayoutEffect(() => {
     onExtraDirtyChangeRef.current = onExtraDirtyChange;
@@ -164,14 +178,14 @@ export function ReporterReplyComposer({
 
   const handleAttachmentIdsChange = useCallback(
     (ids: string[]) => {
-      draftRevision.markChanged();
+      draftRevision.update({ attachmentIds: ids });
       setAttachmentIds(ids);
     },
     [draftRevision],
   );
   const handleAttachmentsUploadingChange = useCallback(
     (uploading: boolean) => {
-      if (uploading) draftRevision.markChanged();
+      draftRevision.update({ uploading });
       setAttachmentsUploading(uploading);
     },
     [draftRevision],
@@ -185,7 +199,8 @@ export function ReporterReplyComposer({
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
-      draftRevision.markChanged();
+      draftRevision.markDiscarded();
+      editorUpload.discard();
       setDraftDoc(null);
       setAttachmentDiscardToken((n) => n + 1);
       setAttachmentIds([]);
@@ -218,7 +233,7 @@ export function ReporterReplyComposer({
 
   function handleSubmit() {
     if (!draftDoc) return;
-    draftRevision.markSending();
+    draftRevision.markSending({ body: draftDoc, attachmentIds });
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
@@ -273,7 +288,7 @@ export function ReporterReplyComposer({
         // REV-3 Cluster Z: explicit value (null = clear).
         value={draftDoc}
         onChange={(doc) => {
-          draftRevision.markChanged();
+          draftRevision.update({ body: doc });
           setDraftDoc(doc);
         }}
         placeholder={
@@ -282,14 +297,16 @@ export function ReporterReplyComposer({
             : '신고자에게 보낼 답글 내용을 입력하세요...'
         }
         minHeight={84}
-        onAttach={uploadRichEditorAttachment}
+        onAttach={editorUpload.onAttach}
         toolbar={(editor, api) => (
           <>
             {editorHandle(editor)}
             <ReporterReplyToolbar
               editor={editor}
               onAttach={(file) => api.attach(file)}
-              onAttachError={(e) => notifyError(mapUnknownError(e).message)}
+              onAttachError={(e) => {
+                if (!isDiscardedEditorUpload(e)) notifyError(mapUnknownError(e).message);
+              }}
             />
           </>
         )}
@@ -326,7 +343,7 @@ export function ReporterReplyComposer({
         onSubmit={handleSubmit}
         isEmpty={isEmpty}
         isSubmitting={mutation.isPending}
-        isSubmitDisabled={isIdempotencyLocked || attachmentsUploading}
+        isSubmitDisabled={isIdempotencyLocked || attachmentsUploading || editorUpload.isUploading}
         isPreviewDisabled={isIdempotencyLocked}
         statusHint={statusHint}
       />

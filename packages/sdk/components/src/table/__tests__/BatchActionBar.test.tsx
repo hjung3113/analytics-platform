@@ -754,3 +754,90 @@ it('C6: keeps a newly typed reason and reload guard when confirming an earlier u
   act(() => setSelected(['1']));
   expect(screen.getByRole('textbox')).toHaveValue('새로 적은 사유');
 });
+
+it('C6: keeps reason and reload guard when a row goes away before send so no request actually succeeded', async () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  let rowAvailable = true;
+  const send = vi.fn<BatchAction<Row, { rowId: string; reason: string | undefined }>['send']>()
+    .mockResolvedValueOnce({ kind: 'refused', message: 'Conflict' });
+  const action: BatchAction<Row, { rowId: string; reason: string | undefined }> = {
+    id: 'revoke',
+    label: 'Revoke',
+    reason: 'required',
+    canSend: () => (rowAvailable ? null : 'gone'),
+    prepare: (row, entered) => ({ rowId: row.id, reason: entered }),
+    send,
+  };
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    setSelected = setIds;
+    return (
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[action]} onRowsSucceeded={done => setIds(prev => prev.filter(id => !done.includes(id)))}
+        onRowsUnavailable={gone => setIds(prev => prev.filter(id => !gone.includes(id)))} />
+    );
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+
+  reason('사라질 행 사유');
+  submit();
+  await screen.findByText('0개 완료 · 1개 실패');
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // Row goes away before the retry sends.
+  rowAvailable = false;
+  fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+  await screen.findByText('0개 완료 · 0개 실패');
+  expect(send).toHaveBeenCalledTimes(1);
+
+  // Reason was not sent/succeeded in this run, so it and its guard stay.
+  expect(reloadAsks()).toBe(true);
+  act(() => setSelected(['1']));
+  expect(screen.getByRole('textbox')).toHaveValue('사라질 행 사유');
+});
+
+it('C6: keeps newly typed reason B and reload guard when main button only confirms an earlier unknown request A', async () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const sentRequests: { rowId: string; key: string; reason: string | undefined }[] = [];
+  let keySeq = 0;
+  const send = vi.fn<BatchAction<Row, { rowId: string; key: string; reason: string | undefined }>['send']>()
+    .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+    .mockResolvedValueOnce(ok);
+  const action: BatchAction<Row, { rowId: string; key: string; reason: string | undefined }> = {
+    id: 'revoke',
+    label: 'Revoke',
+    reason: 'required',
+    canSend: () => null,
+    prepare: (row, entered) => ({ rowId: row.id, key: `k-${++keySeq}`, reason: entered }),
+    send: async (request, ctx) => {
+      sentRequests.push(request);
+      return send(request, ctx);
+    },
+  };
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    setSelected = setIds;
+    return (
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[action]} onRowsSucceeded={done => setIds(prev => prev.filter(id => !done.includes(id)))} />
+    );
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+
+  reason('이전 요청 사유 A');
+  submit();
+  await screen.findByText('0개 완료 · 1개 실패');
+
+  // Type a brand-new reason B and click the main action button (which only replays unknown request A).
+  reason('새로 적은 사유 B');
+  submit();
+  await screen.findByText('1개 완료 · 0개 실패');
+
+  expect(sentRequests).toHaveLength(2);
+  expect(sentRequests[1]).toEqual({ rowId: '0', key: sentRequests[0]!.key, reason: '이전 요청 사유 A' });
+  expect(reloadAsks()).toBe(true);
+  act(() => setSelected(['1']));
+  expect(screen.getByRole('textbox')).toHaveValue('새로 적은 사유 B');
+});

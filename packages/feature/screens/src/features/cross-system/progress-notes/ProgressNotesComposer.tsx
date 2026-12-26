@@ -110,7 +110,9 @@ export function ProgressNotesComposer({
   const [draftDoc, setDraftDoc] = React.useState<TipTapDoc | null>(null);
   const editorRef = React.useRef<TipTapEditor | null>(null);
   const { editorHandle, focusEditor } = useComposerEditorFocus();
-  const draftRevision = useDraftSendRevision(`${resource.kind}:${resource.id}`);
+  const draftRevision = useDraftSendRevision(`${resource.kind}:${resource.id}`, {
+    body: draftDoc,
+  });
 
   const isEmpty = draftDoc === null || isTipTapDocBlank(draftDoc);
 
@@ -132,7 +134,7 @@ export function ProgressNotesComposer({
     leaves: 'address',
     onSubmit: () => { handleSubmit(); },
     onRouteDiscard: () => {
-      draftRevision.markChanged();
+      draftRevision.markDiscarded();
       setDraftDoc(null);
     },
   });
@@ -141,7 +143,7 @@ export function ProgressNotesComposer({
 
   function handleSubmit() {
     if (draftDoc === null || isTipTapDocBlank(draftDoc)) return;
-    draftRevision.markSending();
+    draftRevision.markSending({ body: draftDoc });
     mutation.mutate(draftDoc);
   }
 
@@ -157,7 +159,7 @@ export function ProgressNotesComposer({
         ariaLabel="진행 메모 내용"
         value={draftDoc}
         onChange={(doc) => {
-          draftRevision.markChanged();
+          draftRevision.update({ body: doc });
           setDraftDoc(doc);
         }}
         placeholder={copy.placeholder}

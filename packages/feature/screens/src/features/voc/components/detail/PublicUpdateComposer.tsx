@@ -109,6 +109,8 @@ export interface PublicUpdateComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
+  /** Reports whether a successful post cleared the draft or preserved newer edits (#4801, C5). */
+  onPublishSettled?: (result: { draftCleared: boolean }) => void;
   /** Reports user edits so a parent close action can ask before discarding. */
   onDirtyChange?: (dirty: boolean) => void;
   /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
@@ -143,6 +145,7 @@ export function PublicUpdateComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onPosted,
+  onPublishSettled,
   onDirtyChange,
   guardedByParent = false,
   onExtraDirtyChange,
@@ -189,7 +192,12 @@ export function PublicUpdateComposer({
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
-  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`);
+  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`, {
+    body: draftDoc,
+    status: nextStatus,
+    attachmentIds,
+    uploading: attachmentsUploading,
+  });
   const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
@@ -242,14 +250,14 @@ export function PublicUpdateComposer({
 
   const handleAttachmentIdsChange = useCallback(
     (ids: string[]) => {
-      draftRevision.markChanged();
+      draftRevision.update({ attachmentIds: ids });
       setAttachmentIds(ids);
     },
     [draftRevision],
   );
   const handleAttachmentsUploadingChange = useCallback(
     (uploading: boolean) => {
-      if (uploading) draftRevision.markChanged();
+      draftRevision.update({ uploading });
       setAttachmentsUploading(uploading);
     },
     [draftRevision],
@@ -273,7 +281,7 @@ export function PublicUpdateComposer({
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
-      draftRevision.markChanged();
+      draftRevision.markDiscarded();
       setDraftDoc(initialDraftDoc ?? null);
       setNextStatus(initialStatus);
       setPickedStatusStart(null);
@@ -293,7 +301,8 @@ export function PublicUpdateComposer({
         // the linked ids so files added while the publish was in flight survive.
         setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
       }
-      if (draftRevision.isSentCurrent()) {
+      const draftCleared = draftRevision.isSentCurrent();
+      if (draftCleared) {
         surface.markSaved();
         // clear draft (calls onDraftChange?.(null) when controlled)
         setDraftDoc(null);
@@ -303,6 +312,7 @@ export function PublicUpdateComposer({
       }
       notifySuccess('답변이 공개되었습니다.');
       onPosted?.('public');
+      onPublishSettled?.({ draftCleared });
     },
     onError: (error) => {
       submitInFlightRef.current = false;
@@ -327,7 +337,7 @@ export function PublicUpdateComposer({
   function handleSubmit() {
     if (!draftDoc || isSubmitBlocked || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
-    draftRevision.markSending();
+    draftRevision.markSending({ body: draftDoc, status: nextStatus, attachmentIds });
     sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,
@@ -397,7 +407,7 @@ export function PublicUpdateComposer({
         // Omitting the prop left stale content visible.
         value={draftDoc}
         onChange={(doc) => {
-          draftRevision.markChanged();
+          draftRevision.update({ body: doc });
           setDraftDoc(doc);
         }}
         placeholder="담당자 답변 내용을 입력하세요..."
@@ -427,7 +437,7 @@ export function PublicUpdateComposer({
         voc={voc}
         nextStatus={nextStatus}
         onChangeStatus={(status) => {
-          draftRevision.markChanged();
+          draftRevision.update({ status });
           setPickedStatusStart((prev) => prev ?? nextStatus);
           setNextStatus(status);
         }}

@@ -35,7 +35,10 @@ import { useVocInternalCommentMutation } from '../../hooks/useVocInternalComment
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import { useMentionLabelResolver } from '../../../../lib/cross-system/useMentionLabelResolver';
-import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-editor-upload';
+import {
+  isDiscardedEditorUpload,
+  useRichEditorUpload,
+} from '../../../../lib/attachments/rich-editor-upload';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../../ui/index';
@@ -124,7 +127,18 @@ export function InternalCommentComposer({
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = React.useState(0);
-  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`);
+  const scopeKey = `${voc.id}:${discardGeneration}`;
+  const editorUpload = useRichEditorUpload(scopeKey, {
+    onUploadingChange: (uploading) => {
+      draftRevision.update({ editorUploading: uploading });
+    },
+  });
+  const draftRevision = useDraftSendRevision(scopeKey, {
+    body: draftDoc,
+    attachmentIds,
+    uploading: attachmentsUploading,
+    editorUploading: editorUpload.isUploading,
+  });
   const [seenDiscardGeneration, setSeenDiscardGeneration] = React.useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
@@ -134,7 +148,7 @@ export function InternalCommentComposer({
   }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
-  const extraDirty = attachmentIds.length > 0 || attachmentsUploading;
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading || editorUpload.isUploading;
   const onExtraDirtyChangeRef = React.useRef(onExtraDirtyChange);
   onExtraDirtyChangeRef.current = onExtraDirtyChange;
   React.useEffect(() => {
@@ -143,14 +157,14 @@ export function InternalCommentComposer({
 
   const handleAttachmentIdsChange = React.useCallback(
     (ids: string[]) => {
-      draftRevision.markChanged();
+      draftRevision.update({ attachmentIds: ids });
       setAttachmentIds(ids);
     },
     [draftRevision],
   );
   const handleAttachmentsUploadingChange = React.useCallback(
     (uploading: boolean) => {
-      if (uploading) draftRevision.markChanged();
+      draftRevision.update({ uploading });
       setAttachmentsUploading(uploading);
     },
     [draftRevision],
@@ -164,7 +178,8 @@ export function InternalCommentComposer({
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
-      draftRevision.markChanged();
+      draftRevision.markDiscarded();
+      editorUpload.discard();
       setDraftDoc(null);
       setAttachmentDiscardToken((n) => n + 1);
       setAttachmentIds([]);
@@ -194,7 +209,7 @@ export function InternalCommentComposer({
 
   function handleSubmit() {
     if (!draftDoc) return;
-    draftRevision.markSending();
+    draftRevision.markSending({ body: draftDoc, attachmentIds });
     sentAttachmentIdsRef.current = attachmentIds;
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
@@ -228,12 +243,12 @@ export function InternalCommentComposer({
         // REV-3 Cluster Z: explicit value (null = clear).
         value={draftDoc}
         onChange={(doc) => {
-          draftRevision.markChanged();
+          draftRevision.update({ body: doc });
           setDraftDoc(doc);
         }}
         placeholder="내부 코멘트를 입력하세요..."
         minHeight={84}
-        onAttach={uploadRichEditorAttachment}
+        onAttach={editorUpload.onAttach}
         resolveMentionLabel={resolveMentionLabel}
         toolbar={(editor, api) => {
           // Keep editor ref in sync for mention insertion.
@@ -250,7 +265,9 @@ export function InternalCommentComposer({
                   // below.
                 }}
                 onAttach={(file) => api.attach(file)}
-                onAttachError={(e) => notifyError(mapUnknownError(e).message)}
+                onAttachError={(e) => {
+                  if (!isDiscardedEditorUpload(e)) notifyError(mapUnknownError(e).message);
+                }}
               />
             </>
           );
@@ -288,7 +305,7 @@ export function InternalCommentComposer({
         onSubmit={handleSubmit}
         isEmpty={isEmpty}
         isSubmitting={mutation.isPending}
-        isSubmitDisabled={attachmentsUploading}
+        isSubmitDisabled={attachmentsUploading || editorUpload.isUploading}
         isPreviewDisabled={true}
         statusHint={statusHint}
       />

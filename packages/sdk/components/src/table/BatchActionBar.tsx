@@ -525,10 +525,9 @@ export function BatchActionBar<Row, Request>({
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode, approvals);
     if (planned.size === 0) return;
-    const sentReasons = new Set<string | undefined>();
-    if (mode === 'new') sentReasons.add(sharedReason);
-    for (const attempt of planned.values()) {
-      if (attempt.state === 'waiting') sentReasons.add(attempt.reason);
+    const plannedWaitingIds = new Set<string>();
+    for (const [id, attempt] of planned) {
+      if (attempt.state === 'waiting') plannedWaitingIds.add(id);
     }
     const skippedUnknown = approvals !== undefined && (mode === 'new'
       ? [...selection.keys()].some(id => isUnknownUnderOfferedActions(id, actions, confirmations))
@@ -570,14 +569,20 @@ export function BatchActionBar<Row, Request>({
     const newlySucceeded = completed.succeeded - succeededBefore;
     if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
     if (completed.failures.length === 0 && completed.unknowns.length === 0) {
+      const succeededReasonsThisRun = new Set<string | undefined>();
+      for (const id of plannedWaitingIds) {
+        const attempt = records.get(id);
+        if (attempt?.state === 'settled-ok') succeededReasonsThisRun.add(attempt.reason);
+      }
       const liveDraft = latest.current.draft;
-      const liveReason = liveDraft?.actionId === target.id ? liveDraft.reason.trim() || undefined : undefined;
-      const clearNew = mode === 'new' && (liveDraft === null || (liveDraft.actionId === target.id && sentReasons.has(liveReason)));
-      const clearRetry = mode !== 'new' && liveDraft !== null && liveDraft.actionId === target.id
-        && liveDraft.reason.trim().length > 0 && sentReasons.has(liveReason);
-      if (clearNew || clearRetry) {
-        surface.markSaved();
-        setDraft(null);
+      if (liveDraft !== null && liveDraft.actionId === target.id) {
+        const liveReason = liveDraft.reason.trim() || undefined;
+        const clearEmptyOnNew = mode === 'new' && liveReason === undefined;
+        const clearSentReason = liveReason !== undefined && succeededReasonsThisRun.has(liveReason);
+        if (clearEmptyOnNew || clearSentReason) {
+          surface.markSaved();
+          setDraft(null);
+        }
       }
     }
   }
