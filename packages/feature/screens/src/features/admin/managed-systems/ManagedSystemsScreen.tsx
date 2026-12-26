@@ -34,7 +34,11 @@ import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { HostLink, useHostSeam } from '../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import type { ResolveActorsResponse } from '../../../lib/api/actors';
-import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
+import {
+  type AnalyticsAreaDto,
+  type ManagedSystemDto,
+  fetchManagedSystems,
+} from '../../../lib/api/registry-reads';
 import { envelopeMessage } from '../lib/envelopeMessage.js';
 import {
   ADMIN_LIST_FOCUS_FALLBACK_ID,
@@ -318,12 +322,16 @@ function ManagedSystemsBody({
           setReregisterFrom(target);
           setRegisterOpen(true);
         }}
-        onStale={async () => {
+        onStale={async (targetId) => {
           const fresh = await listQuery.refetch();
           if (fresh.isError) return undefined;
-          const updated = fresh.data?.items.find((s) => s.id === editTarget?.id);
-          if (updated) setEditTarget(updated);
-          return updated;
+          const updated = fresh.data?.items.find((s) => s.id === targetId);
+          if (updated) return updated;
+          if (!includeArchived) {
+            const withArchived = await fetchManagedSystems({ includeArchived: true });
+            return withArchived.items.find((s) => s.id === targetId);
+          }
+          return undefined;
         }}
         onSaved={async () => {
           setEditTarget(null);

@@ -1393,20 +1393,58 @@ describe.skipIf(!runIntegration)('Managed Systems write path', () => {
     expect(created.statusCode).toBe(201);
     const { id, updated_at: t0 } = created.json<{ id: string; updated_at: string }>();
 
-    const [resA, resB] = await Promise.all([
-      app.inject({
-        method: 'PATCH',
-        url: `/managed-systems/${id}`,
-        headers,
-        payload: { expected_updated_at: t0, name: 'Concurrent A' },
-      }),
-      app.inject({
-        method: 'PATCH',
-        url: `/managed-systems/${id}`,
-        headers,
-        payload: { expected_updated_at: t0, name: 'Concurrent B' },
-      }),
-    ]);
+    const blocker = await dbHandle.pool.connect();
+    let reqA: PromiseLike<Awaited<ReturnType<typeof app.inject>>> | undefined;
+    let reqB: PromiseLike<Awaited<ReturnType<typeof app.inject>>> | undefined;
+    let resA: Awaited<ReturnType<typeof app.inject>>;
+    let resB: Awaited<ReturnType<typeof app.inject>>;
+    try {
+      await blocker.query('begin');
+      const pid = (await blocker.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid;
+      if (!pid) throw new Error('Blocker PID missing');
+      await blocker.query('select 1 from core.managed_systems where id = $1 for update', [id]);
+
+      reqA = app
+        .inject({
+          method: 'PATCH',
+          url: `/managed-systems/${id}`,
+          headers,
+          payload: { expected_updated_at: t0, name: 'Concurrent A' },
+        })
+        .then((r) => r);
+      reqB = app
+        .inject({
+          method: 'PATCH',
+          url: `/managed-systems/${id}`,
+          headers,
+          payload: { expected_updated_at: t0, name: 'Concurrent B' },
+        })
+        .then((r) => r);
+
+      const deadline = Date.now() + 3000;
+      let waitingCount = 0;
+      while (Date.now() < deadline) {
+        const observed = await ops.pool.query<{ n: number }>(
+          `with recursive blocked(pid) as (
+             select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+             union
+             select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+           )
+           select count(*)::int as n from blocked`,
+          [pid],
+        );
+        waitingCount = observed.rows[0]?.n ?? 0;
+        if (waitingCount >= 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waitingCount).toBe(2);
+
+      await blocker.query('rollback');
+      [resA, resB] = await Promise.all([reqA, reqB]);
+    } finally {
+      await blocker.query('rollback').catch(() => {});
+      blocker.release();
+    }
 
     const sorted = [resA, resB].sort((a, b) => a.statusCode - b.statusCode);
     const winner = sorted[0];

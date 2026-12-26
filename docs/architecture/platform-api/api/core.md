@@ -118,8 +118,8 @@ default and every existing row `open`). `PATCH /managed-systems/:id` accepts it 
 `POST /managed-systems` does not take the field (a new system is `open`). The rule it drives is in
 `api/voc.md` §VOC create permission per Managed System.
 
-`PATCH /managed-systems/:id` accepts an optional `expected_updated_at` (ISO 8601 date-time, included
-in the idempotency request hash like the rest of the body). Inside the transaction, after the
+`PATCH /managed-systems/:id` accepts an optional `expected_updated_at` (UTC ISO 8601 date-time ending
+in `Z`, as the server returns it; included in the idempotency request hash like the rest of the body). Inside the transaction, after the
 `workspace.admin` check and `FOR UPDATE` row lock (and the archived-row refusal), before any other
 change validation, the server compares `expected_updated_at` against the stored `updated_at` at
 millisecond precision (`getTime()`). A mismatch rejects with `409 conflict.stale_write` and

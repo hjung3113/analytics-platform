@@ -278,4 +278,231 @@ describe('VocPermissions stale write (#4821)', () => {
     expect(patches).toHaveLength(0);
     expect(modeA).toBe('open');
   });
+
+  it('on 409 conflict.stale_write retry does not revoke a person another admin granted meanwhile, and shows that person in the editor', async () => {
+    const W = '00000000-0000-4000-8000-000000000008';
+    const G2 = '00000000-0000-4000-8000-000000000009';
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const revokes: string[] = [];
+    const adds: string[] = [];
+
+    const original = fetch;
+    let staleOnce = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'PATCH' && staleOnce) {
+          staleOnce = false;
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          patches.push({ body, key: String((init?.headers as Record<string, string>)['Idempotency-Key']) });
+          updatedAtA = T2;
+          // Another admin grants voc.create to W meanwhile.
+          currentGrants = [
+            grant(),
+            { id: G2, actor_id: W, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T2, expires_at: null },
+          ];
+          return json(
+            { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: T2 } },
+            409,
+          );
+        }
+        if (method === 'POST' && path.endsWith('/revoke')) {
+          revokes.push(path);
+          return json({ id: G2, revoked_at: T3 });
+        }
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          const body = JSON.parse(String(init?.body)) as { actor_id: string };
+          adds.push(body.actor_id);
+          return json({ id: '00000000-0000-4000-8000-000000000010', actor_id: body.actor_id, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T3, expires_at: null }, 201);
+        }
+        if (path.includes('/permissions/grants')) return json({ items: currentGrants });
+        if (path.includes('/actors?')) {
+          return json({
+            actors: [
+              { id: U, display_name: '김민서', email: 'u@example.com', role_level: 'user', actor_type: 'internal_member' },
+              { id: V, display_name: '이지훈', email: 'v@example.com', role_level: 'developer', actor_type: 'internal_member' },
+              { id: W, display_name: '박서연', email: 'w@example.com', role_level: 'user', actor_type: 'internal_member' },
+            ],
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('radio', { name: '모두' }));
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await within(dialog).findByRole('alert');
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 지정 2명')).toBeInTheDocument());
+
+    // Switching back to restricted shows 박서연 (added meanwhile) alongside 김민서.
+    fireEvent.click(within(dialog).getByRole('radio', { name: '지정한 사람만' }));
+    expect(within(dialog).getByText('박서연')).toBeInTheDocument();
+    expect(within(dialog).getByText('김민서')).toBeInTheDocument();
+
+    // Switch back to open and retry save: 박서연 must not be revoked.
+    fireEvent.click(within(dialog).getByRole('radio', { name: '모두' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(patches).toHaveLength(2));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
+    expect(revokes).toEqual([]);
+    expect(adds).toEqual([]);
+  });
+
+  it('first save applies only the admin own people delta against latest grants and skips changes already present', async () => {
+    const W = '00000000-0000-4000-8000-000000000008';
+    const G2 = '00000000-0000-4000-8000-000000000009';
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const revokes: string[] = [];
+    const adds: string[] = [];
+
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/revoke')) {
+          revokes.push(path);
+          return json({ id: G2, revoked_at: T3 });
+        }
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          const body = JSON.parse(String(init?.body)) as { actor_id: string };
+          adds.push(body.actor_id);
+          const created = { id: '00000000-0000-4000-8000-000000000010', actor_id: body.actor_id, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T3, expires_at: null };
+          currentGrants = [...currentGrants, created];
+          return json(created, 201);
+        }
+        if (path.includes('/permissions/grants')) return json({ items: currentGrants });
+        if (path.includes('/actors?')) {
+          return json({
+            actors: [
+              { id: U, display_name: '김민서', email: 'u@example.com', role_level: 'user', actor_type: 'internal_member' },
+              { id: V, display_name: '이지훈', email: 'v@example.com', role_level: 'developer', actor_type: 'internal_member' },
+              { id: W, display_name: '박서연', email: 'w@example.com', role_level: 'user', actor_type: 'internal_member' },
+            ],
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    // Admin only adds 이지훈 (never touches 김민서 or 박서연).
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+
+    // Meanwhile another admin removes 김민서 and adds 박서연.
+    currentGrants = [
+      { id: G2, actor_id: W, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T2, expires_at: null },
+    ];
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 지정 2명')).toBeInTheDocument());
+    // Only 이지훈 was added; 김민서 was not re-added and 박서연 was not revoked.
+    expect(adds).toEqual([V]);
+    expect(revokes).toEqual([]);
+  });
+
+  it('refuses save and disables editing when the system was archived meanwhile', async () => {
+    let archivedAtA: string | null = null;
+    const adds: string[] = [];
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          adds.push(path);
+          return json({}, 201);
+        }
+        if (path.includes('/managed-systems?')) {
+          return json({
+            items: [
+              { id: P, name: '플랫폼', voc_create_mode: 'open', archived_at: null, updated_at: T1 },
+              { id: A, name: '생산 분석', voc_create_mode: modeA, archived_at: archivedAtA, updated_at: updatedAtA },
+            ],
+            total: 2,
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '모두' }));
+
+    // Another admin archives the system meanwhile.
+    archivedAtA = T2;
+    updatedAtA = T2;
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('보관되어');
+    expect(within(dialog).getByText('보관된 시스템은 수정할 수 없습니다.')).toBeInTheDocument();
+    expect(within(dialog).getByText('미저장 · 모두')).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '저장' })).toBeDisabled();
+    expect(adds).toHaveLength(0);
+    expect(patches).toHaveLength(0);
+  });
+
+  it('retry after a confirmed add and mode 409 never repeats the confirmed add', async () => {
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const adds: string[] = [];
+    const original = fetch;
+    let staleOnce = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          const body = JSON.parse(String(init?.body)) as { actor_id: string };
+          adds.push(body.actor_id);
+          const created = { id: '00000000-0000-4000-8000-000000000010', actor_id: body.actor_id, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T2, expires_at: null };
+          currentGrants = [...currentGrants, created];
+          return json(created, 201);
+        }
+        if (method === 'PATCH' && staleOnce) {
+          staleOnce = false;
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          patches.push({ body, key: String((init?.headers as Record<string, string>)['Idempotency-Key']) });
+          updatedAtA = T2;
+          return json(
+            { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: T2 } },
+            409,
+          );
+        }
+        if (path.includes('/permissions/grants')) return json({ items: currentGrants });
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '모두' }));
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await within(dialog).findByRole('alert');
+    expect(adds).toEqual([V]);
+
+    // Retry save: confirmed add is not repeated, mode PATCH succeeds with T2.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
+    expect(adds).toEqual([V]);
+    expect(patches).toHaveLength(2);
+    expect(patches[1]?.body).toEqual({ voc_create_mode: 'open', expected_updated_at: T2 });
+  });
 });

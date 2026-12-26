@@ -23,7 +23,7 @@ import {
   useValidatedSubmit,
 } from '@ap/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
@@ -385,7 +385,7 @@ function EditDialog({
   onOpenChange: (v: boolean) => void;
   onCloseAutoFocus?: (event: Event) => void;
   onReregister: (target: ManagedSystemDto) => void;
-  onStale?: () => Promise<ManagedSystemDto | undefined>;
+  onStale?: (targetId: string) => Promise<ManagedSystemDto | undefined>;
   onSaved: () => Promise<void>;
 }) {
   if (!target) return null;
@@ -408,12 +408,18 @@ function EditForm({
   onOpenChange: (open: boolean) => void;
   onCloseAutoFocus: ((event: Event) => void) | undefined;
   onReregister: (target: ManagedSystemDto) => void;
-  onStale: (() => Promise<ManagedSystemDto | undefined>) | undefined;
+  onStale: ((targetId: string) => Promise<ManagedSystemDto | undefined>) | undefined;
   onSaved: () => Promise<void>;
 }) {
   // Snapshot the record the form started from so a background re-read does not silently hide a concurrent edit (#4821).
   const [base, setBase] = useState(target);
-  const [staleReload, setStaleReload] = useState<'idle' | 'loading' | 'failed'>('idle');
+  const [staleReload, setStaleReload] = useState<'idle' | 'loading' | 'failed' | 'retrying'>('idle');
+  const [reloadNotice, setReloadNotice] = useState<{ kind: 'loading' | 'failed' | 'loaded'; seq: number } | null>(null);
+  const mountedRef = useRef(true);
+  const reloadSeqRef = useRef(0);
+  const retryButtonRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const moveFocusAfterReloadRef = useRef(false);
   const errorId = `ms-edit-error-${target.slug}`;
   const isArchived = base.archived_at !== null;
   const [name, setName] = useState(target.name);
@@ -423,6 +429,22 @@ function EditForm({
     ownerSelection(target, 'reviewer'),
   );
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!moveFocusAfterReloadRef.current || staleReload !== 'idle') return;
+    moveFocusAfterReloadRef.current = false;
+    const selector = isArchived
+      ? `[data-testid="reregister-${target.slug}"]`
+      : `[data-testid="save-${target.slug}"]`;
+    formRef.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
+  }, [isArchived, staleReload, target.slug]);
 
   function applyFreshBase(prevBase: ManagedSystemDto, fresh: ManagedSystemDto) {
     setName((current) => (current === prevBase.name ? fresh.name : current));
@@ -442,33 +464,43 @@ function EditForm({
     setBase(fresh);
   }
 
-  function reloadStale(prevBase: ManagedSystemDto) {
-    setStaleReload('loading');
+  function reloadStale(prevBase: ManagedSystemDto, fromRetry = false) {
+    const seq = ++reloadSeqRef.current;
+    setStaleReload(fromRetry ? 'retrying' : 'loading');
+    setReloadNotice({ kind: 'loading', seq });
     if (!onStale) {
       setStaleReload('failed');
+      setReloadNotice({ kind: 'failed', seq });
       return;
     }
-    void onStale().then(
+    void onStale(target.id).then(
       (fresh) => {
+        if (!mountedRef.current || reloadSeqRef.current !== seq) return;
         if (fresh) {
+          if (retryButtonRef.current !== null && document.activeElement === retryButtonRef.current) {
+            moveFocusAfterReloadRef.current = true;
+          }
           applyFreshBase(prevBase, fresh);
           setStaleReload('idle');
+          setReloadNotice({ kind: 'loaded', seq });
         } else {
           setStaleReload('failed');
+          setReloadNotice({ kind: 'failed', seq });
         }
       },
       () => {
+        if (!mountedRef.current || reloadSeqRef.current !== seq) return;
         setStaleReload('failed');
+        setReloadNotice({ kind: 'failed', seq });
       },
     );
   }
 
   const dirty =
-    !isArchived &&
-    (name !== base.name ||
-      externalKey !== (base.external_key ?? '') ||
-      ownerSelectionValue(owner) !== ownerSelectionValue(ownerSelection(base)) ||
-      ownerSelectionValue(reviewer) !== ownerSelectionValue(ownerSelection(base, 'reviewer')));
+    name !== base.name ||
+    externalKey !== (base.external_key ?? '') ||
+    ownerSelectionValue(owner) !== ownerSelectionValue(ownerSelection(base)) ||
+    ownerSelectionValue(reviewer) !== ownerSelectionValue(ownerSelection(base, 'reviewer'));
   const updateMutation = useMutation({
     mutationFn: async () => {
       const body: UpdateManagedSystemBody = {};
@@ -492,10 +524,14 @@ function EditForm({
       edit.markSaved();
       setError(null);
       setStaleReload('idle');
+      setReloadNotice(null);
       await onSaved();
     },
     onError: (err) => {
-      if (err instanceof ApiError && err.code === 'conflict.stale_write') {
+      if (
+        err instanceof ApiError &&
+        (err.code === 'conflict.stale_write' || err.code === 'conflict.record_archived')
+      ) {
         setError(envelopeMessage(err));
         reloadStale(base);
         return;
@@ -519,7 +555,10 @@ function EditForm({
         : ADMIN_REGISTRY_COPY.nameRequired,
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
     onSubmitAttempt: () => {
-      if (staleReload === 'idle') setError(null);
+      if (staleReload === 'idle') {
+        setError(null);
+        setReloadNotice(null);
+      }
     },
     onSubmit: async () => {
       // The mutation's onError already publishes the field or form message.
@@ -549,7 +588,19 @@ function EditForm({
           <span className="font-mono text-xs">managed-system/{target.slug}</span>
         </DialogDescription>
       </DialogHeader>
-      <form {...edit.formProps} data-testid={`edit-managed-system-form-${target.slug}`} className="space-y-3">
+      <form
+        {...edit.formProps}
+        ref={(node) => {
+          formRef.current = node;
+          const surfaceRef = edit.formProps.ref;
+          if (typeof surfaceRef === 'function') surfaceRef(node);
+          else if (surfaceRef && 'current' in surfaceRef) {
+            (surfaceRef as { current: HTMLFormElement | null }).current = node;
+          }
+        }}
+        data-testid={`edit-managed-system-form-${target.slug}`}
+        className="space-y-3"
+      >
 
         <FormField id={`ms-edit-name-${target.slug}`} label="이름" required={!isArchived} requiredMark="text" error={edit.errors.name}>
           {(control) => (
@@ -576,7 +627,7 @@ function EditForm({
           knownActorPending={owner.kind === 'actor' && owner.id === base.default_owner_actor_id && actorsPending}
           managedSystemId={target.id}
           {...(edit.errors.owner ? { error: edit.errors.owner } : {})}
-          disabled={edit.pending}
+          disabled={isArchived || edit.pending}
           testId={`edit-default-owner-${target.slug}`}
         />
         <OwnerSelect
@@ -590,7 +641,7 @@ function EditForm({
           knownActorPending={reviewer.kind === 'actor' && reviewer.id === base.default_reviewer_actor_id && actorsPending}
           managedSystemId={target.id}
           {...(edit.errors.reviewer ? { error: edit.errors.reviewer } : {})}
-          disabled={edit.pending}
+          disabled={isArchived || edit.pending}
           testId={`edit-default-reviewer-${target.slug}`}
           reviewer
         />
@@ -609,19 +660,36 @@ function EditForm({
           )}
         </FormField>
         {error && (
-          <div className="flex items-center justify-between gap-2">
-            <p id={errorId} role="alert" data-testid={`row-error-${target.slug}`} className="text-sm text-accent-danger">
-              {error}
-            </p>
-            {staleReload === 'failed' && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => reloadStale(base)}
-              >
-                {MANAGED_SYSTEM_COPY.retry}
-              </Button>
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <p id={errorId} role="alert" data-testid={`row-error-${target.slug}`} className="text-sm text-accent-danger">
+                {error}
+              </p>
+              {(staleReload === 'failed' || staleReload === 'retrying') && (
+                <Button
+                  ref={retryButtonRef}
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  aria-busy={staleReload === 'retrying' || undefined}
+                  aria-disabled={staleReload === 'retrying' || undefined}
+                  className="shrink-0 aria-disabled:opacity-50"
+                  onClick={() => {
+                    if (staleReload !== 'retrying') reloadStale(base, true);
+                  }}
+                >
+                  {MANAGED_SYSTEM_COPY.retry}
+                </Button>
+              )}
+            </div>
+            {reloadNotice && (
+              <p key={reloadNotice.seq} role="status" className="text-xs text-text-muted">
+                {reloadNotice.kind === 'loading'
+                  ? '불러오는 중…'
+                  : reloadNotice.kind === 'failed'
+                    ? '최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.'
+                    : '최신 내용을 불러왔습니다.'}
+              </p>
             )}
           </div>
         )}

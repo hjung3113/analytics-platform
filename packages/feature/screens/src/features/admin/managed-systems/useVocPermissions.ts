@@ -32,6 +32,13 @@ async function fetchSystems(signal: AbortSignal): Promise<ManagedSystemDto[]> {
   }
 }
 
+type DraftDelta = { mode: VocMode; added: string[]; removed: string[] };
+
+const applyPeopleDelta = (basePeople: string[], added: string[], removed: string[]): string[] => [
+  ...basePeople.filter(p => !removed.includes(p)),
+  ...added.filter(p => !basePeople.includes(p)),
+];
+
 export function useVocPermissions() {
   const client = useQueryClient();
   const systems = useQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
@@ -39,13 +46,13 @@ export function useVocPermissions() {
   const admin = useWorkspaceAdmin();
   const denied = adminListDenied(admin, grants.error);
   const actors = useWorkspaceActors({ retry: false });
-  const [drafts, setDrafts] = useState<Record<string, VocSetting>>({});
+  const [draftDeltas, setDraftDeltas] = useState<Record<string, DraftDelta>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<Record<string, VocMode> | null>(null);
   const running = useRef(false);
-  // The mode and updated_at each draft started from; a save writes the mode only when the admin changed it (a concurrent change by someone else is kept, not reverted) and checks updated_at against the start value (#4821).
+  // The mode and updated_at each draft started from; a save writes the mode only when the admin changed it and checks updated_at against the start value. People need no baseline: the draft holds only the admin's own adds and removes (#4821).
   const baselines = useRef(new Map<string, { mode: VocMode; updatedAt: string | undefined }>());
   // The mode the last bulk wrote per system; undo applies only while the server still holds it.
   const applied = useRef<Record<string, VocMode>>({});
@@ -65,22 +72,47 @@ export function useVocPermissions() {
     mode: platform ? 'open' : systems.data?.find(s => s.id === id)?.voc_create_mode ?? 'open',
     people: [...new Set(scopedGrants(id).map(g => g.actor_id))],
   });
+  const drafts: Record<string, VocSetting> = Object.fromEntries(
+    Object.entries(draftDeltas).map(([id, delta]) => [
+      id,
+      { mode: delta.mode, people: applyPeopleDelta(saved(id).people, delta.added, delta.removed) },
+    ]),
+  );
   const known = (id: string) => systems.data?.some(system => system.id === id) === true;
   const ready = admin.allowed && systems.isSuccess && grants.isSuccess;
   const clearDraft = (id: string) => {
     baselines.current.delete(id);
-    setDrafts(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+    setDraftDeltas(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
     setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
   };
   const change = (id: string, setting: VocSetting) => {
     if (running.current) return;
+    const latestSaved = saved(id);
     if (!baselines.current.has(id)) {
       baselines.current.set(id, {
-        mode: saved(id).mode,
+        mode: latestSaved.mode,
         updatedAt: systems.data?.find(s => s.id === id)?.updated_at,
       });
     }
-    setDrafts(current => ({ ...current, [id]: setting }));
+    setDraftDeltas(current => {
+      const prev = current[id] ?? { mode: latestSaved.mode, added: [], removed: [] };
+      const currentPeople = applyPeopleDelta(latestSaved.people, prev.added, prev.removed);
+      const addedSet = new Set(prev.added);
+      const removedSet = new Set(prev.removed);
+      for (const actorId of setting.people) {
+        if (!currentPeople.includes(actorId)) {
+          removedSet.delete(actorId);
+          if (!latestSaved.people.includes(actorId)) addedSet.add(actorId);
+        }
+      }
+      for (const actorId of currentPeople) {
+        if (!setting.people.includes(actorId)) {
+          addedSet.delete(actorId);
+          if (latestSaved.people.includes(actorId)) removedSet.add(actorId);
+        }
+      }
+      return { ...current, [id]: { mode: setting.mode, added: [...addedSet], removed: [...removedSet] } };
+    });
   };
   const refresh = async () => {
     const [, freshSystems] = await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]);
@@ -113,18 +145,25 @@ export function useVocPermissions() {
   const editable = (id: string) => editableIn(systems.data, id);
   async function save(id: string, platform: boolean) {
     if (running.current || !ready || !canReadAdminLists(client) || platform || !editable(id)) return;
-    const draft = drafts[id];
-    if (!draft) return;
+    const delta = draftDeltas[id];
+    if (!delta) return;
     running.current = true; setBusy(true); setNotice('');
     const completed: string[] = [];
-    let step = '저장된 사람 확인';
+    let step = '시스템 상태 확인';
     try {
-      // Refresh before calculating the diff. A retry never repeats a confirmed add/revoke.
+      const latestBefore = await systems.refetch();
+      const serverBefore = latestBefore.data?.find(s => s.id === id);
+      if (latestBefore.isError || !serverBefore) throw latestBefore.error ?? new Error('시스템의 현재 등록 모드를 확인하지 못했습니다');
+      if (serverBefore.archived_at !== null) {
+        throw new ApiError(409, { code: 'conflict.record_archived', message: 'managed_system is archived' });
+      }
+      step = '저장된 사람 확인';
+      // Refresh before applying the admin's own people delta. A retry never repeats a confirmed add/revoke.
       const fresh = await grants.refetch();
       if (fresh.isError || !fresh.data || !canReadAdminLists(client)) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
       const current = fresh.data.filter(g => g.capability === 'voc.create' && g.managed_system_id === id && (g.expires_at === null || Date.parse(g.expires_at) > Date.now()));
-      const toAdd = draft.people.filter(actorId => !current.some(g => g.actor_id === actorId));
-      const toRemove = current.filter(g => !draft.people.includes(g.actor_id));
+      const toAdd = delta.added.filter(actorId => !current.some(g => g.actor_id === actorId));
+      const toRemove = current.filter(g => delta.removed.includes(g.actor_id));
       // An add/remove the refetch shows as done, or that the draft no longer wants, is over: its key must not outlive it (a later re-add is a new request).
       for (const intent of [...intents.current.keys()]) {
         if (intent.startsWith(`add:${id}:`) && !toAdd.includes(intent.slice(`add:${id}:`.length))) intents.current.delete(intent);
@@ -135,25 +174,35 @@ export function useVocPermissions() {
         const intent = `add:${id}:${actorId}`;
         await add.mutateAsync({ body: { actor_id: actorId, capability: 'voc.create', managed_system_id: id, reason: '시스템 VOC 등록 권한 설정' }, idempotencyKey: keyFor(intent) });
         intents.current.delete(intent); completed.push('사람 추가 1건');
+        setDraftDeltas(curr => {
+          const entry = curr[id];
+          return entry ? { ...curr, [id]: { ...entry, added: entry.added.filter(a => a !== actorId) } } : curr;
+        });
       }
       for (const grant of toRemove) {
         step = '사람 제거';
         const intent = `remove:${id}:${grant.id}`;
         await remove.mutateAsync({ kind: 'grants', id: grant.id, reason: '시스템 VOC 등록 권한 설정에서 제거', idempotencyKey: keyFor(intent) });
         intents.current.delete(intent); completed.push('사람 제거 1건');
+        setDraftDeltas(curr => {
+          const entry = curr[id];
+          return entry ? { ...curr, [id]: { ...entry, removed: entry.removed.filter(a => a !== grant.actor_id) } } : curr;
+        });
       }
       step = '등록 모드 저장';
       // Compare with the latest server mode, never the cached one; write it only when the admin changed it from where the draft started.
-      const latest = await systems.refetch();
+      const latest = toAdd.length > 0 || toRemove.length > 0 ? await systems.refetch() : latestBefore;
       const server = latest.data?.find(s => s.id === id);
       if (latest.isError || !server) throw latest.error ?? new Error('시스템의 현재 등록 모드를 확인하지 못했습니다');
+      if (server.archived_at !== null) {
+        throw new ApiError(409, { code: 'conflict.record_archived', message: 'managed_system is archived' });
+      }
       const baseline = baselines.current.get(id);
-      const changedByAdmin = draft.mode !== (baseline?.mode ?? draft.mode);
+      const changedByAdmin = delta.mode !== (baseline?.mode ?? delta.mode);
       let kept = false;
-      if (server.voc_create_mode !== draft.mode) {
+      if (server.voc_create_mode !== delta.mode) {
         if (changedByAdmin) {
-          const updated = await patchMode(id, draft.mode, baseline?.updatedAt);
-          baselines.current.set(id, { mode: updated.voc_create_mode ?? draft.mode, updatedAt: updated.updated_at });
+          await patchMode(id, delta.mode, baseline?.updatedAt);
           completed.push('등록 모드 저장');
         }
         else kept = true;

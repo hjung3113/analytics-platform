@@ -445,8 +445,10 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
     expect(screen.getByTestId('name-input-tableau')).toHaveAttribute('readonly');
     expect(screen.getByTestId('external-key-input-tableau')).toHaveValue('ext-archived');
 
-    // Archived form is clean on close.
+    // Closing with unsaved input still asks before discarding even after the record becomes archived (C4).
     fireEvent.keyDown(screen.getByTestId('ms-edit-dialog'), { key: 'Escape' });
+    const discard = await screen.findByRole('button', { name: '버리기' });
+    fireEvent.click(discard);
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 
@@ -522,4 +524,78 @@ describe('ManagedSystemsDialogs stale write (#4821)', () => {
       await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
     },
   );
+
+  it('C9: retry button keeps focus and busy state while reading, keeps focus on failure, and moves focus to Save with status announcement on success', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/managed-systems/default-candidates')) return json({ owners: [], reviewers: [] });
+        if (init?.method === 'PATCH') {
+          return json(
+            { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: T2 } },
+            409,
+          );
+        }
+        return json({}, 500);
+      }),
+    );
+
+    let attempt = 0;
+    let resolveAttempt!: (value: ManagedSystemDto | undefined) => void;
+    const onStale = vi.fn(() => {
+      attempt += 1;
+      if (attempt === 1) return Promise.resolve(undefined);
+      return new Promise<ManagedSystemDto | undefined>((resolve) => {
+        resolveAttempt = resolve;
+      });
+    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <EditDialog
+          target={baseSystem}
+          resolvedActors={[]}
+          actorsPending={false}
+          onOpenChange={() => {}}
+          onReregister={() => {}}
+          onSaved={async () => {}}
+          onStale={onStale}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(await screen.findByTestId('name-input-tableau'), { target: { value: 'Tableau Mine' } });
+    fireEvent.click(screen.getByTestId('save-tableau'));
+
+    const retryButton = await screen.findByRole('button', { name: '다시 시도' });
+    retryButton.focus();
+    expect(document.activeElement).toBe(retryButton);
+
+    // Trigger retry 1 (will fail): button stays in place with busy state and focus.
+    fireEvent.click(retryButton);
+    expect(retryButton).toBeInTheDocument();
+    expect(retryButton).toHaveAttribute('aria-busy', 'true');
+    expect(retryButton).toHaveAttribute('aria-disabled', 'true');
+    expect(document.activeElement).toBe(retryButton);
+
+    // Fail retry 1: button keeps focus and status announces failure.
+    resolveAttempt(undefined);
+    await waitFor(() => expect(retryButton).not.toHaveAttribute('aria-busy', 'true'));
+    expect(document.activeElement).toBe(retryButton);
+    expect(screen.getByText('최신 내용을 불러오지 못했습니다. 지금 보이는 내용은 그대로입니다.')).toHaveAttribute('role', 'status');
+
+    // Trigger retry 2 (will succeed): button stays busy with focus, then moves focus to Save and announces success.
+    fireEvent.click(retryButton);
+    expect(retryButton).toHaveAttribute('aria-busy', 'true');
+    expect(document.activeElement).toBe(retryButton);
+
+    resolveAttempt({ ...baseSystem, external_key: 'ext-fresh', updated_at: T2 });
+    await waitFor(() =>
+      expect(screen.getByTestId('save-tableau')).not.toHaveAttribute('aria-disabled', 'true'),
+    );
+    expect(document.activeElement).toBe(screen.getByTestId('save-tableau'));
+    expect(screen.getByText('최신 내용을 불러왔습니다.')).toHaveAttribute('role', 'status');
+  });
 });

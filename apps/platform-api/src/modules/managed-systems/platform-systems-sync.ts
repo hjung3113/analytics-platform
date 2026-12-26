@@ -118,7 +118,8 @@ async function findActiveByKey(tx: Tx, workspaceId: string, key: string) {
         isNull(managedSystems.archivedAt),
       ),
     )
-    .limit(1);
+    .limit(1)
+    .for('update');
   return rows[0];
 }
 
