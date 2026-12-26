@@ -9,7 +9,7 @@ import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useEndpointWatchSnapshot, useHostPlatformSelector } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatformSelector, useScreenSessionGeneration } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -546,7 +546,12 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const { rowLockReason } = p;
   const isRowLocked = useMemo(() => rowLockReason && ((row: T) => !!rowLockReason(row)), [rowLockReason]);
   const knownSelection = useKnownSelection<T>(tableContext.selection, { rows: p.rows ?? data.rows, getRowId: p.getRowId, isRowLocked, dropMissing: !!rowSelection && !p.rowsLoading });
-  const selectionState = useTableSelection<T>({ enabled: selectable, withholding, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok', isRowLocked }, knownSelection);
+  const selectionState = useTableSelection<T>(
+    isRowLocked
+      ? { enabled: selectable, withholding, selectAllResults: false, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok', isRowLocked }
+      : { enabled: selectable, withholding, selectAllResults: !!p.selectAllResults, rows: data.rows, getRowId: p.getRowId, total: data.total, resultOk: shown?.outcome === 'ok' },
+    knownSelection,
+  );
   const { selectedIds, rowSelection: effectiveSelection } = selectionState;
   const selectedCount = selectionState.count;
   const { headerState, clear: clearSelection } = selectionState;
@@ -699,9 +704,10 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
       return Math.max(1, Math.floor(((port?.clientHeight ?? 0) - sticky) / rowHeight));
     },
   });
-  // What the bar holds (a result with row names, an undo) belongs to one reader and Context; a page-owned `filterKey` only empties the selection.
-  const [appliedContext, readerId, , sessionRevision] = contextKey;
-  const readerIdentity = JSON.stringify([appliedContext, readerId, sessionRevision]);
+  // What the bar holds (a result with row names, an undo) belongs to one Kernel session generation and Context; a page-owned `filterKey` only empties the selection.
+  const sessionGeneration = useScreenSessionGeneration();
+  const [appliedContext] = contextKey;
+  const readerIdentity = JSON.stringify([appliedContext, sessionGeneration]);
   const hiddenSelected = groupedItems ? rows.filter(r => r.getIsSelected()).length - groupedItems.filter(it => it.kind === 'row' && it.row.getIsSelected()).length : 0;
   const { rows: givenRows, getRowId } = p;
   const visibleSelectedIds = useMemo(() => {
