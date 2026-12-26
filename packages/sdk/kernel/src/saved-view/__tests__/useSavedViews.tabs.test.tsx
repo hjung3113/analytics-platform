@@ -1985,6 +1985,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           vi.spyOn(store, 'update').mockImplementation((id, patch, opts) => new Promise(resolve => {
             pending.push({ run: async () => resolve(await origUpdate(id, patch, opts)), fail: () => resolve({ ok: false, reason: 'unavailable' }) });
           }));
+          const one = charts('chart-1');
           const two = charts('chart-1', 'chart-2');
           const three = charts('chart-1', 'chart-2', 'chart-3');
           const four = charts('chart-1', 'chart-2', 'chart-3', 'chart-4');
@@ -2006,6 +2007,14 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             await act(async () => { if (fail) pending[idx]!.fail(); else await pending[idx]!.run(); });
             await quiet();
           };
+          // Under Plan A, Save As reaches panels only when shown, same mount, unmoved and not cancelled.
+          // #1 is always moved (because #2 bumped intent). #2 reaches panels if overwrite, or if saveAs while shown on same mount.
+          const secondReaches = order !== 'newer-refused' && (
+            pair[1] === 'overwrite'
+            || where === 'same-mount'
+            || (where === 'newer-shown-older-hidden' && order === 'newer-first')
+          );
+          const firstReaches = pair[0] === 'overwrite';
 
           if (order === 'newer-first') {
             await deliver(1);
@@ -2015,9 +2024,17 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             await deliver(0);
             await act(async () => { await p1; });
             if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
-            // Newer (#2, three) wins; if editAfter (four), panels stay unsaved; otherwise unsavedPanels is null.
-            expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
-            expect(keptCtrl.state().stored).toEqual(three);
+            if (secondReaches) {
+              expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
+              expect(keptCtrl.state().stored).toEqual(three);
+            } else if (firstReaches) {
+              // #2 Save As reached nothing, so it did not block #1 overwrite!
+              expect(keptCtrl.state().stored).toEqual(two);
+              expect(views.unsavedPanels).toBe('costly');
+            } else {
+              expect(keptCtrl.state().stored).toEqual(one);
+              expect(views.unsavedPanels).toBe('costly');
+            }
           } else if (order === 'older-first') {
             await deliver(0);
             await act(async () => { await p1; });
@@ -2026,10 +2043,18 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             await deliver(1);
             await act(async () => { await p2; });
             if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
-            expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
-            expect(keptCtrl.state().stored).toEqual(three);
+            if (secondReaches) {
+              expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
+              expect(keptCtrl.state().stored).toEqual(three);
+            } else if (firstReaches) {
+              expect(keptCtrl.state().stored).toEqual(two);
+              expect(views.unsavedPanels).toBe('costly');
+            } else {
+              expect(keptCtrl.state().stored).toEqual(one);
+              expect(views.unsavedPanels).toBe('costly');
+            }
           } else {
-            // Newer refused: older (#1, two) still applies!
+            // Newer refused: older (#1) applies only if it is an overwrite (saveAs #1 was moved by #2).
             await deliver(1, true);
             await act(async () => { await p2; });
             if (where === 'newer-hidden-older-returned') await show('a', at('1'));
@@ -2037,8 +2062,8 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             await deliver(0);
             await act(async () => { await p1; });
             if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
-            expect(keptCtrl.state().stored).toEqual(two);
-            expect(views.unsavedPanels).toBe('costly'); // three !== two
+            expect(keptCtrl.state().stored).toEqual(firstReaches ? two : one);
+            expect(views.unsavedPanels).toBe('costly');
           }
           // Selection never moves when Save As arrives while hidden or after a tab return.
           if ((where === 'both-hidden' || where === 'newer-hidden-older-returned') && pair[1] === 'saveAs') expect(views.selected?.view.id).toBe('chart');
@@ -2208,14 +2233,13 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             vi.spyOn(store, 'save').mockRejectedValueOnce(new Error('boom'));
             await act(async () => { await views.saveAs({ name: 'x', kind: 'menu-view' }); });
           } else if (mode === 'declined-callback') {
-            // Later Save As lands while hidden and the host's onViewIdChange returns false -> tabWork.send returns false, takenSeq is not advanced
+            // Later Save As lands while shown and the host's onViewIdChange returns false -> takenSeq is not advanced
             const origSave = store.save.bind(store);
             let releaseSave = () => {};
             const waits = new Promise<void>(done => { releaseSave = done; });
             store.save = async draft => { await waits; store.save = origSave; return origSave(draft); };
             let pSave!: Promise<unknown>;
             act(() => { pSave = views.saveAs({ name: 'declined-cb', kind: 'menu-view' }); });
-            await open('b', at('2'));
             declineNext = true;
             await act(async () => { releaseSave(); await pSave; });
             await quiet();
@@ -2229,7 +2253,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           }
           await releaseOver();
           await act(async () => { await pOver; });
-          if (mode === 'declined-callback') await show('a', at('1'));
           expect(ctrl.state().stored).toEqual(two);
           expect(ctrl.state().heldBy).toBe('chart');
         });
@@ -2293,7 +2316,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict' }, beforeCalls, 1]);
         });
 
-        it('T15 (Q6): custom host whose current() omits viewId still gets restored to its previous viewId on late Save As while hidden', async () => {
+        it('T15 (Q6): custom host whose current() omits viewId receives nothing on late Save As while hidden and one clean call on late overwrite', async () => {
           const store = createFakeSavedViewStore([view(menuId)]);
           const calls: { viewId: string | null; stored: unknown; created: unknown }[] = [];
           const lifetime = {};
@@ -2338,9 +2361,21 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           await open('b', at('2'));
           await act(async () => { releaseSave(); await p; });
           await quiet();
-          expect(calls.length).toBe(2);
-          expect(calls[0]!.created).toBe(false);
-          expect(calls[1]).toEqual({ viewId: 'chart', stored: undefined, created: false });
+          // Plan A: late Save As while hidden changes nothing on panels.
+          expect(calls).toEqual([]);
+          // Now return and verify a late overwrite while hidden notifies the host in ONE call with 'chart' (never a spurious null).
+          await show('a', at('1'));
+          const origUpdate = store.update.bind(store);
+          let releaseUpdate = () => {};
+          const updateWaits = new Promise<void>(done => { releaseUpdate = done; });
+          store.update = async (...args) => { await updateWaits; return origUpdate(...args); };
+          let po!: Promise<unknown>;
+          act(() => { po = views.saveToSelected(); });
+          await open('b', at('2'));
+          await act(async () => { releaseUpdate(); await po; });
+          await quiet();
+          expect(calls).toHaveLength(1);
+          expect(calls[0]).toMatchObject({ viewId: 'chart', created: false });
         });
 
         it('T16 (Table B): overwrite/overwrite on two records, closed tab, and answer-wrote-none', async () => {

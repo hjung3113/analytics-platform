@@ -1013,7 +1013,7 @@ describe('live tabs (#4523)', () => {
     ['an overwrite, then a chart edited', 'overwrite', { after: () => panels.edit(madeChart('two', 'amount')) }, true, [ONE, TWO, ADDED], 'costly'],
     ['an overwrite that fails', 'overwrite', { reply: 'failed' }, true, [ONE, TWO, ADDED], 'costly'],
     ['an overwrite that conflicts', 'overwrite', { reply: 'conflict' }, true, [ONE, TWO, ADDED], 'costly'],
-    ['a new view, with another one selected', 'new', {}, false, [ONE, TWO, ADDED], null],
+    ['a new view, with another one selected: it reaches no panels', 'new', {}, true, [ONE, TWO, ADDED], 'costly'],
     ['a new view, then another chart', 'new', { after: () => panels.addChart(madeChart('later')) }, true, [ONE, TWO, ADDED, 'saved-instance-later'], 'costly'],
   ])('answered in a hidden tab: %s', async (_name, kind, { reply, after }, asks, left, unsaved) => {
     const { answer } = await saving(kind, reply);
@@ -1022,7 +1022,7 @@ describe('live tabs (#4523)', () => {
     expect([slots(), views.selected?.view.id, views.unsavedPanels]).toEqual([left, 'view', unsaved]);
   });
 
-  it('a new view saved with none selected holds the panels of the hidden tab', async () => {
+  it('a new view saved with none selected does not reach the panels of the hidden tab', async () => {
     const store = createFakeSavedViewStore([]);
     await mount('', { rules: PINNED }, store, true);
     await act(async () => { panels.addChart(madeChart('chart')); });
@@ -1034,9 +1034,9 @@ describe('live tabs (#4523)', () => {
     await leaveAndReturn(async () => {
       expect(reloadAsks()).toBe(true);
       await act(async () => { go(); await new Promise(done => setTimeout(done, 0)); });
-      expect(reloadAsks()).toBe(false);
+      expect(reloadAsks()).toBe(true);
     });
-    expect([slots(), views.unsavedPanels]).toEqual([[ADDED], null]);
+    expect([slots(), views.unsavedPanels]).toEqual([[ADDED], 'costly']);
   });
 
   it('a save answered after its hidden tab was closed counts when the tab is opened again', async () => {

@@ -101,7 +101,7 @@ const stored = (store: Store): Record<Part, string> => {
 const madeIn = (panels: string) => (JSON.parse(panels) as MenuViewPanels['instances']).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'confirm', 'refuse', 'openPrompt', 'answerPrompt', 'unmountPage', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'saveAs', 'confirm', 'refuse', 'openPrompt', 'answerPrompt', 'unmountPage', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
   always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
@@ -130,14 +130,14 @@ async function play(order: readonly Act[]): Promise<string[]> {
    * `own` as of the last own one that went through, `known` as of the last pick or conflict the person saw. `cameWith`: the column groups the screen came with or
    * saved last, and `cameFrom` the whole copy. To have those back is no news to it. `renamed`: case (c). `swapped`: the store took the place of the other, and the record still has the number `at` of the store `from`.
    */
-  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
+  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), saveNew: store.save.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
   const sides = [sideOf(createFakeSavedViewStore([viewOf('one', '1')])), sideOf(createFakeSavedViewStore([viewOf('two', '5')]))] as const;
   let side: ReturnType<typeof sideOf> = sides[0];
   side.entered = true;
-  /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
+  /** What a store was sent and has not answered: `press` for an overwrite, `saveAs` for a new copy, none for a new name. */
   type Wrote = 'these' | 'other' | 'none';
   type Press = { panels: string; wrote: Wrote; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
-  type Sent = { of: typeof side; press: Press | null; wrote: Wrote; panels: string; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
+  type Sent = { of: typeof side; kind: 'overwrite' | 'saveAs' | 'rename'; press: Press | null; wrote: Wrote; panels: string; record: number; visit: number; sentAddress: string; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
   const waiting: Sent[] = [];
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
@@ -147,6 +147,18 @@ async function play(order: readonly Act[]): Promise<string[]> {
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
   for (const of of sides) {
+    of.store.save = draft => new Promise((done, reject) => {
+      if (of !== side) wrong.push('sent Save As to a store that was replaced');
+      const capturedPanels = draft.kind === 'menu-view' ? serializePanels(draft.panels) : '';
+      const wrote: Wrote = draft.kind === 'menu-view' && outlet ? 'these' : 'none';
+      let result: Awaited<ReturnType<Store['save']>>;
+      const sent: Sent = {
+        of, kind: 'saveAs', press: null, wrote, panels: capturedPanels, record, visit, sentAddress: window.location.pathname + window.location.search,
+        stored: false, went: false, done: () => done(result), fail: () => reject(new Error('offline')),
+        store: async () => { sent.stored = true; result = await of.saveNew(draft); sent.went = result.ok; },
+      };
+      waiting.push(sent);
+    });
     of.store.update = (...args) => new Promise((done, reject) => {
       if (of !== side) wrong.push('sent to a store that was replaced');
       const [, patch, { expectedVersion }] = args, press = 'context' in patch ? making : null, { swapped } = of;
@@ -154,7 +166,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (press && waiting.some(other => other.press !== null && other.of === of && other.press.record === record)) wrong.push('two overwrites in flight for one record');
       const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
-      const sent: Sent = { of, press, wrote: press ? ('panels' in patch ? press.wrote : 'none') : 'none', panels: press?.panels ?? '', record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
+      const sent: Sent = { of, kind: press ? 'overwrite' : 'rename', press, wrote: press ? ('panels' in patch ? press.wrote : 'none') : 'none', panels: press?.panels ?? '', record, visit, sentAddress: window.location.pathname + window.location.search, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
         const beforeVersion = of.store.rows.get('chart')!.version;
@@ -199,12 +211,22 @@ async function play(order: readonly Act[]): Promise<string[]> {
   const numberIsHigher = (of: typeof side) => of.swapped !== null && of.swapped.at >= of.store.rows.get('chart')!.version;
   const land = async (sent: Sent) => {
     waiting.splice(waiting.indexOf(sent), 1);
+    const beforeHolder = views.selected?.view.id ?? null;
+    const beforeGraph = outlet ? serializePanels(shown.panels) : null;
+    const beforeGuard = views.unsavedPanels;
+    const saveAsMoved = sent.kind === 'saveAs' && (hidden || sent.visit !== visit || sent.of !== side || sent.sentAddress !== window.location.pathname + window.location.search);
     await act(async () => {
       if (!sent.stored) await sent.store();
-      if (!sent.press && sent.went && !hidden && sent.visit === visit && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
+      if (sent.kind === 'rename' && sent.went && !hidden && sent.visit === visit && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
       sent.done();
     });
     await quiet();
+    // Table B: a Save As answering after move, hide, return or store swap changes no holder, graph or guard.
+    if (saveAsMoved) {
+      if ((views.selected?.view.id ?? null) !== beforeHolder) wrong.push('moved Save As changed selected holder');
+      if (outlet && serializePanels(shown.panels) !== beforeGraph) wrong.push('moved Save As changed graph');
+      if (views.unsavedPanels !== beforeGuard) wrong.push('moved Save As changed unsavedPanels guard');
+    }
   };
   const lose = async (sent: Sent) => {
     waiting.splice(waiting.indexOf(sent), 1);
@@ -265,6 +287,10 @@ async function play(order: readonly Act[]): Promise<string[]> {
           if (result.ok && mine.visit === visit) handedPanels = null;
         });
       }).finally(() => { making = null; });
+    },
+    saveAs: () => {
+      // Sent with isCurrent: () => false so a cancelled Save As never hijacks the selection of the 'chart' record under test, while exercising Table B's cancelled/moved Save As cells.
+      return move(() => { void views.saveAs({ name: `copy-${count}`, kind: 'menu-view', isCurrent: () => false }); });
     },
     confirm: async () => {
       const of = side;

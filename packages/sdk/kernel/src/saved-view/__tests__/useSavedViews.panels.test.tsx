@@ -1473,7 +1473,7 @@ it('a screen that ignores handed panels asks on the first save, sends nothing wi
   await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 3, panels: edited } } }); });
 });
 
-it('T12 (H5): late Save As after page key change while a condition set is open never passes the condition set ID as viewId', async () => {
+it('T12 (H5): late Save As after page key change while a condition set is open changes nothing on panels', async () => {
   const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: {} });
   const store = createFakeSavedViewStore([row(), cond]);
   const calls: (string | null)[] = [];
@@ -1498,7 +1498,99 @@ it('T12 (H5): late Save As after page key change while a condition set is open n
   // Change a page key so unmoved() is false while Save As is in flight
   act(() => { platform.setPage({ q: 'changed' }); });
   await act(async () => { answer(); await pending; });
-  expect(calls.length).toBeGreaterThan(0);
-  expect(calls.at(-1)).toBeNull();
-  expect(calls).not.toContain('cond');
+  expect(calls).toEqual([]);
+});
+
+it('IMPL5-callback: onViewIdChange accepts returning callbacks, refuses only literal false, and missing callback counts as not taken', async () => {
+  // Compile-time type check: callbacks that returned values on main still compile.
+  type Callback = NonNullable<Parameters<typeof useSavedViewPanels>[0]['onViewIdChange']>;
+  const arr: (string | null)[] = [];
+  const map = new Map<string | null, boolean>();
+  const _pushCb: Callback = id => arr.push(id);
+  const _mapCb: Callback = id => map.set(id, true);
+  const _falseCb: Callback = () => false;
+  const _voidCb: Callback = () => {};
+  expect([typeof _pushCb, typeof _mapCb, typeof _falseCb, typeof _voidCb]).toEqual(['function', 'function', 'function', 'function']);
+
+  // Runtime check: 0 / '' / null / undefined count as taken; only literal false refuses; missing callback counts as not taken.
+  const store = createFakeSavedViewStore([row()]);
+  const lifetime = {};
+  let mode: 'missing' | 'false' | 'zero' = 'missing';
+  const taken: (string | null)[] = [];
+  let rerenderHost = () => {};
+  let setVal!: (v: MenuViewPanels | null) => void;
+  function Host() {
+    const [val, sv] = useState<MenuViewPanels | null>(null);
+    const [, bump] = useState(0);
+    setVal = sv;
+    rerenderHost = () => bump(n => n + 1);
+    useSavedViewPanels({
+      value: val,
+      lifetime,
+      onOpen: o => { if (o !== 'unreadable') sv(o); },
+      ...(mode === 'missing' ? {} : {
+        onViewIdChange: (id: string | null) => {
+          taken.push(id);
+          return mode === 'false' ? false : 0;
+        },
+      }),
+    });
+    return null;
+  }
+  await mount({ store, registrations: 0, children: <><Platform /><Host /></> });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  const origUpdate = store.update.bind(store);
+  const origSave = store.save.bind(store);
+  const g1 = gate();
+  const g2 = gate();
+  store.update = async (...args) => { await g1.waits; return origUpdate(...args); };
+  store.save = async draft => { await g2.waits; return origSave(draft); };
+
+  // 1. Missing callback: Save As (#2) arrives while callback is absent -> not taken, so earlier overwrite (#1) still delivers once callback is installed.
+  let p1!: Promise<unknown>, p2!: Promise<unknown>;
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-missing', kind: 'menu-view' }); });
+  await act(async () => { g2.answer(); await p2; });
+  expect(taken).toEqual([]);
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  await act(async () => { g1.answer(); await p1; });
+  expect(taken).toEqual([null]); // condition/selection moved to copy-missing, overwrite delivers (null, edited, false)
+
+  // 2. Literal false vs falsy 0: returning 0 counts as taken (blocks earlier overwrite), returning false does not.
+  taken.length = 0;
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  taken.length = 0;
+  const g3 = gate(), g4 = gate();
+  store.update = async (...args) => { await g3.waits; return origUpdate(...args); };
+  store.save = async draft => { await g4.waits; return origSave(draft); };
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-zero', kind: 'menu-view' }); });
+  await act(async () => { g4.answer(); await p2; });
+  expect(taken).toHaveLength(1); // 0 was taken!
+  await act(async () => { g3.answer(); await p1; });
+  expect(taken).toHaveLength(1); // earlier overwrite blocked because 0 counted as taken!
+
+  // 3. Literal false refuses and does NOT block earlier overwrite.
+  taken.length = 0;
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  taken.length = 0;
+  const g5 = gate(), g6 = gate();
+  store.update = async (...args) => { await g5.waits; return origUpdate(...args); };
+  store.save = async draft => { await g6.waits; return origSave(draft); };
+  mode = 'false';
+  act(() => { rerenderHost(); });
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-false', kind: 'menu-view' }); });
+  await act(async () => { g6.answer(); await p2; });
+  expect(taken).toHaveLength(1); // called and returned false -> not taken
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  await act(async () => { g5.answer(); await p1; });
+  expect(taken).toHaveLength(2); // earlier overwrite delivered!
 });

@@ -507,7 +507,7 @@ it('FIX3 1b: reordered or defaulted query values ask nothing when returning to a
   expect([questions(), chartsOnScreen()]).toEqual([[], 2]);
 });
 
-it('FIX3 3: older Save As reply after newer Save As reply while hidden keeps newer binding and both stored copies', async () => {
+it('FIX3 3: Save As replies arriving while hidden change no saved mark, order or guard and keep both stored copies', async () => {
   const pending: { run: () => Promise<unknown> }[] = [];
   const origSave = store.save.bind(store);
   vi.spyOn(store, 'save').mockImplementation(draft => new Promise(resolve => {
@@ -522,17 +522,77 @@ it('FIX3 3: older Save As reply after newer Save As reply while hidden keeps new
   let p2!: Promise<unknown>;
   act(() => { p2 = views.saveAs({ name: 'Copy 2', kind: 'menu-view' }); });
   await newTab();
-  // Deliver newer (#2) first while A is hidden.
+  // Deliver newer (#2) first while A is hidden: Save As changes nothing on kept panels, so reload guard stays.
   await act(async () => { await pending[1]!.run(); await p2; });
   await settle();
   const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
-  expect(unload()).toBe(false);
-  // Deliver older (#1) second while A is still hidden.
+  expect(unload()).toBe(true);
+  // Deliver older (#1) second while A is still hidden: guard still stays.
   await act(async () => { await pending[0]!.run(); await p1; });
   await settle();
-  expect(unload()).toBe(false);
-  // Return to tab A: all 3 charts present and not unsaved; both copies remain in store.
+  expect(unload()).toBe(true);
+  // Return to tab A: all 3 charts present and still unsaved; both copies remain in store.
   await click(cards()[0]!);
-  expect([questions(), chartsOnScreen(), views.unsavedPanels]).toEqual([[], 3, null]);
+  expect([questions(), chartsOnScreen(), views.unsavedPanels]).toEqual([[], 3, 'costly']);
   expect([...store.rows.values()].map(r => r.name)).toEqual(expect.arrayContaining(['Copy 1', 'Copy 2']));
+});
+
+it('IMPL5-1: cancelled Save As answering after leaving tab leaves post-overwrite chart unsaved and guarded, and binds the earlier overwrite', async () => {
+  const origUpdate = store.update.bind(store);
+  let releaseUpdate!: () => Promise<void>;
+  vi.spyOn(store, 'update').mockImplementation((...args) => new Promise(resolve => {
+    releaseUpdate = async () => { resolve(await origUpdate(...args)); };
+  }));
+  const origSave = store.save.bind(store);
+  let releaseSave!: () => Promise<void>;
+  vi.spyOn(store, 'save').mockImplementation((...args) => new Promise(resolve => {
+    releaseSave = async () => { resolve(await origSave(...args)); };
+  }));
+
+  // 1. Make a chart and send an overwrite (held).
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  await saveOver(true);
+
+  // 2. Make another chart and send Save As from the real Shell dialog (held).
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(3);
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  await click(await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/)));
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'Cancelled Copy' } });
+  fireEvent.click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(releaseSave).toBeDefined(); });
+
+  // 3. Cancel the Save As dialog and confirm discarding it.
+  fireEvent.click(dialog.getByRole('button', { name: '취소' }));
+  const discardDialog = await screen.findByRole('alertdialog');
+  const confirmBtn = within(discardDialog).getAllByRole('button').find(b => !/취소|닫기|계속/.test(b.textContent ?? ''));
+  expect(confirmBtn).toBeDefined();
+  await click(confirmBtn!);
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+
+  // 4. Leave the tab.
+  await newTab();
+  expect(cards()[1]!.getAttribute('aria-selected')).toBe('true');
+
+  // 5. Deliver Save As first, then the earlier overwrite second.
+  const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+  await act(async () => { await releaseSave(); });
+  await settle();
+  expect(unload()).toBe(true);
+
+  await act(async () => { await releaseUpdate(); });
+  await settle();
+  expect(unload()).toBe(true);
+
+  // 6. Return to source tab: 3rd chart stays unsaved and guarded; earlier overwrite (v2, 2 charts) is bound.
+  await click(cards()[0]!);
+  expect(chartsOnScreen()).toBe(3);
+  expect(views.unsavedPanels).toBe('costly');
+  const row = store.rows.get('Chart')!;
+  expect(row.version).toBe(2);
+  expect(row.kind === 'menu-view' ? row.panels?.instances.length : null).toBe(2);
+  // Overwrite loss is null because the open record bound v2.
+  expect(views.startSave().overwrite().loss).toBeNull();
 });

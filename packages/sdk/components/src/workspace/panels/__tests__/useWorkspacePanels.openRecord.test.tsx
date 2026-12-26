@@ -498,6 +498,8 @@ describe('IMPL4 red tests (#4523)', () => {
     // Now release the view restore
     await step(() => { releaseList(); });
     expect(shownIds()).toEqual(['held', 'first', 'added']);
+    expect(views.unsavedPanels).toBe('costly');
+    expect(views.selected?.view.id).toBe('view');
   });
 
   it('T11 (H4): edited following list panel reopened bare by its address asks before dropping the edit', async () => {
@@ -610,5 +612,189 @@ describe('IMPL4 red tests (#4523)', () => {
     await step(() => { tabs.activate('a', '/mars/demo?s=unread123'); });
     expect(leave).not.toBeNull();
     await step(() => { leave!.cancel(); });
+  });
+});
+
+describe('IMPL5 red tests (#4523)', () => {
+  it('IMPL5-2: period changed, chart made, Save As, tab left and returned before list read, Save As answers, list read completes -> chart stays unsaved', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+    await make(chart('made'));
+    const releaseSaveAs = await slowSaveAs(store);
+    await make(chart('extra'));
+    await hide();
+    const origList = store.list.bind(store);
+    let releaseList = () => {};
+    const listWaits = new Promise<void>(done => { releaseList = done; });
+    store.list = async (...args) => { await listWaits; store.list = origList; return origList(...args); };
+    await show();
+    await releaseSaveAs();
+    await step(() => { releaseList(); });
+    expect(shownIds()).toEqual(['held', 'made', 'extra']);
+    expect(views.unsavedPanels).toBe('costly');
+  });
+
+  it('IMPL5-3a: as IMPL5-2 but every chart on screen is in the Save As answer -> chart stays and is unsaved', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+    await make(chart('made'));
+    const releaseSaveAs = await slowSaveAs(store);
+    await hide();
+    const origList = store.list.bind(store);
+    let releaseList = () => {};
+    const listWaits = new Promise<void>(done => { releaseList = done; });
+    store.list = async (...args) => { await listWaits; store.list = origList; return origList(...args); };
+    await show();
+    await releaseSaveAs();
+    await step(() => { releaseList(); });
+    expect(shownIds()).toEqual(['held', 'made']);
+    expect(views.unsavedPanels).toBe('costly');
+  });
+
+  describe('IMPL5-3b: Table B2 at workspace level with layout viewId cleared by period change', () => {
+    it('B2 row 1 (unsaved: something, heldBy: selected view): stored panels do not replace it', async () => {
+      const store = await mount([viewOf(HELD)]);
+      await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+      expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', null]));
+      await make(chart('made'));
+      await hide();
+      await theirs(store, [chart('held', 'cost')]);
+      await show();
+      expect(shownIds()).toEqual(['held', 'made']);
+      expect(views.unsavedPanels).toBe('costly');
+    });
+
+    it('B2 row 2 (unsaved: nothing, heldBy: selected view): stored panels replace it', async () => {
+      const store = await mount([viewOf(HELD)]);
+      await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+      expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', null]));
+      await hide();
+      await theirs(store, [chart('held', 'cost')]);
+      await show();
+      expect(panels!.graph?.instances).toEqual([chart('held', 'cost')]);
+      expect(views.unsavedPanels).toBeNull();
+    });
+
+    it('B2 row 3 (unsaved: nothing, heldBy: another view): stored panels do not replace it', async () => {
+      const OTHER_GRAPH: MenuViewPanels = { version: 1, instances: [chart('other-held')] };
+      const store = await mount([viewOf(HELD), viewOf(OTHER_GRAPH, 'other')]);
+      await open('other');
+      await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+      expect(panels!.workspace.scope).toBe(JSON.stringify(['MEM', null]));
+      await hide();
+      // Simulate the tab's selected view being 'view' when returning to the arrangement held by 'other'.
+      for (let i = 0; i < sessionStorage.length; i += 1) {
+        const key = sessionStorage.key(i)!;
+        if (sessionStorage.getItem(key) === 'other') sessionStorage.setItem(key, 'view');
+      }
+      await show();
+      expect(views.selected?.view.id).toBe('view');
+      expect(shownIds()).toEqual(['other-held']);
+      expect(panels!.graph?.instances).toEqual([chart('other-held')]);
+    });
+
+    it('B2 row 4 (unsaved: nothing, heldBy: nothing, untouched declared panels left before first read): stored panels replace it', async () => {
+      const store = await mount([viewOf(HELD)]);
+      const addr = window.location.pathname + window.location.search;
+      act(() => root.unmount());
+      root = createRoot(document.createElement('div'));
+      const origList = store.list.bind(store);
+      let releaseFirstList = () => {};
+      const firstListWaits = new Promise<void>(done => { releaseFirstList = done; });
+      let holdList = true;
+      store.list = async (...args) => {
+        if (holdList) await firstListWaits;
+        return origList(...args);
+      };
+      const session = testSession(['analytics:view']);
+      const adapter = testAdapter({ session: () => session });
+      window.history.replaceState(null, '', addr);
+      await step(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Frame depth={2} drawsPanels /></PlatformProvider></I18nProvider>));
+      await step(() => { tabs.setSeveral(true); });
+      // Panels have not received the view yet (heldBy = null, unsaved = null).
+      expect(shownIds()).toEqual([]);
+      // Leave tab before first read completes, then return and let the list complete.
+      await hide();
+      holdList = false;
+      releaseFirstList();
+      await show();
+      expect(shownIds()).toEqual(['held']);
+      expect(views.unsavedPanels).toBeNull();
+    });
+  });
+
+  describe('IMPL5-4: overwrite (v2) vs stale list read (v1) after tab leave and return', () => {
+    const CASES = (['before-answer', 'after-answer', 'after-answer-same-tick'] as const).flatMap(readTiming =>
+      (['one-chart', 'edited-after-send'] as const).flatMap(chartCase =>
+        (['same-period', 'period-changed'] as const).map(periodCase => [readTiming, chartCase, periodCase] as const),
+      ),
+    );
+
+    it.each(CASES)('read %s, %s, %s: v1 list never replaces v2 panels or drops a chart', async (readTiming, chartCase, periodCase) => {
+      const store = await mount([viewOf(HELD)]);
+      if (periodCase === 'period-changed') {
+        await go(() => { platform.setGlobal({ to: '2026-11-03T00:00:00' }); });
+      }
+      await make(chart('new'));
+      // Intercept store.update so we can release it directly without settling React effects first in 'after-answer-same-tick'.
+      const origUpdate = store.update.bind(store);
+      let releaseUpdate = () => {};
+      const updateWaits = new Promise<void>(done => { releaseUpdate = done; });
+      let updateDone!: Promise<unknown>;
+      store.update = (...args) => {
+        store.update = origUpdate;
+        updateDone = (async () => { await updateWaits; return origUpdate(...args); })();
+        return updateDone as ReturnType<Store['update']>;
+      };
+      await step(() => { void views.saveToSelected(); });
+      if (chartCase === 'edited-after-send') {
+        await step(() => { panels!.edit(chart('new', 'cost')); });
+      }
+      await hide();
+
+      // Intercept store.list so the list read started on show() captures v1 immediately, and resolves when we release it.
+      const origList = store.list.bind(store);
+      const releases: (() => void)[] = [];
+      let intercepted = 0;
+      store.list = async (...args) => {
+        intercepted += 1;
+        if (intercepted <= 2) {
+          const snapshot = await origList(...args);
+          await new Promise<void>(done => { releases.push(done); });
+          return snapshot;
+        }
+        return origList(...args);
+      };
+      const releaseStaleList = () => { releases.splice(0).forEach(fn => fn()); };
+
+      await show();
+      expect(releases.length).toBeGreaterThan(0);
+
+      if (readTiming === 'before-answer') {
+        await step(() => { releaseStaleList(); });
+        await step(async () => { releaseUpdate(); await updateDone; });
+      } else if (readTiming === 'after-answer') {
+        await step(async () => { releaseUpdate(); await updateDone; });
+        await step(() => { releaseStaleList(); });
+      } else {
+        // Release update, await its promise (so deliverPanels + publishChange run), then release stale list in the same act BEFORE effect cleanup cancels it.
+        await act(async () => {
+          releaseUpdate();
+          await updateDone;
+          releaseStaleList();
+        });
+        expect(shownIds()).toEqual(['held', 'new']);
+        await settle();
+      }
+
+      expect(shownIds()).toEqual(['held', 'new']);
+      if (chartCase === 'edited-after-send') {
+        expect(panels!.graph?.instances).toEqual([chart('held'), chart('new', 'cost')]);
+        expect(views.unsavedPanels).toBe('costly');
+      } else {
+        expect(panels!.graph?.instances).toEqual([chart('held'), chart('new')]);
+        expect(views.unsavedPanels).toBeNull();
+      }
+    });
   });
 });

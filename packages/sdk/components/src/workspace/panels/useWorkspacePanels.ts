@@ -11,7 +11,7 @@ import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelecti
 export type PanelStatus = 'ready' | 'pending' | 'denied';
 /** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
 export type DepthOf = (pageParam: (key: string) => string | null) => number | undefined;
-type WorkspacePanelsStepOptions =
+export type WorkspacePanelsStepOptions =
   | {
     /** The step of the screen, for panels whose role or lifetime depends on it. */
     depth?: number;
@@ -277,11 +277,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   useLayoutEffect(() => { keepWork(panels, now); });
   useSavedViewPanels({
     staysInTab: work !== null && refusedEdit === undefined,
-    // Panels nobody changed open from their view again, which another tab can have saved since. Those another view holds than the selected one stay.
-    resumed: () => {
-      const { viewId, heldBy, unsaved } = latest();
-      return resumed.current && (unsaved !== null || (viewId !== null && heldBy !== null && viewId !== heldBy));
-    },
+    resumed: () => resumed.current,
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
     unsaved,
@@ -296,8 +292,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      // An overwrite or the second half of a late Save As (`created === false`) is no view reaching the panels: the selected one still follows.
-      if (created === true || (stored === undefined && created === undefined)) resumed.current = false;
+      if (stored === undefined || created) resumed.current = false;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });

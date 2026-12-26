@@ -436,7 +436,7 @@ function useSavedViewController(
     const kept = readRecord(view.id);
     const handed = view.kind === 'menu-view' ? savedPanelsSlot(view, scopeId)[PANELS_SLOT] : null;
     const running = kept?.running;
-    const keepingPanels = view.kind === 'menu-view' && panelSlots !== undefined && panelSlots.keepsSlot(PANELS_SLOT, PANELS_SLOT, handed);
+    const keepingPanels = view.kind === 'menu-view' && panelSlots !== undefined && panelSlots.keepsSlot(PANELS_SLOT, PANELS_SLOT, handed, view.id);
     const sameRunningArrangement = running?.lifetime !== undefined && panelSlots?.lifetimeOf(PANELS_SLOT, PANELS_SLOT) === running.lifetime;
     const runningMatchesHanded = running?.panels === undefined || jsonEqual(running.panels, handed);
     const canContinueKept = kept !== null && kept.revision === revision && kept.scopeId === scopeId && view.version >= kept.version
@@ -942,11 +942,6 @@ function useSavedViewController(
     const openedAt = opens.current;
     const changed = watchPanels();
     const holder = () => panelSlots?.heldBy(PANELS_SLOT, PANELS_SLOT) ?? null;
-    /** The selected menu view ID on a shown screen, or `null` for none or a condition set (never give a condition set's ID to panels). */
-    const selectedMenuViewId = (): string | null => {
-      const current = live.current.selected;
-      return current?.view.kind === 'menu-view' ? current.view.id : null;
-    };
     /** Whether the menu view this start saved still holds the panels. Null until one is saved with a receipt. */
     let holds: (() => boolean) | null = null;
     let action = intent.current;
@@ -1080,11 +1075,13 @@ function useSavedViewController(
             ? isNewest(result.value.view)
             : result.value.view.version >= (versions.get(result.value.view.id) ?? result.value.view.version);
           if (newestVersion && (!shownNow || opens.current === openedAt || holder() === view.id)) {
+            const selectedForTab = shownNow
+              ? live.current.selectedId === view.id
+              : key === null || readSelected(key, paneId, userId, menuId, live.current.host.registry, takesEarlier).id === view.id;
             const tabWork = app?.internal.tabWork;
             const delivered = deliverPanels(receipt, {
-              viewId: view.id,
+              viewId: selectedForTab ? view.id : null,
               opens: false,
-              ...(shownNow && { selected: selectedMenuViewId() }),
             }, {
               slots: panelSlots,
               work: workPlace && tabWork ? answer => tabWork.send(workPlace, answer) : null,
@@ -1137,17 +1134,13 @@ function useSavedViewController(
           publishChange();
           const { view } = result.value;
           const shownNow = !stale(at);
-          const newest = shownNow
-            ? isNewest(view)
-            : view.version >= (versions.get(view.id) ?? view.version);
           if (shownNow) {
-            const current = input.isCurrent?.() ?? true;
-            if (unmoved() && current) {
+            if (unmoved() && (input.isCurrent?.() ?? true)) {
               settleHandover(entryGen);
               if (view.kind === 'condition-set') {
                 panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-              } else if (receipt && newest && !records.ended) {
-                const delivered = deliverPanels(receipt, { viewId: view.id, opens: true, selected: selectedMenuViewId() }, {
+              } else if (receipt && isNewest(view) && !records.ended) {
+                const delivered = deliverPanels(receipt, { viewId: view.id, opens: true }, {
                   slots: panelSlots,
                   work: null,
                   unmovedHost: () => true,
@@ -1164,25 +1157,10 @@ function useSavedViewController(
               if (view.kind !== 'custom-group') takeContent(view, scopeId);
               recordFresh(at, result.value);
               deliverSelection({ kind: 'select', id: view.id });
-            } else if (current && receipt && newest && !records.ended) {
-              deliverPanels(receipt, { viewId: view.id, opens: false, selected: selectedMenuViewId() }, {
-                slots: panelSlots,
-                work: null,
-                unmovedHost: () => false,
-              });
-              holds = () => false;
             } else if (receipt) {
               holds = () => false;
             }
             refresh();
-          } else if (receipt && newest && !records.ended) {
-            const tabWork = app?.internal.tabWork;
-            deliverPanels(receipt, { viewId: view.id, opens: false }, {
-              slots: panelSlots,
-              work: workPlace && tabWork ? answer => tabWork.send(workPlace, answer) : null,
-              unmovedHost: () => false,
-            });
-            holds = () => false;
           } else if (receipt) {
             holds = () => false;
           }
@@ -1190,7 +1168,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, paneId, tab.key, app, settleHandover]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, paneId, tab.key, app, settleHandover, key, userId, menuId, takesEarlier]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);

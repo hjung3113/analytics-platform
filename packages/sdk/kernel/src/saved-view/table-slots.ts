@@ -6,7 +6,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => boolean | void; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -30,7 +30,10 @@ function sameValue(left: unknown, right: unknown): boolean {
 /** What the view holds for a slot, as the slot would show it. */
 const projected = (entry: Slot, saved: unknown) => entry.project ? entry.project(saved as never) : saved;
 /** Whether the slot brought back values of its own that the view does not hold. The view takes nothing from them; what equals it just opens. */
-const keeps = (entry: Slot, saved: unknown): boolean => entry.resumed === true && !sameValue(entry.value, projected(entry, saved));
+const keeps = (entry: Slot, saved: unknown, viewId: string): boolean => {
+  if (entry.resumed !== true || sameValue(entry.value, projected(entry, saved))) return false;
+  return Boolean(entry.unsaved) || (entry.heldBy != null && entry.heldBy !== viewId);
+};
 
 /** Internal field/key mechanism: a typed host hook owns each field's validation and compatibility. */
 function createScreenSlots(endedEdits: WeakSet<object>) {
@@ -68,7 +71,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     const beforeLifetime = accepted.at(-1)?.lifetime;
     let kept = false;
     for (const entry of accepted) {
-      if (reentry && keeps(entry, values[key])) { kept = true; entry.onViewIdChange?.(viewId); }
+      if (reentry && keeps(entry, values[key], viewId)) { kept = true; entry.onViewIdChange?.(viewId); }
       else entry.apply(values[key] as never, viewId);
     }
     if (!handed) return;
@@ -78,8 +81,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     checkAwaiting();
   };
   /** A view that brings its own values for a field ends the edits made there before: they belong to what was open until now (#4592). */
-  const endEdits = (field: string, values: Record<string, unknown> | undefined, reentry: boolean) => {
-    for (const [key, entries] of fields.get(field) ?? []) for (const entry of entries) if (entry.edit && !(reentry && keeps(entry, values?.[key]))) endedEdits.add(entry.edit);
+  const endEdits = (field: string, values: Record<string, unknown> | undefined, reentry: boolean, viewId: string) => {
+    for (const [key, entries] of fields.get(field) ?? []) for (const entry of entries) if (entry.edit && !(reentry && keeps(entry, values?.[key], viewId))) endedEdits.add(entry.edit);
   };
   return {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
@@ -128,9 +131,9 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       const entry = fields.get(field)?.get(key)?.at(-1);
       return entry !== undefined && sameValue(entry.value, projected(entry, saved));
     },
-    keepsSlot(field: string, key: string, saved: unknown): boolean {
+    keepsSlot(field: string, key: string, saved: unknown, viewId: string): boolean {
       const entry = fields.get(field)?.get(key)?.at(-1);
-      return entry !== undefined && keeps(entry, saved);
+      return entry !== undefined && keeps(entry, saved, viewId);
     },
     lifetimeOf: (field: string, key: string): object | undefined => fields.get(field)?.get(key)?.at(-1)?.lifetime,
     staysInTab: (field: string): boolean => [...(fields.get(field)?.values() ?? [])].flat().some(entry => entry.staysInTab === true),
@@ -148,7 +151,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     },
     /** `handed` runs once a registration has given the handed value back as its registered value (or kept its own on re-entry). */
     apply(viewId: string, values: Record<string, Record<string, unknown> | undefined>, handed?: (how: 'applied' | 'kept') => void) {
-      for (const [field, value] of Object.entries(values)) endEdits(field, value, false);
+      for (const [field, value] of Object.entries(values)) endEdits(field, value, false, viewId);
       applied = { token: {}, viewId, fields: values, consumed: new Set(), reentry: false, handed, awaiting: null };
       for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
     },
@@ -158,7 +161,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
      */
     restore(viewId: string, values: Record<string, Record<string, unknown> | undefined>, handed?: (how: 'applied' | 'kept') => void) {
       if (applied?.viewId !== viewId) {
-        for (const [field, value] of Object.entries(values)) endEdits(field, value, true);
+        for (const [field, value] of Object.entries(values)) endEdits(field, value, true, viewId);
         applied = { token: {}, viewId, fields: values, consumed: new Set(), reentry: true, handed, awaiting: null };
         for (const [field, keys] of fields) for (const key of keys.keys()) applyKey(field, key);
         return;
@@ -166,7 +169,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       const current = applied;
       for (const [field, value] of Object.entries(values)) {
         if (Object.hasOwn(current.fields, field)) continue;
-        endEdits(field, value, true);
+        endEdits(field, value, true, viewId);
         current.fields[field] = value;
         current.reentry = true;
         current.handed = handed;
@@ -186,7 +189,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       } else {
         entry = entries.at(-1);
       }
-      if (!entry?.takeSave) return null;
+      if (!entry) return null;
+      if (!entry.takeSave) return false;
       return entry.takeSave(answer);
     },
     changeViewId(field: string, key: string, viewId: string | null, stored?: unknown) {

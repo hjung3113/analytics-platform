@@ -91,7 +91,7 @@ const shownGraph = () => serializePanels(panels?.graph);
 const madeIn = (json: string) => (JSON.parse(json) as PanelInstance[]).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['make', 'editChart', 'edit', 'regroup', 'save', 'leave'],
+  shown: ['make', 'editChart', 'edit', 'regroup', 'save', 'saveAs', 'leave'],
   hidden: ['return', 'returnSameDepth', 'returnOtherDepth', 'close', 'reopen'],
   always: ['stored', 'answer', 'theirPanels', 'theirCondition', 'theirGroups'],
 } as const;
@@ -109,6 +109,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
   panels = null;
   const store = createFakeSavedViewStore([viewOf()]);
   const write = store.update.bind(store);
+  const saveNew = store.save.bind(store);
   const wrong: string[] = [];
 
   let theirs = 0, own = 0, known = 0;
@@ -116,28 +117,43 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let cameWith = stored(store).t;
   /** Charts the person made or edited in tab A that they never agreed to lose, keyed by id -> serialized instance. */
   const madeCharts = new Map<string, string>();
-  /** Chart IDs certified as saved by a taken answer whose `wrote` was `'these'`. */
-  const takenSavedIds = new Set<string>();
+  /** Chart IDs certified as saved by a taken answer whose `wrote` was `'these'`, mapped to the serialized instance that was saved. */
+  const takenSaved = new Map<string, string>();
 
   type Wrote = 'these' | 'other' | 'none';
-  type Sent = { stored: boolean; went: boolean; wrote: Wrote; panels: string; record: number; visit: number; known: number; accepted: boolean; confirmedVersion: number | null; store: () => Promise<void>; done: () => void };
+  type Sent = { kind: 'overwrite' | 'saveAs'; stored: boolean; went: boolean; wrote: Wrote; panels: string; record: number; visit: number; sentAddress: string; known: number; accepted: boolean; confirmedVersion: number | null; store: () => Promise<void>; done: () => void };
   const waiting: Sent[] = [];
   let makingConfirmed: number | null = null;
+  let makingGraph: string | null = null;
   let record = 0, visit = 0, behind = false, closed = false, hidden = false, count = 0;
   let address = HOME;
   let last = '';
   let handedPanels: string | null = null;
   let takenPanels = true;
 
+  store.save = draft => new Promise(done => {
+    const capturedGraph = makingGraph ?? shownGraph();
+    const wrote: Wrote = draft.kind === 'menu-view' ? 'these' : 'none';
+    let result: Awaited<ReturnType<Store['save']>>;
+    const sent: Sent = {
+      kind: 'saveAs', stored: false, went: false, wrote, panels: capturedGraph, record, visit, sentAddress: window.location.pathname + window.location.search,
+      known, accepted: false, confirmedVersion: null,
+      store: async () => { sent.stored = true; result = await saveNew(draft); sent.went = result.ok; },
+      done: () => done(result),
+    };
+    waiting.push(sent);
+  });
+
   store.update = (...args) => new Promise(done => {
     const [, patch] = args;
     const isOverwrite = 'context' in patch;
-    if (isOverwrite && waiting.some(w => w.record === record)) wrong.push('sent two overwrites for one record');
-    const capturedGraph = shownGraph();
+    if (isOverwrite && waiting.some(w => w.kind === 'overwrite' && w.record === record)) wrong.push('sent two overwrites for one record');
+    const capturedGraph = makingGraph ?? shownGraph();
     const wrote: Wrote = !isOverwrite || !('panels' in patch) ? 'none' : 'these';
     let result: Awaited<ReturnType<Store['update']>>;
     const sent: Sent = {
-      stored: false, went: false, wrote, panels: capturedGraph, record, visit, known, accepted: behind || waiting.some(w => w.record !== record), confirmedVersion: makingConfirmed,
+      kind: 'overwrite', stored: false, went: false, wrote, panels: capturedGraph, record, visit, sentAddress: window.location.pathname + window.location.search,
+      known, accepted: behind || waiting.some(w => w.kind === 'overwrite' && w.record !== record), confirmedVersion: makingConfirmed,
       store: async () => {
         sent.stored = true;
         const before = stored(store);
@@ -177,10 +193,25 @@ async function play(order: readonly Act[]): Promise<string[]> {
 
   const land = async (sent: Sent) => {
     waiting.splice(waiting.indexOf(sent), 1);
+    const beforeHolder = views.selected?.view.id ?? null;
+    const beforeGraph = hidden ? null : shownGraph();
+    const beforeGuard = hidden ? null : views.unsavedPanels;
     await act(async () => { if (!sent.stored) await sent.store(); sent.done(); });
     await quiet();
+    if (sent.kind === 'saveAs') {
+      // Cancelled Save As (isCurrent: () => false) or moved/hidden Save As changes no holder, graph or guard.
+      if (!hidden) {
+        if ((views.selected?.view.id ?? null) !== beforeHolder) wrong.push('Save As changed holder unexpectedly');
+        if (shownGraph() !== beforeGraph) wrong.push('Save As changed graph unexpectedly');
+        if (views.unsavedPanels !== beforeGuard) wrong.push('Save As changed unsavedPanels guard unexpectedly');
+      }
+      return;
+    }
     if (sent.went && sent.wrote === 'these') {
-      for (const inst of JSON.parse(sent.panels) as MenuViewPanels['instances']) takenSavedIds.add(inst.id);
+      for (const inst of JSON.parse(sent.panels) as MenuViewPanels['instances']) {
+        const serialized = JSON.stringify(inst);
+        if (madeCharts.get(inst.id) === serialized) takenSaved.set(inst.id, serialized);
+      }
     }
   };
 
@@ -192,7 +223,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const found = currentInstances.find(instance => instance.id === id);
       if (!found) wrong.push(`made chart ${id} disappeared without agreement`);
       else if (JSON.stringify(found) !== expected) wrong.push(`made chart ${id} lost its edited setting`);
-      else if (views.unsavedPanels === null && !takenSavedIds.has(id)) wrong.push(`made chart ${id} marked saved without a taken 'these' answer`);
+      else if (views.unsavedPanels === null && takenSaved.get(id) !== expected) wrong.push(`made chart ${id} marked saved without a matching taken 'these' answer`);
     }
     const serialized = shownGraph();
     unseen = unseen.filter(({ part, value }) => {
@@ -214,22 +245,29 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (!target) return;
       const updated = chart(target.id, `m${count}`);
       madeCharts.set(target.id, JSON.stringify(updated));
-      takenSavedIds.delete(target.id);
+      takenSaved.delete(target.id);
       await move(() => { panels!.edit(updated); });
     },
     edit: () => move(() => { platform.setPage({ q: `e${count}` }); }),
     regroup: () => move(() => { regroup(groups(`g${count}`)); }),
     save: () => {
-      const runs = waiting.some(w => w.record === record);
-      const mineKnown = known, mineRecord = record, mineAccepted = behind || waiting.some(w => w.record !== record);
+      const runs = waiting.some(w => w.kind === 'overwrite' && w.record === record);
+      const mineKnown = known, mineRecord = record, mineAccepted = behind || waiting.some(w => w.kind === 'overwrite' && w.record !== record);
+      makingGraph = shownGraph();
       return move(() => {
         void views.saveToSelected().then(result => {
           last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
           if ((last === 'saving') !== runs) wrong.push(`expected saving=${runs}, got ${last}`);
           if (last === 'conflict' && !mineAccepted && theirs === Math.max(mineKnown, own)) wrong.push('(ii) conflicted with oneself');
-          if (result.ok && mineRecord === record) behind = waiting.some(w => w.record !== record);
+          if (result.ok && mineRecord === record) behind = waiting.some(w => w.kind === 'overwrite' && w.record !== record);
         });
-      });
+      }).finally(() => { makingGraph = null; });
+    },
+    saveAs: () => {
+      makingGraph = shownGraph();
+      return move(() => {
+        void views.saveAs({ name: `copy-${count}`, kind: 'menu-view', isCurrent: () => false });
+      }).finally(() => { makingGraph = null; });
     },
     leave: async () => {
       address = window.location.pathname + window.location.search;
@@ -242,7 +280,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       await move(() => { tabs.forget('a'); tabs.holdTabs(['b'], ['a']); });
       closed = true;
       record += 1;
-      if (waiting.length > 0) behind = true;
+      if (waiting.some(w => w.kind === 'overwrite')) behind = true;
     },
     reopen: async () => {
       if (!closed) return;
@@ -278,7 +316,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const currentDepth = depthOf(k => new URLSearchParams(address.split('?')[1] ?? '').get(k));
       if (currentDepth !== 2) return;
       // Only newly made unpinned charts (`made*`) are dropped by a depth change; `held` is inView and survives (`model.ts:427`).
-      const hasUnsavedMade = [...madeCharts.keys()].some(id => id.startsWith('made') && !takenSavedIds.has(id));
+      const hasUnsavedMade = [...madeCharts.entries()].some(([id, expected]) => id.startsWith('made') && takenSaved.get(id) !== expected);
       await move(() => { tabs.activate('a', OTHER_DEPTH_OLDER); });
       if (leave !== null) {
         // Stay leaves hidden charts intact.

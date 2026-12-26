@@ -54,7 +54,7 @@ export function useSavedViewPanels(options: {
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
-  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. */
+  /** A committed save binds the mounted panels to the saved menu view. Clearing the selection or opening a condition set only detaches the selection: what holds the panels still does. The first argument is the selected menu view. Returning literal `false` declines the save answer. */
   onViewIdChange?(
     viewId: string | null,
     /**
@@ -63,9 +63,9 @@ export function useSavedViewPanels(options: {
      * at the start, so a panel closed since is told apart from another one that took its id (#4733).
      */
     stored?: MenuViewPanels | null,
-    /** `true` when this save made the view, `false` when it wrote over one (#4680) or when `stored` is left out as the second half of a save answer restoring the previous view ID. Left out: no save. */
+    /** `true` when this save made the view, `false` when it wrote over one (#4680). Left out: no save. */
     created?: boolean,
-  ): boolean | void;
+  ): unknown;
 }): void {
   const app = useContext(AppContext);
   const host = useHostPlatformOptional();
@@ -83,35 +83,12 @@ export function useSavedViewPanels(options: {
   const screen = route ? screenName(route.menu.id, route.params) : null;
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
-  const lastViewId = useRef<string | null>(null);
   const takeSave = useCallback((answer: PanelAnswer): boolean => {
     const current = committed.current;
     if (answer.lifetime !== undefined && current.lifetime !== answer.lifetime) return false;
-    const snapshot = current.current?.();
-    const previous = answer.selected !== undefined ? answer.selected : snapshot?.viewId !== undefined ? snapshot.viewId : lastViewId.current;
-    const holder = snapshot?.heldBy ?? null;
     const call = current.onViewIdChange;
-    if (!call) return true;
-    if (answer.opens) {
-      const ok = call(answer.viewId, answer.stored, true) !== false;
-      if (ok) lastViewId.current = answer.viewId;
-      return ok;
-    }
-    if (previous === answer.viewId) {
-      const ok = call(answer.viewId, answer.stored, false) !== false;
-      if (ok) lastViewId.current = answer.viewId;
-      return ok;
-    }
-    if (previous === null && holder === answer.viewId) {
-      const ok = call(null, answer.stored, false) !== false;
-      if (ok) lastViewId.current = null;
-      return ok;
-    }
-    const ok = call(answer.viewId, answer.stored, false) !== false;
-    if (!ok) return false;
-    call(previous, undefined, false);
-    lastViewId.current = previous;
-    return true;
+    if (!call) return false;
+    return call(answer.viewId, answer.stored, answer.opens) !== false;
   }, []);
   // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
   useLayoutEffect(() => {
@@ -149,11 +126,8 @@ export function useSavedViewPanels(options: {
         get unsaved() { return unsavedNow(); },
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },
-        apply: (outcome, viewId) => { lastViewId.current = viewId; committed.current.onOpen(outcome, viewId); },
-        onViewIdChange: (viewId, stored, created) => {
-          lastViewId.current = viewId;
-          return committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created);
-        },
+        apply: (outcome, viewId) => { committed.current.onOpen(outcome, viewId); },
+        onViewIdChange: (viewId, stored, created) => committed.current.onViewIdChange?.(viewId, stored as MenuViewPanels | null | undefined, created),
         takeSave,
         // Panels that cannot be read, and a list of none, open as the declared ones, so those are what an untouched screen is compared with (#4493).
         project: outcome => outcome === 'unreadable' || outcome?.instances?.length === 0 ? null : outcome,
