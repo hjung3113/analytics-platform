@@ -334,6 +334,205 @@ describe.each([
     const first = screen.getAllByTestId('entry-body')[0];
     expect(first?.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
   });
+
+  it.each([
+    ['the only page while focus stays on the button', undefined, false],
+    ['a page with more behind it while focus stays on the button', 'p2', false],
+    ['the only page after focus falls to body during the read', undefined, true],
+  ])('moves focus to the first arrived entry when retrying a failed first read brings %s', async (_case, cursor, blurDuringRead) => {
+    answers = { '': new Error('first read failed') };
+    mount([], false);
+    await screen.findByRole('alert');
+
+    const next = held();
+    answers[''] = next.promise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+    if (blurDuringRead) {
+      retry.blur();
+      expect(document.body).toHaveFocus();
+    } else {
+      expect(retry).toHaveFocus();
+    }
+
+    await next.release(page(entries(6, 5), cursor));
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(6);
+  });
+
+  it('keeps focus in the conversation when retrying a failed first read succeeds with an empty list', async () => {
+    answers = { '': new Error('first read failed') };
+    const { container } = mount([], false);
+    await screen.findByRole('alert');
+
+    answers[''] = page([]);
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(screen.getByText('아직 대화가 없습니다.')).toBeInTheDocument();
+    expect(document.body).not.toHaveFocus();
+    expect(container).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('keeps focus on the top retry button when retrying a failed first read fails again', async () => {
+    answers = { '': new Error('first read failed') };
+    mount([], false);
+    await screen.findByRole('alert');
+
+    let rejectRetry: (error: Error) => void = () => undefined;
+    const retryPromise = new Promise<ConversationPage>((_resolve, reject) => {
+      rejectRetry = reject;
+    });
+    answers[''] = retryPromise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+    expect(retry).toHaveFocus();
+
+    await act(async () => {
+      rejectRetry(new Error('first read failed again'));
+      await retryPromise.catch(() => undefined);
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: RETRY })).not.toHaveAttribute('aria-disabled'));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(retry).toHaveFocus();
+  });
+
+  it('leaves focus alone when the person moved it elsewhere while retrying a failed first read', async () => {
+    answers = { '': new Error('first read failed') };
+    mount([], false);
+    await screen.findByRole('alert');
+
+    const next = held();
+    answers[''] = next.promise;
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(apiRequest).toHaveBeenCalledTimes(2));
+
+    const composer = screen.getByRole('textbox', { name: 'composer' });
+    composer.focus();
+
+    await next.release(page(entries(6, 5)));
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(composer).toHaveFocus();
+  });
+
+  it('leaves focus alone when a failed first read succeeds from a read not started by the retry button', async () => {
+    answers = { '': new Error('first read failed') };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Timeline vocId={VOC_ID} inline={[]} hasMore={false} />
+        <input aria-label="composer" />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole('alert');
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+
+    answers[''] = page(entries(6, 5));
+    await act(async () => {
+      await client.refetchQueries();
+    });
+
+    await waitFor(() => expect(shown()).toEqual([6, 5]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('uses the first remaining earlier visible entry as the reference when a retry brings newer and older entries', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4), false);
+    await screen.findByRole('alert');
+
+    // 6 is the first earlier visible entry still present, so 3 (after it) takes focus, not the newer top entry 7.
+    answers[''] = page(entries(7, 5, 4, 3));
+    const retry = screen.getByRole('button', { name: RETRY });
+    retry.focus();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('moves focus to the first older entry when the first read failed and pressing the control brings a newer top entry too', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    answers = { '': page(entries(7, 6, 5, 4, 3)) };
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('moves focus to the first older entry when the control is pressed while the first read is held and brings a newer top entry too', async () => {
+    const first = held();
+    answers = { '': first.promise };
+    mount(entries(6, 5, 4));
+    await settled();
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await first.release(page(entries(7, 6, 5, 4, 3)));
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('moves focus to the first older entry from the next-page retry button after the first read failed and pressing the control also failed', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    const retry = await waitFor(() => {
+      const button = screen.getByRole('button', { name: RETRY });
+      expectAfterLastEntry(button);
+      return button;
+    });
+
+    answers = { '': page(entries(7, 6, 5, 4, 3)) };
+    retry.focus();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('falls back to the last entry when the answer after a failed first read brings only a newer top entry and nothing older', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    answers = { '': page(entries(7, 6, 5, 4)) };
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(4);
+  });
 });
 
 describe('conversation surfaces', () => {

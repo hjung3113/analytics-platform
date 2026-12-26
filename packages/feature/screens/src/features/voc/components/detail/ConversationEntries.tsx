@@ -105,11 +105,14 @@ interface EntryListState {
   order: ReadingOrder;
   /** `answer-first`: earlier entries wait behind the control until it is pressed. Null once it was. */
   startId: string | null;
+  /** True while a first-page refetch started by the top retry button is in flight. */
+  retryingFirstPage: boolean;
 }
 
 interface Snapshot {
   /** The control that holds focus. */
   control: HTMLElement | undefined;
+  isFirstPageRetry: boolean;
   oldestShown: Element | null;
   oldestTop: number;
 }
@@ -195,11 +198,13 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   private readonly list = React.createRef<HTMLElement>();
   private readonly loadMore = React.createRef<HTMLButtonElement>();
   private readonly retryNextPage = React.createRef<HTMLButtonElement>();
+  private readonly retryFirstPage = React.createRef<HTMLButtonElement>();
 
   // The start stays where it was when the list opened: a newer answer joins at the end and hides nothing.
   override state: EntryListState = {
     order: this.props.order ?? 'newest-first',
     startId: this.props.order === 'answer-first' ? (mergeEntries(this.props).find(isStaffAnswer)?.id ?? null) : null,
+    retryingFirstPage: false,
   };
 
   private get answerFirst(): boolean {
@@ -212,12 +217,20 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   }
 
   override getSnapshotBeforeUpdate(): Snapshot {
-    const control = [this.loadMore.current, this.retryNextPage.current].find(
+    const pagingControl = [this.loadMore.current, this.retryNextPage.current].find(
       (button) => button !== null && button.ownerDocument.activeElement === button,
     );
+    const retryFirst = this.retryFirstPage.current;
+    const retryFirstActive =
+      pagingControl === undefined &&
+      this.state.retryingFirstPage &&
+      retryFirst !== null &&
+      (retryFirst.ownerDocument.activeElement === retryFirst ||
+        retryFirst.ownerDocument.activeElement === retryFirst.ownerDocument.body);
     const oldestShown = this.oldestShown();
     return {
-      control: control ?? undefined,
+      control: pagingControl ?? (retryFirstActive ? retryFirst : undefined),
+      isFirstPageRetry: retryFirstActive,
       oldestShown,
       oldestTop: this.answerFirst ? (oldestShown?.getBoundingClientRect().top ?? 0) : 0,
     };
@@ -226,8 +239,18 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   override componentDidUpdate(
     previousProps: EntryListProps<E>,
     previousState: EntryListState,
-    { control, oldestShown, oldestTop }: Snapshot,
+    { control, isFirstPageRetry, oldestShown, oldestTop }: Snapshot,
   ): void {
+    const firstRetrySettled =
+      this.state.retryingFirstPage &&
+      !this.props.query?.isFetching &&
+      (Boolean(previousProps.query?.isFetching) ||
+        !this.props.query?.isError ||
+        this.props.query.errorUpdatedAt !== previousProps.query?.errorUpdatedAt);
+    if (firstRetrySettled) {
+      this.setState({ retryingFirstPage: false });
+    }
+
     const { answerFirst } = this;
     const list = this.list.current;
     const addedAbove = answerFirst && oldestShown ? oldestShown.previousElementSibling : null;
@@ -241,20 +264,25 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
 
     if (control === undefined) return;
 
-    // The added entries need not follow the ones already shown: the detail can hold an older entry than the pages did.
+    // Ignore newly arrived entries above the first earlier visible entry still present; an older entry added between
+    // shown ones still stands after it, and when no earlier entry remains the first newly arrived entry takes focus.
     const shownBefore = new Set(
       visibleNewestFirst(previousProps, previousState.startId).visible.map((entry) => entry.id),
     );
     const currentVisible = visibleNewestFirst(this.props, this.state.startId).visible;
-    const firstAddedIndex = currentVisible.findIndex((entry) => !shownBefore.has(entry.id));
+    const firstShown = currentVisible.findIndex((entry) => shownBefore.has(entry.id));
+    const firstAddedIndex = currentVisible.findIndex(
+      (entry, index) => index > firstShown && !shownBefore.has(entry.id),
+    );
     const firstAddedElement =
       firstAddedIndex === -1
         ? null
         : (list?.children[answerFirst ? currentVisible.length - 1 - firstAddedIndex : firstAddedIndex] ?? null);
+    const nextControl = isFirstPageRetry ? null : this.loadMore.current;
 
     if (!answerFirst) {
       if (!controlLeft) return;
-      const target = this.loadMore.current ?? firstAddedElement ?? list?.lastElementChild ?? this.root.current;
+      const target = nextControl ?? firstAddedElement ?? list?.lastElementChild ?? this.root.current;
       if (target instanceof HTMLElement) target.focus();
       return;
     }
@@ -269,7 +297,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     }
 
     if (!controlLeft) return;
-    const target = this.loadMore.current ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
+    const target = nextControl ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
     if (target instanceof HTMLElement) {
       target.focus({ preventScroll: true });
       const targetScroller = scroller ?? scrollerOf(target);
@@ -291,6 +319,14 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     event.currentTarget.focus({ preventScroll: true });
     this.setState({ startId: null });
     void query.fetchNextPage();
+  };
+
+  private readonly refetchFirstPage = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    const { query } = this.props;
+    if (!query || query.isFetching) return;
+    event.currentTarget.focus({ preventScroll: true });
+    this.setState({ retryingFirstPage: true });
+    void query.refetch();
   };
 
   private renderControl(hasHidden: boolean): React.ReactElement {
@@ -357,11 +393,25 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const entries = answerFirst ? [...visible].reverse() : visible;
     const control = this.renderControl(visible.length < merged.length);
 
+    const showFirstReadFailure =
+      query !== undefined &&
+      !query.isFetchNextPageError &&
+      (query.isError || (this.state.retryingFirstPage && query.isFetching));
+    const retryingFirstPage = (this.state.retryingFirstPage && query?.isFetching) || undefined;
+
     return (
       <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
-        {query?.isError && !query.isFetchNextPageError && (
+        {showFirstReadFailure && (
           <LoadFailure>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
+            <Button
+              ref={this.retryFirstPage}
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={BUSY_BUTTON_CLASS}
+              aria-disabled={retryingFirstPage}
+              onClick={this.refetchFirstPage}
+            >
               다시 시도
             </Button>
           </LoadFailure>
