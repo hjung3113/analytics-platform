@@ -54,6 +54,7 @@ const apply = () => screen.getByRole('button', { name: 'Apply' });
 const press = () => { apply().focus(); fireEvent.click(apply()); };
 const CHANGED = '확인하는 동안 선택이나 권한이 바뀌어 보내지 않았습니다. 다시 확인해 주세요.';
 const UNKNOWN_FIRST = '앞서 보낸 결과를 아직 확인하지 못한 행은 보내지 않았습니다. 먼저 결과를 확인해 주세요.';
+const NOTHING_SENT_UNKNOWN_FIRST = '이번에는 보낸 행이 없습니다. 앞서 보낸 결과를 먼저 확인해 주세요.';
 
 describe('confirm', () => {
   it('asks with the rows and the reason, and touches nothing before yes', async () => {
@@ -363,7 +364,7 @@ describe('confirm', () => {
     harness.setConfirmKey('mode:restricted');
     if (mode === 'mixed') harness.select(['a', 'b']);
     press();
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(mode === 'mixed' ? UNKNOWN_FIRST : NOTHING_SENT_UNKNOWN_FIRST));
 
     if (mode === 'mixed') {
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
@@ -386,7 +387,7 @@ describe('confirm', () => {
       await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
       expect(send.mock.calls[1]?.[0]).toBe(firstRequest);
       expect(send.mock.calls[1]?.[1].attempt).toBe('after-unknown');
-      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(confirm).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -534,15 +535,20 @@ describe('confirm', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     const retriedRequest = harness.prepare.mock.results[1]?.value;
 
-    // Switching back to mode:open must NOT replay the mode:restricted unknown request in a new run.
+    // Switching back to mode:open leaves out the unknown row in a new run.
     harness.setConfirmKey('mode:open');
     press();
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST));
     expect(send).toHaveBeenCalledTimes(2);
 
-    // A new run with the matching confirmKey (mode:restricted) replays the unknown request.
+    // Even with the matching confirmKey (mode:restricted), a new run leaves out the unknown row; explicit retry confirms it.
     harness.setConfirmKey('mode:restricted');
     press();
+    await act(async () => {});
+    expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send.mock.calls[2]?.[0]).toBe(retriedRequest);
     expect(send.mock.calls[2]?.[1].attempt).toBe('after-unknown');
@@ -572,6 +578,345 @@ describe('confirm', () => {
     expect(send.mock.calls[2]?.[0].id).toBe('b');
     expect(screen.getByRole('status')).toHaveTextContent('2개 완료 · 0개 실패');
     expect(onSuccess).not.toHaveBeenCalled();
+  });
+
+  it('C1a: voids approval when a getter confirmKey on the same action object changes while asking', async () => {
+    let mode = 'v1';
+    const answer = deferred<boolean>();
+    const send = vi.fn(async () => done);
+    const prepare = vi.fn((row: Row) => row);
+    const stableAction: BatchAction<Row, Row> = {
+      id: 'apply',
+      label: 'Apply',
+      reason: 'forbidden',
+      get confirmKey() { return mode; },
+      canSend: () => null,
+      prepare,
+      send,
+      confirm: () => answer.promise,
+    };
+    render(
+      <BatchActionBar
+        rows={rows}
+        selectedIds={['a']}
+        getRowId={row => row.id}
+        getRowLabel={row => row.name}
+        actions={[stableAction]}
+        onRowsSucceeded={() => {}}
+      />,
+      { wrapper: I18nProvider },
+    );
+    press();
+    mode = 'v2';
+    await act(async () => answer.resolve(true));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it('C1b: keeps another failed row approval after a partial retry re-approval', async () => {
+    const confirm = vi.fn<NonNullable<BatchAction<Row, Row>['confirm']>>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(['b']);
+    const send = vi.fn<BatchAction<Row, Row>['send']>()
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy A' })
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy B' })
+      .mockResolvedValue(done);
+    const harness = setup({
+      selected: ['a', 'b'],
+      confirm,
+      confirmKey: 'mode:open',
+      rowConfirmKey: row => `${row.name}:${row.version}`,
+      send,
+    });
+    press();
+    const retry = await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    // Change only B; partial retry approves only B.
+    harness.setRows(rows.map(row => row.id === 'b' ? { ...row, version: 2 } : row));
+    fireEvent.click(retry);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[2]?.[0].id).toBe('b');
+
+    // A still holds its original v1 approval; retrying A must not ask again.
+    fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(4));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(send.mock.calls[3]?.[0].id).toBe('a');
+  });
+
+  it('R2: leaves out an unknown row in a new run even when confirmKey matches and only rowConfirmKey changed', async () => {
+    const confirm = vi.fn(async () => true as const);
+    const send = vi.fn<BatchAction<Row, Row>['send']>()
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+      .mockResolvedValue(done);
+    const harness = setup({
+      selected: ['a'],
+      confirm,
+      confirmKey: 'mode:open',
+      rowConfirmKey: row => `${row.name}:${row.version}`,
+      send,
+    });
+    press();
+    await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    harness.setRows(rows.map(row => row.id === 'a' ? { ...row, version: 2 } : row));
+    press();
+    await act(async () => {});
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST);
+  });
+
+  it('R3: keeps focus on the pressed button, takes no lock, and separates earlier counts when nothing is left to ask', async () => {
+    const confirm = vi.fn(async () => true as const);
+    const onRunChange = vi.fn();
+    const send = vi.fn<BatchAction<Row, Row>['send']>()
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+      .mockResolvedValue(done);
+    const harness = setup({
+      selected: ['a'],
+      confirm,
+      confirmKey: 'mode:open',
+      onRunChange,
+      send,
+    });
+    press();
+    await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    // Run B to produce an earlier result count in the status area.
+    harness.select(['b']);
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
+    const runCallsBefore = onRunChange.mock.calls.length;
+
+    // Select only unknown row A, focus Apply, and press it.
+    harness.select(['a']);
+    harness.setConfirmKey('mode:restricted');
+    press();
+    await act(async () => {});
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(onRunChange).toHaveBeenCalledTimes(runCallsBefore);
+    expect(apply()).toHaveFocus();
+    const status = screen.getByRole('status');
+    const lines = Array.from(status.querySelectorAll('span.block')).map(el => el.textContent);
+    expect(lines).toEqual(['1개 완료 · 0개 실패', NOTHING_SENT_UNKNOWN_FIRST]);
+  });
+
+  it.each(['alone', 'mixed'] as const)('D1: leaves out a row unknown under another offered action (%s)', async mode => {
+    const openAnswer = deferred<boolean>();
+    const restrictedAnswer = deferred<boolean>();
+    const openConfirm = vi.fn(async () => true as const);
+    const restrictedConfirm = vi.fn(() => restrictedAnswer.promise);
+    const openSend = vi.fn<BatchAction<Row, Row>['send']>().mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' });
+    const restrictedSend = vi.fn<BatchAction<Row, Row>['send']>().mockResolvedValue(done);
+    const restrictedPrepare = vi.fn((row: Row) => row);
+    let select!: (ids: string[]) => void;
+    function TwoActions() {
+      const [ids, setIds] = useState(['a']);
+      select = setIds;
+      const actions: BatchAction<Row, Row>[] = [
+        { id: 'open', label: 'Open', reason: 'forbidden', canSend: () => null, prepare: row => row, send: openSend, confirm: openConfirm },
+        { id: 'restricted', label: 'Restricted', reason: 'forbidden', canSend: () => null, prepare: restrictedPrepare, send: restrictedSend, confirm: restrictedConfirm },
+      ];
+      return <BatchActionBar rows={rows} selectedIds={ids} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={actions} onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))} />;
+    }
+    void openAnswer;
+    render(<TwoActions />, { wrapper: I18nProvider });
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+
+    if (mode === 'mixed') act(() => select(['a', 'b']));
+    const restrictedBtn = screen.getByRole('button', { name: 'Restricted' });
+    restrictedBtn.focus();
+    fireEvent.click(restrictedBtn);
+
+    if (mode === 'alone') {
+      await act(async () => {});
+      expect(restrictedConfirm).not.toHaveBeenCalled();
+      expect(restrictedPrepare).not.toHaveBeenCalled();
+      expect(restrictedSend).not.toHaveBeenCalled();
+      expect(restrictedBtn).toHaveFocus();
+      expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST);
+    } else {
+      expect(restrictedConfirm.mock.calls).toEqual([[[rows[1]], undefined]]);
+      expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST);
+      await act(async () => restrictedAnswer.resolve(true));
+      await waitFor(() => expect(restrictedSend).toHaveBeenCalledTimes(1));
+      expect(restrictedPrepare.mock.calls.map(([r]) => r.id)).toEqual(['b']);
+      expect(restrictedSend.mock.calls.map(([r]) => r.id)).toEqual(['b']);
+    }
+  });
+
+  it('D2: asks retry one reason at a time when a failed batch has two reasons and keys changed', async () => {
+    const confirm = vi.fn(async () => true as const);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn<BatchAction<Row, { row: Row; reason: string | undefined }>['send']>()
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost A' })
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost B' })
+      .mockResolvedValueOnce(done) // C
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Refused A' })
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Refused B' })
+      .mockResolvedValue(done);
+    let select!: (ids: string[]) => void;
+    let setKey!: (k: string) => void;
+    function Harness() {
+      const [ids, setIds] = useState(['a']);
+      const [confirmKey, updateKey] = useState('mode:open');
+      select = setIds;
+      setKey = updateKey;
+      const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+        id: 'apply', label: 'Apply', reason: 'optional', confirmKey,
+        canSend: () => null, prepare, send, confirm,
+      };
+      return <BatchActionBar rows={rows} selectedIds={ids} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={ok => setIds(cur => cur.filter(id => !ok.includes(id)))} />;
+    }
+    render(<Harness />, { wrapper: I18nProvider });
+
+    // A -> unknown with Reason one
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reason one' } });
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+
+    // B -> unknown with Reason two
+    act(() => select(['b']));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Reason two' } });
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+
+    // C -> done so A and B are both in earlierList
+    act(() => select(['c']));
+    press();
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+
+    // Confirm earlier A and B -> both refused -> one failed batch with two reasons
+    act(() => select(['a', 'b']));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 결과 확인' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(5));
+
+    // Key changes; retry must ask only Reason one (A) first, then Reason two (B) on next press.
+    act(() => setKey('mode:restricted'));
+    prepare.mockClear();
+    confirm.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(6));
+    expect(confirm.mock.calls).toEqual([[[rows[0]], 'Reason one']]);
+    expect(prepare.mock.calls).toEqual([[rows[0], 'Reason one']]);
+
+    // Second press handles B with Reason two.
+    fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(7));
+    expect(confirm.mock.calls).toEqual([[[rows[0]], 'Reason one'], [[rows[1]], 'Reason two']]);
+    expect(prepare.mock.calls).toEqual([[rows[0], 'Reason one'], [rows[1], 'Reason two']]);
+  });
+
+  it('D3: keeps the new approval on a retried row that is deselected during a wait and retried later', async () => {
+    vi.useFakeTimers();
+    try {
+      const confirm = vi.fn(async () => true as const);
+      const send = vi.fn<BatchAction<Row, Row>['send']>()
+        .mockResolvedValueOnce({ kind: 'refused', message: 'Busy A' })
+        .mockResolvedValueOnce({ kind: 'refused', message: 'Busy B' })
+        .mockResolvedValueOnce({ kind: 'retry-after', seconds: 3, message: 'Slow down' })
+        .mockResolvedValue(done);
+      const harness = setup({
+        selected: ['a', 'b'],
+        confirm,
+        confirmKey: 'mode:open',
+        send,
+      });
+      press();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(send).toHaveBeenCalledTimes(2);
+
+      // Change key and retry both -> re-approved (confirm #2). A waits; deselect B during wait.
+      harness.setConfirmKey('mode:restricted');
+      fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(3);
+      harness.select(['a']);
+      await vi.advanceTimersByTimeAsync(3000);
+      await act(async () => {});
+      expect(send).toHaveBeenCalledTimes(4);
+
+      // Select B again and retry: B kept the mode:restricted approval, so no 3rd confirm.
+      harness.select(['b']);
+      fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(confirm).toHaveBeenCalledTimes(2);
+      expect(send).toHaveBeenCalledTimes(5);
+      expect(send.mock.calls[4]?.[0].id).toBe('b');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('D4: shows unknownFirst when the question opens, keeps it after no, and sends the remaining row after yes', async () => {
+    const firstQ = deferred<boolean>();
+    const secondQ = deferred<boolean>();
+    const confirm = vi.fn<NonNullable<BatchAction<Row, Row>['confirm']>>()
+      .mockResolvedValueOnce(true)
+      .mockImplementationOnce(() => firstQ.promise)
+      .mockImplementationOnce(() => secondQ.promise);
+    const send = vi.fn<BatchAction<Row, Row>['send']>()
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+      .mockResolvedValue(done);
+    const harness = setup({
+      selected: ['a'],
+      confirm,
+      confirmKey: 'mode:open',
+      send,
+    });
+    press();
+    await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+
+    // Mixed selection ['a', 'b'] -> question opens with only ['b'], unknownFirst shown immediately.
+    harness.select(['a', 'b']);
+    press();
+    expect(confirm.mock.calls[1]).toEqual([[rows[1]], undefined]);
+    expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST);
+
+    // Answer no -> unknownFirst stays.
+    await act(async () => firstQ.resolve(false));
+    expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    // Ask again and answer yes -> B is sent (not voided as changed).
+    press();
+    expect(confirm.mock.calls[2]).toEqual([[rows[1]], undefined]);
+    await act(async () => secondQ.resolve(true));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]?.[0].id).toBe('b');
+    expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패');
+    expect(screen.getByRole('status')).toHaveTextContent(UNKNOWN_FIRST);
+  });
+
+  it('D5: does not open confirm when selection holds one unknown row and one ID missing from rows', async () => {
+    const confirm = vi.fn(async () => true as const);
+    const onRunChange = vi.fn();
+    const send = vi.fn<BatchAction<Row, Row>['send']>()
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+      .mockResolvedValue(done);
+    const harness = setup({
+      selected: ['a'],
+      confirm,
+      confirmKey: 'mode:open',
+      onRunChange,
+      send,
+    });
+    press();
+    await screen.findByRole('button', { name: '실패한 행만 다시 시도' });
+    const runCallsBefore = onRunChange.mock.calls.length;
+
+    harness.select(['a', 'missing-id']);
+    press();
+    await act(async () => {});
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(onRunChange).toHaveBeenCalledTimes(runCallsBefore);
+    expect(send).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status')).toHaveTextContent(NOTHING_SENT_UNKNOWN_FIRST);
   });
 });
 

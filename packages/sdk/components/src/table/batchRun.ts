@@ -7,27 +7,28 @@ type LiveBatch<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
 };
 
-export type ReadKey =
-  | { ok: true; value: string | undefined }
-  | { ok: false };
+export type Approval = { actionKey: string | undefined; rowKey: string | undefined };
 
-export type ConfirmedSnapshot = {
-  actionKey: string | undefined;
-  rowKeys: ReadonlyMap<string, ReadKey>;
-  changedMessage: string;
-};
-
-export function readRowConfirmKey<Row, Request>(action: BatchAction<Row, Request>, row: Row): ReadKey {
-  if (!action.rowConfirmKey) return { ok: true, value: undefined };
+/** null when either key throws. Such a row is never approved and never matches. */
+export function readApproval<Row, Request>(action: BatchAction<Row, Request>, row: Row): Approval | null {
   try {
-    return { ok: true, value: action.rowConfirmKey(row) };
+    return {
+      actionKey: action.confirmKey,
+      rowKey: action.rowConfirmKey?.(row),
+    };
   } catch {
-    return { ok: false };
+    return null;
   }
 }
 
-export function keysMatch(approved: ReadKey | undefined, live: ReadKey): boolean {
-  return approved !== undefined && approved.ok && live.ok && approved.value === live.value;
+export function approvalHolds<Row, Request>(
+  approval: Approval | undefined,
+  action: BatchAction<Row, Request>,
+  row: Row,
+): boolean {
+  if (!approval) return !action.confirm;
+  const live = readApproval(action, row);
+  return live !== null && live.actionKey === approval.actionKey && live.rowKey === approval.rowKey;
 }
 
 type BatchRunOptions<Row, Request> = {
@@ -39,7 +40,7 @@ type BatchRunOptions<Row, Request> = {
   onResume(): void;
   onRowsSucceeded(ids: readonly string[]): void;
   unexpected: string;
-  confirmed?: ConfirmedSnapshot;
+  changed?: string;
 };
 
 const MAX_TIMER_SECONDS = 2_147_483;
@@ -57,7 +58,7 @@ function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
 }
 
 export async function runBatch<Row, Request>({
-  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected, confirmed,
+  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected, changed,
 }: BatchRunOptions<Row, Request>): Promise<AttemptRecords<Request> | undefined> {
   for (const [id, planned] of records) {
     if (signal.aborted) return;
@@ -89,12 +90,9 @@ export async function runBatch<Row, Request>({
             records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
             break;
           }
-          if (confirmed) {
-            const liveKey = readRowConfirmKey(action, row);
-            if (action.confirmKey !== confirmed.actionKey || !keysMatch(confirmed.rowKeys.get(id), liveKey)) {
-              records.set(id, settleRefusal(attempt, { kind: 'refused', message: confirmed.changedMessage }));
-              break;
-            }
+          if (!approvalHolds(attempt.approval, action, row)) {
+            records.set(id, settleRefusal(attempt, { kind: 'refused', message: changed ?? unexpected }));
+            break;
           }
           request = queued.attempt === 'first' ? action.prepare(row, attempt.reason) : queued.request;
         }
