@@ -1787,6 +1787,36 @@ it.each(['현재 뷰에 저장', '새 뷰로 저장'].flatMap(item => (['menu-vi
   await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 3, context: { roomNames: ['CMP'] } }));
 });
 
+it('refuses at once with no draft question when pressing save with an unapplied draft while an overwrite runs (#4523)', async () => {
+  const { from, to } = Object.fromEntries(new URLSearchParams(period)) as Record<string, string>;
+  const context = { from: from!, to: to!, roomNames: ['PHOTO'] };
+  const store = createFakeViewStore([{ ...L1, context }] as never);
+  mount(store, `/?scopeId=MEM&${period}`, <GlobalContextBar />);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+  await pick(user, '포토 뷰');
+  const press = async (name: string) => {
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name }));
+  };
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update.apply(store, args); };
+  act(() => platform.setGlobal({ roomNames: ['ETCH'] }));
+  await press('현재 뷰에 저장');
+  act(() => platform.setGlobal({ roomNames: ['CMP'] }));
+  act(() => platform.queryDraft.setDraftGlobal({ roomNames: ['DIFF'] }));
+  await press('현재 뷰에 저장');
+  const reason = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  await waitFor(() => expect(toasts()).toContain(reason));
+  expect(screen.queryByText('적용하지 않은 변경이 있습니다')).toBeNull();
+  expect([sent, platform.global.roomNames, platform.queryDraft.draft.global.roomNames]).toEqual([1, ['CMP'], ['DIFF']]);
+  await act(async () => { answer(); });
+  await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 2, context: { roomNames: ['ETCH'] } }));
+  expect([sent, platform.global.roomNames, platform.queryDraft.draft.global.roomNames]).toEqual([1, ['CMP'], ['DIFF']]);
+});
+
 it.each(['현재 뷰에 저장', '새 뷰로 저장'])('says why a view of another menu version is not saved over (%s, #4725)', async item => {
   window.sessionStorage.setItem('platform:saved-view:selected:u1:home', 'l1');
   const store = createFakeViewStore([{ ...L1, menuSchemaVersion: 2 } as never]);

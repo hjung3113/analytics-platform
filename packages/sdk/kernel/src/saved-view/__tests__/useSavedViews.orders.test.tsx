@@ -14,9 +14,9 @@ import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSa
 //
 // Accepted for (ii). Nothing is lost in any of them, and the person sees the conflict. The press was made
 // (a) while an own overwrite sent from another record of this place had no answer;
-// (b) on a record that began while one had none, unless a renewed session was handed the panels that one took: that record is raised by the answer;
-// (c) where the store has a new name the person gave, and its answer did not move the record: none came yet, or it came while an overwrite of the record ran, or for
-//     another record than the one it was given from, or for one of (b). It counts from when the store has it until the overwrite is stored;
+// (b) on a record that began while one had none, or after an own overwrite stored its write and lost its answer;
+// (c) where the store has a new name the person gave, and its answer did not move the record: none came yet, or it came while hidden or in another visit or record, or
+//     while an overwrite of the record ran, or for one of (b). It counts from when the store has it until the overwrite is stored;
 // (d) on a record that came from another store.
 // (b) to (d) end with a pick, a save that goes through, or a conflict that finds the screen it was pressed on, after which the list is read again. For (d) that read
 // ends nothing where the other store's number is the higher one: then only a pick does.
@@ -88,7 +88,7 @@ const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id =>
 const ACTS = {
   shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
-  always: ['stored', 'answer', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
+  always: ['stored', 'answer', 'lose', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
 type Act = (typeof ACTS)[keyof typeof ACTS][number];
 const EVERY: readonly Act[] = Object.values(ACTS).flat();
@@ -113,8 +113,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let side: ReturnType<typeof sideOf> = sides[0];
   side.entered = true;
   /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
-  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean };
-  type Sent = { of: typeof side; press: Press | null; record: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void };
+  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean; lost: boolean };
+  type Sent = { of: typeof side; press: Press | null; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
   const waiting: Sent[] = [];
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
@@ -123,13 +123,13 @@ async function play(order: readonly Act[]): Promise<string[]> {
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
   for (const of of sides) {
-    of.store.update = (...args) => new Promise(done => {
+    of.store.update = (...args) => new Promise((done, reject) => {
       if (of !== side) wrong.push('sent to a store that was replaced');
       const [, patch, { expectedVersion }] = args, press = 'context' in patch ? making : null, { swapped } = of;
       if (press && running('this record').length > 0) wrong.push('sent while an overwrite of the record ran');
       const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
-      const sent: Sent = { of, press, record, stored: false, went: false, done: () => { done(result); }, store: async () => {
+      const sent: Sent = { of, press, record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
         result = await of.write(...args);
@@ -152,7 +152,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
   let address = `/mars/${MENU}?v=1&q=1`, hidden = false, closed = false, count = 0, scope = false;
   /** Case (b), for the record the screen has. */
   let behind = false, record = 0, visit = 0;
-  const begins = (raised = false) => { if (running('this record').length + running('another').length > 0 && !raised) behind = true; record += 1; };
+  const begins = () => { if (running('this record').length + running('another').length > 0) behind = true; record += 1; };
   /** The view is handed to the screen again. In a store that took the place of another, at a number the record had reached, its copy counts as the open one. */
   const handedAgain = () => { const { swapped, store } = side; if (swapped && swapped.from !== store && store.rows.get('chart')!.version <= swapped.at) swapped.taken = true; };
   const conditions = ['1'];
@@ -174,8 +174,20 @@ async function play(order: readonly Act[]): Promise<string[]> {
     waiting.splice(waiting.indexOf(sent), 1);
     await act(async () => {
       if (!sent.stored) await sent.store();
-      if (!sent.press && sent.went && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
+      if (!sent.press && sent.went && !hidden && sent.visit === visit && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
       sent.done();
+    });
+    await quiet();
+  };
+  const lose = async (sent: Sent) => {
+    waiting.splice(waiting.indexOf(sent), 1);
+    await act(async () => {
+      if (!sent.stored) await sent.store();
+      if (sent.press) {
+        sent.press.lost = true;
+        if (sent.went && sent.press.record === record) behind = true;
+      }
+      sent.fail();
     });
     await quiet();
   };
@@ -196,7 +208,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
     make: () => move(() => { shown.make(charts(...(shown.panels?.instances.map(({ id }) => id) ?? []), `made${count}`)); }),
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || of.swapped !== null || running('another').length > 0 };
+      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || of.swapped !== null || running('another').length > 0, lost: false };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
@@ -207,16 +219,15 @@ async function play(order: readonly Act[]): Promise<string[]> {
         void over.save().then(result => {
           pressed.splice(pressed.indexOf(mine), 1);
           last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (mine.lost) { if (last !== 'unavailable') wrong.push(`a lost press ended as ${last}`); return; }
           if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving'].includes(last)) wrong.push(`a press ended as ${last}`);
           const refused = last === 'conflict';
           if (refused && !mine.accepted && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
           if (mine.record === record && (result.ok || (refused && !hidden && mine.visit === visit))) behind = running('another').length > 0;
-          if (refused && !hidden && of === side) {
-            const { known } = of;
+          if (refused && !hidden && of === side && mine.record === record && mine.visit === visit) {
             tell(of);
-            // The list is read again only where the answer finds the screen of the press; elsewhere the same copy is a conflict once more.
-            if (mine.record !== record || mine.visit !== visit) of.known = known;
-            else { of.renamed = false; if (!numberIsHigher(of)) of.swapped = null; }
+            of.renamed = false;
+            if (!numberIsHigher(of)) of.swapped = null;
           }
         });
       }).finally(() => { making = null; });
@@ -225,13 +236,14 @@ async function play(order: readonly Act[]): Promise<string[]> {
     storedLast: async () => { const next = waiting.filter(sent => !sent.stored).at(-1); if (next) await next.store(); },
     answer: () => (waiting.length > 0 ? land(waiting[0]!) : undefined),
     answerLast: () => (waiting.length > 0 ? land(waiting.at(-1)!) : undefined),
+    lose: () => (waiting.length > 0 ? lose(waiting[0]!) : undefined),
     leave: async () => { address = window.location.pathname + window.location.search; await move(() => { tabs.open('b', `/mars/${MENU}?v=1&q=zz`); }); hidden = true; },
     close: () => { act(() => { tabs.forget('a'); }); closed = true; },
     return: () => comesBack(true),
     returnFirst: () => comesBack(false),
     page: () => { if (outlet) return undefined; outlet = true; return move(() => { redraw(); }); },
     pick: async () => { await move(() => { void views.select('chart'); }); tell(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
-    renew: () => { handedAgain(); begins(running('this record').some(({ press }) => press!.panels === stored(side.store).p)); return move(() => { listeners.forEach(listener => listener()); }); },
+    renew: () => { handedAgain(); begins(); return move(() => { listeners.forEach(listener => listener()); }); },
     scope: () => { handedAgain(); begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
     rename: async () => { act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); }); await quiet(); },
@@ -389,6 +401,27 @@ function renameOrders(): readonly (readonly Act[])[] {
     };
     grow([change, 'save']);
   }
+  // Finding 1: a colleague changes the condition and puts the old one back before the own write reaches the store (or with no own write), and an overwrite that is stored and loses its answer.
+  const starts: readonly (readonly Act[])[] = [
+    ['edit', 'theirCondition', 'theirOldCondition'],
+    ['edit', 'save', 'theirCondition', 'theirOldCondition'],
+    ['edit', 'save', 'stored', 'theirOldCondition'],
+  ];
+  for (const start of starts) {
+    const hasSave = start.includes('save'), loses = start.includes('stored');
+    const grow = (order: readonly Act[]) => {
+      const has = (act: Act) => order.includes(act);
+      const answered = order.filter(act => act === 'answer' || act === 'answerLast' || act === 'lose').length;
+      const waiting = (hasSave ? 1 : 0) + (has('rename') ? 1 : 0) - answered;
+      if (has('rename') && has('leave') && (!loses || has('lose'))) found.push(order);
+      if (!has('rename') && !has('leave')) grow([...order, 'rename']);
+      if (!has('leave') && has('rename')) grow([...order, 'leave']);
+      if (loses && has('rename') && !has('lose') && waiting > 0) grow([...order, 'lose']);
+      if (!loses && waiting > 0 && !has('answer') && (hasSave || has('leave'))) grow([...order, 'answer']);
+      if (waiting === 2 && !has('answerLast')) grow([...order, 'answerLast']);
+    };
+    grow(start);
+  }
   return found;
 }
 
@@ -411,7 +444,7 @@ describe('an overwrite in generated orders (#4523)', () => {
   it('goes against none of the three in every order of a save, a new name and what another window puts back', { timeout: LOADED }, async () => {
     const { played, failed } = await playAll(renameOrders());
     expect(failed).toBe('');
-    expect(played).toBe(234);
+    expect(played).toBe(250);
   });
 
   it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: LOADED }, async seed => {

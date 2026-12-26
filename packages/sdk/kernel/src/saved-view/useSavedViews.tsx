@@ -47,6 +47,8 @@ type OverwriteLoss = { crossScope: SavedViews['crossScopeSave']; unreadablePanel
  * answers `saving` (#4523).
  */
 type Overwrite = {
+  /** Why this overwrite cannot run right now, e.g. another overwrite of the open view has no answer yet; null otherwise. */
+  refused: Extract<SaveResult, { ok: false }> | null;
   /** Null when there is nothing to ask. */
   loss: OverwriteLoss | null;
   /** As `SavedViews.saveToSelected`, with the content of the start. `isCurrent` false at the answer: nobody sees this conflict, so the next save is told of it again. */
@@ -186,7 +188,7 @@ const STALE_SCHEMA = { ok: false, reason: 'unavailable', code: 'stale-schema' } 
 const NOT_REOPENED = { ok: false, reason: 'unavailable', code: 'not-reopened' } as const;
 const SAVING = { ok: false, reason: 'unavailable', code: 'saving' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
-const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: () => ({ loss: null, save: async () => OFF }), isSelected: () => false, overtaken: () => false, saveAs: async () => OFF };
+const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: () => ({ refused: OFF, loss: null, save: async () => OFF }), isSelected: () => false, overtaken: () => false, saveAs: async () => OFF };
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 /** `tab`: the shown live tab, empty in a host without them. */
 const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
@@ -407,12 +409,10 @@ function useSavedViewController(
   const resume = useCallback((view: RestorableEntry['view'], scopeId: string | null): (() => void) | undefined => {
     const kept = readRecord(view.id);
     const handed = view.kind === 'menu-view' ? savedPanelsSlot(view, scopeId)[PANELS_SLOT] : null;
-    let open: OpenView;
     const running = kept?.running;
+    let open: OpenView;
     // Panels of a save on its way other than the ones handed out are not on this screen, so what that save stores is not what it came from.
-    const shows = running?.panels !== undefined && jsonEqual(running.panels, handed);
-    const goesOn = kept?.scopeId === scopeId && view.version >= kept.version && (running?.panels === undefined || shows);
-    if (goesOn && kept.revision === revision) {
+    if (kept && kept.revision === revision && kept.scopeId === scopeId && view.version >= kept.version && (running?.panels === undefined || jsonEqual(running.panels, handed))) {
       open = kept;
       open.takenBy.add(entryGen);
     } else {
@@ -422,7 +422,6 @@ function useSavedViewController(
       const onlyVersion = before?.view.id === view.id && (before.onlyVersion || before.running !== null);
       if (since === null || since >= view.version) open = takeContent(view, scopeId, view.version, onlyVersion);
       else open = takeContent(kept ? structuredClone(kept.view) : view, scopeId, since, onlyVersion);
-      if (goesOn && running && shows) running.renewed = open;
     }
     if (open.running) return undefined;
     const takeNewer = () => {
@@ -805,9 +804,11 @@ function useSavedViewController(
   }, [apply, pick]);
   // A written view that is still the selected one is the new snapshot, unless a newer version is known; picks and the selection stay untouched.
   const viewWritten = useCallback((entry: SavedViewEntry, at: object) => {
+    const open = records.at(place);
+    if (open && entry.view.kind !== 'custom-group' && keepsContent(open, entry.view)) records.move(open, entry.view);
     if (isNewest(entry.view) && live.current.selectedId === entry.view.id) setFresh({ gen: at, entry });
     refresh();
-  }, [refresh, isNewest]);
+  }, [records, place, refresh, isNewest]);
   const startSave = useCallback((): SaveStart => {
     if (!enabled || !support) return NO_START;
     const { applied, selected: shown, host: { appliedUrl, scope } } = live.current;
@@ -892,7 +893,7 @@ function useSavedViewController(
       if (result.ok) { publishChange(); landed(result.value.view); }
       if (!result.ok && result.reason === 'conflict') {
         // Only where the person sees the answer may the next save go over the newer copy: the screen has taken no other content since the start.
-        conflicted = alive.current && records.at(place) === open && open.takenBy.has(live.current.entryGen) && (input?.isCurrent?.() ?? true);
+        conflicted = alive.current && records.at(place) === open && live.current.entryGen === entryGen && (input?.isCurrent?.() ?? true);
         // A record that has moved past the refused version already holds that newer copy, and waits for none.
         if (conflicted && open.conflict === 'none' && open.version === held.version) open.conflict = 'told';
       }
@@ -911,11 +912,14 @@ function useSavedViewController(
     return {
       refused, ...given,
       overwrite: () => {
-        if (open?.running) return { loss: null, save: async () => refused ?? SAVING };
+        if (open?.running) {
+          const why = refused ?? SAVING;
+          return { refused: why, loss: null, save: async () => why };
+        }
         // Read once: what the person is asked about is what the write goes over.
         const held = readBase();
         const loss = { crossScope: crossScopeOf(held?.view, scopeId), unreadablePanels: held !== null && unreadable(held.view) && (panels ?? null) !== null };
-        return { loss: loss.crossScope || loss.unreadablePanels ? loss : null, save: input => overwriteAt(held, input) };
+        return { refused, loss: loss.crossScope || loss.unreadablePanels ? loss : null, save: input => overwriteAt(held, input) };
       },
       isSelected: () => selected !== null && live.current.selectedId === selected.view.id,
       overtaken: () => changed() || (holds?.() === false && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null),
@@ -947,7 +951,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, place]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, place]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
@@ -991,21 +995,12 @@ function useSavedViewController(
     else if (after && !result.ok && result.reason === 'conflict' && !stale(at)) refresh();
     return result;
   }, [enabled, store, gen, refresh, publishChange]);
-  /** A write of a view that leaves its content alone, such as a new name, brings the record it was sent from along, unless an overwrite of that record runs (#4523). */
-  const writeView = useCallback((send: (store: SavedViewStore) => Promise<Result<SavedViewEntry>>) => {
-    const open = records.at(place);
-    return write(async to => {
-      const result = await send(to);
-      if (open && result.ok && result.value.view.kind !== 'custom-group' && keepsContent(open, result.value.view)) records.move(open, result.value.view);
-      return result;
-    }, viewWritten);
-  }, [write, viewWritten, records, place]);
-  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => writeView(s => s.update(id, patch, opts)), [writeView]);
-  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => writeView(s => s.setVisibility(id, visibility, opts)), [writeView]);
-  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => writeView(s => s.requestOfficial(id, opts)), [writeView]);
-  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => writeView(async s => s.withdraw?.(id, opts) ?? OFF), [writeView]);
-  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => writeView(s => s.decide(id, decision, note, opts)), [writeView]);
-  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => writeView(s => s.revoke(id, opts)), [writeView]);
+  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => write(s => s.update(id, patch, opts), viewWritten), [write, viewWritten]);
+  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => write(s => s.setVisibility(id, visibility, opts), viewWritten), [write, viewWritten]);
+  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => write(s => s.requestOfficial(id, opts), viewWritten), [write, viewWritten]);
+  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => write(async s => s.withdraw?.(id, opts) ?? OFF, viewWritten), [write, viewWritten]);
+  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => write(s => s.decide(id, decision, note, opts), viewWritten), [write, viewWritten]);
+  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => write(s => s.revoke(id, opts), viewWritten), [write, viewWritten]);
   const createGroup = useCallback<SavedViewStore['createGroup']>((...args) => write(s => s.createGroup(...args)), [write]);
   const updateGroup = useCallback<SavedViewStore['updateGroup']>((...args) => write(s => s.updateGroup(...args)), [write]);
 

@@ -42,8 +42,6 @@ export type OpenView = {
 export type RunningOverwrite = {
   /** The panels the store has once it is stored; undefined where the screen cannot know them. */
   readonly panels: unknown;
-  /** The record a renewed session began with those panels on its screen: the answer raises that one too. */
-  renewed: OpenView | null;
   /** What it stored, once that is answered. */
   stored: Pick<OpenView, 'view' | 'version'> | null;
 };
@@ -73,7 +71,7 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     /** The record goes on to `view` as the store has it, for any reason but the answer of its own overwrite: while one runs it stays. */
     move(open: OpenView, view: OpenableView) { if (!open.running) raise(open, view); },
     run(open: OpenView, panels: unknown): RunningOverwrite {
-      open.running = { panels, renewed: null, stored: null };
+      open.running = { panels, stored: null };
       return open.running;
     },
     /** The running overwrite of the record has ended; `view` is what it stored, null where it stored nothing. */
@@ -82,8 +80,6 @@ function createOpenRecords(before: readonly OpenView[] = []) {
       if (view) {
         running.stored = structuredClone({ view, version: view.version });
         raise(open, view);
-        const { renewed } = running;
-        if (renewed && byPlace.get(renewed.place) === renewed && renewed.conflict === 'none' && view.version > renewed.version) records.move(renewed, structuredClone(view));
       }
       if (open.closed && byPlace.get(open.place) === open) byPlace.delete(open.place);
     },

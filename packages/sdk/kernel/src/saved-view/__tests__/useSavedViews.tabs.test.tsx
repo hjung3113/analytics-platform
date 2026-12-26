@@ -680,12 +680,29 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 2, '9']);
     });
 
+    it.each([
+      ['a new name', 'update', () => views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })],
+      ['another visibility', 'setVisibility', () => views.setVisibility('chart', { kind: 'people', userIds: ['colleague'] }, { expectedVersion: 1 })],
+      ['a request to make it official', 'requestOfficial', () => views.requestOfficial('chart', { expectedVersion: 1 })],
+    ] as const)('%s answered in the shown tab lets the next save through, as on main', async (_name, method, write) => {
+      const store = await mount([view(menuId), view(menuId, 'second', '2')]);
+      await edit('9');
+      const held = holdWrites(store, method);
+      let answer!: Promise<unknown>;
+      act(() => { answer = write(); });
+      await held.land();
+      expect(await answer).toMatchObject({ ok: true });
+      held.free();
+      expect(screen()).toEqual({ ...OPEN, modified: true });
+      expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 1, '9']);
+    });
+
     describe.each(['before', 'after'])('an answer that comes %s the tab does', when => {
       it.each([
         ['a new name', 'update', () => views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })],
         ['another visibility', 'setVisibility', () => views.setVisibility('chart', { kind: 'people', userIds: ['colleague'] }, { expectedVersion: 1 })],
         ['a request to make it official', 'requestOfficial', () => views.requestOfficial('chart', { expectedVersion: 1 })],
-      ] as const)('%s of a changed view is this tab\'s own, so its next save goes through', async (_name, method, write) => {
+      ] as const)('%s after leaving the tab does not raise the record, so the next save conflicts and loses nothing', async (_name, method, write) => {
         const store = await mount([view(menuId), view(menuId, 'second', '2')]);
         await edit('9');
         const held = holdWrites(store, method);
@@ -698,7 +715,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         if (when === 'before') await show('a', at('9'));
         expect(screen()).toEqual({ ...OPEN, modified: true });
-        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 1, '9']);
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 1, '1']);
       });
 
       it('a new name that comes back with what another window saved is no reason to go over it', async () => {
@@ -1018,7 +1035,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: GROUPED }]);
       });
 
-      it.each([['with the stored panels', true, 'saved', '9'], ['with the panels from before the save', false, 'conflict', '1']])('an own answer after a renewed session raises the record begun there only %s on the screen', async (_name, stored, result, q) => {
+      it.each([['with the stored panels', true], ['with the panels from before the save', false]])('an own answer after a renewed session does not raise the record begun there (%s on the screen)', async (_name, stored) => {
         const store = await mount();
         act(() => { shown.make(charts('x', 'y')); });
         const held = holdWrites(store);
@@ -1030,7 +1047,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await held.land();
         held.free();
         await edit('9');
-        expect([await save(), storedPanels(store), storedQ(store)]).toEqual([result, 2, q]);
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '1']);
       });
 
       it.each([['before', true], ['after', false]])('a save pressed after a renewed session, answered %s the one that was on its way: its conflict is told once', async (_name, first) => {
@@ -1513,7 +1530,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         expect([second.result, held.sentAt(), shown.panels]).toEqual(['saving', [1], X]);
         await edit('9');
-        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['saved', X, '9']);
+        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['conflict', X, '1']);
       });
 
       it('F6b: an answer reaches the record of one renewal, not that of the next', async () => {
@@ -1567,6 +1584,83 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await edit('9');
         expect([await save(), storedQ(store), row(store)!.name, views.state.modified]).toEqual(['conflict', '8', 'renamed', true]);
         expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+
+      it.each(['rename only', 'after an own overwrite conflicted while hidden', 'after an own overwrite stored and lost its answer'] as const)('RECHECK2 F1 (%s): a rename answered while the tab is hidden conflicts and keeps the colleague\'s condition and version', async mode => {
+        const store = await mount();
+        await edit('8');
+        const held = holdWrites(store);
+        if (mode !== 'rename only') {
+          press();
+          if (mode === 'after an own overwrite stored and lost its answer') await held.store();
+        }
+        if (mode !== 'after an own overwrite stored and lost its answer') await held.theirs({ page: [['q', '6']] });
+        await held.theirs({ page: [['q', '1']] });
+        await move(() => { views.refresh(); });
+        await rename(store);
+        await open('b', at('2'));
+        if (mode === 'after an own overwrite conflicted while hidden') await held.land();
+        if (mode === 'after an own overwrite stored and lost its answer') await held.land(true);
+        await held.land();
+        held.free();
+        await show('a', at('8'));
+        expect([await save(), storedQ(store), row(store)!.version, row(store)!.name]).toEqual(['conflict', '1', 4, 'renamed']);
+      });
+
+      it('RECHECK2 F2: a renewed tab conflicts instead of overwriting saved column groups with another tab\'s table preferences', async () => {
+        const OTHER: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:4', label: 'Other', members: ['m'] }] } };
+        const store = await mount();
+        await move(() => { regroup(MINE); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        await edit('9');
+        await open('b', at('2'));
+        await move(() => { regroup(OTHER); });
+        await renew();
+        await show('a', at('9'));
+        await held.land();
+        held.free();
+        expect([await save(), row(store)!.tables, row(store)!.version]).toEqual(['conflict', { rows: MINE }, 2]);
+      });
+
+      it.each([
+        ['the person\'s own setting in another tab', false, 'saved', { rows: { groups: { basis: 'b', items: [{ id: 'u:4', label: 'Other', members: ['m'] }] } } }, '9'],
+        ['a colleague\'s groups in the same order', true, 'conflict', { rows: THEIR_GROUPS }, '8'],
+      ] as const)('groups Y saved, X set in another tab, answer after tab return (%s)', async (_name, colleague, result, tables, q) => {
+        const OTHER: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:4', label: 'Other', members: ['m'] }] } };
+        const store = await mount();
+        await move(() => { regroup(MINE); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        if (colleague) await held.theirs({ tables: { rows: THEIR_GROUPS } });
+        await edit('9');
+        await open('b', at('2'));
+        await move(() => { regroup(OTHER); });
+        await show('a', at('9'));
+        await held.land();
+        held.free();
+        expect([await save(), row(store)!.tables, storedQ(store)]).toEqual([result, tables, q]);
+      });
+
+      it('RECHECK2 F3: a renewed tab whose page applies handed panels later conflicts and keeps both saved charts', async () => {
+        const store = await mount();
+        await move(() => { shown.make(Y); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        await edit('9');
+        await open('b', at('2'));
+        await renew();
+        panelsWait = true;
+        await show('a', at('9'));
+        await held.land();
+        held.free();
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '8']);
       });
     });
   });

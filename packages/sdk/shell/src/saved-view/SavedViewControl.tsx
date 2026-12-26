@@ -366,8 +366,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
     if (start.refused) return report(start.refused, '');
-    if (unapplied && !(await confirmDraft())) return false;
     const overwrite = start.overwrite();
+    if (overwrite.refused) return report(overwrite.refused, '');
+    if (unapplied && !(await confirmDraft())) return false;
     if (!(await confirmOverwrite(overwrite))) return false;
     const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));

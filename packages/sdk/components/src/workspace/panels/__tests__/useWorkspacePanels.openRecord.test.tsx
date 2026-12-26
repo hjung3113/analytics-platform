@@ -157,7 +157,7 @@ describe('a slow overwrite that lands after something else happened', () => {
     ...row('a condition set opened', ALL, 'saved', 'it goes over the set'),
     ...row('another Scope', ALL, 'conflict', 'another Scope ends the record'),
     ...row('the same Scope checked again', ALL, 'saved', 'a check ends nothing'),
-    ...row('the session renewed', ['none', 'unchanged'], 'saved', 'the own answer raises the record that the renewal began'),
+    ...row('the session renewed', ['none', 'unchanged'], 'conflict', 'the renewal began a new record that the old answer does not raise'),
     ...row('the session renewed', ['made'], 'conflict', 'the renewed screen has not the chart that was sent'),
     ...row('another menu in the same tab, and back', ['none', 'unchanged'], 'saved', 'the same panels came back'),
     ...row('another menu in the same tab, and back', ['made'], 'conflict', 'the made chart was lost on leaving'),
