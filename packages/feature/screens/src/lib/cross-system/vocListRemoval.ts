@@ -16,7 +16,9 @@ export const ALL_VOC_LIST_FAMILIES: readonly QueryKey[] = [
 ];
 
 type VocListRevisionFamily = 'inbox' | 'triage' | 'my';
-type RevisionEntry = { revision: number; at: number; listeners: Set<() => void> };
+type RevisionEntry = { revision: number; listeners: Set<() => void> };
+/** The revision in which a list got its rows. A count and not a time, because the clock can be set back. */
+const answeredIn = new WeakMap<object, number>();
 const removalRevisions = new WeakMap<QueryClient, Map<VocListRevisionFamily, RevisionEntry>>();
 
 function getRevisionEntry(client: QueryClient, family: VocListRevisionFamily): RevisionEntry {
@@ -27,26 +29,28 @@ function getRevisionEntry(client: QueryClient, family: VocListRevisionFamily): R
   }
   let entry = byFamily.get(family);
   if (!entry) {
-    entry = { revision: 0, at: 0, listeners: new Set() };
+    entry = { revision: 0, listeners: new Set() };
     byFamily.set(family, entry);
   }
   return entry;
 }
 
-function notifyVocListRemoval(client: QueryClient, family: VocListRevisionFamily): void {
+function notifyVocListRemoval(client: QueryClient, family: VocListRevisionFamily, markCached: () => void): void {
   const entry = getRevisionEntry(client, family);
   entry.revision += 1;
-  entry.at = Math.max(entry.at, Date.now());
+  markCached();
   for (const listener of entry.listeners) listener();
 }
 
-export function isVocListAnswerAfterRemoval(
-  client: QueryClient,
-  family: VocListRevisionFamily,
-  dataUpdatedAt: number,
-): boolean {
-  const removedAt = removalRevisions.get(client)?.get(family)?.at ?? 0;
-  return removedAt === 0 || dataUpdatedAt > removedAt;
+/** Marks a list whose rows are free of every row removed so far: the server has just answered it, or the row was taken out of it. */
+export function markVocListAnswer(client: QueryClient, query: Query): void {
+  const family = revisionFamilyOf(query);
+  if (family !== null) answeredIn.set(query, getRevisionEntry(client, family).revision);
+}
+
+/** Whether `query` may still lend its rows. A list the cache had let go keeps an old mark, because a removal could not reach it. */
+export function isVocListAnswerAfterRemoval(client: QueryClient, family: VocListRevisionFamily, query: object): boolean {
+  return (answeredIn.get(query) ?? 0) === (removalRevisions.get(client)?.get(family)?.revision ?? 0);
 }
 
 /**
@@ -226,8 +230,11 @@ export function removeVocFromLists(
       }
     }
 
+    // Every cached list has lost the row by now; only the ones out of reach keep an older mark.
     for (const family of affectedFamilies) {
-      notifyVocListRemoval(client, family);
+      notifyVocListRemoval(client, family, () => {
+        for (const query of cache.findAll({ queryKey: ['vocs', family] })) markVocListAnswer(client, query);
+      });
     }
     if (hasNonPublicAffected) {
       invalidateNavCounts(client);

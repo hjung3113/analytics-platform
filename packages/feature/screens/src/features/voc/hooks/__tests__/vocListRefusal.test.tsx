@@ -591,4 +591,178 @@ describe('placeholder continuity across ordinary GC and refusal', () => {
       shortClient.clear();
     }
   });
+
+  it('the clock does not decide: set back before a refusal it keeps no rows, and an answer in the same millisecond counts', async () => {
+    const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
+    const now = vi.spyOn(Date, 'now');
+    try {
+      now.mockReturnValue(2_000_000);
+      const hook = renderHook(
+        ({ q }: { q: string }) => useVocListPages({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged', q }),
+        { wrapper: shortWrapper, initialProps: { q: 'one' } },
+      );
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await respond(calls[0], pageOf(['r1'], { ms: MS_A }), 20);
+      hook.rerender({ q: 'two' });
+      await waitFor(() => expect(calls).toHaveLength(2));
+      await waitFor(() =>
+        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'inbox', 'pages'] })).toHaveLength(1),
+      );
+
+      now.mockReturnValue(1_000_000);
+      const sibling = renderHook(() => useVocListPages({ view: 'inbox', managedSystemId: MS_B, tab: 'untriaged' }), { wrapper: shortWrapper });
+      await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1));
+      await respond(calls.find((c) => c.managedSystemId === MS_B), forbidden(MS_B), 30);
+      hook.rerender({ q: 'three' });
+      await settle(20);
+      expect(hook.result.current.data).toBeUndefined();
+
+      // The clock still stands on the refusal's millisecond.
+      await respond(calls.at(-1), pageOf(['r3'], { ms: MS_A }), 20);
+      expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['r3']);
+      hook.rerender({ q: 'four' });
+      await settle(5);
+      expect(hook.result.current.isPlaceholderData).toBe(true);
+      sibling.unmount();
+    } finally {
+      now.mockRestore();
+      shortClient.clear();
+    }
+  });
+});
+
+describe('leaving a list while its refusal settles', () => {
+  it.each(['inbox', 'my'] as const)('%s: coming back asks again and shows no rows from before', async (view) => {
+    const params = (ms: string) => ({ view, managedSystemId: ms, tab: view === 'my' ? 'all' : 'untriaged' }) as const;
+    const hook = renderHook(({ ms }: { ms: string }) => useVocListPages(params(ms)), { wrapper, initialProps: { ms: MS_A } });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await respond(calls[0], pageOf(['old'], { ms: MS_A }), 20);
+    const query = client.getQueryCache().findAll({ queryKey: ['vocs', view, 'pages'] })[0];
+    if (!query) throw new Error('no list query');
+    act(() => void query.fetch());
+    await waitFor(() => expect(calls).toHaveLength(2));
+
+    // The last observer leaves in the very step in which the answer is dropped.
+    const setState = query.setState.bind(query);
+    let left = false;
+    vi.spyOn(query, 'setState').mockImplementation((state, options) => {
+      setState(state, options);
+      if (left) return;
+      left = true;
+      hook.unmount();
+    });
+    await respond(calls[1], forbidden(MS_A), 30);
+    expect(left).toBe(true);
+    expect(query.state.data).toBeUndefined();
+
+    const back = renderHook(() => useVocListPages(params(MS_A)), { wrapper });
+    await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_A)).toHaveLength(3));
+    expect(back.result.current.data).toBeUndefined();
+  });
+
+  it.each([
+    ['inbox', 'returns later'], ['inbox', 'returns in the same step'], ['my', 'returns later'], ['my', 'returns in the same step'],
+  ] as const)('%s after a passing failure, and the person %s: no rows from before, and paging starts over', async (view, when) => {
+    const params = { view, managedSystemId: MS_A, tab: view === 'my' ? 'all' : 'untriaged' } as const;
+    const down = () => json({ code: 'service.unavailable', message: 'down' }, 503);
+    const hook = renderHook(() => useVocListPages(params), { wrapper });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await respond(calls[0], pageOf(['old'], { ms: MS_A, cursor: 'c2' }), 20);
+    act(() => void hook.result.current.fetchNextPage());
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await respond(calls[1], down(), 20);
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await respond(calls[2], down(), 20);
+    expect(hook.result.current.data?.pages).toHaveLength(1);
+
+    const query = client.getQueryCache().findAll({ queryKey: ['vocs', view, 'pages'] })[0];
+    if (!query) throw new Error('no list query');
+    act(() => void hook.result.current.fetchNextPage());
+    await waitFor(() => expect(calls).toHaveLength(4));
+    const setState = query.setState.bind(query);
+    let back: { result: { current: ReturnType<typeof useVocListPages> } } | undefined;
+    let left = false;
+    vi.spyOn(query, 'setState').mockImplementation((state, options) => {
+      setState(state, options);
+      if (left) return;
+      left = true;
+      hook.unmount();
+      if (when === 'returns in the same step') back = renderHook(() => useVocListPages(params), { wrapper });
+    });
+    await respond(calls[3], forbidden(MS_A), 30);
+    expect(left).toBe(true);
+    back ??= renderHook(() => useVocListPages(params), { wrapper });
+    await waitFor(() => expect(calls).toHaveLength(5));
+    expect(calls[4]?.cursor ?? null).toBeNull();
+    expect(back.result.current.data).toBeUndefined();
+    await respond(calls[4], pageOf(['new'], { ms: MS_A }), 30);
+    expect(back.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['new']);
+  });
+
+  it.each([
+    ['returns later'], ['returns in the same step'],
+  ] as const)('triage first page after a passing failure, and the person %s: no rows from before', async (when) => {
+    const params = { view: 'triage', managedSystemId: MS_A, tab: 'unassigned' } as const;
+    const down = () => json({ code: 'service.unavailable', message: 'down' }, 503);
+    const hook = renderHook(() => useVocList(params), { wrapper });
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await respond(calls[0], pageOf(['old'], { ms: MS_A }), 20);
+    act(() => void hook.result.current.refetch());
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await respond(calls[1], down(), 20);
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await respond(calls[2], down(), 20);
+    expect(hook.result.current.data?.items).toHaveLength(1);
+
+    const query = client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })[0];
+    if (!query) throw new Error('no list query');
+    act(() => void hook.result.current.refetch());
+    await waitFor(() => expect(calls).toHaveLength(4));
+    const setState = query.setState.bind(query);
+    let back: { result: { current: ReturnType<typeof useVocList> } } | undefined;
+    let left = false;
+    vi.spyOn(query, 'setState').mockImplementation((state, options) => {
+      setState(state, options);
+      if (left) return;
+      left = true;
+      hook.unmount();
+      if (when === 'returns in the same step') back = renderHook(() => useVocList(params), { wrapper });
+    });
+    await respond(calls[3], forbidden(MS_A), 30);
+    expect(left).toBe(true);
+    back ??= renderHook(() => useVocList(params), { wrapper });
+    await waitFor(() => expect(calls).toHaveLength(5));
+    expect(back.result.current.data).toBeUndefined();
+    await respond(calls[4], pageOf(['new'], { ms: MS_A }), 30);
+    expect(back.result.current.data?.items.map((i) => i.id)).toEqual(['new']);
+  });
+});
+
+describe('one refusal is one refusal', () => {
+  it.each(['inbox', 'my', 'triage'] as const)('%s: counted once, shown once, and asked no further', async (view) => {
+    const seen: string[] = [];
+    const hook = renderHook(
+      () => {
+        const list = view === 'triage'
+          ? useVocList({ view, managedSystemId: MS_A, tab: 'unassigned' })
+          : useVocListPages({ view, managedSystemId: MS_A, tab: view === 'my' ? 'all' : 'untriaged' });
+        if (seen.at(-1) !== list.status) seen.push(list.status);
+        return list;
+      },
+      { wrapper },
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await respond(calls[0], pageOf(['r'], { ms: MS_A }), 20);
+    act(() => void hook.result.current.refetch());
+    await waitFor(() => expect(calls).toHaveLength(2));
+    await respond(calls[1], forbidden(MS_A), 60);
+
+    expect(seen).toEqual(['pending', 'success', 'error']);
+    expect(client.getQueryCache().findAll({ queryKey: ['vocs', view] })[0]?.state).toMatchObject({
+      status: 'error', data: undefined, errorUpdateCount: 1, fetchStatus: 'idle',
+    });
+    await settle(60);
+    // Inbox also asks once whether access can be requested; that is no list read.
+    expect(calls.filter((call) => call.view === view)).toHaveLength(2);
+  });
 });
