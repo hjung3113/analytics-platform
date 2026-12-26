@@ -22,8 +22,9 @@ import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors
 import { formatCount } from '../../../lib/format/count';
 import { HostLink, useHostNavigate, useHostSeam, useHostSearch } from '../../../lib/host/host-seam';
 import { searchHref } from '../../../lib/host/search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
+import { type TaskDetailDto, type TaskDto, type TaskStatus, taskPrioritySchema } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -329,6 +330,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,
     staleTime: 30_000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
     retry: false,
   });
   React.useEffect(() => {

@@ -1,5 +1,6 @@
 import { fetchTaskRequestEntityLinks } from '../../../../lib/api/entity-links';
 import { ApiParseError } from '../../../../lib/api/types';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { EntityLinkTargetSummary, ListEntityLinksResponse } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
 
@@ -14,7 +15,9 @@ export function useTaskRequestConvertedTaskLink(taskRequestId: string, enabled: 
     select: (response) => convertedTaskSummaryFromEntityLinks(taskRequestId, response),
     enabled,
     staleTime: 30_000,
-    retry: (failureCount, error) => !(error instanceof ApiParseError) && failureCount < 1,
+    behavior: withdrawOnRefusal<ListEntityLinksResponse>(),
+    retry: (failureCount, error) =>
+      !isFinalAnswer(error) && !(error instanceof ApiParseError) && failureCount < 1,
   });
 }
 

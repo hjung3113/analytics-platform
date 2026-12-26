@@ -19,6 +19,7 @@ import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermis
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
+import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
 import { createDecisionUndoToastAction } from '@ap/ui';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
@@ -92,6 +93,7 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
     queryFn: ({ signal }) => getTask(finding.linked_task_id as string, signal),
     enabled: finding.linked_task_id !== null,
     staleTime: 30 * 1000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
   const linkedVocTitle =
     linkedVocQuery.data && 'title' in linkedVocQuery.data ? linkedVocQuery.data.title : null;
