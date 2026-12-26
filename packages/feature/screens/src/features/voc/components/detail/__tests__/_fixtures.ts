@@ -42,7 +42,7 @@ export const DETAIL_ENVELOPE: VocDetailEnvelope = {
   id: '00000000-0000-4000-8000-000000000011',
   display_id: 'VOC-0001',
   title: '테스트 VOC 제목',
-  primary_managed_system_id: 'ms-uuid-1111',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000001111',
   analytics_area_id: null,
   reporter_id: REPORTER_ID,
   owner_user_id: null,
