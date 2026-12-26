@@ -36,9 +36,10 @@ export type ViewSelectorProps = {
   discardsPanels?: boolean;
   /**
    * Whether the screen has yet to take the current view again, as after a session renewal, asked at the pick (#4733). While it is true the row of the current view
-   * is a pick like any other, and no question offers to save into that view. Left out: picking the current view does nothing.
+   * is a pick like any other, and no question offers to save into that view. When `id` is passed, true only if that ID is the open view awaiting reopening (#4745).
+   * Left out: picking the current view does nothing.
    */
-  awaitsReopening?: () => boolean;
+  awaitsReopening?: (id?: string) => boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -80,7 +81,7 @@ export type ViewSelectorProps = {
    * request was made. `focusOriginAfterDialog`, when given, replaces it only when the discard dialog this request opened has just closed
    * (focus has fallen to the page body there, and reclaiming it is the request's own business); without it `focusOrigin` runs there too.
    */
-  selectionRequest?: { take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
+  selectionRequest?: { viewId?: string; take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
@@ -178,7 +179,10 @@ export function ViewSelector(props: ViewSelectorProps) {
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
-    if (selectionDisabled || loading || error) return;
+    if (selectionDisabled || loading) return;
+    // While the list failed only a request that names the open view goes on: reopening it reads by ID (#4745).
+    const requested = props.selectionRequest?.viewId;
+    if (error && !(requested !== undefined && props.awaitsReopening?.(requested))) return;
     const id = props.selectionRequest?.take();
     if (id != null) choose(id, props.selectionRequest);
   });

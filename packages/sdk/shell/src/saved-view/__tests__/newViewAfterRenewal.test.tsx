@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MenuViewPanels, SavedView } from '@ap/contracts';
 import { panelSlots, useWorkspacePanels } from '@ap/components';
 import { createRegistry, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
-import { useHostPlatform, useSavedViews, type SavedViews } from '@ap/kernel/host';
+import { useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { testAdapter, testSavedView as viewOf } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
-import { GROUPS, L1, baseSupport, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, startShare } from './test-support';
+import { GROUPS, L1, baseSupport, gateOf, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, startShare } from './test-support';
 
 beforeEach(prepareScreen);
 afterEach(resetScreen);
@@ -23,8 +23,8 @@ const panelsOf = (...ids: string[]): MenuViewPanels => ({
 });
 type MenuView = Extract<ReturnType<typeof viewOf>, { kind: 'menu-view' }>;
 const viewWith = (over: Partial<MenuView>) => viewOf({ ...L1, panels: panelsOf('first'), savedScopeId: 'MEM', ...over } as never) as MenuView;
-const mine = viewWith({});
-const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+const mine = viewWith({ myMenu: true });
+const other = viewWith({ id: 'l2', name: '둘째 뷰', panels: panelsOf('second') });
 const condSet: SavedView = {
   id: 'cs1',
   schemaVersion: 1,
@@ -41,21 +41,27 @@ const condSet: SavedView = {
 
 let platform: ReturnType<typeof useHostPlatform>;
 let savedViews: SavedViews;
+let myMenus: ReturnType<typeof useMyMenus>;
 let heldByViewId: string | null = null;
+let setSlotBlock: (reason: string | undefined) => void = () => {};
 
 function Panels({ withPanels = true }: { withPanels?: boolean }) {
   useSavedViewSupport(baseSupport);
   platform = useHostPlatform();
   savedViews = useSavedViews();
-  const { revision } = platform;
-  const start = (value: MenuViewPanels | null, heldBy: string | null = null) => ({ value, made: false, revision, lifetime: {}, heldBy });
+  myMenus = useMyMenus();
+  const { revision, global: { scopeId } } = platform;
+  const start = (value: MenuViewPanels | null, heldBy: string | null = null) => ({ value, made: false, revision, scopeId, lifetime: {}, heldBy });
   const [state, setState] = useState(() => start(null));
-  if (state.revision !== revision) setState(start(null));
+  const [slotBlock, updateSlotBlock] = useState<string | undefined>(undefined);
+  setSlotBlock = updateSlotBlock;
+  if (state.revision !== revision || state.scopeId !== scopeId) setState(start(null));
   heldByViewId = state.heldBy;
   useSavedViewPanels({
     value: state.value,
     lifetime: state.lifetime,
     unsaved: state.made ? 'easy' : null,
+    saveBlocked: slotBlock,
     current: () => ({ viewId: state.heldBy, heldBy: state.heldBy, unsaved: state.made ? 'easy' : null }),
     onOpen: (outcome, viewId) => setState(start(outcome === 'unreadable' ? null : outcome as MenuViewPanels | null, viewId ?? null)),
     onViewIdChange: (viewId, saved) => {
@@ -129,45 +135,71 @@ describe('case 3: «save as new view» after a renewal, before the panels of the
     return screenOf;
   }
   const copies = (rows: Iterable<unknown>) => ([...rows] as SavedView[]).filter(({ id }) => id !== mine.id && id !== other.id && id !== condSet.id);
-  /** A person's way to a private copy, as far as the screen lets them go. `beforeSubmit` happens while the named dialog is open. */
+  /** A person's way to a private copy when the action is enabled; fails loudly if any expected surface is missing. */
   async function saveCopy(user: User, beforeSubmit = async () => {}) {
     const item = await openSaveMenu(user, '새 뷰로 저장');
-    if (item.getAttribute('aria-disabled') === 'true') { await user.keyboard('{Escape}'); return; }
+    expect(item).not.toHaveAttribute('aria-disabled', 'true');
     await user.click(item);
-    await settle();
-    const dialog = screen.queryByRole('dialog', { name: '뷰 저장' });
-    if (!dialog) return;
+    const dialog = await screen.findByRole('dialog', { name: '뷰 저장' });
     await user.type(within(dialog).getByLabelText('뷰 이름'), '복사본');
     await beforeSubmit();
-    const submit = screen.queryByRole('dialog', { name: '뷰 저장' }) && within(screen.getByRole('dialog', { name: '뷰 저장' })).getByRole('button', { name: '저장' });
-    if (submit) await user.click(submit);
+    await user.click(within(screen.getByRole('dialog', { name: '뷰 저장' })).getByRole('button', { name: '저장' }));
     await settle();
   }
-  /** The same with the share step. A step the screen no longer offers ends it. */
+  /** A person's way to share a new copy when the action is enabled; never swallows failures. */
   async function shareCopy(user: User) {
-    const item = await openSaveMenu(user, '새 뷰로 저장');
-    const allowed = item.getAttribute('aria-disabled') !== 'true';
-    await user.keyboard('{Escape}');
-    if (!allowed) return;
-    const picker = await startShare(user, '복사본').catch(() => null);
-    if (picker) await user.click(within(picker).getByRole('button', { name: '공유 대상 저장' }));
+    const picker = await startShare(user, '복사본');
+    await user.click(within(picker).getByRole('button', { name: '공유 대상 저장' }));
     await settle();
   }
   const WAYS = [['private', saveCopy], ['share', shareCopy]] as const;
-  const CASES = WAYS.flatMap(([way, copy]) => (['running', 'failed'] as const).map(read => [way, read, copy] as const));
+  const READS = [
+    ['running', LOADING_REASON],
+    ['failed', FAILED_REASON],
+  ] as const;
 
-  it.each(CASES)('wanted: no new view is ever stored without them (%s, read %s)', async (_way, read, copy) => {
+  it.each(READS)('blocks new menu-view and first-share entry while awaiting (%s), storing zero copies', async (read, reason) => {
     const { user, store, net } = await renewed(read);
-    await copy(user);
+    const item = await openSaveMenu(user, '새 뷰로 저장');
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(reason)).toBeVisible();
+    await user.click(item);
+    expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
+    expect(net.saves).toEqual([]);
+    await user.keyboard('{Escape}');
     net.offline = false;
     await net.release('list');
-    for (const made of copies(store.rows.values())) expect((made as MenuView).panels).toEqual(mine.panels);
+    expect(copies(store.rows.values())).toEqual([]);
   }, TIMEOUT);
 
-  it('wanted: a dialog opened too early does not store a view without them once they are back', async () => {
-    const { user, store, net } = await renewed('running');
-    await saveCopy(user, async () => { await net.release('list'); await shows('first'); });
-    for (const made of copies(store.rows.values())) expect((made as MenuView).panels).toEqual(mine.panels);
+  it('closes a dialog opened before renewal, shows the block on the new screen, and refuses the pre-renewal start with zero store.save calls (C5)', async () => {
+    const { user, net, renew } = await open();
+    const preRenewalStart = savedViews.startSave();
+    expect(preRenewalStart.refused).toBeNull();
+
+    const item = await openSaveMenu(user, '새 뷰로 저장');
+    expect(item).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(item);
+    const dialog = await screen.findByRole('dialog', { name: '뷰 저장' });
+    await user.type(within(dialog).getByLabelText('뷰 이름'), '복사본');
+
+    net.hold('list');
+    await renew();
+    await shows();
+
+    // A renewal bumps revision, which makes a new screen and remounts the control (closing the pre-renewal dialog).
+    expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    // Pre-renewal startSave refuses via left() with zero store.save calls.
+    let directRes: unknown;
+    await act(async () => { directRes = await preRenewalStart.saveAs({ name: '직접 복사본', kind: 'menu-view' }); });
+    expect(directRes).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(net.saves).toEqual([]);
+    await net.release('list');
   }, TIMEOUT);
 
   it.each(WAYS)('once the panels are back a new view holds them (%s)', async (_way, copy) => {
@@ -176,16 +208,6 @@ describe('case 3: «save as new view» after a renewal, before the panels of the
     await shows('first');
     await copy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
-  }, TIMEOUT);
-
-  it.each([
-    ['running', LOADING_REASON],
-    ['failed', FAILED_REASON],
-  ] as const)('shows the save-block reason in the menu when the renewal list is %s', async (read, reason) => {
-    const { user } = await renewed(read);
-    const item = await openSaveMenu(user, '새 뷰로 저장');
-    expect(item).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByText(reason)).toBeVisible();
   }, TIMEOUT);
 
   it('ends the block after a failed read is retried and succeeds, and saves the restored panels', async () => {
@@ -211,6 +233,102 @@ describe('case 3: «save as new view» after a renewal, before the panels of the
     await shows('trend');
     await saveCopy(user);
     expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: panelsOf('trend') }]);
+    await net.release('list');
+  }, TIMEOUT);
+
+  it('re-watches made panels after a Scope change while awaiting renewal (C1)', async () => {
+    const { user, store, net } = await renewed('failed');
+    await act(async () => { platform.setGlobal({ scopeId: 'FDRY' }); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await settle();
+    await shows();
+
+    // Still blocked before making panels in the new Scope.
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(FAILED_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    // Making panels in the new Scope lifts the block and saves them.
+    await add(user, 'trend');
+    await shows('trend');
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('trend') }]);
+    net.offline = false;
+  }, TIMEOUT);
+
+  it.each(['running', 'failed'] as const)('keeps startSave.refused=blocked while overwrite() and saveToSelected() answer not-reopened, and slot block comes first (C2, %s)', async read => {
+    const { user, net } = await renewed(read);
+    const start = savedViews.startSave();
+    expect(start.refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    expect(start.overwrite().refused).toMatchObject({ ok: false, reason: 'unavailable', code: 'not-reopened' });
+    let overwriteRes: unknown;
+    await act(async () => { overwriteRes = await savedViews.saveToSelected(); });
+    expect(overwriteRes).toMatchObject({ ok: false, reason: 'unavailable', code: 'not-reopened' });
+
+    // Awaiting + made: startSave is allowed, overwrite still answers not-reopened.
+    await add(user, 'trend');
+    await shows('trend');
+    const afterMade = savedViews.startSave();
+    expect(afterMade.refused).toBeNull();
+    expect(afterMade.overwrite().refused).toMatchObject({ ok: false, reason: 'unavailable', code: 'not-reopened' });
+    await act(async () => { overwriteRes = await savedViews.saveToSelected(); });
+    expect(overwriteRes).toMatchObject({ ok: false, reason: 'unavailable', code: 'not-reopened' });
+
+    // A slot's own block comes first in every row (blocks overwrite and direct condition-set too).
+    act(() => { setSlotBlock('슬롯 저장 차단'); });
+    const slotStart = savedViews.startSave();
+    expect(slotStart.refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    expect(slotStart.overwrite().refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    await act(async () => { overwriteRes = await savedViews.saveToSelected(); });
+    expect(overwriteRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    let condRes: unknown;
+    await act(async () => { condRes = await savedViews.saveAs({ name: '차단된 조건', kind: 'condition-set' }); });
+    expect(condRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+
+    act(() => { setSlotBlock(undefined); });
+    net.offline = false;
+    await net.release('list');
+  }, TIMEOUT);
+
+  it('reopens the current view via My Menus even while the picker list failed, lifting the block (C3)', async () => {
+    const { user, store, net } = await renewed('failed');
+    const blocked = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blocked).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(FAILED_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    // Picker list is still offline, but store.get (by-ID read) succeeds.
+    act(() => {
+      myMenus.open?.('home', mine.id, `/?scopeId=MEM&${period}`);
+    });
+    await shows('first');
+    await settle();
+
+    // Block is lifted and new view saves with the reopened panels.
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
+    net.offline = false;
+  }, TIMEOUT);
+
+  it('updates the shown block text from failed to loading when a list read starts via listRevision (C6)', async () => {
+    const { user, net } = await renewed('failed');
+    const failedItem = await openSaveMenu(user, '새 뷰로 저장');
+    expect(failedItem).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(FAILED_REASON)).toBeVisible();
+    await user.keyboard('{Escape}');
+
+    // Start a held replacement list read via listRevision (createGroup publishes without calling refresh()).
+    net.offline = false;
+    net.hold('list');
+    await act(async () => { await savedViews.createGroup({ name: '테스트 그룹', memberIds: [] }); });
+    await settle();
+
+    const loadingItem = await openSaveMenu(user, '새 뷰로 저장');
+    expect(loadingItem).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    expect(screen.queryByText(FAILED_REASON)).toBeNull();
+    await user.keyboard('{Escape}');
     await net.release('list');
   }, TIMEOUT);
 
@@ -298,7 +416,7 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(net.updates.filter(u => u.id === created.id).map(u => u.expectedVersion)).toEqual([1, 2]);
     expect((store.rows.get(created.id) as MenuView).version).toBe(3);
 
-    // A later list that denies the view wins: clears selection, detaches panels, and removes «현재 뷰에 저장».
+    // A later list that no longer gives the view wins: clears selection, detaches panels, and removes «현재 뷰에 저장».
     const origList = store.list.bind(store);
     store.list = async key => (await origList(key)).map(row => (!row.denied && row.view.id === created.id ? { id: created.id, denied: true, reason: '권한 없음' } : row));
     await act(async () => { savedViews.refresh(); });
@@ -307,6 +425,82 @@ describe('C6: freshly opened view by ID before the list holds it', () => {
     expect(heldByViewId).toBeNull();
     await openSaveMenu(user, '새 뷰로 저장');
     expect(screen.queryByRole('menuitem', { name: '현재 뷰에 저장' })).toBeNull();
+  }, TIMEOUT);
+
+  it.each([
+    ['denied', 'denied'],
+    ['missing', 'unavailable'],
+  ] as const)('hands nothing out when a newer list ends with a picked view %s before its by-ID read resolves (C4)', async (outcome, expectedReason) => {
+    const { store } = await open();
+    const getGate = gateOf();
+    const origGet = store.get.bind(store);
+    store.get = async id => {
+      const answer = await origGet(id);
+      if (id === other.id) await getGate.promise;
+      return answer;
+    };
+
+    // Start by-ID pick for `other` and hold its reply.
+    const pickPromise = savedViews.select(other.id);
+    await settle();
+
+    // A newer list finishes with `other` no longer given by the list.
+    const origList = store.list.bind(store);
+    store.list = async key => {
+      const rows = await origList(key);
+      return outcome === 'denied'
+        ? rows.map(r => (!r.denied && r.view.id === other.id ? { id: other.id, denied: true, reason: '권한 없음' } : r))
+        : rows.filter(r => r.denied || r.view.id !== other.id);
+    };
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    // Release the older by-ID reply for `other`: it must hand nothing out.
+    let pickResult: unknown;
+    await act(async () => {
+      getGate.release();
+      pickResult = await pickPromise;
+    });
+    await settle();
+
+    expect(pickResult).toMatchObject({ ok: false, reason: expectedReason });
+    expect(heldByViewId).not.toBe(other.id);
+    expect(screen.queryByText('패널: second')).toBeNull();
+    expect(savedViews.selected?.view.id).not.toBe(other.id);
+  }, TIMEOUT);
+
+  it('ignores an older list that no longer gives a view when a newer by-ID pick resolves (C4)', async () => {
+    const { store, net } = await open();
+    // Start a list that omits `other`, and hold its answer.
+    const origList = store.list.bind(store);
+    store.list = async key => (await origList(key)).filter(r => r.denied || r.view.id !== other.id);
+    net.hold('listAnswer');
+    act(() => { savedViews.refresh(); });
+    await settle();
+
+    // Now start a by-ID pick for `other` (newer seq than the held list) and hold its reply until the older list finishes.
+    const getGate = gateOf();
+    const origGet = store.get.bind(store);
+    store.get = async id => {
+      const answer = await origGet(id);
+      if (id === other.id) await getGate.promise;
+      return answer;
+    };
+    const pickPromise = savedViews.select(other.id);
+    await settle();
+
+    // Let the older list finish first, then release the newer by-ID pick.
+    await net.release('listAnswer');
+    let pickResult: unknown;
+    await act(async () => {
+      getGate.release();
+      pickResult = await pickPromise;
+    });
+    await settle();
+
+    expect(pickResult).toMatchObject({ ok: true });
+    expect(heldByViewId).toBe(other.id);
+    await shows('second');
   }, TIMEOUT);
 });
 
