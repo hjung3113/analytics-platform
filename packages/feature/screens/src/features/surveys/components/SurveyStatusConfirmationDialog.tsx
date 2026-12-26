@@ -1,24 +1,12 @@
 import type { ApiError } from '../../../lib/api/types';
+import { hasValidationField } from '../../../lib/api/validationFields';
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@ap/ui';
 
 function messageFor(error: ApiError | null, target: 'open' | 'close') {
   // #561: a network TypeError or non-JSON body is not an ApiError and has no envelope.
-  const fields = error?.envelope?.detail?.fields;
-  if (!Array.isArray(fields)) return '상태 변경에 실패했습니다. 다시 시도하세요.';
-  const hasField = (path: string, code: string) =>
-    fields.some(
-      (field) =>
-        typeof field === 'object' &&
-        field !== null &&
-        'code' in field &&
-        'path' in field &&
-        (field as { code?: unknown }).code === code &&
-        Array.isArray((field as { path?: unknown }).path) &&
-        (field as { path: unknown[] }).path[0] === path,
-    );
-  if (target === 'open' && hasField('questions', 'required'))
+  if (target === 'open' && hasValidationField(error, 'questions', 'required'))
     return '설문 시작 전에 질문을 하나 이상 추가해야 합니다.';
-  if (hasField('status', 'invalid_transition'))
+  if (hasValidationField(error, 'status', 'invalid_transition'))
     return target === 'open'
       ? '이 설문은 더 이상 시작할 수 없는 상태입니다.'
       : '이 설문은 더 이상 종료할 수 없는 상태입니다.';

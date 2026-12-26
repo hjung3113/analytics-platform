@@ -9,6 +9,7 @@ import { withoutNames } from './lending';
 import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
+import { keepSameState } from './sameState';
 import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, rowMemberIds, sharedDeclaration, sizeSharedSplit, withDeclaredPreferencesSeen, withoutNewPreferences, type RowMove } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
 import { carryRaised, carryWhole, half, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
@@ -477,6 +478,12 @@ function placementOf(command: Command, state: WorkspaceState): Placement | undef
 }
 
 export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
+  const next = editWorkspace(state, command, ctx, onRowMove);
+  // These two build the arrangement from the declaration, also when it is the one in use.
+  return command.type === 'preset' || command.type === 'reset' ? keepSameState(state, next) : next;
+}
+
+function editWorkspace(state: WorkspaceState, command: Command, ctx: Ctx, onRowMove?: (move: RowMove) => void): WorkspaceState {
   if (ctx.spec.awayIds) return applyStepCommand(state, command, ctx, onRowMove);
   if (command.type === 'hide') return recordHide(state, command.panelId, ctx);
   let before = state;

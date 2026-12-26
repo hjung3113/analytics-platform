@@ -7,6 +7,7 @@ import {
   requestMoreEvidenceForTaskRequest,
 } from '../../../../lib/api/task-requests';
 import type { ApiError } from '../../../../lib/api/types';
+import { hasValidationField } from '../../../../lib/api/validationFields';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -68,7 +69,7 @@ export function useTaskRequestDecision({
   const [decisionDialog, setDecisionDialog] = React.useState<DecisionDialogState | null>(null);
   const [isDecisionSubmitting, setIsDecisionSubmitting] = React.useState(false);
   const decisionSubmittingRef = React.useRef(false);
-  const lastItemRef = React.useRef(item);
+  const lastItemIdRef = React.useRef(item.id);
   // One Idempotency-Key per open dialog until success, so a retry after a lost response replays the same request.
   const keyRef = React.useRef<string | null>(null);
   // The last submitted action + normalized body. A retry reuses the key only for an identical payload (a lost response must
@@ -76,14 +77,14 @@ export function useTaskRequestDecision({
   const sentRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (lastItemRef.current === item) return;
-    lastItemRef.current = item;
+    if (lastItemIdRef.current === item.id) return;
+    lastItemIdRef.current = item.id;
     keyRef.current = null;
     sentRef.current = null;
     setDecisionDialog(null);
     setIsDecisionSubmitting(false);
     decisionSubmittingRef.current = false;
-  }, [item]);
+  }, [item.id]);
 
   // The open decision and its typed reason are kept across a session expiry (#1887) and reopen for the same request.
   const { discard: discardDraft } = useFormDraftAcrossExpiry({
@@ -117,6 +118,24 @@ export function useTaskRequestDecision({
   const canApprove = canApproveTaskRequest(item.status);
   const canReject = canRejectTaskRequest(item.status);
   const canRequestEvidence = canRequestEvidenceForTaskRequest(item.status);
+  const decisionBlocked =
+    decisionDialog !== null &&
+    decisionDialog.requestId === item.id &&
+    (Boolean(decisionDialog.blocked) ||
+      (decisionDialog.action === 'approve' && !canApprove) ||
+      (decisionDialog.action === 'reject' && !canReject) ||
+      (decisionDialog.action === 'request-more-evidence' && !canRequestEvidence));
+  const dialog: DecisionDialogState | null =
+    decisionDialog === null
+      ? null
+      : decisionBlocked
+        ? {
+            ...decisionDialog,
+            blocked: true,
+            error: decisionDialog.error ?? TASK_REQUEST_COPY.decisionAlreadyHandled,
+            reasonInvalid: decisionDialog.error !== null ? (decisionDialog.reasonInvalid ?? false) : false,
+          }
+        : decisionDialog;
 
   const decisionMutation = useMutation<
     TaskRequestDto,
@@ -170,16 +189,32 @@ export function useTaskRequestDecision({
       setIsDecisionSubmitting(false);
       // #561: computed outside the updater; React runs updaters during render, so a throw
       // there (a non-ApiError has no envelope) would take down the whole screen.
-      const message = mapUnknownError(err).message;
-      // Only a validation rejection points at the reason field; 409/404/429/network do not.
+      const invalidTransition = hasValidationField(err, 'status', 'invalid_transition');
+      const message = invalidTransition
+        ? TASK_REQUEST_COPY.decisionAlreadyHandled
+        : mapUnknownError(err).message;
+      // Only a validation rejection points at the reason field; invalid_transition and 409/404/429/network do not.
       const reasonInvalid =
-        err.code === 'validation.failed' || err.code === 'validation.sensitive_reason_required';
-      if (err.status === 409 || err.status === 404) {
+        !invalidTransition &&
+        (err?.code === 'validation.failed' || err?.code === 'validation.sensitive_reason_required');
+      if (invalidTransition) {
+        invalidateNavCounts(queryClient);
+        void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
+        void queryClient.invalidateQueries({ queryKey: ['task-request'] });
+        void queryClient.invalidateQueries({ queryKey: ['home-pending-task-requests'] });
+      } else if (err?.status === 409 || err?.status === 404) {
         void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
         void queryClient.invalidateQueries({ queryKey: ['task-request'] });
       }
       setDecisionDialog((current) => {
-        if (current) return { ...current, error: message, reasonInvalid };
+        if (current) {
+          return {
+            ...current,
+            error: message,
+            reasonInvalid,
+            ...(invalidTransition ? { blocked: true } : {}),
+          };
+        }
         notifyError(message);
         return current;
       });
@@ -215,7 +250,7 @@ export function useTaskRequestDecision({
 
   function submitDecision(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (!decisionDialog || decisionSubmittingRef.current) return;
+    if (!decisionDialog || decisionSubmittingRef.current || decisionBlocked) return;
     const value = decisionDialog.value.trim();
     const error = decisionReasonError(decisionDialog.action, isSelfApproval, value);
     if (error) {
@@ -238,7 +273,11 @@ export function useTaskRequestDecision({
   }
 
   function changeValue(value: string): void {
-    setDecisionDialog((current) => (current ? { ...current, value, error: null } : current));
+    setDecisionDialog((current) =>
+      current
+        ? { ...current, value, error: current.blocked || decisionBlocked ? current.error : null }
+        : current,
+    );
   }
 
   function close(): void {
@@ -248,7 +287,7 @@ export function useTaskRequestDecision({
   }
 
   return {
-    dialog: decisionDialog,
+    dialog,
     isSubmitting: isDecisionSubmitting,
     isPending: decisionMutation.isPending,
     result: decisionMutation.data ?? null,

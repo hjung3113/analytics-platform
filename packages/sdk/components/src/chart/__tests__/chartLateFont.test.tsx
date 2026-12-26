@@ -2,12 +2,31 @@ import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { getInstanceByDom, type ECharts, type EChartsCoreOption } from 'echarts/core';
 import { I18nProvider } from '@ap/kernel';
 import { applyMotionPreference } from '@ap/ui';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { commitDockPanelGeometry, deferDockPanelReveal } from '../../dock/panelGeometry';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart } from '../AnalysisChart';
 import type { HeatmapSpec } from '../heatmapOption';
 import { EChart } from '../EChart';
+import { chartChunk } from '../engineChunk';
+
+// zrender keeps the frame function it finds when it loads, so the frames are held from the start. A frame comes only from `frames()`:
+// a slow machine cannot put one between the font and what a test does in the same frame.
+const held = vi.hoisted(() => {
+  const waiting = new Map<number, FrameRequestCallback>();
+  let last = 0;
+  window.requestAnimationFrame = globalThis.requestAnimationFrame = callback => { waiting.set(++last, callback); return last; };
+  window.cancelAnimationFrame = globalThis.cancelAnimationFrame = id => { waiting.delete(id); };
+  return {
+    waiting,
+    /** Runs what waits now, as one frame of the browser. */
+    run() {
+      const now = [...waiting.values()];
+      waiting.clear();
+      for (const callback of now) callback(performance.now());
+    },
+  };
+});
 
 const WIDTH = 640;
 const HEIGHT = 360;
@@ -19,7 +38,10 @@ let arrive: () => Promise<void>;
 let face: { status: string };
 const resized = new Set<(width: number) => void>();
 
+// The public `EChart` loads its code on first use. Loaded here, it draws in its first commit.
+beforeAll(() => chartChunk.preload());
 beforeEach(() => {
+  held.waiting.clear();
   applyMotionPreference('reduce');
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: ResizeObserverCallback) {
@@ -63,7 +85,7 @@ afterEach(() => {
   document.documentElement.removeAttribute('data-motion');
 });
 
-const frames = () => act(async () => { for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame); });
+const frames = async () => { for (let i = 0; i < 2; i++) await act(async () => { held.run(); }); };
 const option: EChartsCoreOption = {
   xAxis: { type: 'category', data: ['a', 'b'] }, yAxis: { type: 'value' },
   series: [{ id: 's', type: 'line', data: [1, 2], markLine: { symbol: 'none', data: [{ xAxis: 'a', label: { formatter: '◆' } }] } }],

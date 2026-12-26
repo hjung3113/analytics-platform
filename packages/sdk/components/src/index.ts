@@ -72,6 +72,7 @@ export { RecoverButton } from './state/RecoverButton';
 export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
+export { focusChartPlot } from './chart/useFrameFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
 export { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailControl, type InPlaceDetailOptions, type InPlaceDetailRows } from './state/useInPlaceDetail';
 export { checkWorkbook, toWorkbookXlsx, WorkbookError, WORKBOOK_LIMITS, type WorkbookCell, type WorkbookErrorCode, type WorkbookSheet } from './table/workbook';
@@ -159,7 +160,7 @@ export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
 
 export { KernelFormSurfaceHost } from './forms/FormSurface';
-export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome, type BatchUndoResult } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';
 export { useRowOrderMotion } from './table/useRowOrderMotion';
 export { preloadWorkspaceEngines } from './preloadWorkspaceEngines';

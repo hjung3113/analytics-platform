@@ -138,8 +138,8 @@ describe('CommandPalette space bundles (06 §9.1)', () => {
 
     const overlay = document.querySelector<HTMLElement>('[data-state="open"][class*="inset-0"]');
     expect(overlay).toBeInTheDocument();
-    expect(overlay).toHaveClass('bg-accent-primary/16', 'backdrop-blur-xs');
-    expect(overlay).not.toHaveClass('bg-black/80');
+    expect(overlay).toHaveClass('bg-scrim-palette', 'backdrop-blur-xs');
+    expect(overlay).not.toHaveClass('bg-scrim-modal');
   });
 
   it('does not list a menu navViews item as an option', () => {

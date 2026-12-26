@@ -44,7 +44,7 @@ export const ENTITY_ICON_MAP: Record<EntityIconType, { letter: string; className
 export function EntityIconBadge({ type, size = 22, className }: EntityIconBadgeProps) {
   const entry = ENTITY_ICON_MAP[type] ?? {
     letter: '?',
-    className: 'bg-border-subtle text-text-on-accent',
+    className: 'bg-border-subtle text-text-primary',
   };
   const radius = size <= 18 ? 4 : 6;
   const fontSize = Math.max(8, Math.round(size * 0.45));

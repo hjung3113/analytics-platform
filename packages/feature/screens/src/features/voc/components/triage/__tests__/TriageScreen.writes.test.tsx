@@ -25,7 +25,7 @@ vi.mock('../../../../../lib/api/nav', () => ({
 }));
 vi.mock('../../../../../lib/api/me', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/me')>()),
-  useMeBridge: () => ({ isLoading: false }),
+  useMeBridge: () => ({ isLoading: false, data: { workspace_id: 'ws-1', actor: { id: 'actor-1', external_id: 'x', email: 'x@example.test', display_name: '운영자', role_level: 'developer' } } }),
 }));
 vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({
   usePermissionCheckBridge: () => ({ isPending: false, data: { state: 'approved' } }),

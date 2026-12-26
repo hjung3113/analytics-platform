@@ -82,6 +82,7 @@ stage_static_extra() {
   step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
   step node --test "$FEATURE_OPS/scripts/backup/backup.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/preview-fixtures.test.mjs"
+  step node --test "$FEATURE_OPS/conductor/scripts/app-preview.test.mjs"
   step node apps/platform-e2e/tests-real/database-safety.test.ts
   step node apps/platform-e2e/tests-real/token-evidence-config.test.ts
   step node apps/platform-e2e/tests-real/token-evidence-safety.test.ts

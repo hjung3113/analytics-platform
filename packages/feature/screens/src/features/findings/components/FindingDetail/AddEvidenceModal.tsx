@@ -33,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  useFormSurface,
 } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQueryClient } from '@tanstack/react-query';
@@ -226,13 +227,22 @@ export function AddEvidenceModal({
     else if (mutation.isError) submitButton.current?.focus();
   }, [open, isSubmitting, surveyError, mutation.isError]);
 
+  const surface = useFormSurface({
+    values: null,
+    // A survey response hides the quote but keeps its text for the other source types, so it still counts.
+    dirty: form.watch('quote_or_summary').trim() !== '',
+    active: open,
+    modal: true,
+    onClose: closeAndReset,
+    onSubmit: () =>
+      watchedSourceType === 'survey_response'
+        ? submitSurvey()
+        : form.handleSubmit(handleSubmit, handleInvalidSubmit)(),
+  });
+
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(isOpen) => {
-        if (!isOpen) closeAndReset();
-      }}
-    >
+    <>
+    <Dialog open={open} onOpenChange={surface.onOpenChange}>
       <DialogContent
         className="max-w-lg"
         data-testid="add-evidence-modal"
@@ -242,16 +252,8 @@ export function AddEvidenceModal({
         </DialogHeader>
 
         <form
+          {...surface.formProps}
           id="add-evidence-form"
-          onSubmit={(event) => {
-            if (watchedSourceType === 'survey_response') {
-              event.preventDefault();
-              void submitSurvey();
-            } else {
-              void form.handleSubmit(handleSubmit, handleInvalidSubmit)(event);
-            }
-          }}
-          noValidate
           className="flex min-w-0 flex-col gap-4"
         >
           {/* Source type */}
@@ -411,7 +413,7 @@ export function AddEvidenceModal({
         </form>
 
         <DialogFooter spacing="compact">
-          <Button type="button" variant="secondary" onClick={closeAndReset} disabled={isSubmitting}>
+          <Button type="button" variant="secondary" onClick={() => surface.requestExit()} disabled={isSubmitting}>
             취소
           </Button>
           <Button
@@ -429,5 +431,7 @@ export function AddEvidenceModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

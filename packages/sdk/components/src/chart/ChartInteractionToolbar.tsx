@@ -5,6 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
+import { programmaticFocus } from '../dock/programmaticFocus';
 import { useElementSize } from '../state/useElementSize';
 import { revealHorizontally } from '../visibleArea';
 import { useInQueryPanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
@@ -54,7 +55,7 @@ export function ChartInteractionToolbar(p: Props) {
     if (!layoutActions?.claimFocus?.()) return;
     const active = document.activeElement;
     if (active && active !== document.body) return;
-    moreTrigger.current?.focus();
+    programmaticFocus(() => { moreTrigger.current?.focus(); }, 'recovery');
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
   return <header data-tools-reveal={p.toolsReveal} className={cn(

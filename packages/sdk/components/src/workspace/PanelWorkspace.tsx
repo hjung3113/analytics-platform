@@ -857,13 +857,40 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (node) edgeButtons.current.set(id, node);
     else edgeButtons.current.delete(id);
   }, []);
-  const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
+  const focusEdge = useCallback((id: string, pressed?: EventTarget | null) => {
+    const alive = () => root.current?.isConnected === true;
+    if (!(pressed instanceof Node)) {
+      focusSoon(() => edgeButtons.current.get(id), undefined, alive);
+      return;
+    }
+    let exempt = true;
+    const expire = () => {
+      if (!exempt) return;
+      exempt = false;
+      document.removeEventListener('pointercancel', expire, true);
+      document.removeEventListener('pointerdown', expire, true);
+      document.removeEventListener('keydown', expire, true);
+    };
+    document.addEventListener('pointercancel', expire, true);
+    document.addEventListener('pointerdown', expire, true);
+    document.addEventListener('keydown', expire, true);
+    focusSoon(
+      () => edgeButtons.current.get(id),
+      target => {
+        if (!exempt || !(target instanceof Node) || !target.contains(pressed)) return false;
+        expire();
+        return true;
+      },
+      alive,
+      expire,
+    );
+  }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
   const activePeek = !scopeChanged && peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
-  const dismissPeek = useCallback(() => {
+  const dismissPeek = useCallback((pressed?: EventTarget | null) => {
     setPeek(null);
-    if (peek) focusEdge(peek.panelId);
+    if (peek) focusEdge(peek.panelId, pressed);
   }, [peek, focusEdge]);
   const rememberEdgeTooltipEscape = (event: globalThis.KeyboardEvent) => {
     // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
@@ -882,6 +909,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const isOutsidePeek = useCallback((event: PointerEvent) => {
     if (!activePeek || !(event.target instanceof Element) || selectionDragPresses.has(event)) return false;
     if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return false;
+    // Scrolling this workspace's chip row with its buttons keeps the peek, as scrolling it with a wheel does. The row can be in a portal.
+    const scrolled = event.target.closest('[data-workspace-edge-scroll]')?.closest('[data-workspace-edge-row]');
+    if (scrolled && Array.from(edgeButtons.current.values()).some(chip => scrolled.contains(chip))) return false;
     const group = event.target.closest<HTMLElement>('[data-dock-floating]');
     if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return false;
     // The engine renders the floating body beside the group. Nested workspaces can reuse its panel id.
@@ -900,7 +930,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [edges, edgesNarrow, peek, state.panels]);
   useEffect(() => {
     if (!activePeek) return;
-    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(); };
+    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(event.target); };
     const escape = (event: globalThis.KeyboardEvent) => {
       if (!dismissPeekOnEscape(event)) return;
       event.preventDefault();
@@ -1116,7 +1146,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           pin: pinOpen,
           closeLabel: hidesOnClose ? 'workspaceHide' : 'workspaceCollapse',
           closeBlocked: hidesOnClose ? hideBlocked : undefined,
-          close: isPeek ? dismissPeek : () => {
+          close: isPeek ? () => { dismissPeek(); } : () => {
             if (closeEdge && !hidesOnClose) { collapse(closeEdge, { fromMenu: false }); return; }
             setPeek(null); setMaximized(null);
             dispatch(closeEdge ? { type: 'collapse', panelId: id, edge: closeEdge } : { type: 'hide', panelId: id });
@@ -1243,7 +1273,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><TooltipProvider><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               layoutScope={persistenceScope} gestureScope={moveScope}
-              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
+              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: () => { dismissPeek(); },
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}
               onEdit={edit => {

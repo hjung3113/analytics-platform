@@ -6,3 +6,4 @@ export { WorkspaceCommandsHost, radioGroupsOf, useWorkspaceCommands, type Worksp
 export { dockTabElements, isActiveDockTab, dockStripElement } from './tabElements';
 export { useDockChartMerge, type DockChartLayoutActions, type DockChartCloseFocus } from './DockChartHead';
 export { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions, useDockMenuInline } from './DockMenuItem';
+export { focusSoon } from './focusTab';

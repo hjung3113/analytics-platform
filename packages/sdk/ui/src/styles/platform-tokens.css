@@ -43,7 +43,7 @@
   --chart-status-critical: var(--accent-danger);
   --chart-no-data: 229 234 240;
   --chart-no-data-pattern: 102 112 131;
-  --chart-selection-outline: var(--accent-primary);
+  --chart-selection-outline: 20 40 160; /* #1428a0; charts look the same under every accent (#4639) */
   --chart-median-on-fill: var(--surface-card);
   --chart-remainder: 148 163 184; /* #94a3b8 */
   --chart-grid: 238 241 245;     /* #eef1f5 */

@@ -12,6 +12,7 @@ import {
   type SourceSampleSet,
   type SourceWindowRequest,
 } from '@ap/contract-schemas';
+import { isUuid } from '../../../lib/input/fields.js';
 import type { ParamsJudgment } from '../../menu-dispatch/types.js';
 import { WIRE_CURSOR_MAX } from './cursor.js';
 
@@ -66,7 +67,7 @@ export const parsePeriodsParams = (params: Record<string, unknown>) => parsePage
 
 export function parseWindowParams(params: Record<string, unknown>): Parsed<SourceWindowRequest & { roundId?: string }> {
   const { roundId, ...request } = params;
-  if (roundId !== undefined && (typeof roundId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(roundId))) return { ok: false, message: 'invalid params: roundId: must be a uuid' };
+  if (roundId !== undefined && !isUuid(roundId)) return { ok: false, message: 'invalid params: roundId: must be a uuid' };
   const parsed = sourceWindowRequestSchema.safeParse({ ...request, before: params.before ?? 0, after: params.after ?? 0 });
   return parsed.success ? { ok: true, value: { ...parsed.data, ...(typeof roundId === 'string' ? { roundId } : {}) } } : { ok: false, message: describeIssues(parsed.error) };
 }

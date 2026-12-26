@@ -560,6 +560,60 @@ describe('Kernel query engine (ADR-0086)', () => {
     }
   });
 
+  it('C3: a refetch queued offline over a held answer says done with cancel until it settles (#4702)', async () => {
+    const h = harness();
+    render(tree(h.adapter, <><Menu id="x" /><Menu id="peer" /></>));
+    await flush();
+    await act(async () => { h.calls[0]!.resolve(1); });
+    await flush();
+    expect(state('x')).toMatchObject({ status: 'done', response: { data: { n: 1 } } });
+    expect(state('x').cancel).toBeUndefined();
+
+    onlineManager.setOnline(false);
+    try {
+      act(() => state('x').refetch());
+      await flush();
+      expect(h.calls).toHaveLength(1);
+      // The held answer is an earlier one: the newer read is only queued. Both observers of the read see it.
+      for (const id of ['x', 'peer']) {
+        expect(state(id)).toMatchObject({ status: 'done', response: { data: { n: 1 } } });
+        expect(state(id).cancel).toBeTypeOf('function');
+      }
+      // An observer that cancels has nothing left to cancel; the queued read stays the other one's.
+      act(() => state('peer').cancel!());
+      await flush();
+      expect(state('peer')).toMatchObject({ status: 'done', cancelled: true });
+      expect(state('peer').cancel).toBeUndefined();
+      expect(state('x').cancel).toBeTypeOf('function');
+
+      act(() => onlineManager.setOnline(true));
+      await flush();
+      expect(h.calls).toHaveLength(2);
+      expect(state('x').status).toBe('refreshing');
+      expect(state('x').cancel).toBeTypeOf('function');
+      await act(async () => { h.calls[1]!.resolve(2); });
+      await flush();
+      expect(state('x')).toMatchObject({ status: 'done', response: { data: { n: 2 } } });
+      expect(state('x').cancel).toBeUndefined();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('C4: a first read queued offline says loading with cancel (#4702)', async () => {
+    onlineManager.setOnline(false);
+    try {
+      const h = harness();
+      render(tree(h.adapter, <Menu id="x" />));
+      await flush();
+      expect(h.calls).toHaveLength(0);
+      expect(state('x')).toMatchObject({ status: 'loading', response: null });
+      expect(state('x').cancel).toBeTypeOf('function');
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
   it('C2: a group Retry right after a write bump shares one fresh request that the deferred invalidation does not abort', async () => {
     const h = harness();
     let epochs!: ReturnType<typeof useHostPlatform>['refreshEpochs'];

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
+import { focusChartPlot } from '../../index';
 import type { EChartProps } from '../EChart';
 import { downloadChartCsv } from '../analysisChartCsv';
 import { groupId, spaceId } from '@ap/contracts';
@@ -488,6 +489,24 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
     await user.keyboard(key);
     expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('group', { name: '차트 지점' }));
+  });
+  it.each([
+    ['drawn', {}, '차트 지점'],
+    ['empty', { series: [{ ...itemAt(series, 0), points: [['Row A | A1', null]] }], allEmptyLabel: '값 없음' }, '값 없음'],
+  ] as const)('focusChartPlot focuses the %s plot of the chart inside an element', async (state, props, name) => {
+    window.history.replaceState(null, '', '/?v=1');
+    const { container } = render(frame({ pointActivation: { on: 'click', onActivate: vi.fn() }, ...props } as Partial<AnalysisChartFrameProps>));
+    if (state === 'drawn') await screen.findByRole('img');
+    expect(focusChartPlot(container)).toBe(true);
+    expect(screen.getByRole('group', { name })).toHaveFocus();
+  });
+  it('focusChartPlot answers false and keeps the focus where no chart is', async () => {
+    await mount();
+    const outside = document.body.appendChild(document.createElement('button'));
+    outside.focus();
+    expect(focusChartPlot(outside)).toBe(false);
+    expect(outside).toHaveFocus();
+    outside.remove();
   });
   it('does not move focus when it left 모두 보이기 before the button was removed', async () => {
     const user = userEvent.setup();

@@ -13,7 +13,7 @@ import { apiPath } from '../../../lib/api/path';
 //   If-Match: voc.updated_at (optimistic concurrency)
 //
 // On 201: caller should invalidate ['voc', vocId] and clear draft.
-// Toast copy: 답장이 등록되었습니다.
+// Toast copy: 답글이 등록되었습니다.
 
 import { apiClient } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
