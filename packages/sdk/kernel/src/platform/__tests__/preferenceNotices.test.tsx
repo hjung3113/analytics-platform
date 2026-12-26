@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type JsonValue, type Text } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '../../index';
-import { useToastList, useToldPreferenceFailures, type PreferenceFailureKind, type ToldPreferenceFailures } from '../../host';
+import { useHostPlatform, useToastList, useToldPreferenceFailures, type ToldPreferenceFailures } from '../../host';
 import { textFor, useI18n } from '../../i18n';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { usePreferenceController, usePreferenceState } from '../preferenceContext';
@@ -12,27 +12,28 @@ import { usePreferenceController, usePreferenceState } from '../preferenceContex
 const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'Group' }, icon: House, space: spaceId('mars') }], menus: [{ id: 'home', primary: true, group: groupId('g'), path: '/', label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] }] });
 const settle = (act_: () => void = () => {}) => act(async () => { act_(); for (let i = 0; i < 8; i++) await new Promise(done => setTimeout(done, 0)); });
 const REVERT = { revertOnFailure: true } as const;
-const LABEL: Record<string, Text> = { lang: { ko: '언어', en: 'Language' }, theme: { ko: '화면 테마', en: 'Theme' } };
+const LABEL: Record<string, Text> = { lang: { ko: '언어', en: 'Language' }, motion: { ko: '움직임', en: 'Motion' }, theme: { ko: '화면 테마', en: 'Theme' } };
 
-let raised: string[], ids: Set<number>, shown: string[], shownToasts: ReturnType<typeof useToastList>, preferences: NonNullable<ReturnType<typeof usePreferenceController>>, told: ToldPreferenceFailures;
+let raised: string[], ids: Set<number>, shown: string[], shownToasts: ReturnType<typeof useToastList>, dismissToast: ReturnType<typeof useHostPlatform>['dismissToast'], preferences: NonNullable<ReturnType<typeof usePreferenceController>>, told: ToldPreferenceFailures;
 function Probe() {
   const toasts = useToastList();
   shownToasts = toasts;
   shown = toasts.map(toast => toast.text);
   for (const toast of toasts) if (!ids.has(toast.id)) { ids.add(toast.id); raised.push(toast.text); }
+  dismissToast = useHostPlatform().dismissToast;
   preferences = usePreferenceController()!;
   told = useToldPreferenceFailures()!;
   return <p data-testid="lang">{useI18n().lang}</p>;
 }
 /** An item that tells the failure of `value` as long as the value is not the saved one. */
-function Teller({ name, value, kind = 'waiting' }: { name: string; value: JsonValue; kind?: PreferenceFailureKind }) {
+function Teller({ name, value }: { name: string; value: JsonValue }) {
   const { failure, reverted = 0 } = usePreferenceState(usePreferenceController());
   const notes = useToldPreferenceFailures(), failed = failure !== null || reverted > 0;
   useEffect(() => {
     if (!failed) return undefined;
-    notes!.tell(name, value, LABEL[name] ?? { ko: name, en: name }, kind);
+    notes!.tell(name, value, LABEL[name] ?? { ko: name, en: name });
     return () => { notes!.clear(name); };
-  }, [notes, name, value, kind, failed]);
+  }, [notes, name, value, failed]);
   return null;
 }
 async function open(values: Record<string, JsonValue> = {}) {
@@ -45,7 +46,7 @@ async function open(values: Record<string, JsonValue> = {}) {
     patchPreferences: async ({ set }) => { await control.gate; if (control.refuse) return answer(false); control.values = { ...control.values, ...set }; return answer(true); },
   });
   const ui = (tellers: Record<string, JsonValue>) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} serverPreferences>
-    <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} kind={name === 'theme' ? 'lost' : 'waiting'} />)}
+    <Probe />{Object.entries(tellers).map(([name, value]) => <Teller key={name} name={name} value={value} />)}
   </PlatformProvider></I18nProvider>;
   const view = render(ui({}));
   await settle();
@@ -121,7 +122,7 @@ describe('a failure told beside its setting (#4783)', () => {
 
   it('raises the toast when the same value fails again after everything was saved', async () => {
     const f = await open();
-    told.tell('lang', 'ko', LABEL.lang!, 'waiting');
+    told.tell('lang', 'ko', LABEL.lang!);
     await settle(() => { preferences.set('lang', 'ko'); });
     expect(raised).toEqual([]);
     f.control.refuse = false;
@@ -143,7 +144,7 @@ describe('a failure told beside its setting (#4783)', () => {
 
   it('tells a new write of a value whose failure a toast already told', async () => {
     const f = await open({ theme: 'green' });
-    told.tell('theme', 'violet', LABEL.theme!, 'lost');
+    told.tell('theme', 'violet', LABEL.theme!);
     await settle(() => { preferences.set('theme', 'violet', REVERT); });
     await settle(() => { told.handoff('theme'); });
     expect(raised).toEqual([REVERTED]);
@@ -154,7 +155,7 @@ describe('a failure told beside its setting (#4783)', () => {
 
   it('rewords a handed-over toast text and detail in place, and never leaks it to another account or stopped controller', async () => {
     const f = await open({ theme: 'green' });
-    told.tell('theme', 'violet', LABEL.theme!, 'lost');
+    told.tell('theme', 'violet', LABEL.theme!);
     await settle(() => { preferences.set('theme', 'violet', REVERT); });
     expect(shownToasts).toEqual([]);
     await settle(() => { told.handoff('theme'); });
@@ -169,10 +170,61 @@ describe('a failure told beside its setting (#4783)', () => {
     // A stopped controller or another account never raises a toast for the old account's handoff.
     f.control.refuse = true;
     const oldTold = told;
-    told.tell('lang', 'ko', LABEL.lang!, 'waiting');
+    told.tell('lang', 'ko', LABEL.lang!);
     await settle(() => { preferences.set('lang', 'ko'); });
     await f.switchUser('u2');
     await settle(() => { oldTold.handoff('lang'); });
     expect(shownToasts).toEqual([]);
+  });
+
+  it('still raises a general toast for a new key after a handed-over Motion toast is dismissed', async () => {
+    await open();
+    told.tell('motion', 'reduce', LABEL.motion!);
+    await settle(() => { preferences.set('motion', 'reduce'); });
+    await settle(() => { told.handoff('motion'); });
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([{ text: UNSAVED, detail: '움직임' }]);
+    await settle(() => { dismissToast(shownToasts[0]!.id); });
+    expect(shownToasts).toEqual([]);
+    await settle(() => { preferences.set('favorites', ['home']); });
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([{ text: UNSAVED, detail: undefined }]);
+  });
+
+  it('raises both a general toast and a named toast when an unowned and a named failure settle together', async () => {
+    const f = await open();
+    let release!: () => void;
+    f.control.gate = new Promise<void>(resolve => { release = resolve; });
+    told.tell('motion', 'reduce', LABEL.motion!);
+    await settle(() => {
+      preferences.set('motion', 'reduce');
+      preferences.set('favorites', ['home']);
+      told.handoff('motion');
+    });
+    expect(shownToasts).toEqual([]);
+    await settle(release);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: undefined },
+      { text: UNSAVED, detail: '움직임' },
+    ]);
+  });
+
+  it('keeps the two named toasts when two named failures and one unowned failure settle together', async () => {
+    const f = await open();
+    let release!: () => void;
+    f.control.gate = new Promise<void>(resolve => { release = resolve; });
+    told.tell('lang', 'ko', LABEL.lang!);
+    told.tell('motion', 'reduce', LABEL.motion!);
+    await settle(() => {
+      preferences.set('lang', 'ko');
+      preferences.set('motion', 'reduce');
+      preferences.set('favorites', ['home']);
+      told.handoff('lang');
+      told.handoff('motion');
+    });
+    expect(shownToasts).toEqual([]);
+    await settle(release);
+    expect(shownToasts.map(({ text, detail }) => ({ text, detail }))).toEqual([
+      { text: UNSAVED, detail: '언어' },
+      { text: UNSAVED, detail: '움직임' },
+    ]);
   });
 });

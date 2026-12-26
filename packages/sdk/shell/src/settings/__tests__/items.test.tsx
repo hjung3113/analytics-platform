@@ -599,6 +599,41 @@ describe('who tells a failed save (#4783)', () => {
     expect(summary()).toEqual(fails ? [{ text: expect.stringMatching(text), detail: name }] : []);
   });
 
+  it.each([['refused', true], ['accepted', false]])('closes while a Theme retry recovers a failed import and the queued patch is %s', async (_, fails) => {
+    const f = server({ theme: 'green' });
+    let importedAt: string | null = null;
+    let importFails = true;
+    let importGate: Promise<void> | null = null;
+    let releaseImport!: () => void;
+    const snap = (ok: boolean) => ({ outcome: ok ? 'ok' as const : 'error' as const, data: ok ? { values: { ...f.control.values }, importedAt } : null, assessments: [], trust: null, correlationId: 'c' });
+    f.adapter.readPreferences = async () => snap(true);
+    f.adapter.importPreferences = async () => {
+      await importGate;
+      if (importFails) return snap(false);
+      importedAt = '2026-11-01T00:00:00Z';
+      return snap(true);
+    };
+    const basePatch = f.adapter.patchPreferences;
+    f.adapter.patchPreferences = async patch => {
+      f.control.refuse = fails && Boolean(patch.set && 'theme' in patch.set);
+      return basePatch(patch);
+    };
+    render(app(f.adapter, { children: <Covered /> }));
+    await loaded();
+    await settle();
+    await choose('퍼플');
+    expect(within(item('화면 테마')).getByRole('alert')).toHaveTextContent('«퍼플» 테마');
+    await settle(() => { for (const toast of toasts) platform.dismissToast(toast.id); });
+    expect(toasts).toEqual([]);
+    importFails = false;
+    importGate = new Promise<void>(resolve => { releaseImport = resolve; });
+    await press('다시 저장', item('화면 테마'));
+    await press('돌아가기');
+    expect(toasts).toEqual([]);
+    await settle(releaseImport);
+    expect(summary()).toEqual(fails ? [{ text: expect.stringMatching(REVERTED), detail: '화면 테마' }] : []);
+  });
+
   it.each<['motion' | 'theme' | 'navigate']>([['motion'], ['theme'], ['navigate']])('hands over two failed items with both names when %s retries', async kind => {
     const f = await openOver({ theme: 'green' });
     await choose('움직임 줄이기');

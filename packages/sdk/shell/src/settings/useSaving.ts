@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JsonValue, Text } from '@ap/contracts';
 import { usePreferenceController, usePreferenceState } from '@ap/kernel';
-import { useConfirmedPreference, useToldPreferenceFailures, type PreferenceFailureKind } from '@ap/kernel/host';
+import { useConfirmedPreference, useToldPreferenceFailures } from '@ap/kernel/host';
 import { sameJson } from './sameJson';
 
 /** `waiting`: the shown value is not saved. `lost`: the save failed and the value before it is back. */
@@ -38,11 +38,11 @@ export function useSaving<T extends JsonValue>(key: string, shown: JsonValue | u
   }
   const failed = sent && problem ? sent.value : undefined;
   // Ownership survives a retry in flight (`problem === null` while `sent.value` is still the failed value) until saved, replaced, or handed over.
-  const [ownedState, setOwned] = useState<{ value: T; kind: PreferenceFailureKind } | null>(null);
+  const [ownedState, setOwned] = useState<{ value: T } | null>(null);
   let owned = ownedState;
-  if (failed !== undefined && problem !== null) {
-    if (!owned || !sameJson(owned.value, failed) || owned.kind !== problem) {
-      owned = { value: failed, kind: problem };
+  if (failed !== undefined) {
+    if (!owned || !sameJson(owned.value, failed)) {
+      owned = { value: failed };
       setOwned(owned);
     }
   } else if (owned && (!sent || !sameJson(sent.value, owned.value) || sameJson(confirmed, owned.value))) {
@@ -53,7 +53,7 @@ export function useSaving<T extends JsonValue>(key: string, shown: JsonValue | u
   const leave = useRef(() => {});
   useEffect(() => {
     if (!told) return;
-    if (owned) told.tell(key, owned.value, name, owned.kind);
+    if (owned) told.tell(key, owned.value, name);
     else told.clear(key);
   }, [told, key, owned, name]);
   useEffect(() => {

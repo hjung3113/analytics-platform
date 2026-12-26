@@ -1,9 +1,9 @@
 import { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { sameItems } from '../stable';
 import type { JsonValue } from '@ap/contracts';
-import type { PreferenceController, PreferenceFailureKind, PreferenceState, ToldPreferenceFailures, UpdatingPreferenceController } from './preferenceController';
+import type { PreferenceController, PreferenceState, ToldPreferenceFailures, UpdatingPreferenceController } from './preferenceController';
 
-export type { PreferenceFailureKind, ToldPreferenceFailures };
+export type { ToldPreferenceFailures };
 
 /** With the host-only parts (`useConfirmedPreference`, `useToldPreferenceFailures`); menus get the public part. A read-only preview has no failures to tell. */
 type HostPreferenceController = PreferenceController & Pick<UpdatingPreferenceController, 'confirmed'> & Partial<Pick<UpdatingPreferenceController, 'told'>>;

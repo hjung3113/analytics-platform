@@ -292,13 +292,12 @@ test.describe('사용자 설정 서버 영속화 (#1104)', () => {
       await expect(themeRegion.getByRole('alert')).toHaveCount(1);
       await expect(themeRegion.getByRole('alert')).toContainText('«퍼플» 테마');
       await expect(motionRegion.getByRole('alert')).toHaveCount(1);
-      await expect(toastRegion.getByRole('button')).toHaveCount(0);
-      await expect(toastRegion.getByRole('note')).toHaveCount(0);
+      await expect(page.locator('[data-toast-item]')).toHaveCount(0);
       await evidence(page, testInfo, 'settings-save-failed-alerts');
 
       await dialog.getByRole('button', { name: SETTINGS.ko.back, exact: true }).click();
       await expect(dialog).toBeHidden();
-      await expect(toastRegion.getByRole('note')).toHaveCount(2);
+      await expect(page.locator('[data-toast-item]')).toHaveCount(2);
       await expect(toastRegion.getByRole('note').filter({ hasText: '움직임' })).toHaveCount(1);
       await expect(toastRegion.getByRole('note').filter({ hasText: '화면 테마' })).toHaveCount(1);
       await evidence(page, testInfo, 'settings-save-failed-toasts');

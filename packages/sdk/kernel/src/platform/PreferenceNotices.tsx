@@ -24,16 +24,14 @@ export function PreferenceNotices({ preferences, toast, reword }: { preferences:
     const say = (notice: Notice, detail?: Text) => {
       raised.current.push([toast(t(notice), { tone: 'warning', ...(detail && { detail: tx(detail) }) }), notice, detail]);
     };
-    let handedUnsaved = false;
-    for (const { notice, name } of preferences.takeHandedFailures()) {
-      say(notice, name);
-      if (notice === 'preferencesUnsaved') handedUnsaved = true;
-    }
-    const unsaved = failure !== null && (before.unsaved || handedUnsaved || preferences.untold());
-    if (unsaved && !before.unsaved && !handedUnsaved) say('preferencesUnsaved');
+    const handed = preferences.takeHandedFailures();
+    const unsaved = failure !== null && (before.unsaved || preferences.untold());
+    // General notices first so the two-toast stack keeps the named ones when more than two arrive in one pass.
+    if (unsaved && !before.unsaved) say('preferencesUnsaved');
     if (partialImport && !before.partial) say('preferencesPartialImport');
     // Each value given up is told, a second one too: the choice the person made is no longer on the screen.
     if (preferences.untoldReverts(before.reverted)) say('preferenceReverted');
+    for (const { notice, name } of handed) say(notice, name);
     said.current = { preferences, unsaved, partial: partialImport, reverted };
   }, [preferences, state, toast, t, tx]);
   // A toast still on the screen follows a change of the language; it is not announced again.
