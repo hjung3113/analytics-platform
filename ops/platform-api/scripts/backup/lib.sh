@@ -154,11 +154,41 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
   [ -z "${BK_COMPOSE_PINS:-}" ] || files+=(-f "$BK_COMPOSE_PINS")
   docker compose --env-file "$ENV_FILE" "${files[@]}" -p "$PROJECT" "$@"
 }
-bk_dc_hint() { # bk_dc_hint [pin file]: the compose command an operator runs for this installation, with this run's values
-  local cmd
+bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values; more files (override, pin file) in the order given, empty ones left out
+  local cmd file
   cmd="docker compose -p $(printf '%q' "$PROJECT") --env-file $(printf '%q' "$ENV_FILE") -f $(printf '%q' "$COMPOSE_FILE")"
-  [ -z "${1:-}" ] || cmd="$cmd -f $(printf '%q' "$1")"
+  for file in "$@"; do [ -z "$file" ] || cmd="$cmd -f $(printf '%q' "$file")"; done
   printf '%s\n' "$cmd"
+}
+# Judges the menu declaration bundle and snapshot of the backend service in the target image, with the code its server starts
+# with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise.
+# Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user and working directory
+# are the ones the new backend gets. A last compose file gives the image by immutable id and takes the service's own networks
+# away (`!reset`, Compose 2.24+): a fixed address there is still in use by the running backend, which is not touched. The
+# command opens the two files and connects to nothing. Other containers of the project stay, also when the host sets
+# COMPOSE_REMOVE_ORPHANS.
+bk_menu_check() { # bk_menu_check <backend image id> <private directory for a temporary compose file>
+  local cannot='the menu check could not run' rc=0
+  local BK_COMPOSE_PINS="$2/menu-check-image.yml" # bk_dc puts it last
+  if ! printf 'services:\n  backend:\n    image: %s\n    pull_policy: never\n    networks: !reset {}\n' "$1" >"$BK_COMPOSE_PINS"; then
+    bk_log "$cannot: could not write its temporary compose file $BK_COMPOSE_PINS"
+    return 1
+  fi
+  # Compose can quote a line of the env file in its error: that text is dropped, and nothing runs after it.
+  if ! bk_dc config --quiet >/dev/null 2>&1; then
+    bk_log "$cannot: docker compose could not resolve the configuration (the check needs Compose 2.24 or later). See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+    return 1
+  fi
+  # shellcheck disable=SC2016  # the container's shell expands these
+  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm -T --no-deps --entrypoint sh backend -c \
+    '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node /app/dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
+    </dev/null >&2 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) bk_log "the target backend image refuses this menu bundle and snapshot and would not start with them (its message is above). When it refuses the snapshot, rebuild and stage the snapshot of the target release (MENU_DECLARATIONS_SNAPSHOT_FILE)." ;;
+    *) bk_log "$cannot in the target backend image (exit $rc): the bundle and its endpoints were not judged" ;;
+  esac
+  return 1
 }
 # Read under the lock, before the stop. One question for both answers, so the container that counts as running is the one to start
 # again; never a one-off `run`, which `compose ps --status running` counts too. The name is docker's (compatibility mode: <project>_backend_1).

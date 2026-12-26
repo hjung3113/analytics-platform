@@ -37,6 +37,8 @@ case "$SCENARIO" in full-*)
 esac
 case "$1 $2" in
   "image inspect")
+    # upgrade.sh reads the immutable ids of its target images.
+    case "$*" in *"{{.Id}}"*) echo sha256:target; exit 0 ;; esac
     case "$*" in *"platform-release-web:next") [ "$SCENARIO" != missing ] || exit 1 ;; esac
     echo linux/amd64
     ;;
