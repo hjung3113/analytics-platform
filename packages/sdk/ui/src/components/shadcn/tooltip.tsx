@@ -1,4 +1,4 @@
-import { useOverlayVisible, useTooltipBlurClose, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
@@ -9,20 +9,21 @@ export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverla
 export const TooltipTrigger = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Trigger>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
->(({ onBlur, ...props }, ref) => {
-  const flushBlurClose = useTooltipBlurClose();
+>(({ onBlur, onPointerLeave, ...props }, ref) => {
+  const flushDroppedClose = useTooltipDroppedClose();
+  const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
+    flushDroppedClose
+      ? (event: E) => {
+          handler?.(event);
+          if (!event.defaultPrevented) flushDroppedClose();
+        }
+      : handler;
   return (
     <TooltipPrimitive.Trigger
       ref={ref}
       {...props}
-      onBlur={
-        flushBlurClose
-          ? event => {
-              onBlur?.(event);
-              if (!event.defaultPrevented) flushBlurClose();
-            }
-          : onBlur
-      }
+      onBlur={withFlush(onBlur)}
+      onPointerLeave={withFlush(onPointerLeave)}
     />
   );
 });
