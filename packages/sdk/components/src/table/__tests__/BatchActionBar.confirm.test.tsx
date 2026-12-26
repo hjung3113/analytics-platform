@@ -1217,6 +1217,44 @@ describe('confirm', () => {
     expect(reasonReads).toBe(1);
     await act(async () => q.resolve(false));
   });
+
+  it('C1: reports the changed notice when rowConfirmKey flips optional to required at answer time', async () => {
+    const q = deferred<boolean>();
+    let rule: BatchAction<Row, { row: Row; reason: string | undefined }>['reason'] = 'optional';
+    let rowKeyCalls = 0;
+    const confirm = vi.fn(() => q.promise);
+    const prepare = vi.fn((row: Row, reason: string | undefined) => ({ row, reason }));
+    const send = vi.fn(async () => done);
+    const action: BatchAction<Row, { row: Row; reason: string | undefined }> = {
+      id: 'apply',
+      label: 'Apply',
+      get reason() {
+        return rule;
+      },
+      confirmKey: 'mode:open',
+      rowConfirmKey: row => {
+        rowKeyCalls++;
+        if (rowKeyCalls === 2) rule = 'required';
+        return `${row.id}:v1`;
+      },
+      canSend: () => null,
+      prepare,
+      send,
+      confirm,
+    };
+    render(
+      <BatchActionBar rows={rows} selectedIds={['a']} getRowId={r => r.id} getRowLabel={r => r.name}
+        actions={[action]} onRowsSucceeded={() => {}} />,
+      { wrapper: I18nProvider },
+    );
+    press();
+    expect(confirm).toHaveBeenCalledWith([rows[0]], undefined);
+
+    await act(async () => q.resolve(true));
+    expect(prepare).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByRole('listitem')).toHaveTextContent(`Alpha · ${CHANGED}`);
+  });
 });
 
 describe('undo', () => {

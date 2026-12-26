@@ -488,7 +488,7 @@ export function BatchActionBar<Row, Request>({
   ) {
     if (activeRun.current || held.current || selection.size === 0) return;
     const sharedReason = approvals !== undefined ? enteredReason : sharedReasonOf(target.reason, enteredReason);
-    if (mode === 'new' && target.reason === 'required' && !sharedReason) return;
+    if (approvals === undefined && mode === 'new' && target.reason === 'required' && !sharedReason) return;
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode, approvals);
     if (planned.size === 0) return;

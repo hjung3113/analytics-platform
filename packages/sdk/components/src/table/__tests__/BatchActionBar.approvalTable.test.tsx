@@ -50,6 +50,7 @@ type ActionSpec = {
 
 type HarnessConfig = {
   inSelectionBar?: boolean;
+  deselectUnavailable?: boolean;
   initialSelected?: string[];
   initialRows?: Row[];
   actions?: ActionSpec[];
@@ -141,7 +142,7 @@ function createHarness(config: HarnessConfig = {}) {
         }}
         onRowsUnavailable={missing => {
           onRowsUnavailable(missing);
-          updateSelected(cur => cur.filter(id => !missing.includes(id)));
+          if (config.deselectUnavailable) updateSelected(cur => cur.filter(id => !missing.includes(id)));
         }}
         onRunChange={onRunChange}
         onSuccess={onSuccess}
@@ -276,6 +277,1566 @@ type CellKey = `${StateId}::${EventId}`;
  * excluding the refused row.)
  */
 const UNREACHABLE_CELLS: Readonly<Partial<Record<CellKey, string>>> = {};
+
+type CellTest = {
+  state: StateId;
+  event: EventId;
+  run: () => Promise<void>;
+};
+
+const RESTORED_CELLS: CellTest[] = [
+  // ---- 1. not-asked ----
+  {
+    state: 'not-asked',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setConfirm(async () => ['a']);
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.setReason('Reason one');
+      h.clickAction('Open');
+      await h.flush();
+      // question & rows in it
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a', 'b'], reason: 'Reason one' }]);
+      // request sent: only returned row 'a', not 'b'
+      expect(h.sendCalls.map(c => `${c.rowId}:${c.attempt}:${c.reason}`)).toEqual(['a:first:Reason one']);
+      // approval kept on 'a': retry sends 'a' without a second question
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls).toHaveLength(2);
+      // list: 'a' succeeded, 'b' stayed not asked
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'not-asked',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.select(['b']);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['b'], reason: undefined }]);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['b']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'not-asked',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+
+  // ---- 2. open-question ----
+  {
+    state: 'open-question',
+    event: 'new-run',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setConfirm(() => q.promise);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // While open, pressing another action is ignored
+      h.clickAction('Restricted');
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls).toEqual([]);
+      q.resolve(true);
+      await h.flush();
+      expect(h.sendCalls.map(c => c.actionId)).toEqual(['open']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'retry-failed',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Open a retry question after key change, then click retry again while open -> ignored
+      h.setActionSpecs([
+        { id: 'open', label: 'Open', confirmKey: 'open:v2', hasConfirm: true },
+        { id: 'restricted', label: 'Restricted', confirmKey: 'restricted:v1', hasConfirm: true },
+      ]);
+      h.setConfirm(() => q.promise);
+      h.clickRetry();
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls).toHaveLength(1);
+      h.setSend(async () => ({ kind: 'done' }));
+      q.resolve(true);
+      await h.flush();
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'confirm-unknown',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Select b too, open Restricted question for b; clicking Open confirm-unknown while open is ignored
+      h.select(['a', 'b']);
+      h.setConfirm(() => q.promise);
+      h.clickAction('Restricted');
+      await h.flush();
+      h.clickAction('Restricted');
+      await h.flush();
+      expect(h.confirmCalls.at(-1)).toEqual({ actionId: 'restricted', rowIds: ['b'], reason: undefined });
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.sendCalls).toHaveLength(1);
+      h.setSend(async () => ({ kind: 'done' }));
+      q.resolve(true);
+      await h.flush();
+      expect(h.sendCalls.map(c => `${c.actionId}:${c.rowId}`)).toEqual(['open:a', 'restricted:b']);
+      expect(h.listItems()).toContain('Alpha · Lost');
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'key-change',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setConfirm(() => q.promise);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      q.resolve(true);
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls).toEqual([]);
+      expect(h.statusText()).toContain(CHANGED);
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'row-leaves',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setConfirm(() => q.promise);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['a']);
+      q.resolve(true);
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a', 'b'], reason: undefined }]);
+      expect(h.sendCalls).toEqual([]);
+      expect(h.statusText()).toContain(CHANGED);
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'row-comes-back',
+    run: async () => {
+      const q = deferred<boolean>();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setConfirm(() => q.promise);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Leaves and returns with same selection & keys -> answer counts
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      q.resolve(true);
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'open-question',
+    event: 'leave-screen',
+    run: async () => {
+      const q = deferred<boolean>();
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setConfirm(() => q.promise);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.view.unmount();
+      q.resolve(true);
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls).toEqual([]);
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 3. waiting-never-sent ----
+  {
+    state: 'waiting-never-sent',
+    event: 'new-run',
+    run: async () => {
+      const holdA = deferred<BatchRowOutcome>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Buttons are locked while running
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
+      holdA.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b']);
+      expect(h.statusText()).toContain('2개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-never-sent',
+    event: 'confirm-unknown',
+    run: async () => {
+      const holdB = deferred<BatchRowOutcome>();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['b', 'c']);
+      h.setSend(async req => req.rowId === 'b' ? holdB.promise : { kind: 'done' });
+      h.clickAction('Open');
+      await h.flush();
+      // While running, earlier unknown list is hidden/locked
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      holdB.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b', 'c']);
+      expect(h.listItems()).toContain('Alpha · Lost');
+    },
+  },
+  {
+    state: 'waiting-never-sent',
+    event: 'key-change',
+    run: async () => {
+      const holdA = deferred<BatchRowOutcome>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Change b's key before b's turn
+      h.setRows([BASE_ROWS[0]!, { id: 'b', name: 'Beta', version: 2 }, BASE_ROWS[2]!]);
+      holdA.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a']);
+      expect(h.listItems()).toEqual([`Beta · ${CHANGED}`]);
+      // Revert b's key back to v1 -> A1 was kept on b, so retry sends without asking!
+      h.setRows(BASE_ROWS);
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b']);
+    },
+  },
+  {
+    state: 'waiting-never-sent',
+    event: 'row-leaves',
+    run: async () => {
+      const holdA = deferred<BatchRowOutcome>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Key changes -> re-approve both on retry (A2), deselect b while a is sending
+      h.setActionSpecs([
+        { id: 'open', label: 'Open', confirmKey: 'open:v2', hasConfirm: true },
+        { id: 'restricted', label: 'Restricted', confirmKey: 'restricted:v1', hasConfirm: true },
+      ]);
+      h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+      h.clickRetry();
+      await h.flush();
+      h.select(['a']);
+      holdA.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.listItems()).toEqual(['Beta · Busy']);
+      // Reselect b and retry -> A2 was kept on b's previous failure, so no 3rd question!
+      h.select(['b']);
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+    },
+  },
+  {
+    state: 'waiting-never-sent',
+    event: 'row-comes-back',
+    run: async () => {
+      const holdA = deferred<BatchRowOutcome>();
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // b leaves and comes back before its turn with A1 holding
+      h.setRows([BASE_ROWS[0]!]);
+      h.setRows(BASE_ROWS);
+      holdA.resolve({ kind: 'done' });
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b']);
+      expect(h.statusText()).toContain('2개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-never-sent',
+    event: 'leave-screen',
+    run: async () => {
+      vi.useFakeTimers();
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a', 'b'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Retry both; a hits retry-after (wait), b is waiting-never-sent with previous failure
+      h.setSend(async () => ({ kind: 'retry-after', seconds: 5, message: 'Slow' }));
+      h.clickRetry();
+      await h.flush();
+      h.view.unmount();
+      // During wait, previous failures of both retried rows are reported
+      expect(onLeave).toHaveBeenCalledWith(0, [
+        { rowId: 'a', label: 'Alpha', reason: 'Busy' },
+        { rowId: 'b', label: 'Beta', reason: 'Busy' },
+      ]);
+    },
+  },
+
+  // ---- 4. waiting-after-unapplied ----
+  {
+    state: 'waiting-after-unapplied',
+    event: 'new-run',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let calls = 0;
+      h.setSend(async () => (++calls === 1 ? { kind: 'retry-after', seconds: 3, message: 'Slow' } : { kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Restricted' })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'after-unapplied']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'retry-failed',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      let retryCalls = 0;
+      h.setSend(async () => (++retryCalls === 1 ? { kind: 'retry-after', seconds: 3, message: 'Slow' } : { kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'first', 'after-unapplied']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'confirm-unknown',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['b']);
+      let bCalls = 0;
+      h.setSend(async () => (++bCalls === 1 ? { kind: 'retry-after', seconds: 3, message: 'Slow' } : { kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => `${c.rowId}:${c.attempt}`)).toEqual(['a:first', 'b:first', 'b:after-unapplied']);
+      expect(h.listItems()).toContain('Alpha · Lost');
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'key-change',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'retry-after', seconds: 3, message: 'Slow' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Key changes during wait -> at resend: failed "changed", unapplied request discarded, A1 kept
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls).toHaveLength(1);
+      expect(h.listItems()).toEqual([`Alpha · ${CHANGED}`]);
+      // Revert key -> A1 holds, retry prepares a fresh request without asking
+      h.setRows(BASE_ROWS);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'first']);
+      expect(h.sendCalls[1]!.req).not.toBe(h.sendCalls[0]!.req);
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'row-leaves',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'retry-after', seconds: 3, message: 'Slow' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls).toHaveLength(1);
+      expect(h.statusText()).toContain('0개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'row-comes-back',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let calls = 0;
+      h.setSend(async () => (++calls === 1 ? { kind: 'retry-after', seconds: 3, message: 'Slow' } : { kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.sendCalls[1]!.req).toBe(h.sendCalls[0]!.req);
+      expect(h.sendCalls[1]!.attempt).toBe('after-unapplied');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-after-unapplied',
+    event: 'leave-screen',
+    run: async () => {
+      vi.useFakeTimers();
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'retry-after', seconds: 3, message: 'Slow' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.view.unmount();
+      // First run (no previous failure): not reported
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 5. waiting-prev-unknown ----
+  {
+    state: 'waiting-prev-unknown',
+    event: 'new-run',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickRetry();
+      await h.flush();
+      expect(screen.getByRole('button', { name: 'Open' })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'after-unknown', 'after-unknown']);
+      expect(h.sendCalls[2]!.req).toBe(h.sendCalls[0]!.req);
+      expect(h.confirmCalls).toHaveLength(1);
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'retry-failed',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickRetry();
+      await h.flush();
+      expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'after-unknown', 'after-unknown']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'confirm-unknown',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeDisabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls.map(c => c.attempt)).toEqual(['first', 'after-unknown', 'after-unknown']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'key-change',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickRetry();
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      // Original request is replayed with no effect from key change
+      expect(h.sendCalls[2]!.req).toBe(h.sendCalls[0]!.req);
+      expect(h.sendCalls[2]!.attempt).toBe('after-unknown');
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'row-leaves',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickRetry();
+      await h.flush();
+      h.select([]);
+      h.setRows([BASE_ROWS[1]!]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls[2]!.req).toBe(h.sendCalls[0]!.req);
+      expect(h.sendCalls[2]!.attempt).toBe('after-unknown');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'row-comes-back',
+    run: async () => {
+      vi.useFakeTimers();
+      const h = createHarness({ initialSelected: ['a'] });
+      let step = 0;
+      h.setSend(async () => {
+        step++;
+        if (step === 1) return { kind: 'unknown', message: 'Lost' };
+        if (step === 2) return { kind: 'retry-after', seconds: 3, message: 'Slow' };
+        return { kind: 'done' };
+      });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickRetry();
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      expect(h.sendCalls[2]!.req).toBe(h.sendCalls[0]!.req);
+      expect(h.sendCalls[2]!.attempt).toBe('after-unknown');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'waiting-prev-unknown',
+    event: 'leave-screen',
+    run: async () => {
+      vi.useFakeTimers();
+      const onLeave = vi.fn();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      let step = 0;
+      h.setSend(async () => (++step === 1 ? { kind: 'unknown', message: 'Lost' } : { kind: 'retry-after', seconds: 3, message: 'Slow' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.view.unmount();
+      expect(onLeave).toHaveBeenCalledWith(0, [], [{ rowId: 'a', label: 'Alpha', reason: 'Lost' }]);
+    },
+  },
+
+  // ---- 6. failed-holds ----
+  {
+    state: 'failed-holds',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // New run returning only 'b': 'a' leaves the list with its result
+      h.setConfirm(async () => ['b']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.confirmCalls[1]!.rowIds).toEqual(['a', 'b']);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.setReason('Reason one');
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      // Sent without a second question, with original reason
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.map(c => `${c.rowId}:${c.reason}`)).toEqual(['a:Reason one', 'a:Reason one']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'refused', message: 'Busy' } : { kind: 'unknown', message: 'Lost' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      // Only unknown 'b' confirmed; failed 'a' not included and keeps A1
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.sendCalls.at(-1)?.attempt).toBe('after-unknown');
+      expect(h.listItems()).toEqual(['Alpha · Busy']);
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('a');
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'key-change',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Key changes -> becomes failed-stale -> retry asks again
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['b']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.listItems()).toEqual(['Alpha · Busy']);
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select([]);
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'failed-holds',
+    event: 'leave-screen',
+    run: async () => {
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Idle unmount: not reported
+      h.view.unmount();
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 7. failed-stale ----
+  {
+    state: 'failed-stale',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      // Refusing new run keeps failed row with A1
+      h.setConfirm(async () => false);
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls).toHaveLength(1);
+      expect(h.listItems()).toEqual(['Alpha · Busy']);
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'refused', message: 'Busy' } : { kind: 'unknown', message: 'Lost' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.listItems()).toEqual(['Alpha · Busy']);
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'key-change',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      // Revert back to v1 -> holds again without asking!
+      h.setRows(BASE_ROWS);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.select(['b']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      // Only b retried without asking; a stays failed
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.listItems()).toEqual(['Alpha · Busy']);
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.select([]);
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'failed-stale',
+    event: 'leave-screen',
+    run: async () => {
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.view.unmount();
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 8. unknown-any-action ----
+  {
+    state: 'unknown-any-action',
+    event: 'new-run',
+    run: async () => {
+      // Unknown under Open -> new run under Restricted leaves it out (Rule 5, D1)
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Restricted');
+      await h.flush();
+      h.clickAction('Restricted');
+      await h.flush();
+      expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+      expect(h.sendCalls).toHaveLength(1);
+      expect(h.statusText()).toContain(NOTHING_SENT);
+      expect(h.listItems()).toEqual(['Alpha · Lost']);
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'unknown', message: 'Lost' } : { kind: 'refused', message: 'Busy' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      // Only failed b retried; unknown a stays in unknown list
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.listItems()).toEqual(['Alpha · Lost']);
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      const origReq = h.sendCalls[0]!.req;
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls[1]!.req).toBe(origReq);
+      expect(h.sendCalls[1]!.attempt).toBe('after-unknown');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'key-change',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      const origReq = h.sendCalls[0]!.req;
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls[1]!.req).toBe(origReq);
+      expect(h.sendCalls[1]!.attempt).toBe('after-unknown');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      // Deselected -> cannot press confirm-unknown
+      h.select([]);
+      expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeDisabled();
+      // Gone from rows but still selected -> can press
+      h.select(['a']);
+      h.setRows([BASE_ROWS[1]!]);
+      expect(screen.getByRole('button', { name: 'Open 결과 확인' })).toBeEnabled();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.sendCalls[1]!.attempt).toBe('after-unknown');
+      expect(h.confirmCalls).toHaveLength(1);
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select([]);
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls[1]!.attempt).toBe('after-unknown');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'unknown-any-action',
+    event: 'leave-screen',
+    run: async () => {
+      const onLeave = vi.fn();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.view.unmount();
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 9. unknown-then-refused ----
+  {
+    state: 'unknown-then-refused',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      // Now failed with A1 -> new run asks again
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.at(-1)?.attempt).toBe('first');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'unknown-then-refused',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      // A1 still holds -> retry sends without asking!
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.sendCalls.at(-1)?.attempt).toBe('first');
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'unknown-then-refused',
+    event: 'key-change',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.at(-1)?.attempt).toBe('first');
+    },
+  },
+  {
+    state: 'unknown-then-refused',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.select([]);
+      expect(screen.getByRole('button', { name: '실패한 행만 다시 시도' })).toBeDisabled();
+      expect(h.listItems()).toEqual(['Alpha · Denied']);
+    },
+  },
+  {
+    state: 'unknown-then-refused',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.select([]);
+      h.select(['a']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'unknown-then-refused',
+    event: 'leave-screen',
+    run: async () => {
+      const onLeave = vi.fn();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'refused', message: 'Denied' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.view.unmount();
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 10. unknown-then-gone ----
+  {
+    state: 'unknown-then-gone',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'gone' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.listItems()).toEqual([]);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.at(-1)?.attempt).toBe('first');
+    },
+  },
+  {
+    state: 'unknown-then-gone',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'unknown', message: 'Lost' } : { kind: 'refused', message: 'Busy' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'gone' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      // Only b retried; gone a is never sent
+      expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'unknown-then-gone',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'gone' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(screen.queryByRole('button', { name: 'Open 결과 확인' })).toBeNull();
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'unknown-then-gone',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'] });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'gone' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.at(-1)?.attempt).toBe('first');
+    },
+  },
+  {
+    state: 'unknown-then-gone',
+    event: 'leave-screen',
+    run: async () => {
+      const onLeave = vi.fn();
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a'], onLeaveDuringWait: onLeave });
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setSend(async () => ({ kind: 'gone' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      h.view.unmount();
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+
+  // ---- 11. succeeded ----
+  {
+    state: 'succeeded',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['a']);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls).toHaveLength(2);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'done' } : { kind: 'refused', message: 'Busy' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['a', 'b']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      // Succeeded 'a' is never re-sent on retry
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b', 'b']);
+      expect(h.confirmCalls).toHaveLength(1);
+      expect(h.statusText()).toContain('2개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'done' } : { kind: 'unknown', message: 'Lost' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.select(['a', 'b']);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a', 'b', 'b']);
+      expect(h.statusText()).toContain('2개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'key-change',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([{ id: 'a', name: 'Alpha', version: 2 }, BASE_ROWS[1]!, BASE_ROWS[2]!]);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'row-leaves',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setRows([BASE_ROWS[1]!]);
+      h.setRows(BASE_ROWS);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+      expect(h.listItems()).toEqual([]);
+    },
+  },
+  {
+    state: 'succeeded',
+    event: 'leave-screen',
+    run: async () => {
+      vi.useFakeTimers();
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a', 'b'], onLeaveDuringWait: onLeave });
+      h.setSend(async req => req.rowId === 'a' ? { kind: 'done' } : { kind: 'retry-after', seconds: 3, message: 'Slow' });
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.view.unmount();
+      // During a wait, succeeded row is counted
+      expect(onLeave).toHaveBeenCalledWith(1, []);
+    },
+  },
+
+  // ---- 12. dropped-before-send ----
+  {
+    state: 'dropped-before-send',
+    event: 'new-run',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setCanSend(() => 'gone');
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.sendCalls).toEqual([]);
+      h.setCanSend(() => null);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'dropped-before-send',
+    event: 'retry-failed',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a', 'b'] });
+      h.setCanSend((_id, row) => row.id === 'a' ? 'gone' : null);
+      h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setCanSend(() => null);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickRetry();
+      await h.flush();
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['b', 'b']);
+      expect(h.confirmCalls).toHaveLength(1);
+    },
+  },
+  {
+    state: 'dropped-before-send',
+    event: 'confirm-unknown',
+    run: async () => {
+      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b'] });
+      h.setCanSend((_id, row) => row.id === 'a' ? 'gone' : null);
+      h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setCanSend(() => null);
+      h.setSend(async () => ({ kind: 'done' }));
+      h.clickConfirmUnknown('Open 결과 확인');
+      await h.flush();
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['b', 'b']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'dropped-before-send',
+    event: 'row-comes-back',
+    run: async () => {
+      const h = createHarness({ initialSelected: ['a'] });
+      h.setCanSend(() => 'gone');
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.setCanSend(() => null);
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      expect(h.confirmCalls).toHaveLength(2);
+      expect(h.sendCalls.map(c => c.rowId)).toEqual(['a']);
+      expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    },
+  },
+  {
+    state: 'dropped-before-send',
+    event: 'leave-screen',
+    run: async () => {
+      vi.useFakeTimers();
+      const onLeave = vi.fn();
+      const h = createHarness({ initialSelected: ['a', 'b'], onLeaveDuringWait: onLeave });
+      h.setCanSend((_id, row) => row.id === 'a' ? 'gone' : null);
+      h.setSend(async () => ({ kind: 'retry-after', seconds: 3, message: 'Slow' }));
+      h.clickAction('Open');
+      await h.flush();
+      h.clickAction('Open');
+      await h.flush();
+      h.view.unmount();
+      // Dropped row is not counted
+      expect(onLeave).not.toHaveBeenCalled();
+    },
+  },
+];
+
 
 type MatrixCase = {
   name: string;
@@ -562,7 +2123,7 @@ const MATRIX_CASES: MatrixCase[] = [
     ],
     run: async () => {
       vi.useFakeTimers();
-      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
+      const h = createHarness({ inSelectionBar: true, deselectUnavailable: true, initialSelected: ['a', 'b', 'c'] });
       h.setSend(async req => req.rowId === 'c' ? { kind: 'unknown', message: 'Lost' } : { kind: 'refused', message: 'Busy' });
       await h.openAndRun('Open');
 
@@ -1285,7 +2846,7 @@ const MATRIX_CASES: MatrixCase[] = [
     ],
     run: async () => {
       vi.useFakeTimers();
-      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
+      const h = createHarness({ inSelectionBar: true, deselectUnavailable: true, initialSelected: ['a', 'b', 'c'] });
       h.setSend(async req => {
         if (req.rowId === 'a') return { kind: 'done' };
         if (req.rowId === 'b') return { kind: 'refused', message: 'Busy' };
@@ -1340,7 +2901,7 @@ const MATRIX_CASES: MatrixCase[] = [
     ],
     run: async () => {
       vi.useFakeTimers();
-      const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
+      const h = createHarness({ inSelectionBar: true, deselectUnavailable: true, initialSelected: ['a', 'b', 'c'] });
       h.setCanSend((_id, row) => row.id === 'a' ? 'gone' : null);
       h.setSend(async req => req.rowId === 'b' ? { kind: 'refused', message: 'Busy' } : { kind: 'unknown', message: 'Lost' });
       await h.openAndRun('Open');
@@ -1400,6 +2961,18 @@ describe('DESIGN-4785-APPROVAL Table 1: row state x event', () => {
       expect(UNREACHABLE_CELLS[cell]?.trim().length).toBeGreaterThan(0);
     }
     expect(new Set([...covered, ...unreachable])).toEqual(expected);
+
+    const restoredKeys = new Set<CellKey>();
+    for (const cell of RESTORED_CELLS) {
+      const key: CellKey = `${cell.state}::${cell.event}`;
+      expect(restoredKeys.has(key)).toBe(false);
+      restoredKeys.add(key);
+    }
+    expect(restoredKeys.size).toBe(73);
+  });
+
+  it.each(RESTORED_CELLS)('$state x $event', async ({ run }) => {
+    await run();
   });
 
   it.each(MATRIX_CASES)('$name', async ({ run }) => {
@@ -1409,7 +2982,20 @@ describe('DESIGN-4785-APPROVAL Table 1: row state x event', () => {
 
 describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
   it('another run starts: failed and succeeded leave with their approvals; unknown moves to earlier list with approval and reason', async () => {
-    const h = createHarness({ initialSelected: ['a', 'b', 'c'] });
+    const undoTargets: (readonly string[])[] = [];
+    const rowsWithD: Row[] = [...BASE_ROWS, { id: 'd', name: 'Delta', version: 1 }];
+    const h = createHarness({
+      initialRows: rowsWithD,
+      initialSelected: ['a', 'b', 'c'],
+      actions: [
+        { id: 'open', label: 'Open', confirmKey: 'open:v1', hasConfirm: true, hasUndo: true },
+        { id: 'restricted', label: 'Restricted', confirmKey: 'restricted:v1', hasConfirm: true, hasUndo: true },
+      ],
+    });
+    h.setUndo(async ids => {
+      undoTargets.push(ids);
+      return { ok: true, value: null };
+    });
     h.setSend(async req => {
       if (req.rowId === 'a') return { kind: 'unknown', message: 'Lost A' };
       if (req.rowId === 'b') return { kind: 'refused', message: 'Busy B' };
@@ -1418,16 +3004,21 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     await h.openAndRun('Open', 'Reason one');
     const origReqA = h.sendCalls[0]!.req;
     expect(h.onSuccess).toHaveBeenCalledWith(1);
+    expect(h.onRowsSucceeded).toHaveBeenLastCalledWith(['c']);
 
-    // Another run on reselected C replaces shown batch; B and C leave with their approvals, A moves to earlier list
-    h.select(['c']);
+    // Replacement run sends D (a different row from C) on Restricted (with undo); C is not in the new run's completed rows or undo targets
+    h.select(['d']);
     h.setSend(async () => ({ kind: 'done' }));
     await h.openAndRun('Restricted');
     expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+    expect(h.onRowsSucceeded).toHaveBeenLastCalledWith(['d']);
     expect(h.listItems()).toEqual(['Alpha · Lost A']);
-    // Replacement itself dropped earlier failure B (retry button gone even when B is selected) and earlier success C (Open's undo button gone)
+    h.clickUndo();
+    await h.flush();
+    expect(undoTargets).toEqual([['d']]);
+    expect(undoTargets[0]).not.toContain('c');
+    // Replacement itself dropped earlier failure B (retry button gone even when B is selected)
     expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '일괄 변경 되돌리기' })).toBeNull();
     h.select(['b']);
     expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
 
@@ -1613,7 +3204,7 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(screen.getByRole('button', { name: '일괄 변경 되돌리기' })).toBeEnabled();
   });
 
-  it('undo: only succeeded rows leave the result; failed and unknown rows keep their approval', async () => {
+  it('undo (prepareCalls and request identity): only succeeded rows leave the result; failed and unknown rows keep their approval', async () => {
     const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
     h.setSend(async req => {
       if (req.rowId === 'a') return { kind: 'done' };
@@ -1643,7 +3234,7 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(h.sendCalls.at(-1)?.req).toBe(origReqC);
   });
 
-  it('confirm appears on an action: rows without approval do not hold (retry asks, waiting row fails changed)', async () => {
+  it('confirm appears on an action (prepareCalls): rows without approval do not hold (retry asks, waiting row fails changed)', async () => {
     // 1) Retry asks when confirm appears on an action that started without confirm
     const h = createHarness({
       initialSelected: ['a'],
@@ -1676,5 +3267,91 @@ describe('DESIGN-4785-APPROVAL Table 2: extra events', () => {
     expect(h.prepareCalls.map(r => r.rowId)).toEqual(['a', 'a', 'a']);
     expect(h.listItems()).toEqual([`Beta · ${CHANGED}`]);
     expect(h.statusText()).toContain('1개 완료 · 1개 실패');
+  });
+
+  it('undo: only succeeded rows leave the result; failed and unknown rows keep their approval', async () => {
+    const h = createHarness({ inSelectionBar: true, initialSelected: ['a', 'b', 'c'] });
+    h.setSend(async req => {
+      if (req.rowId === 'a') return { kind: 'done' };
+      if (req.rowId === 'b') return { kind: 'refused', message: 'Busy B' };
+      return { kind: 'unknown', message: 'Lost C' };
+    });
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.clickUndo();
+    await h.flush();
+    expect(h.listItems()).toEqual(['Beta · Busy B', 'Gamma · Lost C']);
+    // Retry failed B: approval still holds, no second question!
+    h.setSend(async () => ({ kind: 'done' }));
+    h.clickRetry();
+    await h.flush();
+    expect(h.confirmCalls).toHaveLength(1);
+    expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+    // Confirm unknown C: replays original request
+    h.clickConfirmUnknown('Open 결과 확인');
+    await h.flush();
+    expect(h.sendCalls.at(-1)?.rowId).toBe('c');
+    expect(h.sendCalls.at(-1)?.attempt).toBe('after-unknown');
+  });
+
+  it('confirm appears on an action: rows without approval do not hold (retry asks, waiting row fails changed)', async () => {
+    // 1) Retry asks when confirm appears on an action that started without confirm
+    const h = createHarness({
+      initialSelected: ['a'],
+      actions: [{ id: 'open', label: 'Open', confirmKey: 'open:v1', hasConfirm: false }],
+    });
+    h.setSend(async () => ({ kind: 'refused', message: 'Busy' }));
+    h.clickAction('Open');
+    await h.flush();
+    expect(h.confirmCalls).toEqual([]);
+    // Now confirm appears on Open
+    h.setActionSpecs([{ id: 'open', label: 'Open', confirmKey: 'open:v1', hasConfirm: true }]);
+    h.setSend(async () => ({ kind: 'done' }));
+    h.clickRetry();
+    await h.flush();
+    expect(h.confirmCalls).toEqual([{ actionId: 'open', rowIds: ['a'], reason: undefined }]);
+    expect(h.sendCalls).toHaveLength(2);
+    expect(h.statusText()).toContain('1개 완료 · 0개 실패');
+
+    // 2) Waiting row settles as failed "changed" when confirm appears mid-run
+    const holdA = deferred<BatchRowOutcome>();
+    h.setActionSpecs([{ id: 'open', label: 'Open', confirmKey: 'open:v1', hasConfirm: false }]);
+    h.select(['a', 'b']);
+    h.setSend(async req => req.rowId === 'a' ? holdA.promise : { kind: 'done' });
+    h.clickAction('Open');
+    await h.flush();
+    h.setActionSpecs([{ id: 'open', label: 'Open', confirmKey: 'open:v1', hasConfirm: true }]);
+    holdA.resolve({ kind: 'done' });
+    await h.flush();
+    expect(h.listItems()).toEqual([`Beta · ${CHANGED}`]);
+    expect(h.statusText()).toContain('1개 완료 · 1개 실패');
+  });
+});
+
+// Keep UNKNOWN_FIRST referenced for mixed-run assertion coverage
+describe('DESIGN-4785-APPROVAL mixed-run note check', () => {
+  it('shows unknownFirst when opening a mixed run across two actions', async () => {
+    const q = deferred<boolean>();
+    const h = createHarness({ initialSelected: ['a'] });
+    h.setSend(async () => ({ kind: 'unknown', message: 'Lost' }));
+    h.clickAction('Open');
+    await h.flush();
+    h.clickAction('Open');
+    await h.flush();
+    h.select(['a', 'b']);
+    h.setConfirm(() => q.promise);
+    h.clickAction('Restricted');
+    await h.flush();
+    h.clickAction('Restricted');
+    await h.flush();
+    expect(h.statusText()).toContain(UNKNOWN_FIRST);
+    expect(h.confirmCalls.at(-1)).toEqual({ actionId: 'restricted', rowIds: ['b'], reason: undefined });
+    h.setSend(async () => ({ kind: 'done' }));
+    q.resolve(true);
+    await h.flush();
+    expect(h.sendCalls.at(-1)?.rowId).toBe('b');
+    expect(h.statusText()).toContain(UNKNOWN_FIRST);
   });
 });
