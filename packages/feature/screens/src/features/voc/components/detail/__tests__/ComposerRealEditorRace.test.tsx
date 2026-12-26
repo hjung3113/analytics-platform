@@ -556,3 +556,165 @@ describe('C5 (real editor): content-based comparison for sent draft', () => {
     },
   );
 });
+
+describe('C5g (real editor, detail panel): status baseline across discard and same-generation success', () => {
+  useJsdomRangeGeometry();
+  useEditorTimerCleanup();
+
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(apiClient).mockReset();
+  });
+  afterEach(() => {
+    cleanup();
+  });
+
+  const PROGRESS_VOC: VocDetailEnvelope = {
+    ...BASE_VOC,
+    reporter_facing_status: 'progress',
+    next_reporter_states: {
+      allowed: ['prep', 'progress'],
+      forbidden: {},
+    },
+  } as unknown as VocDetailEnvelope;
+
+  it('discard then late success never re-marks an empty parent-held draft dirty', async () => {
+    let resolveSend!: () => void;
+    vi.mocked(apiClient).mockImplementation((method) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      return new Promise((resolve) => {
+        resolveSend = () =>
+          resolve({
+            data: {
+              voc: {
+                ...PROGRESS_VOC,
+                reporter_facing_status: 'prep',
+                updated_at: '2026-05-02T00:00:00Z',
+              },
+            },
+            status: 201,
+            headers: new Headers(),
+          } as never);
+      });
+    });
+
+    let latestDirty = false;
+    let discardFn: (() => void) | null = null;
+    const onCloseRequest = vi.fn();
+    const Wrapper = makeQueryWrapper();
+    render(
+      <Wrapper>
+        <ComposerSection
+          voc={PROGRESS_VOC}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+          onRegisterDiscard={(fn) => { discardFn = fn; }}
+          onCloseRequest={onCloseRequest}
+        />
+      </Wrapper>,
+    );
+
+    const editor = await getLiveEditor('public-update-composer');
+    act(() => { editor.commands.setContent('진행 중 답변 A'); });
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '해결 준비 중' }));
+    await waitFor(() => expect(latestDirty).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(resolveSend).toBeDefined());
+
+    // Parent guard discards the draft while POST A is still in flight.
+    act(() => { discardFn?.(); });
+    await waitFor(() => expect(latestDirty).toBe(false));
+    expect(editor.getText()).toBe('');
+
+    // Late success of the discarded generation arrives.
+    await act(async () => {
+      resolveSend();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(latestDirty).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    expect(onCloseRequest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('same generation: re-picking the pre-send status while A is in flight stays dirty after A saves the new status, and picking the saved status clears it', async () => {
+    let resolveSend!: () => void;
+    vi.mocked(apiClient).mockImplementation((method) => {
+      if (method !== 'POST') {
+        return Promise.resolve({ data: { items: [] }, status: 200, headers: new Headers() } as never);
+      }
+      return new Promise((resolve) => {
+        resolveSend = () =>
+          resolve({
+            data: {
+              voc: {
+                ...PROGRESS_VOC,
+                reporter_facing_status: 'prep',
+                updated_at: '2026-05-02T00:00:00Z',
+              },
+            },
+            status: 201,
+            headers: new Headers(),
+          } as never);
+      });
+    });
+
+    let latestDirty = false;
+    const onCloseRequest = vi.fn();
+    const Wrapper = makeQueryWrapper();
+    render(
+      <Wrapper>
+        <ComposerSection
+          voc={PROGRESS_VOC}
+          me={ME}
+          canTriage
+          onDirtyChange={(dirty) => { latestDirty = dirty; }}
+          onCloseRequest={onCloseRequest}
+        />
+      </Wrapper>,
+    );
+
+    const editor = await getLiveEditor('public-update-composer');
+    act(() => { editor.commands.setContent('진행 중 답변 A'); });
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '해결 준비 중' }));
+    await waitFor(() => expect(latestDirty).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(resolveSend).toBeDefined());
+
+    // While A is in flight, explicitly re-pick the pre-send status ('progress') and clear body.
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '처리 중 (현재)' }));
+    act(() => { editor.commands.clearContent(true); });
+    await waitFor(() => expect(editor.getText()).toBe(''));
+
+    // A succeeds with ready_for_resolution: remaining choice 'progress' differs from saved status.
+    await act(async () => {
+      resolveSend();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    expect(latestDirty).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+    expect(onCloseRequest).not.toHaveBeenCalled();
+
+    // Cancel close and pick the saved status ('prep') -> clean, closes without asking.
+    fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+    fireEvent.click(await screen.findByRole('option', { name: '해결 준비 중' }));
+    await waitFor(() => expect(latestDirty).toBe(false));
+
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }));
+    expect(onCloseRequest).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+});

@@ -27,6 +27,8 @@ export interface DraftSendRevision {
    * no upload is running, and the current normalized content matches what was sent.
    */
   isSentCurrent: () => boolean;
+  /** True only when no discard/scope switch happened since `markSending()`. */
+  isSentGenerationCurrent: () => boolean;
 }
 
 function canonicalize(value: unknown): unknown {
@@ -87,6 +89,11 @@ export function useDraftSendRevision(
     };
   }, []);
 
+  const isSentGenerationCurrent = useCallback(() => {
+    const sent = sentRef.current;
+    return sent !== null && sent.generation === generationRef.current;
+  }, []);
+
   const isSentCurrent = useCallback(() => {
     const sent = sentRef.current;
     if (sent === null || sent.generation !== generationRef.current) return false;
@@ -94,5 +101,5 @@ export function useDraftSendRevision(
     return fingerprintDraft(liveRef.current) === sent.fingerprint;
   }, []);
 
-  return { update, markDiscarded, markSending, isSentCurrent };
+  return { update, markDiscarded, markSending, isSentCurrent, isSentGenerationCurrent };
 }

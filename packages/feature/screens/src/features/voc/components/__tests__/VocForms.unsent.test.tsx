@@ -381,7 +381,7 @@ describe('5. PublicUpdateComposer & InternalCommentComposer standalone reload gu
     expect(reloadAsks()).toBe(true);
   });
 
-  it('PublicUpdateComposer stays clean when another person moves the VOC and detail refetches, and counts status only when picked and different from pick start', async () => {
+  it('PublicUpdateComposer stays clean when another person moves the VOC and detail refetches, and compares a picked status against the saved status', async () => {
     const onDirtyChange = vi.fn();
     const onExtraDirtyChange = vi.fn();
     const client = new QueryClient({
@@ -423,9 +423,16 @@ describe('5. PublicUpdateComposer & InternalCommentComposer standalone reload gu
     expect(onExtraDirtyChange).toHaveBeenLastCalledWith(true);
     expect(onDirtyChange).toHaveBeenLastCalledWith(true);
 
-    // Person picks back the start value of that pick ('received') -> clean again.
+    // Person picks 'received' (still different from saved 'reviewing') -> stays unsent.
     fireEvent.click(screen.getByRole('combobox', { name: /공개 상태/ }));
     fireEvent.click(screen.getByRole('option', { name: '접수됨' }));
+    expect(reloadAsks()).toBe(true);
+    expect(onExtraDirtyChange).toHaveBeenLastCalledWith(true);
+    expect(onDirtyChange).toHaveBeenLastCalledWith(true);
+
+    // Person picks the saved status ('reviewing') -> clean again.
+    fireEvent.click(screen.getByRole('combobox', { name: /공개 상태/ }));
+    fireEvent.click(screen.getByRole('option', { name: '검토 중 (현재)' }));
     expect(reloadAsks()).toBe(false);
     expect(onExtraDirtyChange).toHaveBeenLastCalledWith(false);
     expect(onDirtyChange).toHaveBeenLastCalledWith(false);

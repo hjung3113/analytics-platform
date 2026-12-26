@@ -644,4 +644,176 @@ describe('VocTriageScreen Public Update dialog sessions (real editor, C5a-C5c)',
       expect(screen.queryByTestId('triage-public-update-dialog')).not.toBeInTheDocument(),
     );
   });
+
+  it('C5e (retry answers another status): final refusal ends composer and retry with reviewing closes without mounting a fresh composer', async () => {
+    const { client, getOverrideByVoc, heldPosts, statusByVoc } = setupRealEditorTriage({
+      items: [makeVoc(VOC_1_ID, 'VOC-4801')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+    const editor1 = await getLiveDialogEditor();
+    await waitFor(() => expect(screen.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+    act(() => {
+      editor1.commands.setContent('거절 전 보낸 답변 A');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(heldPosts).toHaveLength(1));
+
+    // Final 403 refusal withdraws the detail and ends the composer.
+    getOverrideByVoc.set(VOC_1_ID, () =>
+      jsonResponse({ code: 'permission.denied', message: 'denied' }, 403),
+    );
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+    });
+    expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
+    expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
+
+    // Retry answers reviewing -> decides anew as an opening: closes with no fresh composer.
+    getOverrideByVoc.delete(VOC_1_ID);
+    statusByVoc.set(VOC_1_ID, 'reviewing');
+    fireEvent.click(screen.getByRole('button', { name: VOC_TRIAGE_PUBLIC_UPDATE_COPY.retry }));
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('triage-public-update-dialog')).not.toBeInTheDocument(),
+    );
+    expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
+  });
+
+  it('C5e (retry answers received): fresh composer opens with default text and late success of A never closes B', async () => {
+    const { client, getOverrideByVoc, heldPosts } = setupRealEditorTriage({
+      items: [makeVoc(VOC_1_ID, 'VOC-4801')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+    const editor1 = await getLiveDialogEditor();
+    await waitFor(() => expect(screen.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+    act(() => {
+      editor1.commands.setContent('거절 전 보낸 답변 A');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(heldPosts).toHaveLength(1));
+
+    // Final 403 refusal ends composer 1.
+    getOverrideByVoc.set(VOC_1_ID, () =>
+      jsonResponse({ code: 'permission.denied', message: 'denied' }, 403),
+    );
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+    });
+    expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
+    expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
+
+    // Retry answers received -> opens a fresh composer with default prefill.
+    getOverrideByVoc.delete(VOC_1_ID);
+    fireEvent.click(screen.getByRole('button', { name: VOC_TRIAGE_PUBLIC_UPDATE_COPY.retry }));
+    const editor2 = await getLiveDialogEditor();
+    expect(editor2).not.toBe(editor1);
+    expect(editor2.getText()).toBe(VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill);
+
+    // Write B in the fresh composer, then A succeeds late.
+    act(() => {
+      editor2.commands.setContent('다시 시도 뒤 쓴 답변 B');
+    });
+    await act(async () => {
+      heldPosts[0]?.resolveOk('reviewing');
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+    expect(editor2.getText()).toBe('다시 시도 뒤 쓴 답변 B');
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+  });
+
+  it('C5e (restricted detail): a read without the body also ends the composer, and the late success of A never closes B', async () => {
+    const { client, getOverrideByVoc, heldPosts } = setupRealEditorTriage({
+      items: [makeVoc(VOC_1_ID, 'VOC-4801')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+    const editor1 = await getLiveDialogEditor();
+    await waitFor(() => expect(screen.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+    act(() => {
+      editor1.commands.setContent('먼저 보낸 답변 A');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(heldPosts).toHaveLength(1));
+
+    getOverrideByVoc.set(VOC_1_ID, () => {
+      const { description_rich_content: _body, ...restricted } = makeDetail(VOC_1_ID, 'VOC-4801');
+      return jsonResponse(restricted);
+    });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+    });
+    expect(await screen.findByText(VOC_TRIAGE_PUBLIC_UPDATE_COPY.loadError)).toBeInTheDocument();
+    expect(screen.queryByTestId('public-update-composer')).not.toBeInTheDocument();
+
+    getOverrideByVoc.delete(VOC_1_ID);
+    fireEvent.click(screen.getByRole('button', { name: VOC_TRIAGE_PUBLIC_UPDATE_COPY.retry }));
+    const editor2 = await getLiveDialogEditor();
+    expect(editor2.getText()).toBe(VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill);
+    act(() => {
+      editor2.commands.setContent('다시 연 뒤 쓴 답변 B');
+    });
+    await act(async () => {
+      heldPosts[0]?.resolveOk('reviewing');
+      await new Promise((r) => setTimeout(r, 30));
+    });
+
+    expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+    expect(editor2.getText()).toBe('다시 연 뒤 쓴 답변 B');
+  });
+
+  it('C5f: keeps dialog and asks on Escape when body is replaced with default prefill while A is in flight, GET moves to closed, and A is rejected', async () => {
+    const { client, getOverrideByVoc, heldPosts } = setupRealEditorTriage({
+      items: [makeVoc(VOC_1_ID, 'VOC-4801')],
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /분류 확정/ }));
+    const editor = await getLiveDialogEditor();
+    await waitFor(() => expect(screen.getByRole('button', { name: '답변 공개' })).toBeEnabled());
+
+    // Edit default prefill to A and send with reviewing (held).
+    act(() => {
+      editor.commands.setContent('고쳐 쓴 답변 A');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+    await waitFor(() => expect(heldPosts).toHaveLength(1));
+
+    // While A is in flight, replace body with the exact default prefill text.
+    act(() => {
+      editor.commands.setContent(VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill);
+    });
+
+    // Another actor moves the VOC to closed and GET returns the new status.
+    getOverrideByVoc.set(VOC_1_ID, () =>
+      jsonResponse({
+        ...makeDetail(VOC_1_ID, 'VOC-4801', 'closed', '2026-05-04T00:00:00.000Z'),
+        next_reporter_states: {
+          allowed: [],
+          forbidden: { reviewing: '종료된 VOC는 검토 중으로 바꿀 수 없습니다.' },
+        },
+      }),
+    );
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1_ID], exact: true });
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+    expect(editor.getText()).toBe(VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill);
+
+    // A is rejected with 422 invalid_transition.
+    await act(async () => {
+      heldPosts[0]?.resolveError(422, 'reporter_facing_status.invalid_transition');
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // Dialog and unsent body stay open; Escape asks once.
+    expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+    expect(editor.getText()).toBe(VOC_TRIAGE_PUBLIC_UPDATE_COPY.prefill);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+  });
 });
