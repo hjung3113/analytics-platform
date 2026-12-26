@@ -662,7 +662,7 @@ exports[`heatmap 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -687,7 +687,7 @@ exports[`heatmap 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -722,7 +722,7 @@ exports[`heatmap 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -1010,7 +1010,7 @@ exports[`heatmap: categories 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -1035,7 +1035,7 @@ exports[`heatmap: categories 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -1320,7 +1320,7 @@ exports[`heatmap: diverging 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -1345,7 +1345,7 @@ exports[`heatmap: diverging 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -1380,7 +1380,7 @@ exports[`heatmap: diverging 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -1668,7 +1668,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -1693,7 +1693,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -1728,7 +1728,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -1986,7 +1986,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -2011,7 +2011,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -2046,7 +2046,7 @@ exports[`heatmap: selected cell, valueFormat, border status, row floor and marks
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -2365,7 +2365,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -2390,7 +2390,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -2425,7 +2425,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -2737,7 +2737,7 @@ exports[`heatmap: threshold 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -2762,7 +2762,7 @@ exports[`heatmap: threshold 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -2797,7 +2797,7 @@ exports[`heatmap: threshold 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {
@@ -3085,7 +3085,7 @@ exports[`heatmap: threshold out of order 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 0, 0 ] ],
+      data: [ { stroke: 'rgb(102,112,131)', value: [ 0, 0, 0 ] } ],
       emphasis: { disabled: true },
       id: '__missingOutline',
       renderItem: {
@@ -3110,7 +3110,7 @@ exports[`heatmap: threshold out of order 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 2, 1, 1 ] ],
+      data: [ { stroke: 'rgb(255,255,255)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(255,255,255)', value: [ 2, 1, 1 ] } ],
       emphasis: { disabled: true },
       id: '__statusBacking',
       renderItem: {
@@ -3145,7 +3145,7 @@ exports[`heatmap: threshold out of order 1`] = `
     {
       animation: false,
       clip: true,
-      data: [ [ 0, 1, 0 ], [ 1, 1, 1 ], [ 2, 1, 2 ] ],
+      data: [ { stroke: 'rgb(165,99,0)', value: [ 0, 1, 0 ] }, { stroke: 'rgb(102,112,131)', value: [ 1, 1, 1 ] }, { stroke: 'rgb(217,45,58)', value: [ 2, 1, 2 ] } ],
       emphasis: { disabled: true },
       id: '__statusOutline',
       renderItem: {

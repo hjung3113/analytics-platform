@@ -2,6 +2,7 @@
 // (`error` outcome), never an empty page.
 
 import { IMPROVEMENT_TARGET_KINDS, type ImprovementItemStatus, type ImprovementTargetKind } from '@ap/feature-shared/enums';
+import { isUuid } from '../../../lib/input/fields.js';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
@@ -11,7 +12,6 @@ import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
 export const ITEM_DEFAULT_SORT = { id: 'createdAt', desc: true } as const;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_NO_MAX = 2_147_483_647;
 
 type Fail = { ok: false; message: string };
@@ -83,7 +83,7 @@ export function parseDetailParams(params: Record<string, unknown>): DetailParse 
   const { itemId, itemNo } = params;
   if ((itemId === undefined) === (itemNo === undefined)) return fail('give exactly one of itemId or itemNo');
   if (itemId !== undefined) {
-    return typeof itemId === 'string' && UUID.test(itemId) ? { ok: true, value: { itemId } } : fail('itemId must be a uuid string');
+    return isUuid(itemId) ? { ok: true, value: { itemId } } : fail('itemId must be a uuid string');
   }
   let no: number | null = null;
   if (typeof itemNo === 'number') no = Number.isInteger(itemNo) ? itemNo : null;
@@ -112,7 +112,7 @@ type EventWire = { itemId: string; page?: number; pageSize?: number; order?: 'as
 
 export function parseEventParams(params: Record<string, unknown>): EventParse {
   const { itemId } = params;
-  if (typeof itemId !== 'string' || !UUID.test(itemId)) return fail('itemId must be a uuid string');
+  if (!isUuid(itemId)) return fail('itemId must be a uuid string');
   const page = params.page === undefined ? 0 : params.page;
   if (typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1_000_000) {
     return fail('page must be a non-negative integer (0-based)');

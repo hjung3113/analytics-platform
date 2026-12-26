@@ -109,8 +109,10 @@ RESTORE_CMD=''
 QUEUE_BEFORE=''
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
-PINS_BACKEND='' # the backend image id the pin file names (empty: could not be read)
-PINS_MATCH=0    # 1 only when that is the installed backend image: the one case in which the pin file is a way back
+EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
+PINS_MATCH=0    # 1 only when the pin file names the images of the installed backend and edge: the one case in which it is a way back
+PINS_OTHER=''   # why not: the services for which it names another image, with both ids
+PINS_NO_ID=''   # why not: the services for which it names no image id that can be read
 
 tmp="$(mktemp -d)"
 
@@ -176,8 +178,9 @@ print_snapshot_rollback() {
   bk_log "   Also clear or restore any exported MENU_DECLARATIONS_SNAPSHOT_FILE to match the previous release."
 }
 print_pins_unmatched() { # print_pins_unmatched <pin file>: why it is no way back from this run, and what is
-  local back='the release it names' why="names other images than the installed backend ($PINS_BACKEND, installed $BACKEND_ID)"
-  [ -n "$PINS_BACKEND" ] || { why='names no backend image id that can be read'; back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; }
+  local back='the release it names' why="${PINS_OTHER:+names other images than the installed $PINS_OTHER}"
+  [ -z "$PINS_NO_ID" ] || { why="${why:+$why and }names $PINS_NO_ID"; back='an earlier release (choose a backup of it that verify-backup.sh accepts)'; }
+  [ "$EDGE_ID" != unreadable ] || why="${why:+$why and }cannot be compared with the installed edge: the image of its container could not be read"
   [ -n "$BACKEND_ID" ] || why='may not fit this database: there is no installed backend container to compare its images with'
   bk_log "   restore pin file $1 $why. Do NOT start $PROJECT with it. To go back to $back, restore a backup taken before the first failed upgrade into a new project (restore.sh writes that project's own pin file)."
 }
@@ -253,6 +256,9 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
     bk_log "   The job queue schema version is unknown (it was $QUEUE_BEFORE before this upgrade). Do not start the previous release yet: the maintenance work of this run must have ended first (check below). Then read the version: $read_version, and follow backup-restore-upgrade.md, Job queue schema version."
     return 0
   fi
+  # With a pin file that is no way back, nothing starts the previous images on this database: the restore printed above needs no
+  # change to it, and a rerun of upgrade.sh says itself what to do when the version does not fit (check_installed_backend).
+  [ "$HAS_PINS" -eq 0 ] || [ "$PINS_MATCH" -eq 1 ] || return 0
   # pg-boss 12.18 refuses a job queue schema newer than its own.
   if [ "$MIGRATE_STARTED" -eq 1 ]; then
     # Read here and never remembered: a migrate job that failed or was interrupted may have committed.
@@ -285,7 +291,7 @@ print_rollback() { # the one place that tells how to go back after a failure pas
       local pins="$PINS_FILE"
       [ "$PINS_SWAPPED" -eq 0 ] || pins="$PINS_PRE"
       print_pins_state
-      { [ -z "$BACKEND_ID" ] || [ -z "$PINS_BACKEND" ]; } || bk_log "   The backup above holds the release that was installed when this run started, not the one $pins names."
+      { [ -z "$BACKEND_ID" ] || [ -z "$PINS_OTHER" ]; } || bk_log "   The backup above holds the release that was installed when this run started, not the one $pins names."
       print_pins_unmatched "$pins"
     elif [ "$PINS_SWAPPED" -eq 1 ]; then
       bk_log "   restore pin file $PINS_FILE already names the new images; roll back with mv -f '$PINS_PRE' '$PINS_FILE' together with the image rollback"
@@ -343,6 +349,28 @@ check_installed_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (only when 
   fi
   bk_die 'the database does not match the installed backend. Nothing was stopped or changed.'
 }
+compare_pins() { # sets EDGE_ID, PINS_MATCH, PINS_OTHER and PINS_NO_ID; never refuses, it only chooses what is printed
+  local svc installed named cid
+  # By label like bk_read_running_backend, stopped ones included: `compose ps -a` also names a one-off `run` container.
+  if ! cid="$(docker ps -a -q --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=edge' \
+    --filter 'label=com.docker.compose.oneoff=False' 2>/dev/null)"; then
+    EDGE_ID=unreadable
+  elif [ -n "$cid" ]; then
+    { EDGE_ID="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" && [[ "$EDGE_ID" =~ ^sha256:[A-Za-z0-9]+$ ]]; } || EDGE_ID=unreadable
+  fi
+  # Not the migrate image: a pin file may name a newer one next to the previous backend (restore of a rolled back installation).
+  for svc in backend edge; do
+    installed="$BACKEND_ID"
+    [ "$svc" = backend ] || installed="$EDGE_ID"
+    [ "$svc" = backend ] || [ -n "$installed" ] || continue
+    if ! named="$(bk_pins_image "$PINS_FILE" "$svc")"; then
+      PINS_NO_ID="${PINS_NO_ID:+$PINS_NO_ID and }no $svc image id that can be read"
+    elif [[ "$installed" == sha256:* ]] && [ "$named" != "$installed" ]; then
+      PINS_OTHER="${PINS_OTHER:+$PINS_OTHER and }$svc ($named, installed $installed)"
+    fi
+  done
+  if [ -n "$BACKEND_ID" ] && [ "$EDGE_ID" != unreadable ] && [ -z "$PINS_OTHER$PINS_NO_ID" ]; then PINS_MATCH=1; fi
+}
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
@@ -371,8 +399,7 @@ QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schem
 check_installed_backend
 if [ "$HAS_PINS" -eq 1 ]; then
   # An earlier upgrade can have started its images without replacing the pin file (it does so only after readiness).
-  PINS_BACKEND="$(bk_pins_backend "$PINS_FILE")" || PINS_BACKEND=''
-  if [ -n "$BACKEND_ID" ] && [ "$PINS_BACKEND" = "$BACKEND_ID" ]; then PINS_MATCH=1; fi
+  compare_pins
 fi
 bk_image_hashes "$NEW_MIGRATE" >"$tmp/img"
 pending="$(bk_journal_pending "$tmp/db" "$tmp/img")" || bk_die 'the database journal and the target migrate image diverge; do not upgrade. Use an image built from a descendant of the installed version, or restore a matching backup.'

@@ -109,6 +109,8 @@ const ownerPathSchema = z.string().regex(/^\/.*/, 'an upstream path must start w
 
 const bundleSchema = z.strictObject({
   endpoints: z.array(endpointSchema),
+  /** Snapshot endpoints this deployment leaves out on purpose (#4459): answered `endpoint_not_implemented` instead of refusing the boot. */
+  unimplementedEndpoints: z.array(z.string().min(1)).optional(),
   actions: z.array(actionSchema),
   permissions: z.array(permissionSchema),
   capabilities: z.array(capabilitySchema).optional(),
@@ -134,6 +136,8 @@ export type DeclarationBundle = {
   /** The capabilities this bundle declares (ADR-0157); absent = none. */
   readonly capabilities?: readonly DeclaredCapabilityRow[] | undefined;
   readonly endpoints: readonly DeclaredEndpoint[];
+  /** Snapshot endpoints left out on purpose; absent = none. */
+  readonly unimplementedEndpoints?: readonly string[] | undefined;
   readonly actions: readonly DeclaredAction[];
   readonly permissions: readonly DeclaredPermission[];
   readonly endpointOwners: Readonly<z.infer<typeof bundleSchema>['endpointOwners']>;
@@ -161,6 +165,18 @@ const countOf = (values: readonly string[]) => {
   return counts;
 };
 
+/** The list's own rules, shared by both assembly paths; «in the snapshot» is `menuSnapshotProblems`, «nobody implements it» the registry. */
+export function unimplementedEndpointProblems(bundle: Pick<DeclarationBundle, 'unimplementedEndpoints' | 'endpoints'>): string[] {
+  // Programmatic assembly never met `bundleSchema`, so the field is parsed here with the same schema.
+  const parsed = bundleSchema.pick({ unimplementedEndpoints: true }).safeParse({ unimplementedEndpoints: bundle.unimplementedEndpoints });
+  if (!parsed.success) return schemaProblems(parsed.error);
+  const listed = countOf(parsed.data.unimplementedEndpoints ?? []);
+  return [...listed].flatMap(([id, count]) => [
+    ...(count > 1 ? [`unimplementedEndpoints ${id}: declared ${count} times`] : []),
+    ...(bundle.endpoints.some((row) => row.id === id) ? [`unimplementedEndpoints ${id}: also in endpoints`] : []),
+  ]);
+}
+
 /** Cross-checks the schema cannot name (ADR-0146 decision 4): duplicates, owner-table coverage, permission use. */
 function crossProblems(bundle: z.infer<typeof bundleSchema>): string[] {
   const problems: string[] = [];
@@ -172,6 +188,7 @@ function crossProblems(bundle: z.infer<typeof bundleSchema>): string[] {
   duplicated('endpoint', bundle.endpoints.map((row) => row.id), (id) => id);
   duplicated('action', bundle.actions.map((row) => row.id), (id) => id);
   duplicated('permission', bundle.permissions.map((row) => row.permission), (permission) => permission);
+  problems.push(...unimplementedEndpointProblems(bundle));
 
   const endpointIds = new Set(bundle.endpoints.map((row) => row.id));
   const declaredPermissions = new Set(bundle.permissions.map((row) => row.permission));
@@ -230,7 +247,7 @@ function schemaProblems(error: z.ZodError): string[] {
  */
 export type BundleSnapshotCheck = {
   readonly fill: (endpoints: readonly DeclaredEndpointRow[]) => { endpoints: readonly DeclaredEndpointRow[]; problems: readonly string[] };
-  readonly problems: (bundle: Pick<z.infer<typeof bundleSchema>, 'endpoints' | 'actions'>) => string[];
+  readonly problems: (bundle: Pick<z.infer<typeof bundleSchema>, 'endpoints' | 'actions' | 'unimplementedEndpoints'>) => string[];
 };
 
 /** Reads and validates the declaration bundle. Throws `DeclarationBundleError` on every failure mode; never logs contents. */
@@ -248,7 +265,7 @@ export async function loadDeclarationBundle(path: string, snapshotCheck?: Bundle
   } catch {
     throw new DeclarationBundleError([`declaration bundle at ${path} is not valid JSON`]);
   }
-  const { endpoints, actions, permissions, capabilities, endpointOwners, targets, scopeCatalog, timeDomainAssertions } = validateDeclarationBundle(json, `declaration bundle at ${path} failed its schema`, snapshotCheck);
+  const { endpoints, unimplementedEndpoints, actions, permissions, capabilities, endpointOwners, targets, scopeCatalog, timeDomainAssertions } = validateDeclarationBundle(json, `declaration bundle at ${path} failed its schema`, snapshotCheck);
   return {
     endpoints: endpoints.map(({ limits, ...row }) => {
       const owner = endpointOwners[row.id];
@@ -259,6 +276,7 @@ export async function loadDeclarationBundle(path: string, snapshotCheck?: Bundle
         ...(limits === undefined ? {} : { limits: typeof owner === 'string' ? legacyLimits(limits) : limits }),
       };
     }),
+    ...(unimplementedEndpoints === undefined ? {} : { unimplementedEndpoints }),
     ...(scopeCatalog === undefined ? {} : { scopeCatalog }),
     actions,
     permissions,

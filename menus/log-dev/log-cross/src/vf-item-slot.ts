@@ -16,6 +16,8 @@ export type VfItemViewProps = {
   /** A decision was saved; the queue re-reads its list. */
   onDecided: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
+  /** The view fills it while it is mounted: a typed reason asks before `next` replaces the held item, else `proceed` runs at once. */
+  leaveRef?: RefObject<((next: VfItemSelection, proceed: () => void) => void) | null>;
 };
 export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;
 

@@ -5,7 +5,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadMenuDeclarationSetup, type MenuDeclarationConfig } from '../menu-declarations.js';
 import { DeclarationBundleError } from '../modules/menu-dispatch/declarations-file.js';
-import type { SnapshotEndpoint } from '../modules/menu-dispatch/menu-snapshot.js';
+import { declaredContribution } from '../modules/menu-dispatch/declared-endpoints.js';
+import type { MenuDeclarationSnapshot, SnapshotEndpoint } from '../modules/menu-dispatch/menu-snapshot.js';
+import { MenuDispatchRegistrationError, createMenuDispatchRegistry } from '../modules/menu-dispatch/registry.js';
+import { testEndpoint } from '../modules/menu-dispatch/__tests__/test-declarations.js';
+import type { MenuDispatchContribution } from '../modules/menu-dispatch/types.js';
 import { routedBundle } from '../modules/menu-dispatch/__tests__/bundle-fixtures.js';
 import type { CheckService } from '../modules/permissions/check-service.js';
 import { menuSnapshot } from '../test-support/menu-snapshot.js';
@@ -105,5 +109,32 @@ describe('declaration bundle is checked against the menu declarations at boot (#
     first(stray.endpoints).menuId = 'no-such-menu';
     const found = await problems(boot(stray, snapshot()));
     expect(found.some((problem) => problem.includes('syn.rows') && problem.includes('no-such-menu'))).toBe(true);
+  });
+});
+
+// Both assembly paths hand the registry nothing but their contribution, so neither can leave the check out.
+describe.each([
+  ['file', async (declarations: MenuDeclarationSnapshot): Promise<readonly MenuDispatchContribution[]> => (await boot(bundle(), declarations))?.menuDispatch ?? []],
+  ['programmatic', async (declarations: MenuDeclarationSnapshot): Promise<readonly MenuDispatchContribution[]> =>
+    [declaredContribution({ bundle: bundle() as never, snapshot: declarations, checkService })]],
+])('snapshot requirements travel with the contribution: %s assembly (#4459)', (_path, assemble) => {
+  const withExtra = () => {
+    const { digest: _digest, ...body } = snapshot();
+    return menuSnapshot({ ...body, endpoints: [...body.endpoints, { ...first(body.endpoints), id: 'sample.demo.x' }] });
+  };
+  const scopeResolver = { resolve: async () => [] };
+
+  it('refuses an id only the snapshot has', async () => {
+    const contributions = await assemble(withExtra());
+    expect(() => createMenuDispatchRegistry(contributions, { scopeResolver })).toThrow(MenuDispatchRegistrationError);
+    expect(() => createMenuDispatchRegistry(contributions, { scopeResolver })).toThrow(/endpoint sample\.demo\.x: is in the menu declaration snapshot/);
+  });
+
+  it('accepts the id when a module serves it, and carries the digest', async () => {
+    const declarations = withExtra();
+    const module = { endpoints: [testEndpoint({ id: 'sample.demo.x' }).declaration] };
+    const registry = createMenuDispatchRegistry([module, ...await assemble(declarations)], { scopeResolver });
+    expect(registry.endpointIds).toEqual(['sample.demo.x', 'syn.rows']);
+    expect(registry.declarationsDigest).toBe(declarations.digest);
   });
 });
