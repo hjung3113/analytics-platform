@@ -909,6 +909,20 @@ describe('PanelWorkspace: identifiers', () => {
     error.mockRestore();
   });
 
+  it('accepts a camelCase panel id, as declared panel keys are, and still reports ids that can hold data', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const problems = () => error.mock.calls.map(call => String(call[0])).filter(text => text.includes('[PanelWorkspace]')).join('\n');
+    const withId = (id: string) => [{ ...PANELS[0]!, id }, ...PANELS.slice(1)];
+    const view = mountWorkspace({ panels: withId('equipmentDays') });
+    await screen.findAllByRole('tab');
+    expect(problems()).toBe('');
+    view.unmount();
+    mountWorkspace({ panels: withId('unit 1/설비') });
+    await screen.findAllByRole('tab');
+    expect(problems()).toMatch(/panel id "unit 1\/설비"/);
+    error.mockRestore();
+  });
+
   it('reports a workspace without exactly one primary panel', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     mountWorkspace({ panels: PANELS.map(panel => ({ ...panel, primary: undefined })) });
