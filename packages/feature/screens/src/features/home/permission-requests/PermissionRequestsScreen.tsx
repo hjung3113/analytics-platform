@@ -923,7 +923,7 @@ function RefusalNote({ id, eager, label }: { id: string; eager: boolean; label: 
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     enabled: eager || revealed,
     retry: false,
-    behavior: withdrawOnRefusal(),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   if (!eager && !revealed) {
     return <div className="pt-1" data-row-actions=""><Button type="button" variant="secondary" size="sm" aria-label={`${COPY.refusalReasonShow}: ${label}`} onClick={() => setRevealed(true)}>{COPY.refusalReasonShow}</Button></div>;
@@ -947,7 +947,7 @@ function MoreInfoNote({ id, batch }: { id: string; batch: boolean }): React.Reac
     queryKey: permissionRequestOwnerDetailKey(id),
     queryFn: ({ signal }) => fetchPermissionRequestOwnerDetail(id, signal),
     retry: false,
-    behavior: withdrawOnRefusal(),
+    behavior: withdrawOnRefusal<Awaited<ReturnType<typeof fetchPermissionRequestOwnerDetail>>>(),
   });
   const question = detail.data?.latest_admin_question?.note;
   // A batch is answered in the field below, so only a single request needs the hint.

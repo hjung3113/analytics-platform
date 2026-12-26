@@ -111,6 +111,8 @@ export function useVocPermissions() {
   const running = useRef<'save' | 'bulk' | 'undo' | null>(null);
   // One fresh read of the modes per bulk run, shared by its rows.
   const runReads = useRef(new WeakMap<AbortSignal, Promise<ManagedSystemDto[] | null>>());
+  // updated_at per system when the last confirmation about it opened.
+  const askedVersions = useRef(new Map<string, string | undefined>());
   // Undo writes whose answer was lost: must be re-asked with the same key, never settled by seeing the old mode in the list.
   const unconfirmedUndos = useRef(new Set<string>());
   // The mode and updated_at each draft started from; a save writes the mode only when the admin changed it and checks updated_at against the start value. People need no baseline: the draft holds only the admin's own adds and removes (#4821).
@@ -366,10 +368,23 @@ export function useVocPermissions() {
   /** The modes the server holds now, never the cached ones; null when the read failed. */
   const readModes = async () => { const latest = await systems.refetch(); return latest.isError ? null : latest.data ?? null; };
 
-  function canSend(id: string): string | null {
+  const recordStaleWrite = (id: string, name: string) => {
+    setStaleWrites(current => (current.some(item => item.id === id) ? current : [...current, { id, name }]));
+  };
+
+  /** Remembers the version of each row the confirmation opened with; `canSend` holds the run to it. */
+  const rememberAsked = (asked: readonly { id: string; updatedAt: string | undefined }[]) => { for (const row of asked) askedVersions.current.set(row.id, row.updatedAt); };
+  function canSend({ id, updatedAt }: { id: string; updatedAt?: string | undefined }, mode: VocMode): string | null {
     if (!canReadAdminLists(client)) return DENIED;
     if (running.current === 'save' || running.current === 'undo') return BUSY;
-    return editable(id) ? null : LOCKED;
+    if (!editable(id)) return LOCKED;
+    // An earlier row's fresh read already put another admin's change in the table: the same answer as `send` gives, never a failure.
+    const asked = askedVersions.current.get(id);
+    if (running.current === 'bulk' && asked !== undefined && updatedAt !== asked) {
+      if (modeIn(systems.data, id) !== mode) recordStaleWrite(id, systems.data?.find(s => s.id === id)?.name ?? id);
+      return 'gone';
+    }
+    return null;
   }
   /** Fixes the idempotency key, approved updated_at and admin boundary of one row's change; the bar resends the same request on a retry. */
   const prepare = (id: string, mode: VocMode, expectedUpdatedAt?: string): VocBulkRequest => ({
@@ -379,10 +394,6 @@ export function useVocPermissions() {
     idempotencyKey: mintIdempotencyKey(),
     boundary: adminDataBoundary(client),
   });
-
-  const recordStaleWrite = (id: string, name: string) => {
-    setStaleWrites(current => (current.some(item => item.id === id) ? current : [...current, { id, name }]));
-  };
 
   async function send({ id, mode, expectedUpdatedAt, idempotencyKey, boundary }: VocBulkRequest, { signal, attempt }: { signal: AbortSignal; attempt: 'first' | 'after-unapplied' | 'after-unknown' }) {
     const confirming = attempt === 'after-unknown';
@@ -524,6 +535,6 @@ export function useVocPermissions() {
   }
 
   const staleNotice = staleWrites.length > 0 ? `다른 사람이 먼저 바꿈: ${staleWrites.map(s => s.name).join(', ')}.` : null;
-  const batch = { canSend, prepare, send, onRunChange, staleNotice, undo: Object.keys(applied).length > 0 ? undo : undefined };
+  const batch = { rememberAsked, canSend, prepare, send, onRunChange, staleNotice, undo: Object.keys(applied).length > 0 ? undo : undefined };
   return { systems, grants, denied, actors, ready, known, saved, scopedGrants, drafts, change, clearDraft, errors, busy, notice, batch, save, refresh };
 }

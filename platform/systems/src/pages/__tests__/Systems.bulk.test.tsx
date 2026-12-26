@@ -25,6 +25,7 @@ let tick: number;
 let writes: { id: string; method: string; path: string; body: Record<string, unknown> }[];
 let refuse: string | null;
 let readFails: boolean;
+let saveTakes: number;
 let restore: () => void;
 
 beforeAll(warmPages, 60_000);
@@ -35,13 +36,14 @@ beforeEach(() => {
   modes = { [P]: 'open', [A]: 'open', [B]: 'open', [C]: 'restricted', [D]: 'open' };
   updatedAt = { [P]: '2026-11-01T00:00:01.000Z', [A]: '2026-11-01T00:00:01.000Z', [B]: '2026-11-01T00:00:01.000Z', [C]: '2026-11-01T00:00:01.000Z', [D]: '2026-11-01T00:00:01.000Z' };
   tick = 1;
-  writes = []; refuse = null; readFails = false;
+  writes = []; refuse = null; readFails = false; saveTakes = 0;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'PATCH') {
       const target = path.split('/').at(-1)!;
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       writes.push({ id: target, method: init.method, path, body });
+      if (saveTakes > 0) await new Promise(done => setTimeout(done, saveTakes));
       if (target === refuse) return json({ code: 'permission.denied', message: 'x' }, 409);
       modes[target] = body.voc_create_mode as Mode;
       tick += 1;
@@ -242,6 +244,20 @@ describe('apply and undo', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '1개 시스템에 적용' }));
     await waitFor(() => expect(bar()?.textContent).toContain('1개 완료 · 0개 실패'));
     expect(writes.map(w => w.id)).toEqual([A]);
+  });
+
+  // The first row's fresh read reaches the table before the later rows are sent, so each place in the run must give the same answer.
+  it.each([['first', A, '생산 분석', B], ['later', B, '설비 점검', A]] as const)('names a system another admin changed meanwhile, never as failed, when it is the %s row of the run', async (_place, changed, name, other) => {
+    saveTakes = 30; // as on a real network, the table is drawn again before the next row
+    await mount();
+    const dialog = await ask('지정한 사람만으로', '생산 분석', '설비 점검');
+    updatedAt[changed] = '2026-11-01T00:00:09.000Z';
+    fireEvent.click(within(dialog).getByRole('button', { name: '2개 시스템에 적용' }));
+    await waitFor(() => expect(bar()?.textContent).toContain('1개 완료 · 0개 실패'));
+    expect(bar().textContent).toContain(`다른 사람이 먼저 바꿈: ${name}.`);
+    expect(writes.map(write => write.id)).toEqual([other]);
+    expect(screen.queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+    expect(bar().textContent).not.toContain('개 선택');
   });
 
   it('C10: keeps an unsaved draft after a real bulk apply and after undo', async () => {

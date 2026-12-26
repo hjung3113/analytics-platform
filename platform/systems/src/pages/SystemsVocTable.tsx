@@ -54,10 +54,13 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
             id: mode, label, reason: 'forbidden' as const,
             confirmKey: mode,
             rowConfirmKey: (row: Row) => `${row.mode ?? ''}:${row.updatedAt ?? ''}`,
-            canSend: (row: Row) => bulk.canSend(row.id),
+            canSend: (row: Row) => bulk.canSend(row, mode),
             prepare: (row: Row) => bulk.prepare(row.id, mode, row.updatedAt),
             send: bulk.send,
-            confirm: (asked: readonly Row[]) => bulk.confirm(mode, asked.map(getRowId), asked.length === ids.length ? hiddenCount : 0),
+            confirm: (asked: readonly Row[]) => {
+              bulk.rememberAsked(asked);
+              return bulk.confirm(mode, asked.map(getRowId), asked.length === ids.length ? hiddenCount : 0);
+            },
             ...(bulk.undo && { undo: bulk.undo }),
           }))}
           onRunChange={signal => { running.current = signal !== null; bulk.onRunChange(signal); }}

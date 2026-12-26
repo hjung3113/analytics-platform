@@ -70,7 +70,7 @@ async function setup() {
     act(() => result.current.batch.onRunChange(signal));
     for (const id of ids) {
       const { canSend, prepare, send } = result.current.batch;
-      const refusal = canSend(id);
+      const refusal = canSend({ id }, mode);
       await act(async () => { outcomes.push(refusal ?? await send(prepare(id, mode), { signal, attempt: 'first' })); });
     }
     await act(async () => { result.current.batch.onRunChange(null); });
@@ -101,7 +101,7 @@ describe('bulk change', () => {
 
   it.each([['the platform', P], ['an archived system', OLD], ['an unknown system', MISSING]])('never sends for %s', async (_name, id) => {
     const { result } = await setup();
-    expect(result.current.batch.canSend(id)).toEqual(expect.stringContaining('수정할 수 없는'));
+    expect(result.current.batch.canSend({ id }, 'open')).toEqual(expect.stringContaining('수정할 수 없는'));
     const { signal } = new AbortController();
     const { prepare, send } = result.current.batch;
     let outcome: unknown;
@@ -127,7 +127,7 @@ describe('bulk change', () => {
     let outcome: unknown;
     await act(async () => { outcome = await send(request, { signal: new AbortController().signal, attempt: 'first' }); });
     expect(outcome).toMatchObject({ kind: 'refused' });
-    expect(result.current.batch.canSend(A)).not.toBeNull();
+    expect(result.current.batch.canSend({ id: A }, 'open')).not.toBeNull();
     expect(writes).toEqual([]);
   });
 
