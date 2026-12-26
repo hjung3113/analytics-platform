@@ -374,9 +374,13 @@ export async function expectFooterClear(panel: Locator, { statistics = 'footer' 
 /** Contract §16: statistics that left the footer of a low panel are read behind the info button beside the title. Opening it may scroll the pane. */
 export async function expectStatisticsInTip(page: Page, panel: Locator, series: readonly string[]) {
   await panel.getByRole('button', { name: '차트 설명', exact: true }).hover();
-  // The line the reader sees: `role=tooltip` is Radix's visually hidden copy, and hidden text still counts as text.
-  const lines = page.locator('[data-radix-popper-content-wrapper] > * > p');
-  for (const name of series) await expect(lines.filter({ hasText: new RegExp(`${name}: n=\\d+ · avg [\\d.,]+ \\S+ · max [\\d.,]+ `) })).toBeInViewport({ ratio: 1 });
+  // The line itself, not the tip's text: hidden text counts as text, and a hidden line still has a place in the viewport.
+  const lines = page.getByRole('tooltip').locator('p');
+  for (const name of series) {
+    const line = lines.filter({ hasText: new RegExp(`${name}: n=\\d+ · avg [\\d.,]+ \\S+ · max [\\d.,]+ `) });
+    await expect(line).toBeVisible();
+    await expect(line).toBeInViewport({ ratio: 1 });
+  }
 }
 
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */
