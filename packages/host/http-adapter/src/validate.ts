@@ -1,4 +1,5 @@
-import { isIsoInstant, isRecord, readQueryRecovery, type ActionOutcome, type ActionResponse, type ApiResponse, type Outcome, type PublishedMetric, type Session } from '@ap/contracts';
+import { isIsoInstant, isRecord, readQueryRecovery, type ActionOutcome, type ActionResponse, type ApiResponse, type FieldError, type Outcome, type PublishedMetric, type Session, type UploadedFile } from '@ap/contracts';
+import { arrayOf, shape, type Answer } from './answers.js';
 
 const OUTCOMES: readonly string[] = ['ok', 'empty', 'error', 'forbidden', 'too_large', 'timeout'];
 const ACTION_OUTCOMES: readonly string[] = ['ok', 'invalid', 'conflict', 'forbidden', 'not_found', 'error', 'unknown'];
@@ -46,9 +47,7 @@ function isTrust(value: unknown): boolean {
   );
 }
 
-function isFieldError(value: unknown): boolean {
-  return isRecord(value) && Array.isArray(value['path']) && value['path'].every(isString) && isString(value['code']);
-}
+const fieldErrorRows = arrayOf<FieldError>(shape<FieldError>({ path: arrayOf(isString), code: isString }));
 
 /** Structure check (06 §19): every `ApiResponse` field is required, unknown keys are dropped, nothing is synthesized. */
 export function toEnvelope(value: unknown): ApiResponse<unknown> | null {
@@ -78,24 +77,33 @@ export function toEnvelope(value: unknown): ApiResponse<unknown> | null {
   };
 }
 
+/** The write envelope with its declared keys only. `data` belongs to the action and is handed on as it came; a `message` that is not a string is left out. */
 export function toActionResponse(value: unknown): ActionResponse<unknown> | null {
   if (!isRecord(value)) return null;
   const { outcome, data, version, fieldErrors, replayed, correlationId, message } = value;
   if (!isString(outcome) || !ACTION_OUTCOMES.includes(outcome)) return null;
   if (!('data' in value)) return null;
   if (version !== null && !isString(version)) return null;
-  if (!Array.isArray(fieldErrors) || !fieldErrors.every(isFieldError)) return null;
+  if (!fieldErrorRows(fieldErrors)) return null;
   if (typeof replayed !== 'boolean') return null;
   if (!isNonEmpty(correlationId)) return null;
   return {
     outcome: outcome as ActionOutcome,
     data,
     version,
-    fieldErrors: fieldErrors as ActionResponse<unknown>['fieldErrors'],
+    fieldErrors: fieldErrorRows.pick(fieldErrors),
     replayed,
     correlationId,
     ...withMessage(message),
   };
+}
+
+/** An upload's `data` is the platform's own, so its whole answer is checked: a stored file on `ok`, a file or `null` otherwise, and a `message` that is a string when present. */
+export function toUploadResponse(response: ActionResponse<unknown>, wire: unknown, file: Answer<UploadedFile>): ActionResponse<UploadedFile> | null {
+  if (!isRecord(wire) || !isOptional(wire['message'], isString)) return null;
+  const { data } = response;
+  if (data === null) return response.outcome === 'ok' ? null : { ...response, data };
+  return file(data) ? { ...response, data: file.pick(data) } : null;
 }
 
 export type BootstrapPayload = {

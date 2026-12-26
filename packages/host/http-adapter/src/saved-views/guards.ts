@@ -1,15 +1,15 @@
 import { CUSTOM_GROUP_AXIS, CUSTOM_GROUP_FIXED_MAX, isForbiddenSavedViewKey, isRecord, isTableViewStates, isWellFormedText, malformedTextPath, readMenuViewPanels, SAVED_SCOPE_ID_MAX } from '@ap/contracts';
+import { arrayOf, nullable, result, shape, union, type Answer, type Guard } from '../answers.js';
 
 // Runtime guards that deeply match the wire schemas in `@ap/contract-schemas/src/saved-view-commands.ts` (ADR-0099 section 3).
-// This package has no runtime Zod dependency; `__tests__/saved-view-guards.test.ts` proves the equivalence against the schemas.
+// This package has no runtime Zod dependency; `src/__tests__/saved-views.test.ts` proves the equivalence against the schemas, except
+// that an answer may carry keys the schemas do not declare: they are dropped (#3246). Commands and what a person saved stay `strict`.
 
 /** Same bounds as the schema: whole serialized command body, root is depth 0. */
 export const COMMAND_MAX_BYTES = 262_144;
 export const COMMAND_MAX_DEPTH = 32;
 export const IMPORT_ROWS_MAX = 200;
 export const TOKEN_MAX = 200;
-
-type Guard = (value: unknown) => boolean;
 
 const str: Guard = (v) => typeof v === 'string';
 const num: Guard = (v) => typeof v === 'number' && Number.isFinite(v);
@@ -18,8 +18,6 @@ const bool: Guard = (v) => typeof v === 'boolean';
 const id: Guard = (v) => typeof v === 'string' && v.length > 0;
 const lit = (expected: unknown): Guard => (v) => v === expected;
 const oneOf = (...allowed: string[]): Guard => (v) => typeof v === 'string' && allowed.includes(v);
-const nullable = (guard: Guard): Guard => (v) => v === null || guard(v);
-const arrayOf = (guard: Guard): Guard => (v) => Array.isArray(v) && v.every(guard);
 const anyOf = (...guards: Guard[]): Guard => (v) => guards.some((guard) => guard(v));
 const recordOf = (guard: Guard): Guard => (v) => isRecord(v) && Object.values(v).every(guard);
 const strings = arrayOf(str);
@@ -143,7 +141,9 @@ export const withinCommandBounds = (body: unknown): boolean => withinDepth(body)
 // ---- commands (what this client may send) ----
 
 /** The wire key allows an empty `menuId` (unlike a menu-view draft); only unsafe Unicode is refused. */
-const key = strict({ menuId: nullable(text) }, { kind: lit('custom-group') });
+const keyFields = { menuId: nullable(text) };
+const keyOptions = { kind: lit('custom-group') };
+const key = strict(keyFields, keyOptions);
 const expected = { expectedVersion: int };
 const replayKey = (v: unknown) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(v);
 const cmd = (op: string, shape: Record<string, Guard>, optional: Record<string, Guard> = {}): Guard => strict({ version: lit(1), op: lit(op), ...shape }, optional);
@@ -180,49 +180,48 @@ const commandGuards: Guard[] = [
 /** The whole outgoing body: bounds first (like the server), then the exact strict command shape. */
 export const isSavedViewCommand: Guard = (body) => withinCommandBounds(body) && commandGuards.some((guard) => guard(body));
 
-// ---- responses ----
+// ---- responses: `shape` drops unknown keys; the fields a person saved keep the closed guards above ----
 
 const capabilityFields = { canView: bool, canCopy: bool, canEdit: bool, canShare: bool, canApprove: bool, canRevoke: bool };
 const capabilityOptions = { canWithdraw: bool, reason: str };
-const capabilities = strict(capabilityFields, capabilityOptions);
+const capabilities = shape(capabilityFields, capabilityOptions);
 const record = { id, schemaVersion: lit(1), name: str, ownerId: str, version: int, updatedAt: num, visibility, approval: oneOf('none', 'pending', 'approved', 'rejected'), context };
 const approvalNote = { approvalNote: str };
 const { context: _context, ...groupRecord } = record;
 void _context;
 const menuViewFields = { ...record, kind: lit('menu-view'), menuId: id, menuSchemaVersion: int, page, chartOptions, layout, panels: responsePanels };
 const menuViewOptions = { ...approvalNote, savedScopeId, panelsUnreadable: lit(true), tables: isTableViewStates };
-const menuView = strict(menuViewFields, { ...menuViewOptions, myMenu: lit(true) });
-const savedView: Guard = anyOf(
-  strict({ ...groupRecord, kind: lit('custom-group'), savedScopeId, target, approval: lit('none'), visibility: anyOf(strict({ kind: lit('private') }), strict({ kind: lit('groups'), groupIds: textList })) }, approvalNote),
-  strict({ ...record, kind: lit('condition-set') }, { ...approvalNote, savedScopeId }),
-  menuView,
-);
+const menuView = shape(menuViewFields, { ...menuViewOptions, myMenu: lit(true) });
+const savedView = union('kind', [
+  ['custom-group', shape({ ...groupRecord, kind: lit('custom-group'), savedScopeId, target, approval: lit('none'), visibility: anyOf(strict({ kind: lit('private') }), strict({ kind: lit('groups'), groupIds: textList })) }, approvalNote)],
+  ['condition-set', shape({ ...record, kind: lit('condition-set') }, { ...approvalNote, savedScopeId })],
+  ['menu-view', menuView],
+]);
 const entryOptions = { denied: lit(false) };
-const entry = strict({ view: savedView, capabilities }, entryOptions);
-const myMenuEntry = strict({
-  view: strict({ ...menuViewFields, myMenu: lit(true) }, menuViewOptions),
-  capabilities: strict({ ...capabilityFields, canView: lit(true) }, capabilityOptions),
+const entry = shape({ view: savedView, capabilities }, entryOptions);
+const myMenuEntry = shape({
+  view: shape({ ...menuViewFields, myMenu: lit(true) }, menuViewOptions),
+  capabilities: shape({ ...capabilityFields, canView: lit(true) }, capabilityOptions),
 }, entryOptions);
-const denied = strict({ id, denied: lit(true), reason: str });
-const listItem = anyOf(entry, denied);
-const approvalRequest = strict({ viewId: id, requestedBy: str, requestedAt: num, targetVersion: int, changes: strings }, { approverSpace: id, rejectReason: str, approvedCopy: menuView });
-const member = strict({ userId: str, displayName: str, affiliation: str }, { disambiguation: str });
-const groupMember = strict({ userId: str, displayName: str, affiliation: str }, { disambiguation: str, personDisplayName: str });
-const groupEntry = strict({
-  group: strict({ id, kind: oneOf('org-team', 'custom'), name: str, memberCount: int }, { managerIds: strings }),
+const denied = shape({ id, denied: lit(true), reason: str });
+/** `denied: true` alone makes the denied row, so a view's fields beside it are dropped with it. */
+const listItem = union('denied', [[undefined, entry], [false, entry], [true, denied]]);
+const approvalRequest = shape({ viewId: id, requestedBy: str, requestedAt: num, targetVersion: int, changes: strings }, { approverSpace: id, rejectReason: str, approvedCopy: menuView });
+const member = shape({ userId: str, displayName: str, affiliation: str }, { disambiguation: str });
+const groupMember = shape({ userId: str, displayName: str, affiliation: str }, { disambiguation: str, personDisplayName: str });
+const groupEntry = shape({
+  group: shape({ id, kind: oneOf('org-team', 'custom'), name: str, memberCount: int }, { managerIds: strings }),
   members: arrayOf(groupMember),
-  capabilities: strict({ canView: bool, canEditMembers: bool, canRename: bool, canDelete: bool }),
+  capabilities: shape({ canView: bool, canEditMembers: bool, canRename: bool, canDelete: bool }),
 });
-const result = (value: Guard): Guard =>
-  anyOf(strict({ ok: lit(true), value }), strict({ ok: lit(false), reason: oneOf('conflict', 'forbidden', 'unavailable', 'invalid') }, { detail: str }));
-const importOutcome = strict({
-  results: arrayOf(
-    anyOf(
-      strict({ legacyKey: str, status: oneOf('imported', 'already_imported'), id }),
-      strict({ legacyKey: str, status: lit('rejected'), reason: oneOf('invalid', 'forbidden', 'unavailable') }, { detail: str }),
-    ),
-  ),
-  defaults: arrayOf(strict({ key, legacyKey: str, id })),
+const imported = shape({ legacyKey: str, status: oneOf('imported', 'already_imported'), id });
+const importOutcome = shape({
+  results: arrayOf(union('status', [
+    ['imported', imported],
+    ['already_imported', imported],
+    ['rejected', shape({ legacyKey: str, status: lit('rejected'), reason: oneOf('invalid', 'forbidden', 'unavailable') }, { detail: str })],
+  ])),
+  defaults: arrayOf(shape({ key: shape(keyFields, keyOptions), legacyKey: str, id })),
 });
 
 export const responseGuards = {
@@ -231,8 +230,8 @@ export const responseGuards = {
   get: nullable(listItem),
   save: result(entry),
   update: result(entry),
-  remove: result(nullable(strict({ id, version: int }))),
-  restore: result(strict({ id, version: int, notRestored: v => int(v) && Number(v) >= 0 })),
+  remove: result(nullable(shape({ id, version: int }))),
+  restore: result(shape({ id, version: int, notRestored: v => int(v) && Number(v) >= 0 })),
   setDefault: result(lit(null)),
   getDefaultId: nullable(str),
   setVisibility: result(entry),
@@ -246,5 +245,5 @@ export const responseGuards = {
   updateGroup: result(groupEntry),
   searchPeople: arrayOf(member),
   importLocal: result(importOutcome),
-} as const satisfies Record<string, Guard>;
+} as const satisfies Record<string, Answer>;
 export type SavedViewOp = keyof typeof responseGuards;

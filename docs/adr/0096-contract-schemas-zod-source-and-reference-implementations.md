@@ -33,4 +33,4 @@
 - 구현 1단계: `@ap/contract-schemas`와 JSON Schema 내보내기·스냅샷 게이트·Release 산출물([#1086](https://github.com/hjung3113/analytics-platform/issues/1086)). 처음에는 envelope·Assessment·Trust·MenuQuery만 옮긴다.
 - 구현 안 함(이유·다시 여는 조건은 #531): Pydantic 생성·Python CI·FastAPI 참조 어댑터·Fastify 참조 엔진(#940 결정과 `apps/analytics-api` 뒤), PostgreSQL·MSSQL 적합성 CI(참조 어댑터 뒤).
 - 경계 lint 규칙 11(FeedbackOps 런타임 의존은 `@ap/ui`만)은 FeedbackOps가 `@ap/contract-schemas`를 런타임에 import할 때만 닿는다. 이 ADR은 규칙을 바꾸지 않는다. Fastify 참조 엔진을 FO 백엔드가 쓰게 되면 [ADR-0073](0073-feedbackops-backend-tests-may-import-conformance-and-http-adapter.md)을 개정한다.
-- 선언 버전 헤더(`X-Platform-Declarations`)는 `endpoints.json` 해시로 만들 수 있게 됐지만 켜는 것은 [#154](https://github.com/hjung3113/analytics-platform/issues/154) 몫이다.
+- 선언 버전 헤더(`X-Platform-Declarations`)는 `endpoints.json` 해시가 아니라 메뉴 선언 스냅샷의 digest를 싣는다([계약 §8](../integration/http-adapter-contract.md#8-버전)).
