@@ -34,7 +34,8 @@ class OtherModeAnswered extends Error {
   constructor(answered: VocMode | undefined) { super(`서버가 다른 등록 모드(${vocModeLabel(answered)})를 반환했습니다.`); }
 }
 const failureMessage = (error: unknown) => error instanceof OtherModeAnswered ? error.message : envelopeMessage(error);
-const isStaleWriteConflict = (error: unknown) => error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write';
+/** Both answers mean another admin changed or archived the system first, and that this write did not happen. */
+const changedByOthers = (error: unknown) => error instanceof ApiError && error.status === 409 && (error.code === 'conflict.stale_write' || error.code === 'conflict.record_archived');
 /** Only a non-timeout/non-rate-limit 4xx says a fresh write was not applied. */
 const definitelyRefused = (error: unknown) =>
   error instanceof OtherModeAnswered
@@ -47,8 +48,7 @@ const definitelyRefused = (error: unknown) =>
 const provedUnappliedOnConfirm = (error: unknown) =>
   error instanceof OtherModeAnswered
   || (error instanceof ApiError && (
-    error.code === 'conflict.record_archived'
-    || error.code === 'not_found.record'
+    error.code === 'not_found.record'
     || error.code === 'validation.failed'
   ));
 function isOlderUpdatedAt(incoming: string | undefined, existing: string | undefined): boolean {
@@ -374,17 +374,16 @@ export function useVocPermissions() {
 
   /** Remembers the version of each row the confirmation opened with; `canSend` holds the run to it. */
   const rememberAsked = (asked: readonly { id: string; updatedAt: string | undefined }[]) => { for (const row of asked) askedVersions.current.set(row.id, row.updatedAt); };
-  function canSend({ id, updatedAt }: { id: string; updatedAt?: string | undefined }, mode: VocMode): string | null {
+  function canSend({ id, updatedAt }: { id: string; updatedAt?: string | undefined }): string | null {
     if (!canReadAdminLists(client)) return DENIED;
     if (running.current === 'save' || running.current === 'undo') return BUSY;
-    if (!editable(id)) return LOCKED;
     // An earlier row's fresh read already put another admin's change in the table: the same answer as `send` gives, never a failure.
     const asked = askedVersions.current.get(id);
     if (running.current === 'bulk' && asked !== undefined && updatedAt !== asked) {
-      if (modeIn(systems.data, id) !== mode) recordStaleWrite(id, systems.data?.find(s => s.id === id)?.name ?? id);
+      recordStaleWrite(id, systems.data?.find(s => s.id === id)?.name ?? id);
       return 'gone';
     }
-    return null;
+    return editable(id) ? null : LOCKED;
   }
   /** Fixes the idempotency key, approved updated_at and admin boundary of one row's change; the bar resends the same request on a retry. */
   const prepare = (id: string, mode: VocMode, expectedUpdatedAt?: string): VocBulkRequest => ({
@@ -407,14 +406,14 @@ export function useVocPermissions() {
     const freshRow = list.find(s => s.id === id);
     const rowName = freshRow?.name ?? systems.data?.find(s => s.id === id)?.name ?? id;
     if (!confirming) {
-      if (!editableIn(list, id)) return blocked(LOCKED);
-      // Already as asked: nothing to send, and nothing this change can claim or undo.
-      if (modeIn(list, id) === mode) return { kind: 'gone' } as const;
-      // Another admin changed this row since confirmation: not failed, not retried until confirmed anew.
-      if (expectedUpdatedAt !== undefined && freshRow?.updated_at !== expectedUpdatedAt) {
+      // Another admin changed or archived this row since confirmation: not failed, not retried until confirmed anew.
+      if (freshRow && expectedUpdatedAt !== undefined && freshRow.updated_at !== expectedUpdatedAt) {
         recordStaleWrite(id, rowName);
         return { kind: 'gone' } as const;
       }
+      if (!editableIn(list, id)) return blocked(LOCKED);
+      // Already as asked: nothing to send, and nothing this change can claim or undo.
+      if (modeIn(list, id) === mode) return { kind: 'gone' } as const;
     }
     if (signal.aborted || !canAcceptAdminWrite(client, boundary)) return blocked(DENIED);
     let result: ManagedSystemDto;
@@ -427,7 +426,7 @@ export function useVocPermissions() {
         return { kind: 'retry-after', seconds: rateLimitWaitSeconds(error), message } as const;
       }
       if (isAdminForbidden(error)) await admin.refetch();
-      if (isStaleWriteConflict(error)) {
+      if (changedByOthers(error)) {
         recordStaleWrite(id, rowName);
         return { kind: 'gone' } as const;
       }
@@ -477,14 +476,11 @@ export function useVocPermissions() {
         const intent = `undo:${id}:${previous}:${wrote.updatedAt ?? ''}`;
         const confirmingUndo = unconfirmedUndos.current.has(id);
         if (!confirmingUndo) {
-          if (!editableIn(list, id)) { refused.push(`${name}: ${LOCKED}`); continue; }
-          if (
-            modeIn(list, id) !== wrote.mode
-            || (wrote.updatedAt !== undefined && serverRow?.updated_at !== wrote.updatedAt)
-          ) {
+          if (serverRow && (modeIn(list, id) !== wrote.mode || (wrote.updatedAt !== undefined && serverRow.updated_at !== wrote.updatedAt))) {
             elsewhere.push(name);
             continue;
           }
+          if (!editableIn(list, id)) { refused.push(`${name}: ${LOCKED}`); continue; }
         }
         if (!canAcceptAdminWrite(client, boundary)) {
           if (confirmingUndo) unconfirmed.push(name);
@@ -499,7 +495,7 @@ export function useVocPermissions() {
           }
         } catch (error) {
           if (isAdminForbidden(error)) await admin.refetch();
-          if (isStaleWriteConflict(error)) {
+          if (changedByOthers(error)) {
             unconfirmedUndos.current.delete(id);
             intents.current.delete(intent);
             elsewhere.push(name);

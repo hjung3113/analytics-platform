@@ -54,7 +54,7 @@ export function SystemsVocTable({ rows, status, openId, onOpen, notice, bulk }: 
             id: mode, label, reason: 'forbidden' as const,
             confirmKey: mode,
             rowConfirmKey: (row: Row) => `${row.mode ?? ''}:${row.updatedAt ?? ''}`,
-            canSend: (row: Row) => bulk.canSend(row, mode),
+            canSend: (row: Row) => bulk.canSend(row),
             prepare: (row: Row) => bulk.prepare(row.id, mode, row.updatedAt),
             send: bulk.send,
             confirm: (asked: readonly Row[]) => {

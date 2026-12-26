@@ -26,6 +26,7 @@ let writes: { id: string; method: string; path: string; body: Record<string, unk
 let refuse: string | null;
 let readFails: boolean;
 let saveTakes: number;
+let archivedLater: string[];
 let restore: () => void;
 
 beforeAll(warmPages, 60_000);
@@ -36,7 +37,7 @@ beforeEach(() => {
   modes = { [P]: 'open', [A]: 'open', [B]: 'open', [C]: 'restricted', [D]: 'open' };
   updatedAt = { [P]: '2026-11-01T00:00:01.000Z', [A]: '2026-11-01T00:00:01.000Z', [B]: '2026-11-01T00:00:01.000Z', [C]: '2026-11-01T00:00:01.000Z', [D]: '2026-11-01T00:00:01.000Z' };
   tick = 1;
-  writes = []; refuse = null; readFails = false; saveTakes = 0;
+  writes = []; refuse = null; readFails = false; saveTakes = 0; archivedLater = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'PATCH') {
@@ -54,8 +55,8 @@ beforeEach(() => {
     if (path.includes('/me/permissions/check')) return json({ state: 'approved', decision: { allow: true } });
     if (path.includes('/permissions/grants')) return readFails ? json({ code: 'internal.unexpected', message: 'x' }, 500)
       : json({ items: [{ id: id(9), actor_id: PERSON, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: PERSON, granted_at: '2026-11-01T00:00:00Z', expires_at: null }] });
-    if (path.includes('/actors?')) return json({ actors: [{ id: PERSON, display_name: '김민서', email: 'u@example.com', role_level: 'user', actor_type: 'internal_member' }] });
-    return json({ items: systems.map(({ archived, ...system }) => ({ ...system, slug: system.id, archived_at: archived ? '2026-01-01T00:00:00Z' : null, voc_create_mode: modes[system.id], updated_at: updatedAt[system.id] })), total: systems.length });
+    if (path.includes('/actors?')) return json({ actors: [{ id: PERSON, display_name: '김민서', email: 'u@example.com', role_level: 'user', actor_type: 'internal_member' }, { id: id(7), display_name: '이지훈', email: 'v@example.com', role_level: 'user', actor_type: 'internal_member' }] });
+    return json({ items: systems.map(({ archived, ...system }) => ({ ...system, slug: system.id, archived_at: archived || archivedLater.includes(system.id) ? '2026-01-01T00:00:00Z' : null, voc_create_mode: modes[system.id], updated_at: updatedAt[system.id] })), total: systems.length });
   }));
 });
 afterEach(() => { cleanup(); featureQueryClient.clear(); setFeatureApi(null); restore(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
@@ -247,11 +248,13 @@ describe('apply and undo', () => {
   });
 
   // The first row's fresh read reaches the table before the later rows are sent, so each place in the run must give the same answer.
-  it.each([['first', A, '생산 분석', B], ['later', B, '설비 점검', A]] as const)('names a system another admin changed meanwhile, never as failed, when it is the %s row of the run', async (_place, changed, name, other) => {
+  it.each((['kept its mode', 'got the asked mode', 'was archived'] as const).flatMap(how => ([['first', A, '생산 분석', B], ['later', B, '설비 점검', A]] as const).map(row => [how, ...row] as const)))('names a system that %s by another admin meanwhile, never as failed, as the %s row of the run', async (how, _place, changed, name, other) => {
     saveTakes = 30; // as on a real network, the table is drawn again before the next row
     await mount();
     const dialog = await ask('지정한 사람만으로', '생산 분석', '설비 점검');
     updatedAt[changed] = '2026-11-01T00:00:09.000Z';
+    if (how === 'got the asked mode') modes[changed] = 'restricted';
+    if (how === 'was archived') archivedLater = [changed];
     fireEvent.click(within(dialog).getByRole('button', { name: '2개 시스템에 적용' }));
     await waitFor(() => expect(bar()?.textContent).toContain('1개 완료 · 0개 실패'));
     expect(bar().textContent).toContain(`다른 사람이 먼저 바꿈: ${name}.`);
@@ -260,18 +263,23 @@ describe('apply and undo', () => {
     expect(bar().textContent).not.toContain('개 선택');
   });
 
-  it('C10: keeps an unsaved draft after a real bulk apply and after undo', async () => {
+  it('C10: changes only the saved mode under an unsaved draft of people, right after the apply and after the undo', async () => {
+    modes[A] = 'restricted';
     await mount();
-    const drawer = await draftOf(B);
-    fireEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
-    expect(within(row(B)).getByText('미저장')).toBeTruthy();
-    const dialog = await ask('지정한 사람만으로', '생산 분석', '설비 점검');
-    fireEvent.click(within(dialog).getByRole('button', { name: '2개 시스템에 적용' }));
-    await waitFor(() => expect(bar()?.textContent).toContain('2개 완료 · 0개 실패'));
-    // Draft on B is still present (not cleared by bulk apply), and after undo it stays.
+    fireEvent.click(within(row(A)).getByText('생산 분석'));
+    const drawer = await screen.findByRole('dialog');
+    fireEvent.click(await within(drawer).findByRole('button', { name: '이지훈 추가' }));
+    const states = () => [within(drawer).getByText(/^미저장 · /).textContent, within(drawer).getByText(/^저장됨 · /).textContent];
+    expect(states()).toEqual(['미저장 · 지정 2명', '저장됨 · 지정 1명']);
+    await pick('생산 분석');
+    press('모두로');
+    fireEvent.click(await screen.findByRole('button', { name: '1개 시스템에 적용' }));
+    await waitFor(() => expect(bar()?.textContent).toContain('1개 완료 · 0개 실패'));
+    expect(states()).toEqual(['미저장 · 지정 2명', '저장됨 · 모두']);
     press('일괄 변경 되돌리기');
-    await waitFor(() => expect(bar()?.textContent).toContain('2개를 되돌렸습니다.'));
-    expect(within(row(B)).getByText('미저장')).toBeTruthy();
+    await waitFor(() => expect(bar()?.textContent).toContain('1개를 되돌렸습니다.'));
+    expect(states()).toEqual(['미저장 · 지정 2명', '저장됨 · 지정 1명']);
+    expect(writes.map(write => Object.keys(write.body).sort().join())).toEqual(['expected_updated_at,voc_create_mode', 'expected_updated_at,voc_create_mode']);
   });
 
   it('C10: hides the undo button after the last applied system is saved on its own', async () => {

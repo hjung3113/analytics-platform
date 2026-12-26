@@ -70,7 +70,7 @@ async function setup() {
     act(() => result.current.batch.onRunChange(signal));
     for (const id of ids) {
       const { canSend, prepare, send } = result.current.batch;
-      const refusal = canSend({ id }, mode);
+      const refusal = canSend({ id });
       await act(async () => { outcomes.push(refusal ?? await send(prepare(id, mode), { signal, attempt: 'first' })); });
     }
     await act(async () => { result.current.batch.onRunChange(null); });
@@ -101,7 +101,7 @@ describe('bulk change', () => {
 
   it.each([['the platform', P], ['an archived system', OLD], ['an unknown system', MISSING]])('never sends for %s', async (_name, id) => {
     const { result } = await setup();
-    expect(result.current.batch.canSend({ id }, 'open')).toEqual(expect.stringContaining('수정할 수 없는'));
+    expect(result.current.batch.canSend({ id })).toEqual(expect.stringContaining('수정할 수 없는'));
     const { signal } = new AbortController();
     const { prepare, send } = result.current.batch;
     let outcome: unknown;
@@ -127,7 +127,7 @@ describe('bulk change', () => {
     let outcome: unknown;
     await act(async () => { outcome = await send(request, { signal: new AbortController().signal, attempt: 'first' }); });
     expect(outcome).toMatchObject({ kind: 'refused' });
-    expect(result.current.batch.canSend({ id: A }, 'open')).not.toBeNull();
+    expect(result.current.batch.canSend({ id: A })).not.toBeNull();
     expect(writes).toEqual([]);
   });
 
@@ -196,9 +196,9 @@ describe('bulk change', () => {
     expect(result.current.batch.undo).toBeUndefined();
   });
 
-  it('treats 409 conflict.stale_write as gone (not failed) and names the system in staleNotice', async () => {
+  it.each(['conflict.stale_write', 'conflict.record_archived'])('treats 409 %s as gone (not failed) and names the system in staleNotice', async code => {
     const { result, run } = await setup();
-    answer = () => json({ code: 'conflict.stale_write', message: 'changed' }, 409);
+    answer = () => json({ code, message: 'changed' }, 409);
     const [outcome] = await run([A], 'open');
     expect(outcome).toEqual({ kind: 'gone' });
     expect((result.current.batch as { staleNotice?: string | null }).staleNotice).toContain('다른 사람이 먼저 바꿈');
@@ -218,7 +218,7 @@ describe('bulk change', () => {
     expect(outcome).toMatchObject({ kind: 'unknown' });
   });
 
-  it('settles after-unknown as refused on 409 conflict.record_archived', async () => {
+  it('settles after-unknown as changed by someone else on 409 conflict.record_archived', async () => {
     const { result } = await setup();
     const request = result.current.batch.prepare(A, 'open');
     answer = () => json({ code: 'internal.unexpected', message: 'x' }, 500);
@@ -226,7 +226,8 @@ describe('bulk change', () => {
     answer = () => json({ code: 'conflict.record_archived', message: 'archived' }, 409);
     let outcome: unknown;
     await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
-    expect(outcome).toMatchObject({ kind: 'refused' });
+    expect(outcome).toEqual({ kind: 'gone' });
+    expect(result.current.batch.staleNotice).toContain('생산 분석');
   });
 
   // C8: abort signal, boundary check before cache write, monotonic updated_at
@@ -328,6 +329,15 @@ describe('undo', () => {
     expect(writes.map(write => write.expectedUpdatedAt)).toEqual(['2026-11-01T00:00:01.000Z', '2026-11-01T00:00:01.000Z']);
     updatedAt[A] = '2026-11-01T00:00:30.000Z';
     expect(await undo([A, B])).toMatchObject({ ok: true, undoneIds: [B], note: expect.stringContaining('다른 관리자가 먼저 바꿔 되돌리지 않음: 생산 분석') });
+    expect(writes.slice(2).map(write => write.id)).toEqual([B]);
+  });
+
+  it('leaves a system archived since to whoever archived it, before and during the undo', async () => {
+    const { run, undo } = await setup();
+    await run([A, B], 'open');
+    archived.push(A); updatedAt[A] = '2026-11-01T00:00:30.000Z';
+    answer = () => json({ code: 'conflict.record_archived', message: 'archived' }, 409);
+    expect(await undo([A, B])).toMatchObject({ ok: true, undoneIds: [], note: expect.stringContaining('다른 관리자가 먼저 바꿔 되돌리지 않음: 생산 분석, 설비 점검') });
     expect(writes.slice(2).map(write => write.id)).toEqual([B]);
   });
 
