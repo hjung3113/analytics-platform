@@ -92,16 +92,11 @@ describe('findStartOffenders (#4380)', () => {
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
-  ])('names a forbidden module with its rule: %s', (rule, id) => {
-    expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes: 3 }] }).modules).toEqual([{ id, rule, renderedBytes: 3 }]);
-  });
-
-  it('allows a table of start words only while it is small, whatever moved into it (#4648)', () => {
-    const id = '/repo/platform/improvement-items/src/start-text.ts';
-    const named = (renderedBytes: number) => findStartOffenders({ ...entry, modules: [{ id, renderedBytes }] }).modules;
-    expect(named(START_TEXT_LIMIT_KB * 1024)).toEqual([]);
-    // The whole improvement-items table, 11.9 KB, under the allowed name.
-    expect(named(12_186)).toEqual([{ id, rule: 'start words over 4 KB', renderedBytes: 12_186 }]);
+    // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
+    ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
+    ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
+  ])('names a forbidden module with its rule: %s', (rule, id, renderedBytes = 3) => {
+    expect(findStartOffenders({ ...entry, modules: [{ id: '/repo/packages/sdk/kernel/src/index.ts', renderedBytes: 1 }, { id, renderedBytes }] }).modules).toEqual([{ id, rule, renderedBytes }]);
   });
 
   it('does not flag a sibling outside the forbidden folders', () => {
@@ -114,7 +109,7 @@ describe('findStartOffenders (#4380)', () => {
       { id: '/repo/packages/sdk/shell/src/messages.ts', renderedBytes: 1 },
       { id: '/repo/packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx', renderedBytes: 1 },
       { id: '/repo/packages/sdk/components/src/saved-view/ApprovalReviewPanel.tsx', renderedBytes: 1 },
-      { id: '/repo/platform/improvement-items/src/start-text.ts', renderedBytes: 1 },
+      { id: '/repo/platform/improvement-items/src/start-text.ts', renderedBytes: START_TEXT_LIMIT_KB * 1024 },
       { id: '/repo/platform/improvement-items/src/HomeAssignments.tsx', renderedBytes: 1 },
       { id: '/repo/apps/platform-web/src/pages/Example.tsx', renderedBytes: 1 },
       { id: '/repo/menus/log-dev/log-knowledge/src/manifestLabels.ts', renderedBytes: 1 },
