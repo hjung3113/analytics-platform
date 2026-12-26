@@ -1,5 +1,5 @@
 import { disambiguateLabels, labelComparisonKey, personFallbackLabel, shortId, shortestUniqueIdSuffix } from '@ap/contracts';
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
@@ -389,36 +389,18 @@ export default function DefectsPage(_props: PageProps) {
     [m],
   );
 
-  // The selects stand in the table, or above the notice when a filter leaves no row. A change of place mounts them anew, so the
-  // select that lost the focus by it hands it to the one of the same name. A blur by the person ends that (#4819).
-  const controlsRef = useRef<HTMLDivElement>(null);
-  const focusedSelect = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    if (focusedSelect.current === null || document.activeElement !== document.body) return;
-    const selects = [...(controlsRef.current?.querySelectorAll<HTMLElement>('[role="combobox"]') ?? [])];
-    const same = selects.find(select => select.getAttribute('aria-label') === focusedSelect.current);
-    if (same) same.focus({ preventScroll: true });
-    else focusedSelect.current = null;
-  });
-
-  // While a read runs the selects stay where the last answer put them: they move only when an answer arrives, after the select
-  // has the focus back from its own list.
-  const answeredAboveNotice = list.status === 'answered' ? list.data.total === 0 && (filtered || list.data.reconfirm.total > 0) : null;
-  const [aboveNotice, setAboveNotice] = useState(false);
-  if (answeredAboveNotice !== null && answeredAboveNotice !== aboveNotice) setAboveNotice(answeredAboveNotice);
-
   function renderContent() {
+    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
       return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
-    if (list.status === 'idle') return null;
-    // While a read runs the frame and its selects stay, without the former rows, names and counts (#4819).
-    const data = list.status === 'answered' ? list.data : null;
-    const selectedAbsent = filters.modelId !== null && !data?.modelCounts.some(m => m.modelId === filters.modelId);
+    if (list.status !== 'answered') return null;
+    const { data } = list;
+    const selectedAbsent = filters.modelId !== null && !data.modelCounts.some(m => m.modelId === filters.modelId);
     const modelOptions: [string, string][] = [
       ['all', m('allModels')],
-      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m(data ? 'selectedModelEmpty' : 'selectedModel')] as [string, string]] : []),
-      ...(data?.modelCounts ?? []).map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
+      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m('selectedModelEmpty')] as [string, string]] : []),
+      ...data.modelCounts.map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
     ];
     const handleModelChange = (value: string) => {
       setFilters({ ...filters, modelId: value === 'all' ? null : value });
@@ -433,18 +415,11 @@ export default function DefectsPage(_props: PageProps) {
     };
 
     const controls = (
-      <div
-        ref={controlsRef}
-        className="flex min-w-0 flex-wrap items-center gap-2"
-        role="group"
-        aria-label={title}
-        onFocus={event => { focusedSelect.current = event.target.closest('[role="combobox"]')?.getAttribute('aria-label') ?? null; }}
-        onBlur={() => { focusedSelect.current = null; }}
-      >
+      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={title}>
         <ToolbarSelect label={m('model')} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
         <ToolbarSelect label={m('period')} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
         <ToolbarSelect label={m('sort')} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
-        {data && data.reconfirm.total > 0 ? (
+        {data.reconfirm.total > 0 ? (
           <span className="flex flex-wrap items-center gap-1.5 text-xs text-text-secondary">
             {m('reconfirmHeading', { total: data.reconfirm.total })}
             {data.reconfirm.rows.map(row => (
@@ -457,18 +432,13 @@ export default function DefectsPage(_props: PageProps) {
       </div>
     );
 
-    if (data?.total === 0 && data.reconfirm.total === 0 && !filtered) {
+    if (data.total === 0 && data.reconfirm.total === 0 && !filtered) {
       return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
     }
 
     return (
       <>
-        {data === null && aboveNotice ? (
-          <div className="grid min-w-0 grid-cols-1 gap-3">
-            {controls}
-            <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>
-          </div>
-        ) : data?.total === 0 ? (
+        {data.total === 0 ? (
           <div className="grid min-w-0 grid-cols-1 gap-3">
             {controls}
             <StateMessage
@@ -489,14 +459,12 @@ export default function DefectsPage(_props: PageProps) {
               ariaLabel={title}
               getRowId={rowId}
               activeRowId={vfItem.activeRowId('defects')}
-              rows={data?.rows ?? []}
-              rowsLoading={data === null}
-              withholdRowsWhileLoading
+              rows={data.rows}
               columns={defectColumns}
               pageControls={controls}
               filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
               preferenceKey="log-defects"
-              externalPagination={data ? {
+              externalPagination={{
                 summary: m('pageSummary', { total: data.total, page: list.page.defects }),
                 controls: (
                   <div className="flex items-center justify-end gap-2 text-xs">
@@ -520,12 +488,12 @@ export default function DefectsPage(_props: PageProps) {
                     </Button>
                   </div>
                 ),
-              } : undefined}
+              }}
             />
           </div>
         )}
 
-        {data && data.reconfirm.total > 0 ? (
+        {data.reconfirm.total > 0 ? (
           <section
             className="grid min-w-0 grid-cols-1 gap-2"
             aria-label={m('reconfirmHeading', { total: data.reconfirm.total })}

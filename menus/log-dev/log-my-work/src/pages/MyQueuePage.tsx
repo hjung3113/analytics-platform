@@ -99,7 +99,7 @@ const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.reques
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
@@ -213,13 +213,13 @@ export default function MyQueuePage(_props: PageProps) {
   );
 
   function renderContent() {
+    if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
       return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
-    if (list.status === 'idle') return null;
-    // While a read runs the table and its select stay, without the former rows and total (#4819).
-    const data = list.status === 'answered' ? list.data : null;
-    if (data?.total === 0) {
+    if (list.status !== 'answered') return null;
+    const { data } = list;
+    if (data.total === 0) {
       return (
         <StateMessage
           icon={<Inbox className="size-4" aria-hidden />}
@@ -243,14 +243,12 @@ export default function MyQueuePage(_props: PageProps) {
           ariaLabel={title}
           getRowId={rowId}
           activeRowId={vfItem.activeRowId('queue')}
-          rows={data?.rows ?? []}
-          rowsLoading={data === null}
-          withholdRowsWhileLoading
+          rows={data.rows}
           columns={columns}
           pageControls={controls}
           filterKey={JSON.stringify([order, cursor ?? null])}
           preferenceKey="log-my-queue"
-          externalPagination={data ? {
+          externalPagination={{
             summary: m('pageSummary', { total: data.total, page: list.page.queue }),
             controls: (
               <div className="flex items-center justify-end gap-2 text-xs">
@@ -274,7 +272,7 @@ export default function MyQueuePage(_props: PageProps) {
                 </Button>
               </div>
             ),
-          } : undefined}
+          }}
         />
       </div>
     );

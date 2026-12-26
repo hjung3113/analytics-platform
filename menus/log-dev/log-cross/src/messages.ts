@@ -34,8 +34,6 @@ export const messages = {
   modelOption: { ko: '{code} · {count}건', en: '{code} · {count}' },
   /** The selected model is absent from the current response; no code from an earlier response is shown (#3427 F2). */
   selectedModelEmpty: { ko: '선택한 모델 · 0건', en: 'Selected model · 0' },
-  /** Placeholder label for the selected model while a new read is in flight. */
-  selectedModel: { ko: '선택한 모델', en: 'Selected model' },
   period: { ko: '확인 기간', en: 'Confirmed period' },
   periodAll: { ko: '전체 기간', en: 'All time' },
   period7d: { ko: '최근 7일', en: 'Last 7 days' },

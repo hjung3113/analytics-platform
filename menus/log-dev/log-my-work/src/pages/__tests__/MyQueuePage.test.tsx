@@ -167,11 +167,9 @@ function createHarness(
     menus,
   });
   const queries: MenuQuery<Record<string, unknown>>[] = [];
-  const listeners = new Set<() => void>();
-  let session = testSession(permissions, { user: { id: ACTOR_1 } });
+  const session = testSession(permissions, { user: { id: ACTOR_1 } });
   const adapter = testAdapter({
     session: () => session,
-    subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
     menuQuery: async q => {
       const typed = q as MenuQuery<Record<string, unknown>>;
       queries.push(typed);
@@ -199,8 +197,7 @@ function createHarness(
   }
 
   renderPage(true);
-  const renewSession = (nextPermissions: Permission[] = permissions) => act(() => { session = testSession(nextPermissions, { user: { id: ACTOR_1 } }); listeners.forEach(l => l()); });
-  return { queries, registry, triggerRefresh: () => triggerRefresh(), renderPage, renewSession };
+  return { queries, registry, triggerRefresh: () => triggerRefresh(), renderPage };
 }
 
 function element(selector: string, parent: ParentNode = document): HTMLElement {
@@ -835,152 +832,12 @@ describe('MyQueuePage', () => {
       expect(text).not.toContain('VF-PROTECTED');
       expect(text).not.toContain('ETCH-300');
       expect(text).not.toContain('7건');
-      const sortSelect = document.querySelector('[role="combobox"][aria-label="정렬"]');
-      expect(sortSelect).not.toBeNull();
-      expect(sortSelect?.textContent ?? '').not.toContain('ETCH-300');
-      expect(sortSelect?.textContent ?? '').not.toContain('7건');
+      expect(document.querySelector('[role="combobox"][aria-label="정렬"]')).toBeNull();
 
       network(true);
       await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('VF-PROTECTED');
-    } finally {
-      network(true);
-    }
-  });
-
-  it('keeps focus on the sort select while the read runs and after it settles (#4819)', async () => {
-    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
-    let call = 0;
-    createHarness(() => {
-      call++;
-      if (call === 1) return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }));
-      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
-    });
-    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-
-    const trigger = element('[role="combobox"][aria-label="정렬"]');
-    act(() => trigger.focus());
-    expect(document.activeElement).toBe(trigger);
-
-    await selectOption('정렬', '대기 시작 최신순');
-    await waitFor(() => expect(resolveNext).not.toBeNull());
-    expect(document.activeElement).toBe(trigger);
-    expect(document.body.textContent).not.toContain('VF-001');
-
-    await act(async () => {
-      resolveNext!(ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })));
-      await settleQueries();
-    });
-    await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
-    expect(document.activeElement).toBe(trigger);
-  });
-
-  it('does not steal focus moved elsewhere while a sort read is in flight (#4819)', async () => {
-    let resolveNext: ((value: ApiResponse<never>) => void) | null = null;
-    let call = 0;
-    createHarness(() => {
-      call++;
-      if (call === 1) return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }));
-      return new Promise<ApiResponse<never>>(resolve => { resolveNext = resolve; });
-    });
-    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-
-    const trigger = element('[role="combobox"][aria-label="정렬"]');
-    act(() => trigger.focus());
-    await selectOption('정렬', '대기 시작 최신순');
-    await waitFor(() => expect(resolveNext).not.toBeNull());
-
-    const outside = document.createElement('button');
-    outside.textContent = 'outside';
-    document.body.append(outside);
-    try {
-      act(() => outside.focus());
-      expect(document.activeElement).toBe(outside);
-
-      await act(async () => {
-        resolveNext!(ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })] })));
-        await settleQueries();
-      });
-      await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
-      expect(document.activeElement).toBe(outside);
-    } finally {
-      outside.remove();
-    }
-  });
-
-  it('draws no table on list read failure (#4819)', async () => {
-    let fail = false;
-    createHarness(() => (fail ? errorResponse('client_timeout', 'timeout') : ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }))));
-    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-
-    fail = true;
-    const sort = element('[role="combobox"][aria-label="정렬"]');
-    act(() => sort.focus());
-    await selectOption('정렬', '대기 시작 최신순');
-    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
-    expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
-    expect(document.body.textContent).not.toContain('표시할 데이터가 없습니다');
-    expect(document.body.textContent).not.toContain('VF-001');
-  });
-
-  it('removes former queue text on failure, refusal, and permission change (#4819)', async () => {
-    let mode: 'ok' | 'error' | 'forbidden' | 'empty' = 'ok';
-    const harness = createHarness(() => {
-      if (mode === 'error') return errorResponse('timeout', 'timeout');
-      if (mode === 'forbidden') return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
-      if (mode === 'empty') return ok(makeResponse({ rows: [], total: 0 }));
-      return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-Q-SECRET' })], total: 1 }));
-    });
-    await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
-
-    // 1. Failure: removes former text and draws no table.
-    mode = 'error';
-    await selectOption('정렬', '대기 시작 최신순');
-    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
-    expect(document.body.textContent).not.toContain('VF-Q-SECRET');
-    expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
-
-    // 2. Empty answer after a sort change.
-    mode = 'ok';
-    act(() => { [...document.querySelectorAll('button')].find(node => node.textContent === '다시 시도')!.click(); });
-    await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
-    mode = 'empty';
-    const sort = element('[role="combobox"][aria-label="정렬"]');
-    act(() => sort.focus());
-    await selectOption('정렬', '대기 시작 오래된 순');
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF-Q-SECRET'));
-    expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
-
-    // 3. Refusal (forbidden): removes former text.
-    mode = 'ok';
-    harness.renewSession();
-    await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
-    mode = 'forbidden';
-    await selectOption('정렬', '대기 시작 최신순');
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF-Q-SECRET'));
-
-    // 4. Permission change: removes former text.
-    mode = 'ok';
-    harness.renewSession();
-    await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
-    mode = 'forbidden';
-    harness.renewSession([]);
-    await waitFor(() => expect(document.body.textContent).not.toContain('VF-Q-SECRET'));
-  });
-
-  it('keeps focus on the sort select when picking a sort while offline (#4819)', async () => {
-    createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] })));
-    await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-
-    const sort = element('[role="combobox"][aria-label="정렬"]');
-    network(false);
-    try {
-      act(() => sort.focus());
-      expect(document.activeElement).toBe(sort);
-      await selectOption('정렬', '대기 시작 최신순');
-      await act(async () => { await settleQueries(); });
-      expect(document.activeElement).toBe(sort);
     } finally {
       network(true);
     }
