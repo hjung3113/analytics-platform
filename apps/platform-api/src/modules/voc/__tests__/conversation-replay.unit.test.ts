@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Db } from '../../../db/client.js';
 import type { Tx } from '../../../db/tx.js';
-import { HttpError } from '../../../lib/errors.js';
 import type { AuditService } from '../../core/audit/audit-service.js';
 import type {
   IdempotencyService,
@@ -13,13 +12,26 @@ import type { VocAuditEvent } from '../audit-events.js';
 import { createConversationService, type ConversationActor } from '../conversation-service.js';
 import type { VocReadService } from '../read-service.js';
 
-const { selectVocByIdForReadMock } = vi.hoisted(() => ({
-  selectVocByIdForReadMock: vi.fn(),
+const { selectVocForUpdateMock, lockManagedSystemMock } = vi.hoisted(() => ({
+  selectVocForUpdateMock: vi.fn(),
+  lockManagedSystemMock: vi.fn(),
 }));
 
-vi.mock('../repo-read.js', () => ({
-  selectVocByIdForRead: selectVocByIdForReadMock,
-}));
+vi.mock('../repo.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../repo.js')>();
+  return {
+    ...actual,
+    selectVocForUpdate: selectVocForUpdateMock,
+  };
+});
+
+vi.mock('../../managed-systems/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../managed-systems/index.js')>();
+  return {
+    ...actual,
+    lockManagedSystem: lockManagedSystemMock,
+  };
+});
 
 const WORKSPACE_ID = '00000000-0000-4000-8000-000000000001';
 const VOC_ID = '00000000-0000-4000-8000-000000000002';
@@ -28,7 +40,9 @@ const REPORTER_ID = '00000000-0000-4000-8000-000000000004';
 const OPERATOR_ID = '00000000-0000-4000-8000-000000000005';
 const IDEM_KEY = '00000000-0000-4000-8000-000000000099';
 
-function makeVocRow(overrides?: Partial<{ reporterId: string; reporterFacingStatus: string }>) {
+function makeVocRow(
+  overrides?: Partial<{ reporterId: string; reporterFacingStatus: string; archivedAt: Date | null }>,
+) {
   return {
     id: VOC_ID,
     displayId: 'VOC-1',
@@ -46,8 +60,24 @@ function makeVocRow(overrides?: Partial<{ reporterId: string; reporterFacingStat
     sourceContext: 'manual',
     traceId: null,
     descriptionRichContent: { type: 'doc', content: [] },
+    archivedAt: overrides?.archivedAt ?? null,
     createdAt: new Date('2026-01-01T00:00:00Z'),
     updatedAt: new Date('2026-01-01T00:00:00Z'),
+  };
+}
+
+function makeManagedSystemRow(overrides?: Partial<{ archived_at: Date | null }>) {
+  return {
+    id: MS_ID,
+    workspace_id: WORKSPACE_ID,
+    archived_at: overrides?.archived_at ?? null,
+    default_survey_operator_actor_id: null,
+    default_owner_actor_id: null,
+    default_owner_team_id: null,
+    default_reviewer_actor_id: null,
+    default_reviewer_team_id: null,
+    external_key: null,
+    voc_create_mode: 'direct',
   };
 }
 
@@ -112,10 +142,6 @@ function createHarness(storedBody: unknown) {
     ) => {},
   );
   const checkCapability = vi.fn(async () => ({ allow: true as const }));
-  const resolveWriteResponseAccess = vi.fn(async () => ({
-    kind: 'full' as const,
-    isReporterArm: false,
-  }));
   const composeDetailEnvelope = vi.fn(async () => makeFullVocEnvelope(false));
 
   const service = createConversationService({
@@ -129,7 +155,6 @@ function createHarness(storedBody: unknown) {
     } as unknown as IdempotencyService,
     notify: vi.fn(async () => {}),
     vocReadService: {
-      resolveWriteResponseAccess,
       composeDetailEnvelope,
     } as unknown as VocReadService,
   });
@@ -139,15 +164,16 @@ function createHarness(storedBody: unknown) {
     lookup,
     record,
     checkCapability,
-    resolveWriteResponseAccess,
     composeDetailEnvelope,
   };
 }
 
 describe('conversation commands replay access check', () => {
   beforeEach(() => {
-    selectVocByIdForReadMock.mockReset();
-    selectVocByIdForReadMock.mockResolvedValue(makeVocRow());
+    selectVocForUpdateMock.mockReset();
+    selectVocForUpdateMock.mockResolvedValue(makeVocRow());
+    lockManagedSystemMock.mockReset();
+    lockManagedSystemMock.mockResolvedValue(makeManagedSystemRow());
   });
 
   it('postPublicUpdateCommand refuses replay when voc.triage was revoked', async () => {
@@ -207,10 +233,9 @@ describe('conversation commands replay access check', () => {
   it('postReporterReplyCommand refuses replay when actor is no longer the reporter', async () => {
     const stored = {
       reporter_reply: { id: 'rr-1', voc_id: VOC_ID },
-      voc: makeFullVocEnvelope(false),
     };
     const { service } = createHarness(stored);
-    selectVocByIdForReadMock.mockResolvedValueOnce(makeVocRow({ reporterId: OPERATOR_ID }));
+    selectVocForUpdateMock.mockResolvedValueOnce(makeVocRow({ reporterId: OPERATOR_ID }));
 
     const actor: ConversationActor = {
       actor_id: REPORTER_ID,
@@ -229,17 +254,13 @@ describe('conversation commands replay access check', () => {
     ).rejects.toMatchObject({ code: 'permission.denied' });
   });
 
-  it('downgrades stored full detail to summary when voc.read was revoked while voc.triage remains', async () => {
+  it('projects summary when voc.read was revoked while voc.triage remains and keeps own receipt entry', async () => {
     const stored = {
       public_update: { id: 'pu-1', voc_id: VOC_ID },
-      voc: makeFullVocEnvelope(),
     };
     const summary = makeSummaryEnvelope();
-    const { service, resolveWriteResponseAccess } = createHarness(stored);
-    resolveWriteResponseAccess.mockResolvedValueOnce({
-      kind: 'summary',
-      envelope: summary,
-    } as never);
+    const { service, composeDetailEnvelope } = createHarness(stored);
+    composeDetailEnvelope.mockResolvedValueOnce(summary as never);
 
     const actor: ConversationActor = {
       actor_id: OPERATOR_ID,
@@ -260,6 +281,7 @@ describe('conversation commands replay access check', () => {
     });
 
     expect(res.status).toBe(201);
+    expect(res.body.public_update.id).toBe('pu-1');
     expect(res.body.voc).toEqual(summary);
     expect('title' in res.body.voc).toBe(false);
   });
@@ -267,14 +289,9 @@ describe('conversation commands replay access check', () => {
   it('re-composes reporter reply detail when reporter lost operator scope (isReporterArm)', async () => {
     const stored = {
       reporter_reply: { id: 'rr-1', voc_id: VOC_ID },
-      voc: makeFullVocEnvelope(true),
     };
     const reporterSafe = makeFullVocEnvelope(false);
-    const { service, resolveWriteResponseAccess, composeDetailEnvelope } = createHarness(stored);
-    resolveWriteResponseAccess.mockResolvedValueOnce({
-      kind: 'full',
-      isReporterArm: true,
-    } as never);
+    const { service, composeDetailEnvelope } = createHarness(stored);
     composeDetailEnvelope.mockResolvedValueOnce(reporterSafe as never);
 
     const actor: ConversationActor = {
@@ -297,13 +314,12 @@ describe('conversation commands replay access check', () => {
     expect('severity' in res.body.voc).toBe(false);
   });
 
-  it('refuses replay with not_found.record when the VOC was archived since the first run', async () => {
+  it('refuses replay with conflict.record_archived (409) when the VOC was archived since the first run', async () => {
     const stored = {
       internal_comment: { id: 'ic-1', voc_id: VOC_ID },
-      voc: makeFullVocEnvelope(),
     };
     const { service } = createHarness(stored);
-    selectVocByIdForReadMock.mockResolvedValueOnce(null);
+    selectVocForUpdateMock.mockResolvedValueOnce(makeVocRow({ archivedAt: new Date('2026-01-02T00:00:00Z') }));
 
     const actor: ConversationActor = {
       actor_id: OPERATOR_ID,
@@ -319,18 +335,194 @@ describe('conversation commands replay access check', () => {
         idempotencyKey: IDEM_KEY,
         requestHash: 'hash-1',
       }),
-    ).rejects.toBeInstanceOf(HttpError);
+    ).rejects.toMatchObject({ code: 'conflict.record_archived' });
   });
 
-  it('still replays the stored response after a mere VOC status change', async () => {
+  it('refuses replay with conflict.parent_archived (409) when the parent Managed System was archived', async () => {
     const stored = {
-      public_update: { id: 'pu-1', voc_id: VOC_ID },
-      voc: makeFullVocEnvelope(),
+      reporter_reply: { id: 'rr-1', voc_id: VOC_ID },
     };
     const { service } = createHarness(stored);
-    selectVocByIdForReadMock.mockResolvedValueOnce(
+    lockManagedSystemMock.mockResolvedValueOnce(
+      makeManagedSystemRow({ archived_at: new Date('2026-01-02T00:00:00Z') }),
+    );
+
+    const actor: ConversationActor = {
+      actor_id: REPORTER_ID,
+      workspace_id: WORKSPACE_ID,
+      role_level: 'user',
+    };
+
+    await expect(
+      service.postReporterReplyCommand({
+        actor,
+        vocId: VOC_ID,
+        input: { body_rich_content: { type: 'doc', content: [] } },
+        idempotencyKey: IDEM_KEY,
+        requestHash: 'hash-1',
+      }),
+    ).rejects.toMatchObject({ code: 'conflict.parent_archived' });
+  });
+
+  it('rebuilds reporter reply detail after voc.triage is withdrawn while voc.read stays: omits internal comment, mention, attachment data and skip reason while keeping own entry id', async () => {
+    const storedWithInternal = {
+      reporter_reply: { id: 'rr-own-1', voc_id: VOC_ID },
+      voc: {
+        ...makeFullVocEnvelope(true),
+        conversation_timeline: [
+          {
+            id: 'ic-secret-1',
+            kind: 'internal_comment',
+            body_rich_content: {
+              type: 'doc',
+              content: [{ type: 'mention', attrs: { actor_id: OPERATOR_ID } }],
+            },
+            attachments: [{ id: 'att-secret-1', filename: 'secret.png' }],
+          },
+          {
+            id: 'pu-skip-1',
+            kind: 'public_update',
+            skip_public_update: true,
+            skip_reason: 'internal-only skip reason',
+          },
+        ],
+      },
+    };
+    const freshWithoutTriage = {
+      ...makeFullVocEnvelope(true),
+      conversation_timeline: [
+        {
+          id: 'pu-skip-1',
+          kind: 'public_update',
+          skip_public_update: true,
+          skip_reason: null,
+        },
+      ],
+    };
+    const { service, composeDetailEnvelope } = createHarness(storedWithInternal);
+    composeDetailEnvelope.mockResolvedValueOnce(freshWithoutTriage as never);
+
+    const actor: ConversationActor = {
+      actor_id: REPORTER_ID,
+      workspace_id: WORKSPACE_ID,
+      role_level: 'developer',
+    };
+
+    const res = await service.postReporterReplyCommand({
+      actor,
+      vocId: VOC_ID,
+      input: { body_rich_content: { type: 'doc', content: [] } },
+      idempotencyKey: IDEM_KEY,
+      requestHash: 'hash-1',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.reporter_reply.id).toBe('rr-own-1');
+    const serialized = JSON.stringify(res.body.voc);
+    expect(serialized).not.toContain('ic-secret-1');
+    expect(serialized).not.toContain(OPERATOR_ID);
+    expect(serialized).not.toContain('att-secret-1');
+    expect(serialized).not.toContain('internal-only skip reason');
+    expect(res.body.voc).toEqual(freshWithoutTriage);
+  });
+
+  it('omits linked targets that are no longer readable on replay', async () => {
+    const storedWithLink = {
+      public_update: { id: 'pu-1', voc_id: VOC_ID },
+      voc: {
+        ...makeFullVocEnvelope(true),
+        links: [
+          {
+            id: 'link-1',
+            target_type: 'finding',
+            target_id: 'finding-secret-1',
+            target_summary: { display_id: 'F-99', title: 'Private Finding' },
+          },
+        ],
+        linked_execution: { findingRef: { id: 'finding-secret-1' }, taskRef: null },
+      },
+    };
+    const freshWithoutLink = {
+      ...makeFullVocEnvelope(true),
+      links: [],
+      linked_execution: { findingRef: null, taskRef: null },
+    };
+    const { service, composeDetailEnvelope } = createHarness(storedWithLink);
+    composeDetailEnvelope.mockResolvedValueOnce(freshWithoutLink as never);
+
+    const actor: ConversationActor = {
+      actor_id: OPERATOR_ID,
+      workspace_id: WORKSPACE_ID,
+      role_level: 'developer',
+    };
+
+    const res = await service.postPublicUpdateCommand({
+      actor,
+      vocId: VOC_ID,
+      input: {
+        skip_public_update: false,
+        body_rich_content: { type: 'doc', content: [] },
+        next_reporter_facing_status: 'received',
+      },
+      idempotencyKey: IDEM_KEY,
+      requestHash: 'hash-1',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.public_update.id).toBe('pu-1');
+    expect(JSON.stringify(res.body.voc)).not.toContain('finding-secret-1');
+    expect(JSON.stringify(res.body.voc)).not.toContain('Private Finding');
+    expect(res.body.voc).toEqual(freshWithoutLink);
+  });
+
+  it('ignores voc stored by a previous version row and returns freshly composed voc', async () => {
+    const legacyStored = {
+      internal_comment: { id: 'ic-legacy-1', voc_id: VOC_ID },
+      voc: {
+        ...makeFullVocEnvelope(true),
+        title: 'STALE PREVIOUS VERSION VOC',
+      },
+    };
+    const freshVoc = {
+      ...makeFullVocEnvelope(true),
+      title: 'Fresh current VOC',
+    };
+    const { service, composeDetailEnvelope } = createHarness(legacyStored);
+    composeDetailEnvelope.mockResolvedValueOnce(freshVoc as never);
+
+    const actor: ConversationActor = {
+      actor_id: OPERATOR_ID,
+      workspace_id: WORKSPACE_ID,
+      role_level: 'admin',
+    };
+
+    const res = await service.postInternalCommentCommand({
+      actor,
+      vocId: VOC_ID,
+      input: { body_rich_content: { type: 'doc', content: [] }, mentions: [] },
+      idempotencyKey: IDEM_KEY,
+      requestHash: 'hash-1',
+    });
+
+    expect(res.status).toBe(201);
+    expect(res.body.internal_comment.id).toBe('ic-legacy-1');
+    expect(res.body.voc).toEqual(freshVoc);
+    expect(JSON.stringify(res.body)).not.toContain('STALE PREVIOUS VERSION VOC');
+  });
+
+  it('still replays after a mere VOC status change', async () => {
+    const stored = {
+      public_update: { id: 'pu-1', voc_id: VOC_ID },
+    };
+    const freshVoc = {
+      ...makeFullVocEnvelope(true),
+      reporter_facing_status: 'resolved',
+    };
+    const { service, composeDetailEnvelope } = createHarness(stored);
+    selectVocForUpdateMock.mockResolvedValueOnce(
       makeVocRow({ reporterFacingStatus: 'resolved' }),
     );
+    composeDetailEnvelope.mockResolvedValueOnce(freshVoc as never);
 
     const actor: ConversationActor = {
       actor_id: OPERATOR_ID,
@@ -350,6 +542,9 @@ describe('conversation commands replay access check', () => {
       requestHash: 'hash-1',
     });
 
-    expect(res).toEqual({ status: 201, body: stored });
+    expect(res).toEqual({
+      status: 201,
+      body: { public_update: stored.public_update, voc: freshVoc },
+    });
   });
 });

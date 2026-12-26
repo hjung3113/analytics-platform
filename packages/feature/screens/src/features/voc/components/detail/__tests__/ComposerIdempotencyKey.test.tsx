@@ -324,3 +324,95 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
     });
   });
 });
+
+describe('PublicUpdateComposer unknown-outcome retry across status refresh', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  const REFRESHED_VOC: VocDetailEnvelope = {
+    ...BASE_VOC,
+    reporter_facing_status: 'reviewing',
+    updated_at: '2026-05-02T00:00:00.000Z',
+    next_reporter_states: {
+      allowed: ['waiting_reporter', 'resolved'],
+      forbidden: { received: '검토 중 상태에서 접수로 되돌릴 수 없습니다.' },
+    },
+  } as unknown as VocDetailEnvelope;
+
+  it('allows unchanged retry with the original key and body after lost answer and status refresh; edit or 4xx restores the guard', async () => {
+    const requests: Array<{ key: string | undefined; body: unknown }> = [];
+    let nextResponse: 'network' | '422' | '201' = 'network';
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        key: readHeader(init, 'Idempotency-Key'),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      if (nextResponse === 'network') {
+        throw new TypeError('Failed to fetch');
+      }
+      if (nextResponse === '422') {
+        return jsonResponse(
+          {
+            code: 'reporter_facing_status.invalid_transition',
+            message: 'invalid transition',
+            detail: { reason: '검토 중 상태에서 접수로 되돌릴 수 없습니다.' },
+          },
+          422,
+        );
+      }
+      return jsonResponse(SURFACES[0]?.successPayload() ?? {}, 201);
+    }) as typeof globalThis.fetch;
+
+    const { Wrapper } = createClientWrapper();
+    const view = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+      wrapper: Wrapper,
+    });
+
+    const editor = screen.getByRole('textbox');
+    const submitBtn = () => screen.getByRole('button', { name: /답변 공개/ });
+
+    // 1. Send draft with staged status 'received' -> lost answer (unknown outcome)
+    fireEvent.change(editor, { target: { value: 'Body-only update' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    // 2. Detail refetches with status 'reviewing' where 'received' is now forbidden.
+    view.rerender(<PublicUpdateComposer voc={REFRESHED_VOC} me={ME_ADMIN} />);
+
+    // Unchanged draft of an unknown-outcome send is not blocked by the transition guard.
+    expect(submitBtn()).not.toBeDisabled();
+
+    // Preview's Publish button is also enabled for the unchanged retry.
+    fireEvent.click(screen.getByRole('button', { name: /미리보기/ }));
+    const publishButtons = screen.getAllByRole('button', { name: /답변 공개/ });
+    for (const btn of publishButtons) {
+      expect(btn).not.toBeDisabled();
+    }
+    fireEvent.click(screen.getByRole('button', { name: /이어서 편집/ }));
+
+    // 3. Editing the draft makes it new content -> transition guard blocks Publish.
+    fireEvent.change(editor, { target: { value: 'Edited update' } });
+    await waitFor(() => expect(submitBtn()).toBeDisabled());
+
+    // 4. Editing back to the unchanged draft re-enables Publish and sends original key + body.
+    fireEvent.change(editor, { target: { value: 'Body-only update' } });
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+
+    nextResponse = '422';
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(requests).toHaveLength(2));
+    expect(requests[1]?.key).toBe(requests[0]?.key);
+    expect(requests[1]?.body).toEqual(requests[0]?.body);
+
+    // 5. After a definite 4xx refusal, the status-transition guard applies again.
+    await waitFor(() => expect(submitBtn()).toBeDisabled());
+  });
+});

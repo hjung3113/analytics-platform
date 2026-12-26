@@ -223,7 +223,9 @@ export function InternalCommentComposer({
     ) {
       return;
     }
-    const idempotencyKey = draftRevision.markSending({ body: draftDoc, attachmentIds });
+    const snapshot = { body: draftDoc, attachmentIds };
+    draftRevision.markSending(snapshot);
+    const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.

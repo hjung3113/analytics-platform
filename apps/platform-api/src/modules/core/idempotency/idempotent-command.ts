@@ -23,7 +23,7 @@ import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import type { IdempotencyService } from './idempotency-service.js';
 
-export interface IdempotentCommandArgs<TBody> {
+export interface IdempotentCommandArgs<TBody, TStored = TBody> {
   db: Db;
   idempotencyService: Pick<IdempotencyService, 'lookup' | 'record'>;
   actorId: string;
@@ -39,13 +39,19 @@ export interface IdempotentCommandArgs<TBody> {
    */
   beforeReplay?: (tx: Tx) => Promise<void>;
   /**
+   * Optional: maps the first-run command result to the payload stored in the idempotency record
+   * (e.g. a receipt without a large or permission-sensitive projection). When omitted, the full
+   * result is stored as-is.
+   */
+  toStoredBody?: (body: TBody) => TStored;
+  /**
    * Optional: runs inside the transaction ONLY on a matched replay, before returning the stored body.
-   * Throwing aborts with no replay body; returning a value replaces the replayed body (e.g., to re-project
-   * a response envelope under the actor's current read scope).
+   * Throwing aborts with no replay body; returning a value replaces the replayed body (e.g., to build
+   * the full response envelope from a stored receipt under the actor's current read scope).
    */
   onReplay?: (
     tx: Tx,
-    stored: { status: number; body: TBody },
+    stored: { status: number; body: TStored },
   ) => Promise<TBody | undefined> | Promise<void>;
   /** Optional per-call stored-response size bound (bytes). Omitted keeps the 16 KiB default. */
   responseBodyMaxBytes?: number;
@@ -66,8 +72,8 @@ export interface IdempotentCommandArgs<TBody> {
   commitPhase?: { reached: boolean };
 }
 
-export async function runIdempotentCommand<TBody>(
-  args: IdempotentCommandArgs<TBody>,
+export async function runIdempotentCommand<TBody, TStored = TBody>(
+  args: IdempotentCommandArgs<TBody, TStored>,
 ): Promise<{ status: number; body: TBody }> {
   const { db, idempotencyService, actorId, idempotencyKey, requestHash, status, work } = args;
 
@@ -81,12 +87,15 @@ export async function runIdempotentCommand<TBody>(
     const hit = await idempotencyService.lookup(tx, actorId, idempotencyKey, requestHash);
     args.signal?.throwIfAborted();
     if (hit.kind === 'match') {
-      const stored = { status: hit.status, body: hit.body as TBody };
+      const stored = { status: hit.status, body: hit.body as TStored };
       const replacement = args.onReplay ? await args.onReplay(tx, stored) : undefined;
       if (args.beforeCommit) await args.beforeCommit(tx);
       args.signal?.throwIfAborted();
       if (args.commitPhase) args.commitPhase.reached = true;
-      return { status: hit.status, body: replacement === undefined ? stored.body : replacement };
+      return {
+        status: hit.status,
+        body: replacement === undefined ? (stored.body as unknown as TBody) : replacement,
+      };
     }
     if (hit.kind === 'mismatch') {
       throw new HttpError(
@@ -95,12 +104,13 @@ export async function runIdempotentCommand<TBody>(
       );
     }
     const envelope = await work(tx);
+    const bodyToStore = args.toStoredBody ? args.toStoredBody(envelope) : envelope;
     if (args.responseBodyMaxBytes !== undefined) {
-      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope, {
+      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, bodyToStore, {
         responseBodyMaxBytes: args.responseBodyMaxBytes,
       });
     } else {
-      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, envelope);
+      await idempotencyService.record(tx, actorId, idempotencyKey, requestHash, status, bodyToStore);
     }
     args.signal?.throwIfAborted();
     if (args.beforeCommit) await args.beforeCommit(tx);

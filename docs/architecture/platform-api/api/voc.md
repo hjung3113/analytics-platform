@@ -104,8 +104,9 @@ Dismiss, Recommendation confirm/dismiss, Cluster-suggestion confirm/discard/rest
 `request-task` return no VOC payload (candidate/action, Cluster metadata, new
 attachment metadata, or their target DTO) and keep their own read requirements.
 Similarity preview returns read-filtered candidates. The shared response schema
-`public_update.voc` accepts the detail-or-summary union. Replaying a cached
-envelope after access loss is the accepted limit of #1196.
+`public_update.voc` accepts the detail-or-summary union. For the remaining
+commands outside the three conversation endpoints, replaying a cached envelope
+after access loss is the accepted limit of #1196.
 
 ## VOC
 
@@ -234,21 +235,31 @@ POST /vocs/:id/internal-comments
 Idempotent replay on the three conversation endpoints (`public-updates`,
 `reporter-replies`, `internal-comments`):
 
-- Before returning a stored `201` response for a matching `Idempotency-Key` and
-  request hash, the server re-checks the command's current write access
-  (`voc.triage` for Public Updates and Internal Comments; Reporter ownership for
-  Reporter Replies) and the caller's current VOC read visibility (`resolveVocAccess`).
-- Withdrawn write access is refused (`403`) with no stored body. An archived VOC
-  is refused (`404 not_found.record`), matching the detail read rule. Mere state
-  changes after the first run (such as a changed `reporter_facing_status`) do not
-  refuse replay.
-- If the caller's read visibility narrowed after the first run (for example,
-  `voc.read` was revoked while `voc.triage` remains, or a Reporter lost operator
-  scope), the replayed `voc` field is downgraded to what the caller may see now
-  (`VocSummaryEnvelope` or the Reporter-arm detail projection).
+- The stored idempotency record holds only the command receipt (the created
+  entry without `voc`). On a matching `Idempotency-Key` and request hash, the
+  server takes the same VOC and parent Managed System locks as a first write
+  (`lockVocForConversationCommand`), re-checks the command's current write
+  access (`voc.triage` for Public Updates and Internal Comments; Reporter
+  ownership for Reporter Replies), and rebuilds `voc` through the same
+  write-response projection (`composeDetailEnvelope` / `resolveVocAccess`) as a
+  fresh write.
+- An archived VOC is refused (`409 conflict.record_archived`) and an archived
+  parent Managed System is refused (`409 conflict.parent_archived`), matching
+  first-run behavior. Withdrawn write access is refused (`403`) with no stored
+  body. Mere state changes after the first run (such as a changed
+  `reporter_facing_status`) do not refuse replay.
+- Because `voc` is rebuilt from current state on every replay, the replayed
+  `voc` reflects the caller's present read scope (full, Reporter arm, or
+  `VocSummaryEnvelope`), including current conversation visibility, attachment
+  metadata, linked targets, and `permission_decisions`. Any legacy stored row
+  that still contains `voc` has its stored `voc` ignored on replay.
+- The entry in the receipt is the writer's own command result and stays in the
+  replay response, including for a writer who now receives a
+  `VocSummaryEnvelope` for `voc`.
 - The stored-response size bound is `128 KiB` for these three conversation
-  commands so threads with up to 50 inline entries replay cleanly; all other
-  commands keep the `16 KiB` default.
+  commands so a single large entry above the `16 KiB` default replays cleanly
+  while thread size no longer affects the stored receipt; all other commands
+  keep the `16 KiB` default.
 
 `GET /vocs/:id` (inline conversation) and `GET /vocs/:id/conversation`
 retain skipped Public Update rows and their status-before/status-after fields.

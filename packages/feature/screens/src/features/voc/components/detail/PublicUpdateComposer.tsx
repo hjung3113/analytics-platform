@@ -59,7 +59,7 @@
 // Error matrix (D-5.6: Callout copy sourced from backend detail.reason, not errorMapper):
 //   reporter_facing_status.invalid_transition → red Callout inline
 //   reporter_facing_status.gate_blocked       → amber Callout inline
-//   conflict.idempotency_key_reuse            → lock Submit + Preview until VOC switch
+//   conflict.idempotency_key_reuse            → lock Submit + Preview for the conflicted content until edited or VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
@@ -70,7 +70,7 @@ import {
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import type { ApiError } from '../../../../lib/api/types';
+import { ApiError } from '../../../../lib/api/types';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -139,6 +139,11 @@ function getComposerErrorTone(code: string): 'red' | 'amber' | null {
   if (code === 'reporter_facing_status.invalid_transition') return 'red';
   if (code === 'reporter_facing_status.gate_blocked') return 'amber';
   return null;
+}
+
+function isUnknownSendOutcome(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status < 400 || error.status === 408 || error.status >= 500;
 }
 
 function isDetailLaterThanAnswer(
@@ -386,6 +391,11 @@ export function PublicUpdateComposer({
     onError: (error, vars) => {
       submitInFlightRef.current = false;
       onSendingChange?.(false);
+      if (isUnknownSendOutcome(error)) {
+        draftRevision.markUnknownOutcome(vars.idempotencyKey);
+      } else {
+        draftRevision.clearUnknownOutcome(vars.idempotencyKey);
+      }
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
         void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
@@ -399,12 +409,13 @@ export function PublicUpdateComposer({
 
   const mutationError = mutation.error as ApiError | null;
   const isIdempotencyLocked = draftRevision.isConflictLocked;
+  const isTransitionBlocked = isForbiddenSelected && !draftRevision.hasUnknownOutcome;
   const isSubmitBlocked =
     submissionBlocked ||
     isEmpty ||
     mutation.isPending ||
     isGateBlocked ||
-    isForbiddenSelected ||
+    isTransitionBlocked ||
     isIdempotencyLocked ||
     attachmentsUploading;
 
@@ -414,11 +425,13 @@ export function PublicUpdateComposer({
     setHasStartedSend(true);
     onSendingChange?.(true);
     sentVocIdRef.current = voc.id;
-    const idempotencyKey = draftRevision.markSending({
+    const snapshot = {
       body: draftDoc,
       status: nextStatus,
       attachmentIds,
-    });
+    };
+    draftRevision.markSending(snapshot);
+    const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,
@@ -469,7 +482,7 @@ export function PublicUpdateComposer({
 
   // ── Error matrix ─────────────────────────────────────────────────────────────
   // Inline Callout copy comes from backend detail.reason per D-5.6 in PLAN-21.
-  // conflict.idempotency_key_reuse → lock both Submit + Preview until VOC switch.
+  // conflict.idempotency_key_reuse → lock Submit + Preview for the conflicted content until edited or VOC switch.
 
   const inlineCalloutTone = mutationError != null ? getComposerErrorTone(mutationError.code) : null;
   const inlineCalloutReason =

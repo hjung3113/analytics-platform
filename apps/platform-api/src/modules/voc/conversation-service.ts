@@ -50,7 +50,6 @@ import {
   sanitizeOrThrow,
 } from './conversation/frame.js';
 import type { VocReadService } from './read-service.js';
-import { selectVocByIdForRead } from './repo-read.js';
 import {
   insertInternalComment,
   insertPublicUpdate,
@@ -557,32 +556,29 @@ export function createConversationService(deps: {
   // candidate-apply and public-update-review-candidates delegate to them
   // with the CALLER's tx.
 
-  function hasOperatorOnlyFields(voc: VocDetailEnvelope | VocSummaryEnvelope): boolean {
-    return (
-      'severity' in voc ||
-      'similar_count' in voc ||
-      'follow_up' in voc ||
-      'error_report' in voc
-    );
+  function stripVocForReceipt<
+    TBody extends { voc: VocDetailEnvelope | VocSummaryEnvelope },
+  >(body: TBody): Omit<TBody, 'voc'> {
+    const { voc: _voc, ...receipt } = body;
+    return receipt;
   }
 
-  // Re-checks current write access (same check as first run) and read visibility
-  // (`resolveVocAccess` via `resolveWriteResponseAccess`) before returning a stored
-  // conversation command response. Archived VOCs are refused (`not_found.record`,
-  // matching `selectVocByIdForRead` / `resolveVocAccess`), whereas mere state changes
-  // (e.g. reporter_facing_status or triage_state) do not refuse replay.
-  async function verifyConversationReplay<
+  // Re-checks locks and archive status (same `lockVocForConversationCommand` as
+  // the first run: archived VOC or archived parent Managed System → 409), then
+  // current write access, then rebuilds `voc` through `composeDetailEnvelope`
+  // under the caller's present read scope. Any `voc` stored by a previous
+  // version is ignored and never returned. Mere status changes do not refuse.
+  async function replayConversationCommand<
     TBody extends { voc: VocDetailEnvelope | VocSummaryEnvelope },
   >(args: {
     tx: Tx;
     actor: ConversationActor;
     vocId: string;
     mode: 'triage' | 'reporter';
-    stored: { status: number; body: TBody };
-  }): Promise<TBody | undefined> {
+    stored: { status: number; body: Omit<TBody, 'voc'> & { voc?: unknown } };
+  }): Promise<TBody> {
     const { tx, actor, vocId, mode, stored } = args;
-    const row = await selectVocByIdForRead(tx, actor.workspace_id, vocId);
-    if (!row) throw new HttpError('not_found.record', 'VOC not found');
+    const row = await lockVocForConversationCommand(tx, actor.workspace_id, vocId);
 
     if (mode === 'triage') {
       await assertTriageWriteAccess(deps.checkService, tx, actor, row.primaryManagedSystemId);
@@ -590,18 +586,17 @@ export function createConversationService(deps: {
       assertReporterWriteAccess(actor, row.reporterId);
     }
 
-    const readAccess = await deps.vocReadService.resolveWriteResponseAccess({ tx, actor, vocId });
-    if (readAccess.kind === 'summary') {
-      if ('title' in stored.body.voc) {
-        return { ...stored.body, voc: readAccess.envelope };
-      }
-      return undefined;
-    }
-    if (readAccess.isReporterArm && hasOperatorOnlyFields(stored.body.voc)) {
-      const voc = await deps.vocReadService.composeDetailEnvelope({ tx, actor, vocId });
-      return { ...stored.body, voc };
-    }
-    return undefined;
+    const voc = await deps.vocReadService.composeDetailEnvelope({
+      tx,
+      actor: {
+        actor_id: actor.actor_id,
+        workspace_id: actor.workspace_id,
+        role_level: actor.role_level,
+      },
+      vocId,
+    });
+    const { voc: _ignoredVoc, ...receipt } = stored.body;
+    return { ...receipt, voc } as TBody;
   }
 
   async function postPublicUpdateCommand(args: {
@@ -619,8 +614,9 @@ export function createConversationService(deps: {
       idempotencyKey,
       requestHash,
       recoveryWorkspaceId: actor.workspace_id,
-      beforeReplay: (tx, stored) =>
-        verifyConversationReplay({ tx, actor, vocId, mode: 'triage', stored }),
+      toStoredBody: (body: PublicUpdateEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'triage', stored }),
       work: (tx) => postPublicUpdate({ tx, actor, vocId, input }),
     });
   }
@@ -639,8 +635,9 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
-      beforeReplay: (tx, stored) =>
-        verifyConversationReplay({ tx, actor, vocId, mode: 'reporter', stored }),
+      toStoredBody: (body: ReporterReplyEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'reporter', stored }),
       work: (tx) => postReporterReply({ tx, actor, vocId, input }),
     });
   }
@@ -659,8 +656,9 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
-      beforeReplay: (tx, stored) =>
-        verifyConversationReplay({ tx, actor, vocId, mode: 'triage', stored }),
+      toStoredBody: (body: InternalCommentEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'triage', stored }),
       work: (tx) => postInternalComment({ tx, actor, vocId, input }),
     });
   }

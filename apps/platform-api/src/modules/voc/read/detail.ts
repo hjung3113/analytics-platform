@@ -337,11 +337,11 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
     actor: ReadActorContext;
     vocId: string;
   }): Promise<
-    { kind: 'full'; isReporterArm: boolean } | { kind: 'summary'; envelope: VocSummaryEnvelope }
+    { kind: 'full' } | { kind: 'summary'; envelope: VocSummaryEnvelope }
   > {
     const { tx, actor, vocId } = args;
     const access = await resolveVocAccess({ actor, vocId, tx });
-    if (access.kind === 'full') return { kind: 'full', isReporterArm: access.isReporterArm };
+    if (access.kind === 'full') return { kind: 'full' };
     return {
       kind: 'summary',
       envelope: await buildSummaryEnvelope({

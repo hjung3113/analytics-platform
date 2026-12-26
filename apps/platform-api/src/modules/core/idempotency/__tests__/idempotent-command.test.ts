@@ -170,4 +170,55 @@ describe('runIdempotentCommand: onReplay and responseBodyMaxBytes', () => {
       { ok: true },
     );
   });
+
+  it('maps the recorded payload through toStoredBody while returning the full result on miss', async () => {
+    const { db } = makeDb();
+    const record = vi.fn(async () => {});
+    const onReplay = vi.fn(async (_tx: Tx, stored: { status: number; body: { id: string } }) => ({
+      id: stored.body.id,
+      voc: { fresh: true },
+    }));
+
+    const created = await runIdempotentCommand<{ id: string; voc: { fresh: boolean } }, { id: string }>({
+      db,
+      idempotencyService: {
+        lookup: vi.fn(async () => ({ kind: 'miss' as const })),
+        record,
+      },
+      actorId: 'actor-1',
+      idempotencyKey: 'key-4',
+      requestHash: 'hash-4',
+      status: 201,
+      toStoredBody: ({ id }) => ({ id }),
+      onReplay,
+      work: vi.fn(async () => ({ id: 'entry-1', voc: { fresh: false } })),
+    });
+
+    expect(created).toEqual({ status: 201, body: { id: 'entry-1', voc: { fresh: false } } });
+    expect(record).toHaveBeenCalledWith(
+      expect.anything(),
+      'actor-1',
+      'key-4',
+      'hash-4',
+      201,
+      { id: 'entry-1' },
+    );
+
+    const replayed = await runIdempotentCommand<{ id: string; voc: { fresh: boolean } }, { id: string }>({
+      db,
+      idempotencyService: {
+        lookup: vi.fn(async () => ({ kind: 'match' as const, status: 201, body: { id: 'entry-1' } })),
+        record: vi.fn(async () => {}),
+      },
+      actorId: 'actor-1',
+      idempotencyKey: 'key-4',
+      requestHash: 'hash-4',
+      status: 201,
+      toStoredBody: ({ id }) => ({ id }),
+      onReplay,
+      work: vi.fn(async () => ({ id: 'entry-2', voc: { fresh: false } })),
+    });
+
+    expect(replayed).toEqual({ status: 201, body: { id: 'entry-1', voc: { fresh: true } } });
+  });
 });

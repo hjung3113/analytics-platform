@@ -35,7 +35,7 @@
 //
 // Error matrix (D-5.6: Callout copy sourced from backend detail.reason, not errorMapper):
 //   reporter_facing_status.gate_blocked → amber Callout inline
-//   conflict.idempotency_key_reuse      → lock Submit + Preview until VOC switch
+//   conflict.idempotency_key_reuse      → lock Submit + Preview for the conflicted content until edited or VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
@@ -247,7 +247,9 @@ export function ReporterReplyComposer({
     ) {
       return;
     }
-    const idempotencyKey = draftRevision.markSending({ body: draftDoc, attachmentIds });
+    const snapshot = { body: draftDoc, attachmentIds };
+    draftRevision.markSending(snapshot);
+    const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);

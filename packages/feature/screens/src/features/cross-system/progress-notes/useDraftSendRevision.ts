@@ -21,14 +21,22 @@ export interface DraftSendRevision {
   update: (patch: Partial<DraftSnapshot>) => void;
   /** Bump the discard generation so any in-flight send can no longer clear later edits. */
   markDiscarded: () => void;
-  /** Record the exact draft content being sent within the current generation and return its idempotency key. */
-  markSending: (snapshot?: DraftSnapshot) => string;
-  /** End the idempotency key for the content that just succeeded. */
+  /** Record the exact draft content being sent within the current generation (creates no key). */
+  markSending: (snapshot?: DraftSnapshot) => void;
+  /** Return the idempotency key for the given draft content, minting one only when requested. */
+  getIdempotencyKey: (snapshot?: DraftSnapshot) => string;
+  /** End the idempotency key and retry state for the content that just succeeded. */
   markSucceeded: (idempotencyKey?: string) => void;
+  /** Record that the send outcome for this content is unknown (no answer, timeout, 5xx). */
+  markUnknownOutcome: (idempotencyKey?: string) => void;
+  /** Clear unknown-outcome state after a definite refusal (4xx). */
+  clearUnknownOutcome: (idempotencyKey?: string) => void;
   /** Lock only the exact content that hit conflict.idempotency_key_reuse; editing unlocks. */
   markConflict: (idempotencyKey?: string) => void;
   /** True only while the current draft content matches the conflicted content. */
   isConflictLocked: boolean;
+  /** True only while the current draft content matches an unchanged send whose outcome is unknown. */
+  hasUnknownOutcome: boolean;
   /**
    * True only when no discard/scope switch happened since `markSending()`,
    * no upload is running, and the current normalized content matches what was sent.
@@ -72,10 +80,14 @@ export function useDraftSendRevision(
   const keysByFingerprintRef = useRef<Map<string, string>>(new Map());
   const [seenScopeKey, setSeenScopeKey] = useState(scopeKey);
   const [lockedFingerprint, setLockedFingerprint] = useState<string | null>(null);
+  const [unknownFingerprints, setUnknownFingerprints] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
 
   if (seenScopeKey !== scopeKey) {
     setSeenScopeKey(scopeKey);
     setLockedFingerprint(null);
+    setUnknownFingerprints(new Set());
   }
 
   useLayoutEffect(() => {
@@ -97,15 +109,21 @@ export function useDraftSendRevision(
     sentRef.current = null;
     keysByFingerprintRef.current.clear();
     setLockedFingerprint(null);
+    setUnknownFingerprints(new Set());
   }, []);
 
-  const markSending = useCallback((snapshot?: DraftSnapshot): string => {
+  const markSending = useCallback((snapshot?: DraftSnapshot): void => {
     const target = snapshot ?? liveRef.current;
     const fingerprint = fingerprintDraft(target);
     sentRef.current = {
       generation: generationRef.current,
       fingerprint,
     };
+  }, []);
+
+  const getIdempotencyKey = useCallback((snapshot?: DraftSnapshot): string => {
+    const target = snapshot ?? liveRef.current;
+    const fingerprint = fingerprintDraft(target);
     const existing = keysByFingerprintRef.current.get(fingerprint);
     if (existing !== undefined) return existing;
     const minted = mintIdempotencyKey();
@@ -113,38 +131,70 @@ export function useDraftSendRevision(
     return minted;
   }, []);
 
-  const markSucceeded = useCallback((idempotencyKey?: string) => {
+  const findFingerprint = useCallback((idempotencyKey?: string): string | null => {
     if (idempotencyKey !== undefined) {
       for (const [fp, key] of keysByFingerprintRef.current) {
-        if (key === idempotencyKey) {
-          keysByFingerprintRef.current.delete(fp);
-          setLockedFingerprint((prev) => (prev === fp ? null : prev));
-          return;
-        }
+        if (key === idempotencyKey) return fp;
       }
-      return;
+      return null;
     }
     const sent = sentRef.current;
-    if (sent !== null && sent.generation === generationRef.current) {
-      keysByFingerprintRef.current.delete(sent.fingerprint);
-      setLockedFingerprint((prev) => (prev === sent.fingerprint ? null : prev));
-    }
+    return sent !== null && sent.generation === generationRef.current ? sent.fingerprint : null;
   }, []);
 
-  const markConflict = useCallback((idempotencyKey?: string) => {
-    if (idempotencyKey !== undefined) {
-      for (const [fp, key] of keysByFingerprintRef.current) {
-        if (key === idempotencyKey) {
-          setLockedFingerprint(fp);
-          return;
-        }
+  const markSucceeded = useCallback(
+    (idempotencyKey?: string) => {
+      const fp = findFingerprint(idempotencyKey);
+      if (fp === null) return;
+      keysByFingerprintRef.current.delete(fp);
+      setLockedFingerprint((prev) => (prev === fp ? null : prev));
+      setUnknownFingerprints((prev) => {
+        if (!prev.has(fp)) return prev;
+        const next = new Set(prev);
+        next.delete(fp);
+        return next;
+      });
+    },
+    [findFingerprint],
+  );
+
+  const markUnknownOutcome = useCallback(
+    (idempotencyKey?: string) => {
+      const fp = findFingerprint(idempotencyKey);
+      if (fp === null) return;
+      setUnknownFingerprints((prev) => {
+        if (prev.has(fp)) return prev;
+        const next = new Set(prev);
+        next.add(fp);
+        return next;
+      });
+    },
+    [findFingerprint],
+  );
+
+  const clearUnknownOutcome = useCallback(
+    (idempotencyKey?: string) => {
+      const fp = findFingerprint(idempotencyKey);
+      if (fp === null) return;
+      setUnknownFingerprints((prev) => {
+        if (!prev.has(fp)) return prev;
+        const next = new Set(prev);
+        next.delete(fp);
+        return next;
+      });
+    },
+    [findFingerprint],
+  );
+
+  const markConflict = useCallback(
+    (idempotencyKey?: string) => {
+      const fp = findFingerprint(idempotencyKey);
+      if (fp !== null) {
+        setLockedFingerprint(fp);
       }
-    }
-    const sent = sentRef.current;
-    if (sent !== null && sent.generation === generationRef.current) {
-      setLockedFingerprint(sent.fingerprint);
-    }
-  }, []);
+    },
+    [findFingerprint],
+  );
 
   const isSentGenerationCurrent = useCallback(() => {
     const sent = sentRef.current;
@@ -158,16 +208,21 @@ export function useDraftSendRevision(
     return fingerprintDraft(liveRef.current) === sent.fingerprint;
   }, []);
 
-  const isConflictLocked =
-    lockedFingerprint !== null && lockedFingerprint === fingerprintDraft(current);
+  const currentFingerprint = fingerprintDraft(current);
+  const isConflictLocked = lockedFingerprint !== null && lockedFingerprint === currentFingerprint;
+  const hasUnknownOutcome = unknownFingerprints.has(currentFingerprint);
 
   return {
     update,
     markDiscarded,
     markSending,
+    getIdempotencyKey,
     markSucceeded,
+    markUnknownOutcome,
+    clearUnknownOutcome,
     markConflict,
     isConflictLocked,
+    hasUnknownOutcome,
     isSentCurrent,
     isSentGenerationCurrent,
   };

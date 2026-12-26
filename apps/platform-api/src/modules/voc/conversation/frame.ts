@@ -38,29 +38,28 @@ export async function lockVocForConversationCommand(
   return row;
 }
 
-// 128 KiB stored-response bound for the three VOC conversation commands: their
-// response includes up to 50 inline conversation entries, which routinely exceed
-// the 16 KiB default. Matches platform-notices/service.ts.
+// 128 KiB stored-response bound for the three VOC conversation commands: the
+// stored payload is the single entry receipt (without `voc`), and one large
+// rich-content entry can exceed the 16 KiB default. Matches platform-notices/service.ts.
 export const CONVERSATION_REPLAY_MAX_BYTES = 128 * 1024;
 
-export function runConversationCommand<TBody>(args: {
+export function runConversationCommand<TBody, TStored = TBody>(args: {
   db: Db;
   idempotencyService: Pick<IdempotencyService, 'lookup' | 'record'>;
   actorId: string;
   idempotencyKey: string;
   requestHash: string;
   recoveryWorkspaceId?: string;
-  beforeReplay: (
+  toStoredBody?: (body: TBody) => TStored;
+  onReplay: (
     tx: Tx,
-    stored: { status: number; body: TBody },
-  ) => Promise<TBody | undefined> | Promise<void>;
+    stored: { status: number; body: TStored },
+  ) => Promise<TBody>;
   work: (tx: Tx) => Promise<TBody>;
 }): Promise<{ status: number; body: TBody }> {
-  const { beforeReplay, ...rest } = args;
   return runIdempotentCommand({
-    ...rest,
+    ...args,
     status: 201,
-    onReplay: beforeReplay,
     responseBodyMaxBytes: CONVERSATION_REPLAY_MAX_BYTES,
   });
 }

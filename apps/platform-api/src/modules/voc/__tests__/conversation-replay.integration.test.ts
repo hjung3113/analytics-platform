@@ -1,9 +1,12 @@
 // Integration tests for VOC conversation command idempotent replay (#4858):
-//   - replay after access was withdrawn is refused and returns no stored answer
-//   - replay after voc.read was withdrawn downgrades stored detail to summary
-//   - replay after VOC archive is refused (not_found.record); status change still replays
-//   - replay with a 50-entry conversation (> 16 KiB, <= 128 KiB) returns stored 201 and adds no entry
-//   - unchanged replay returns stored 201 and adds no entry
+//   - unchanged replay equals a fresh GET /vocs/:id detail read and adds no entry
+//   - replay after access withdrawal is refused (403) and returns no stored answer
+//   - replay after voc.triage withdrawal (with voc.read kept) omits internal comment, mention, attachment metadata and skip_reason
+//   - replay after linked-target read withdrawal omits the unreadable linked target
+//   - replay after voc.read withdrawal projects summary while keeping own entry receipt
+//   - replay after VOC archive or parent Managed System archive is refused (409); status change still replays
+//   - legacy stored row containing `voc` has its stored `voc` ignored on replay
+//   - thread whose response exceeds 128 KiB replays with the original entry id and one row
 //   - another command keeps the 16 KiB default stored-response bound
 
 import { randomUUID } from 'node:crypto';
@@ -17,6 +20,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow, insertDevActor } from '../../../test-support/actor-fixtures.js';
 import { SESSION_COOKIE_NAME, loginAs } from '../../../test-support/auth.js';
 import { insertMsDirectly } from '../../../test-support/core-fixtures.js';
+import { insertFindingRow } from '../../../test-support/findings-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
 import {
   denyCapability,
@@ -26,6 +30,7 @@ import {
 import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { cleanupAuditLog } from './_audit-helpers.js';
+import { insertLinkedAttachment } from './_seed-helpers.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
@@ -60,6 +65,17 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     });
   }
 
+  function getVocDetail(cookie: string, vocId: string) {
+    return app.inject({
+      method: 'GET',
+      url: `/vocs/${vocId}`,
+      headers: {
+        cookie: `${SESSION_COOKIE_NAME}=${cookie}`,
+        'workspace-id': WORKSPACE_ID,
+      },
+    });
+  }
+
   async function countRows(table: string, vocId: string): Promise<number> {
     const res = await dbHandle.pool.query<{ n: string }>(
       `select count(*)::text as n from ${table} where voc_id = $1`,
@@ -68,10 +84,15 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     return Number(res.rows[0]?.n ?? 0);
   }
 
-  async function seedFiftyConversationEntries(vocId: string, actorId: string) {
-    const body = paragraphDoc('x'.repeat(420));
+  async function seedConversationEntries(
+    vocId: string,
+    actorId: string,
+    count: number,
+    textLength: number,
+  ) {
+    const body = paragraphDoc('x'.repeat(textLength));
     const jsonBody = JSON.stringify(body);
-    for (let i = 0; i < 50; i += 1) {
+    for (let i = 0; i < count; i += 1) {
       await dbHandle.pool.query(
         `insert into voc.voc_public_updates
            (voc_id, actor_id, body_rich_content, reporter_facing_status_before, reporter_facing_status_after, skip_public_update)
@@ -79,6 +100,24 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
         [vocId, actorId, jsonBody],
       );
     }
+  }
+
+  async function linkFindingToVoc(vocId: string, msId: string, title: string) {
+    const finding = await insertFindingRow(dbHandle, {
+      workspaceId: WORKSPACE_ID,
+      primaryManagedSystemId: msId,
+      title,
+      sourceType: 'voc',
+      sourceId: vocId,
+      createdBy: adminActorId,
+    });
+    await dbHandle.pool.query(
+      `insert into core.entity_links
+         (workspace_id, source_type, source_id, target_type, target_id, relation_type, managed_system_id, created_by)
+       values ($1, 'voc', $2, 'finding', $3, 'evidence_of', $4, $5)`,
+      [WORKSPACE_ID, vocId, finding.id, msId, adminActorId],
+    );
+    return finding;
   }
 
   beforeAll(async () => {
@@ -144,7 +183,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       entryKey: 'internal_comment',
     },
   ] as const)(
-    '$name: replay refused after voc.triage revoked; summary only after voc.read denied; unchanged and status-changed replay succeed',
+    '$name: unchanged replay matches fresh detail; respects linked-target, voc.read, voc.triage, parent archive, VOC archive and legacy rows',
     async ({ path, table, payload, entryKey }) => {
       const msId = await insertMsDirectly(
         dbHandle,
@@ -153,6 +192,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
         'Replay Triage MS',
       );
       const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, 'Replay VOC');
+      const linkedFinding = await linkFindingToVoc(voc.id, msId, 'Secret Linked Finding');
 
       const dev = await insertDevActor(dbHandle, WORKSPACE_ID, `${uid(SLUG_PREFIX)}-dev`);
       const devCookie = await loginAs(app, dev.externalId);
@@ -165,6 +205,14 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
         adminActorId,
       );
       await grantCapability(dbHandle, WORKSPACE_ID, dev.id, 'voc.read', msId, adminActorId);
+      const findingReadGrantId = await grantCapability(
+        dbHandle,
+        WORKSPACE_ID,
+        dev.id,
+        'findings.read',
+        msId,
+        adminActorId,
+      );
 
       const key = randomUUID();
       const body = payload();
@@ -174,10 +222,14 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       const firstBody = r1.json<Record<string, { id: string }>>();
       expect(await countRows(table, voc.id)).toBe(1);
 
-      // Unchanged replay returns stored 201 and adds no row.
+      // Unchanged replay matches a fresh GET /vocs/:id detail read and adds no row.
       const r2 = await postCommand(devCookie, path(voc.id), body, key);
+      const freshDetail = await getVocDetail(devCookie, voc.id);
       expect(r2.statusCode).toBe(201);
-      expect(r2.json<Record<string, { id: string }>>()[entryKey]?.id).toBe(firstBody[entryKey]?.id);
+      expect(freshDetail.statusCode).toBe(200);
+      const r2Json = r2.json<Record<string, unknown>>();
+      expect((r2Json[entryKey] as { id: string } | undefined)?.id).toBe(firstBody[entryKey]?.id);
+      expect(r2Json.voc).toEqual(freshDetail.json());
       expect(await countRows(table, voc.id)).toBe(1);
 
       // Status changed after first run: mere state change does not refuse replay.
@@ -191,13 +243,58 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
         firstBody[entryKey]?.id,
       );
 
-      // Revoking voc.read while keeping voc.triage downgrades the replayed voc envelope to summary.
+      // Linked target no longer readable -> omitted from replayed voc.
+      await revokeCapabilityGrant(dbHandle, findingReadGrantId, adminActorId);
+      const rNoFinding = await postCommand(devCookie, path(voc.id), body, key);
+      expect(rNoFinding.statusCode).toBe(201);
+      const noFindingVoc = JSON.stringify(rNoFinding.json<{ voc: unknown }>().voc);
+      expect(noFindingVoc).not.toContain(linkedFinding.id);
+      expect(noFindingVoc).not.toContain('Secret Linked Finding');
+
+      // Legacy row containing `voc` -> stored `voc` is ignored on replay.
+      await dbHandle.pool.query(
+        `update core.idempotency_keys
+         set response_body = jsonb_set(response_body, '{voc}', '{"title":"STALE_LEGACY_VOC"}'::jsonb, true)
+         where actor_id = $1 and key = $2`,
+        [dev.id, key],
+      );
+      const rLegacy = await postCommand(devCookie, path(voc.id), body, key);
+      expect(rLegacy.statusCode).toBe(201);
+      expect(rLegacy.body).not.toContain('STALE_LEGACY_VOC');
+
+      // Revoking voc.read while keeping voc.triage projects voc as summary while keeping own entry.
       await denyCapability(dbHandle, WORKSPACE_ID, dev.id, 'voc.read', msId, adminActorId);
       const rSummary = await postCommand(devCookie, path(voc.id), body, key);
       expect(rSummary.statusCode).toBe(201);
-      const summaryVoc = rSummary.json<{ voc: Record<string, unknown> }>().voc;
+      const summaryJson = rSummary.json<Record<string, unknown>>();
+      expect((summaryJson[entryKey] as { id: string } | undefined)?.id).toBe(
+        firstBody[entryKey]?.id,
+      );
+      const summaryVoc = summaryJson.voc as Record<string, unknown>;
       expect('title' in summaryVoc).toBe(false);
       expect('conversation_timeline' in summaryVoc).toBe(false);
+
+      // Archived parent Managed System -> 409 conflict.parent_archived.
+      await dbHandle.pool.query(
+        `update core.managed_systems set archived_at = now() where id = $1`,
+        [msId],
+      );
+      const rParentArchived = await postCommand(devCookie, path(voc.id), body, key);
+      expect(rParentArchived.statusCode).toBe(409);
+      expect(rParentArchived.json<{ code: string }>().code).toBe('conflict.parent_archived');
+      expect(rParentArchived.json<Record<string, unknown>>().voc).toBeUndefined();
+      await dbHandle.pool.query(
+        `update core.managed_systems set archived_at = null where id = $1`,
+        [msId],
+      );
+
+      // Archived VOC -> 409 conflict.record_archived.
+      await dbHandle.pool.query(`update voc.vocs set archived_at = now() where id = $1`, [voc.id]);
+      const rVocArchived = await postCommand(devCookie, path(voc.id), body, key);
+      expect(rVocArchived.statusCode).toBe(409);
+      expect(rVocArchived.json<{ code: string }>().code).toBe('conflict.record_archived');
+      expect(rVocArchived.json<Record<string, unknown>>().voc).toBeUndefined();
+      await dbHandle.pool.query(`update voc.vocs set archived_at = null where id = $1`, [voc.id]);
 
       // Revoking voc.triage refuses replay and returns no stored answer.
       await revokeCapabilityGrant(dbHandle, triageGrantId, adminActorId);
@@ -210,35 +307,123 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     },
   );
 
-  it('reporter reply: replay refused after reporter ownership withdrawn or VOC archived; unchanged replay succeeds', async () => {
+  it('reporter reply: unchanged replay matches fresh detail; triage withdrawal omits internal data; parent/VOC archive return 409', async () => {
     const msId = await insertMsDirectly(
       dbHandle,
       WORKSPACE_ID,
       `${uid(SLUG_PREFIX)}-rep`,
       'Replay Reporter MS',
     );
-    const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, 'Reporter VOC');
+    const devReporter = await insertDevActor(dbHandle, WORKSPACE_ID, `${uid(SLUG_PREFIX)}-dev-rep`);
+    const devReporterCookie = await loginAs(app, devReporter.externalId);
+    const voc = await insertVocDirectly(
+      dbHandle,
+      WORKSPACE_ID,
+      msId,
+      devReporter.id,
+      'Reporter VOC',
+    );
+    const linkedFinding = await linkFindingToVoc(voc.id, msId, 'Reporter Linked Finding');
+
+    // Reporter initially holds voc.read, voc.triage, and findings.read.
+    await grantCapability(dbHandle, WORKSPACE_ID, devReporter.id, 'voc.read', msId, adminActorId);
+    const triageGrantId = await grantCapability(
+      dbHandle,
+      WORKSPACE_ID,
+      devReporter.id,
+      'voc.triage',
+      msId,
+      adminActorId,
+    );
+    const findingReadGrantId = await grantCapability(
+      dbHandle,
+      WORKSPACE_ID,
+      devReporter.id,
+      'findings.read',
+      msId,
+      adminActorId,
+    );
+
+    // Seed an internal comment with mention + attachment, and a skipped public update with skip_reason.
+    const icRes = await dbHandle.pool.query<{ id: string }>(
+      `insert into voc.voc_internal_comments (voc_id, actor_id, body_rich_content)
+       values ($1, $2, $3::jsonb)
+       returning id`,
+      [
+        voc.id,
+        adminActorId,
+        JSON.stringify({
+          type: 'doc',
+          content: [
+            {
+              type: 'paragraph',
+              content: [
+                { type: 'text', text: 'internal-secret-body ' },
+                { type: 'mention', attrs: { actor_id: adminActorId } },
+              ],
+            },
+          ],
+        }),
+      ],
+    );
+    const internalCommentId = icRes.rows[0]?.id;
+    if (!internalCommentId) throw new Error('expected internal comment id');
+    await insertLinkedAttachment(
+      dbHandle,
+      WORKSPACE_ID,
+      { kind: 'internal_comment', commentId: internalCommentId },
+      adminActorId,
+      { name: 'internal-only-shot.png' },
+    );
+    await dbHandle.pool.query(
+      `insert into voc.voc_public_updates
+         (voc_id, actor_id, body_rich_content, reporter_facing_status_before, reporter_facing_status_after, skip_public_update, skip_reason)
+       values ($1, $2, null, 'received', 'reviewing', true, 'internal-only-skip-reason')`,
+      [voc.id, adminActorId],
+    );
 
     const key = randomUUID();
     const body = { body_rich_content: paragraphDoc('reporter message') };
 
-    const r1 = await postCommand(reporterCookie, `/vocs/${voc.id}/reporter-replies`, body, key);
+    const r1 = await postCommand(devReporterCookie, `/vocs/${voc.id}/reporter-replies`, body, key);
     expect(r1.statusCode).toBe(201);
     const firstId = r1.json<{ reporter_reply: { id: string } }>().reporter_reply.id;
     expect(await countRows('voc.voc_reporter_replies', voc.id)).toBe(1);
 
-    const r2 = await postCommand(reporterCookie, `/vocs/${voc.id}/reporter-replies`, body, key);
+    // Unchanged replay matches a fresh GET /vocs/:id detail read.
+    const r2 = await postCommand(devReporterCookie, `/vocs/${voc.id}/reporter-replies`, body, key);
+    const freshDetail = await getVocDetail(devReporterCookie, voc.id);
     expect(r2.statusCode).toBe(201);
+    expect(freshDetail.statusCode).toBe(200);
     expect(r2.json<{ reporter_reply: { id: string } }>().reporter_reply.id).toBe(firstId);
+    expect(r2.json<{ voc: unknown }>().voc).toEqual(freshDetail.json());
     expect(await countRows('voc.voc_reporter_replies', voc.id)).toBe(1);
 
-    // Withdraw reporter identity -> refused, no stored answer.
+    // Withdraw voc.triage while voc.read stays, and revoke findings.read.
+    await revokeCapabilityGrant(dbHandle, triageGrantId, adminActorId);
+    await revokeCapabilityGrant(dbHandle, findingReadGrantId, adminActorId);
+    const rNoTriage = await postCommand(
+      devReporterCookie,
+      `/vocs/${voc.id}/reporter-replies`,
+      body,
+      key,
+    );
+    expect(rNoTriage.statusCode).toBe(201);
+    expect(rNoTriage.json<{ reporter_reply: { id: string } }>().reporter_reply.id).toBe(firstId);
+    const noTriageVocText = JSON.stringify(rNoTriage.json<{ voc: unknown }>().voc);
+    expect(noTriageVocText).not.toContain('internal-secret-body');
+    expect(noTriageVocText).not.toContain('internal-only-shot.png');
+    expect(noTriageVocText).not.toContain('internal-only-skip-reason');
+    expect(noTriageVocText).not.toContain(linkedFinding.id);
+    expect(noTriageVocText).not.toContain('Reporter Linked Finding');
+
+    // Withdraw reporter identity -> refused (403), no stored answer.
     await dbHandle.pool.query(`update voc.vocs set reporter_id = $1 where id = $2`, [
       adminActorId,
       voc.id,
     ]);
     const rNotReporter = await postCommand(
-      reporterCookie,
+      devReporterCookie,
       `/vocs/${voc.id}/reporter-replies`,
       body,
       key,
@@ -247,18 +432,39 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     expect(rNotReporter.json<Record<string, unknown>>().reporter_reply).toBeUndefined();
     expect(rNotReporter.json<Record<string, unknown>>().voc).toBeUndefined();
 
-    // Restore reporter identity, then archive VOC -> refused with 404.
+    // Restore reporter identity, archive parent Managed System -> refused with 409.
+    await dbHandle.pool.query(`update voc.vocs set reporter_id = $1 where id = $2`, [
+      devReporter.id,
+      voc.id,
+    ]);
     await dbHandle.pool.query(
-      `update voc.vocs set reporter_id = $1, archived_at = now() where id = $2`,
-      [reporterId, voc.id],
+      `update core.managed_systems set archived_at = now() where id = $1`,
+      [msId],
     );
-    const rArchived = await postCommand(
-      reporterCookie,
+    const rParentArchived = await postCommand(
+      devReporterCookie,
       `/vocs/${voc.id}/reporter-replies`,
       body,
       key,
     );
-    expect(rArchived.statusCode).toBe(404);
+    expect(rParentArchived.statusCode).toBe(409);
+    expect(rParentArchived.json<{ code: string }>().code).toBe('conflict.parent_archived');
+    expect(rParentArchived.json<Record<string, unknown>>().voc).toBeUndefined();
+    await dbHandle.pool.query(
+      `update core.managed_systems set archived_at = null where id = $1`,
+      [msId],
+    );
+
+    // Archive VOC -> refused with 409 conflict.record_archived.
+    await dbHandle.pool.query(`update voc.vocs set archived_at = now() where id = $1`, [voc.id]);
+    const rArchived = await postCommand(
+      devReporterCookie,
+      `/vocs/${voc.id}/reporter-replies`,
+      body,
+      key,
+    );
+    expect(rArchived.statusCode).toBe(409);
+    expect(rArchived.json<{ code: string }>().code).toBe('conflict.record_archived');
     expect(rArchived.json<Record<string, unknown>>().voc).toBeUndefined();
   });
 
@@ -270,11 +476,11 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       useReporter: false,
       payload: () => ({
         skip_public_update: false,
-        body_rich_content: paragraphDoc('update on 50-entry thread'),
+        body_rich_content: paragraphDoc('update on large thread'),
         next_reporter_facing_status: 'received',
       }),
       entryKey: 'public_update',
-      expectedInitialRows: 50,
+      expectedInitialRows: 49,
     },
     {
       name: 'reporter reply',
@@ -282,7 +488,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       table: 'voc.voc_reporter_replies',
       useReporter: true,
       payload: () => ({
-        body_rich_content: paragraphDoc('reply on 50-entry thread'),
+        body_rich_content: paragraphDoc('reply on large thread'),
       }),
       entryKey: 'reporter_reply',
       expectedInitialRows: 0,
@@ -293,23 +499,23 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       table: 'voc.voc_internal_comments',
       useReporter: false,
       payload: () => ({
-        body_rich_content: paragraphDoc('comment on 50-entry thread'),
+        body_rich_content: paragraphDoc('comment on large thread'),
         mentions: [],
       }),
       entryKey: 'internal_comment',
       expectedInitialRows: 0,
     },
   ] as const)(
-    '$name: 50-entry conversation (> 16 KiB) replays the stored answer and adds no entry',
+    '$name: thread whose response exceeds 128 KiB replays with the original entry id and one row',
     async ({ path, table, useReporter, payload, entryKey, expectedInitialRows }) => {
       const msId = await insertMsDirectly(
         dbHandle,
         WORKSPACE_ID,
-        `${uid(SLUG_PREFIX)}-50`,
-        '50-Entry MS',
+        `${uid(SLUG_PREFIX)}-128k`,
+        '128KiB Thread MS',
       );
-      const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, '50-Entry VOC');
-      await seedFiftyConversationEntries(voc.id, adminActorId);
+      const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, '128KiB VOC');
+      await seedConversationEntries(voc.id, adminActorId, 49, 3000);
 
       const key = randomUUID();
       const body = payload();
@@ -317,7 +523,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
 
       const r1 = await postCommand(cookie, path(voc.id), body, key);
       expect(r1.statusCode).toBe(201);
-      expect(Buffer.byteLength(r1.body, 'utf8')).toBeGreaterThan(16 * 1024);
+      expect(Buffer.byteLength(r1.body, 'utf8')).toBeGreaterThan(128 * 1024);
       expect(await countRows(table, voc.id)).toBe(expectedInitialRows + 1);
 
       const r2 = await postCommand(cookie, path(voc.id), body, key);
@@ -337,7 +543,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       '16KiB Bound MS',
     );
     const voc = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, '16KiB VOC', { severity: 'high' });
-    await seedFiftyConversationEntries(voc.id, adminActorId);
+    await seedConversationEntries(voc.id, adminActorId, 50, 420);
 
     const key = randomUUID();
     const payload = { reason: 'no follow-up needed' };
