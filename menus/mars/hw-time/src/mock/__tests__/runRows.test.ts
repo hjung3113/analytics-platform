@@ -173,3 +173,89 @@ describe('hwTime.runRows and the motionDays equipment selection (#4390)', () => 
     expect([...equipment].sort()).toEqual([...few].sort());
   });
 });
+
+describe('hwTime.runRows by runId (#4391)', () => {
+  const previousRole = getRole();
+  beforeEach(() => { setRole('engineer'); });
+  afterEach(() => { setRole(previousRole); });
+
+  const photo = EQUIPMENT.filter(item => item.site === 'MEM' && item.room === 'PHOTO').map(item => item.equipmentId);
+  const lkDrill = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' } as const;
+
+  it('finds a row from page 3 by runId, identical to the listed row, and keeps page rules', async () => {
+    const page3 = await rows({ ...lkDrill, page: 2, pageSize: 7 });
+    expect(page3.rows.length).toBeGreaterThan(2);
+    const target = page3.rows[2]!;
+
+    const found = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: target.id,
+    });
+    expect(found.outcome, found.message).toBe('ok');
+    expect(found.data).toEqual({ rows: [target], total: 1 });
+
+    // Page rules stay: asking for page 1 of a 1-row match yields empty rows with total 1.
+    const pastEnd = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, page: 1, runId: target.id,
+    });
+    expect(pastEnd.data).toEqual({ rows: [], total: 1 });
+  });
+
+  it('answers empty for an ID outside the applied room, motionEquipment, day range, verdict or period, same as unknown ID', async () => {
+    const unknown = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: 'does-not-exist-run-id',
+    });
+    expect(unknown).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 1. Outside applied room (CVD equipment queried under PHOTO room)
+    const cvd = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE,
+    }, { roomNames: ['CVD'] });
+    expect(cvd.outcome, cvd.message).toBe('ok');
+    const cvdRow = cvd.data!.rows[0]!;
+    const outsideRoom = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: cvdRow.id,
+    }, { roomNames: ['PHOTO'] });
+    expect(outsideRoom).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 2. Outside motionEquipment
+    const page0 = await rows(lkDrill);
+    const target = page0.rows[0]!;
+    const otherPhoto = photo.filter(id => id !== target.equipmentId).slice(0, 2);
+    const outsideSelection = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, motionEquipment: otherPhoto, runId: target.id,
+    });
+    expect(outsideSelection).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 3. Outside day range
+    const targetDay = target.at.slice(0, 10);
+    const otherDay = targetDay === '2026-09-25' ? '2026-09-26' : '2026-09-25';
+    const outsideDayRange = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, fromDate: otherDay, toDate: otherDay, runId: target.id,
+    });
+    expect(outsideDayRange).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 4. With another verdict
+    const otherVerdict = target.judgement.status === 'over' ? 'normal' : 'over';
+    const wrongVerdict = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, verdict: otherVerdict, runId: target.id,
+    });
+    expect(wrongVerdict).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 5. Outside applied period (outside synthetic fixture coverage -> empty)
+    const outsidePeriod = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, ...PAGE, runId: target.id,
+    }, { from: '2027-01-03T00:00:00', to: '2027-01-04T00:00:00' });
+    expect(outsidePeriod).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+
+    // 6. Another Module (LK1 runId queried under LK2)
+    const otherModule = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
+      ...lkDrill, drillModule: 'LK2', ...PAGE, runId: target.id,
+    });
+    expect(otherModule).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+  });
+
+  it.each(['', '   ', 42, null, ['PHOTO0103.LK1.Pump.0'], {}])('refuses malformed runId=%j', async (badRunId) => {
+    const response = await query('hwTime.runRows', { ...lkDrill, ...PAGE, runId: badRunId });
+    expect(response).toMatchObject({ outcome: 'error', data: null });
+  });
+});
