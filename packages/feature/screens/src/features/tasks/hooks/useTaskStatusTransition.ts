@@ -471,7 +471,9 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return;
       }
       if (context) pendingDeltas.current.delete(context);
-      if (context?.detailKey) client.setQueryData(context.detailKey, data);
+      if (context?.detailKey) {
+        client.setQueryData<TaskDetailDto>(context.detailKey, (old) => (old ? data : old));
+      }
       void invalidateRecovery(client);
     },
     onSettled: (_data, error, _variables, context) => {
