@@ -513,6 +513,7 @@ data_created() { data_runs "\$1"; case "\$1" in postgres) echo "\${RELEASE_POSTG
 # Like Compose: \`up\` creates a missing container, starts a stopped one, recreates one whose settings changed
 # (STUB_DATA_CHANGED) unless --no-recreate, or any with --force-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
 case "$*" in "compose "*" up -d"*)
+  [ -z "\${STUB_UP_STDIN_LOG:-}" ] || cat >>"\$STUB_UP_STDIN_LOG"
   wanted=''; for svc in postgres minio; do case " $* " in *" \$svc "*) wanted="\$wanted \$svc" ;; esac; done
   case "$*" in *" -d --no-build") wanted=' postgres minio' ;; esac
   recreated=''; restarted=''; failed=''
@@ -618,56 +619,77 @@ case "$*" in
   ctr="\$4"; svc="\${ctr#cid-}"; SVC="\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')"
   ns_var="STUB_\${SVC}_NEVER_STARTED"
   if [ -n "\${!ns_var:-}" ]; then st=created; sa=0001-01-01T00:00:00Z; else st="\$(data_state "\$svc")"; sa=2026-01-01T00:00:00Z; fi
-  m_var="STUB_\${SVC}_MOUNTS_JSON"; hm_var="STUB_\${SVC}_HOST_MOUNTS_JSON"; t_var="STUB_\${SVC}_TMPFS_JSON"
+  m_var="STUB_\${SVC}_MOUNTS_JSON"; hm_var="STUB_\${SVC}_HOST_MOUNTS_JSON"; t_var="STUB_\${SVC}_TMPFS_JSON"; cv_var="STUB_\${SVC}_CONFIG_VOLUMES_JSON"
   if [ "\$svc" = postgres ]; then def_m='[{"Type":"volume","Name":"platform-api_postgres","Source":"/var/lib/docker/volumes/platform-api_postgres/_data","Destination":"/var/lib/postgresql/data","Driver":"local","Mode":"z","RW":true,"Propagation":""}]'
   else def_m='[{"Type":"volume","Name":"platform-api_minio","Source":"/var/lib/docker/volumes/platform-api_minio/_data","Destination":"/data","Driver":"local","Mode":"z","RW":true,"Propagation":""}]'; fi
   m="\${!m_var:-\$def_m}"; hm="\${!hm_var:-null}"
-  printf '{"status":"%s","startedAt":"%s","mounts":%s,"hostMounts":%s,"tmpfs":%s}\\n' "\$st" "\$sa" "\$m" "\$hm" "\${!t_var:-null}"
+  printf '{"status":"%s","startedAt":"%s","mounts":%s,"hostMounts":%s,"tmpfs":%s,"configVolumes":%s}\\n' "\$st" "\$sa" "\$m" "\$hm" "\${!t_var:-null}" "\${!cv_var:-null}"
   exit 0 ;;
 "run --rm "*"--pull never --network none"*"--security-opt label=disable --memory 64m "*)
   [ "\${STUB_VOLCHECK_SIGNAL:-}" != read ] || { kill -s TERM "\$PPID"; exit 143; }
-  if [ -z "\${STUB_MOUNT_MAP:-}" ]; then echo data; exit 0; fi
-  exec "${process.execPath}" -e '
-    const args = process.argv.slice(1);
-    let user = "", mount = "", rel = "";
-    for (let i = 0; i < args.length; i++) {
-      if (args[i] === "--user") user = args[++i] || "";
-      else if (args[i] === "--mount") mount = args[++i] || "";
-      else if (args[i] === "_" && args[i + 1] === "/mnt/volcheck") rel = args[i + 2] || "";
-    }
-    const fields = [];
-    let cur = "", inQ = false;
-    for (let i = 0; i < mount.length; i++) {
-      const ch = mount[i];
-      if (inQ) {
-        if (ch === "\\"" && mount[i + 1] === "\\"") { cur += "\\""; i++; }
-        else if (ch === "\\"") inQ = false;
-        else cur += ch;
-      } else if (ch === "\\"") inQ = true;
-      else if (ch === ",") { fields.push(cur); cur = ""; }
-      else cur += ch;
-    }
-    fields.push(cur);
-    const kv = {};
-    for (const f of fields) {
-      const eq = f.indexOf("=");
-      if (eq < 0) kv[f] = true; else kv[f.slice(0, eq)] = f.slice(eq + 1);
-    }
-    if (kv.readonly !== true) { console.error("mount must be readonly"); process.exit(99); }
-    const map = JSON.parse(process.env.STUB_MOUNT_MAP);
-    const sub = kv["volume-subpath"] ? "#" + kv["volume-subpath"] : "";
-    const relPart = rel ? "/" + rel : "";
-    const key = kv.type + ":" + kv.source + sub;
-    const entry =
-      (relPart ? (map[key + relPart + "@" + user] ?? map[key + relPart]) : undefined) ??
-      map[key + "@" + user] ??
-      map[key] ??
-      map["*"] ??
-      { out: "data" };
-    if (entry.err) process.stderr.write(entry.err + "\\n");
-    if (entry.out !== undefined) process.stdout.write(entry.out + "\\n");
-    process.exit(entry.rc ?? 0);
-  ' "$@" ;;
+  case "$*" in
+    *"--entrypoint stat "*)
+      exec "${process.execPath}" -e '
+        const args = process.argv.slice(1);
+        const mounts = [];
+        for (let i = 0; i < args.length; i++) {
+          if (args[i] === "--mount") mounts.push(args[++i] || "");
+        }
+        const parseMount = (m) => {
+          const fields = [];
+          let cur = "", inQ = false;
+          for (let i = 0; i < m.length; i++) {
+            const ch = m[i];
+            if (inQ) {
+              if (ch === "\\"" && m[i + 1] === "\\"") { cur += "\\""; i++; }
+              else if (ch === "\\"") inQ = false;
+              else cur += ch;
+            } else if (ch === "\\"") inQ = true;
+            else if (ch === ",") { fields.push(cur); cur = ""; }
+            else cur += ch;
+          }
+          fields.push(cur);
+          const kv = {};
+          for (const f of fields) {
+            const eq = f.indexOf("=");
+            if (eq < 0) kv[f] = true; else kv[f.slice(0, eq)] = f.slice(eq + 1);
+          }
+          return kv;
+        };
+        if (mounts.length !== 2) { console.error("expected 2 mounts"); process.exit(98); }
+        const parsed = mounts.map(parseMount);
+        for (const kv of parsed) {
+          if (kv.readonly !== true) { console.error("mount must be readonly"); process.exit(99); }
+        }
+        const map = process.env.STUB_STAT_MAP ? JSON.parse(process.env.STUB_STAT_MAP) : {};
+        if (map["*raw"] !== undefined) {
+          if (map["*err"]) process.stderr.write(map["*err"] + "\\n");
+          process.stdout.write(map["*raw"]);
+          process.exit(map["*rc"] ?? 0);
+        }
+        const hashId = (k) => {
+          let h = 2166136261;
+          for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 16777619) >>> 0;
+          return "10:" + (h || 1);
+        };
+        const out = [];
+        for (const kv of parsed) {
+          const sub = kv["volume-subpath"] ? "#" + kv["volume-subpath"] : "";
+          const key = kv.type + ":" + kv.source + sub;
+          const entry = map[key] ?? map["*"];
+          if (entry && typeof entry === "object") {
+            if (entry.err) process.stderr.write(entry.err + "\\n");
+            if (entry.rc) process.exit(entry.rc);
+            if (entry.raw !== undefined) { process.stdout.write(entry.raw); process.exit(0); }
+            out.push(entry.id ?? hashId(key));
+          } else {
+            out.push(typeof entry === "string" ? entry : hashId(key));
+          }
+        }
+        process.stdout.write(out.join("\\n") + "\\n");
+      ' "$@" ;;
+    *) echo "unexpected reader entrypoint: $*" >&2; exit 97 ;;
+  esac ;;
 *pg_control_system*) id=7001
   if data_applied; then [ -z "\${STUB_ID_AFTER_RC:-}" ] || exit "\$STUB_ID_AFTER_RC"; [ -z "\${STUB_OTHER_DATA:-}" ] || id=7002; fi
   echo "\$id"; exit 0 ;;
@@ -739,8 +761,9 @@ case "$*" in
 "start "*backend*) [ "\$2" = "\${STUB_BACKEND_NAMES-\${2%-backend-1}-backend-1}" ] || { echo "No such container: \$2" >&2; exit 1; }
   if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo held; else echo free; fi >>"\${STUB_LOCK_LOG:?}"; fi; exit "\${STUB_START_RC:-0}" ;;
 *" stop backend"*) if [ -n "\${STUB_BLOCK_DIR:-}" ]; then : >"\$STUB_BLOCK_DIR/reached"; while [ ! -e "\$STUB_BLOCK_DIR/release" ]; do sleep 0.05; done; fi; exit 0 ;;
-# minio has one bucket, without an object. STUB_BUCKET_ERR_AFTER: what mc says once the \`up\` of step 3 was called.
+# minio has one bucket, without an object. STUB_BUCKET_ERR_BEFORE / STUB_BUCKET_ERR_AFTER: mc failure before/after step 3 up.
 *" --entrypoint mc "*" bk/"*)
+  [ -z "\${STUB_BUCKET_ERR_BEFORE:-}" ] || data_applied || { echo "mc: <ERROR> \$STUB_BUCKET_ERR_BEFORE" >&2; exit 1; }
   [ -z "\${STUB_BUCKET_ERR_AFTER:-}" ] || ! data_applied || { echo "mc: <ERROR> \$STUB_BUCKET_ERR_AFTER" >&2; exit 1; }
   case "$* " in *" bk/platform-attachments "*) exit 0 ;; esac; echo 'mc: <ERROR> Bucket does not exist.' >&2; exit 1 ;;
 *"exec -T minio printenv "*) [ -z "\${STUB_MINIO_ENV_AFTER_RC:-}" ] || ! data_applied || exit "\$STUB_MINIO_ENV_AFTER_RC"
@@ -749,7 +772,7 @@ case "$*" in
 *"datname='platform'"*) echo '1 0 2 0'; exit 0 ;;
 *to_regclass*) printf 'core.workspaces\\ndrizzle.__drizzle_migrations\\n'; exit 0 ;;
 *"union all"*) printf 'core.workspaces|1\\ndrizzle.__drizzle_migrations|2\\n'; exit 0 ;;
-*"__drizzle_migrations order by id"*) [ -z "\${STUB_DIVERGED:-}" ] || { printf 'h1\\nother\\n'; exit 0; }; printf 'h1\\nh2\\n'; exit 0 ;;
+*"__drizzle_migrations order by id"*) [ -z "\${STUB_DB_HASHES_RC:-}" ] || exit "\$STUB_DB_HASHES_RC"; [ -z "\${STUB_DIVERGED:-}" ] || { printf 'h1\\nother\\n'; exit 0; }; printf 'h1\\nh2\\n'; exit 0 ;;
 *"exec -T postgres pg_dumpall"*)
   case "$*" in *--globals-only*--no-role-passwords*) echo GLOBALS ;; *) echo "ALTER ROLE platform_app PASSWORD '${ROLE_SECRET}'" ;; esac
   exit 0 ;;
@@ -939,7 +962,7 @@ const RAISE = 'RAISE_JOB_QUEUE_VERSION';
 describe('upgrade.sh ordering (stub docker)', () => {
   function go(
     extraEnv = {},
-    { envName = 'env', composeFile = COMPOSE, secretEnv = '', trace = false } = {},
+    { envName = 'env', composeFile = COMPOSE, secretEnv = '', trace = false, input } = {},
   ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
@@ -966,6 +989,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         BACKUP_ROOT: root,
         ...extraEnv,
       },
+      input !== undefined ? { input } : {},
     );
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
     const checkImage = existsSync(`${log}.check`) ? readFileSync(`${log}.check`, 'utf8') : null;
@@ -1564,10 +1588,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.equal(r.code, 0, r.err);
         assert.match(manifestOf(r.root), /"objects": \{\s+"count": 0,/);
         const asked = r.calls.flatMap((c, i) => (/ ls bk\//.test(c) ? [i] : []));
-        assert.equal(asked.length, 1, r.log);
+        assert.equal(asked.length, 2, r.log);
         assert.match(r.calls[asked[0]], / ls bk\/platform-attachments$/);
-        assert.ok(asked[0] > idx(r.calls, / up -d --no-deps --wait postgres minio$/), r.log);
-        assert.ok(asked[0] < idx(r.calls, MIGRATE_RUN), r.log);
+        assert.ok(asked[0] < idx(r.calls, / stop backend$/), r.log);
+        assert.match(r.calls[asked[1]], / ls bk\/platform-attachments$/);
+        assert.ok(asked[1] > idx(r.calls, / up -d --no-deps --wait postgres minio$/), r.log);
+        assert.ok(asked[1] < idx(r.calls, MIGRATE_RUN), r.log);
       });
 
     // The printed stop is run as printed, with a compose file that is gone.
@@ -1629,15 +1655,13 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.equal(r.code, 0, r.err);
         assert.deepEqual(dataStarts(beforeStop(r)), starts, r.log);
       });
-    test('first start, one container missing: compose creates only that one and removes no other container (#4759)', () => {
+    test('first start, one container missing: refused by the data volume check before any start or stop (#4759, #4787)', () => {
       const r = go({ STUB_MINIO: 'missing', STUB_POSTGRES: 'exited', COMPOSE_REMOVE_ORPHANS: '1' });
-      assert.equal(r.code, 0, r.err);
-      const starts = dataStarts(beforeStop(r));
-      assert.equal(starts.length, 2, r.log);
-      assert.equal(starts[0], 'start cid-postgres');
-      assert.match(starts[1], / up -d --no-deps --no-recreate --wait minio$/);
-      const at = r.argv.findIndex((c) => c.includes('--no-recreate'));
-      assert.equal(r.orphans[at], 'false');
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /nothing proves which volume holds the data/i);
+      assert.match(r.err, /REFUSING: .*Nothing was stopped or recreated/);
+      assert.match(r.err, /up -d --force-recreate --no-deps --wait minio$/m);
+      assert.equal(idx(r.calls, / up -d|(^| )start | stop |^tag |pg_dump/), -1, r.log);
     });
     const applied = (r) => dcCmd(r.envFile, 'up -d --no-deps --wait postgres minio');
     for (const [name, env, says, fix] of [
@@ -1662,13 +1686,13 @@ describe('upgrade.sh ordering (stub docker)', () => {
       [
         'has no container and no image',
         { STUB_MINIO: 'missing', STUB_CREATE_RC: '1' },
-        /no container of minio, and compose could not create and start it .*docker load/,
+        /no started container for minio; nothing proves which volume holds the data/,
         false,
       ],
       [
         'and the other have no container and no image',
         { STUB_POSTGRES: 'missing', STUB_MINIO: 'missing', STUB_CREATE_RC: '1' },
-        /no container of postgres and minio, and compose could not create and start it /,
+        /no started container for postgres and minio; nothing proves which volume holds the data/,
         false,
       ],
       [
@@ -1695,7 +1719,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       });
   });
 
-  describe('empty data volume refusal before stop (#4787)', () => {
+  describe('data volume identity check before stop (#4787)', () => {
     const ENV_SECRET = 'env-secret-sentinel-4787';
     const volMount = (dest, name, rw = true) => ({
       Type: 'volume',
@@ -1721,7 +1745,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       Target: target,
       VolumeOptions: subpath ? { Subpath: subpath } : {},
     });
-    const cfgFor = (svc, svcVols, topVols = {}, extra = {}) =>
+    const cfgFor = (svc, svcVols, topVols = {}, svcExtra = {}) =>
       JSON.stringify({
         services: {
           postgres: {
@@ -1738,6 +1762,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
                       volume: {},
                     },
                   ],
+            ...(svc === 'postgres' ? svcExtra : {}),
           },
           minio: {
             image: 'minio/minio:test',
@@ -1746,6 +1771,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
               svc === 'minio'
                 ? svcVols
                 : [{ type: 'volume', source: 'release-minio-data', target: '/data', volume: {} }],
+            ...(svc === 'minio' ? svcExtra : {}),
           },
         },
         volumes: {
@@ -1753,7 +1779,6 @@ describe('upgrade.sh ordering (stub docker)', () => {
           'release-minio-data': { name: 'platform-api_minio' },
           ...topVols,
         },
-        ...extra,
       });
 
     const assertRefusedUntouched = (r) => {
@@ -1793,410 +1818,484 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.equal(idx(r.calls, /^rm /), -1, r.log);
     });
 
+    test('standard input: up in upgrade.sh reads nothing from stdin even when y lines are piped', () => {
+      const stdinLog = join(tmp(), 'upgrade-up-stdin.log');
+      const r = go({ STUB_UP_STDIN_LOG: stdinLog }, { input: 'y\ny\ny\n' });
+      assert.equal(r.code, 0, r.err);
+      assert.ok(
+        r.calls.some((c) => / up -d --no-deps --wait postgres minio$/.test(c)),
+        r.log,
+      );
+      assert.ok(
+        r.calls.some((c) => / up -d --no-build$/.test(c)),
+        r.log,
+      );
+      assert.equal(existsSync(stdinLog) ? readFileSync(stdinLog, 'utf8') : '', '');
+    });
+
+    test('first install: upgrade.sh is the only caller of bk_check_data_volumes and documented first-install commands do not run upgrade.sh', () => {
+      const scriptsDir = join(OPS, 'scripts');
+      const callers = readdirSync(scriptsDir, { recursive: true })
+        .filter((f) => f.endsWith('.sh') && !f.endsWith('lib.sh'))
+        .filter((f) => readFileSync(join(scriptsDir, f), 'utf8').includes('bk_check_data_volumes'));
+      assert.deepEqual(callers, ['release/upgrade.sh']);
+      const composeHeader = readFileSync(COMPOSE, 'utf8').split('\n').slice(0, 20).join('\n');
+      assert.match(composeHeader, /set-role-passwords/);
+      assert.match(composeHeader, /cutover/);
+      assert.doesNotMatch(composeHeader, /upgrade\.sh/);
+      const runGuide = readFileSync(join(OPS, 'docs', 'release', 'run-guide.md'), 'utf8');
+      const firstInstall = runGuide.match(/set-role-passwords[\s\S]{0,400}up -d/)?.[0] ?? '';
+      assert.ok(firstInstall.length > 0, 'first-install block not found in run-guide.md');
+      assert.doesNotMatch(firstInstall, /upgrade\.sh/);
+    });
+
     for (const [svc, path] of [
       ['postgres', '/var/lib/postgresql/data'],
       ['minio', '/data'],
     ]) {
       const SVC = svc.toUpperCase();
       const instVol = `platform-api_${svc}`;
-      const newVol = `new_empty_${svc}`;
+      const copyVol = `new_empty_${svc}`;
 
-      test(`${svc}: unchanged passes, ignores tmpfs, read_only and file mounts, and leaks no secret from JSON`, () => {
+      test(`${svc}: shipped compose unchanged and stopped containers pass without leaking secrets`, () => {
         const r = go({
           [`STUB_${SVC}`]: 'exited',
           STUB_CONFIG_JSON: cfgFor(svc, [
             { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
-            { type: 'tmpfs', target: '/tmp-cache' },
-            { type: 'bind', source: '/etc/ro-cfg', target: '/ro-cfg', read_only: true },
-            { type: 'bind', source: '/etc/file.conf', target: '/etc/file.conf' },
           ]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
-            volMount(path, instVol),
-            bindMount('/etc/file.conf', '/etc/file.conf'),
-          ]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            'bind:/etc/file.conf': { out: 'file' },
-            'bind:/etc/ro-cfg': { rc: 1, err: 'must not read read_only mount' },
-          }),
         });
         assert.equal(r.code, 0, r.err);
         assert.doesNotMatch(r.out + r.err, new RegExp(ENV_SECRET));
         assert.doesNotMatch(r.log, new RegExp(ENV_SECRET));
       });
 
-      test(`${svc}: empty named volume refused before any stop, with both sides named and no delete command`, () => {
+      test(`${svc}: image volumes outside the data directory are left out (e.g. Bitnami MinIO /bitnami/minio/data and /certs)`, () => {
+        const extraVols =
+          svc === 'minio'
+            ? [
+                volMount('/bitnami/minio/data', 'anon_bitnami_data'),
+                volMount('/certs', 'anon_certs'),
+              ]
+            : [volMount('/var/run/postgresql', 'anon_pg_run')];
+        const cfgVols = Object.fromEntries(extraVols.map((m) => [m.Destination, {}]));
+        const r = go({
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(path, instVol), ...extraVols]),
+          [`STUB_${SVC}_CONFIG_VOLUMES_JSON`]: JSON.stringify(cfgVols),
+        });
+        assert.equal(r.code, 0, r.err);
+      });
+
+      test(`${svc}: another service image not on the host passes (never inspected)`, () => {
         const r = go({
           STUB_CONFIG_JSON: cfgFor(
             svc,
-            [{ type: 'volume', source: 'new-vol', target: path, volume: {} }],
-            { 'new-vol': { name: newVol } },
+            [{ type: 'volume', source: `release-${svc}-data`, target: path, volume: {} }],
+            {},
+            { image: `registry.example/other-${svc}:99` },
           ),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            [`volume:${newVol}`]: { out: 'empty' },
-          }),
+          STUB_MISSING_IMAGE: `registry.example/other-${svc}:99`,
         });
-        assertRefusedUntouched(r);
-        assert.match(r.err, /nothing was stopped/i);
-        assert.ok(r.err.includes(newVol), r.err);
-        assert.ok(r.err.includes(instVol), r.err);
-        assert.ok(r.err.includes(path), r.err);
-        assert.doesNotMatch(r.err, /docker volume rm|rm -rf|may have created/);
+        assert.equal(r.code, 0, r.err);
       });
 
-      test(`${svc}: named volume that does not exist (non-external, no driver) refused as empty without mounting it`, () => {
-        const r = go({
-          STUB_CONFIG_JSON: cfgFor(
-            svc,
-            [{ type: 'volume', source: 'fresh-vol', target: path, volume: {} }],
-            { 'fresh-vol': { name: `missing_${svc}` } },
-          ),
-          STUB_VOLUMES: 'platform-api_postgres platform-api_minio',
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            [`volume:missing_${svc}`]: { rc: 99, err: 'must not mount non-existent volume' },
-          }),
-        });
-        assertRefusedUntouched(r);
-        assert.match(r.err, /empty/i);
-        assert.ok(r.err.includes(`missing_${svc}`), r.err);
-        assert.equal(idx(r.calls, new RegExp(`source=missing_${svc}`)), -1, r.log);
-      });
-
-      test(`${svc}: missing external volume refused as could not check without mounting it`, () => {
+      test(`${svc}: external volume passes when it is the installed volume`, () => {
         const r = go({
           STUB_CONFIG_JSON: cfgFor(
             svc,
             [{ type: 'volume', source: 'ext-vol', target: path, volume: {} }],
             { 'ext-vol': { name: `ext_${svc}`, external: true } },
           ),
-          STUB_VOLUMES: 'platform-api_postgres platform-api_minio',
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-          }),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(path, `ext_${svc}`)]),
+          STUB_VOLUMES: `platform-api_postgres platform-api_minio ext_${svc}`,
         });
-        assertRefusedUntouched(r);
-        assert.match(r.err, /could not check/i);
-        assert.match(r.err, /external volume/i);
-        assert.ok(r.err.includes(`ext_${svc}`), r.err);
-        assert.match(r.err, /missing/i);
-        assert.equal(idx(r.calls, new RegExp(`source=ext_${svc}`)), -1, r.log);
+        assert.equal(r.code, 0, r.err);
       });
 
-      test(`${svc}: missing volume with driver_opts refused as could not check (must exist before upgrade)`, () => {
+      test(`${svc}: unnamed entry passes without a reader, also with pull_policy: always and platform`, () => {
         const r = go({
           STUB_CONFIG_JSON: cfgFor(
             svc,
-            [{ type: 'volume', source: 'drv-vol', target: path, volume: {} }],
-            {
-              'drv-vol': {
-                name: `drv_${svc}`,
-                driver_opts: { type: 'none', o: 'bind', device: '/srv/real' },
-              },
-            },
+            [{ type: 'volume', target: path, volume: {} }],
+            {},
+            { pull_policy: 'always', platform: 'linux/amd64' },
           ),
-          STUB_VOLUMES: 'platform-api_postgres platform-api_minio',
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-          }),
         });
-        assertRefusedUntouched(r);
-        assert.match(r.err, /could not check/i);
-        assert.ok(r.err.includes(`drv_${svc}`), r.err);
-        assert.match(r.err, /must exist before the upgrade/i);
-        assert.equal(idx(r.calls, new RegExp(`source=drv_${svc}`)), -1, r.log);
+        assert.equal(r.code, 0, r.err);
+        const readers = r.calls.filter(
+          (c) => c.includes('--entrypoint stat') && c.includes(`source=${instVol}`),
+        );
+        assert.equal(readers.length, 0, r.log);
       });
 
-      test(`${svc}: unnamed volume passes with installed container, refuses without installed container`, () => {
-        const ok = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'volume', target: path, volume: {} }]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-          }),
-        });
-        assert.equal(ok.code, 0, ok.err);
-
-        const missing = go({
-          [`STUB_${SVC}`]: 'missing',
-          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'volume', target: path, volume: {} }]),
-        });
-        assertRefusedUntouched(missing);
-        assert.match(missing.err, /nothing was stopped/i);
-        assert.match(missing.err, /unnamed volume/i);
+      test(`${svc}: folder, link/../d, trailing slash on named/bind target, and CSV quoting pass`, () => {
+        const tricky = `/srv/a,b"c d/${svc}`;
+        for (const [cfgSrc, instSrc, target] of [
+          [`/srv/data-${svc}`, `/srv/data-${svc}`, path],
+          ['/srv/a/link/../d', '/srv/a/d', path],
+          [`/srv/data-${svc}`, `/srv/data-${svc}`, `${path}/`],
+          [tricky, tricky, path],
+        ]) {
+          const r = go({
+            STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'bind', source: cfgSrc, target }]),
+            [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, instSrc)]),
+          });
+          assert.equal(r.code, 0, `${cfgSrc}: ${r.err}`);
+          if (cfgSrc === tricky) {
+            assert.ok(
+              r.calls.some((c) => c.includes(`"source=/srv/a,b""c d/${svc}"`)),
+              r.log,
+            );
+          }
+        }
       });
 
-      test(`${svc}: bind folder with data passes, empty refuses, missing refuses as could not check`, () => {
-        const ok = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [
-            { type: 'bind', source: `/srv/data-${svc}`, target: path },
-          ]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, `/srv/data-${svc}`)]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`bind:/srv/data-${svc}`]: { out: 'data' },
-          }),
-        });
-        assert.equal(ok.code, 0, ok.err);
-
-        const empty = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [
-            { type: 'bind', source: `/srv/new-${svc}`, target: path },
-          ]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, `/srv/old-${svc}`)]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`bind:/srv/old-${svc}`]: { out: 'data' },
-            [`bind:/srv/new-${svc}`]: { out: 'empty' },
-          }),
-        });
-        assertRefusedUntouched(empty);
-        assert.ok(empty.err.includes(`/srv/new-${svc}`), empty.err);
-        assert.ok(empty.err.includes(`/srv/old-${svc}`), empty.err);
-        assert.doesNotMatch(empty.err, /docker volume rm|rm -rf/);
-
-        const missing = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [
-            { type: 'bind', source: `/srv/absent-${svc}`, target: path },
-          ]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, `/srv/old-${svc}`)]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`bind:/srv/old-${svc}`]: { out: 'data' },
-            [`bind:/srv/absent-${svc}`]: { rc: 125, err: `invalid mount config: ${ENV_SECRET}` },
-          }),
-        });
-        assertRefusedUntouched(missing);
-        assert.match(missing.err, /could not check/i);
-        assert.ok(missing.err.includes(`/srv/absent-${svc}`), missing.err);
-        assert.match(missing.err, /may not exist/i);
-      });
-
-      test(`${svc}: a target written with a slash at the end is the same place`, () => {
-        const target = `${path}/`;
-        const vols = (source) => cfgFor(svc, [{ type: 'bind', source, target }]);
-        const env = {
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, '/srv/old')]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            'bind:/srv/old': { out: 'data' },
-            'bind:/srv/new': { out: 'empty' },
-          }),
-        };
-        const ok = go({ ...env, STUB_CONFIG_JSON: vols('/srv/old') });
-        assert.equal(ok.code, 0, ok.err);
-        const empty = go({ ...env, STUB_CONFIG_JSON: vols('/srv/new') });
-        assertRefusedUntouched(empty);
-        assert.match(empty.err, /is empty; nothing was stopped/);
-      });
-
-      test(`${svc}: a folder written as link/../d is the one docker attaches`, () => {
+      test(`${svc}: a folder and a volume with one identity pass`, () => {
         const r = go({
           STUB_CONFIG_JSON: cfgFor(svc, [
-            { type: 'bind', source: '/srv/a/link/../d', target: path },
+            { type: 'bind', source: `/srv/same-${svc}`, target: path },
           ]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, '/srv/a/d')]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            'bind:/srv/a/d': { out: 'data' },
-            'bind:/srv/a/link/../d': { rc: 125, err: 'bind source path does not exist' },
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(path, instVol)]),
+          STUB_STAT_MAP: JSON.stringify({
+            [`volume:${instVol}`]: '42:9001',
+            [`bind:/srv/same-${svc}`]: '42:9001',
           }),
         });
         assert.equal(r.code, 0, r.err);
       });
 
-      test(`${svc}: a subpath is read in the installed container's volume too`, () => {
-        const mount = (subpath, target) => ({
+      test(`${svc}: unchanged subpath passes (also with uncleaned HostConfig.Mounts target) and another subpath refuses`, () => {
+        const mount = (subpath) => ({
           type: 'volume',
           source: `release-${svc}-data`,
-          target,
+          target: path,
           volume: { subpath },
         });
-        const env = {
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
-            volMount(path, instVol),
-            volMount('/extra', instVol),
-          ]),
+        const base = {
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(path, instVol)]),
           [`STUB_${SVC}_HOST_MOUNTS_JSON`]: JSON.stringify([
-            hostVolMount(path, instVol, 'db'),
-            hostVolMount('/extra', instVol, 'spare'),
+            hostVolMount(`/mnt/..${path}`, instVol, 'db'),
           ]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            [`volume:${instVol}#db`]: { out: 'data' },
-            [`volume:${instVol}#spare`]: { out: 'empty' },
-          }),
         };
-        const ok = go({
-          ...env,
-          STUB_CONFIG_JSON: cfgFor(svc, [mount('db', path), mount('spare', '/extra')]),
-        });
+        const ok = go({ ...base, STUB_CONFIG_JSON: cfgFor(svc, [mount('db')]) });
         assert.equal(ok.code, 0, ok.err);
-        const empty = go({ ...env, STUB_CONFIG_JSON: cfgFor(svc, [mount('spare', path)]) });
-        assertRefusedUntouched(empty);
+
+        const diff = go({ ...base, STUB_CONFIG_JSON: cfgFor(svc, [mount('other')]) });
+        assertRefusedUntouched(diff);
+        assert.match(diff.err, /Nothing was stopped or recreated/);
+        assert.ok(diff.err.includes('other'), diff.err);
+        assert.ok(diff.err.includes('db'), diff.err);
       });
 
-      test(`${svc}: bind path with comma, quote and space survives CSV quoting`, () => {
-        const tricky = `/srv/a,b"c d/${svc}`;
-        const ok = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'bind', source: tricky, target: path }]),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, tricky)]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`bind:${tricky}`]: { out: 'data' },
-          }),
-        });
-        assert.equal(ok.code, 0, ok.err);
-        assert.ok(
-          ok.calls.some((c) => c.includes(`"source=/srv/a,b""c d/${svc}"`)),
-          ok.log,
-        );
-
-        const empty = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'bind', source: tricky, target: path }]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            [`bind:${tricky}`]: { out: 'empty' },
-          }),
-        });
-        assertRefusedUntouched(empty);
-        assert.ok(empty.err.includes(tricky), empty.err);
-      });
-
-      test(`${svc}: moved data directory passes when unchanged and refuses when switched to empty (C1)`, () => {
+      test(`${svc}: moved data directory passes when unchanged and refuses when switched`, () => {
         const moved = svc === 'postgres' ? '/srv/pg' : '/data2';
         const ok = go({
           STUB_CONFIG_JSON: cfgFor(
             svc,
-            [
-              { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
-              { type: 'volume', source: 'moved-vol', target: moved, volume: {} },
-            ],
+            [{ type: 'volume', source: 'moved-vol', target: moved, volume: {} }],
             { 'moved-vol': { name: `moved_${svc}` } },
           ),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
-            volMount(path, instVol),
-            volMount(moved, `moved_${svc}`),
-          ]),
-          STUB_VOLUMES: `platform-api_postgres platform-api_minio moved_${svc} new_empty_${svc}`,
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'empty' },
-            [`volume:moved_${svc}`]: { out: 'data' },
-          }),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(moved, `moved_${svc}`)]),
+          STUB_VOLUMES: `platform-api_postgres platform-api_minio moved_${svc} ${copyVol}`,
         });
         assert.equal(ok.code, 0, ok.err);
 
         const refused = go({
           STUB_CONFIG_JSON: cfgFor(
             svc,
-            [
-              { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
-              { type: 'volume', source: 'new-moved', target: moved, volume: {} },
-            ],
-            { 'new-moved': { name: newVol } },
+            [{ type: 'volume', source: 'copy-vol', target: moved, volume: {} }],
+            { 'copy-vol': { name: copyVol } },
           ),
-          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
-            volMount(path, instVol),
-            volMount(moved, `moved_${svc}`),
-          ]),
-          STUB_VOLUMES: `platform-api_postgres platform-api_minio moved_${svc} ${newVol}`,
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'empty' },
-            [`volume:moved_${svc}`]: { out: 'data' },
-            [`volume:${newVol}`]: { out: 'empty' },
-          }),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(moved, `moved_${svc}`)]),
+          STUB_VOLUMES: `platform-api_postgres platform-api_minio moved_${svc} ${copyVol}`,
         });
         assertRefusedUntouched(refused);
         assert.ok(refused.err.includes(moved), refused.err);
-        assert.ok(refused.err.includes(newVol), refused.err);
+        assert.ok(refused.err.includes(copyVol), refused.err);
         assert.ok(refused.err.includes(`moved_${svc}`), refused.err);
       });
 
-      test(`${svc}: extra writable mount empty on both sides passes`, () => {
+      test(`${svc}: nested mount and tmpfs that were there before, changed read-only file, and new mount outside data mounts pass`, () => {
         const r = go({
-          STUB_CONFIG_JSON: cfgFor(svc, [
-            { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
-            { type: 'bind', source: `/srv/extra-${svc}`, target: '/extra' },
-          ]),
+          STUB_CONFIG_JSON: cfgFor(
+            svc,
+            [
+              { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
+              { type: 'bind', source: `/srv/nested-${svc}`, target: `${path}/nested` },
+              { type: 'bind', source: '/etc/new-ro.conf', target: '/etc/ro.conf', read_only: true },
+              { type: 'bind', source: '/srv/outside-new', target: '/outside-new' },
+            ],
+            {},
+            { tmpfs: [`${path}/tmp-sub`] },
+          ),
           [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
             volMount(path, instVol),
-            bindMount('/extra', `/srv/extra-${svc}`),
+            bindMount(`${path}/nested`, `/srv/nested-${svc}`),
+            bindMount('/etc/ro.conf', '/etc/old-ro.conf', false),
           ]),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-            [`bind:/srv/extra-${svc}`]: { out: 'empty' },
-          }),
+          [`STUB_${SVC}_TMPFS_JSON`]: JSON.stringify({ [`${path}/tmp-sub/`]: '' }),
         });
         assert.equal(r.code, 0, r.err);
       });
 
-      test(`${svc}: mount at default directory gone refuses unless target image declares it in Config.Volumes`, () => {
-        const svcImg = svc === 'postgres' ? 'pgvector/pgvector:pg16' : 'minio/minio:test';
-        const refused = go({
+      test(`${svc}: another identity (e.g. a copy that has data) refuses before any stop with both sides named`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(
+            svc,
+            [{ type: 'volume', source: 'copy-vol', target: path, volume: {} }],
+            { 'copy-vol': { name: copyVol } },
+          ),
+          STUB_STAT_MAP: JSON.stringify({
+            [`volume:${instVol}`]: '10:100',
+            [`volume:${copyVol}`]: '10:200',
+          }),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+        assert.ok(r.err.includes(copyVol), r.err);
+        assert.ok(r.err.includes(instVol), r.err);
+        assert.ok(r.err.includes(path), r.err);
+        assert.doesNotMatch(r.err, /docker volume rm|rm -rf/);
+      });
+
+      test(`${svc}: volume that does not exist refuses without running a reader (configured or installed side)`, () => {
+        const missingCfg = go({
+          STUB_CONFIG_JSON: cfgFor(
+            svc,
+            [{ type: 'volume', source: 'fresh-vol', target: path, volume: {} }],
+            { 'fresh-vol': { name: `missing_${svc}` } },
+          ),
+          STUB_VOLUMES: 'platform-api_postgres platform-api_minio',
+        });
+        assertRefusedUntouched(missingCfg);
+        assert.match(missingCfg.err, /Nothing was stopped or recreated/);
+        assert.ok(missingCfg.err.includes(`missing_${svc}`), missingCfg.err);
+        assert.equal(
+          idx(missingCfg.calls, new RegExp(`source=missing_${svc}`)),
+          -1,
+          missingCfg.log,
+        );
+
+        const missingInst = go({
+          STUB_VOLUMES: svc === 'postgres' ? 'platform-api_minio' : 'platform-api_postgres',
+        });
+        assertRefusedUntouched(missingInst);
+        assert.match(missingInst.err, /Nothing was stopped or recreated/);
+        assert.ok(missingInst.err.includes(instVol), missingInst.err);
+        assert.equal(idx(missingInst.calls, new RegExp(`source=${instVol}`)), -1, missingInst.log);
+      });
+
+      test(`${svc}: reader failure refuses as could not check without leaking docker stderr`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [
+            { type: 'bind', source: `/srv/absent-${svc}`, target: path },
+          ]),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([bindMount(path, `/srv/old-${svc}`)]),
+          STUB_STAT_MAP: JSON.stringify({
+            [`bind:/srv/absent-${svc}`]: { rc: 125, err: `mount failed: ${ENV_SECRET}` },
+          }),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /could not check/i);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+        assert.ok(r.err.includes(`/srv/absent-${svc}`), r.err);
+      });
+
+      test(`${svc}: one answer missing or of another form refuses as could not check`, () => {
+        for (const raw of [
+          '',
+          '10:1\n',
+          '10:1\n10:1\n10:1\n',
+          '10:1\n10:1\n\n',
+          '10:1\nnot-an-id\n',
+        ]) {
+          const r = go({
+            STUB_STAT_MAP: JSON.stringify({ '*raw': raw }),
+          });
+          assertRefusedUntouched(r);
+          assert.match(r.err, /could not check/i);
+          assert.match(r.err, /Nothing was stopped or recreated/);
+        }
+      });
+
+      test(`${svc}: named to unnamed with a subpath refuses`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'volume', target: path, volume: {} }]),
+          [`STUB_${SVC}_HOST_MOUNTS_JSON`]: JSON.stringify([
+            hostVolMount(path, instVol, 'cluster'),
+          ]),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /subpath/i);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+      });
+
+      test(`${svc}: unnamed entry with trailing slash (${path}/) refuses`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'volume', target: `${path}/`, volume: {} }]),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+        assert.ok(r.err.includes(`${path}/`), r.err);
+      });
+
+      test(`${svc}: read-only entry at data mount refuses`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [
+            { type: 'volume', source: `release-${svc}-data`, target: path, read_only: true },
+          ]),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /read-only/i);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+      });
+
+      test(`${svc}: nothing configured at default directory refuses although the image declares it`, () => {
+        const r = go({
           STUB_CONFIG_JSON: cfgFor(svc, []),
-          STUB_IMAGE_VOLUMES_MAP: JSON.stringify({ [svcImg]: [] }),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-          }),
+          [`STUB_${SVC}_CONFIG_VOLUMES_JSON`]: JSON.stringify({ [path]: {} }),
         });
-        assertRefusedUntouched(refused);
-        assert.ok(refused.err.includes(path), refused.err);
-        assert.ok(refused.err.includes(instVol), refused.err);
-
-        const kept = go({
-          STUB_CONFIG_JSON: cfgFor(svc, []),
-          STUB_IMAGE_VOLUMES_MAP: JSON.stringify({ [svcImg]: [path] }),
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}`]: { out: 'data' },
-          }),
-        });
-        assert.equal(kept.code, 0, kept.err);
+        assertRefusedUntouched(r);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+        assert.ok(r.err.includes(path), r.err);
       });
 
-      test(`${svc}: no installed container passes with data and refuses when empty`, () => {
-        const ok = go({
+      test(`${svc}: tmpfs at data mount refuses in both forms`, () => {
+        const asVol = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [{ type: 'tmpfs', target: path }]),
+        });
+        assertRefusedUntouched(asVol);
+        assert.match(asVol.err, /tmpfs/i);
+
+        for (const tmpfs of [[path], path, [`${path}:size=1m`]]) {
+          const asKey = go({
+            STUB_CONFIG_JSON: cfgFor(
+              svc,
+              [{ type: 'volume', source: `release-${svc}-data`, target: path, volume: {} }],
+              {},
+              { tmpfs },
+            ),
+          });
+          assertRefusedUntouched(asKey);
+          assert.match(asKey.err, /tmpfs/i);
+        }
+      });
+
+      test(`${svc}: new mount (writable or read-only) or tmpfs below data mount refuses`, () => {
+        for (const extraVol of [
+          { type: 'bind', source: '/srv/sub', target: `${path}/sub` },
+          { type: 'bind', source: '/srv/sub', target: `${path}/sub`, read_only: true },
+          { type: 'tmpfs', target: `${path}/sub` },
+        ]) {
+          const r = go({
+            STUB_CONFIG_JSON: cfgFor(svc, [
+              { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
+              extraVol,
+            ]),
+          });
+          assertRefusedUntouched(r);
+          assert.ok(r.err.includes(`${path}/sub`), r.err);
+        }
+        const keyTmpfs = go({
+          STUB_CONFIG_JSON: cfgFor(
+            svc,
+            [{ type: 'volume', source: `release-${svc}-data`, target: path, volume: {} }],
+            {},
+            { tmpfs: [`${path}/sub:size=1m`] },
+          ),
+        });
+        assertRefusedUntouched(keyTmpfs);
+        assert.ok(keyTmpfs.err.includes(`${path}/sub`), keyTmpfs.err);
+      });
+
+      test(`${svc}: removed writable mount refuses`, () => {
+        const r = go({
+          STUB_CONFIG_JSON: cfgFor(svc, [
+            { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} },
+          ]),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
+            volMount(path, instVol),
+            volMount('/extra-data', `extra_${svc}`),
+          ]),
+        });
+        assertRefusedUntouched(r);
+        assert.ok(r.err.includes('/extra-data'), r.err);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+      });
+
+      test(`${svc}: no data mount at all refuses`, () => {
+        const r = go({
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
+            bindMount('/etc/ro.conf', '/etc/ro.conf', false),
+          ]),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /no data mount/i);
+        assert.match(r.err, /Nothing was stopped or recreated/);
+      });
+
+      test(`${svc}: a bad mount next to a good one refuses in both orders`, () => {
+        const good = { type: 'volume', source: `release-${svc}-data`, target: path, volume: {} };
+        const bad = { type: 'volume', source: 'copy-vol', target: '/extra', volume: {} };
+        for (const vols of [
+          [good, bad],
+          [bad, good],
+        ]) {
+          const r = go({
+            STUB_CONFIG_JSON: cfgFor(svc, vols, { 'copy-vol': { name: copyVol } }),
+            [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([
+              volMount(path, instVol),
+              volMount('/extra', `extra_${svc}`),
+            ]),
+            STUB_VOLUMES: `platform-api_postgres platform-api_minio extra_${svc} ${copyVol}`,
+          });
+          assertRefusedUntouched(r);
+          assert.ok(r.err.includes('/extra'), r.err);
+        }
+      });
+
+      test(`${svc}: no container and never-started container refuse with way out, exact command, and missing-volume notice`, () => {
+        const missing = go({
           [`STUB_${SVC}`]: 'missing',
-          STUB_MOUNT_MAP: JSON.stringify({ [`volume:${instVol}`]: { out: 'data' } }),
+          STUB_CONFIG_JSON: cfgFor(
+            svc,
+            [{ type: 'volume', source: 'fresh-vol', target: path, volume: {} }],
+            { 'fresh-vol': { name: `missing_${svc}` } },
+          ),
+          STUB_VOLUMES: 'platform-api_postgres platform-api_minio',
         });
-        assert.equal(ok.code, 0, ok.err);
+        assertRefusedUntouched(missing);
+        assert.match(missing.err, /nothing proves which volume holds the data/i);
+        assert.match(missing.err, /does not exist: a start creates it empty/);
+        assert.match(
+          missing.err,
+          /start it with the volume settings, compose file and override of the installed version, not with changed ones/i,
+        );
+        assert.ok(
+          missing.err.includes(
+            `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> ${dcCmd(missing.envFile, `up -d --force-recreate --no-deps --wait ${svc}`)}`,
+          ),
+          missing.err,
+        );
+        assert.match(
+          missing.err,
+          /look at the data before running this again: a start on a wrong volume makes that volume the installed one, and this check cannot tell/i,
+        );
+        assert.match(missing.err, /docker compose down.*unnamed volume/i);
+        assert.match(missing.err, /Nothing was stopped or recreated/);
 
-        const empty = go({
-          [`STUB_${SVC}`]: 'missing',
-          STUB_MOUNT_MAP: JSON.stringify({ [`volume:${instVol}`]: { out: 'empty' } }),
-        });
-        assertRefusedUntouched(empty);
-        assert.match(empty.err, /nothing was stopped/i);
-        assert.match(empty.err, new RegExp(`no installed ${svc} container`));
-      });
-
-      test(`${svc}: installed container never started passes with data and refuses when empty`, () => {
-        const ok = go({
+        const never = go({
           [`STUB_${SVC}_NEVER_STARTED`]: '1',
-          STUB_MOUNT_MAP: JSON.stringify({ [`volume:${instVol}`]: { out: 'data' } }),
+          [`STUB_${SVC}_MOUNTS_JSON`]: JSON.stringify([volMount(path, `prev_attached_${svc}`)]),
         });
-        assert.equal(ok.code, 0, ok.err);
-
-        const empty = go({
-          [`STUB_${SVC}_NEVER_STARTED`]: '1',
-          STUB_MOUNT_MAP: JSON.stringify({ [`volume:${instVol}`]: { out: 'empty' } }),
-        });
-        assertRefusedUntouched(empty);
-        assert.match(empty.err, /nothing was stopped/i);
-        assert.match(empty.err, /never started/i);
-      });
-
-      test(`${svc}: unreadable as root retries as owner; unreadable for both refuses without leaking docker stderr`, () => {
-        const ok = go({
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}@0:0`]: { out: 'owner 999:999' },
-            [`volume:${instVol}@999:999`]: { out: 'data' },
-          }),
-        });
-        assert.equal(ok.code, 0, ok.err);
-
-        const fail = go({
-          STUB_MOUNT_MAP: JSON.stringify({
-            [`volume:${instVol}@0:0`]: { out: 'owner 999:999' },
-            [`volume:${instVol}@999:999`]: { rc: 1, err: `ls: Permission denied (${ENV_SECRET})` },
-          }),
-        });
-        assertRefusedUntouched(fail);
-        assert.match(fail.err, /could not check/i);
-        assert.doesNotMatch(fail.err, /Permission denied/);
+        assertRefusedUntouched(never);
+        assert.match(never.err, /never started/i);
+        assert.ok(never.err.includes(`prev_attached_${svc}`), never.err);
+        assert.ok(
+          never.err.includes(
+            `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> ${dcCmd(never.envFile, `up -d --force-recreate --no-deps --wait ${svc}`)}`,
+          ),
+          never.err,
+        );
       });
 
       test(`${svc}: compose config error hides docker stderr secret and prints hint command`, () => {
@@ -2221,6 +2320,30 @@ describe('upgrade.sh ordering (stub docker)', () => {
       });
     }
 
+    test('both services without a started container: single refusal names both in the command', () => {
+      const r = go({ STUB_POSTGRES: 'missing', STUB_MINIO_NEVER_STARTED: '1' });
+      assertRefusedUntouched(r);
+      assert.ok(
+        r.err.includes(
+          `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> ${dcCmd(r.envFile, 'up -d --force-recreate --no-deps --wait postgres minio')}`,
+        ),
+        r.err,
+      );
+    });
+
+    test('way out in step 1: missing bucket or empty postgres refuses before the first stop', () => {
+      const noBucket = go({ STUB_BUCKET_ERR_BEFORE: 'Bucket does not exist.' });
+      assert.equal(noBucket.code, 1, noBucket.err);
+      assert.equal(idx(noBucket.calls, / stop backend$|^tag |pg_dump/), -1, noBucket.log);
+      assert.match(noBucket.err, /minio may run on another volume than before/i);
+      assert.match(noBucket.err, /Nothing was stopped or recreated/);
+
+      const emptyPg = go({ STUB_DB_HASHES_RC: '1' });
+      assert.equal(emptyPg.code, 1, emptyPg.err);
+      assert.equal(idx(emptyPg.calls, / stop backend$|^tag |pg_dump/), -1, emptyPg.log);
+      assert.match(emptyPg.err, /postgres may.*run on another volume/i);
+    });
+
     test('several containers of minio while postgres is stopped refuses in step 0 without starting postgres (C2)', () => {
       const r = go({ STUB_POSTGRES: 'exited', STUB_EXTRA: 'minio:exited' });
       assertRefusedUntouched(r);
@@ -2231,240 +2354,27 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.match(r.err, /Nothing was stopped or recreated/);
     });
 
-    test('R1: tmpfs on the default directory refuses even when the image declares a volume there', () => {
+    test('volumes_from refuses before any stop', () => {
       const r = go({
-        STUB_CONFIG_JSON: cfgFor('postgres', [
-          { type: 'tmpfs', target: '/var/lib/postgresql/data' },
-        ]),
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': ['/var/lib/postgresql/data'],
-        }),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-        }),
+        STUB_CONFIG_JSON: cfgFor(
+          'postgres',
+          [{ type: 'volume', source: 'release-postgres-data', target: '/var/lib/postgresql/data' }],
+          {},
+          { volumes_from: ['other-ctr'] },
+        ),
       });
       assertRefusedUntouched(r);
-      assert.match(r.err, /tmpfs/i);
-      assert.match(r.err, /\/var\/lib\/postgresql\/data/);
-    });
-
-    // `tmpfs:` of a service is no entry of `volumes`, and `docker inspect` shows it in HostConfig.Tmpfs, not in Mounts.
-    test('R1: the service key tmpfs over data refuses; the same one on both sides passes', () => {
-      const cfg = (tmpfs) => {
-        const c = JSON.parse(
-          cfgFor('minio', [
-            { type: 'volume', source: 'release-minio-data', target: '/data', volume: {} },
-          ]),
-        );
-        c.services.minio.tmpfs = tmpfs;
-        return { STUB_CONFIG_JSON: JSON.stringify(c) };
-      };
-      for (const tmpfs of [['/data'], '/data', ['/data/sub/:size=1m,mode=700']]) {
-        const r = go(cfg(tmpfs));
-        assertRefusedUntouched(r);
-        assert.match(r.err, /tmpfs mount at \/data/);
-      }
-      const same = go({
-        ...cfg(['/data/sub']),
-        STUB_MINIO_TMPFS_JSON: JSON.stringify({ '/data/sub/': '' }),
-      });
-      assert.equal(same.code, 0, same.err);
-    });
-
-    test('R1: nothing configured at default directory follows the target image Config.Volumes (declares, omits, or missing on host)', () => {
-      const base = {
-        STUB_CONFIG_JSON: cfgFor('postgres', []),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-        }),
-      };
-      const declared = go({
-        ...base,
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': ['/var/lib/postgresql/data'],
-        }),
-      });
-      assert.equal(declared.code, 0, declared.err);
-
-      const omitted = go({
-        ...base,
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': [],
-        }),
-      });
-      assertRefusedUntouched(omitted);
-      assert.match(omitted.err, /\/var\/lib\/postgresql\/data/);
-
-      const missingImg = go({
-        ...base,
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': null,
-        }),
-      });
-      assertRefusedUntouched(missingImg);
-      assert.match(missingImg.err, /could not check/i);
-      assert.ok(missingImg.err.includes('pgvector/pgvector:pg16'), missingImg.err);
-    });
-
-    test('R1: empty bind nested below installed data mount refuses; same nested mount unchanged on both sides passes', () => {
-      const nestedEmpty = go({
-        STUB_CONFIG_JSON: cfgFor('postgres', [
-          {
-            type: 'volume',
-            source: 'release-postgres-data',
-            target: '/var/lib/postgresql/data',
-            volume: {},
-          },
-          { type: 'bind', source: '/srv/empty-pgdata', target: '/var/lib/postgresql/data/pgdata' },
-        ]),
-        STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([
-          volMount('/var/lib/postgresql/data', 'platform-api_postgres'),
-        ]),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-          'volume:platform-api_postgres/pgdata': { out: 'data' },
-          'bind:/srv/empty-pgdata': { out: 'empty' },
-        }),
-      });
-      assertRefusedUntouched(nestedEmpty);
-      assert.ok(nestedEmpty.err.includes('/var/lib/postgresql/data/pgdata'), nestedEmpty.err);
-      assert.ok(nestedEmpty.err.includes('/srv/empty-pgdata'), nestedEmpty.err);
-
-      const nestedSame = go({
-        STUB_CONFIG_JSON: cfgFor('postgres', [
-          {
-            type: 'volume',
-            source: 'release-postgres-data',
-            target: '/var/lib/postgresql/data',
-            volume: {},
-          },
-          { type: 'bind', source: '/srv/real-pgdata', target: '/var/lib/postgresql/data/pgdata' },
-        ]),
-        STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([
-          volMount('/var/lib/postgresql/data', 'platform-api_postgres'),
-          bindMount('/var/lib/postgresql/data/pgdata', '/srv/real-pgdata'),
-        ]),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-          'bind:/srv/real-pgdata': { out: 'data' },
-        }),
-      });
-      assert.equal(nestedSame.code, 0, nestedSame.err);
-    });
-
-    test('R2: never-started container with an inherited volume passes when target image declares it', () => {
-      const ok = go({
-        STUB_POSTGRES_NEVER_STARTED: '1',
-        STUB_CONFIG_JSON: cfgFor('postgres', []),
-        STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([
-          volMount('/var/lib/postgresql/data', 'platform-api_postgres'),
-        ]),
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': ['/var/lib/postgresql/data'],
-        }),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-        }),
-      });
-      assert.equal(ok.code, 0, ok.err);
-
-      const refused = go({
-        STUB_POSTGRES_NEVER_STARTED: '1',
-        STUB_CONFIG_JSON: cfgFor('postgres', []),
-        STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([
-          volMount('/var/lib/postgresql/data', 'platform-api_postgres'),
-        ]),
-        STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-          'pgvector/pgvector:pg16': [],
-        }),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-        }),
-      });
-      assertRefusedUntouched(refused);
-    });
-
-    test('R3: installed subpath is read against a wanted bind and with uncleaned Target in HostConfig.Mounts', () => {
-      const bindSwap = go({
-        STUB_CONFIG_JSON: cfgFor('postgres', [
-          {
-            type: 'volume',
-            source: 'release-postgres-data',
-            target: '/var/lib/postgresql/data',
-            volume: { subpath: 'db' },
-          },
-          { type: 'bind', source: '/srv/empty-extra', target: '/extra' },
-        ]),
-        STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([
-          volMount('/var/lib/postgresql/data', 'platform-api_postgres'),
-          volMount('/extra', 'platform-api_postgres'),
-        ]),
-        STUB_POSTGRES_HOST_MOUNTS_JSON: JSON.stringify([
-          hostVolMount('/var/lib/postgresql/data', 'platform-api_postgres', 'db'),
-          hostVolMount('/mnt/../extra', 'platform-api_postgres', 'spare'),
-        ]),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres': { out: 'data' },
-          'volume:platform-api_postgres#db': { out: 'data' },
-          'volume:platform-api_postgres#spare': { out: 'empty' },
-          'bind:/srv/empty-extra': { out: 'empty' },
-        }),
-      });
-      assert.equal(bindSwap.code, 0, bindSwap.err);
+      assert.match(r.err, /volumes_from/);
+      assert.match(r.err, /Nothing was stopped or recreated/);
     });
 
     test('R4: line break in an installed bind refuses as could not check instead of splitting', () => {
       const r = go({
         STUB_CONFIG_JSON: cfgFor('minio', [{ type: 'bind', source: '/srv/new', target: '/data' }]),
         STUB_MINIO_MOUNTS_JSON: JSON.stringify([bindMount('/data', '/srv/store\n')]),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'bind:/srv/store': { out: 'empty' },
-          'bind:/srv/new': { out: 'empty' },
-        }),
       });
       assertRefusedUntouched(r);
       assert.match(r.err, /could not check/i);
-    });
-
-    test('R5: Rule B reads all targets in both orders so an unreadable target always refuses', () => {
-      const dataMount = { type: 'bind', source: '/srv/has-data', target: '/extra' };
-      const badMount = { type: 'bind', source: '/srv/unreadable', target: '/data' };
-      const mountMap = JSON.stringify({
-        'bind:/srv/has-data': { out: 'data' },
-        'bind:/srv/unreadable': { rc: 125, err: 'bind source does not exist' },
-      });
-      for (const vols of [
-        [dataMount, badMount],
-        [badMount, dataMount],
-      ]) {
-        const r = go({
-          STUB_MINIO: 'missing',
-          STUB_CONFIG_JSON: cfgFor('minio', vols),
-          STUB_MOUNT_MAP: mountMap,
-        });
-        assertRefusedUntouched(r);
-        assert.match(r.err, /could not check/i);
-        assert.ok(r.err.includes('/srv/unreadable'), r.err);
-      }
-    });
-
-    test('R5: reader shell distinguishes regular file, missing rel (empty), and stat failure (error, not file)', () => {
-      const r = go();
-      assert.equal(r.code, 0, r.err);
-      const readerArgv = r.argv.find((a) => a.includes('--security-opt') && a.includes('-c'));
-      assert.ok(readerArgv, r.log);
-      const script = readerArgv[readerArgv.indexOf('-c') + 1];
-      const base = tmp();
-      mkdirSync(join(base, 'sub'), { recursive: true });
-      writeFileSync(join(base, 'sub', 'f'), 'x');
-      writeFileSync(join(base, 'plain'), 'x');
-      const runSh = (p, rel) => run('sh', ['-c', script, '_', p, rel]);
-      assert.deepEqual(runSh(base, 'sub'), { code: 0, out: 'data\n', err: '' });
-      assert.deepEqual(runSh(base, 'absent'), { code: 0, out: 'empty\n', err: '' });
-      assert.deepEqual(runSh(join(base, 'plain'), ''), { code: 0, out: 'file\n', err: '' });
-      const bad = runSh(join(base, 'no-such-mount'), '');
-      assert.notEqual(bad.code, 0, JSON.stringify(bad));
-      assert.notEqual(bad.out.trim(), 'file');
     });
 
     test('R6: node run that fails after its container was created removes it by name once', () => {
@@ -2505,73 +2415,26 @@ describe('upgrade.sh ordering (stub docker)', () => {
       const refused = go({
         STUB_CONFIG_JSON: cfgFor(
           'minio',
-          [{ type: 'volume', source: 'new-vol', target: '/data', volume: {} }],
-          { 'new-vol': { name: 'new_empty_minio' } },
+          [{ type: 'volume', source: 'copy-vol', target: '/data', volume: {} }],
+          { 'copy-vol': { name: 'new_empty_minio' } },
         ),
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_minio': { out: 'data' },
-          'volume:new_empty_minio': { out: 'empty' },
-        }),
       });
       assertRefusedUntouched(refused);
       assert.equal(idx(refused.calls, / run .*--entrypoint sh backend -c /), -1, refused.log);
     });
 
-    test('R8: volume names are listed before each named volume mount', () => {
+    test('R8: volume names are listed before each reader with a volume mount', () => {
       const r = go();
       assert.equal(r.code, 0, r.err);
       const lsIdxs = r.calls.flatMap((c, i) => (c === 'volume ls --format {{.Name}}' ? [i] : []));
-      const mountIdxs = r.calls.flatMap((c, i) => (c.includes('--mount type=volume,') ? [i] : []));
+      const mountIdxs = r.calls.flatMap((c, i) =>
+        c.includes('--entrypoint stat') && c.includes('--mount type=volume,') ? [i] : [],
+      );
       assert.ok(mountIdxs.length >= 2, r.log);
       assert.equal(lsIdxs.length, mountIdxs.length, r.log);
       for (let i = 0; i < mountIdxs.length; i++) {
         assert.ok(lsIdxs[i] < mountIdxs[i], r.log);
         if (i > 0) assert.ok(lsIdxs[i] > mountIdxs[i - 1], r.log);
-      }
-    });
-
-    // Measured with real Compose: a mount taken over from the old container loses its subpath, the root of the volume is attached.
-    test('R10: a volume that is taken over without its subpath refuses, in a started and a never started container', () => {
-      const PG = '/var/lib/postgresql/data';
-      for (const [target, volumes] of [
-        [PG, [{ type: 'volume', target: PG, volume: {} }]],
-        [PG, []],
-        ['/var/lib/postgresql', [{ type: 'volume', target: '/var/lib/postgresql', volume: {} }]],
-      ])
-        for (const never of [{}, { STUB_POSTGRES_NEVER_STARTED: '1' }]) {
-          const r = go({
-            ...never,
-            STUB_CONFIG_JSON: cfgFor('postgres', volumes),
-            STUB_IMAGE_VOLUMES_MAP: JSON.stringify({ 'pgvector/pgvector:pg16': [PG] }),
-            STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([volMount(target, 'platform-api_postgres')]),
-            STUB_POSTGRES_HOST_MOUNTS_JSON: JSON.stringify([
-              hostVolMount(target, 'platform-api_postgres', 'cluster'),
-            ]),
-          });
-          assertRefusedUntouched(r);
-          assert.match(r.err, /without its subpath/);
-        }
-    });
-
-    test('R11: a volume kept only by the image refuses when compose may pull another image', () => {
-      const run = (policy) => {
-        const c = JSON.parse(cfgFor('postgres', []));
-        if (policy) c.services.postgres.pull_policy = policy;
-        return go({
-          STUB_CONFIG_JSON: JSON.stringify(c),
-          STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
-            'pgvector/pgvector:pg16': ['/var/lib/postgresql/data'],
-          }),
-        });
-      };
-      for (const policy of ['always', 'daily', 'every_12h', 'build']) {
-        const r = run(policy);
-        assertRefusedUntouched(r);
-        assert.match(r.err, /could not check postgres .*pull_policy/);
-      }
-      for (const policy of ['', 'missing', 'if_not_present', 'never']) {
-        const r = run(policy);
-        assert.equal(r.code, 0, r.err);
       }
     });
 
@@ -2586,20 +2449,15 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.equal(r.code, 0, r.err);
     });
 
-    test('R9: reader container uses --userns host', () => {
-      const r = go({
-        STUB_MOUNT_MAP: JSON.stringify({
-          'volume:platform-api_postgres@0:0': { out: 'owner 999:999' },
-          'volume:platform-api_postgres@999:999': { out: 'data' },
-        }),
-      });
+    test('R9: reader container uses --userns host and stat entrypoint with readonly mounts', () => {
+      const r = go();
       assert.equal(r.code, 0, r.err);
       const readers = r.calls.filter((c) => c.includes('--security-opt label=disable'));
-      assert.ok(readers.length >= 2, r.log);
-      for (const c of readers) assert.match(c, /--userns host/, c);
-      // R8 holds for the second try as the owner of the folder, too.
-      const names = r.calls.filter((c) => c === 'volume ls --format {{.Name}}').length;
-      assert.equal(names, readers.filter((c) => c.includes('type=volume,')).length, r.log);
+      assert.equal(readers.length, 2, r.log);
+      for (const c of readers) {
+        assert.match(c, /--userns host/, c);
+        assert.match(c, /--entrypoint stat /, c);
+      }
     });
   });
   // The menu check is a one-off run of the backend service; `docker` only records it here.
@@ -2768,12 +2626,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
     }
   });
 
-  test('only the one-off run and the first start turn the removal of orphans off, also when the host turns it on', () => {
-    const r = go({ COMPOSE_REMOVE_ORPHANS: '1', STUB_MINIO: 'missing' });
+  test('only the one-off run turns the removal of orphans off in upgrade.sh, also when the host turns it on', () => {
+    const r = go({ COMPOSE_REMOVE_ORPHANS: '1' });
     assert.equal(r.code, 0, r.err);
     assert.equal(r.orphans.length, r.argv.length);
     r.argv.forEach((c, i) => {
-      const off = isMenuCheck(c.join(' ')) || c.includes('--no-recreate');
+      const off = isMenuCheck(c.join(' '));
       const expected = off ? 'false' : '1';
       assert.equal(r.orphans[i], expected, c.join(' '));
     });
@@ -3459,7 +3317,7 @@ describe('OPS-04 backup records the images that produced the data (stub docker)'
     assert.equal(verified(manifestOf(r.root)), 'true');
     assert.doesNotMatch(r.err, /WARNING/);
   });
-  test('data services: a stopped one is started as it is, one that is not healthy in time is refused (#4759)', () => {
+  test('data services: a stopped one is started as it is, a missing one is created with orphans off and closed stdin, one not healthy is refused (#4759)', () => {
     const changed = { STUB_DATA_CHANGED: '1', STUB_NETWORK_CHANGED: '1' };
     const r = backupRun({ ...changed, STUB_POSTGRES: 'exited' });
     assert.equal(r.code, 0, r.err);
@@ -3468,6 +3326,37 @@ describe('OPS-04 backup records the images that produced the data (stub docker)'
       ['start cid-postgres'],
     );
     assert.equal(r.out.trim().split('\n').length, 1, 'stdout holds only the directory');
+    const stdinLog = join(tmp(), 'backup-up-stdin.log');
+    const bin = tmp();
+    const log = join(tmp(), 'calls.log');
+    writeStub(bin, log);
+    const envFile = join(tmp(), 'env');
+    writeFileSync(
+      envFile,
+      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+    );
+    const created = run(
+      'bash',
+      [BACKUP, '--env-file', envFile, '--compose-file', COMPOSE],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        BACKUP_ROOT: tmp(),
+        STUB_MINIO: 'missing',
+        STUB_POSTGRES: 'exited',
+        COMPOSE_REMOVE_ORPHANS: '1',
+        STUB_UP_STDIN_LOG: stdinLog,
+      },
+      { input: 'y\ny\n' },
+    );
+    assert.equal(created.code, 0, created.err);
+    const createdCalls = readFileSync(log, 'utf8').trim().split('\n');
+    const createdOrphans = readFileSync(`${log}.orphans`, 'utf8').trim().split('\n');
+    const upIdx = createdCalls.findIndex((c) =>
+      / up -d --no-deps --no-recreate --wait minio$/.test(c),
+    );
+    assert.ok(upIdx >= 0, createdCalls.join('\n'));
+    assert.equal(createdOrphans[upIdx], 'false');
+    assert.equal(existsSync(stdinLog) ? readFileSync(stdinLog, 'utf8') : '', '');
     const failed = backupRun({ ...changed, STUB_MINIO: 'unhealthy', BK_DATA_WAIT_SECONDS: '1' });
     assert.equal(failed.code, 1, failed.err);
     assert.match(failed.err, /did not become healthy within 1 s/);

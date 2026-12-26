@@ -291,39 +291,32 @@ With a declaration bundle, an older web image needs the same match before the st
 `:local` backend image, as in **Declaration-backed release inputs** above.
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
-**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides): the
-script does not compare volume names or paths. Before stopping or starting anything and before the menu check (step 0), it reads what Compose resolved for `postgres`
-and `minio` together with the installed containers' mounts and mounts each selected volume or folder read-only in a short-lived reader container (`--userns host`) on
-the target backend image without creating any service container, volume, or folder. Nothing else on the host may remove Docker volumes while `upgrade.sh` runs (the
-script lists existing volumes right before each named volume mount, but another caller removing a volume in between could cause Docker to create an empty one). It
-refuses before anything is stopped when:
-- several containers of `postgres` or `minio` exist;
-- an installed container was started before, and any configured target (of any type, including `tmpfs`, read-only, or nested mounts below an existing data mount) or the
-  default data directory (`/var/lib/postgresql/data`, `/data`) has data in the installed container that would now be empty or masked (when nothing is configured at the
-  default directory, Compose keeps an installed mount there only if the target service image's `Config.Volumes` declares it; if that image is not on the host, the check
-  refuses as unable to check and names the image to load, and it also refuses when the service's `pull_policy` could bring another image at the start; a volume that is
-  taken over without being named loses its `subpath`, so that is refused too);
-- there is no installed container for the service, or the installed container was never started, and none of the configured writable targets (or an inherited default
-  data directory whose volume is declared by the target service image's `Config.Volumes`) has data (a first installation is not a case for `upgrade.sh`); all such
-  targets are read so an unreadable target refuses regardless of order;
-- the check cannot run (for example, Compose cannot resolve the configuration, a mount path, volume name, or subpath contains an unsupported character such as a line
-  break, a named external volume is missing, a volume with a driver or `driver_opts` does not exist yet, a target image needed for an inherited default directory is not
-  on the host, a host folder does not exist or cannot be read, or a volume cannot be read).
+**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides). Before stopping or starting anything and before the menu check (step 0), `upgrade.sh` verifies that every installed data mount of `postgres` and `minio` still points to the same underlying volume or folder, without creating or starting any service container, volume, or folder:
+- `postgres` and `minio` must each have exactly one service container that was started before (status not `created`, `.State.StartedAt` set), with at least one writable volume or bind data mount. An unconfigured mount in the container's own `.Config.Volumes` that is outside (not equal to, above, or below) the default data directory (`/var/lib/postgresql/data`, `/data`) is left out (for example, Bitnami MinIO's `/bitnami/minio/data` and `/certs`).
+- For each data mount at `D`, the service must have a writable `volume` or `bind` entry in `volumes` at `D` (compared after `path.posix.resolve`), and either:
+  - it has a source: the installed source and the configured source (each with its own subpath) are mounted read-only in one short-lived reader container (`--userns host`, entrypoint `stat`) on the target backend image and `stat -L -c %d:%i` returns the same device and inode for both (existing Docker volumes are listed right before each reader so a missing volume is refused without mounting, because mounting would create it; nothing else on the host may remove Docker volumes during the check); or
+  - it is an unnamed volume entry without a source: the raw Compose target string equals `D` exactly (Compose 2.24.4 compares raw text, so a trailing slash such as `/data/` is refused) and the installed mount has no subpath.
+- No entry of `volumes` (of any type, read-only included) and no `tmpfs` of the service may lie below a data mount `D` where the installed container has no mount (`.Mounts`, `HostConfig.Tmpfs`), and no `tmpfs` may lie at `D` itself.
+- Everything else is refused before anything stops, including an old copy of the data (it has a different device/inode), a missing volume, a changed subpath, `volumes_from`, a removed writable mount, an unconfigured default data directory (even when declared by the image's `VOLUME`), several containers, no data mount, no started container, or a check that cannot run (for example, Compose cannot resolve the configuration, a compared path/name/subpath contains a line break, a folder cannot be read, or `stat` returns an unexpected answer).
 
-It still does **not** notice a volume or folder that is not empty (a physical copy of the database, an old copy, or other data), an installed mount outside the
-default data directory that is no longer configured at all (an image volume can hold files of the image itself), a volume setting changed after step 0,
-or — when there is no container of the service (or it was never started) — an empty data folder next to another writable mount that has data. After the start in step 3
-it notices only that `postgres` runs another database cluster or `minio` does not have the attachment bucket that was just backed up, and it does not look at the volumes
-again after step 3.
-- *Refused because a target volume or folder is empty:* compare the configured target with what the installed container currently uses (both are printed), fix the volume
-  settings (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, compose files, or overrides) to name the volumes in use before, then run `upgrade.sh` again.
-- *Refused because the check could not run:* follow the printed reason for the service, target, and volume or folder (for example, run the printed `config --quiet`
-  command, pull or load the named target image, create or name an existing external or driver-backed volume, or check that the host folder exists and is readable), then
-  run `upgrade.sh` again.
-To move data, take a backup and [restore it into a new project](#restore-into-an-isolated-project).
+Limits of this check:
+- a host folder or symlink replaced while the container keeps running (both fresh mounts see the new directory);
+- filesystems that report the same device and inode for two distinct directories (some FUSE filesystems or Docker Desktop host shares);
+- a file mounted by `configs` or `secrets` over the data directory;
+- when the operator already started the whole stack on empty volumes before running `upgrade.sh`, the bootstrap jobs created a new database and bucket, and nothing distinguishes that from an existing installation;
+- volume settings changed after step 0 (between step 0 and step 3 `up -d`, which still checks the Postgres cluster identifier and the backed-up MinIO bucket).
+
+Way out when refused:
+- *No started container (no container, or created and never started):* nothing proves which volume holds the data. The refusal lists what this run's settings would attach (and whether a named volume exists on the host or would be created empty), and for a never-started container what it has mounted. Start the missing or never-started service(s) with the volume settings, compose file and override of the **installed** version (not changed ones) using the printed `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> … up -d --force-recreate --no-deps --wait <services>` command, then **look at the data before running `upgrade.sh` again**: a start on a wrong volume makes that volume the installed one, and the check cannot tell. After `docker compose down`, an unnamed volume is not found again. (As an extra safeguard, step 1 also refuses before the first stop if Postgres has no migration journal or MinIO does not show the attachment bucket.)
+- *Configured target differs from the installed mount, missing volume, removed or new nested mount, or image-only default volume:* compare the configured target with what the installed container uses (both are printed), restore the volume settings in use before (for an image-only default volume, add `- /var/lib/postgresql/data` or `- /data` to `volumes`), then run `upgrade.sh` again.
+- *Refused because the check could not run:* follow the printed reason (for example, run the printed `config --quiet` command, check that the host folder exists and is readable, or fix an unsupported character), then run `upgrade.sh` again.
+
+To move data to another volume or folder, either do it as a separate step **before** the upgrade (change the volume setting, recreate `postgres` and `minio`, verify the data, then run `upgrade.sh`) or take a backup and [restore it into a new project](#restore-into-an-isolated-project).
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the
-   new migrate image (read-only). Refuses if the database holds a migration the image does not know or if they diverge.
+   new migrate image (read-only), and verifies that MinIO shows the attachment bucket before anything is stopped. Refuses if the
+   database has no readable migration journal (a pre-0076 install or Postgres running on another volume), if MinIO does not show the
+   attachment bucket (MinIO may run on another volume), or if the journal and image diverge.
    For these reads it starts `postgres` and `minio` when they are down, an existing container as it is.
    Also refuses several containers of the backend or the edge, and names them.
    Also refuses, before anything is stopped, when `pgboss.version` is not the number the installed backend image needs

@@ -16,18 +16,20 @@
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
 #   0. the immutable ids of the three target images are read once; the checks, the :local tags and the pins below all use them.
-#      First, a read-only check reads what Compose resolved for postgres and minio together with the installed containers'
-#      mounts and mounts each selected volume or folder read-only without creating or starting any service container, volume,
-#      or folder (lib.sh bk_check_data_volumes): it refuses several containers, any configured target (or the default data
-#      directory /var/lib/postgresql/data, /data) where the installed started container has data that would now be empty or
-#      masked (unless nothing is configured at the default directory and the target service image's Config.Volumes preserves
-#      it), a missing or never-started container where none of the configured writable targets (or an inherited default data
-#      directory declared by the target image) has data, or any target or check that cannot run, before anything is stopped,
-#      started, or created (including backend bind folders in the menu check).
+#      First, a read-only check verifies that every installed data mount of postgres and minio still points to the same
+#      underlying volume or folder without creating or starting any service container, volume, or folder (lib.sh
+#      bk_check_data_volumes): both services must each have one started container with at least one writable volume or bind
+#      data mount (image-only volumes in .Config.Volumes outside the default data directory are left out); each data mount
+#      must have a writable volume/bind entry in `volumes` whose source has the same `stat -L -c %d:%i` identity in one
+#      read-only reader container (or an unnamed volume entry with exact raw target and no installed subpath), and no new
+#      mount or tmpfs may lie at or below a data mount. Anything else (including copies, missing/never-started/several
+#      containers, missing volumes, `volumes_from`, or check errors) is refused before anything is stopped, started, or
+#      created (including backend bind folders in the menu check).
 #      Then a one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh
 #      bk_menu_check; it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that
 #      cannot run, or a compose file that starts another backend image than :local (without a restore pin file) stops here.
-#   1. data services started when they are down (an existing container as it is), supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
+#   1. data services started when they are down (existing containers as they are), supported identity (platform, v0.24.0 or
+#      later), attachment bucket readable in minio before the first stop, current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out);
 #      several containers of the backend or the edge are refused too
@@ -40,8 +42,7 @@
 #      printing how to start them and only after that the rerun or the start of the backend (that one when it was running at the start).
 #      When postgres then runs another database than the one backed up, minio does not have the attachment bucket that was backed up, or
 #      either cannot be read = stop here, printing how to go back to the volumes in use before (when a volume setting was changed) and the restore.
-#      Nothing else of the volumes is compared: a copy of the database, or other data with a bucket of that name, is not noticed. Do not change
-#      the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files, overrides) for an upgrade
+#      Do not change the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files, overrides) for an upgrade
 #   4. only now the checked image ids take the :local tags, then the migrate job runs (drizzle-kit migrate, then the job queue schema version, raised only because this script asks for it); a non-zero exit leaves
 #      the backend stopped and prints the restore command for the matching backup and the image rollback command
 #   5. docker compose up -d --no-build, then /health/ready must return 200; if it does not, the stack stays up on the new images
@@ -445,7 +446,7 @@ apply_data_settings() { # recreates postgres and minio when their image or setti
   local id bucket
   DATA_STATE=starting
   bk_log 'applying the current settings of postgres and minio'
-  bk_dc up -d --no-deps --wait postgres minio >/dev/null \
+  bk_dc up -d --no-deps --wait postgres minio </dev/null >/dev/null \
     || bk_die 'postgres and minio did not start with their current settings; nothing was migrated and the backend stays stopped'
   # A changed volume name would put postgres on data that this run neither checked nor backed up: until this is ruled out, nothing may lead to a start on it.
   DATA_WHAT='postgres still runs the database that was backed up'
@@ -514,9 +515,16 @@ fi
 # 1. Compare journals without changing anything.
 bk_log "project $PROJECT: starting postgres and minio if needed"
 bk_data_services_up
-bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first)'
+bk_db_hashes >"$tmp/db" || bk_die 'could not read the migration journal of database platform (a pre-0076 feedbackops install must finish the identity cutover first; postgres may also run on another volume than before — name the earlier volume and start it again). Nothing was stopped or recreated.'
 QUEUE_BEFORE="$(bk_queue_version)" || bk_die 'could not read the job queue schema version (pgboss.version) of database platform; nothing was stopped'
 DB_ID="$(db_cluster_id)" || bk_die 'could not read the identifier of the database; nothing was stopped'
+bucket="$(bk_bucket)"
+bk_mc_env
+if ! bk_mc '' ls "bk/$bucket" >/dev/null; then
+  unset MC_HOST_bk
+  bk_die "minio does not show the attachment bucket $bucket (the message of mc is above); minio may run on another volume than before — name the earlier volume and start it again. Nothing was stopped or recreated."
+fi
+unset MC_HOST_bk
 check_installed_backend
 check_installed_edge
 if [ "$HAS_PINS" -eq 1 ]; then
@@ -600,7 +608,7 @@ MIGRATE_MAY_RUN=0
 bk_log 'starting the stack'
 STACK_STARTED=1
 # --no-build: with `pull_policy: build` on the service, Compose would replace the checked image by a new build here.
-bk_dc up -d --no-build >/dev/null # in the foreground, never in a subshell: a signal to the group must wait here before on_exit removes the pins and the lock
+bk_dc up -d --no-build </dev/null >/dev/null # in the foreground, never in a subshell: a signal to the group must wait here before on_exit removes the pins and the lock
 STACK_UP=1
 ready=0
 i=0

@@ -240,7 +240,7 @@ bk_data_services_up() {
   done
   if [ -n "$missing" ]; then
     # shellcheck disable=SC2086 # one or two service names
-    COMPOSE_REMOVE_ORPHANS=false bk_dc up -d --no-deps --no-recreate --wait $missing >/dev/null \
+    COMPOSE_REMOVE_ORPHANS=false bk_dc up -d --no-deps --no-recreate --wait $missing </dev/null >/dev/null \
       || bk_die "there was no container of${missing/postgres minio/postgres and minio}, and compose could not create and start it (its message is above). $kept Correct the cause, load a missing image (docker load or docker pull), then run this again."
   fi
   for item in ${started[@]+"${started[@]}"}; do
@@ -285,15 +285,14 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   esac
   return 1
 }
-# Empty data volume check before anything is stopped (#4787). One node script in the target backend image reads both
-# the installed containers' JSON and Compose's resolved JSON over stdin; bash reads each selected mount read-only.
+# Data volume identity check before anything is stopped (#4787). One node script in the target backend image reads both
+# the installed containers' JSON and Compose's resolved JSON over stdin; bash compares each source pair read-only via stat.
 bk_mount_csv_kv() { local q='"' v="$2"; case "$v" in *[,[:space:]]*|*"$q"*) printf '"%s=%s"' "$1" "${v//$q/$q$q}" ;; *) printf '%s=%s' "$1" "$v" ;; esac; }
 bk_mount_desc() {
   case "$1" in
     volume) [ -n "${4:-}" ] && printf 'volume %s (subpath %s, %s)' "$3" "$4" "$2" || printf 'volume %s (%s)' "$3" "$2" ;;
     unnamed) printf 'unnamed volume at %s' "$2" ;;
     bind) printf 'folder %s (%s)' "$3" "$2" ;;
-    nosub) printf 'the volume the installed container has at %s, but without its subpath: compose drops it' "$2" ;;
     none) printf 'no mounted volume or folder at %s' "$2" ;;
     *) printf '%s mount at %s' "$1" "$2" ;;
   esac
@@ -320,84 +319,64 @@ bk_volcheck_cleanup() { # bk_volcheck_cleanup [exit-code]: removes a check conta
   fi
   return 0
 }
-bk_volume_listed() { # <svc> <target> <volume> <vols-file>: asked right before each mount, because docker creates a volume that is missing then
-  docker volume ls --format '{{.Name}}' >"$4" 2>/dev/null \
-    || bk_die "could not check $1 ($2): could not list docker volumes; nothing was stopped. Check that docker is reachable, then run this again."
-  grep -Fxq -- "$3" "$4"
+bk_volume_listed() { # <svc> <target> <vols-file>: lists volumes right before mounting, because docker creates a missing volume on mount
+  docker volume ls --format '{{.Name}}' >"$3" 2>/dev/null \
+    || bk_die "could not check $1 ($2): could not list docker volumes. Nothing was stopped or recreated. Check that docker is reachable, then run this again."
 }
-BK_MOUNT_STATE=''
-bk_read_mount() { # <img-id> <svc> <volume|bind> <target> <source> <subpath> <rel> <ext> <drv> <vols-file> <out-file> -> BK_MOUNT_STATE=data|empty|file
-  local img="$1" svc="$2" kind="$3" target="$4" source="$5" subpath="$6" rel="$7" ext="$8" drv="$9" vols_file="${10}" out_file="${11}"
-  local mount_arg desc ans owner
-  # shellcheck disable=SC2016
-  local root_sh='base="$1"; rel="$2"; p="$base${rel:+/$rel}"; if ft="$(LC_ALL=C stat -L -c "%F" "$p" 2>&1)"; then case "$ft" in directory) ;; *) printf "file\n"; exit 0 ;; esac; if list="$(ls -A "$p" 2>/dev/null)"; then [ -z "$list" ] || [ "$list" = "lost+found" ] && printf "empty\n" || printf "data\n"; exit 0; fi; owner="$(stat -L -c "%u:%g" "$p" 2>/dev/null)" || exit 1; case "$owner" in [0-9]*:[0-9]*) [ "$owner" != "0:0" ] && printf "owner %s\n" "$owner" && exit 0 ;; esac; exit 1; fi; if LC_ALL=C stat -c "%F" "$p" >/dev/null 2>&1; then printf "file\n"; exit 0; fi; if [ -n "$rel" ]; then case "$ft" in *"No such file or directory"*|*"Not a directory"*) printf "empty\n"; exit 0 ;; *"Permission denied"*) owner="$(stat -L -c "%u:%g" "$base" 2>/dev/null)" || exit 1; case "$owner" in [0-9]*:[0-9]*) [ "$owner" != "0:0" ] && printf "owner %s\n" "$owner" && exit 0 ;; esac ;; esac; fi; exit 1'
-  # shellcheck disable=SC2016
-  local owner_sh='base="$1"; rel="$2"; p="$base${rel:+/$rel}"; if ft="$(LC_ALL=C stat -L -c "%F" "$p" 2>&1)"; then case "$ft" in directory) ;; *) printf "file\n"; exit 0 ;; esac; list="$(ls -A "$p" 2>/dev/null)" || exit 1; [ -z "$list" ] || [ "$list" = "lost+found" ] && printf "empty\n" || printf "data\n"; exit 0; fi; if LC_ALL=C stat -c "%F" "$p" >/dev/null 2>&1; then printf "file\n"; exit 0; fi; if [ -n "$rel" ]; then case "$ft" in *"No such file or directory"*|*"Not a directory"*) printf "empty\n"; exit 0 ;; esac; fi; exit 1'
-  BK_MOUNT_STATE=''
-  desc="$(bk_mount_desc "$kind" "$target" "$source" "$subpath")"
-  if [ "$kind" = volume ]; then
-    if ! bk_volume_listed "$svc" "$target" "$source" "$vols_file"; then
-      [ "$ext" != 1 ] || bk_die "could not check $svc ($target): external volume $source is missing on this host; nothing was stopped. Create or name an existing external volume, then run this again."
-      [ "$drv" != 1 ] || bk_die "could not check $svc ($target): volume $source uses a driver or driver_opts and does not exist yet; nothing was stopped. A volume with a driver or driver_opts must exist before the upgrade: create it or name the existing volume, then run this again."
-      BK_MOUNT_STATE=empty; return 0
+bk_volcheck_compare() { # <img-id> <svc> <target> <i-kind> <i-src> <i-sub> <w-kind> <w-src> <w-sub> <vols-file> <out-file>
+  local img="$1" svc="$2" target="$3" ik="$4" is="$5" isub="$6" wk="$7" ws="$8" wsub="$9" vols_file="${10}" out_file="${11}"
+  local i_desc w_desc m_inst m_want id_inst='' id_want='' extra=''
+  local settings="${VOLUME_SETTINGS:-RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, or the volumes of a compose file or an override}"
+  i_desc="$(bk_mount_desc "$ik" "$target" "$is" "$isub")"
+  w_desc="$(bk_mount_desc "$wk" "$target" "$ws" "$wsub")"
+  if [ "$ik" = volume ] || [ "$wk" = volume ]; then
+    bk_volume_listed "$svc" "$target" "$vols_file"
+    if [ "$ik" = volume ] && ! grep -Fxq -- "$is" "$vols_file"; then
+      bk_die "could not check $svc ($target): installed volume $is does not exist on this host. Nothing was stopped or recreated."
+    fi
+    if [ "$wk" = volume ] && ! grep -Fxq -- "$ws" "$vols_file"; then
+      bk_log "Data volume check for $svc ($target): configured volume $ws does not exist on this host."
+      bk_log "   Configured target: $w_desc."
+      bk_log "   Installed $svc container currently uses: $i_desc."
+      bk_log "   The volume settings ($settings) must name the volumes that were in use before this run."
+      bk_die "configured volume $ws for $svc ($target) does not exist. Nothing was stopped or recreated. Fix the volume settings and run this again."
     fi
   fi
-  mount_arg="type=$kind,$(bk_mount_csv_kv source "$source"),target=/mnt/volcheck,readonly"
-  [ -z "$subpath" ] || mount_arg="$mount_arg,$(bk_mount_csv_kv volume-subpath "$subpath")"
+  m_inst="type=$ik,$(bk_mount_csv_kv source "$is"),target=/mnt/a,readonly"
+  [ -z "$isub" ] || m_inst="$m_inst,$(bk_mount_csv_kv volume-subpath "$isub")"
+  m_want="type=$wk,$(bk_mount_csv_kv source "$ws"),target=/mnt/b,readonly"
+  [ -z "$wsub" ] || m_want="$m_want,$(bk_mount_csv_kv volume-subpath "$wsub")"
   bk_volcheck_name
   if ! docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --userns host --security-opt label=disable --memory 64m --user 0:0 \
-    --mount "$mount_arg" --entrypoint sh "$img" -c "$root_sh" _ /mnt/volcheck "$rel" </dev/null >"$out_file" 2>/dev/null; then
-    [ "$kind" = bind ] && bk_die "could not check $svc ($target): folder $source could not be read (it may not exist or its permissions do not allow reading); nothing was stopped. Check that the folder exists and is readable, then run this again."
-    bk_die "could not check $svc ($target): $desc could not be read; nothing was stopped. Check that the volume exists and its permissions allow reading, then run this again."
+    --mount "$m_inst" --mount "$m_want" --entrypoint stat "$img" -L -c '%d:%i' /mnt/a /mnt/b </dev/null >"$out_file" 2>/dev/null; then
+    bk_die "could not check $svc ($target): could not compare $w_desc with $i_desc (a folder may not exist or a mount could not be read). Nothing was stopped or recreated. Check that both exist and are readable, then run this again."
   fi
   BK_VOLCHECK_CTR=''
-  ans="$(cat "$out_file")"
-  case "$ans" in
-    owner\ [0-9]*:[0-9]*)
-      owner="${ans#owner }"
-      [ "$kind" != volume ] || bk_volume_listed "$svc" "$target" "$source" "$vols_file" \
-        || bk_die "could not check $svc ($target): volume $source was removed during the check; nothing was stopped. Run this again when nothing else changes docker volumes."
-      bk_volcheck_name
-      docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --userns host --security-opt label=disable --memory 64m --user "$owner" \
-        --mount "$mount_arg" --entrypoint sh "$img" -c "$owner_sh" _ /mnt/volcheck "$rel" </dev/null >"$out_file" 2>/dev/null \
-        || bk_die "could not check $svc ($target): $desc could not be read as root or as its owner ($owner); nothing was stopped. Check its permissions, then run this again."
-      BK_VOLCHECK_CTR=''
-      ans="$(cat "$out_file")" ;;
-  esac
-  case "$ans" in
-    data|empty|file) BK_MOUNT_STATE="$ans" ;;
-    *) bk_die "could not check $svc ($target): $desc gave an unexpected answer; nothing was stopped." ;;
-  esac
+  {
+    IFS= read -r id_inst || true
+    IFS= read -r id_want || true
+    if IFS= read -r extra || [ -n "$extra" ]; then id_inst=''; fi
+  } <"$out_file"
+  if ! [[ "$id_inst" =~ ^[0-9]+:[0-9]+$ ]] || ! [[ "$id_want" =~ ^[0-9]+:[0-9]+$ ]]; then
+    bk_die "could not check $svc ($target): unexpected identity answer when comparing $w_desc with $i_desc. Nothing was stopped or recreated."
+  fi
+  if [ "$id_inst" != "$id_want" ]; then
+    bk_log "Data volume check for $svc ($target): configured target and installed mount do not point to the same data."
+    bk_log "   Configured target: $w_desc."
+    bk_log "   Installed $svc container currently uses: $i_desc."
+    bk_log "   The volume settings ($settings) must name the volumes that were in use before this run."
+    bk_die "the configured target for $svc ($target) differs from the installed data mount. Nothing was stopped or recreated. Fix the volume settings and run this again."
+  fi
 }
-bk_image_declares_volume() { # <svc> <target> <image> <pull-policy> <out-file> -> 0 if declared, 1 if not; dies if image missing or unreadable
-  local svc="$1" target="$2" svc_img="$3" out_file="$5"
-  [ -n "$svc_img" ] \
-    || bk_die "could not check $svc ($target): compose configuration names no image for $svc; nothing was stopped. Fix the compose configuration and run this again."
-  case "$4" in # with another policy compose can start another image than the one read here
-    ''|missing|if_not_present|never) ;;
-    *) bk_die "could not check $svc ($target): only the image keeps the volume there, and pull_policy $4 can bring another image; nothing was stopped. Pull $svc_img and set pull_policy to missing for $svc, then run this again." ;;
-  esac
-  docker image inspect --format '{{range $k, $_ := .Config.Volumes}}{{$k}}{{"\n"}}{{end}}' "$svc_img" >"$out_file" 2>/dev/null \
-    || bk_die "could not check $svc ($target): image $svc_img is not on this host (or could not be inspected); nothing was stopped. Pull or load $svc_img, then run this again."
-  grep -Fxq -- "$target" "$out_file"
-}
-bk_volcheck_refuse_empty() { # <svc> <target> <wanted-desc> <installed-desc> <detail>
-  local settings="${VOLUME_SETTINGS:-RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, or the volumes of a compose file or an override}"
-  bk_log "Data volume check for $1 ($2): $5"
-  bk_log "   Configured target: $3."
-  bk_log "   Installed $1 container currently uses: $4."
-  bk_log "   The volume settings ($settings) must name the volumes that were in use before this run."
-  bk_die "the target data volume for $1 ($2) is empty; nothing was stopped. Fix the volume settings and run this again."
-}
-bk_check_data_volumes() { # <backend-image-id> <private-tmp-dir>: refuses before any stop when postgres or minio would get an empty volume
+bk_check_data_volumes() { # <backend-image-id> <private-tmp-dir>: refuses before any stop unless every data mount matches the installed one
   local img="$1" tmp_dir="$2" svc rc rc_prod rc_node
   local -a ps=()
   local pg_id='' pg_name='' minio_id='' minio_name='' pg_inst='null' minio_inst='null'
   local plan_file="$tmp_dir/volcheck-plan" vols_file="$tmp_dir/volcheck-volumes" out_file="$tmp_dir/volcheck-out"
-  local installed_name default_target rule has_container svc_img svc_pull
-  local rec r_svc loc i_kind i_src i_sub i_rel w_kind w_src w_sub w_rel w_ext w_drv w_dt w_dtgt _pad
-  local has_data first_target first_desc first_inst w_desc
-  local inspect_fmt='{"status":{{json .State.Status}},"startedAt":{{json .State.StartedAt}},"mounts":{{json .Mounts}},"hostMounts":{{json .HostConfig.Mounts}},"tmpfs":{{json .HostConfig.Tmpfs}}}'
+  local settings="${VOLUME_SETTINGS:-RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, or the volumes of a compose file or an override}"
+  local rec r_svc f1 f2 f3 f4 f5 f6 f7 _pad
+  local no_started='' pg_ok=0 minio_ok=0 vols_listed=0 installed_name has_ctr has_inst note desc
+  local inspect_fmt='{"status":{{json .State.Status}},"startedAt":{{json .State.StartedAt}},"mounts":{{json .Mounts}},"hostMounts":{{json .HostConfig.Mounts}},"tmpfs":{{json .HostConfig.Tmpfs}},"configVolumes":{{json .Config.Volumes}}}'
   local node_script='
 const fs = require("fs");
 const path = require("path");
@@ -417,17 +396,10 @@ const cover = (parent, loc) => {
   if (loc.startsWith(parent + "/")) return loc.slice(parent.length + 1);
   return null;
 };
-const deepest = (list, key, loc) => {
-  let best = null, bestRel = null;
-  for (const item of list) {
-    const rel = cover(item[key], loc);
-    if (rel !== null && (!best || item[key].length >= best[key].length)) {
-      best = item;
-      bestRel = rel;
-    }
-  }
-  return best ? { item: best, rel: bestRel } : null;
-};
+const instDesc = (m) =>
+  m.type === "volume"
+    ? (m.sub ? `volume ${m.src} (subpath ${m.sub}, ${m.dest})` : `volume ${m.src} (${m.dest})`)
+    : `folder ${m.src} (${m.dest})`;
 const doc = JSON.parse(fs.readFileSync(0, "utf8"));
 const cfg = doc.config || {};
 const topVols = cfg.volumes || {};
@@ -441,113 +413,125 @@ for (const svc of ["postgres", "minio"]) {
     inst && inst.status !== "created" && inst.startedAt && inst.startedAt !== "0001-01-01T00:00:00Z"
   );
   const svcCfg = (cfg.services && cfg.services[svc]) || {};
-  const svcImage = svcCfg.image ? chk(String(svcCfg.image)) : "";
   const hostSubs = new Map();
   for (const hm of (inst && Array.isArray(inst.hostMounts) ? inst.hostMounts : [])) {
     if (!hm || !hm.Target) continue;
-    const t = norm(hm.Target);
     const sub = hm.VolumeOptions && hm.VolumeOptions.Subpath ? String(hm.VolumeOptions.Subpath) : "";
-    if (sub) hostSubs.set(t, sub);
+    if (sub) hostSubs.set(norm(hm.Target), sub);
   }
-  const instMounts = [];
-  for (const m of (inst && Array.isArray(inst.mounts) ? inst.mounts : [])) {
-    if (!m || !m.Destination) continue;
-    const dest = norm(m.Destination); // a line break here matters only at a compared location, and those are checked
-    const type = String(m.Type || "");
-    const writableData = Boolean(m.RW) && (type === "volume" || type === "bind");
-    instMounts.push({
-      type, dest, writableData,
-      rawSrc: type === "volume" ? m.Name : m.Source,
-      rawSub: type === "volume" ? (hostSubs.get(dest) || "") : ""
-    });
+  if (!wasStarted) {
+    emit(["N", svc, hasContainer ? "1" : "0"]);
+    let wroteCfg = false;
+    for (const v of (Array.isArray(svcCfg.volumes) ? svcCfg.volumes : [])) {
+      if (!v || v.read_only) continue;
+      const type = String(v.type || "");
+      if (type !== "volume" && type !== "bind") continue;
+      const target = clean(v.target);
+      if (type === "volume" && v.source) {
+        const d = topVols[v.source] || {};
+        const src = chk(d.name || v.source);
+        const sub = v.volume && v.volume.subpath ? chk(String(v.volume.subpath)) : "";
+        emit(["NC", svc, target, "volume", src, sub]);
+      } else if (type === "volume") {
+        emit(["NC", svc, target, "unnamed", "", ""]);
+      } else {
+        emit(["NC", svc, target, "bind", v.source ? clean(v.source) : "", ""]);
+      }
+      wroteCfg = true;
+    }
+    if (!wroteCfg) emit(["NC", svc, defTarget, "none", "", ""]);
+    if (hasContainer) {
+      for (const m of (Array.isArray(inst.mounts) ? inst.mounts : [])) {
+        if (!m || !m.Destination || !m.RW) continue;
+        const type = String(m.Type || "");
+        if (type !== "volume" && type !== "bind") continue;
+        const dest = clean(m.Destination);
+        const src = type === "volume" ? chk(String(m.Name || "")) : clean(m.Source);
+        const sub = type === "volume" ? chk(hostSubs.get(dest) || "") : "";
+        emit(["NI", svc, dest, type, src, sub]);
+      }
+    }
+    emit(["OK", svc]);
+    continue;
   }
-  // The service key tmpfs is neither in the volumes of Compose nor in .Mounts of docker.
-  for (const t of Object.keys((inst && inst.tmpfs) || {}))
-    instMounts.push({ type: "tmpfs", dest: norm(t), writableData: false, rawSrc: "", rawSub: "" });
-  const resolveInst = (m) => {
-    const src = m.type === "volume" ? (m.rawSrc ? chk(m.rawSrc) : "") : clean(m.rawSrc);
-    if (!src) process.exit(2);
-    return { type: m.type, src, sub: chk(m.rawSub) };
-  };
-  const cfgMounts = [];
+  if (Array.isArray(svcCfg.volumes_from) && svcCfg.volumes_from.length > 0) {
+    emit(["R", svc, defTarget, "volumes_from", "volumes_from is configured", ""]);
+    emit(["OK", svc]);
+    continue;
+  }
+  const imgVols = new Set(Object.keys(inst.configVolumes || {}).map(norm));
+  const instTargets = new Set();
+  for (const m of (Array.isArray(inst.mounts) ? inst.mounts : [])) {
+    if (m && m.Destination) instTargets.add(norm(m.Destination));
+  }
+  for (const t of Object.keys(inst.tmpfs || {})) instTargets.add(norm(t));
+  const cfgVols = [];
+  const cfgVolByTarget = new Map();
   for (const v of (Array.isArray(svcCfg.volumes) ? svcCfg.volumes : [])) {
     if (!v) continue;
     const target = clean(v.target);
-    const type = String(v.type || "");
-    const ro = Boolean(v.read_only);
-    let kind = "empty", descType = type || "other";
-    if (type === "volume") { kind = v.source ? "volume" : "unnamed"; descType = v.source ? "volume" : "unnamed"; }
-    else if (type === "bind") { kind = "bind"; }
-    cfgMounts.push({ target, type, ro, kind, descType, raw: v });
+    const rawTarget = chk(String(v.target));
+    const entry = { target, rawTarget, type: String(v.type || ""), ro: Boolean(v.read_only), raw: v };
+    cfgVols.push(entry);
+    cfgVolByTarget.set(target, entry);
   }
-  for (const t of [].concat(svcCfg.tmpfs || []))
-    cfgMounts.push({ target: clean(String(t).split(":")[0]), type: "tmpfs", ro: false, kind: "empty", descType: "tmpfs", raw: {} });
-  const resolveCfg = (wm) => {
-    if (wm.kind === "volume") {
-      const d = topVols[wm.raw.source] || {};
-      const src = chk(d.name || wm.raw.source);
-      if (!src) process.exit(2);
-      const ext = d.external ? 1 : 0;
-      const drv = d.driver || (d.driver_opts && Object.keys(d.driver_opts).length > 0) ? 1 : 0;
-      const sub = wm.raw.volume && wm.raw.volume.subpath ? chk(wm.raw.volume.subpath) : "";
-      return { kind: "volume", src, sub, ext, drv };
+  const cfgTmpfs = [].concat(svcCfg.tmpfs || []).map((t) => clean(String(t).split(":")[0]));
+  const dataMounts = [];
+  for (const m of (Array.isArray(inst.mounts) ? inst.mounts : [])) {
+    if (!m || !m.Destination || !m.RW) continue;
+    const type = String(m.Type || "");
+    if (type !== "volume" && type !== "bind") continue;
+    const dest = norm(m.Destination);
+    const touchesDefault = cover(defTarget, dest) !== null || cover(dest, defTarget) !== null;
+    if (!cfgVolByTarget.has(dest) && imgVols.has(dest) && !touchesDefault) continue;
+    clean(m.Destination);
+    const rawDest = chk(String(m.Destination));
+    const src = type === "volume" ? (m.Name ? chk(String(m.Name)) : "") : clean(m.Source);
+    if (!src) process.exit(2);
+    const sub = type === "volume" ? chk(hostSubs.get(dest) || "") : "";
+    dataMounts.push({ type, dest, rawDest, src, sub });
+  }
+  if (dataMounts.length === 0) {
+    emit(["R", svc, defTarget, "no_data_mount", "no writable volume or bind mount", ""]);
+    emit(["OK", svc]);
+    continue;
+  }
+  for (const dm of dataMounts) {
+    const D = dm.dest;
+    for (const T of cfgTmpfs) {
+      if (T === D) emit(["R", svc, D, "tmpfs_at_data", "tmpfs mount at " + D, instDesc(dm)]);
+      else if (cover(D, T) !== null && !instTargets.has(T))
+        emit(["R", svc, T, "new_mount_below", "tmpfs mount at " + T, instDesc(dm)]);
     }
-    return { kind: "bind", src: clean(wm.raw.source), sub: "", ext: 0, drv: 0 };
-  };
-  const exactInst = (t) => instMounts.find((m) => m.dest === t && m.writableData) || null;
-  emit(["S", svc, wasStarted ? "A" : "B", hasContainer ? "1" : "0", svcImage, chk(String(svcCfg.pull_policy || ""))]);
-  if (wasStarted) {
-    const locs = [], seen = new Set();
-    for (const v of cfgMounts) { if (!seen.has(v.target)) { seen.add(v.target); locs.push(v.target); } }
-    if (!seen.has(defTarget)) locs.push(defTarget);
-    for (const loc of locs) {
-      const iv = deepest(instMounts, "dest", loc);
-      if (!iv || !iv.item.writableData) continue;
-      const im = resolveInst(iv.item);
-      const wv = deepest(cfgMounts, "target", loc);
-      let wk = "empty", ws = "", wsub = "", wrel = "", wext = 0, wdrv = 0, wdt = "none", wdtgt = loc;
-      if (wv) {
-        const wm = wv.item;
-        wdt = wm.descType; wdtgt = wm.target;
-        if (wm.kind === "volume" || wm.kind === "bind") {
-          const r = resolveCfg(wm);
-          wk = r.kind; ws = r.src; wsub = r.sub; wrel = wv.rel; wext = r.ext; wdrv = r.drv;
-        } else if (wm.kind === "unnamed") {
-          const em = exactInst(wm.target);
-          if (em && em.rawSub) wdt = "nosub";
-          else if (em) { const r = resolveInst(em); wk = r.type; ws = r.src; wrel = wv.rel; }
-        }
-      } else if (exactInst(loc)) {
-        if (exactInst(loc).rawSub) wdt = "nosub"; else wk = "inherit";
+    for (const v of cfgVols) {
+      if (v.target !== D && cover(D, v.target) !== null && !instTargets.has(v.target))
+        emit(["R", svc, v.target, "new_mount_below", (v.type || "other") + " mount at " + v.target, instDesc(dm)]);
+    }
+    const v = cfgVolByTarget.get(D);
+    if (!v) {
+      emit(["R", svc, D, imgVols.has(D) ? "image_only_volume" : "missing_entry", "no mounted volume or folder at " + D, instDesc(dm)]);
+    } else if (v.ro) {
+      emit(["R", svc, D, "readonly_entry", "read-only " + (v.type || "other") + " mount at " + D, instDesc(dm)]);
+    } else if (v.type === "volume" && !v.raw.source) {
+      if (v.rawTarget !== dm.rawDest)
+        emit(["R", svc, D, "unnamed_raw_target", "unnamed volume with target " + v.rawTarget, instDesc(dm)]);
+      else if (dm.sub)
+        emit(["R", svc, D, "unnamed_subpath", "unnamed volume at " + D, instDesc(dm)]);
+    } else if ((v.type === "volume" && v.raw.source) || (v.type === "bind" && v.raw.source)) {
+      if (v.type === "volume") {
+        const d = topVols[v.raw.source] || {};
+        const wSrc = chk(d.name || v.raw.source);
+        if (!wSrc) process.exit(2);
+        const wSub = v.raw.volume && v.raw.volume.subpath ? chk(String(v.raw.volume.subpath)) : "";
+        emit(["C", svc, D, dm.type, dm.src, dm.sub, "volume", wSrc, wSub]);
+      } else {
+        emit(["C", svc, D, dm.type, dm.src, dm.sub, "bind", clean(v.raw.source), ""]);
       }
-      emit(["A", svc, loc, im.type, im.src, im.sub, iv.rel, wk, ws, wsub, wrel, String(wext), String(wdrv), wdt, wdtgt]);
-    }
-  } else {
-    const locs = new Map();
-    for (const v of cfgMounts) {
-      if (v.ro || (v.type !== "volume" && v.type !== "bind")) continue;
-      locs.set(v.target, v);
-    }
-    for (const [loc, wm] of locs.entries()) {
-      const emRaw = exactInst(loc);
-      const em = emRaw ? resolveInst(emRaw) : null;
-      let wk = "empty", ws = "", wsub = "", wext = 0, wdrv = 0, wdt = wm.descType;
-      if (wm.kind === "volume" || wm.kind === "bind") {
-        const r = resolveCfg(wm);
-        wk = r.kind; ws = r.src; wsub = r.sub; wext = r.ext; wdrv = r.drv;
-      } else if (wm.kind === "unnamed" && em) {
-        if (em.sub) wdt = "nosub"; else { wk = em.type; ws = em.src; }
-      }
-      emit(["B", svc, loc, wk, ws, wsub, "", String(wext), String(wdrv), em ? em.type : "", em ? em.src : "", em ? em.sub : "", wdt, wm.target]);
-    }
-    if (!deepest(cfgMounts, "target", defTarget)) {
-      const emRaw = exactInst(defTarget);
-      if (emRaw) {
-        const em = resolveInst(emRaw);
-        emit(["B", svc, defTarget, em.sub ? "empty" : "inherit", "", "", "", "0", "0", em.type, em.src, em.sub, em.sub ? "nosub" : "none", defTarget]);
-      }
+    } else {
+      emit(["R", svc, D, "non_data_entry", (v.type || "other") + " mount at " + D, instDesc(dm)]);
     }
   }
+  emit(["OK", svc]);
 }
 '
 
@@ -563,11 +547,11 @@ for (const svc of ["postgres", "minio"]) {
 
   if [ -n "$pg_id" ]; then
     pg_inst="$(docker inspect --format "$inspect_fmt" "$pg_id" 2>/dev/null)" \
-      || bk_die "could not check the postgres container $pg_name; nothing was stopped. Check that docker is reachable, then run this again."
+      || bk_die "could not check the postgres container $pg_name. Nothing was stopped or recreated. Check that docker is reachable, then run this again."
   fi
   if [ -n "$minio_id" ]; then
     minio_inst="$(docker inspect --format "$inspect_fmt" "$minio_id" 2>/dev/null)" \
-      || bk_die "could not check the minio container $minio_name; nothing was stopped. Check that docker is reachable, then run this again."
+      || bk_die "could not check the minio container $minio_name. Nothing was stopped or recreated. Check that docker is reachable, then run this again."
   fi
 
   # Pipe both installed containers' JSON and Compose's JSON into node so secrets never touch disk, args or output.
@@ -582,83 +566,111 @@ for (const svc of ["postgres", "minio"]) {
   if [ "$rc_prod" -eq 0 ] && [ "$rc_node" -eq 0 ]; then
     BK_VOLCHECK_CTR=''
   elif [ "$rc_node" -eq 2 ]; then
-    bk_die 'could not check the data volumes: a mount path, volume name or subpath contains a line break or unsupported character; nothing was stopped. Fix the volume setting and run this again.'
+    bk_die 'could not check the data volumes: a mount path, volume name or subpath contains a line break or unsupported character. Nothing was stopped or recreated. Fix the volume setting and run this again.'
   elif [ "$rc_prod" -ne 0 ] && [ "$rc_prod" -ne 141 ]; then
-    bk_die "could not check the data volumes: docker compose could not resolve the configuration; nothing was stopped. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+    bk_die "could not check the data volumes: docker compose could not resolve the configuration. Nothing was stopped or recreated. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
   else
-    bk_die 'could not check the data volumes: docker could not run the volume check in the target backend image; nothing was stopped. Check that docker is reachable, then run this again.'
+    bk_die 'could not check the data volumes: docker could not run the volume check in the target backend image. Nothing was stopped or recreated. Check that docker is reachable, then run this again.'
   fi
 
-  for svc in postgres minio; do
-    if [ "$svc" = postgres ]; then installed_name="$pg_name"; default_target='/var/lib/postgresql/data'
-    else installed_name="$minio_name"; default_target='/data'; fi
-    rule=''; has_container=0; svc_img=''; svc_pull=''
-    while IFS=$'\x1f' read -r rec r_svc loc i_kind i_src i_sub _pad <&3; do
-      [ "$rec" = S ] && [ "$r_svc" = "$svc" ] || continue
-      rule="$loc"; has_container="$i_kind"; svc_img="$i_src"; svc_pull="$i_sub"; break
-    done 3<"$plan_file"
-    [ -n "$rule" ] || bk_die "could not check the data volumes for $svc: incomplete plan; nothing was stopped."
+  while IFS=$'\x1f' read -r rec r_svc f1 _pad <&3; do
+    case "$rec" in
+      N) no_started="${no_started:+$no_started }$r_svc" ;;
+      OK) [ "$r_svc" = postgres ] && pg_ok=1 || minio_ok=1 ;;
+    esac
+  done 3<"$plan_file"
+  [ "$pg_ok" -eq 1 ] && [ "$minio_ok" -eq 1 ] \
+    || bk_die 'could not check the data volumes: incomplete plan. Nothing was stopped or recreated.'
 
-    if [ "$rule" = A ]; then
-      while IFS=$'\x1f' read -r rec r_svc loc i_kind i_src i_sub i_rel w_kind w_src w_sub w_rel w_ext w_drv w_dt w_dtgt _pad <&3; do
-        [ "$rec" = A ] && [ "$r_svc" = "$svc" ] || continue
-        bk_read_mount "$img" "$svc" "$i_kind" "$loc" "$i_src" "$i_sub" "$i_rel" 0 0 "$vols_file" "$out_file"
-        [ "$BK_MOUNT_STATE" = data ] || continue
-        case "$w_kind" in
-          volume|bind)
-            bk_read_mount "$img" "$svc" "$w_kind" "$loc" "$w_src" "$w_sub" "$w_rel" "$w_ext" "$w_drv" "$vols_file" "$out_file"
-            [ "$BK_MOUNT_STATE" = data ] || bk_volcheck_refuse_empty "$svc" "$loc" \
-              "$(bk_mount_desc "$w_kind" "$loc" "$w_src" "$w_sub")" "$(bk_mount_desc "$i_kind" "$loc" "$i_src" "$i_sub")" \
-              "The installed $svc container has data at $loc, but the configured target is empty." ;;
-          inherit)
-            bk_image_declares_volume "$svc" "$loc" "$svc_img" "$svc_pull" "$out_file" || bk_volcheck_refuse_empty "$svc" "$loc" \
-              "no mounted volume or folder at $loc" "$(bk_mount_desc "$i_kind" "$loc" "$i_src" "$i_sub")" \
-              "The installed $svc container has data at $loc, but nothing is configured to mount there and image $svc_img does not declare a volume there." ;;
-          *)
-            bk_volcheck_refuse_empty "$svc" "$loc" \
-              "$(bk_mount_desc "$w_dt" "$w_dtgt")" "$(bk_mount_desc "$i_kind" "$loc" "$i_src" "$i_sub")" \
-              "The installed $svc container has data at $loc, but the configured target is empty." ;;
-        esac
+  if [ -n "$no_started" ]; then
+    if docker volume ls --format '{{.Name}}' >"$vols_file" 2>/dev/null; then vols_listed=1; fi
+    for svc in $no_started; do
+      installed_name="$minio_name"; [ "$svc" = postgres ] && installed_name="$pg_name"
+      has_ctr=0
+      while IFS=$'\x1f' read -r rec r_svc f1 _pad <&3; do
+        [ "$rec" = N ] && [ "$r_svc" = "$svc" ] && { has_ctr="$f1"; break; }
       done 3<"$plan_file"
-    else
-      # Rule B: read ALL targets so an unreadable target always refuses regardless of order (R5).
-      has_data=0; first_target=''; first_desc=''; first_inst=''
-      while IFS=$'\x1f' read -r rec r_svc loc w_kind w_src w_sub w_rel w_ext w_drv i_kind i_src i_sub w_dt w_dtgt _pad <&3; do
-        [ "$rec" = B ] && [ "$r_svc" = "$svc" ] || continue
-        case "$w_kind" in
-          volume|bind)
-            bk_read_mount "$img" "$svc" "$w_kind" "$loc" "$w_src" "$w_sub" "$w_rel" "$w_ext" "$w_drv" "$vols_file" "$out_file"
-            w_desc="$(bk_mount_desc "$w_kind" "$loc" "$w_src" "$w_sub")" ;;
-          inherit)
-            if bk_image_declares_volume "$svc" "$loc" "$svc_img" "$svc_pull" "$out_file"; then
-              bk_read_mount "$img" "$svc" "$i_kind" "$loc" "$i_src" "$i_sub" '' 0 0 "$vols_file" "$out_file"
-            else
-              BK_MOUNT_STATE=empty
-            fi
-            w_desc="no mounted volume or folder at $loc" ;;
-          *)
-            BK_MOUNT_STATE=empty
-            w_desc="$(bk_mount_desc "$w_dt" "$w_dtgt")" ;;
-        esac
-        if [ "$BK_MOUNT_STATE" = data ]; then
-          has_data=1
-        elif [ "$BK_MOUNT_STATE" = empty ] && [ -z "$first_target" ]; then
-          first_target="$loc"; first_desc="$w_desc"
-          [ -z "$i_kind" ] || first_inst="$(bk_mount_desc "$i_kind" "$loc" "$i_src" "$i_sub")"
-        fi
-      done 3<"$plan_file"
-      if [ "$has_data" -eq 0 ]; then
-        [ -n "$first_target" ] || { first_target="$default_target"; first_desc="no mounted volume or folder at $default_target"; }
-        if [ "$has_container" -eq 0 ]; then
-          bk_volcheck_refuse_empty "$svc" "$first_target" "$first_desc" "none (no installed $svc container)" \
-            "There is no installed $svc container and the configured target is empty."
-        else
-          bk_volcheck_refuse_empty "$svc" "$first_target" "$first_desc" "${first_inst:-no mounted volume or folder}" \
-            "The installed $svc container $installed_name was never started and the configured target is empty."
-        fi
+      if [ "$has_ctr" -eq 1 ]; then
+        bk_log "Data volume check for $svc: container $installed_name was never started; nothing proves which volume holds the data."
+      else
+        bk_log "Data volume check for $svc: no installed $svc container; nothing proves which volume holds the data."
       fi
-    fi
-  done
+      while IFS=$'\x1f' read -r rec r_svc f1 f2 f3 f4 _pad <&3; do
+        [ "$rec" = NC ] && [ "$r_svc" = "$svc" ] || continue
+        desc="$(bk_mount_desc "$f2" "$f1" "$f3" "$f4")"
+        note=''
+        if [ "$f2" = volume ]; then
+          if [ "$vols_listed" -eq 0 ]; then note=' (could not check whether it exists on this host)'
+          elif grep -Fxq -- "$f3" "$vols_file"; then note=' (exists on this host)'
+          else note=' (does not exist: a start creates it empty)'; fi
+        fi
+        bk_log "   The settings of this run would attach: $desc$note."
+      done 3<"$plan_file"
+      if [ "$has_ctr" -eq 1 ]; then
+        has_inst=0
+        while IFS=$'\x1f' read -r rec r_svc f1 f2 f3 f4 _pad <&3; do
+          [ "$rec" = NI ] && [ "$r_svc" = "$svc" ] || continue
+          bk_log "   The never-started container $installed_name currently has mounted: $(bk_mount_desc "$f2" "$f1" "$f3" "$f4")."
+          has_inst=1
+        done 3<"$plan_file"
+        [ "$has_inst" -eq 1 ] || bk_log "   The never-started container $installed_name has no mounted volume or folder."
+      fi
+    done
+    bk_log 'Start it with the volume settings, compose file and override of the installed version, not with changed ones:'
+    bk_log "   RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") up -d --force-recreate --no-deps --wait $no_started"
+    bk_log 'Look at the data before running this again: a start on a wrong volume makes that volume the installed one, and this check cannot tell.'
+    bk_log 'After `docker compose down`, an unnamed volume is not found again.'
+    bk_die "no started container for ${no_started/ / and }; nothing proves which volume holds the data. Nothing was stopped or recreated."
+  fi
+
+  while IFS=$'\x1f' read -r rec r_svc f1 f2 f3 f4 _pad <&3; do
+    [ "$rec" = R ] || continue
+    case "$f2" in
+      volumes_from)
+        bk_die "data volume check for $r_svc: volumes_from is not supported. Nothing was stopped or recreated. Name the data volume directly in volumes, then run this again." ;;
+      no_data_mount)
+        bk_die "data volume check for $r_svc: installed container has no data mount (data may be in the container layer or tmpfs). Nothing was stopped or recreated. Move the data to a named volume through backup and restore." ;;
+      image_only_volume)
+        bk_log "Data volume check for $r_svc ($f1): nothing is configured at $f1 (kept only by the image's VOLUME)."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_log "   Add \`- $f1\` to the service's \`volumes\` (or name the volume in use), then run this again."
+        bk_die "no configured volume entry for $r_svc at $f1. Nothing was stopped or recreated." ;;
+      missing_entry)
+        bk_log "Data volume check for $r_svc ($f1): installed writable mount at $f1 is not configured."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_log "   The volume settings ($settings) must name the volumes that were in use before this run."
+        bk_die "missing configured volume entry for $r_svc at $f1. Nothing was stopped or recreated." ;;
+      readonly_entry)
+        bk_log "Data volume check for $r_svc ($f1): configured entry is read-only ($f3)."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "read-only entry configured for $r_svc at $f1. Nothing was stopped or recreated." ;;
+      unnamed_raw_target)
+        bk_log "Data volume check for $r_svc ($f1): $f3 does not match $f1 exactly (Compose 2.24.4 compares raw text and would attach a new empty volume)."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "unnamed volume target for $r_svc ($f3) does not match $f1. Nothing was stopped or recreated. Remove the trailing slash or extra segments, then run this again." ;;
+      unnamed_subpath)
+        bk_log "Data volume check for $r_svc ($f1): $f3 would drop the subpath of the installed mount."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "unnamed volume for $r_svc at $f1 would drop its subpath. Nothing was stopped or recreated. Name the volume and subpath in volumes, then run this again." ;;
+      tmpfs_at_data)
+        bk_log "Data volume check for $r_svc ($f1): $f3 would mask the installed data mount."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "tmpfs is configured at data mount $f1 for $r_svc. Nothing was stopped or recreated." ;;
+      new_mount_below)
+        bk_log "Data volume check for $r_svc ($f1): new $f3 lies below an installed data mount where the installed container has no mount."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "new mount at $f1 below data mount of $r_svc. Nothing was stopped or recreated. Upgrade first, then change extra mounts." ;;
+      *)
+        bk_log "Data volume check for $r_svc ($f1): configured entry ($f3) is not a writable volume or folder."
+        bk_log "   Installed $r_svc container currently uses: $f4."
+        bk_die "unsupported mount configured for $r_svc at $f1. Nothing was stopped or recreated." ;;
+    esac
+  done 3<"$plan_file"
+
+  while IFS=$'\x1f' read -r rec r_svc f1 f2 f3 f4 f5 f6 f7 _pad <&3; do
+    [ "$rec" = C ] || continue
+    bk_volcheck_compare "$img" "$r_svc" "$f1" "$f2" "$f3" "$f4" "$f5" "$f6" "$f7" "$vols_file" "$out_file"
+  done 3<"$plan_file"
 }
 # Read under the lock, before the stop. One question for the state, the name and the image, so the container that is started again and
 # the one whose image is compared or recorded cannot differ. The name is docker's (compatibility mode: <project>_backend_1).

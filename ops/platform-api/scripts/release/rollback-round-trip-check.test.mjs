@@ -52,20 +52,31 @@ case "$1 $2" in
   "inspect --format")
     case "$*" in
       *.State.Health*) echo running healthy ;;
-      *'{{json .Mounts}}'*) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[],"hostMounts":null}' ;;
+      *'{{json .Mounts}}'*fixture-postgres) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[{"Type":"volume","Name":"fixture_postgres","Destination":"/var/lib/postgresql/data","RW":true}],"hostMounts":null,"tmpfs":null,"configVolumes":null}' ;;
+      *'{{json .Mounts}}'*fixture-minio) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[{"Type":"volume","Name":"fixture_minio","Destination":"/data","RW":true}],"hostMounts":null,"tmpfs":null,"configVolumes":null}' ;;
       *) echo sha256:fixture ;;
     esac ;;
-  "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
+  "ps -a")
+    case "$*" in
+      *"service=postgres"*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-postgres fixture-postgres-1 running ;;
+      *"service=minio"*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-minio fixture-minio-1 running ;;
+      *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;;
+    esac ;;
+  "volume ls") printf 'fixture_postgres\\nfixture_minio\\n' ;;
   compose\\ *)
     case "$*" in
       "compose version --short") echo 2.29.1 ;;
-      *" config --format json") echo '{"services":{"postgres":{"volumes":[]},"minio":{"volumes":[]}},"volumes":{}}' ;;
+      *" config --format json") echo '{"services":{"postgres":{"volumes":[{"type":"volume","source":"pg","target":"/var/lib/postgresql/data"}]},"minio":{"volumes":[{"type":"volume","source":"minio","target":"/data"}]}},"volumes":{"pg":{"name":"fixture_postgres"},"minio":{"name":"fixture_minio"}}}' ;;
       *"select hash from drizzle"*) echo fixture-hash ;;
     esac
     ;;
   run\\ *)
     case "$*" in
-      *"--entrypoint node"*) cat >/dev/null; printf 'S\\037postgres\\037A\\0371\\037\\037_\\nS\\037minio\\037A\\0371\\037\\037_\\n' ;;
+      *"--entrypoint node"*)
+        prev=''; s=''
+        for a in "$@"; do [ "$prev" != -e ] || s="$a"; prev="$a"; done
+        exec node -e "$s" ;;
+      *"--entrypoint stat"*) printf '10:1\\n10:1\\n' ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac
