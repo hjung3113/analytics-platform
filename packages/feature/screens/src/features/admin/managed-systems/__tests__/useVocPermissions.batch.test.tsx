@@ -322,6 +322,15 @@ describe('undo', () => {
     expect(undoWrites.find(w => w.id === B)?.expectedUpdatedAt).toBe(appliedAtB);
   });
 
+  it('sends the version each row was approved at, and undo sends nothing for a system that kept the mode but changed since', async () => {
+    const { run, undo } = await setup();
+    await run([A, B], 'open');
+    expect(writes.map(write => write.expectedUpdatedAt)).toEqual(['2026-11-01T00:00:01.000Z', '2026-11-01T00:00:01.000Z']);
+    updatedAt[A] = '2026-11-01T00:00:30.000Z';
+    expect(await undo([A, B])).toMatchObject({ ok: true, undoneIds: [B], note: expect.stringContaining('다른 관리자가 먼저 바꿔 되돌리지 않음: 생산 분석') });
+    expect(writes.slice(2).map(write => write.id)).toEqual([B]);
+  });
+
   it('sends nothing without the admin right', async () => {
     const { result, run, undo } = await setup();
     await run([A], 'open');
