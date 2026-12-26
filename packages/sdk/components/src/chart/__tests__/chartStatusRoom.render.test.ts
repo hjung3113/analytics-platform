@@ -328,12 +328,14 @@ describe('a status glyph is drawn whole in the plot or left out', () => {
     expect(now.glyphs.map(({ box }) => box.y).sort((x, y) => x - y)).toEqual([expect.closeTo(109.68, 1), expect.closeTo(126.68, 1)]);
     for (const { box } of now.glyphs) expect(now.bars.filter(bar => overlaps(bar, box))).toEqual([]);
   });
-  it.each([['rows', true], ['columns', false]] as const)('holds at every size of a small plot: %s', (_, horizontal) => {
-    for (const stacked of [true, false]) for (let along = 20; along <= 200; along += 30) for (const across of [24, 50, 90]) {
+  it.each([true, false].flatMap(horizontal => [true, false].flatMap(stacked => [24, 50, 90].map(across => ({
+    direction: horizontal ? 'rows' : 'columns', stack: stacked ? 'stacked' : 'plain', across, horizontal, stacked,
+  })))))('holds at every size of a small plot: $stack $direction, $across px across', ({ horizontal, stacked, across }) => {
+    for (let along = 20; along <= 200; along += 30) {
       const size = horizontal ? [along, across] as const : [across, along] as const;
       const option = inPlot(bars(four, 'abcd', { horizontal, stacked }), size, [-2, 20], horizontal ? 'xAxis' : 'yAxis');
       const [engine, now] = [drawn(byEngine(option)), drawn(option)];
-      const label = `${stacked ? 'stacked' : 'plain'} ${size.join('x')}`;
+      const label = size.join('x');
       const outlines = outlinesOf(option);
       expect(faults(now), label).toEqual([]);
       expect(now.glyphs.filter(glyph => cuts(outlines, glyph) > 0), label).toEqual([]);
