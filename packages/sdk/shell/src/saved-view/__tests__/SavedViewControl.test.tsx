@@ -2137,7 +2137,7 @@ describe('My Menus sidebar', () => {
   function mountMyMenus(store: FakeViewStore, url: string, options: { autoApply?: boolean } = {}) {
     const recordUsage = vi.fn(async (events: UsageEvent[]) => ({ accepted: events.length }));
     const chosenRegistry = options.autoApply ? createRegistry({
-      spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      spaces: [testSpace()], groups: [{ id: groupId('testGroup'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
       menus: [menu('home', '/', { requiresScope: false, query: { mode: 'apply', autoApplyDefault: true, applyPeriodOnLegacyEntry: true } }),
         menu('live', '/live', { requiresScope: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
     }) : registry;

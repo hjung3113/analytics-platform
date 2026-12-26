@@ -10,9 +10,9 @@ import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAda
 // One declaration of menu keys: capture, restore and diagnose all read it the same way.
 export const baseSupport: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time', 'roomNames'], pageKeys: [] };
 export const period = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
-export const menu = (id: string, path: string, over: Record<string, unknown> = {}) => ({ id, group: groupId('overview'), primary: id === 'home', label: { ko: id, en: id }, description: { ko: '', en: '' }, path, icon: House, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const, roomNames: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const, required: { context: ['time' as const] } }, pageKeys: [], pageType: 'analysis' as const, features: { export: false, savedView: true, annotate: false, compare: false }, ...over });
+export const menu = (id: string, path: string, over: Record<string, unknown> = {}) => ({ id, group: groupId('testGroup'), primary: id === 'home', label: { ko: id, en: id }, description: { ko: '', en: '' }, path, icon: House, permission: 'platform:view' as const, requiresScope: true, context: { ...noContext, time: 'apply' as const, roomNames: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const, required: { context: ['time' as const] } }, pageKeys: [], pageType: 'analysis' as const, features: { export: false, savedView: true, annotate: false, compare: false }, ...over });
 export const registry = createRegistry({
-  spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+  spaces: [testSpace()], groups: [{ id: groupId('testGroup'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
   menus: [menu('home', '/'), menu('live', '/live', { query: undefined, primary: false, savedViews: undefined, features: { export: false, savedView: false, annotate: false, compare: false } })],
 });
 export const session = testSession(['platform:view']);
