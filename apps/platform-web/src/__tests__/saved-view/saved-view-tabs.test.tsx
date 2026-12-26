@@ -183,3 +183,84 @@ it('a view changed in its tab is there with its chart and the changed mark when 
   expect(await seen()).toEqual(OPEN);
   expect(store.rows.get('Chart')).toMatchObject({ page: expect.arrayContaining([['drillModule', 'PM2']]) });
 });
+
+/** Makes a chart with the panel picker, as a person does. */
+async function makeChart() {
+  const before = chartsOnScreen();
+  fireEvent.click(control('button', '패널 추가'));
+  const picker = within(await screen.findByRole('dialog', { name: '패널 추가' }));
+  fireEvent.click(picker.getByRole('button', { name: '종류로 만들기' }));
+  for (const name of ['막대', 'Module 평균 동작시간', '설비']) fireEvent.click(picker.getByRole('radio', { name }));
+  fireEvent.click(picker.getByRole('button', { name: '더하기' }));
+  await waitFor(() => { expect(chartsOnScreen()).toBe(before + 1); });
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '패널 추가' })).toBeNull(); });
+  await settle();
+}
+
+it('a chart saved slowly while its tab is left, shown and left again: the next save is refused with its message, and pressing it again stores the chart and the condition', async () => {
+  const CONFLICT = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
+  const stored = () => { const view = store.rows.get('Chart')!; return view.kind === 'menu-view' ? { version: view.version, module: new Map(view.page as [string, string][]).get('drillModule'), charts: view.panels?.instances.map(({ id }) => id) } : null; };
+  /** The step the path on the screen marks as the current one. */
+  const shownStep = () => [...document.querySelectorAll('[aria-current=step]')].map(node => node.textContent);
+  await newTab();
+  await click(cards()[0]!);
+  await makeChart();
+  const { update } = store;
+  let answer = () => {};
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { store.update = update; await waits; return update(...args); };
+  await saveOver(true);
+  await click(cards()[1]!);
+  await click(within(await screen.findByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' })).getByRole('button', { name: '변경 버리고 이동' }));
+  await click(cards()[0]!);
+  // The made chart went with the screen that was left, so the second leave asks nothing.
+  expect(await seen()).toEqual(OPEN);
+  await click(cards()[1]!);
+  expect([screen.queryByRole('alertdialog'), cards()[1]!.getAttribute('aria-selected')]).toEqual([null, 'true']);
+  expect(stored()).toEqual({ version: 1, module: 'PM1', charts: ['chart-1'] });
+  answer();
+  await settle();
+  expect(stored()).toEqual({ version: 2, module: 'PM1', charts: ['chart-1', 'chart-2'] });
+
+  await click(cards()[0]!);
+  await click(control('button', 'PM2 단계로 이동'));
+  expect(screen.queryByText(CONFLICT)).toBeNull();
+  await saveOver(true);
+  expect(screen.getByText(CONFLICT)).toBeVisible();
+  expect(stored()).toEqual({ version: 2, module: 'PM1', charts: ['chart-1', 'chart-2'] });
+  expect([await seen(), shownStep()]).toEqual([{ open: true, changed: true, charts: 2, stored: 2 }, ['Module: PM2']]);
+
+  await saveOver(true);
+  expect(screen.getByText('현재 뷰에 저장했습니다.')).toBeVisible();
+  expect(stored()).toEqual({ version: 3, module: 'PM2', charts: ['chart-1', 'chart-2'] });
+  expect([await seen(), shownStep()]).toEqual([{ open: true, changed: false, charts: 2, stored: 2 }, ['Module: PM2']]);
+});
+
+it('while a save has no answer, «현재 뷰에 저장» from the menu and from the save dialog says so and sends nothing, and pressed after the answer it stores what was made meanwhile', async () => {
+  const SAVING = '저장하는 중입니다. 끝난 뒤 다시 저장하세요.';
+  const { update } = store;
+  let answer = () => {}, sent = 0;
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.update = async (...args) => { sent += 1; await waits; return update(...args); };
+  await click(control('button', 'PM2 단계로 이동'));
+  await saveOver(true);
+  await makeChart();
+  await saveOver(true);
+  expect(screen.getByText(SAVING)).toBeVisible();
+  const kept = { open: true, changed: true, charts: 2, stored: 1 };
+  expect([sent, await seen()]).toEqual([1, kept]);
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  await click(await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/)));
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.click(dialog.getByRole('radio', { name: /현재 뷰 갱신/ }));
+  await click(dialog.getByRole('button', { name: '저장' }));
+  expect(dialog.getByText(new RegExp(SAVING))).toBeVisible();
+  answer();
+  await settle();
+  expect([sent, store.rows.get('Chart')!.version]).toEqual([1, 2]);
+  // The same dialog saves what it was opened with.
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
+});
