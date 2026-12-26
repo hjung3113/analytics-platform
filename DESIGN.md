@@ -166,7 +166,7 @@ outline family는 Lucide 결정이며 icon-only 동작에 이름을 붙이고 �
 
 ## Shared interaction and data states
 
-탭은 바로 바뀌고, 팝오버·선택기·대화상자는 위치를 유지하며 나타난다. 상세 서랍은 열릴 때 10px 이동하고 닫으면 바로 사라진다. 범위 손잡이는 놓을 때 가까운 날짜에 짧게 맞추며, 직접 구간을 끌어 순서가 바뀐 표 행은 현재 위치에서 다시 움직인다. 숫자는 바로 최종 값을 표시한다. 공유 효과는 [움직임 설정](docs/contract/platform-ui-contract/26-accessibility-baseline.md)을 따른다. 사용자 메뉴의 **움직임** 한 줄에서 현재 설정을 확인하고 하위 메뉴에서 바꿀 수 있다.
+탭은 바로 바뀌고, 팝오버·선택기·대화상자는 위치를 유지하며 나타난다. 상세 서랍은 열릴 때 10px 이동하고 닫으면 바로 사라진다. 범위 손잡이는 놓을 때 가까운 날짜에 짧게 맞추며, 직접 구간을 끌어 순서가 바뀐 표 행은 현재 위치에서 다시 움직인다. 숫자는 바로 최종 값을 표시한다. 공유 효과는 [움직임 설정](docs/contract/platform-ui-contract/26-accessibility-baseline.md)을 따른다. 사용자 메뉴로 여는 «개인 설정» 창의 **움직임** 항목에서 현재 설정을 확인하고 바꿀 수 있다.
 모션 시간은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)의 motion token을 따른다.
 
 primitive 상태·keyboard 동작의 원본은 `@ap/ui`(ADR-0046)이고, [공유 UI 계약](packages/feature/screens/docs/ui-design-system.md)은 이전 시점의 참고 문서다. 플랫폼 조합에서는 아래 역할을 연결한다.
