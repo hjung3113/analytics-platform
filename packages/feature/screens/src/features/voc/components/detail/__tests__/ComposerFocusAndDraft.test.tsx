@@ -33,7 +33,7 @@ const VOC = {
   id: '00000000-0000-4000-8000-000000000011',
   display_id: 'VOC-0001',
   title: 'Test',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000000020',
   analytics_area_id: null,
   reporter_id: ME_ID,
   owner_user_id: null,
@@ -143,13 +143,13 @@ function installFetch(outcome: 'ok' | 'fail'): void {
     }
     const url = String(input);
     if (url.includes('/public-updates')) {
-      return jsonResponse(makePublicUpdateReceipt(VOC, { id: 'p1' }), 201);
+      return jsonResponse(makePublicUpdateReceipt(VOC), 201);
     }
     if (url.includes('/reporter-replies')) {
-      return jsonResponse(makeReporterReplyReceipt(VOC, { id: 'r1', actor_id: ME_ID }), 201);
+      return jsonResponse(makeReporterReplyReceipt(VOC, { actor_id: ME_ID }), 201);
     }
     if (url.includes('/internal-comments')) {
-      return jsonResponse(makeInternalCommentReceipt(VOC, { id: 'i1', actor_id: ME_ID }), 201);
+      return jsonResponse(makeInternalCommentReceipt(VOC, { actor_id: ME_ID }), 201);
     }
     return jsonResponse({});
   }) as typeof globalThis.fetch;

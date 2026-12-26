@@ -76,7 +76,7 @@ export function useVocReporterReplyMutation(
       const res = await apiRequest(
         'POST',
         apiPath`/vocs/${vocId}/reporter-replies`,
-        parseConversationReceipt<ReporterReplySuccess>('reporter_reply', vocId),
+        parseConversationReceipt('reporter_reply', vocId),
         {
           body,
           ifMatch,

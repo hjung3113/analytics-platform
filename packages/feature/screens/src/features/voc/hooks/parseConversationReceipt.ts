@@ -1,22 +1,29 @@
-import { reporterFacingStatusEnumSchema } from '@ap/feature-shared';
+import { vocCommentReceiptSchema, vocPublicUpdateReceiptSchema } from '@ap/feature-shared';
 import { z } from 'zod';
 
+import { withRequestedId } from '../../../lib/api/path';
+import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
+
+const entrySchemas = {
+  public_update: vocPublicUpdateReceiptSchema,
+  reporter_reply: vocCommentReceiptSchema,
+  internal_comment: vocCommentReceiptSchema,
+};
+type EntryKey = keyof typeof entrySchemas;
+
 /**
- * Reads the answer of a VOC conversation command before a success callback may clear the draft or end its request key. It checks what those
- * callbacks use: the entry, that entry and VOC are the ones sent to, and the statuses a Public Update settles on. Everything else passes
- * through, for a full detail and for a summary.
+ * Reads the whole answer of a VOC conversation command with the shared response schemas before a success callback may clear the draft or
+ * end its request key. The entry and the VOC must both be the ones sent to. The `voc` part follows the rule of the detail read.
  */
-export function parseConversationReceipt<T>(
-  entryKey: 'public_update' | 'reporter_reply' | 'internal_comment',
-  vocId: string,
-): (data: unknown) => T {
-  const sameVoc = z.string().refine((id) => id.toLowerCase() === vocId.toLowerCase(), 'answer is about another VOC');
-  const entry = z.object({ id: z.string().min(1), voc_id: sameVoc }).passthrough();
-  const receipt = z
-    .object({
-      [entryKey]: entryKey === 'public_update' ? entry.extend({ reporter_facing_status_after: reporterFacingStatusEnumSchema }) : entry,
-      voc: z.object({ id: sameVoc, reporter_facing_status: reporterFacingStatusEnumSchema }).passthrough(),
-    })
-    .passthrough();
-  return (data) => receipt.parse(data) as T;
+export function parseConversationReceipt<K extends EntryKey>(entryKey: K, vocId: string) {
+  const parseVoc = withRequestedId(vocDetailResultSchema, vocId);
+  const isSentVoc = (id: string) => id.toLowerCase() === vocId.toLowerCase();
+  const answerSchema = z.object({
+    [entryKey]: entrySchemas[entryKey].and(z.object({ voc_id: z.string().refine(isSentVoc, 'answer is about another VOC') })),
+    voc: z.unknown(),
+  });
+  return (data: unknown) => {
+    const { voc, ...entry } = answerSchema.parse(data);
+    return { ...entry, voc: parseVoc(voc) } as Record<K, z.infer<(typeof entrySchemas)[K]>> & { voc: ReturnType<typeof parseVoc> };
+  };
 }

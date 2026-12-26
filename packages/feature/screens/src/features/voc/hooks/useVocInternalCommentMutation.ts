@@ -74,7 +74,7 @@ export function useVocInternalCommentMutation(
       const res = await apiRequest(
         'POST',
         apiPath`/vocs/${vocId}/internal-comments`,
-        parseConversationReceipt<InternalCommentSuccess>('internal_comment', vocId),
+        parseConversationReceipt('internal_comment', vocId),
         {
           body,
           ifMatch,

@@ -184,7 +184,7 @@ export function makePublicUpdateReceipt(
   const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
   return {
     public_update: {
-      id: 'pu-1',
+      id: '00000000-0000-4000-8000-000000000031',
       voc_id: voc.id,
       body_rich_content: EMPTY_RECEIPT_DOC,
       reporter_facing_status_before: voc.reporter_facing_status,
@@ -205,7 +205,7 @@ export function makeReporterReplyReceipt(
   const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
   return {
     reporter_reply: {
-      id: 'rr-1',
+      id: '00000000-0000-4000-8000-000000000032',
       voc_id: voc.id,
       actor_id: 'reporter_id' in voc ? voc.reporter_id : REPORTER_ID,
       body_rich_content: EMPTY_RECEIPT_DOC,
@@ -223,7 +223,7 @@ export function makeInternalCommentReceipt(
   const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
   return {
     internal_comment: {
-      id: 'ic-1',
+      id: '00000000-0000-4000-8000-000000000033',
       voc_id: voc.id,
       actor_id: OTHER_ACTOR_ID,
       body_rich_content: EMPTY_RECEIPT_DOC,

@@ -91,7 +91,7 @@ export function useVocPublicUpdateMutation(
       const res = await apiRequest(
         'POST',
         apiPath`/vocs/${vocId}/public-updates`,
-        parseConversationReceipt<PublicUpdateSuccess>('public_update', vocId),
+        parseConversationReceipt('public_update', vocId),
         {
           body,
           ifMatch,

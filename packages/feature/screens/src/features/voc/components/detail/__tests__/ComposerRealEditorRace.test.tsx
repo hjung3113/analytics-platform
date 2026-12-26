@@ -36,12 +36,11 @@ vi.mock('../../../../../lib/api/client', () => {
             ? { body_rich_content: body.body_rich_content }
             : {};
         const base = path.includes('/public-updates')
-          ? makePublicUpdateReceipt(voc, { id: 'pu-mock', ...bodyOverride })
+          ? makePublicUpdateReceipt(voc, bodyOverride)
           : path.includes('/reporter-replies')
-            ? makeReporterReplyReceipt(voc, { id: 'rr-mock', ...bodyOverride })
+            ? makeReporterReplyReceipt(voc, bodyOverride)
             : path.includes('/internal-comments')
               ? makeInternalCommentReceipt(voc, {
-                  id: 'ic-mock',
                   actor_id: voc.owner_user_id ?? voc.reporter_id,
                   ...bodyOverride,
                 })
@@ -74,7 +73,7 @@ const BASE_VOC: VocDetailEnvelope = {
   id: '00000000-0000-4000-8000-000000004811',
   display_id: 'VOC-4811',
   title: '테스트 VOC',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000000020',
   analytics_area_id: null,
   reporter_id: ACTOR_ID,
   owner_user_id: ACTOR_ID,
@@ -93,6 +92,8 @@ const BASE_VOC: VocDetailEnvelope = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
+  attachment_count: 0,
 } as unknown as VocDetailEnvelope;
 
 const ME: MeResponse = {

@@ -11,6 +11,12 @@
 
 import { randomUUID } from 'node:crypto';
 
+import {
+  vocCommentReceiptSchema,
+  vocDetailEnvelopeSchema,
+  vocPublicUpdateReceiptSchema,
+  vocSummaryEnvelopeSchema,
+} from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -52,13 +58,22 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
   let reporterId: string;
   let reporterCookie: string;
 
-  function postCommand(
+  /** Every first answer and replay passes the shared schemas the client reads it with. */
+  function expectClientReads(body: Record<string, unknown>) {
+    const { voc, public_update, reporter_reply, internal_comment } = body;
+    if (public_update) vocPublicUpdateReceiptSchema.strict().parse(public_update);
+    else vocCommentReceiptSchema.strict().parse(reporter_reply ?? internal_comment);
+    const isSummary = !('title' in (voc as object));
+    (isSummary ? vocSummaryEnvelopeSchema : vocDetailEnvelopeSchema).strict().parse(voc);
+  }
+
+  async function postCommand(
     cookie: string,
     url: string,
     payload: Record<string, unknown>,
     idempotencyKey: string,
   ) {
-    return app.inject({
+    const response = await app.inject({
       method: 'POST',
       url,
       headers: {
@@ -69,6 +84,8 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       },
       payload,
     });
+    if (response.statusCode === 201) expectClientReads(response.json());
+    return response;
   }
 
   function getVocDetail(cookie: string, vocId: string) {

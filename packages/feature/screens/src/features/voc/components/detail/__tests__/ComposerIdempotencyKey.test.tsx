@@ -82,6 +82,8 @@ const BASE_VOC: VocDetailEnvelope = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
+  attachment_count: 0,
 } as unknown as VocDetailEnvelope;
 
 const ME_ADMIN: MeResponse = {
@@ -119,7 +121,7 @@ const SURFACES: readonly SurfaceSpec[] = [
     hasPreview: true,
     successPayload: () => ({
       public_update: {
-        id: 'pu-1',
+        id: '00000000-0000-4000-8000-000000000031',
         voc_id: BASE_VOC.id,
         body_rich_content: { type: 'doc', content: [] },
         reporter_facing_status_before: 'received',
@@ -144,7 +146,7 @@ const SURFACES: readonly SurfaceSpec[] = [
     hasPreview: true,
     successPayload: () => ({
       reporter_reply: {
-        id: 'rr-1',
+        id: '00000000-0000-4000-8000-000000000032',
         voc_id: BASE_VOC.id,
         actor_id: REPORTER_ID,
         body_rich_content: { type: 'doc', content: [] },
@@ -166,7 +168,7 @@ const SURFACES: readonly SurfaceSpec[] = [
     hasPreview: false,
     successPayload: () => ({
       internal_comment: {
-        id: 'ic-1',
+        id: '00000000-0000-4000-8000-000000000033',
         voc_id: BASE_VOC.id,
         actor_id: ADMIN_ID,
         body_rich_content: { type: 'doc', content: [] },
@@ -341,6 +343,16 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
     ],
     ['only the ids', () => jsonResponse(onlyIds(surface.successPayload()), 201)],
     ['an entry of another VOC', () => jsonResponse(entryOfAnotherVoc(surface.successPayload()), 201)],
+    ['a full detail with an unreadable time', () => jsonResponse(withVoc(surface.successPayload(), { updated_at: 'unparseable' }), 201)],
+    ['a full detail without its time', () => jsonResponse(withVoc(surface.successPayload(), { updated_at: undefined }), 201)],
+    [
+      'a full detail without its time, title and description',
+      () =>
+        jsonResponse(
+          withVoc(surface.successPayload(), { updated_at: undefined, title: undefined, description_rich_content: undefined }),
+          201,
+        ),
+    ],
   ])('keeps draft and reuses the same key when 201 returns %s', async (_label, makeBadResponse) => {
     const keys: string[] = [];
     let attempt = 0;
@@ -380,6 +392,10 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
 type Receipt = Record<string, { id?: string; voc_id?: string }>;
 const onlyIds = (payload: object) =>
   Object.fromEntries(Object.entries(payload as Receipt).map(([key, { id, voc_id }]) => [key, key === 'voc' ? { id } : { id, voc_id }]));
+const withVoc = (payload: Record<string, unknown>, change: object) => ({
+  ...payload,
+  voc: { ...(payload.voc as object), ...change },
+});
 const entryOfAnotherVoc = (payload: object) =>
   Object.fromEntries(
     Object.entries(payload as Receipt).map(([key, part]) => [
@@ -409,6 +425,41 @@ describe('PublicUpdateComposer unknown-outcome retry across status refresh', () 
       forbidden: { received: '검토 중 상태에서 접수로 되돌릴 수 없습니다.' },
     },
   } as unknown as VocDetailEnvelope;
+
+  it.each([
+    ['unreadable', { updated_at: 'unparseable' }],
+    ['missing', { updated_at: undefined }],
+  ])('keeps the draft and the newer status when an older answer has an %s time, and settles on the readable one', async (_label, change) => {
+    const keys: Array<string | undefined> = [];
+    const payload = SURFACES[0]?.successPayload() ?? {};
+    let answerFirst: (response: Response) => void = () => undefined;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() !== 'POST') return jsonResponse({ items: [] }, 200);
+      keys.push(readHeader(init, 'Idempotency-Key'));
+      if (keys.length === 1) return new Promise<Response>((resolve) => { answerFirst = resolve; });
+      return jsonResponse(payload, 201);
+    }) as typeof globalThis.fetch;
+    const { Wrapper } = createClientWrapper();
+    const view = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, { wrapper: Wrapper });
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const submitBtn = () => screen.getByRole('button', { name: /답변 공개/ });
+    fireEvent.change(editor, { target: { value: 'Older answer' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(keys).toHaveLength(1));
+
+    // The detail moved on to «reviewing» before the answer of the older status arrived.
+    view.rerender(<PublicUpdateComposer voc={REFRESHED_VOC} me={ME_ADMIN} />);
+    answerFirst(jsonResponse(withVoc(payload, change), 201));
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+    expect(editor.value).toBe('Older answer');
+
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(editor.value).toBe(''));
+    expect(keys[1]).toBe(keys[0]);
+    // The next draft starts from the newer status, so nothing blocks it.
+    fireEvent.change(editor, { target: { value: 'Next draft' } });
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+  });
 
   it('allows unchanged retry with the original key and body after lost answer and status refresh; edit or 4xx restores the guard', async () => {
     const requests: Array<{ key: string | undefined; body: unknown }> = [];
@@ -552,7 +603,7 @@ describe('PublicUpdateComposer unknown-outcome retry across status refresh', () 
       return jsonResponse(
         {
           public_update: {
-            id: 'pu-replay-1',
+            id: '00000000-0000-4000-8000-000000000034',
             voc_id: BASE_VOC.id,
             body_rich_content: { type: 'doc', content: [] },
             reporter_facing_status_before: 'received',
