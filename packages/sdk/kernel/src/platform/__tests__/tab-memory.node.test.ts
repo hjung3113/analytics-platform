@@ -244,6 +244,7 @@ describe('kept work whose view was deleted (#4854)', () => {
     const { work, asks, store } = held();
     work.viewDeleted(STORE, 'v', 3);
     store.serve(NEXT);
+    store.reconcile();
     expect(asks()).toBe(false);
     work.viewDeleted(STORE, 'v', 3);
     expect(asks()).toBe(false);

@@ -110,13 +110,14 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
     },
-    /** The store the host reads saved views from. What another one deleted says nothing about its views. */
+    /** The store the host reads saved views from. What another one deleted says nothing about its views. Runs with `enter`; the guard is told by `reconcile`. */
     serve(store: unknown) {
       if (views.store === store) return;
       views.store = store;
       forgetViews();
-      sync();
     },
+    /** Tells the guard, from a layout effect, what `serve` changed. */
+    reconcile: () => { sync(); },
     /** Asks through the guard while the host is mounted. */
     attach() {
       attached = true;
@@ -179,8 +180,8 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             views.versions.set(id, version);
             if (views.deleted.delete(id)) sync();
           },
-          /** Whether this window deleted that view of `store` and has not heard of it since. */
-          isDeleted: (store: unknown, id: string): boolean => isCurrent() && views.store === store && views.deleted.has(id),
+          /** Whether this window deleted that view and has not heard of it since. */
+          isDeleted: (id: string): boolean => isCurrent() && views.deleted.has(id),
           /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return. */
           send(at: WorkPlace, message: unknown): boolean {
             if (!isCurrent()) return false;

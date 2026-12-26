@@ -553,10 +553,6 @@ function useSavedViewController(
     tabWork?.viewRead(store, id, version);
     return true;
   }, [isNewestOf, tabWork, store]);
-  // Panels back in their tab after this window deleted their view: known at once, so they do not wait for the list (#4854).
-  useLayoutEffect(() => {
-    if (panelRevision >= 0 && tabWork) releasePanels(id => tabWork.isDeleted(store, id));
-  }, [panelRevision, tabWork, store, releasePanels]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);

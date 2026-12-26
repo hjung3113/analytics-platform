@@ -24,7 +24,7 @@ function hidden() {
   /** A move to another menu in `tab`, which ends the work there. */
   const ask = (tab: string) => guard.request({ change: { from: '/x', to: '/y', loses: () => memory.loses(entry(tab, 'second')) }, destination: null, via: 'history', proceed: () => {} });
   const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
-  return { guard, memory, ask, reloadAsks };
+  return { guard, tabs, memory, ask, reloadAsks };
 }
 
 it('an open question goes once the deleted view it asked about is back, though other work still asks (#4854)', () => {
@@ -52,4 +52,15 @@ it('an open question about other work stays when a deleted view is back, and whe
   // Nothing of it is left once the tab is forgotten.
   memory.hold({ open: new Set(['a', 'c']), closed: new Set() });
   expect(guard.getRequest()).toBeNull();
+});
+
+it('another store forgets the deletes at once, and the open question follows only when the host reconciles (#4854)', () => {
+  const { guard, tabs, memory, ask } = hidden();
+  memory.work.viewDeleted(STORE, 'v', 3);
+  expect(ask('a')).not.toBeNull();
+  // The host serves a store from an insertion effect, where the question's subscribers may not draw.
+  tabs.serve({});
+  expect([memory.work.isDeleted('v'), guard.pending()]).toEqual([false, true]);
+  tabs.reconcile();
+  expect(guard.pending()).toBe(false);
 });

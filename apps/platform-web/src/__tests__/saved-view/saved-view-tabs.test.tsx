@@ -872,3 +872,28 @@ it('a question about the chart of a deleted view stays when that view is deleted
   await settle();
   expect([questions(), reloadAsks(), cards()[1]!.getAttribute('aria-selected')]).toEqual([[], false, 'true']);
 });
+
+it('a delete undone while its tab is back and the list is read leaves the charts in their view, and a new period keeps them', async () => {
+  store.rows.set('Set', testSavedView<'condition-set'>({ id: 'Set', name: 'Set', kind: 'condition-set', savedScopeId: 'MEM', context: chartView().context }));
+  await makeChart(false);
+  await saveOver(true);
+  await act(async () => { expect(await views.select('Set')).toMatchObject({ ok: true }); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([2, 'Set', null]);
+  await newTab();
+  const undo = undoable();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  expect([views.unsavedPanels, reloadAsks()]).toEqual(['costly', true]);
+  await act(async () => { expect(await undo()).toMatchObject({ ok: true }); });
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels, reloadAsks()]).toEqual([2, 'Set', null, false]);
+  act(() => { host.setGlobal({ from: '2026-09-18T09:00:00' }); });
+  await settle();
+  expect([chartsOnScreen(), reloadAsks()]).toEqual([2, false]);
+});

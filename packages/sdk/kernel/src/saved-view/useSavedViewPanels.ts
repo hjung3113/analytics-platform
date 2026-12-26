@@ -123,7 +123,13 @@ export function useSavedViewPanels(options: {
     if (!menu || !slots || !supports) return;
     // A screen can declare support after this layout effect runs.
     let release: (() => void) | undefined;
-    const unsavedNow = () => { const { current, unsaved } = committed.current; return current ? current().unsaved : unsaved; };
+    const unsavedNow = () => {
+      const { current, unsaved } = committed.current;
+      const now = current?.();
+      if (!now) return unsaved;
+      // A view this window deleted holds nothing, also before the list says so. Asked, not told to the panels: an undone delete leaves them as they were (#4854).
+      return now.unsaved ?? (now.heldBy !== null && tabWork?.isDeleted(now.heldBy) ? now.unheld ?? null : null);
+    };
     const sync = () => {
       const supported = resolveSavedViewSupport(menu, supports) !== undefined;
       if (supported && !release) release = slots.register<SavedViewPanelsOutcome>(PANELS_SLOT, PANELS_SLOT, {
@@ -147,7 +153,7 @@ export function useSavedViewPanels(options: {
     sync();
     const unsubscribe = supports.subscribe(sync);
     return () => { unsubscribe(); release?.(); };
-  }, [menu, slots, supports, takeSave]);
+  }, [menu, slots, supports, takeSave, tabWork]);
 }
 
 /**
