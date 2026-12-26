@@ -23,8 +23,8 @@ vi.setConfig({ testTimeout: 60_000 });
 configure({ asyncUtilTimeout: 10_000 });
 
 const HW = '/mars/hw-time?view=overview&v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&roomNames=PHOTO&moduleType=PM&drillMotion=Pump&drillModule=PM1';
-const chartView = () => testSavedView<'menu-view'>({
-  id: 'Chart', name: 'Chart', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', chartOptions: {}, layout: null,
+const chartView = (id = 'Chart') => testSavedView<'menu-view'>({
+  id, name: id, kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', chartOptions: {}, layout: null,
   context: { from: '2026-09-19T09:00:00', to: '2026-09-26T09:00:00', roomNames: ['PHOTO'] }, page: [['moduleType', 'PM'], ['drillMotion', 'Pump'], ['drillModule', 'PM1']],
   panels: { version: 1, instances: [{ id: 'chart-1', inputs: [], outputs: [], source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipment', type: 'category' }, measures: [{ field: 'moduleSeconds' }] } } }] },
 });
@@ -623,7 +623,7 @@ async function roundTrip() {
   return read;
 }
 const renew = async () => { await act(async () => { listeners.forEach(listener => { listener(); }); }); await settle(); };
-const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: /저장본이 바뀌었습니다|이 뷰를 덮어쓸까요/ });
 
 it('another Scope and back before the list is read: the chart of the view opens again, and a save keeps it', async () => {
   const read = await roundTrip();
@@ -643,9 +643,30 @@ it('another Scope and back before the list is read: a chart made there stays, an
   await read();
   expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([1, 'Chart', 'costly']);
   await saveOver(true);
-  expect(overwriteQuestion()).not.toBeNull();
+  // Nobody changed the stored copy, so the question says what the save does: it stores the panels it started with, and the new chart, which has the ID of the stored one, would replace it.
+  expect(overwriteQuestion()).toHaveTextContent('저장을 시작할 때의 패널 구성을 «Chart»에 저장합니다.');
+  expect(overwriteQuestion()).toHaveTextContent('지금 화면의 내용으로 바뀝니다: 패널 1개.');
+  expect(overwriteQuestion()).not.toHaveTextContent('저장본이 바뀌었습니다');
   await click(within(overwriteQuestion()!).getByRole('button', { name: '취소' }));
   expect([chartIds(), store.rows.get('Chart')!.version, chartsOnScreen()]).toEqual([[['chart-9', 'bar']], 1, 1]);
+});
+
+it('another Scope and back before the list is read: saving a new chart over a view without panels does not speak of stored ones', async () => {
+  const blank = chartView('Blank');
+  if (blank.kind !== 'menu-view') throw new Error('«Blank» is a menu view');
+  store.rows.set('Blank', { ...blank, panels: null });
+  await act(async () => { expect(await views.select('Blank')).toMatchObject({ ok: true }); });
+  await settle();
+  const read = await roundTrip();
+  await makeChart();
+  await read();
+  expect([chartsOnScreen(), views.selected?.view.id, views.selected?.view.version]).toEqual([1, 'Blank', 1]);
+  await saveOver(true);
+  expect(overwriteQuestion()).toHaveTextContent('저장을 시작할 때의 패널 구성을 «Blank»에 저장합니다.');
+  expect(overwriteQuestion()).not.toHaveTextContent(/저장된 패널|저장본|없어지는/);
+  await click(within(overwriteQuestion()!).getByRole('button', { name: '덮어쓰기' }));
+  const saved = store.rows.get('Blank')!;
+  expect([saved.version, saved.kind === 'menu-view' && saved.panels?.instances.length, chartsOnScreen(), views.unsavedPanels]).toEqual([2, 1, 1, null]);
 });
 
 it('another Scope and back, then a renewed session before the list is read: the chart made after it stays, and the selected row opens the view again', async () => {

@@ -44,6 +44,8 @@ export type SaveInput = {
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SCHEMA | typeof NOT_REOPENED | typeof SAVING | typeof LIST_UNREAD | typeof NEWER_COPY;
 /** What differs between the newest known stored copy and what this save would write (#4745). */
 type OverwriteNewerCopy = {
+  /** Whether the stored copy is newer than the one the screen opened. False where it is the same one and the save asks because the hand-over of its panels had not ended; other losses can come with either (#4857). */
+  readonly changed: boolean;
   readonly name: string;
   readonly version: number;
   readonly conditions: boolean;
@@ -982,7 +984,7 @@ function useSavedViewController(
       return { patch, outgoing: { source: 'none' } };
     };
     const currentHandover = () => (handover.current?.entry === entryGen ? handover.current : null);
-    const diffAgainst = (view: RestorableEntry['view'], patch: ReturnType<typeof overwritePatch>, outgoing: OutgoingPanels): OverwriteNewerCopy => {
+    const diffAgainst = (view: RestorableEntry['view'], patch: ReturnType<typeof overwritePatch>, outgoing: OutgoingPanels, changed: boolean): OverwriteNewerCopy => {
       const conditions = !jsonEqual(patch.context, view.context);
       const page = view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), pagePairs(patch.page ?? []));
       // Only what the stored copy has can be replaced: a table that this screen alone shows is added.
@@ -1002,7 +1004,7 @@ function useSavedViewController(
         const writtenKeptIds = written.filter(w => stored.some(inst => inst.id === w.id)).map(w => w.id);
         panelOrder = keptIds.length > 1 && !jsonEqual(keptIds, writtenKeptIds);
       }
-      return { name: view.name, version: view.version, conditions, page, tables: tablesChanged, changedPanels, removedPanels, panelOrder };
+      return { changed, name: view.name, version: view.version, conditions, page, tables: tablesChanged, changedPanels, removedPanels, panelOrder };
     };
     const refusedOverwrite = (why: Extract<SaveResult, { ok: false }>): Overwrite => ({
       refused: why, waiting: null, loss: null, save: async () => why,
@@ -1042,7 +1044,7 @@ function useSavedViewController(
       const consent = Object.freeze({ viewId: held.view.id, version: held.version, handover: handover.current?.token ?? null });
       const crossScope = crossScopeOf(held.view, scopeId);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
-      const newerCopy = asks ? diffAgainst(held.view, patch, outgoing) : null;
+      const newerCopy = asks ? diffAgainst(held.view, patch, outgoing, isNewer) : null;
       const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;
 
       let used = false;
