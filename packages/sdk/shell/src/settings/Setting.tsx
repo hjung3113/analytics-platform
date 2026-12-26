@@ -4,7 +4,6 @@ import { useI18n } from '@ap/kernel';
 import type { Text } from '@ap/contracts';
 import { Button, StatusBadge } from '@ap/ui';
 import { T } from './text';
-import type { SaveProblem } from './useSaving';
 
 /** The column scrolls, so what a choice brings up can start below its visible part. jsdom has no `scrollIntoView`. */
 export const reveal = (node: HTMLElement | null) => { node?.scrollIntoView?.({ block: 'nearest' }); };
@@ -19,12 +18,12 @@ export function Reasons({ reasons, id, children }: { reasons: readonly Text[]; i
 
 /** One item: its name and hint, «바꿈» with the way back, its choices, and a failed save beside them. */
 export function Setting({ item, name, hint, changed, onReset, problem, onAgain, children }: {
-  item: string; name: string; hint: string; changed: boolean; onReset: () => void; problem: SaveProblem; onAgain: () => void; children: ReactNode;
+  item: string; name: string; hint: string; changed: boolean; onReset: () => void; problem: string | null; onAgain: () => void; children: ReactNode;
 }) {
   const { tx } = useI18n();
   const id = useId();
   const box = useRef<HTMLElement>(null);
-  // «처음 값으로» and «다시 저장» go away when they are used, so the focus moves to the choice now in use.
+  // «기본값으로» and «다시 저장» go away when they are used, so the focus moves to the choice now in use.
   const used = useRef(false);
   useEffect(() => {
     if (!used.current) return;
@@ -41,8 +40,8 @@ export function Setting({ item, name, hint, changed, onReset, problem, onAgain, 
     </div>
     {children}
     {problem && <div ref={reveal} role="alert" className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-danger-label break-keep">
-      <CircleAlert className="size-3.5 shrink-0" aria-hidden /><span>{tx(T[problem])}</span>
-      <Button type="button" variant="secondary" size="sm" onClick={() => { used.current = true; onAgain(); }}>{tx(T.again)}</Button>
+      <div className="flex min-w-0 items-start gap-1.5"><CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden /><span id={`${id}-problem`} className="min-w-0 break-words">{problem}</span></div>
+      <Button type="button" variant="secondary" size="sm" aria-describedby={`${id}-problem`} onClick={() => { used.current = true; onAgain(); }}>{tx(T.again)}</Button>
     </div>}
   </section>;
 }

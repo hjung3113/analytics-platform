@@ -25,15 +25,18 @@ async function accountId(page: Page): Promise<string> {
   return body.session.user.id;
 }
 
-/** Writes one theme to the person's account as the app does: the session cookie and the CSRF token of the bootstrap answer. */
-async function storeTheme(page: Page, theme: unknown): Promise<void> {
+/** Writes preferences to the person's account as the app does: the session cookie and the CSRF token of the bootstrap answer. */
+async function storePreferences(page: Page, set: Record<string, unknown>): Promise<void> {
   const bootstrap = await page.request.get('/api/v1/platform/bootstrap');
   expect(bootstrap.status()).toBe(200);
   const { csrfToken } = await bootstrap.json() as { csrfToken: string };
-  const response = await page.request.post('/api/v1/platform/preferences/patch', { headers: { 'x-csrf-token': csrfToken }, data: { set: { theme } } });
+  const response = await page.request.post('/api/v1/platform/preferences/patch', { headers: { 'x-csrf-token': csrfToken }, data: { set } });
   expect(response.status()).toBe(200);
   expect((await response.json() as { outcome: string }).outcome).toBe('ok');
 }
+
+/** Writes one theme to the person's account as the app does: the session cookie and the CSRF token of the bootstrap answer. */
+const storeTheme = (page: Page, theme: unknown): Promise<void> => storePreferences(page, { theme });
 
 const SETTINGS = {
   ko: { menu: '사용자 메뉴', window: '개인 설정', language: '언어', back: '돌아가기' },
@@ -62,6 +65,7 @@ async function changeLanguage(page: Page, from: Lang, to: Lang): Promise<void> {
 }
 
 const themeCard = (dialog: Locator, name: string) => dialog.getByRole('radiogroup', { name: '화면 테마', exact: true }).getByRole('radio', { name, exact: true });
+const motionOption = (dialog: Locator, name: string) => dialog.getByRole('radiogroup', { name: '움직임', exact: true }).getByRole('radio', { name, exact: true });
 
 const tableKey = (raw: string) => `columns:h1_${createHash('sha256').update(raw, 'utf8').digest('hex')}`;
 
@@ -244,6 +248,74 @@ test.describe('사용자 설정 서버 영속화 (#1104)', () => {
     } finally {
       await Promise.all([page.context().close(), other.close()]);
       if (accountIds) clearPreferences(...accountIds);
+    }
+  });
+
+  test('실서버가 저장을 거절하면 항목 옆에서만 알리고 창을 닫으면 항목 이름 토스트 둘이 뜬다 (#4783)', async ({ page }, testInfo) => {
+    let adminId: string | undefined;
+    const patchPath = '**/api/v1/platform/preferences/patch';
+    try {
+      adminId = await accountId(page);
+      clearPreferences(adminId, adminId);
+      await storePreferences(page, { motion: 'on', theme: 'green' });
+      expect((await serverPreferences(page)).values).toMatchObject({ motion: 'on', theme: 'green' });
+
+      const root = page.locator('html');
+      const toastRegion = page.getByRole('region', { name: '알림', exact: true });
+      await page.goto('/home');
+      await expect(mainHeading(page)).toBeVisible();
+      await expect(root).toHaveAttribute('data-theme', 'green');
+
+      const dialog = await openSettings(page, 'ko');
+      await expect(motionOption(dialog, '움직임 켜기')).toBeChecked();
+      await expect(themeCard(dialog, '그린')).toBeChecked();
+
+      // Forward every patch to the real server with an invalid preference key so the server itself rejects it (ADR-0098: HTTP 200 outcome `error`).
+      await page.route(patchPath, async route => {
+        await route.continue({ postData: JSON.stringify({ set: { invalid_key: true } }) });
+      });
+
+      const waitRefused = () => page.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/v1/platform/preferences/patch' && response.request().method() === 'POST',
+      );
+
+      const motionRefused = waitRefused();
+      await motionOption(dialog, '움직임 줄이기').click();
+      expect(((await (await motionRefused).json()) as { outcome: string }).outcome).toBe('error');
+      const motionRegion = dialog.getByRole('region', { name: '움직임', exact: true });
+      await expect(motionRegion.getByRole('alert')).toHaveCount(1);
+
+      const themeRefused = waitRefused();
+      await themeCard(dialog, '퍼플').click();
+      expect(((await (await themeRefused).json()) as { outcome: string }).outcome).toBe('error');
+      const themeRegion = dialog.getByRole('region', { name: '화면 테마', exact: true });
+      await expect(themeRegion.getByRole('alert')).toHaveCount(1);
+      await expect(themeRegion.getByRole('alert')).toContainText('«퍼플» 테마');
+      await expect(motionRegion.getByRole('alert')).toHaveCount(1);
+      await expect(page.locator('[data-toast-item]')).toHaveCount(0);
+      await evidence(page, testInfo, 'settings-save-failed-alerts');
+
+      await dialog.getByRole('button', { name: SETTINGS.ko.back, exact: true }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('[data-toast-item]')).toHaveCount(2);
+      await expect(toastRegion.getByRole('note').filter({ hasText: '움직임' })).toHaveCount(1);
+      await expect(toastRegion.getByRole('note').filter({ hasText: '화면 테마' })).toHaveCount(1);
+      await evidence(page, testInfo, 'settings-save-failed-toasts');
+
+      await page.unroute(patchPath);
+      await page.reload();
+      await expect(mainHeading(page)).toBeVisible();
+      await expect(root).toHaveAttribute('data-theme', 'green');
+      const reopened = await openSettings(page, 'ko');
+      await expect(motionOption(reopened, '움직임 켜기')).toBeChecked();
+      await expect(themeCard(reopened, '그린')).toBeChecked();
+      await expect(reopened.getByRole('alert')).toHaveCount(0);
+      expect((await serverPreferences(page)).values).toMatchObject({ motion: 'on', theme: 'green' });
+      await evidence(page, testInfo, 'settings-save-failed-after-reload');
+    } finally {
+      await page.unroute(patchPath).catch(() => undefined);
+      await page.context().close();
+      if (adminId) clearPreferences(adminId, adminId);
     }
   });
 });

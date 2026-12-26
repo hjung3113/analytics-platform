@@ -1,6 +1,6 @@
 import { useMainMetadata, useMainScreenMetadata, useScreenMetadata } from '../platform/subscriptions';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type PanelInstance, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewContext, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
+import { buildQuery, validateSavedView, type ExpectedVersion, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type PanelInstance, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewContext, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
@@ -17,7 +17,7 @@ import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
 import { differs, judgeSelection, type SelectionState } from './selection-judgement';
-import { isOpenable, keepsContent, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
+import { isOpenable, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
 import { memory, openVersionKey, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
@@ -44,6 +44,8 @@ export type SaveInput = {
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SCHEMA | typeof NOT_REOPENED | typeof SAVING | typeof LIST_UNREAD | typeof NEWER_COPY;
 /** What differs between the newest known stored copy and what this save would write (#4745). */
 type OverwriteNewerCopy = {
+  /** Whether the stored copy is newer than the one the screen opened. False where it is the same one and the save asks because the hand-over of its panels had not ended; other losses can come with either (#4857). */
+  readonly changed: boolean;
   readonly name: string;
   readonly version: number;
   readonly conditions: boolean;
@@ -1048,10 +1050,10 @@ function useSavedViewController(
     if (pick?.kind !== 'current' || pick.viewId !== id || !pick.isCurrent()) return Promise.resolve({ ok: false, reason: 'cancelled' });
     return apply(id, 'selected', pick);
   }, [apply, pick]);
-  // A written view that is still the selected one is the new snapshot, unless a newer version is known; picks and the selection stay untouched.
-  const viewWritten = useCallback((entry: SavedViewEntry, at: object) => {
+  // A written view that is still the selected one is the new snapshot, unless a newer version is known; picks and the selection stay untouched. `sentAt`: the version the write went over.
+  const viewWritten = useCallback((entry: SavedViewEntry, at: object, sentAt: number) => {
     const open = records.at(place);
-    if (open && entry.view.kind !== 'custom-group' && keepsContent(open, entry.view)) records.move(open, entry.view);
+    if (open && entry.view.kind !== 'custom-group') records.wrote(open, entry.view, sentAt);
     if (isNewest(entry.view) && live.current.selectedId === entry.view.id) recordFresh(at, entry);
     refresh();
   }, [records, place, refresh, isNewest, recordFresh]);
@@ -1133,7 +1135,7 @@ function useSavedViewController(
       return { patch, outgoing: { source: 'none' } };
     };
     const currentHandover = () => (handover.current?.entry === entryGen ? handover.current : null);
-    const diffAgainst = (view: RestorableEntry['view'], patch: ReturnType<typeof overwritePatch>, outgoing: OutgoingPanels): OverwriteNewerCopy => {
+    const diffAgainst = (view: RestorableEntry['view'], patch: ReturnType<typeof overwritePatch>, outgoing: OutgoingPanels, changed: boolean): OverwriteNewerCopy => {
       const conditions = !jsonEqual(patch.context, view.context);
       const page = view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), pagePairs(patch.page ?? []));
       // Only what the stored copy has can be replaced: a table that this screen alone shows is added.
@@ -1153,7 +1155,7 @@ function useSavedViewController(
         const writtenKeptIds = written.filter(w => stored.some(inst => inst.id === w.id)).map(w => w.id);
         panelOrder = keptIds.length > 1 && !jsonEqual(keptIds, writtenKeptIds);
       }
-      return { name: view.name, version: view.version, conditions, page, tables: tablesChanged, changedPanels, removedPanels, panelOrder };
+      return { changed, name: view.name, version: view.version, conditions, page, tables: tablesChanged, changedPanels, removedPanels, panelOrder };
     };
     const refusedOverwrite = (why: Extract<SaveResult, { ok: false }>): Overwrite => ({
       refused: why, waiting: null, loss: null, save: async () => why,
@@ -1193,7 +1195,7 @@ function useSavedViewController(
       const consent = Object.freeze({ viewId: held.view.id, version: held.version, handover: handover.current?.token ?? null });
       const crossScope = crossScopeOf(held.view, scopeId);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
-      const newerCopy = asks ? diffAgainst(held.view, patch, outgoing) : null;
+      const newerCopy = asks ? diffAgainst(held.view, patch, outgoing, isNewer) : null;
       const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;
 
       let used = false;
@@ -1262,7 +1264,7 @@ function useSavedViewController(
         }
         if (stale(at)) return result;
         if (result.ok) {
-          viewWritten(result.value, at);
+          viewWritten(result.value, at, consent.version);
         // Both a conflict and a lost answer reread the list (06 §21.2, #4745): the selection and the applied conditions stay.
         } else if (result.reason === 'conflict' || result.reason === 'unavailable') refresh();
         return result;
@@ -1384,12 +1386,16 @@ function useSavedViewController(
     else if (after && !result.ok && result.reason === 'conflict' && !stale(at)) refresh();
     return result;
   }, [enabled, store, gen, refresh, publishChange]);
-  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => write(s => s.update(id, patch, opts), viewWritten), [write, viewWritten]);
-  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => write(s => s.setVisibility(id, visibility, opts), viewWritten), [write, viewWritten]);
-  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => write(s => s.requestOfficial(id, opts), viewWritten), [write, viewWritten]);
-  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => write(async s => s.withdraw?.(id, opts) ?? OFF, viewWritten), [write, viewWritten]);
-  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => write(s => s.decide(id, decision, note, opts), viewWritten), [write, viewWritten]);
-  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => write(s => s.revoke(id, opts), viewWritten), [write, viewWritten]);
+  const writeView = useCallback((opts: ExpectedVersion, send: (store: SavedViewStore, sent: ExpectedVersion) => Promise<Result<SavedViewEntry>>) => {
+    const sent = { ...opts };
+    return write(s => send(s, sent), (entry, at) => { viewWritten(entry, at, sent.expectedVersion); });
+  }, [write, viewWritten]);
+  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => writeView(opts, (s, sent) => s.update(id, patch, sent)), [writeView]);
+  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => writeView(opts, (s, sent) => s.setVisibility(id, visibility, sent)), [writeView]);
+  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => writeView(opts, (s, sent) => s.requestOfficial(id, sent)), [writeView]);
+  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => writeView(opts, async (s, sent) => s.withdraw?.(id, sent) ?? OFF), [writeView]);
+  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => writeView(opts, (s, sent) => s.decide(id, decision, note, sent)), [writeView]);
+  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => writeView(opts, (s, sent) => s.revoke(id, sent)), [writeView]);
   const createGroup = useCallback<SavedViewStore['createGroup']>((...args) => write(s => s.createGroup(...args)), [write]);
   const updateGroup = useCallback<SavedViewStore['updateGroup']>((...args) => write(s => s.updateGroup(...args)), [write]);
 

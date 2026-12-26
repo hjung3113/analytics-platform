@@ -10,9 +10,9 @@ const DETAIL_ENVELOPE = {
   id: '10000000-0000-4000-8000-000000000001',
   display_id: 'VOC-0001',
   title: 'Test VOC',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '20000000-0000-4000-8000-000000000001',
   analytics_area_id: null,
-  reporter_id: 'actor-1',
+  reporter_id: '30000000-0000-4000-8000-000000000001',
   owner_user_id: null,
   owner_team_id: null,
   severity: 'high',
@@ -22,6 +22,7 @@ const DETAIL_ENVELOPE = {
   created_at: '2026-05-01T00:00:00Z',
   updated_at: '2026-05-01T00:00:00Z',
   similar_count: 0,
+  attachment_count: 0,
   description_rich_content: null,
   next_actions: [],
   next_reporter_states: { allowed: ['reviewing'], forbidden: {} },
@@ -29,6 +30,7 @@ const DETAIL_ENVELOPE = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
 };
 
 describe('useVocDetail', () => {
@@ -65,7 +67,7 @@ describe('useVocDetail', () => {
     const summaryEnvelope = {
       id: '10000000-0000-4000-8000-000000000002',
       display_id: 'VOC-0002',
-      primary_managed_system_id: 'ms-1',
+      primary_managed_system_id: '20000000-0000-4000-8000-000000000001',
       reporter_facing_status: 'received',
       created_at: '2026-05-01T00:00:00Z',
       permission_decisions: { _self: { state: 'summary_visible' } },

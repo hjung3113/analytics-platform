@@ -30,7 +30,7 @@ features/voc/hooks/useVocList.ts 2
 features/voc/hooks/useVocPublicUpdateMutation.ts 2
 features/voc/hooks/useVocRecommendations.ts 2
 features/voc/hooks/useVocReporterReplyMutation.ts 2
-features/voc/lib/triage-transport.ts 4
+features/voc/lib/triage-transport.ts 3
 lib/api/attachments.ts 3
 lib/api/client.ts 1
 lib/api/dashboard.ts 2
@@ -39,5 +39,4 @@ lib/api/registry-writes.ts 7
 lib/api/saved-views.ts 4
 lib/api/task-requests.ts 5
 lib/api/tasks.ts 6
-lib/cross-system/useVocDetail.ts 2
 lib/cross-system/useWorkspaceActors.ts 2

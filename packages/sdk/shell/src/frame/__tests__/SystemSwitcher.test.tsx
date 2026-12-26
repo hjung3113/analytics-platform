@@ -126,7 +126,7 @@ describe('SystemSwitcher popover', () => {
       expect(heading).toHaveClass('t-nav-group', 'text-text-muted');
       expect(heading).not.toHaveClass('text-caption', 'font-semibold');
     }
-    expect(within(cardOf('MARS')).getByText('현재')).toHaveClass('t-badge');
+    expect(within(cardOf('MARS')).getByText('현재')).toHaveClass('t-badge', 'text-accent-primary-label');
   });
 
   it('focuses the current card on open, and the first card outside a space', () => {

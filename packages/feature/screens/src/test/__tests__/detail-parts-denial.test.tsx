@@ -183,6 +183,8 @@ vi.mock('../../lib/api/client', async (importOriginal) => {
       const [collection, id] = path.split('/').slice(1);
       if (collection === 'findings' && id)
         return { data: await readResults.resolveRead(readResults.findings, id) };
+      if (collection === 'vocs' && id)
+        return { data: await readResults.resolveRead(readResults.vocs, id) };
       if (collection !== 'voc-clusters')
         return (actual.apiRequest as (...args: unknown[]) => Promise<unknown>)(
           method,
@@ -413,8 +415,26 @@ beforeEach(() => {
       display_id: 'VOC-1',
       title: 'VOC title',
       primary_managed_system_id: '30000000-0000-4000-8000-000000000003',
-      reporter_id: 'actor-1',
+      analytics_area_id: null,
+      reporter_id: '40000000-0000-4000-8000-000000000004',
+      owner_user_id: null,
+      owner_team_id: null,
+      severity: 'medium',
+      reporter_facing_status: 'received',
       triage_state: 'untriaged',
+      source_context: 'direct_use',
+      created_at: '2026-07-10T00:00:00.000Z',
+      updated_at: '2026-07-10T00:00:00.000Z',
+      similar_count: 0,
+      attachment_count: 0,
+      description_rich_content: { type: 'doc', content: [] },
+      next_actions: [],
+      next_reporter_states: { allowed: [], forbidden: {} },
+      linked_execution: { findingRef: null, taskRef: null },
+      conversation_timeline: [],
+      conversation_page: { has_more: false },
+      permission_decisions: {},
+      attachments: [],
     },
     [IDS.blocked]: new ApiError(403, { code: 'permission.denied', message: 'VOC is blocked' }),
   };

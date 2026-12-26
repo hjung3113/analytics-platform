@@ -166,15 +166,10 @@ describe('accent text on an accent tint', () => {
     expect(contrast(rgb(THEMES[theme], '--accent-primary-label'), rgb(THEMES[theme], '--accent-primary-soft'))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it('uses the label role at every SDK place, except the listed ones', () => {
+  it('uses the label role at every SDK place', () => {
     const tint = /(?<![\w:-])bg-accent-primary(?:-soft(?!\/)|\/\d+)(?![\w-])/;
     const plainLabel = /(?<![\w:-])text-accent-primary(?![\w/-])/;
-    // Not changed by #4639: the shell frame and the workspace picker belong to other work.
-    expect(filesMatching(line => tint.test(line) && plainLabel.test(line))).toEqual([
-      'components/src/workspace/PanelPicker.tsx',
-      'shell/src/frame/AppRail.tsx',
-      'shell/src/frame/SystemSwitcher.tsx',
-    ]);
+    expect(filesMatching(line => tint.test(line) && plainLabel.test(line))).toEqual([]);
   });
 });
 

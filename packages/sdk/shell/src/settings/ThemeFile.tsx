@@ -9,7 +9,7 @@ import { Reasons, reveal } from './Setting';
 import { sameJson } from './sameJson';
 import type { EscapeFirst } from './SettingsWindowHost';
 import { T } from './text';
-import { chartOf, readThemeFile, themeFileText, type ThemeFileRead } from './themeJson';
+import { chartOf, readThemeFile, themeFileText, themeName, type ThemeFileRead } from './themeJson';
 
 const SWATCHES = [['base', 'bg-accent-primary'], ['hover', 'bg-accent-primary-hover'], ['soft', 'bg-accent-primary-soft'], ['row', 'bg-surface-row-selected']] as const;
 
@@ -22,6 +22,7 @@ export function ThemeFile({ theme, onImport, escapeFirst }: { theme: ThemePrefer
   const latest = useRef(0);
   const open = read !== null;
   const chart = read?.ok ? chartOf(read.theme) : undefined;
+  const name = read?.ok ? themeName(read.theme) : undefined;
   const replaced = chartOf(theme);
   const close = () => { setRead(null); load.current?.focus(); };
   useEffect(() => {
@@ -50,7 +51,7 @@ export function ThemeFile({ theme, onImport, escapeFirst }: { theme: ThemePrefer
       <Button type="button" variant="ghost" size="sm" onClick={close}>{tx(T.close)}</Button>
     </div>}
     {read?.ok && <section ref={reveal} aria-label={tx(T.fileRead)} className="grid gap-3 rounded-md border border-border-subtle bg-surface-sunken p-3">
-      <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-sm"><span className="text-text-secondary">{tx(T.fileRead)}</span><span className="min-w-0 break-words font-semibold">{nameOf(read.theme) ?? tx(T[cardName(read.theme)])}</span></p>
+      <p role="status" className="flex flex-wrap items-baseline gap-x-2 text-sm"><span className="text-text-secondary">{tx(T.fileRead)}</span><span className="min-w-0 break-words font-semibold">{typeof name === 'string' ? name : name && tx(name)}</span></p>
       <ul {...themeScope(read.theme)} className="grid grid-cols-4 gap-2">{SWATCHES.map(([key, fill]) => <li key={key} className="grid content-start gap-1 text-xs text-text-secondary break-keep">
         <span aria-hidden className={`h-7 rounded-sm shadow-subtle-2 ${fill}`} />{tx(T[key])}
       </li>)}</ul>
@@ -62,6 +63,3 @@ export function ThemeFile({ theme, onImport, escapeFirst }: { theme: ThemePrefer
     </section>}
   </div>;
 }
-
-const nameOf = (theme: ThemePreference) => typeof theme === 'object' ? theme.name : undefined;
-const cardName = (theme: ThemePreference) => { const card = selectedThemeCard(theme); return card === 'own' ? 'ownName' : card; };
