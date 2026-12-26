@@ -301,7 +301,7 @@ function ManagedSystemsBody({
         }}
       />
       <EditDialog
-        target={editTarget}
+        target={editTarget ? (systems.find((s) => s.id === editTarget.id) ?? editTarget) : null}
         resolvedActors={resolved?.actors}
         actorsPending={actorsPending}
         onOpenChange={(open) => {
@@ -317,6 +317,13 @@ function ManagedSystemsBody({
           setEditTarget(null);
           setReregisterFrom(target);
           setRegisterOpen(true);
+        }}
+        onStale={async () => {
+          const fresh = await listQuery.refetch();
+          if (fresh.isError) return undefined;
+          const updated = fresh.data?.items.find((s) => s.id === editTarget?.id);
+          if (updated) setEditTarget(updated);
+          return updated;
         }}
         onSaved={async () => {
           setEditTarget(null);

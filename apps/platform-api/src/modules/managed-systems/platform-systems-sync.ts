@@ -25,7 +25,7 @@ import type { Tx } from '../../db/tx.js';
 import type { JobLog } from '../../lib/job-log.js';
 import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { AuditService } from '../core/audit/audit-service.js';
-import { MS_SLUG_REGEX } from './managed-system-service.js';
+import { MS_SLUG_REGEX, nextUpdatedAt } from './managed-system-service.js';
 import {
   PLATFORM_MANAGED_SYSTEM_EXTERNAL_KEY,
   SPACE_EXTERNAL_KEY_PREFIX,
@@ -190,7 +190,7 @@ export function createPlatformSystemsSync(deps: PlatformSystemsSyncDeps) {
       if (existing.name === spec.name) return existing;
       const [updated] = await tx
         .update(managedSystems)
-        .set({ name: spec.name, updatedAt: new Date() })
+        .set({ name: spec.name, updatedAt: nextUpdatedAt(existing.updatedAt) })
         .where(and(eq(managedSystems.workspaceId, workspaceId), eq(managedSystems.id, existing.id)))
         .returning();
       if (!updated) throw new Error('managed_systems update returned no row');

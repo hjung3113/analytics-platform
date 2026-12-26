@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -183,6 +183,30 @@ describe.skipIf(!runIntegration)('platform systems startup sync', () => {
       [ws],
     );
     expect(audit.rows[0]?.detail).toMatchObject({ managed_system_id: before?.id, changes: { name: { from: 'MARS', to: 'MARS 2' } } });
+  });
+
+  it('rename under a fixed clock advances updated_at by at least 1 ms over the stored value', async () => {
+    const ws = await newWorkspace();
+    await syncOf(ws, await writeDeclaration(DECLARED)).sync.run();
+    const before = (await rows(ws)).find((r) => r.slug === 'mars');
+    expect(before).toBeDefined();
+    await ops.pool.query(
+      `update core.managed_systems set updated_at = '2026-12-26T00:00:00.500999Z'::timestamptz where id = $1`,
+      [before?.id],
+    );
+    const fixedMs = Date.parse('2026-12-26T00:00:00.500Z');
+    vi.useFakeTimers({ now: fixedMs, toFake: ['Date'] });
+    try {
+      const result = await syncOf(ws, await writeDeclaration([{ space_id: 'mars', name: 'MARS 2' }, DECLARED[1] as Declared[number]])).sync.run();
+      expect(result.renamed).toEqual(['mars']);
+      const after = await ops.pool.query<{ updated_at: Date }>(
+        `select updated_at from core.managed_systems where id = $1`,
+        [before?.id],
+      );
+      expect(after.rows[0]?.updated_at.getTime()).toBeGreaterThanOrEqual(fixedMs + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a manual row with the same slug and no registry key is reported and never adopted', async () => {

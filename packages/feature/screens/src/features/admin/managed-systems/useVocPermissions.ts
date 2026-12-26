@@ -7,7 +7,8 @@ import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { adminListDenied, canReadAdminLists, useWorkspaceAdmin, writeAdminList } from '../../../lib/api/admin-read-denial';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-targets';
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
-import { updateManagedSystem } from '../../../lib/api/registry-writes';
+import { type UpdateManagedSystemBody, updateManagedSystem } from '../../../lib/api/registry-writes';
+import { ApiError } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
@@ -44,8 +45,8 @@ export function useVocPermissions() {
   const [notice, setNotice] = useState('');
   const [undo, setUndo] = useState<Record<string, VocMode> | null>(null);
   const running = useRef(false);
-  // The mode each draft started from; a save writes the mode only when the admin changed it (a concurrent change by someone else is kept, not reverted).
-  const baselines = useRef(new Map<string, VocMode>());
+  // The mode and updated_at each draft started from; a save writes the mode only when the admin changed it (a concurrent change by someone else is kept, not reverted) and checks updated_at against the start value (#4821).
+  const baselines = useRef(new Map<string, { mode: VocMode; updatedAt: string | undefined }>());
   // The mode the last bulk wrote per system; undo applies only while the server still holds it.
   const applied = useRef<Record<string, VocMode>>({});
   // A failed request reuses its key until a refetch (or its own success) confirms the intent, the intent is dropped from the draft, or the screen is left.
@@ -73,17 +74,30 @@ export function useVocPermissions() {
   };
   const change = (id: string, setting: VocSetting) => {
     if (running.current) return;
-    if (!baselines.current.has(id)) baselines.current.set(id, saved(id).mode);
+    if (!baselines.current.has(id)) {
+      baselines.current.set(id, {
+        mode: saved(id).mode,
+        updatedAt: systems.data?.find(s => s.id === id)?.updated_at,
+      });
+    }
     setDrafts(current => ({ ...current, [id]: setting }));
   };
-  const refresh = async () => { await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]); };
-  async function patchMode(id: string, mode: VocMode) {
-    const intent = `mode:${id}:${mode}`;
-    const result = await updateManagedSystem(id, { voc_create_mode: mode }, { idempotencyKey: keyFor(intent) });
+  const refresh = async () => {
+    const [, freshSystems] = await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]);
+    return freshSystems;
+  };
+  async function patchMode(id: string, mode: VocMode, expectedUpdatedAt?: string) {
+    const intent = `mode:${id}:${mode}:${expectedUpdatedAt ?? ''}`;
+    const body: UpdateManagedSystemBody = {
+      voc_create_mode: mode,
+      ...(expectedUpdatedAt !== undefined ? { expected_updated_at: expectedUpdatedAt } : {}),
+    };
+    const result = await updateManagedSystem(id, body, { idempotencyKey: keyFor(intent) });
     intents.current.delete(intent);
     // The cache takes what the server answered; a different answer is a failure, never a saved state.
     client.setQueryData<ManagedSystemDto[]>(systemsKey, current => current?.map(s => s.id === id ? { ...s, ...result } : s));
     if (result.voc_create_mode !== mode) throw new Error(`서버가 다른 등록 모드(${result.voc_create_mode === 'open' ? '모두' : '지정한 사람만'})를 반환했습니다`);
+    return result;
   }
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: ['platform', 'systems-overview'] });
@@ -133,10 +147,15 @@ export function useVocPermissions() {
       const latest = await systems.refetch();
       const server = latest.data?.find(s => s.id === id);
       if (latest.isError || !server) throw latest.error ?? new Error('시스템의 현재 등록 모드를 확인하지 못했습니다');
-      const changedByAdmin = draft.mode !== (baselines.current.get(id) ?? draft.mode);
+      const baseline = baselines.current.get(id);
+      const changedByAdmin = draft.mode !== (baseline?.mode ?? draft.mode);
       let kept = false;
       if (server.voc_create_mode !== draft.mode) {
-        if (changedByAdmin) { await patchMode(id, draft.mode); completed.push('등록 모드 저장'); }
+        if (changedByAdmin) {
+          const updated = await patchMode(id, draft.mode, baseline?.updatedAt);
+          baselines.current.set(id, { mode: updated.voc_create_mode ?? draft.mode, updatedAt: updated.updated_at });
+          completed.push('등록 모드 저장');
+        }
         else kept = true;
       }
       clearDraft(id);
@@ -144,7 +163,20 @@ export function useVocPermissions() {
       setNotice(kept ? `사람 변경을 저장했습니다. 다른 관리자가 등록 모드를 바꿔 서버 값을 유지했습니다(${server.voc_create_mode === 'open' ? '모두' : '지정한 사람만'}).` : 'VOC 등록 권한을 저장했습니다.');
     } catch (error) {
       setErrors(current => ({ ...current, [id]: `${step} 실패: ${envelopeMessage(error)} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다. 저장을 눌러 다시 시도하세요.` }));
-      await refresh();
+      const freshSystems = await refresh();
+      if (error instanceof ApiError && error.code === 'conflict.stale_write') {
+        for (const intent of [...intents.current.keys()]) {
+          if (intent.startsWith(`mode:${id}:`)) intents.current.delete(intent);
+        }
+        const refreshed = !freshSystems.isError ? freshSystems.data?.find(s => s.id === id) : undefined;
+        const currentBaseline = baselines.current.get(id);
+        if (refreshed && currentBaseline) {
+          baselines.current.set(id, {
+            mode: refreshed.voc_create_mode ?? currentBaseline.mode,
+            updatedAt: refreshed.updated_at,
+          });
+        }
+      }
     } finally { invalidate(); running.current = false; setBusy(false); }
   }
   async function bulk(targets: { id: string; platform: boolean }[], mode: VocMode | null) {
