@@ -691,6 +691,8 @@ describe('IMPL5 red tests (#4523)', () => {
       expect(views.selected?.view.id).toBe('view');
       expect(shownIds()).toEqual(['other-held']);
       expect(panels!.graph?.instances).toEqual([chart('other-held')]);
+      expect(views.startSave().overwrite().loss?.newerCopy?.removedPanels.map(({ id }) => id)).toEqual(['held']);
+      expect([await overwrite(), storedIds(store)]).toEqual(['conflict', ['held']]);
     });
 
     it('B2 row 4 (unsaved: nothing, heldBy: nothing, untouched declared panels left before first read): stored panels replace it', async () => {
@@ -796,5 +798,124 @@ describe('IMPL5 red tests (#4523)', () => {
         expect(views.unsavedPanels).toBeNull();
       }
     });
+  });
+});
+
+describe('a view that arrives by itself on panels nobody saved', () => {
+  /** Holds every list read until the returned step. */
+  function holdList(store: Store) {
+    const { list } = store;
+    let release = () => {};
+    const waits = new Promise<void>(done => { release = done; });
+    store.list = async (...args) => { const rows = await list.apply(store, args); await waits; return rows; };
+    return () => step(() => { store.list = list; release(); });
+  }
+  /** The page is loaded again at the address of the open view, and its list is still being read. */
+  async function reload(store: Store) {
+    act(() => root.unmount());
+    root = createRoot(document.createElement('div'));
+    const read = holdList(store);
+    await drill(2);
+    await step(() => { tabs.setSeveral(true); });
+    return read;
+  }
+  async function otherScope(store: Store) {
+    const read = holdList(store);
+    await go(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+    return read;
+  }
+  async function renewed(store: Store) {
+    const read = holdList(store);
+    await renew();
+    return read;
+  }
+  const refetched = async (store: Store) => {
+    const read = holdList(store);
+    await step(() => views.refresh());
+    return read;
+  };
+  const backInTab = async (store: Store) => {
+    await hide();
+    const read = holdList(store);
+    await show();
+    return read;
+  };
+  /** The charts of the view that an overwrite asks about, or null where it asks nothing. */
+  const asksAbout = () => views.startSave().overwrite().loss?.newerCopy?.removedPanels.map(({ id }) => id) ?? null;
+  const confirm = async () => {
+    const save = views.startSave().overwrite();
+    let result!: Awaited<ReturnType<typeof save.save>>;
+    await step(async () => { result = await save.save({ confirmedVersion: save.loss!.newerCopy!.version }); });
+    return result.ok;
+  };
+  const LEAVES = ['the tab stays', 'the tab is left and shown again before the read', 'the tab is left and shown again after the read'] as const;
+  const ARRIVALS = [['a reload at its address', reload], ['another Scope', otherScope]] as const;
+
+  it.each(ARRIVALS.flatMap(([name, arrive]) => LEAVES.map(leaves => [name, leaves, arrive] as const)))(
+    'after %s, %s: a chart made before the read stays, and saving over the view asks about the charts it never showed', async (_name, leaves, arrive) => {
+      const store = await mount([viewOf(HELD)]);
+      const read = await arrive(store);
+      expect([shownIds(), views.selected]).toEqual([[], null]);
+      await make(chart('new'));
+      if (leaves === LEAVES[1]) { await hide(); await show(); }
+      await read();
+      if (leaves === LEAVES[2]) { await hide(); await show(); }
+      expect([shownIds(), views.selected?.view.id, views.unsavedPanels]).toEqual([['new'], 'view', 'costly']);
+      expect(asksAbout()).toEqual(['held']);
+      expect([await overwrite(), storedIds(store)]).toEqual(['conflict', ['held']]);
+      // Agreed to once, the panels are the view's: nothing is unsaved and the next save asks nothing.
+      expect([await confirm(), storedIds(store), views.unsavedPanels]).toEqual([true, ['new'], null]);
+      await make(chart('next'));
+      expect([asksAbout(), await overwrite(), storedIds(store)]).toEqual([null, 'saved', ['new', 'next']]);
+    });
+
+  it('after a renewed session, a chart made before the read stays, and the view is not saved over without a question', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await renewed(store);
+    await make(chart('new'));
+    await read();
+    expect([shownIds(), await overwrite(), storedIds(store)]).toEqual([['new'], 'unavailable', ['held']]);
+    await hide();
+    await show();
+    expect([shownIds(), asksAbout(), await overwrite(), storedIds(store)]).toEqual([['new'], ['held'], 'conflict', ['held']]);
+  });
+
+  it.each([['a reload at its address', reload], ['another Scope', otherScope], ['a renewed session', renewed]] as const)(
+    'after %s, panels nobody touched give way to the view, and saving over it asks nothing', async (_name, arrive) => {
+      const store = await mount([viewOf(HELD)]);
+      await (await arrive(store))();
+      expect([shownIds(), views.selected?.view.id, views.unsavedPanels, asksAbout()]).toEqual([['held'], 'view', null, null]);
+      expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['held']]);
+    });
+
+  it.each([['a list read again', refetched], ['a tab return', backInTab]] as const)(
+    'after %s, panels that came from the view keep the chart made on them, and saving over it asks nothing', async (_name, arrive) => {
+      const store = await mount([viewOf(HELD)]);
+      const read = await arrive(store);
+      await make(chart('new'));
+      await read();
+      expect([shownIds(), views.unsavedPanels, asksAbout()]).toEqual([['held', 'new'], 'costly', null]);
+      expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['held', 'new']]);
+    });
+
+  it('a view the person opens after agreeing to lose the chart replaces it, and the first one comes back whole', async () => {
+    const store = await mount([viewOf(HELD), viewOf({ version: 1, instances: [chart('theirs')] }, 'other')]);
+    const read = await reload(store);
+    await make(chart('new'));
+    await read();
+    await open('other');
+    expect([shownIds(), asksAbout()]).toEqual([['theirs'], null]);
+    await open('view');
+    expect([shownIds(), asksAbout(), views.unsavedPanels]).toEqual([['held'], null, null]);
+  });
+
+  it('«save as new» keeps the chart in a view of its own, and the first view keeps its charts', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await reload(store);
+    await make(chart('new'));
+    await read();
+    await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+    const { id } = views.selected!.view;
+    expect([id === 'view', storedIds(store, id), storedIds(store), views.unsavedPanels, asksAbout()]).toEqual([false, ['new'], ['held'], null, null]);
   });
 });

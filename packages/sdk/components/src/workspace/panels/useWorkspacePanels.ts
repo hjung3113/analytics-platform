@@ -148,7 +148,6 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   // The panels as the person left them with their tab (#4523). `settle` takes them for the same owner only, and closes what other conditions close.
   const work = useTabWork<PanelState>();
   const [held, setHeld] = useState<Held>(() => ({ panels: work?.left ?? null, at: '', turn: {}, focus: null }));
-  const resumed = useRef(work?.left !== undefined);
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
@@ -159,6 +158,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
+  // Whether a view has reached these panels. Another owner starts them again, so none has.
+  const reached = useRef(false);
+  useLayoutEffect(() => { reached.current = false; }, [base.owner]);
   const first = settle(rules, held.panels, base);
   const shown = project(rules, first, base).open;
   const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
@@ -277,7 +279,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   useLayoutEffect(() => { keepWork(panels, now); });
   useSavedViewPanels({
     staysInTab: work !== null && refusedEdit === undefined,
-    resumed: () => resumed.current,
+    awaitsView: () => !reached.current,
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
     unsaved,
@@ -286,13 +288,13 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
     saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : refusedEdit,
     onOpen: (outcome, viewId) => {
-      resumed.current = false;
+      reached.current = true;
       if (live.current) live.current.now = { ...live.current.now, arriving: true };
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      if (stored === undefined || created) resumed.current = false;
+      if (stored === undefined || created) reached.current = true;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });

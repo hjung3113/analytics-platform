@@ -509,7 +509,11 @@ function useSavedViewController(
           if (handPanels) {
             const token = {};
             handover.current = { entry: entryGen, token, pending: true };
-            handed = how => { settleHandover(entryGen, token); onHanded?.(how); };
+            // Kept panels the view does not hold: it was never shown here, so an overwrite still asks.
+            handed = how => {
+              if (how === 'applied' || panelSlots.heldBy(PANELS_SLOT, PANELS_SLOT) === view.id) settleHandover(entryGen, token);
+              onHanded?.(how);
+            };
           }
           panelSlots[method](view.id, panels, handed);
         }

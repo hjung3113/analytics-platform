@@ -49,8 +49,11 @@ export function useSavedViewPanels(options: {
   current?(): { viewId?: string | null; heldBy: string | null; unsaved: UnsavedPanels | null };
   /** The panels come back with their live tab (`useTabWork`): going to another tab does not ask about `unsaved`. */
   staysInTab?: boolean;
-  /** At the call, whether the panels came back with their tab and no view has reached them since. */
-  resumed?(): boolean;
+  /**
+   * At the call, whether no view has reached these panels yet: before the first read, after a tab return or in another Scope. A view that arrives by itself
+   * then leaves panels that hold unsaved work, or that another view holds; the next overwrite of it asks. Left out: it replaces them.
+   */
+  awaitsView?(): boolean;
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
@@ -122,7 +125,7 @@ export function useSavedViewPanels(options: {
         get lifetime() { return committed.current.lifetime; },
         get heldBy() { return committed.current.current?.().heldBy ?? null; },
         get staysInTab() { return committed.current.staysInTab; },
-        get resumed() { return committed.current.resumed?.() === true; },
+        get awaitsView() { return committed.current.awaitsView?.() === true; },
         get unsaved() { return unsavedNow(); },
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },

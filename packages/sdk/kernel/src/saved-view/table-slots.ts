@@ -6,7 +6,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; awaitsView?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -29,9 +29,9 @@ function sameValue(left: unknown, right: unknown): boolean {
 
 /** What the view holds for a slot, as the slot would show it. */
 const projected = (entry: Slot, saved: unknown) => entry.project ? entry.project(saved as never) : saved;
-/** Whether the slot brought back values of its own that the view does not hold. The view takes nothing from them; what equals it just opens. */
+/** Whether the slot has values of its own no view has reached yet, and that the view does not hold. The view takes nothing from them; what equals it just opens. */
 const keeps = (entry: Slot, saved: unknown, viewId: string): boolean => {
-  if (entry.resumed !== true || sameValue(entry.value, projected(entry, saved))) return false;
+  if (entry.awaitsView !== true || sameValue(entry.value, projected(entry, saved))) return false;
   return Boolean(entry.unsaved) || (entry.heldBy != null && entry.heldBy !== viewId);
 };
 
@@ -89,7 +89,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; resumed?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; awaitsView?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
