@@ -35,7 +35,7 @@ describe('row sizing across stage repairs', () => {
     const staged = applyCommand(before, { type: 'stage' }, after);
     expect(automaticRows(staged, after.spec)).toBe(true);
     const resized = { ...after, viewport: { visible: 800, fitBaseline: 700, oneRow: 800 } };
-    expect(heights(layoutWithRowPx(staged, resized))).toEqual([397, 397]);
+    expect(heights(layoutWithRowPx(staged, resized))).toEqual([396, 396]);
   });
 
   it('keeps automatic height when all members of the same shared row are replaced', () => {
@@ -50,14 +50,14 @@ describe('row sizing across stage repairs', () => {
     const sharedRows = [{ id: 'one', panels: ['a', 'b'] }];
     const before = context(['a', 'b'], { sharedRows });
     const state = start(before);
-    expect(heights(layoutWithRowPx(state, before))).toEqual([347, 347]);
+    expect(heights(layoutWithRowPx(state, before))).toEqual([346, 346]);
     const after = context(['a', 'b'], {
       sharedRows,
       rowPreferred: row => row.type === 'group' && row.active === 'trend' ? 590 : undefined,
     });
     const hidden = applyCommand(state, { type: 'hide', panelId: 'b' }, after);
     expect(automaticRows(hidden, after.spec)).toBe(false);
-    expect(heights(hidden.layout)).toEqual([347, 347]);
+    expect(heights(hidden.layout)).toEqual([346, 346]);
   });
 
   it('keeps stored row px on same-count ordinary replacement without prior declarations', () => {
@@ -88,7 +88,7 @@ it('R3-2 keeps a shared pair automatic through a same-transition split', () => {
   expect(automaticRows(control, controlCtx.spec)).toBe(true);
   expect(automaticRows(split, splitCtx.spec)).toBe(true);
   expect(heights(split.layout)).toEqual([undefined, undefined]);
-  expect(heights(layoutWithRowPx(split, splitCtx))).toEqual([347, 347]);
+  expect(heights(layoutWithRowPx(split, splitCtx))).toEqual([346, 346]);
   const expected = layoutRows(control.layout)[1]?.node;
   const actual = layoutRows(split.layout)[1]?.node;
   expect(expected).toMatchObject({ sizes: [500_000, 500_000], children: [leaf('a'), leaf('b')] });

@@ -1,12 +1,12 @@
 // Param judgments of the validation request reads (#1445 d). Like the lifecycle reads: every refusal is a message for the
 // engine's params judgment (`error` outcome), never an empty page. Pages are 0-based.
 
+import { isUuid } from '../../../lib/input/fields.js';
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 import { SCALE_KEY_PATTERN } from './opinion-input.js';
 import { REQUEST_STATES, type RequestState } from './request-states.js';
 import { RULE_RESULTS, type RuleResultValue } from './verdict.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
@@ -32,7 +32,7 @@ function pageOf(params: Record<string, unknown>, fallbackSize: number): { ok: tr
   return { ok: true, page, pageSize };
 }
 const uuidOf = (params: Record<string, unknown>, key: string): { ok: true; value: string } | Fail =>
-  typeof params[key] === 'string' && UUID.test(params[key] as string) ? { ok: true, value: (params[key] as string).toLowerCase() } : fail(`${key} must be a uuid string`);
+  isUuid(params[key]) ? { ok: true, value: params[key].toLowerCase() } : fail(`${key} must be a uuid string`);
 function enumList<T extends string>(raw: unknown, key: string, allowed: readonly T[]): { ok: true; value: T[] | undefined } | Fail {
   if (raw === undefined) return { ok: true, value: undefined };
   if (!Array.isArray(raw) || raw.length === 0 || raw.length > allowed.length || !raw.every((v) => allowed.includes(v as T))) {

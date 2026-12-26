@@ -12,11 +12,16 @@ export async function signInAs(page: Page, role: Role) {
   await page.addInitScript(r => localStorage.setItem('platform:role', JSON.stringify(r)), role);
 }
 
-/** Dev-tools scenario label (ko) → mock response scenario. */
+/**
+ * Dev-tools scenario label (ko) → mock response scenario. The popover is closed with its own button, not Escape: the switch rebuilds the
+ * screen, a query editor kept open can come back on top, and Escape closes only the topmost layer (#4835).
+ */
 export async function setScenario(page: Page, label: string) {
-  await page.getByRole('button', { name: '응답 시나리오' }).click();
+  const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+  await trigger.click();
   await page.getByRole('radio', { name: label }).click();
-  await page.keyboard.press('Escape');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 }
 
 type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;

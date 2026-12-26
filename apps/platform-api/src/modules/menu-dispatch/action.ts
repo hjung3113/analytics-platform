@@ -14,6 +14,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
 import {
@@ -55,8 +56,6 @@ class ReplayTooLargeError extends Error {}
 
 /** The savepoint every menu action writes inside (#3431 F11, #4174). */
 const WRITE_SAVEPOINT = 'menu_action_write';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -128,7 +127,7 @@ export function judgeIdempotencyKey(key: unknown, format?: MenuActionDeclaration
   if (key === undefined || key === null || key === '') {
     return { path: ['idempotencyKey'], code: 'required' };
   }
-  if (typeof key !== 'string' || !UUID.test(key) || (format === 'uuid-v4' && (key.length !== 36 || !UUID_V4.test(key)))) {
+  if (!isUuid(key) || (format === 'uuid-v4' && (key.length !== 36 || !UUID_V4.test(key)))) {
     return { path: ['idempotencyKey'], code: 'malformed' };
   }
   return null;

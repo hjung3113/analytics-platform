@@ -7,6 +7,7 @@ export const SEMANTIC_VOC_RECOMMENDATIONS_NOTICE =
   '자동 클러스터링은 추천만 합니다. 확정이 필요합니다.';
 export const VOC_TRIAGE_SUMMARY_SECTION_LABEL = '요약 · 변경 사항';
 export const VOC_DETAIL_BODY_LABEL = '본문';
+export const VOC_DETAIL_BODY_EMPTY_LABEL = '본문 없음';
 
 // #821: one string for every "server search returned nothing" surface
 // (inbox list empty state and the Evidence VOC picker listbox).
@@ -35,7 +36,7 @@ export const VOC_CREATE_COPY = {
 } as const;
 
 export const VOC_REPLY_COPY = {
-  reporterPlaceholder: '담당자에게 보낼 답장 내용을 입력하세요...',
+  reporterPlaceholder: '담당자에게 보낼 답글 내용을 입력하세요...',
 } as const;
 
 export const VOC_TRIAGE_PUBLIC_UPDATE_COPY = {

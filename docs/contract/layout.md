@@ -10,6 +10,7 @@
 | § | 제목 | 파일 |
 | --- | --- | --- |
 | §7 | 7. Application Shell | [07-application-shell.md](layout/07-application-shell.md) |
+|  | 7. Application Shell — 옆 화면이 있을 때 | [07-side-screen.md](layout/07-side-screen.md) |
 | §8 | 8. Shell Slots | [08-00-shell-slots.md](layout/08-00-shell-slots.md) |
 |  | 8. Shell Slots — 막힌 자리 신청 슬롯 `accessRequest` | [08-00-access-request-slot.md](layout/08-00-access-request-slot.md) |
 | §8 (1) | 이유 | [08-01-reason.md](layout/08-01-reason.md) |

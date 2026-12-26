@@ -226,7 +226,7 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && typeof item['room'] === 'string' && item['room'].trim().length > 0 && isRecord(item['axes'])
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
-// The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
+// Accepts what `uploadedFileSchemaByProfile` of the requested profile accepts; methods.test.ts compares the two.
 const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256', 'archiveEntries'];
 const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is UploadedFile =>
   isRecord(value) &&

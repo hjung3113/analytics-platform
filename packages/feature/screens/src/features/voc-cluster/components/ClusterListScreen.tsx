@@ -4,6 +4,7 @@
 
 import { CLUSTER_LIST_CAPABILITY, VocClusterListShell, clusterListScopeKey } from './detail/VocClusterListShell';
 import { CreateClusterModal } from './modals/CreateClusterModal';
+import type { LeaveDraft } from '../../cross-system/request-task/leave-draft';
 import { useVocClusterList, vocClusterListKey } from '../hooks/useVocClusterList';
 import { clusterSuggestionActorContext } from '../hooks/useClusterSuggestions';
 import { movesVocClusterScope, vocClustersSearchSchema } from '../lib/cluster-search';
@@ -22,6 +23,7 @@ import { useState } from 'react';
 export function ClusterListScreen({
   onCreated,
   renderDetail,
+  leave,
 }: {
   /** Called with the new cluster's id and primary system after creation. */
   onCreated: (id: string, managedSystemId: string) => void;
@@ -30,6 +32,8 @@ export function ClusterListScreen({
     clusterId: string,
     options: { onClose: () => void },
   ) => React.ReactNode | undefined;
+  /** The exit request of the draft in the detail such a host draws: a tab that hides the detail asks it first. */
+  leave?: LeaveDraft | undefined;
 }): React.ReactElement {
   const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
@@ -111,6 +115,7 @@ export function ClusterListScreen({
         onSuggestionModeChange={changeSuggestionMode}
         managedSystemId={managedSystemId}
         resetTabFor={resetTabFor}
+        leave={leave}
         {...(renderDetail !== undefined ? { renderDetail } : {})}
         primaryAction={
           canCreate ? (

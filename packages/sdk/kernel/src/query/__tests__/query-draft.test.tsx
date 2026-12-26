@@ -1,16 +1,19 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
-import { useState } from 'react';
+import { StrictMode, useLayoutEffect, useState } from 'react';
 import { House } from 'lucide-react';
-import { afterEach, expect, it, vi } from 'vitest';
-import { defineEndpoint, parseQuery, type ApiResponse, type ScopeCheck, groupId, spaceId } from '@ap/contracts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { defineEndpoint, parseQuery, type ApiResponse, type SavedViewSupport, type ScopeCheck, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PaneQueryDraftProvider, PaneScreenProvider, PlatformProvider, useHostPlatform, type PaneScreen } from '../../platform/platform';
 import { useConditionPreset } from '../condition-preset';
 import { useQueryDraft } from '../query-draft';
 import { useDrill } from '../../context/drill';
+import { useSubscribeScreen } from '../../platform/subscriptions';
+import { useSavedViews } from '../../saved-view/useSavedViews';
+import { useSavedViewSupport } from '../../saved-view/useSavedViewSupport';
 import { useMenuQuery, useMenuFetch, usePlatformQuery, useEntityQuery } from '../query';
 import { createRegistry } from '../../registry/registry';
-import { noContext, settleQueries, testAdapter, testSession, testSpace } from '../../testing';
+import { createFakeSavedViewStore, noContext, settleQueries, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 import { at } from '../../test-support';
 
 const menu = { id: 'home', group: groupId('overview'), primary: true, path: '/', icon: House,
@@ -857,4 +860,122 @@ it.each(['setPage', 'draft page Apply', 'setGlobal'] as const)('preserves existi
   const expected = writer === 'setGlobal' ? { ...before, from: week.from } : before;
   expect(platform.global).toEqual(expected);
   expect(parseQuery(window.location.search).global).toEqual(expected);
+});
+
+describe('a draft written down after an address write', () => {
+  const a = period + '&filter=a'; const b = period + '&filter=b';
+  /** One whole-platform consumer: how often it renders, and how often its screen tells it something changed. */
+  function watcher() {
+    const seen = { renders: 0, notices: 0 };
+    function Watcher() {
+      const subscribe = useSubscribeScreen();
+      useHostPlatform(); useQueryDraft();
+      seen.renders += 1;
+      useLayoutEffect(() => subscribe(() => { seen.notices += 1; }), [subscribe]);
+      return null;
+    }
+    return { seen, Watcher };
+  }
+
+  it('is not announced when the screen already drew it: one address write draws a main screen once', () => {
+    window.history.replaceState(null, '', '/' + a);
+    const session = testSession(['platform:view']);
+    const { seen, Watcher } = watcher();
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}><Probe /><Watcher /></PlatformProvider></I18nProvider>);
+    for (const page of ['2', '3']) {
+      Object.assign(seen, { renders: 0, notices: 0 });
+      act(() => platform.setPage({ page }));
+      expect(platform.pageParam('page')).toBe(page);
+      expect(seen).toEqual({ renders: 1, notices: 1 });
+      expect(draft.draft.page).toEqual([['filter', 'a'], ['page', page]]);
+      expect(draft).toMatchObject({ dirty: [], canApply: true });
+    }
+    // The writers start from what was written down, not from the state before the address write.
+    act(() => draft.setDraftPage({ filter: 'edited' }));
+    expect(draft.draft.page).toEqual([['page', '3'], ['filter', 'edited']]);
+    expect(draft.dirty).toEqual(['filter']);
+  });
+
+  it.each([false, true])('is not announced to two readers of one pane, and both still hear the next edit (StrictMode=%s)', strict => {
+    const session = testSession(['platform:view']);
+    const { seen, Watcher } = watcher();
+    const drafts = new Map<string, ReturnType<typeof useQueryDraft>>();
+    let write!: ReturnType<typeof useHostPlatform>['setPage'];
+    function Reader({ id }: { id: string }) { drafts.set(id, useQueryDraft()); write = useHostPlatform().setPage; return null; }
+    function Panes() {
+      const [value, setValue] = useState<PaneScreen>({ menuId: 'home', params: {}, query: a });
+      return <PaneQueryDraftProvider screens={{ one: value }}>
+        <PaneScreenProvider paneId="one" screen={value} onChange={setValue} onLeave={() => {}}><Reader id="body" /><Watcher /></PaneScreenProvider>
+        <PaneScreenProvider paneId="one" screen={value} onChange={setValue} onLeave={() => {}} countUsage={false}><Reader id="editor" /></PaneScreenProvider>
+      </PaneQueryDraftProvider>;
+    }
+    window.history.replaceState(null, '', '/');
+    const app = <I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}><Panes /></PlatformProvider></I18nProvider>;
+    render(strict ? <StrictMode>{app}</StrictMode> : app);
+    Object.assign(seen, { renders: 0, notices: 0 });
+    act(() => write({ page: '2' }));
+    expect(seen).toEqual({ renders: strict ? 2 : 1, notices: 1 });
+    for (const id of ['body', 'editor']) expect(drafts.get(id)).toMatchObject({ draft: { page: [['filter', 'a'], ['page', '2']] }, dirty: [], canApply: true });
+    act(() => drafts.get('editor')!.setDraftPage({ filter: 'edited' }));
+    for (const id of ['body', 'editor']) expect(drafts.get(id)).toMatchObject({ draft: { page: [['page', '2'], ['filter', 'edited']] }, dirty: ['filter'] });
+  });
+
+  /** An unapplied edit that also stops Apply, so both `dirty` and `canApply` have to come back. */
+  function leaveUnapplied() {
+    act(() => draft.setDraftGlobal({ from: null, to: null }));
+    expect(draft).toMatchObject({ dirty: ['from', 'to'], canApply: false });
+  }
+  function expectFollowed(filter: string) {
+    expect(platform.pageParam('filter')).toBe(filter);
+    expect(draft.draft.page).toEqual([['filter', filter]]);
+    expect(draft.draft.global).toMatchObject({ from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' });
+    expect(draft).toMatchObject({ dirty: [], canApply: true, applying: false });
+  }
+
+  it('follows Back and Forward between two conditions over an unapplied edit', async () => {
+    mount('/' + a);
+    act(() => platform.navigate('/' + b));
+    for (const [step, filter] of [['back', 'a'], ['forward', 'b']] as const) {
+      leaveUnapplied();
+      act(() => window.history[step]());
+      await waitFor(() => expect(platform.pageParam('filter')).toBe(filter));
+      expectFollowed(filter);
+    }
+  });
+
+  it('follows a link over an unapplied edit', () => {
+    mount('/' + a);
+    leaveUnapplied();
+    act(() => platform.navigate('/' + b));
+    expectFollowed('b');
+  });
+
+  it('follows an opened saved view over an unapplied edit', async () => {
+    const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups, menus: [{ ...menu, savedViews: 'screen', features: { ...menu.features, savedView: true } }] });
+    const store = createFakeSavedViewStore([testSavedView({ id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, page: [['filter', 'b']], context: { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' } })]);
+    let views!: ReturnType<typeof useSavedViews>;
+    const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: ['time'], pageKeys: ['filter'] };
+    function Views() { useSavedViewSupport(support); views = useSavedViews(); return <Probe />; }
+    window.history.replaceState(null, '', '/' + a);
+    const session = testSession(['platform:view']);
+    render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><Views /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    leaveUnapplied();
+    await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+    expectFollowed('b');
+  });
+
+  it('is announced when the screen returns to an address before the draft of the one between was written', () => {
+    function Bounce() {
+      const host = useHostPlatform(); const filter = host.pageParam('filter');
+      useLayoutEffect(() => { if (filter === 'b') host.setPage({ filter: 'a' }); }, [filter, host]);
+      return null;
+    }
+    window.history.replaceState(null, '', '/' + a);
+    const session = testSession(['platform:view']);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}><Probe /><Bounce /></PlatformProvider></I18nProvider>);
+    leaveUnapplied();
+    act(() => platform.setPage({ filter: 'b' }));
+    expectFollowed('a');
+  });
 });

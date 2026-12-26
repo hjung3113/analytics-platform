@@ -44,19 +44,19 @@ describe('<DescriptionSection>', () => {
     expect(screen.getByTestId('rich-content-renderer')).toBeInTheDocument();
   });
 
-  it("renders '설명 없음' fallback when description is empty", () => {
+  it("renders '본문 없음' fallback when description is empty", () => {
     render(<DescriptionSection voc={DETAIL_ENVELOPE} isReporterOnOwnVoc={false} />);
-    expect(screen.getByText('설명 없음')).toBeInTheDocument();
+    expect(screen.getByText('본문 없음')).toBeInTheDocument();
     expect(screen.queryByTestId('rich-content-renderer')).not.toBeInTheDocument();
   });
 
-  it("renders '설명 없음' fallback when description has only empty paragraph", () => {
+  it("renders '본문 없음' fallback when description has only empty paragraph", () => {
     const envelope = {
       ...DETAIL_ENVELOPE,
       description_rich_content: { type: 'doc', content: [{ type: 'paragraph' }] },
     };
     render(<DescriptionSection voc={envelope} isReporterOnOwnVoc={false} />);
-    expect(screen.getByText('설명 없음')).toBeInTheDocument();
+    expect(screen.getByText('본문 없음')).toBeInTheDocument();
   });
 
   it('shows EditDescriptionLink when isReporterOnOwnVoc is true', () => {

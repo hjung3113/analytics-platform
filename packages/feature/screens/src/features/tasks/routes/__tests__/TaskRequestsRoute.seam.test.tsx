@@ -294,4 +294,56 @@ describe('TaskRequestsScreen over a bare host seam', () => {
     await screen.findByText(PERMISSION_BLOCKED_REASONS.taskRequestQueue);
     expect(outside).toHaveFocus();
   });
+
+  it('holds isInList while the decision dialog is open after the row leaves the pending_review list', async () => {
+    let lastIsInList: boolean | undefined;
+    let notifyDialogOpen: ((open: boolean) => void) | undefined;
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const seam: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children }) => <a href={to}>{children}</a>,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+      useNavigate: () => () => {},
+      useSearch: () => ({ ...BASE, param: 'a1' }),
+      useTitle: () => {},
+    };
+    render(
+      <QueryClientProvider client={queryClient}>
+        <HostSeamProvider value={seam}>
+          <TaskRequestsScreen
+            autoSelect={false}
+            queueLabel="Task 요청 목록"
+            renderDetail={(next, list) => {
+              lastIsInList = list.isInList;
+              notifyDialogOpen = (next.body as React.ReactElement<{ onDecisionDialogOpenChange?: (open: boolean) => void }>).props.onDecisionDialogOpenChange;
+              return <section data-testid="detail">{next.body}</section>;
+            }}
+          />
+        </HostSeamProvider>
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId('selected-request-status');
+    await waitFor(() => expect(lastIsInList).toBe(true));
+
+    // Open decision dialog, then refetch drops a1 from pending_review and returns approved detail.
+    await waitFor(() => expect(notifyDialogOpen).toBeTypeOf('function'));
+    notifyDialogOpen?.(true);
+    const decidedFirst: TaskRequestDto = { ...first, status: 'approved' };
+    api.fetchTaskRequests.mockImplementation(async (query) => taskRequestPage([second], query));
+    api.getTaskRequest.mockResolvedValue(decidedFirst);
+    await queryClient.invalidateQueries({ queryKey: ['task-requests'] });
+    await queryClient.invalidateQueries({ queryKey: ['task-request'] });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('selected-request-status')).toHaveTextContent('approved'),
+    );
+    // Drawer must not auto-close (isInList stays undefined, not false) while dialog is open.
+    expect(lastIsInList).toBeUndefined();
+
+    // Once the decision dialog closes, settled exclusion reports isInList = false.
+    notifyDialogOpen?.(false);
+    await waitFor(() => expect(lastIsInList).toBe(false));
+  });
 });

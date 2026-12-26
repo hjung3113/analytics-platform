@@ -29,6 +29,12 @@ describe('EntityIconBadge', () => {
     },
   );
 
+  it('reads an unknown type on its grey fill in the primary text colour (#4639)', () => {
+    const { container } = render(<EntityIconBadge type={'future' as EntityIconType} />);
+    expect(container.firstElementChild).toHaveTextContent('?');
+    expect(container.firstElementChild).toHaveClass('bg-border-subtle', 'text-text-primary');
+  });
+
   it('defaults to size=22', () => {
     const { container } = render(<EntityIconBadge type="voc" />);
     const el = container.querySelector('[data-entity-type="voc"]') as HTMLElement;

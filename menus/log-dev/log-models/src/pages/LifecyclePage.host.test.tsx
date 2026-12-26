@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
-import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
+import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe, useLeaveRequest } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace, type UploadFileInput, type UploadedFile } from '@ap/contracts';
@@ -62,6 +62,7 @@ afterEach(() => { act(() => root.unmount()); container.remove(); restoreGeometry
 let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined) | null = null;
 /** The mounted screen's live language switch (the reader changing language on the open screen). */
 let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
+function LeaveProbe() { const leave = useLeaveRequest(); return leave && <button type="button" onClick={leave.confirm}>변경 버리고 이동</button>; }
 function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
 const lifetimeRefresh = (name: string) => ({
   ...actionNamed('projectUpdate'), id: `syntheticLifetime.${name}`, invalidates: [endpointNamed(name)],
@@ -180,7 +181,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     const { route: matched } = usePlatform();
     return matched?.menu.id === 'log-model-round' ? <LegacyRoundEntry /> : <LifecyclePage params={matched?.params ?? {}} />;
   }
-  const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>{options.migrateRound ? <MigratedRoundRoute /> : <LifecyclePage params={params} />}<DetailHost /><ToastProbe /><LanguageProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>{options.migrateRound ? <MigratedRoundRoute /> : <LifecyclePage params={params} />}<DetailHost /><ToastProbe /><LanguageProbe /><LeaveProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   render();
   return {
     queries, sent, history,
@@ -3816,6 +3817,8 @@ it('restores a Gate to its Round through Back and Forward and writes to that Rou
   await openWorkspaceGate();
   typeWorkspaceGateDraft();
   selectWorkspaceRound('2차 종료');
+  expect(roundSelector()).toHaveTextContent('3차 열림');
+  click(button('변경 버리고 이동'));
   await waitFor(() => expect(roundSelector()).toHaveTextContent('2차 종료'));
   expect(workspaceGateReason()).toBeNull();
   expect(query().has('view')).toBe(false);
@@ -5398,7 +5401,11 @@ describe('Round owner lifetime', () => {
     const t = vfHost();
     fireEvent.change(await openVfItem(), { target: { value: draft } });
     await stage('Gate');
-    await stage('검수');
+    click(button('검수'));
+    // The step opens another attempt, so the typed reason is lost only after the user says so (#4801).
+    expect(button('Gate')).toHaveAttribute('aria-pressed', 'true');
+    click(button('버리기'));
+    await waitFor(() => expect(button('검수')).toHaveAttribute('aria-pressed', 'true'));
     activateRoundTab('로그 검증 항목');
     expect(await openVfItem()).toHaveValue('');
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001'

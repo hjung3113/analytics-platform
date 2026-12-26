@@ -5,6 +5,7 @@
 // with `knowledge:spec-publish` and also needs `platform:view`; a revision that is not a draft answers `data: null`.
 // An unknown or other-workspace model answers `ok` with `data: null` (modelSpec) or an empty page (revisions).
 
+import { isUuid } from '../../lib/input/fields.js';
 import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
@@ -20,18 +21,16 @@ import {
 import { SPEC_MENU_PERMISSION, SPEC_PERMISSION } from './spec-actions.js';
 import { type Viewer, canSeeModel, canSeeSoftware } from './repositories/access-visibility.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 type Judged =
   | { ok: true; modelId: string; softwareId: string | null; page: number; pageSize: number }
   | { ok: false; message: string };
 
 function judgeParams(params: Record<string, unknown>, paged: boolean): Judged {
   const modelId = params.modelId;
-  if (typeof modelId !== 'string' || !UUID.test(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
+  if (!isUuid(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
   // `softwareId` (modelSpec only, #1196 c): the version whose effective spec is read.
   const softwareId = params.softwareId ?? null;
-  if (softwareId !== null && (typeof softwareId !== 'string' || !UUID.test(softwareId))) {
+  if (softwareId !== null && !isUuid(softwareId)) {
     return { ok: false, message: 'softwareId must be a uuid string' };
   }
   if (!paged) return { ok: true, modelId, softwareId, page: 0, pageSize: 0 };
@@ -78,7 +77,7 @@ function declareSpecRead<Id extends string, Result extends EndpointResult>(
 
 function declareSpecDraft(deps: LogKnowledgeDeps) {
   const judge = (params: Record<string, unknown>) =>
-    typeof params.revisionId === 'string' && UUID.test(params.revisionId)
+    isUuid(params.revisionId)
       ? ({ ok: true, revisionId: params.revisionId } as const)
       : ({ ok: false as const, message: 'revisionId must be a uuid string' });
   return markTypedHandler({

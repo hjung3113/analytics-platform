@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { AlertTriangle, Check, Clock3, Minus, X } from 'lucide-react';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
-  AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useImeEnterGuard,
+  AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useFormSurface,
 } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
@@ -327,7 +327,6 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   }, [reading]);
   const disabledReasonId = useId();
   const cancelReasonId = useId();
-  const ime = useImeEnterGuard();
 
   const followups = review.followups;
   const open = followups?.open ?? null;
@@ -437,11 +436,14 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   }
 
   const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired, 'codePoint');
-  function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!visible.current || !canRequestFollowup) return;
-    setCancelChecked(true);
-    if (!cancelTarget || cancelReasonError || writes.followupLocked) return;
+  const cancelForm = useFormSurface({
+    values: { reason: cancelReason }, dirty: cancelReason.trim() !== '', active: cancelTarget !== null, modal: true,
+    onSubmitAttempt: () => { if (visible.current && canRequestFollowup) setCancelChecked(true); },
+    validate: () => cancelReasonError ? { reason: cancelReasonError } : {},
+    onClose: () => setCancelTarget(null), onSubmit: handleConfirmCancel,
+  });
+  function handleConfirmCancel() {
+    if (!visible.current || !canRequestFollowup || !cancelTarget || writes.followupLocked) return;
     writes.cancelFollowup(cancelTarget.followupId, cancelReason);
     setCancelTarget(null);
     setCancelReason('');
@@ -519,12 +521,12 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
       </AlertDialogContent>
     </AlertDialog>
 
-    <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!nextOpen && !writes.followupPending) setCancelTarget(null); }}>
+    <AlertDialog open={cancelTarget !== null} onOpenChange={nextOpen => { if (!writes.followupPending) cancelForm.onOpenChange(nextOpen); }}>
       <AlertDialogContent className="break-keep" onCloseAutoFocus={event => {
         event.preventDefault();
         if (visible.current) opener.current?.focus();
       }}>
-        <form noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" onSubmit={handleConfirmCancel}>
+        <form {...cancelForm.formProps} className="grid gap-4">
           <AlertDialogHeader>
             <AlertDialogTitle>{tx(vfText.cancelTitle)}</AlertDialogTitle>
             <AlertDialogDescription>
@@ -549,5 +551,6 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
         </form>
       </AlertDialogContent>
     </AlertDialog>
+    {cancelForm.confirmation}
   </section>;
 }
