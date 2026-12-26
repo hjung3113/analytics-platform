@@ -1594,3 +1594,23 @@ it('IMPL5-callback: onViewIdChange accepts returning callbacks, refuses only lit
   await act(async () => { g5.answer(); await p1; });
   expect(taken).toHaveLength(2); // earlier overwrite delivered!
 });
+
+it('a new view sent before the open one arrives and replaces the panels takes nothing of them, also where the panels report no lifetime (#4523)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  cleanup();
+  const { list, save } = store;
+  const read = gate(), written = gate();
+  store.list = async (...args) => { await read.waits; return list(...args); };
+  store.save = async draft => { await written.waits; return save(draft); };
+  const ready = mount({ store });
+  act(() => { setPanels(edited); });
+  let sent!: Promise<unknown>;
+  act(() => { sent = views.saveAs({ name: 'mine', kind: 'menu-view' }); });
+  opened.mockClear();
+  await act(async () => { read.answer(); });
+  await ready;
+  expect([opened.mock.calls, views.selected?.view.id]).toEqual([[[panels]], 'saved']);
+  await act(async () => { written.answer(); expect(await sent).toMatchObject({ ok: true, value: { view: { panels: edited } } }); });
+  expect(views.selected?.view.id).toBe('saved');
+});

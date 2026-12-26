@@ -51,7 +51,8 @@ export function useSavedViewPanels(options: {
   staysInTab?: boolean;
   /**
    * At the call, whether no view has reached these panels yet: before the first read, after a tab return or in another Scope. A view that arrives by itself
-   * then leaves panels that hold unsaved work, or that another view holds; the next overwrite of it asks. Left out: it replaces them.
+   * then leaves panels that hold unsaved work, or that another view holds, unless they equal its own. The next overwrite of it asks where it does not hold
+   * them. Left out: a view that reaches the panels replaces them.
    */
   awaitsView?(): boolean;
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;

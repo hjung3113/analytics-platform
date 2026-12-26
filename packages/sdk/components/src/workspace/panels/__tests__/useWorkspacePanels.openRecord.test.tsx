@@ -99,7 +99,8 @@ async function slowSave(store: Store, atOnce = false) {
   return () => step(() => { release(); });
 }
 /** The person goes on, also where they are asked about a chart no view holds. */
-const go = async (move: () => unknown) => { await step(move); if (leave) await step(() => leave!.confirm()); };
+const go = async (move: () => unknown) => { await step(move); if (leave) { asked += 1; await step(() => leave!.confirm()); } };
+let asked = 0;
 let left = '';
 const hide = async () => {
   left = window.location.pathname + window.location.search;
@@ -115,6 +116,7 @@ beforeEach(() => {
   root = createRoot(document.createElement('div'));
   panels = null;
   pageAway = false;
+  asked = 0;
 });
 afterEach(() => { act(() => root.unmount()); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
@@ -867,6 +869,8 @@ describe('a view that arrives by itself on panels nobody saved', () => {
       expect([await confirm(), storedIds(store), views.unsavedPanels]).toEqual([true, ['new'], null]);
       await make(chart('next'));
       expect([asksAbout(), await overwrite(), storedIds(store)]).toEqual([null, 'saved', ['new', 'next']]);
+      // The chart stays in its tab, so leaving the tab asked nothing.
+      expect(asked).toBe(0);
     });
 
   it('after a renewed session, a chart made before the read stays, and the view is not saved over without a question', async () => {
@@ -874,7 +878,9 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     const read = await renewed(store);
     await make(chart('new'));
     await read();
-    expect([shownIds(), await overwrite(), storedIds(store)]).toEqual([['new'], 'unavailable', ['held']]);
+    expect([shownIds(), storedIds(store)]).toEqual([['new'], ['held']]);
+    await step(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+    expect(storedIds(store)).toEqual(['held']);
     await hide();
     await show();
     expect([shownIds(), asksAbout(), await overwrite(), storedIds(store)]).toEqual([['new'], ['held'], 'conflict', ['held']]);
@@ -917,5 +923,61 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
     const { id } = views.selected!.view;
     expect([id === 'view', storedIds(store, id), storedIds(store), views.unsavedPanels, asksAbout()]).toEqual([false, ['new'], ['held'], null, null]);
+  });
+
+  it('a chart sent as a view of its own before the read arrives belongs to that view: it was still on screen, so nothing is unsaved', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await reload(store);
+    await make(chart('new'));
+    const { save } = store;
+    let answer = () => {};
+    const waits = new Promise<void>(done => { answer = done; });
+    store.save = async (...args) => { const result = await save.apply(store, args); await waits; return result; };
+    let saved!: ReturnType<SavedViews['saveAs']>;
+    await step(() => { saved = views.saveAs({ name: 'Mine', kind: 'menu-view' }); });
+    await read();
+    expect([shownIds(), views.selected?.view.id, asksAbout()]).toEqual([['new'], 'view', ['held']]);
+    await step(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });
+    expect([shownIds(), views.selected?.view.name, views.unsavedPanels, storedIds(store)]).toEqual([['new'], 'Mine', null, ['held']]);
+  });
+
+  it.each([
+    ['the view arrived and put its charts there', async () => {}, ['held']],
+    ['the person opened the view again', () => open('view'), ['held']],
+    ['the conditions changed', () => edit('2'), ['new']],
+  ] as const)('a new view whose answer comes after %s takes nothing on the screen', async (_name, happen, shown) => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await reload(store);
+    const { save } = store;
+    let answer = () => {};
+    const waits = new Promise<void>(done => { answer = done; });
+    store.save = async (...args) => { const result = await save.apply(store, args); await waits; return result; };
+    let saved!: ReturnType<SavedViews['saveAs']>;
+    const send = () => step(() => { saved = views.saveAs({ name: 'Mine', kind: 'menu-view' }); });
+    if (shown[0] === 'held') { await send(); await read(); await happen(); } else { await make(chart('new')); await send(); await happen(); await read(); }
+    const before = [shownIds(), views.selected?.view.id ?? null, views.unsavedPanels];
+    expect(before[0]).toEqual(shown);
+    await step(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });
+    expect([shownIds(), views.selected?.view.id ?? null, views.unsavedPanels]).toEqual(before);
+  });
+
+  it('after another Scope and back before any read, a chart made there stays, and saving over the view asks about the charts it no longer shows', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await otherScope(store);
+    await go(() => { platform.setGlobal({ scopeId: 'MEM' }); });
+    expect(shownIds()).toEqual([]);
+    await make(chart('new'));
+    await read();
+    expect([shownIds(), views.selected?.view.id, views.unsavedPanels, asksAbout()]).toEqual([['new'], 'view', 'costly', ['held']]);
+    expect([await overwrite(), storedIds(store)]).toEqual(['conflict', ['held']]);
+  });
+
+  it('after another Scope and back before any read, panels nobody touched give way to the view, and saving over it asks nothing', async () => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await otherScope(store);
+    await go(() => { platform.setGlobal({ scopeId: 'MEM' }); });
+    await read();
+    expect([shownIds(), views.unsavedPanels, asksAbout()]).toEqual([['held'], null, null]);
+    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['held']]);
   });
 });

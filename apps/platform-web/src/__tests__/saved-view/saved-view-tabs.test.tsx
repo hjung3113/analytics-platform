@@ -43,6 +43,8 @@ let views: ReturnType<typeof useSavedViews>;
 function Host() { host = useHostPlatform(); views = useSavedViews(); return null; }
 /** The list of tabs lives as long as the document, one per person, so each test is another person. */
 let person = 0;
+/** Told when the session is renewed. */
+const listeners = new Set<() => void>();
 /** The window with what it has stored: the first call opens it, a later one after `cleanup` reloads it. */
 async function draw() {
   const { adapter: assembled } = await createAssembly({ registry }) as Assembly;
@@ -51,6 +53,7 @@ async function draw() {
   const mine = { ...session, user: { ...session.user, id: `${session.user.id}-${person}` } };
   const adapter = new Proxy(assembled, { get(target, key) {
     if (key === 'session') return () => mine;
+    if (key === 'subscribe') return (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
     const port: unknown = Reflect.get(target, key);
     if (typeof port !== 'function') return port;
     return (...args: unknown[]) => {
@@ -595,4 +598,84 @@ it('IMPL5-1: cancelled Save As answering after leaving tab leaves post-overwrite
   expect(row.kind === 'menu-view' ? row.panels?.instances.length : null).toBe(2);
   // Overwrite loss is null because the open record bound v2.
   expect(views.startSave().overwrite().loss).toBeNull();
+});
+
+/** Holds the list of views until the returned step. */
+function holdList() {
+  const { list } = store;
+  let release = () => {};
+  const waits = new Promise<void>(resolve => { release = resolve; });
+  store.list = async (...args) => { const rows = await list(...args); await waits; return rows; };
+  return async () => { store.list = list; release(); await settle(); };
+}
+const chartIds = () => { const view = store.rows.get('Chart')!; return view.kind === 'menu-view' ? view.panels?.instances.map(({ id, source }) => [id, source.kind === 'chart' ? source.config?.kind : null]) : null; };
+/** Another Scope and back before its list is read, then the conditions of the view again. */
+async function roundTrip() {
+  const read = holdList();
+  await act(async () => { host.setGlobal({ scopeId: 'FDRY' }); });
+  await settle();
+  expect([host.global.scopeId, chartsOnScreen(), questions()]).toEqual(['FDRY', 0, []]);
+  await act(async () => { host.setGlobal({ scopeId: 'MEM', roomNames: ['PHOTO'] }); });
+  await settle();
+  await act(async () => { host.setPage({ moduleType: 'PM', drillMotion: 'Pump', drillModule: 'PM1' }); });
+  await settle();
+  expect([host.global.scopeId, chartsOnScreen()]).toEqual(['MEM', 0]);
+  return read;
+}
+const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+
+it('another Scope and back before the list is read: the chart of the view opens again, and a save keeps it', async () => {
+  const read = await roundTrip();
+  await read();
+  expect(await seen()).toEqual(OPEN);
+  await click(control('button', 'PM2 단계로 이동'));
+  await saveOver(true);
+  expect([overwriteQuestion(), await seen(), chartIds()]).toEqual([null, OPEN, [['chart-1', 'bar']]]);
+});
+
+it('another Scope and back before the list is read: a chart made there stays, and saving over the view asks before its own chart goes', async () => {
+  const stored = store.rows.get('Chart')!;
+  if (stored.kind !== 'menu-view') throw new Error('«Chart» is a menu view');
+  store.rows.set('Chart', { ...stored, panels: { version: 1, instances: stored.panels!.instances.map(instance => ({ ...instance, id: 'chart-9' })) } });
+  const read = await roundTrip();
+  await makeChart();
+  await read();
+  expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([1, 'Chart', 'costly']);
+  await saveOver(true);
+  expect(overwriteQuestion()).not.toBeNull();
+  await click(within(overwriteQuestion()!).getByRole('button', { name: '취소' }));
+  expect([chartIds(), store.rows.get('Chart')!.version, chartsOnScreen()]).toEqual([[['chart-9', 'bar']], 1, 1]);
+});
+
+it('a renewed session in the same Scope opens the chart of the view again, and a save asks nothing', async () => {
+  const read = holdList();
+  await act(async () => { listeners.forEach(listener => { listener(); }); });
+  await settle();
+  await read();
+  expect(await seen()).toEqual(OPEN);
+  await click(control('button', 'PM2 단계로 이동'));
+  await saveOver(true);
+  expect([overwriteQuestion(), await seen()]).toEqual([null, OPEN]);
+});
+
+it('a chart sent as a new view while the first list is read belongs to that view, though the open one arrives in between', async () => {
+  cleanup();
+  const read = holdList();
+  await draw();
+  await makeChart();
+  const { save } = store;
+  let release = () => {};
+  const waits = new Promise<void>(resolve => { release = resolve; });
+  store.save = async (...args) => { const result = await save(...args); await waits; return result; };
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  await click(await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/)));
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'Mine' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await read();
+  expect([chartsOnScreen(), views.selected?.view.id]).toEqual([1, 'Chart']);
+  release();
+  await settle();
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, chartIds()]).toEqual([1, 'Mine', null, [['chart-1', 'bar']]]);
 });

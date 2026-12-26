@@ -485,8 +485,10 @@ function useSavedViewController(
       case 'restore':
       case 'apply': {
         const { view, scopeId } = delivery;
-        opens.current += 1;
         const method = delivery.kind === 'restore' || delivery.source === 'default' ? 'restore' : 'apply';
+        // A view that arrives by itself on panels that stay moves nothing: a save sent from them still belongs to this screen.
+        const stays = method === 'restore' && view.kind === 'menu-view' && panelSlots?.keepsSlot(PANELS_SLOT, PANELS_SLOT, savedPanelsSlot(view, scopeId)[PANELS_SLOT], view.id) === true;
+        if (!stays) opens.current += 1;
         // Re-entry binds the ID without table values. Panels are projected into the new Scope.
         const tables = delivery.kind === 'apply' && view.kind === 'menu-view' ? { tables: view.tables } : {};
         slots?.[method](view.id, tables);
@@ -867,6 +869,9 @@ function useSavedViewController(
   const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
+    // Another Scope starts the panels again, so coming back to the view's own Scope hands them out again, also where no list was read in between.
+    const taken = records.at(place);
+    if (taken?.view.kind === 'menu-view' && taken.scopeId !== currentScope) taken.takenBy.delete(entryGen);
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
       state: judgementState.current, entry: entryGen, scope: currentScope, revision, traversal, resumed, list, sidebar, drillPath, anchor,
     });
