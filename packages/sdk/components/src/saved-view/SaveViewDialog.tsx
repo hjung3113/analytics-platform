@@ -85,6 +85,10 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
         if (result.ok) {
           surface.markSaved();
           close();
+        } else if (updating && result.reason === 'conflict') {
+          setFailure(m('svFailureOverwriteConflict') + (result.detail ? ` (${result.detail})` : ''));
+        } else if (updating && result.detail && 'code' in result && result.code === 'list-unread') {
+          setFailure(result.detail);
         } else setFailure(failureText(result, tx) + (result.detail ? ` (${result.detail})` : ''));
       } catch {
         setFailure(m('svFailureUnavailable'));

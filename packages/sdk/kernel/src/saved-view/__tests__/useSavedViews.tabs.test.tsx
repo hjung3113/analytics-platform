@@ -101,6 +101,14 @@ const TWO = '/mars/other?v=1';
 const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ ...chart.instances[0]!, id })) });
 const edit = (q: string) => move(() => { platform.setPage({ q }); });
 const save = async () => { let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>; await act(async () => { result = await views.saveToSelected(); }); await quiet(); return result.ok ? 'saved' : result.reason; };
+const confirmSave = async () => {
+  const over = views.startSave().overwrite();
+  const ver = over.loss?.newerCopy?.version;
+  let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
+  await act(async () => { result = await over.save(ver === undefined ? undefined : { confirmedVersion: ver }); });
+  await quiet();
+  return result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+};
 const reload = async (store: ReturnType<typeof createFakeSavedViewStore>, address?: string) => { cleanup(); draw(store, address); await waitFor(() => expect(views.status).toBe('ready')); await quiet(); };
 /** Holds the next write until the answer is given: it lands only then. */
 function holdUpdate(store: ReturnType<typeof createFakeSavedViewStore>) {
@@ -252,17 +260,21 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await land();
     expect(screen()).toEqual({ ...OPEN, modified: true });
     expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
-    // The person was told, so the next press goes over what was read since (§21.2).
-    expect([await save(), storedPanels(store)]).toEqual(['saved', 1]);
+    // Only confirmation for that exact version lets the overwrite go over the newer copy (#4745).
+    const over = views.startSave().overwrite();
+    expect(over.loss?.newerCopy?.version).toBe(2);
+    let confirmed!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
+    await act(async () => { confirmed = await over.save({ confirmedVersion: 2 }); });
+    expect([confirmed.ok ? 'saved' : confirmed.reason, storedPanels(store)]).toEqual(['saved', 1]);
   });
 
-  describe('a conflict lets only the tab that was told of it save over the newer copy, and only once it was read again', () => {
+  describe('only confirmation for that exact version lets an overwrite go over a newer copy (#4745)', () => {
     /** Another window of the person saves over the view. */
     const theirs = (store: ReturnType<typeof createFakeSavedViewStore>, q = '2') => store.update('chart', { page: [['q', q]] }, { expectedVersion: 1 });
     const storedQ = (store: ReturnType<typeof createFakeSavedViewStore>) => { const row = store.rows.get('chart')!; return row.kind === 'menu-view' ? new URLSearchParams(row.page as [string, string][]).get('q') : null; };
-    const press = async (start: ReturnType<SavedViews['startSave']>, ...args: Parameters<ReturnType<ReturnType<SavedViews['startSave']>['overwrite']>['save']>) => {
+    const press = async (start: ReturnType<SavedViews['startSave']>, options?: { confirmedVersion?: number }) => {
       let result!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
-      await act(async () => { result = await start.overwrite().save(...args); });
+      await act(async () => { result = await start.overwrite().save(options); });
       return result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
     };
     /** The version each overwrite of this window is sent at. `elsewhere` writes as another window, which is not counted. */
@@ -281,7 +293,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       return async () => { store.list = list; await act(async () => { release(); }); await quiet(); };
     }
 
-    it.each(['before', 'after'])('a conflict answered %s its tab was left says nothing for its next save', async when => {
+    it.each(['before', 'after'])('a conflict answered %s its tab was left never raises the version; only confirmation for that version saves', async when => {
       const store = await mount();
       await edit('9');
       await theirs(store);
@@ -294,83 +306,58 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       await read();
       await show('a', at('9'));
       expect(screen()).toEqual({ ...OPEN, modified: true });
+      // Unconfirmed save still conflicts; confirming version 2 writes over it.
       expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
-      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      expect([await press(views.startSave(), { confirmedVersion: 2 }), storedQ(store)]).toEqual(['saved', '9']);
     });
 
-    it('a conflict the person never saw says nothing for the next save', async () => {
+    it.each(['still being read', 'not readable'])('after a conflict, overwrite waits while the list is %s and never sends at the refused version', async how => {
       const store = await mount();
       await edit('9');
       const start = views.startSave();
       await theirs(store);
-      expect(await press(start, { isCurrent: () => false })).toBe('conflict');
-      await quiet();
-      expect([await save(), storedQ(store)]).toEqual(['conflict', '2']);
-      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
-    });
-
-    it.each(['still being read', 'not readable'])('a newer copy the list already shows is not saved over while it is %s after the conflict', async how => {
-      const store = await mount();
-      await edit('9');
-      const start = views.startSave();
-      await theirs(store);
-      await act(async () => { views.refresh(); });
-      await quiet();
-      expect(views.selected?.view.version).toBe(2);
+      const { sent } = sentTo(store);
       const read = holdLists(store, how === 'not readable');
       expect(await press(start)).toBe('conflict');
       if (how === 'not readable') await read();
-      expect([await press(start), storedQ(store)]).toEqual(['conflict', '2']);
-      if (how === 'still being read') await read(); else { await act(async () => { views.refresh(); }); await quiet(); }
-      expect([await press(start), storedQ(store)]).toEqual(['saved', '9']);
+      // Where the read failed, this press reads once more by itself.
+      let next!: ReturnType<typeof start.overwrite>;
+      act(() => { next = start.overwrite(); });
+      expect(next.waiting).not.toBeNull();
+      expect(sent).toEqual([1]);
+      if (how === 'still being read') await read();
+      let ready!: typeof next;
+      await act(async () => { ready = await next.waiting!; });
+      expect(ready.loss?.newerCopy?.version).toBe(2);
+      await act(async () => { expect(await ready.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
+      expect(storedQ(store)).toBe('9');
+      expect(sent).toEqual([1, 2]);
     });
 
-    it('an overwrite asked about before the newer copy was read is refused, and the next one of the same save goes over that copy', async () => {
+    it('an overwrite confirmed for version 2 sends nothing once version 3 is known, and one answer is good only once', async () => {
       const store = await mount();
       await edit('9');
       const start = views.startSave();
-      await theirs(store);
-      const { sent } = sentTo(store);
-      const read = holdLists(store);
-      expect(await press(start)).toBe('conflict');
-      const asked = start.overwrite();
-      await read();
-      await act(async () => { expect(await asked.save()).toEqual({ ok: false, reason: 'conflict' }); });
-      await quiet();
-      expect(storedQ(store)).toBe('2');
-      expect([await press(start), storedQ(store)]).toEqual(['saved', '9']);
-      expect(sent).toEqual([1, 1, 2]);
-    });
-
-    it('a conflict told for one save says nothing for another one that was started before the newer copy was read', async () => {
-      const store = await mount();
-      await edit('9');
-      const other = views.startSave();
-      await theirs(store);
-      const { sent } = sentTo(store);
-      expect(await save()).toBe('conflict');
-      expect([await press(other), storedQ(store)]).toEqual(['conflict', '2']);
-      await quiet();
-      expect([await press(other), storedQ(store)]).toEqual(['saved', '9']);
-      expect(sent).toEqual([1, 1, 2]);
-    });
-
-    it('a conflict that answers after the newer copy was read says nothing for a version saved after that', async () => {
-      const store = await mount();
-      await edit('9');
-      await theirs(store);
       const { sent, elsewhere } = sentTo(store);
-      const read = holdLists(store);
-      expect(await save()).toBe('conflict');
-      const land = holdUpdate(store);
-      act(() => { void views.saveToSelected(); });
-      await read();
-      await land();
-      await act(async () => { await elsewhere('chart', { page: [['q', '3']] }, { expectedVersion: 2 }); views.refresh(); });
+      await elsewhere('chart', { page: [['q', '2']] }, { expectedVersion: 1 });
+      await act(async () => { views.refresh(); });
       await quiet();
-      expect([await save(), storedQ(store)]).toEqual(['conflict', '3']);
-      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
-      expect(sent).toEqual([1, 1, 2, 3]);
+      const asked2 = start.overwrite();
+      expect(asked2.loss?.newerCopy?.version).toBe(2);
+      await elsewhere('chart', { page: [['q', '3']] }, { expectedVersion: 2 });
+      await act(async () => { views.refresh(); });
+      await quiet();
+      // Confirming version 2 sends nothing once version 3 is known.
+      await act(async () => { expect(await asked2.save({ confirmedVersion: 2 })).toEqual({ ok: false, reason: 'conflict', code: 'newer-copy' }); });
+      expect(sent).toEqual([]);
+      expect(storedQ(store)).toBe('3');
+      // Asking again for version 3 and confirming writes once; a second call on the same handle sends nothing.
+      const asked3 = start.overwrite();
+      expect(asked3.loss?.newerCopy?.version).toBe(3);
+      await act(async () => { expect(await asked3.save({ confirmedVersion: 3 })).toMatchObject({ ok: true }); });
+      await act(async () => { expect(await asked3.save({ confirmedVersion: 3 })).toEqual({ ok: false, reason: 'unavailable' }); });
+      expect(storedQ(store)).toBe('9');
+      expect(sent).toEqual([3]);
     });
 
     it('a copy of another menu version is not saved over, by the dialog or the menu, until it is one of this menu again', async () => {
@@ -384,7 +371,10 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       await quiet();
       await act(async () => { expect(await views.update('chart', { menuSchemaVersion: 1 }, { expectedVersion: 2 })).toMatchObject({ ok: true }); });
       await quiet();
-      expect([await press(start), storedPanels(store)]).toEqual(['saved', 1]);
+      const ready = start.overwrite();
+      expect(ready.loss?.newerCopy?.version).toBe(3);
+      await act(async () => { expect(await ready.save({ confirmedVersion: 3 })).toMatchObject({ ok: true }); });
+      expect(storedPanels(store)).toBe(1);
     });
   });
 
@@ -418,7 +408,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await renew();
     expect(screen()).toEqual({ ...OPEN, panels: 2, modified: true });
     expect([await save(), storedPanels(store)]).toEqual(['conflict', 2]);
-    expect([await save(), storedPanels(store)]).toEqual(['saved', 2]);
+    expect([await confirmSave(), storedPanels(store)]).toEqual(['saved', 2]);
   });
 
   it('a view that is of another menu version when the session is renewed is not written, since the screen has none of its panels (#4733)', async () => {
@@ -493,7 +483,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     await act(async () => { expect(await views.update('chart', { name: 'renamed' }, { expectedVersion: 2 })).toMatchObject({ ok: true }); });
     await quiet();
     expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['conflict', 2, expect.objectContaining({ page: [['q', '2']] })]);
-    expect([await save(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 2, expect.objectContaining({ page: [['q', '1']] })]);
+    expect([await confirmSave(), storedPanels(store), store.rows.get('chart')]).toEqual(['saved', 2, expect.objectContaining({ page: [['q', '1']] })]);
   });
 
   it('a tab that left while its save was under way comes back to what it saved, and saves on', async () => {
@@ -782,16 +772,18 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([next.result, held.sentAt()]).toEqual(['saved', [1, at]]);
       });
 
-      it.each([['the person sees', () => true, 2], ['nobody sees', () => false, 1], ['whose callback throws', () => { throw new Error('host'); }, 1]] as [string, () => boolean, number][])('is free again once the overwrite is a conflict %s', async (_name, isCurrent, at) => {
+      it('is free again once the overwrite is a conflict', async () => {
         const store = await mount();
         await edit('8');
         await theirs(store);
         const held = holdWrites(store);
-        act(() => { views.startSave().overwrite().save({ isCurrent }).catch(() => {}); });
+        act(() => { void views.startSave().overwrite().save(); });
         expect((await pressed()).result).toBe('saving');
         await held.land();
-        press();
-        expect(held.sentAt()).toEqual([1, at]);
+        const over = views.startSave().overwrite();
+        expect(over.loss?.newerCopy?.version).toBe(2);
+        act(() => { void over.save({ confirmedVersion: 2 }); });
+        expect(held.sentAt()).toEqual([1, 2]);
       });
 
       it.each<[string, (store: Store) => unknown]>([
@@ -882,8 +874,14 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         const asked = views.startSave();
         await held.land();
         held.free();
+        // Under #4745 C1, `asked` was captured at v1 before `first` landed at v2: unconfirmed save refuses, confirmed save writes v3.
         let second!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
-        await act(async () => { second = await asked.overwrite().save(); });
+        await act(async () => {
+          const over = asked.overwrite();
+          expect(over.loss?.newerCopy?.version).toBe(2);
+          expect(await over.save()).toMatchObject({ ok: false, reason: 'conflict' });
+          second = await over.save({ confirmedVersion: 2 });
+        });
         expect([first.result, second.ok, row(store)!.version, storedQ(store)]).toEqual(['saved', true, 3, '9']);
       });
 
@@ -1050,7 +1048,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '1']);
       });
 
-      it.each([['before', true], ['after', false]])('a save pressed after a renewed session, answered %s the one that was on its way: its conflict is told once', async (_name, first) => {
+      it('a save pressed after a renewed session while an earlier overwrite is on its way: only confirmation writes over the newer copy', async () => {
         const store = await mount();
         await edit('8');
         const write = store.update.bind(store), answers: (() => void)[] = [];
@@ -1059,16 +1057,16 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await quiet();
         await renew();
         await write('chart', { page: [['q', '7']] }, { expectedVersion: 2 });
+        // The renewed screen already knows v2 from the list: an unconfirmed save sends nothing and conflicts.
         const second = press();
         await quiet();
-        // The list is read only after both answers.
-        let list = () => {};
-        store.listHold = new Promise(done => { list = done; });
-        for (const at of first ? [1, 0] : [0, 1]) { answers[at]!(); await quiet(); }
-        await act(async () => { list(); });
+        expect(answers).toHaveLength(1);
+        answers[0]!();
         await quiet();
         store.update = write;
-        expect([second.result, await save(), storedQ(store)]).toEqual(['conflict', 'saved', '8']);
+        await act(async () => { views.refresh(); });
+        await quiet();
+        expect([second.result, await save(), await confirmSave(), storedQ(store)]).toEqual(['conflict', 'conflict', 'saved', '8']);
       });
 
       it('nor in a tab closed before the answer and opened again', async () => {
@@ -1114,20 +1112,21 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([await save(), row(store)!.tables]).toEqual(['conflict', { rows: GROUPED }]);
       });
 
-      it('a list read after a conflict raises nothing while the next overwrite runs', async () => {
+      it('a list read after a conflict waits instead of sending while the list is read, and never raises the record', async () => {
         const store = await mount();
         await theirs(store, { ...ELSEWHERE });
         let list = () => {};
         store.listHold = new Promise(done => { list = done; });
         expect(await save()).toBe('conflict');
         const held = holdWrites(store);
-        press();
+        const next = views.startSave().overwrite();
+        expect(next.waiting).not.toBeNull();
+        expect(held.sentAt()).toEqual([]);
         await act(async () => { list(); });
         await quiet();
-        await held.land(true);
-        const next = press();
-        await held.land();
-        expect([next.result, held.sentAt(), row(store)!.context]).toEqual(['conflict', [1, 1], ELSEWHERE.context]);
+        const ready = await next.waiting!;
+        expect(ready.loss?.newerCopy?.version).toBe(2);
+        expect([await save(), held.sentAt(), row(store)!.context]).toEqual(['conflict', [], ELSEWHERE.context]);
       });
 
       describe('and the wait always ends', () => {
@@ -1149,15 +1148,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           await quiet();
           await held.land(ending);
           held.free();
-          await takesTheNext(store);
-        });
-
-        it('where its answer throws on its way', async () => {
-          const store = await mount();
-          await edit('8');
-          await theirs(store);
-          await act(async () => { await expect(views.startSave().overwrite().save({ isCurrent: () => { throw new Error('host'); } })).rejects.toThrow('host'); });
-          await quiet();
           await takesTheNext(store);
         });
 
@@ -1402,8 +1392,8 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       held.free();
       await edit('9');
       expect([await save(), storedQ(store)]).toEqual(['conflict', '8']);
-      // The person was told, so the next press goes over what was read since (§21.2).
-      expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      // Only confirmation writes over the newer copy (#4745).
+      expect([await confirmSave(), storedQ(store)]).toEqual(['saved', '9']);
     });
 
     it.each(['here', 'in a tab left and shown again'])('a «save as new» that lands late %s never moves the version of the view that is open', async where => {
@@ -1543,7 +1533,9 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         await renew();
         expect(shown.panels).toEqual(Y);
         await move(() => { shown.make(X); });
-        press();
+        const over = views.startSave().overwrite();
+        expect(over.loss?.newerCopy?.version).toBe(2);
+        act(() => { void over.save({ confirmedVersion: 2 }); });
         await held.store(1);
         store.list = async ({ menuId: of }) => of === null ? old.sets : old.views;
         await renew();
@@ -1553,10 +1545,11 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         store.list = list;
         await edit('9');
-        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['conflict', Y, '1']);
+        // Under #4745 Rule 1 (C3), the store already observed v2 while the stale list returned v1: direct saveToSelected does not dispatch at v1 and returns list-unread (unavailable).
+        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['unavailable', X, '1']);
       });
 
-      it('F7: two renewals during one save end in a conflict the person sees, and the next press saves', async () => {
+      it('F7: two renewals during one save end in a conflict until confirmed', async () => {
         const store = await mount();
         await edit('8');
         const held = holdWrites(store);
@@ -1568,10 +1561,10 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         await edit('9');
         expect([await save(), storedQ(store), views.state.modified]).toEqual(['conflict', '8', true]);
-        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+        expect([await confirmSave(), storedQ(store)]).toEqual(['saved', '9']);
       });
 
-      it('F7 of the first review: an own new name answered before the save it followed ends in a conflict the person sees, and the next press saves', async () => {
+      it('F7 of the first review: an own new name answered before the save it followed ends in a conflict until confirmed', async () => {
         const store = await mount();
         await edit('8');
         const held = holdWrites(store);
@@ -1583,7 +1576,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         await edit('9');
         expect([await save(), storedQ(store), row(store)!.name, views.state.modified]).toEqual(['conflict', '8', 'renamed', true]);
-        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+        expect([await confirmSave(), storedQ(store)]).toEqual(['saved', '9']);
       });
 
       it.each(['rename only', 'after an own overwrite conflicted while hidden', 'after an own overwrite stored and lost its answer'] as const)('RECHECK2 F1 (%s): a rename answered while the tab is hidden conflicts and keeps the colleague\'s condition and version', async mode => {
