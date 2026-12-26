@@ -8,7 +8,7 @@ import { elementTextFont, measureChartText, useChartFontGeneration } from './cha
  * What an element of a filled chart is to `panelFit`. `slack`: a region that holds the height of a taller one, which is lent like a hint.
  * An element without a part always stays, and one that holds a part is read by its children. `more`: the «+N» button, which adds no height.
  */
-type FillPart = 'toolbar' | 'hint' | 'quiet' | 'extra' | 'extra-host' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
+type FillPart = 'toolbar' | 'hint' | 'quiet' | 'extra' | 'extra-host' | 'instead' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
 export const fillPart = (part: FillPart) => ({ 'data-fill-part': part });
 const PART = '[data-fill-part]';
 const partOf = (element: Element) => (element as HTMLElement).dataset.fillPart as FillPart | undefined;
@@ -171,6 +171,7 @@ function readNatural(section: HTMLElement): Natural | null {
         else if (part === 'hint') hints.push(size);
         else if (part === 'quiet') read.quiet += size;
         else if (part === 'extra') read.extra = (read.extra ?? 0) + size;
+        else if (part === 'instead') read.instead = (read.instead ?? 0) + size;
         else if (part === 'table') { read.table = size; read.tableMargin = px(style.marginTop) + px(style.marginBottom); }
         else if (part === 'slack') {
           // The region at the height its class gives it, and at the height of its text: the difference is lent.
@@ -182,10 +183,6 @@ function readNatural(section: HTMLElement): Natural | null {
       }
     };
     walk(section);
-    // The button of the notes goes when their list comes back: a line of its own is not needed beside the list.
-    for (const button of section.querySelectorAll<HTMLElement>('[data-fill-popover-trigger="line"]')) {
-      read.extra = Math.max(0, (read.extra ?? 0) - outerHeight(button, getComputedStyle(button)));
-    }
     if (slack > 0) hints.push(slack);
     return read;
   } finally {

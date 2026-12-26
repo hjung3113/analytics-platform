@@ -140,7 +140,7 @@ export function FrameSummary({
   if (!notesInPopover && notesPopoverOpen) setNotesPopoverOpen(false);
   const notesLabel = m('chartAnnotationsCount', { count: annotations.length });
   const notesButton = notesInPopover ? <ChartOverflowPopover open={notesPopoverOpen} onOpenChange={setNotesPopoverOpen} label={notesLabel} trigger={
-    <Button ref={notesButtonRef} size="toolbar" variant="ghost" data-fill-popover-trigger={selection ? 'beside' : 'line'}>{notesLabel}</Button>
+    <Button ref={notesButtonRef} size="toolbar" variant="ghost" data-fill-popover-trigger="">{notesLabel}</Button>
   }>
     <AnnotationList inPopover compactChrome={compactChrome} hasSelection={!!selection} editor={editor} xType={xType} priorResult={priorResult} t={t} m={m} />
   </ChartOverflowPopover> : null;
@@ -181,7 +181,7 @@ export function FrameSummary({
         {notesButton}{!rangeEditorOpen && quickRanges}{annotateRange}{applyRange}{extraSelectionActions}{clearSelection}
       </div> : notesButton && <div className="ms-auto flex shrink-0 items-center">{notesButton}</div>}
     </div>}
-    {!selection && notesButton && <div className="flex items-center py-0.5">{notesButton}</div>}
+    {!selection && notesButton && <div {...fillPart('instead')} className="flex items-center py-0.5">{notesButton}</div>}
     {clipNotice && <p className="mt-1 text-text-secondary">{m(clipNotice === 'partial' ? 'chartCutPreviousPeriod' : 'chartOnlyPreviousPeriod')}</p>}
     {!nextAnalysis && confirmPeriod}
     {canAnnotate && note !== null && selection && <form ref={noteFormRef} className="mt-2 flex flex-wrap items-center gap-2" onSubmit={e => { e.preventDefault(); if (editor.saving) return; void editor.saveNote(selection); }}>

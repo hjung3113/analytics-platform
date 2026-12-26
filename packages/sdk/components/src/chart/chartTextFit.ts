@@ -394,6 +394,8 @@ export type PanelParts = {
   legend: { lines: readonly number[]; most: number };
   /** Extra lines of a selection (limits, extremes, range stats, notes) that move to the info tip last. */
   extra?: number;
+  /** The line that stands in for the extra lines while they are gone (the button of the notes). It never decides what is shown, so the answer is the same with and without it. */
+  instead?: number;
   /** Natural height of a legend at the side: if it would be cut beside the plot, «선택 없음» gives way too (#4560 B2-2). */
   side?: number;
   /** Least height a side legend needs for protected entries (unit, colour ramp) and one line for «+N» (#4560 FIX7 F3). */
@@ -417,19 +419,19 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const under = Math.min(table, LEAST_TABLE);
   const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
   const spare = beside.plot - least;
-  if (spare < -SLACK) return { ...alone, table: 'instead', tableHeight: Math.max(0, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - (alone.extra ? (parts.extra ?? 0) : 0)) };
+  if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) return { ...alone, table: 'instead', tableHeight: Math.max(0, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0)) };
   const more = Math.min(table - under, Math.max(0, spare));
   return { ...beside, plot: beside.plot - more, table: 'under', tableHeight: under + more };
 }
 
 const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);
 
-function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
+function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, instead = 0, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
   const need = side !== undefined ? Math.max(least, side) : least;
   // A fitted legend never scrolls at its height cap: it shows whole lines up to `most` (at least one) and puts the rest behind «+N».
   const maxLines = lines.length === 0 ? 0 : Math.max(1, lines.filter(height => height <= most + SLACK).length);
   const legendHeight = (count: number) => lines[count - 1] ?? 0;
-  const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines) - (shown.extra ? extra : 0);
+  const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines) - (shown.extra ? extra : instead);
   const shown = { hints: hints.length, quiet: quiet > 0, lines: maxLines, extra: extra > 0 };
   const short = () => plotWith(shown) < need - SLACK;
   while (shown.hints > 0 && short()) shown.hints -= 1;

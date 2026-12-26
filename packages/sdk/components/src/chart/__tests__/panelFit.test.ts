@@ -27,6 +27,20 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
     expect(shown(panelFit(input))).toEqual(expected);
   });
 
+  it('shows the same with and without the line that stands in for the extra lines, and takes its height from the plot only', () => {
+    const { plot: _, tableHeight: __, ...none } = panelFit(parts(100, { quiet: 0, extra: 30 }));
+    expect(none.extra).toBe(false);
+    for (const table of [undefined, 100, 400]) for (const extra of [20, 30, 60]) for (let room = 60; room <= 500; room += 1) {
+      const input = parts(room, { quiet: 0, extra, ...(table !== undefined && { table }) });
+      const { plot, tableHeight, ...without } = panelFit(input);
+      const { plot: plotWith, tableHeight: tableWith, ...withLine } = panelFit({ ...input, instead: 32 });
+      expect(withLine, `room=${room} extra=${extra} table=${String(table)}`).toEqual(without);
+      const lost = plot + (tableHeight ?? 0) - plotWith - (tableWith ?? 0);
+      if (without.extra) expect(lost).toBe(0);
+      else expect(lost).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   it('drops extra selection lines last, after the legend reaches one line (FIX6-1)', () => {
     const withExtra = (room: number) => panelFit(parts(room, { quiet: 0, extra: 20, legend: { lines: [24, 46], most: 80 } }));
     // Room 110: 40% = 44; 1 line legend (24) + extra (20) = 44 -> keeps extra

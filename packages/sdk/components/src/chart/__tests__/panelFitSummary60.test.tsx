@@ -60,6 +60,9 @@ function rectOf(element: Element): DOMRect {
   if (part === 'toolbar') return new DOMRect(0, 0, width, TOOLBAR);
   if (part === 'hint') return new DOMRect(0, 0, width, LINE);
   if (part === 'quiet' || part === 'extra') return new DOMRect(0, 0, width, Math.max(1, lineCount(element)) * LINE);
+  // A button line is higher than a line of text.
+  if (element.hasAttribute('data-fill-popover-trigger')) return new DOMRect(0, 0, 60, 32);
+  if (part === 'instead') return new DOMRect(0, 0, width, 36);
   if (part === 'slack') return new DOMRect(0, 0, width, (element as HTMLElement).style.height === 'auto' ? LINE : 36);
   if (part === 'legend') return new DOMRect(0, 0, width, own || Math.ceil(inFlow(element).length / perLine()) * LINE + 8);
   if (part === 'side') {
@@ -433,9 +436,9 @@ describe('FIX6-4: focusChartPlot and C18 note-form fallback when table replaces 
 
 describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
   /** A Frame with a chosen range and the person's own notes; the store keeps what is saved and deleted. */
-  async function mountNotes(texts: string[], height = 170) {
+  async function mountNotes(texts: string[], height = 170, { mine = true, select = true } = {}) {
     const session = testSession(['platform:view', 'analytics:view']);
-    let items = texts.map((text, i) => ({ id: `n${i + 1}`, chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text, author: '나', at: `2026-01-0${i + 1}T00:00:00Z`, mine: true }));
+    let items = texts.map((text, i) => ({ id: `n${i + 1}`, chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text, author: '나', at: `2026-01-0${i + 1}T00:00:00Z`, mine }));
     const okRes = <T,>(data: T) => ({ outcome: 'ok' as const, data, assessments: [], trust: { updatedAt: '2026-01-01T00:00:00Z', dataThrough: '2026-01-01T00:00:00Z', coverage: 1, provisional: false, source: 'test' }, correlationId: 'c1' });
     const adapter = testAdapter({
       session: () => session,
@@ -466,7 +469,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
       </I18nProvider>,
     );
     await screen.findByRole('img');
-    act(() => {
+    if (select) act(() => {
       (plot!.onEvents!.brushEnd as (e: object, i: object) => void)({ areas: [{ coordRange: [0, 1] }] }, { dispatchAction: () => {} });
     });
   }
@@ -546,6 +549,20 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
       for (const text of ['지울 메모 가', '지울 메모 나', '지울 메모 다']) await deleteNote(text);
       fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     })).toBe(one);
+  });
+
+  it('notes button: one short note of a colleague, lower than the button itself, comes back as the panel grows', async () => {
+    await mountNotes(['동료 메모'], 600, { mine: false, select: false });
+    const seen: boolean[] = [];
+    const inline = () => !screen.queryByRole('button', { name: '주석 1' });
+    await screen.findByText(/동료 메모/);
+    for (let height = 600; height >= 100; height -= 5) { resize(height); seen.push(inline()); }
+    expect(seen[0]).toBe(true);
+    expect(seen.at(-1)).toBe(false);
+    const back: boolean[] = [];
+    for (let height = 100; height <= 600; height += 5) { resize(height); back.push(inline()); }
+    // The same answer at the same height, in both directions.
+    expect(back.reverse()).toEqual(seen);
   });
 
   it('16-03 step 2: category chart keeps «선택 없음» in sr-only (not hidden) when dropped in a low panel', async () => {
