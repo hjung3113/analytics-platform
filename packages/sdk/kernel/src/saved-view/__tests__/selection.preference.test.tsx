@@ -83,17 +83,17 @@ it.each([false, true])('keeps a selection cleared as soon as it is painted clear
   window.sessionStorage.setItem(legacy, saved.id);
   const tree = setup(false);
   const view = render(tree());
-  await new Promise<void>(resolve => {
-    const observer = new MutationObserver(() => {
-      if (screen.getByLabelText('selection').textContent !== saved.id) return;
-      observer.disconnect();
-      expect(window.sessionStorage.getItem(`platform:saved-view:main-selected:v2:${JSON.stringify([user, moduleId])}`)).toBeNull();
-      if (refused) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage refused'); });
-      screen.getByRole('button', { name: 'Clear' }).click();
-      resolve();
-    });
-    observer.observe(view.container, { childList: true, characterData: true, subtree: true });
+  let ownAtClick: string | null | undefined;
+  const observer = new MutationObserver(() => {
+    if (ownAtClick !== undefined || screen.queryByLabelText('selection')?.textContent !== saved.id) return;
+    ownAtClick = window.sessionStorage.getItem(`platform:saved-view:main-selected:v2:${JSON.stringify([user, moduleId])}`);
+    if (refused) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage refused'); });
+    screen.getByRole('button', { name: 'Clear' }).click();
   });
+  observer.observe(view.container, { childList: true, characterData: true, subtree: true });
+  await waitFor(() => expect(ownAtClick).toBeDefined()).finally(() => { observer.disconnect(); });
+  // The click came before the effect that takes the selection over.
+  expect(ownAtClick).toBeNull();
   await selected('none');
   view.unmount();
   render(tree());
