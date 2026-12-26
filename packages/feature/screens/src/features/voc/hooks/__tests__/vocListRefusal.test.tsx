@@ -459,3 +459,136 @@ describe('[guard] C8: disabled list asks for itself once enabled', () => {
     expect(hB.result.current.data?.items.map((i) => i.id)).toEqual(['b-ok']);
   });
 });
+
+describe('placeholder continuity across ordinary GC and refusal', () => {
+  function shortGcWrapper() {
+    const shortClient = new QueryClient({ defaultOptions: { queries: { retryDelay: 1, gcTime: 10 } } });
+    return {
+      shortClient,
+      wrapper: ({ children }: { children: React.ReactNode }) => (
+        <QueryClientProvider client={shortClient}>{children}</QueryClientProvider>
+      ),
+    };
+  }
+
+  it('inbox keeps search placeholder rows after ordinary GC when no refusal occurred', async () => {
+    const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
+    try {
+      const hook = renderHook(
+        ({ q }: { q: string }) => useVocListPages({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged', q }),
+        { wrapper: shortWrapper, initialProps: { q: 'one' } },
+      );
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await respond(calls[0], pageOf(['r1'], { ms: MS_A }), 20);
+      expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['r1']);
+
+      hook.rerender({ q: 'two' });
+      await waitFor(() => expect(calls).toHaveLength(2));
+      // Wait for the unobserved q='one' query to be garbage-collected while q='two' is pending.
+      await waitFor(() =>
+        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'inbox', 'pages'] })).toHaveLength(1),
+      );
+
+      hook.rerender({ q: 'three' });
+      await waitFor(() => expect(calls).toHaveLength(3));
+      expect(hook.result.current.isPlaceholderData).toBe(true);
+      expect(hook.result.current.data?.pages.flatMap((p) => p.items).map((i) => i.id)).toEqual(['r1']);
+    } finally {
+      shortClient.clear();
+    }
+  });
+
+  it('inbox drops placeholder rows from a GC-evicted source after a family refusal', async () => {
+    const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
+    try {
+      const hook = renderHook(
+        ({ q }: { q: string }) => useVocListPages({ view: 'inbox', managedSystemId: MS_A, tab: 'untriaged', q }),
+        { wrapper: shortWrapper, initialProps: { q: 'one' } },
+      );
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await respond(calls[0], pageOf(['r1'], { ms: MS_A }), 20);
+
+      hook.rerender({ q: 'two' });
+      await waitFor(() => expect(calls).toHaveLength(2));
+      await waitFor(() =>
+        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'inbox', 'pages'] })).toHaveLength(1),
+      );
+
+      const sibling = renderHook(
+        () => useVocListPages({ view: 'inbox', managedSystemId: MS_B, tab: 'untriaged' }),
+        { wrapper: shortWrapper },
+      );
+      await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1));
+      await respond(calls.find((c) => c.managedSystemId === MS_B), forbidden(MS_B), 30);
+
+      hook.rerender({ q: 'three' });
+      await settle(20);
+      expect(hook.result.current.data).toBeUndefined();
+      expect(hook.result.current.isPlaceholderData).toBe(false);
+      sibling.unmount();
+    } finally {
+      shortClient.clear();
+    }
+  });
+
+  it('triage keeps pin-only placeholder rows after ordinary GC when no refusal occurred', async () => {
+    const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
+    try {
+      const hook = renderHook(
+        ({ pinVocId }: { pinVocId: string }) =>
+          useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
+        { wrapper: shortWrapper, initialProps: { pinVocId: 'pin-1' } },
+      );
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await respond(calls[0], pageOf(['t1'], { ms: MS_A }), 20);
+      expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
+
+      hook.rerender({ pinVocId: 'pin-2' });
+      await waitFor(() => expect(calls).toHaveLength(2));
+      await waitFor(() =>
+        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })).toHaveLength(1),
+      );
+
+      hook.rerender({ pinVocId: 'pin-3' });
+      await waitFor(() => expect(calls).toHaveLength(3));
+      expect(hook.result.current.isPlaceholderData).toBe(true);
+      expect(hook.result.current.data?.items.map((i) => i.id)).toEqual(['t1']);
+    } finally {
+      shortClient.clear();
+    }
+  });
+
+  it('triage drops pin-only placeholder rows from a GC-evicted source after a family refusal', async () => {
+    const { shortClient, wrapper: shortWrapper } = shortGcWrapper();
+    try {
+      const hook = renderHook(
+        ({ pinVocId }: { pinVocId: string }) =>
+          useVocList({ view: 'triage', managedSystemId: MS_A, tab: 'unassigned', pinVocId }),
+        { wrapper: shortWrapper, initialProps: { pinVocId: 'pin-1' } },
+      );
+      await waitFor(() => expect(calls).toHaveLength(1));
+      await respond(calls[0], pageOf(['t1'], { ms: MS_A }), 20);
+
+      hook.rerender({ pinVocId: 'pin-2' });
+      await waitFor(() => expect(calls).toHaveLength(2));
+      await waitFor(() =>
+        expect(shortClient.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })).toHaveLength(1),
+      );
+
+      const sibling = renderHook(
+        () => useVocList({ view: 'triage', managedSystemId: MS_B, tab: 'unassigned' }),
+        { wrapper: shortWrapper },
+      );
+      await waitFor(() => expect(calls.filter((c) => c.managedSystemId === MS_B)).toHaveLength(1));
+      await respond(calls.find((c) => c.managedSystemId === MS_B), forbidden(MS_B), 30);
+
+      hook.rerender({ pinVocId: 'pin-3' });
+      await settle(20);
+      expect(hook.result.current.data).toBeUndefined();
+      expect(hook.result.current.isPlaceholderData).toBe(false);
+      sibling.unmount();
+    } finally {
+      shortClient.clear();
+    }
+  });
+});

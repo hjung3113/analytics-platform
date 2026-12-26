@@ -2,8 +2,8 @@ import { apiClient } from '../../../lib/api/client';
 import type { VocListItem } from '@ap/feature-shared';
 import { type Query, type UseQueryResult, hashKey, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
-import { isFinalAnswer } from '../../../lib/query/refused-read';
-import { readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
+import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
 export interface UseVocListParams {
   view: 'inbox' | 'my' | 'triage';
@@ -104,10 +104,14 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   const contextKey = view === 'triage' ? hashKey(queryKey.slice(0, -1)) : '';
   const client = useQueryClient();
   const family = view === 'triage' || view === 'inbox' ? view : null;
-  const refusalEpoch = useVocListRefusalEpoch(client, family);
+  useVocListRefusalEpoch(client, family);
   // The query and not its data, so that a refusal that drops the answer drops it here too.
-  const retainedPage = useRef<{ contextKey: string; refusalEpoch: number; query: Query<VocListPage> } | null>(null);
-  if (retainedPage.current?.contextKey !== contextKey || retainedPage.current?.refusalEpoch !== refusalEpoch) {
+  const retainedPage = useRef<{ contextKey: string; query: Query<VocListPage> } | null>(null);
+  if (
+    retainedPage.current &&
+    (retainedPage.current.contextKey !== contextKey ||
+      !isVocListAnswerAfterRefusal(client, family, retainedPage.current.query.state.dataUpdatedAt))
+  ) {
     retainedPage.current = null;
   }
 
@@ -117,9 +121,10 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     // read another search's cached page.
     queryKey,
     enabled: enabled !== false,
+    behavior: withdrawOnRefusal<VocListPage>(),
     queryFn: ({ signal, queryKey: activeKey }) =>
       readVocList(
-        { client, family, queryKey: activeKey, signal, retained: () => retainedPage.current?.query as unknown as Query | undefined },
+        { client, family, queryKey: activeKey, signal },
         () => fetchVocListPage(
           { view, managedSystemId, tab, q, filters, sort, limit, pinVocId },
           { signal, cursor },
@@ -129,18 +134,12 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     // previous page (rows keyed by voc.id) mounted until the next one arrives.
     // A first load has no previous page, so pending/error stay as they were.
     // Triage keeps rows only for a pin-only change; tabs/scopes still load empty.
-    placeholderData:
-      view === 'triage'
-        ? (previousData, previousQuery) =>
-            previousQuery &&
-            Object.is(client.getQueryCache().get(hashKey(previousQuery.queryKey)), previousQuery) &&
-            hashKey(previousQuery.queryKey.slice(0, -1)) === hashKey(queryKey.slice(0, -1))
-              ? previousData
-              : undefined
-        : (previousData, previousQuery) =>
-            previousQuery && Object.is(client.getQueryCache().get(hashKey(previousQuery.queryKey)), previousQuery)
-              ? previousData
-              : undefined,
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery &&
+      isVocListAnswerAfterRefusal(client, family, previousQuery.state.dataUpdatedAt) &&
+      (view !== 'triage' || hashKey(previousQuery.queryKey.slice(0, -1)) === contextKey)
+        ? previousData
+        : undefined,
     staleTime: 30_000,
     // A refusal is final, as in `useVocDetail`. A retry would keep the read open, and leaving the list then restores the rows from before it.
     retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
@@ -149,7 +148,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   // from this full non-pin context; the failed query still cannot settle exclusions.
   if (view === 'triage' && query.isSuccess && !query.isPlaceholderData) {
     const answered = client.getQueryCache().get<VocListPage>(hashKey(queryKey));
-    if (answered) retainedPage.current = { contextKey, refusalEpoch, query: answered };
+    if (answered) retainedPage.current = { contextKey, query: answered };
   }
   const data = retainedPage.current?.query.state.data;
   if (view === 'triage' && query.isError && !query.data && data) {
