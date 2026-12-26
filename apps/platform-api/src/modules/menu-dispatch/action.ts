@@ -24,6 +24,7 @@ import {
 } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import { type DeclarationFailure, type DeclarationsMismatch, staleDeclarationsMessage } from './stale-declarations.js';
 import { receiptProblems } from './receipt-path-validation.js';
 import {
   type ActionAnswer,
@@ -72,13 +73,22 @@ export type ActionShape =
       /** Raw `idempotencyKey` as sent; judged by step 2. */
       idempotencyKey: unknown;
     }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & DeclarationFailure);
 
-const shapeFail = (message: string): ActionShape => ({ ok: false, message });
+/** Whether the body meets the shared request shape (#4459): only envelope keys, each of its wire type, and a valid idempotency key. */
+const meetsSharedActionShape = ({ action, context, input, idempotencyKey, ...rest }: Record<string, unknown>): boolean =>
+  typeof action === 'string'
+  && Object.keys(rest).every((key) => key === 'expectedVersion')
+  && isPlain(context) && Object.entries(context).every(([key, value]) => key === 'scopeId' && (value === null || typeof value === 'string'))
+  && isPlain(input)
+  && (!Object.hasOwn(rest, 'expectedVersion') || typeof rest.expectedVersion === 'string')
+  && judgeIdempotencyKey(idempotencyKey) === null;
 
 /** Step 1: request shape. DB-free. */
 export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry): ActionShape {
-  if (!isPlain(body)) return shapeFail('Malformed menu action');
+  if (!isPlain(body)) return { ok: false, message: 'Malformed menu action' };
+  // Every refusal of a body that meets the shared shape comes from this server's declaration.
+  const shapeFail = (message: string): ActionShape => ({ ok: false, message, ...(meetsSharedActionShape(body) ? { undeclared: true as const } : {}) });
   const declaration = typeof body.action === 'string' ? registry.action(body.action) : undefined;
   if (!declaration) return shapeFail('Unknown action');
   const { spec } = declaration;
@@ -91,9 +101,12 @@ export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry):
     if (!Object.hasOwn(body, key)) return shapeFail(`${spec.id} needs ${key}`);
   }
   const contextKeys = spec.requiresScope ? ['scopeId'] : [];
-  if (!isPlain(body.context) || Object.keys(body.context).some((key) => !contextKeys.includes(key)) ||
-    (spec.requiresScope && !Object.hasOwn(body.context, 'scopeId')) ||
-    (spec.requiresScope && body.context.scopeId !== null && typeof body.context.scopeId !== 'string')) {
+  if (!isPlain(body.context)) return shapeFail(`${spec.id} takes no context`);
+  const { context } = body;
+  if (Object.keys(context).some((key) => !contextKeys.includes(key)) || contextKeys.some((key) => !Object.hasOwn(context, key))) {
+    return shapeFail(`${spec.id} takes no context`);
+  }
+  if (spec.requiresScope && context.scopeId !== null && typeof context.scopeId !== 'string') {
     return shapeFail(`${spec.id} takes no context`);
   }
   if (!isPlain(body.input)) return shapeFail(`${spec.id}: input must be an object`);
@@ -104,7 +117,7 @@ export function judgeActionShape(body: unknown, registry: MenuDispatchRegistry):
     ok: true,
     declaration,
     input: body.input,
-    context: body.context,
+    context,
     expectedVersion: versioned ? (body.expectedVersion as string) : null,
     idempotencyKey: body.idempotencyKey,
   };
@@ -172,10 +185,12 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     ...over,
   });
 
-  /** Steps 1–8. `body` is the parsed JSON (or `null` for malformed JSON). */
-  async function run(actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal): Promise<ActionAnswer> {
+  /** Steps 1–8. `body` is the parsed JSON (or `null` for malformed JSON); `mismatch` is a web built from other declarations (#4459). */
+  async function run(
+    actor: PlatformActor, body: unknown, correlationId: string, signal?: AbortSignal, mismatch?: DeclarationsMismatch,
+  ): Promise<ActionAnswer> {
     const shape = judgeActionShape(body, deps.registry);
-    if (!shape.ok) return answer(correlationId, 'error', { message: shape.message });
+    if (!shape.ok) return answer(correlationId, 'error', { message: staleDeclarationsMessage(mismatch, shape) ?? shape.message });
     const keyError = judgeIdempotencyKey(shape.idempotencyKey, shape.declaration.spec.idempotencyKeyFormat);
     if (keyError) return answer(correlationId, 'invalid', { fieldErrors: [keyError] });
     // The uuid column folds spelling, so lock, lookup and record all use one canonical spelling.
@@ -254,6 +269,8 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         // Step 6: input values.
         const unexpected = Object.keys(input).filter((k) => !spec.inputKeys.includes(k));
         if (unexpected.length > 0) {
+          const stale = staleDeclarationsMessage(mismatch, { undeclared: true });
+          if (stale !== undefined) return answer(correlationId, 'error', { message: stale });
           return answer(correlationId, 'invalid', {
             fieldErrors: unexpected.map((k) => ({ path: [k], code: 'unexpected_field' })),
           });
