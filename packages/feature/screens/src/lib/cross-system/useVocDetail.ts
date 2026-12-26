@@ -2,7 +2,7 @@ import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQu
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
 import { fetchVocDetail } from './fetchVocDetail';
 import type { VocDetailResult } from './vocDetailSchema';
-import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, PUBLIC_VOC_PAGES_KEY, removeVocFromLists } from './vocListRemoval';
+import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists } from './vocListRemoval';
 
 export type { VocDetailResult };
 
@@ -19,7 +19,22 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
       // Skipped for #20 per plan; contract is in place.
       const answer = await fetchVocDetail(id, signal);
       // A summary (no title) means that the record is outside the read scope of the operator lists.
-      if (!signal.aborted && !('title' in answer)) removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+      // Run list removal once the query's own promise settles (`setData(answer)` has already committed
+      // and the retryer is resolved), so swapping a consumer panel to the summary view cannot trigger
+      // a last-observer cancel-with-revert or a transient fallback to a sibling row.
+      if (!signal.aborted && !('title' in answer)) {
+        const query = client.getQueryCache().find({ queryKey: ['voc', id], exact: true });
+        if (query?.promise) {
+          void query.promise.then(
+            () => {
+              removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+            },
+            () => undefined,
+          );
+        } else {
+          removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+        }
+      }
       return answer;
     },
     staleTime: 30_000,
@@ -27,8 +42,6 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
     retry: (failureCount: number, error: unknown) => !isFinalAnswer(error) && failureCount < 1,
     behavior: withdrawOnRefusal<VocDetailResult>(() => {
       removeVocFromLists(client, id, ALL_VOC_LIST_FAMILIES);
-      // The public list has a read rule of its own, so its next mount asks again instead of trusting the removal.
-      void client.invalidateQueries({ queryKey: PUBLIC_VOC_PAGES_KEY, refetchType: 'none' });
       return [];
     }),
   };

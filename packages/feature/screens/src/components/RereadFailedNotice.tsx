@@ -10,17 +10,46 @@ export interface RereadFailure {
   onRetry: () => void;
 }
 
-/** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, and asks once. */
+/** Without a scroll: the person stays where they are reading. */
+function focusReturnTarget(
+  returnFocus: React.RefObject<HTMLElement | null> | undefined,
+  button: HTMLButtonElement,
+): void {
+  const target = returnFocus ? returnFocus.current : button.closest<HTMLElement>('[tabindex="-1"]');
+  target?.focus({ preventScroll: true });
+}
+
+/** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, asks once, and hands focus back if it unmounts while focused. */
 export function ReadAgainButton({
   failure: { retrying, onRetry },
+  returnFocus,
   ref,
 }: {
   failure: RereadFailure;
-  ref: React.Ref<HTMLButtonElement>;
+  /** Where focus moves if this button unmounts while focused; defaults to the nearest focusable frame (`[tabindex="-1"]`). */
+  returnFocus?: React.RefObject<HTMLElement | null>;
+  ref?: React.Ref<HTMLButtonElement>;
 }): React.ReactElement {
+  const buttonRef = React.useRef<HTMLButtonElement | null>(null);
+  const setRef = React.useCallback(
+    (node: HTMLButtonElement | null) => {
+      buttonRef.current = node;
+      if (typeof ref === 'function') ref(node);
+      else if (ref) ref.current = node;
+    },
+    [ref],
+  );
+  React.useLayoutEffect(() => {
+    const button = buttonRef.current;
+    // Runs before the button leaves the document, so it still has the focus and its ancestors here.
+    return () => {
+      if (button !== null && button === document.activeElement) focusReturnTarget(returnFocus, button);
+    };
+  }, [returnFocus]);
+
   return (
     <Button
-      ref={ref}
+      ref={setRef}
       type="button"
       variant="secondary"
       size="sm"
@@ -34,11 +63,6 @@ export function ReadAgainButton({
       다시 시도
     </Button>
   );
-}
-
-/** Without a scroll: the person stays where they are reading. */
-function focusDetail(detailRef: React.RefObject<HTMLElement | null>): void {
-  detailRef.current?.focus({ preventScroll: true });
 }
 
 /**
@@ -61,15 +85,6 @@ export function RereadFailedNotice({
   surface?: 'card' | 'canvas';
   framed?: boolean;
 }): React.ReactElement {
-  const retryButton = React.useRef<HTMLButtonElement>(null);
-  React.useLayoutEffect(() => {
-    const button = retryButton.current;
-    // Runs before the button leaves the document, so it still has the focus here.
-    return () => {
-      if (button !== null && button === document.activeElement) focusDetail(detailRef);
-    };
-  }, [detailRef]);
-
   return (
     <div
       role="alert"
@@ -86,7 +101,7 @@ export function RereadFailedNotice({
         action={
           // The button is taller than a line of text: it reaches into the padding, so its middle is that of the first line.
           <div className="-my-1.5 flex">
-            <ReadAgainButton ref={retryButton} failure={failure} />
+            <ReadAgainButton failure={failure} returnFocus={detailRef} />
           </div>
         }
       >

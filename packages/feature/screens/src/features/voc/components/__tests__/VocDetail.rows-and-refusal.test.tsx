@@ -229,12 +229,17 @@ describe('VOC lists follow detail refusals and summaries (R6)', () => {
     // Start in-flight list reads BEFORE the detail refusal arrives.
     const inflightInbox = deferred<Response>();
     const inflightTriage = deferred<Response>();
-    let inboxInflightUsed = false;
-    let triageInflightUsed = false;
+    let inboxCall = 0;
+    let triageCall = 0;
     inboxAnswer = () => {
-      if (!inboxInflightUsed) {
-        inboxInflightUsed = true;
-        return inflightInbox.promise;
+      inboxCall += 1;
+      if (inboxCall === 1) return inflightInbox.promise;
+      if (inboxCall === 2) {
+        // Automatic re-read triggered by row removal reflects the server's post-refusal list.
+        return json({
+          items: [listItem(VOC_2, '두 번째 VOC')],
+          page: { has_more: true, cursor: 'c-after-refusal' },
+        });
       }
       return json({
         items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],
@@ -242,21 +247,30 @@ describe('VOC lists follow detail refusals and summaries (R6)', () => {
       });
     };
     triageAnswer = () => {
-      if (!triageInflightUsed) {
-        triageInflightUsed = true;
-        return inflightTriage.promise;
+      triageCall += 1;
+      if (triageCall === 1) return inflightTriage.promise;
+      if (triageCall === 2) {
+        return json({
+          items: [listItem(VOC_2, '두 번째 VOC')],
+          page: { has_more: false },
+        });
       }
       return json({
         items: [listItem(VOC_1, '첫 번째 VOC'), listItem(VOC_2, '두 번째 VOC')],
         page: { has_more: false },
       });
     };
+    myAnswer = () =>
+      json({
+        items: [listItem(VOC_2, '두 번째 VOC')],
+        page: { has_more: false },
+      });
 
     act(() => {
       void client.refetchQueries({ queryKey: ['vocs', 'inbox'] });
       void client.refetchQueries({ queryKey: ['vocs', 'triage'] });
     });
-    await waitFor(() => expect(inboxInflightUsed && triageInflightUsed).toBe(true));
+    await waitFor(() => expect(inboxCall === 1 && triageCall === 1).toBe(true));
 
     // Detail returns 404 or 403 while those list reads are still running.
     detailAnswer = () => json({ code, message: 'refused' }, status);
@@ -315,6 +329,8 @@ describe('VOC lists follow detail refusals and summaries (R6)', () => {
     });
 
     detailAnswer = () => json(summaryEnvelope(VOC_1));
+    inboxAnswer = () => json({ items: [listItem(VOC_2, '두 번째 VOC')], page: { has_more: false } });
+    triageAnswer = () => json({ items: [listItem(VOC_2, '두 번째 VOC')], page: { has_more: false } });
     await act(async () => {
       await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
     });
@@ -366,7 +382,7 @@ describe('cancelled detail read whose refusal arrives late (R0)', () => {
 });
 
 describe('triage-compensation shares the detail options factory', () => {
-  it('after triage-compensation reads the detail, a refused re-read still clears it and removes the row', async () => {
+  it('refetches the query without a mounted detail observer so compensation owns its refusal options', async () => {
     const snapshot: TriageSnapshot = {
       vocId: VOC_1,
       wasConfirm: true,
@@ -379,25 +395,57 @@ describe('triage-compensation shares the detail options factory', () => {
       ifMatch: '2026-07-20T00:00:00.000Z',
     };
 
-    // Populate ['voc', VOC_1] through runTriageCompensation (empty forward output triggers fetchQuery).
-    await runTriageCompensation({
-      queryClient: client,
-      snapshot,
-      output: undefined,
-      restore: vi.fn(),
-    });
-    expect(client.getQueryData(['voc', VOC_1])).toBeDefined();
+    function ListsOnly() {
+      const inbox = useVocListPages({ view: 'inbox' });
+      const triage = useVocList({ view: 'triage' });
+      const inboxItems = inbox.data?.pages.flatMap((p) => p.items) ?? [];
+      const triageItems = triage.data?.items ?? [];
+      return (
+        <div>
+          <ul data-testid="inbox-list">
+            {inboxItems.map((row) => (
+              <li key={row.id}>{row.title}</li>
+            ))}
+          </ul>
+          <ul data-testid="triage-list">
+            {triageItems.map((row) => (
+              <li key={row.id}>{row.title}</li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
 
-    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    const patchCalls: Array<RequestInit | undefined> = [];
+    patchAnswer = (_path, init) => {
+      patchCalls.push(init);
+      return json({ id: VOC_1, triage_state: 'untriaged', updated_at: '2026-07-23T00:00:00.000Z' });
+    };
+    const restore = vi.fn();
+
+    mount(<ListsOnly />);
     await waitFor(() => {
       expect(within(screen.getByTestId('inbox-list')).getByText('첫 번째 VOC')).toBeInTheDocument();
       expect(within(screen.getByTestId('triage-list')).getByText('첫 번째 VOC')).toBeInTheDocument();
     });
 
-    // Now a re-read of ['voc', VOC_1] is refused with 403.
+    // Populate ['voc', VOC_1] through runTriageCompensation with NO detail observer mounted.
+    await runTriageCompensation({
+      queryClient: client,
+      snapshot,
+      output: undefined,
+      restore,
+    });
+    expect(client.getQueryData(['voc', VOC_1])).toBeDefined();
+    expect(patchCalls).toHaveLength(1);
+    expect(restore).toHaveBeenCalledWith(VOC_1);
+
+    // Refetch ['voc', VOC_1] while still unobserved so only compensation's options run.
     detailAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+    inboxAnswer = () => json({ items: [listItem(VOC_2, '두 번째 VOC')], page: { has_more: false } });
+    triageAnswer = () => json({ items: [listItem(VOC_2, '두 번째 VOC')], page: { has_more: false } });
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], type: 'all', exact: true });
     });
 
     await waitFor(() => {

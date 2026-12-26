@@ -1,4 +1,6 @@
-import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
+import { type Query, type QueryClient, type QueryKey, notifyManager } from '@tanstack/react-query';
+import { useCallback, useSyncExternalStore } from 'react';
+import { invalidateNavCounts } from '../query/navCounts';
 
 export const PUBLIC_VOC_PAGES_KEY = ['vocs', 'public', 'pages'] as const;
 
@@ -13,14 +15,107 @@ export const ALL_VOC_LIST_FAMILIES: readonly QueryKey[] = [
   PUBLIC_VOC_PAGES_KEY,
 ];
 
+type VocListRevisionFamily = 'inbox' | 'triage' | 'my';
+type RevisionEntry = { revision: number; at: number; listeners: Set<() => void> };
+const removalRevisions = new WeakMap<QueryClient, Map<VocListRevisionFamily, RevisionEntry>>();
+
+function getRevisionEntry(client: QueryClient, family: VocListRevisionFamily): RevisionEntry {
+  let byFamily = removalRevisions.get(client);
+  if (!byFamily) {
+    byFamily = new Map();
+    removalRevisions.set(client, byFamily);
+  }
+  let entry = byFamily.get(family);
+  if (!entry) {
+    entry = { revision: 0, at: 0, listeners: new Set() };
+    byFamily.set(family, entry);
+  }
+  return entry;
+}
+
+function notifyVocListRemoval(client: QueryClient, family: VocListRevisionFamily): void {
+  const entry = getRevisionEntry(client, family);
+  entry.revision += 1;
+  entry.at = Math.max(entry.at, Date.now());
+  for (const listener of entry.listeners) listener();
+}
+
+export function isVocListAnswerAfterRemoval(
+  client: QueryClient,
+  family: VocListRevisionFamily,
+  dataUpdatedAt: number,
+): boolean {
+  const removedAt = removalRevisions.get(client)?.get(family)?.at ?? 0;
+  return removedAt === 0 || dataUpdatedAt > removedAt;
+}
+
+/**
+ * Subscribes a mounted VOC list hook to single-row removals in its family without marking a
+ * family-wide 403 refusal, so placeholder and retained pages drop the removed row immediately.
+ */
+export function useVocListRemovalRevision(
+  client: QueryClient,
+  family: VocListRevisionFamily,
+): number {
+  return useSyncExternalStore(
+    useCallback(
+      (onStoreChange) => {
+        const entry = getRevisionEntry(client, family);
+        entry.listeners.add(onStoreChange);
+        return () => {
+          entry.listeners.delete(onStoreChange);
+        };
+      },
+      [client, family],
+    ),
+    () => removalRevisions.get(client)?.get(family)?.revision ?? 0,
+    () => 0,
+  );
+}
+
+function isPublicQuery(query: Query): boolean {
+  return (
+    query.queryKey[0] === 'vocs' &&
+    query.queryKey[1] === 'public' &&
+    query.queryKey[2] === 'pages'
+  );
+}
+
+function revisionFamilyOf(query: Query): VocListRevisionFamily | null {
+  if (query.queryKey[0] !== 'vocs') return null;
+  const view = query.queryKey[1];
+  return view === 'inbox' || view === 'triage' || view === 'my' ? view : null;
+}
+
 function stripFromItems<T extends { id: string }>(items: ReadonlyArray<T>, normalizedId: string): T[] | null {
   const next = items.filter((item) => item.id.toLowerCase() !== normalizedId);
   return next.length === items.length ? null : next;
 }
 
-function stripVocFromQuery(query: Query, normalizedId: string): void {
+function hasVocInQuery(query: Query, normalizedId: string): boolean {
   const data = query.state.data;
-  if (typeof data !== 'object' || data === null) return;
+  if (typeof data !== 'object' || data === null) return false;
+  if ('pages' in data && Array.isArray((data as { pages?: unknown }).pages)) {
+    const pages = (data as { pages: ReadonlyArray<Record<string, unknown>> }).pages;
+    return pages.some(
+      (page) =>
+        typeof page === 'object' &&
+        page !== null &&
+        Array.isArray(page.items) &&
+        (page.items as ReadonlyArray<{ id: string }>).some((item) => item.id.toLowerCase() === normalizedId),
+    );
+  }
+  if ('items' in data && Array.isArray((data as { items?: unknown }).items)) {
+    return (data as { items: ReadonlyArray<{ id: string }> }).items.some(
+      (item) => item.id.toLowerCase() === normalizedId,
+    );
+  }
+  return false;
+}
+
+function stripVocFromQuery(query: Query, normalizedId: string): boolean {
+  const data = query.state.data;
+  if (typeof data !== 'object' || data === null) return false;
 
   if ('pages' in data && Array.isArray((data as { pages?: unknown }).pages)) {
     const paged = data as Record<string, unknown> & { pages: ReadonlyArray<Record<string, unknown>> };
@@ -33,26 +128,30 @@ function stripVocFromQuery(query: Query, normalizedId: string): void {
       return { ...page, items };
     });
     if (changed) query.setState({ data: { ...paged, pages } });
-    return;
+    return changed;
   }
 
   if ('items' in data && Array.isArray((data as { items?: unknown }).items)) {
     const plain = data as Record<string, unknown> & { items: ReadonlyArray<{ id: string }> };
     const items = stripFromItems(plain.items, normalizedId);
-    if (items !== null) query.setState({ data: { ...plain, items } });
+    if (items !== null) {
+      query.setState({ data: { ...plain, items } });
+      return true;
+    }
   }
+  return false;
 }
 
 /**
- * Removes one VOC's row from every cached list query in `families` (both paged `pages[].items` and plain `{ items }` shapes)
- * while preserving sibling rows, order, page cursors, and query metadata (age, invalidation, error, status, fetch state).
- * If a list read is already under way, reapplies the removal when that read settles so a stale in-flight snapshot or a
- * cancel-with-revert cannot restore the row, while any read started afterwards keeps the server's newest answer.
+ * Removes one VOC's row from cached queries in `families` without cancelling or invalidating them.
+ * If a read is already under way, reapplies the removal when that read settles so a stale snapshot
+ * cannot restore the row while preserving in-flight load-more and freshness metadata.
+ * Used by the public-detail refusal path, which already enforces the public access rule directly.
  */
-export function removeVocFromLists(
+export function stripVocFromCachedLists(
   client: QueryClient,
   vocId: string,
-  families: ReadonlyArray<QueryKey> = ALL_VOC_LIST_FAMILIES,
+  families: ReadonlyArray<QueryKey>,
 ): void {
   const normalizedId = vocId.toLowerCase();
   const cache = client.getQueryCache();
@@ -72,4 +171,66 @@ export function removeVocFromLists(
       void inflight.then(reapply, reapply);
     }
   }
+}
+
+/**
+ * Removes one VOC's row from every cached list query in `families` (both paged `pages[].items` and plain `{ items }` shapes),
+ * ends any running read of those lists without reverting the stripped state, and asks each visible non-public list once more
+ * inside a single `notifyManager.batch`. Hidden lists and public lists are marked stale without fetching now so their next mount
+ * asks the server. Does nothing when no list in `families` holds the row or has a running read.
+ */
+export function removeVocFromLists(
+  client: QueryClient,
+  vocId: string,
+  families: ReadonlyArray<QueryKey> = ALL_VOC_LIST_FAMILIES,
+): void {
+  const normalizedId = vocId.toLowerCase();
+  const cache = client.getQueryCache();
+  const seen = new Set<Query>();
+  const affected: Query[] = [];
+
+  for (const queryKey of families) {
+    for (const query of cache.findAll({ queryKey })) {
+      if (seen.has(query)) continue;
+      seen.add(query);
+      if (hasVocInQuery(query, normalizedId) || query.state.fetchStatus !== 'idle') {
+        affected.push(query);
+      }
+    }
+  }
+
+  if (affected.length === 0) return;
+
+  const affectedFamilies = new Set<VocListRevisionFamily>();
+  let hasNonPublicAffected = false;
+
+  notifyManager.batch(() => {
+    for (const query of affected) {
+      stripVocFromQuery(query, normalizedId);
+      if (query.state.fetchStatus !== 'idle') {
+        // Silent cancel aborts the in-flight read without reverting to `#revertState`, so the
+        // stripped row stays gone and the stale read cannot clear `isInvalidated` on settlement.
+        void query.cancel({ silent: true });
+        query.setState({ fetchStatus: 'idle' });
+      }
+      query.invalidate();
+
+      const publicList = isPublicQuery(query);
+      if (!publicList) {
+        hasNonPublicAffected = true;
+        const family = revisionFamilyOf(query);
+        if (family !== null) affectedFamilies.add(family);
+        if (query.getObserversCount() > 0 && !query.isDisabled()) {
+          void query.fetch().catch(() => undefined);
+        }
+      }
+    }
+
+    for (const family of affectedFamilies) {
+      notifyVocListRemoval(client, family);
+    }
+    if (hasNonPublicAffected) {
+      invalidateNavCounts(client);
+    }
+  });
 }

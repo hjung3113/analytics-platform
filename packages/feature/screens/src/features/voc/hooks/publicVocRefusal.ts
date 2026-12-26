@@ -1,16 +1,16 @@
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
-import { PUBLIC_VOC_PAGES_KEY, removeVocFromLists } from '../../../lib/cross-system/vocListRemoval';
+import { PUBLIC_VOC_PAGES_KEY, removeVocFromLists, stripVocFromCachedLists } from '../../../lib/cross-system/vocListRemoval';
 import { dropAnswer } from '../../../lib/query/refused-read';
 
 export { PUBLIC_VOC_PAGES_KEY, removeVocFromLists };
 
 /**
  * Removes one VOC's row from every cached page of every public VOC list query while preserving sibling rows, page cursors,
- * and query metadata. Delegates to `removeVocFromLists` scoped to `PUBLIC_VOC_PAGES_KEY`.
+ * and query metadata (public-detail refusal retains its own freshness and in-flight load-more policy).
  */
 export function removePublicVocFromPages(client: QueryClient, vocId: string): void {
-  removeVocFromLists(client, vocId, [PUBLIC_VOC_PAGES_KEY]);
+  stripVocFromCachedLists(client, vocId, [PUBLIC_VOC_PAGES_KEY]);
 }
 
 /**

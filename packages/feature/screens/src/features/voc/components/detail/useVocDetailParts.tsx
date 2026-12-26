@@ -70,19 +70,10 @@ function DetailPanelLoadError({
 }: {
   failure?: RereadFailure;
 }): React.ReactElement {
-  const retryButton = React.useRef<HTMLButtonElement>(null);
-  React.useLayoutEffect(() => {
-    const button = retryButton.current;
-    return () => {
-      if (button !== null && button === document.activeElement) {
-        button.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
-      }
-    };
-  }, []);
   return (
     <div role="alert" className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
       <p key={failure?.count} className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
-      {failure ? <ReadAgainButton ref={retryButton} failure={failure} /> : null}
+      {failure ? <ReadAgainButton failure={failure} /> : null}
     </div>
   );
 }

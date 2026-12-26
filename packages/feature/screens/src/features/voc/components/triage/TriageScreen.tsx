@@ -123,7 +123,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isSuccess, isFetching, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
+  const { data, isSuccess, isFetching, fetchStatus, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -332,10 +332,13 @@ export function TriageScreen(): React.ReactElement {
   // state — that unmounts the tablist and drops focus. The pending state is
   // handed to the screen and rendered inside the queue column instead; the
   // route-level loading state above stays only for the first answers of the gate.
+  const queueReading = isFetching || fetchStatus === 'fetching' || fetchStatus === 'paused';
+  const queuePending = unanswered || (items.length === 0 && queueReading);
   return (
     <VocTriageScreen
       items={items}
-      queueFooter={hasMore ? (
+      hasMore={hasMore}
+      queueFooter={hasMore && !queuePending ? (
         <div className="p-3 text-xs text-text-muted">
           <p>{VOC_TRIAGE_PAGING_COPY.partial(items.length)}</p>
           {moreError && <p role="alert">{VOC_TRIAGE_PAGING_COPY.error}</p>}
@@ -356,14 +359,14 @@ export function TriageScreen(): React.ReactElement {
       ) : null}
       selectedId={search.selected ?? null}
       activeTab={activeTab}
-      queuePending={unanswered}
+      queuePending={queuePending}
       {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}
       {...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {})}
       {...(area !== undefined ? { areaFilter: area } : {})}
       onAreaChange={handleAreaChange}
-      queueSettled={isSuccess && !isFetching && !isPlaceholderData}
+      queueSettled={isSuccess && !queueReading && !isPlaceholderData}
       {...(queueTotal !== undefined ? { queueTotal } : {})}
       {...(queueTotal === undefined ? { queueTotalUnavailableState } : {})}
       {...(tabCounts !== undefined ? { tabCounts } : {})}

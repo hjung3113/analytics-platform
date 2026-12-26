@@ -4,6 +4,7 @@ import { permissionCheckQueryOptions } from '../../../lib/cross-system/usePermis
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
 import { hashKey, useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { isVocListAnswerAfterRemoval, useVocListRemovalRevision } from '../../../lib/cross-system/vocListRemoval';
 import { vocListPagesKey } from '../lib/voc-list-pages-cache';
 import { type UseVocListParams, type VocListPage, fetchVocListPage } from './useVocList';
 import { isVocListAnswerAfterRefusal, readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
@@ -63,6 +64,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
   const client = useQueryClient();
   const family = view === 'inbox' ? 'inbox' : null;
   useVocListRefusalEpoch(client, family);
+  useVocListRemovalRevision(client, view);
   // q sits in a plain-object segment so placeholderDataForSearchOnly can drop it.
   const queryKey = [...vocListPagesKey(view), { managedSystemId, tab, q, filters, sort }] as const;
   // TanStack supplies the last data-bearing query, which may predate a pending
@@ -103,6 +105,8 @@ export function useVocListPages(params: UseVocListPagesParams) {
     placeholderData: (previousData, previousQuery) =>
       transition.block ||
       !previousQuery ||
+      (!isVocListAnswerAfterRemoval(client, view, previousQuery.state.dataUpdatedAt) &&
+        !Object.is(client.getQueryCache().get(previousQuery.queryHash), previousQuery)) ||
       !isVocListAnswerAfterRefusal(client, family, previousQuery.state.dataUpdatedAt)
         ? undefined
         : placeholderPages(queryKey, transition.allowTabChange, previousData, previousQuery),

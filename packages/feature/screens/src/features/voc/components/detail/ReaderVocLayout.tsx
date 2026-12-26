@@ -169,22 +169,12 @@ export function ReaderVocNotFound({ actions }: { actions?: React.ReactNode }): R
  * focus: the pane or the page content, which stay while the states inside them change.
  */
 export function ReaderVocFailed({ actions, failure }: { actions?: React.ReactNode; failure: RereadFailure }): React.ReactElement {
-  const retryButton = React.useRef<HTMLButtonElement>(null);
-  React.useLayoutEffect(() => {
-    const button = retryButton.current;
-    // Runs before the button leaves the document, so it still has the focus and its ancestors here.
-    return () => {
-      if (button !== null && button === document.activeElement) {
-        button.closest<HTMLElement>('[tabindex="-1"]')?.focus({ preventScroll: true });
-      }
-    };
-  }, []);
   return (
     <StateFrame actions={actions}>
       <div role="alert" className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
         {/* Keyed: a live region says the same words again only for a new element. */}
         <p key={failure.count} className="text-sm text-text-danger">데이터를 불러오지 못했습니다.</p>
-        <ReadAgainButton ref={retryButton} failure={failure} />
+        <ReadAgainButton failure={failure} />
       </div>
     </StateFrame>
   );
