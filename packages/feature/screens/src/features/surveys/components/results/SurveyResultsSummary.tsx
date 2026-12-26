@@ -25,6 +25,8 @@ export interface SurveyResultsSummaryProps {
   findingRead?: FindingRead;
   startWrite?: StartSurveyWrite | undefined;
   writePending?: boolean;
+  /** A re-read of the results failed in passing: their actions are not in `results` now, which says nothing against them. */
+  actionsWithheld?: boolean;
 }
 
 function SurveyResultsAccessRequest({
@@ -176,12 +178,14 @@ function NextActions({
   findingRead,
   startWrite,
   writePending,
+  actionsWithheld,
 }: {
   results: SurveyResultDto | null;
   surveyId: string;
   findingRead: FindingRead;
   startWrite: StartSurveyWrite | undefined;
   writePending: boolean;
+  actionsWithheld: boolean;
 }) {
   const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
@@ -205,16 +209,15 @@ function NextActions({
     if (reason === 'cancel') setWriteError(null);
   }, []);
 
-  const activeSelectedFindingId =
-    selectedFindingId !== null &&
-    actions.some(
-      (action) =>
-        action.id === 'request_task' &&
-        action.availability === 'allowed' &&
-        action.source_finding_id === selectedFindingId,
-    )
-      ? selectedFindingId
-      : null;
+  const selectionAllowed = actions.some(
+    (action) =>
+      action.id === 'request_task' &&
+      action.availability === 'allowed' &&
+      action.source_finding_id === selectedFindingId,
+  );
+  const activeSelectedFindingId = selectionAllowed || actionsWithheld ? selectedFindingId : null;
+  // The open request has the Finding from a read of its own, so it stays, with its text, while the action above it is withheld (#4791).
+  const heldFindingId = selectionAllowed ? null : activeSelectedFindingId;
 
   const handleReady = useCallback((findingId: string) => setReadyFindingId(findingId), []);
   const handleLoadError = useCallback((findingId: string) => {
@@ -247,9 +250,22 @@ function NextActions({
       surveyId={surveyId}
     />
   ) : null;
-  if (actions.length === 0 && !editor && !writeError) return null;
+  const selectedRequest = activeSelectedFindingId !== null && (
+    <SelectedFindingRequest
+      findingId={activeSelectedFindingId}
+      key={activeSelectedFindingId}
+      onClose={handleClose}
+      onLoadError={handleLoadError}
+      onReady={handleReady}
+    />
+  );
+  if (actions.length === 0 && !editor && !writeError && !selectedRequest) return null;
   // The Finding slot is shared by the authorized action and the withheld editor.
-  const actionSlots = hasCreateFinding || !editor ? actions : [null, ...actions];
+  const actionSlots = [
+    ...(hasCreateFinding || !editor ? [] : (['editor'] as const)),
+    ...actions,
+    ...(heldFindingId === null ? [] : (['held-request'] as const)),
+  ];
 
   return (
     <aside
@@ -259,7 +275,9 @@ function NextActions({
       <h2 className="text-sm font-semibold uppercase tracking-wide text-text-muted">후속 조치</h2>
       <div className="mt-3 space-y-2">
         {actionSlots.map((action) => {
-          if (!action) return <div className="space-y-1" key="create_finding">{editor}</div>;
+          if (action === 'editor') return <div className="space-y-1" key="create_finding">{editor}</div>;
+          // The key of its action, so the request keeps its state when the action leaves and comes back.
+          if (action === 'held-request') return <div className="space-y-1" key={`request_task:${heldFindingId}`}>{selectedRequest}</div>;
           const label = action.id === 'create_finding' ? 'Finding 생성' : 'Task 요청';
           const actionKey =
             action.id === 'request_task'
@@ -348,15 +366,7 @@ function NextActions({
                   Finding을 불러오지 못했습니다.
                 </p>
               )}
-              {activeSelectedFindingId === action.source_finding_id && (
-                <SelectedFindingRequest
-                  findingId={action.source_finding_id}
-                  key={action.source_finding_id}
-                  onClose={handleClose}
-                  onLoadError={handleLoadError}
-                  onReady={handleReady}
-                />
-              )}
+              {activeSelectedFindingId === action.source_finding_id && selectedRequest}
             </div>
           );
         })}
@@ -373,6 +383,7 @@ export function SurveyResultsSummary({
   findingRead = 'confirmed',
   startWrite,
   writePending = false,
+  actionsWithheld = false,
 }: SurveyResultsSummaryProps) {
   return (
     <main
@@ -389,6 +400,7 @@ export function SurveyResultsSummary({
             results={results}
             surveyId={survey.id}
             writePending={writePending}
+            actionsWithheld={actionsWithheld}
           />
         </div>
       </div>

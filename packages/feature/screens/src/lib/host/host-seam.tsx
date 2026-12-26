@@ -127,7 +127,7 @@ export type HostSeam = HostPermissionLinks & {
    */
   usePrimaryActionTarget?: () => HTMLElement | null;
   /** Registers a screen's unsaved value with the host navigation guard; no credential is passed. */
-  useUnsavedGuard?: (dirty: boolean, options?: { message?: string; onDiscard?: () => void }) => void;
+  useUnsavedGuard?: (dirty: boolean, options?: HostUnsavedGuardOptions) => void;
   /** An absolute URL for the feature path `to` (copy-link actions), or `null` when this host has no address to give. */
   absoluteHref?: (to: string) => string | null;
 } & (
@@ -146,6 +146,13 @@ export type HostSeam = HostPermissionLinks & {
       usePermissionLinks?: never;
     }
 );
+
+export type HostUnsavedGuardOptions = {
+  message?: string;
+  onDiscard?: () => void;
+  /** Page keys whose change also drops the value, besides leaving the page. Absent = the host's own rule. */
+  leaves?: { pageKeys: readonly string[] };
+};
 
 export type HostNavigate = (to: string, options?: { replace?: boolean }) => void;
 
@@ -258,9 +265,9 @@ export function HostLink(props: HostLinkProps): ReactElement {
   return <Link {...props} />;
 }
 
-const useNoUnsavedGuard = (_dirty: boolean, _options?: { message?: string; onDiscard?: () => void }) => {};
+const useNoUnsavedGuard = (_dirty: boolean, _options?: HostUnsavedGuardOptions) => {};
 
-export function useHostUnsavedGuard(dirty: boolean, options?: { message?: string; onDiscard?: () => void }): void {
+export function useHostUnsavedGuard(dirty: boolean, options?: HostUnsavedGuardOptions): void {
   const { useUnsavedGuard = useNoUnsavedGuard } = useHostSeam();
   useUnsavedGuard(dirty, options);
 }

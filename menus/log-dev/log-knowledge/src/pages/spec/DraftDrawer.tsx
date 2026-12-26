@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { isAnswered, shortId, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
+import { isAnswered, isLostRead, shortId, type ActionResult, type ApiResponse, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
@@ -9,7 +9,7 @@ import { commonMessages, specMessages } from '../../messages';
 import { specRows, specText } from './specModel';
 import { compareSpecDraft, parseSpecDraftText, unavailableSpecSummary, type SpecSummary } from './specSummary';
 import { SpecField, specFieldErrors, type FieldRoute } from './SpecControls';
-import { failedRead, isLostRead } from '../lostRead';
+import { failedRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
 import { heldAnswer, isNextAnswer, isRunning, isSameAnswer, useStopEnded, type HeldAnswer } from './nextAnswer';
 /** Draft wire errors land on the control that owns them: row and TSV paths on the TSV editor, the rest by name. */

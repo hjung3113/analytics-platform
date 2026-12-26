@@ -44,7 +44,7 @@ describe('distribution panel', () => {
   it.each([[[], ['Pump']], [['PM2'], []]])('hides a target unchecked in %j / %j', (modules, motions) => {
     const { container } = render(<I18nProvider><DistributionPanel input={input} filter={filter(modules, motions)} /></I18nProvider>);
     expect(container.querySelector('[hidden]')).toBeTruthy();
-    expect(screen.getByText(/표시 조건에서 빠져 있음/)).toBeTruthy();
+    expect(screen.getByText(/계층에서 (모두 )?체크 해제함/)).toBeTruthy();
   });
   it('uses trend when no drill is present and shows no chart without any target', () => {
     const { rerender } = render(<I18nProvider><DistributionPanel input={{ trend: 'PM2/Pump' }} filter={filter()} /></I18nProvider>);

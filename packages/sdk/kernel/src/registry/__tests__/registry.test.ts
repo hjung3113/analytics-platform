@@ -353,6 +353,19 @@ describe('carry sets (ADR-0081 decision 4 as replaced by #1099b)', () => {
   });
 });
 
+describe.each(['s', 'loginAttempt'])('the platform address key %s (06 §6.4)', key => {
+  it.each([
+    ['pageKeys', { pageKeys: [key] }],
+    ['hiddenPageKeys', { hiddenPageKeys: [key] }],
+    ['navViews', { navViews: [{ id: 'mine', label: { ko: '내 것', en: 'Mine' }, page: { [key]: 'x' } }] }],
+  ])('is refused in %s', (_kind, extra) => {
+    expect(() => createRegistry({ spaces: homeA, groups, menus: [menu('a', '/a', { primary: true, ...extra })] })).toThrow(`Menu "a" key "${key}" is reserved for the platform`);
+  });
+  it('is refused in carry sets', () => {
+    expect(() => createRegistry({ spaces: homeA, groups, carrySets: [{ id: carrySetId('shared'), pageKeys: [key] }], menus: [menu('a', '/a', { primary: true })] })).toThrow(`Carry set "shared" page key "${key}" is reserved for the platform`);
+  });
+});
+
 describe('menu navViews (sidebar sub-items, 06 §8)', () => {
   const view = { id: 'mine', label: { ko: '내 것', en: 'Mine' }, page: { tab: 'mine' } };
   const withViews = (views: unknown, extra: Partial<PlatformMenuEntry> = {}) => menu('a', '/a', { primary: true, pageKeys: ['tab', 'k'], navViews: views as never, ...extra });

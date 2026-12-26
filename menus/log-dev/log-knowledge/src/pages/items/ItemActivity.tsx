@@ -4,7 +4,7 @@ import { ArrowRight, File, GitCommitHorizontal, History, MessageSquare } from 'l
 import type { ActionResult, Text } from '@ap/contracts';
 import { ActivityStream, ActorName, attachmentReferenceError, FileAttachmentEntry, OutcomeView, RichCommentComposer, useCommentFieldErrorText, useCommentSends, useCursorWalk, type ActivityStreamEntry, type CursorWalkRead, type useFileAttachments } from '@ap/components';
 import { useI18n, useMenuAction, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
-import { Button, RichContentRenderer, type TipTapDoc } from '@ap/ui';
+import { Button, RichContentRenderer, richContentPlainText, type TipTapDoc } from '@ap/ui';
 import {
   ITEM_COMMENT_BODY_MAX, itemActivityEndpoint, itemComment,
   type ItemActivityEntry, type ItemActivityPage, type ItemActivityParams, type ItemCommentDoc, type ItemCommentResult, type ItemDetail,
@@ -102,7 +102,11 @@ export function useItemComments(itemId: string, onPosted: () => void) {
   const { toast } = usePlatform();
   const comment = useMenuAction(itemComment);
   const sends = useCommentSends<ActionResult<ItemCommentResult>>({ errorText: useSendErrorText(), onPosted: () => { onPosted(); toast(tx(itemMessages.commentPosted)); } });
+  // The kept draft of this Item, read through the binding; nothing is sent here.
+  const { initialDraft } = sends.composer(itemId, () => Promise.reject(new Error('Reading the draft sends nothing'))).props;
   return {
+    /** The Item holds comment text that was not sent for certain. The blank rule is the composer's own. */
+    unsent: !!initialDraft && richContentPlainText(initialDraft) !== '',
     locked: sends.busy || sends.state(itemId)?.status === 'unconfirmed',
     composer: (references: ReturnType<typeof useFileAttachments>['references']) => sends.composer(itemId, doc => comment.run({
       id: itemId, bodyRichContent: doc as ItemCommentDoc, ...(references.length ? { references } : {}),
