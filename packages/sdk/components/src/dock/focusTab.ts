@@ -17,6 +17,8 @@ const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HT
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
 };
 
+type FocusOutcome = 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled';
+
 /**
  * Focuses what `find` returns once the engine or host has drawn it and it is visible: a changed tree is laid out a moment later, and a tab
  * may be rebuilt or moved to another group meanwhile. Retries every 30 ms for about 300 ms while `alive`, then gives up. Any focus move that
@@ -26,13 +28,13 @@ function focusWhenDrawn(
   find: () => HTMLElement | null | undefined,
   focus: (element: HTMLElement) => void,
   alive: () => boolean = () => true,
-  done?: (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => void,
+  done?: (outcome: FocusOutcome) => void,
   ignoreFocus?: (target: EventTarget | null) => boolean,
 ): () => void {
   let tries = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let finished = false;
-  const finish = (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => {
+  const finish = (outcome: FocusOutcome) => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
@@ -94,7 +96,7 @@ export function focusSoon(
   find: () => HTMLElement | null | undefined,
   ignoreFocus?: (target: EventTarget | null) => boolean,
   alive?: () => boolean,
-  done?: (outcome: 'focused' | 'gave-up' | 'interrupted' | 'stopped' | 'cancelled') => void,
+  done?: (outcome: FocusOutcome) => void,
   options?: { preventScroll?: boolean },
 ): () => void {
   return focusWhenDrawn(
