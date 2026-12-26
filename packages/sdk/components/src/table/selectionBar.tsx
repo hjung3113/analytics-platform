@@ -3,7 +3,7 @@ import { Lock } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, cn, FocusTooltip } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 
 const ActionsSlot = createContext<HTMLElement | null | undefined>(undefined);
 /**
@@ -31,7 +31,7 @@ type Props = {
  * Both elements stay mounted while nothing is selected, so a result can stay and focus is never on a remounted node.
  */
 export function SelectionBar({ lang, embedded, count, hidden, collapsed, onKeepVisible, onClear, children }: Props) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const countRef = useRef<HTMLSpanElement>(null);
   const [actionsSlot, setActionsSlot] = useState<HTMLElement | null>(null);
   const selected = count > 0;
@@ -55,7 +55,7 @@ export function SelectionBar({ lang, embedded, count, hidden, collapsed, onKeepV
 
 /** Takes the place of the row checkbox (`rowLockReason`). A focusable button, so the reason is reachable without a pointer. */
 export function RowLock({ label, reason }: { label: string; reason: string }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const reasonId = useId();
   return <>
     <FocusTooltip label={reason} describedBy={reasonId}>

@@ -146,8 +146,8 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     if (!addressState || !route || route.viaAlias || contractError || mainAddress.get().arrival !== arrival) return;
     const legacy = addressState.legacyHref(url);
     if (legacy === undefined) return;
-    if (legacy === url) mainAddress.dispatch({ kind: 'rewrite-legacy', arrival });
-    else commit(legacy, 'replace', { kind: 'materialize' });
+    if (legacy.isVisible) mainAddress.dispatch({ kind: 'rewrite-legacy', arrival });
+    else commit(legacy.href, 'replace', { kind: 'materialize' });
   }, [addressState, route, contractError, url, arrival, commit, mainAddress]);
 
   useLayoutEffect(() => () => mainAddress.forgetSelection(), [mainAddress, app.pub.session, app.pub.revision, registry, pathname, screen.global.scopeId]);
@@ -214,7 +214,7 @@ type MainScreenState = ScreenPublication & {
 };
 
 /** A writer belongs to the tab it was drawn for: kept past that tab, or outrun by a host `run` that shows another, it reads and writes nothing. */
-function writersOfTab({ commit, screenKey, readAddress, app }: MainInputs, tab: string): Pick<ScreenSource, 'go' | 'readAddress'> & Pick<MainInputs, 'commit'> {
+function writersOfTab({ commit, screenKey, readAddress, app, mainAddress }: MainInputs, tab: string): Pick<ScreenSource, 'go' | 'readAddress' | 'setSettingsOpen'> & Pick<MainInputs, 'commit'> {
   const isShown = () => screenKey() === tab;
   const { isCurrentGeneration } = app.pub;
   const write: MainInputs['commit'] = (next, how, options = {}) =>
@@ -222,6 +222,12 @@ function writersOfTab({ commit, screenKey, readAddress, app }: MainInputs, tab: 
   return {
     readAddress: () => (isShown() ? readAddress() : null),
     commit: write,
+    setSettingsOpen: on => {
+      const address = isShown() ? readAddress() : null;
+      if (!address) return;
+      if (on) write(address.url, 'push', { settings: true });
+      else mainAddress.dispatch({ kind: 'close-window', authority: () => isCurrentGeneration() && isShown() });
+    },
     go: (next, options) => write(next, options?.replace ? 'replace' : 'push', {
       focus: options?.focus, restoreHidden: options?.restoreHidden, guard: options?.guard, run: options?.run, carryProof: options?.carryProof,
       keepFragment: options?.keepFragment, onWritten: options?.onWritten, via: options?.via,
@@ -240,14 +246,14 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
   const { url, hidden } = arrival;
   const userId = user.id;
   const { cells, derive, retain } = nextDerivation(previous?.cells);
-  const { commit, go, readAddress } = derive('writers', [inputs.commit, inputs.readAddress, screenKey, screenKey(address)], () => writersOfTab(inputs, screenKey(address)));
+  const { commit, go, readAddress, setSettingsOpen } = derive('writers', [inputs.commit, inputs.readAddress, screenKey, screenKey(address)], () => writersOfTab(inputs, screenKey(address)));
   const origin = arrival.origin?.proofs === originProofs ? arrival.origin.record : undefined;
   const mintCarry = derive<NonNullable<ScreenSource['mintCarry']>>('mintCarry', [originProofs, arrival], () => (href, carried, scopeId) =>
     originProofs.mintCarry({ href, departure: arrival.url, scopeId, generation: arrival.generation }, carried));
   const shareNotice = arrival.shareNotice;
   const arrivalNotice = shareNotice?.gen === gen ? shareNotice.value : null;
   const pendingAddress = retain('pendingAddress', pendingAddressFor(url), (a, b) => a?.id === b?.id && a?.path === b?.path);
-  const source: ScreenSource = { draftStore: draftStore(), recentStore: recentStore(), pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, readAccepted: readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
+  const source: ScreenSource = { draftStore: draftStore(), recentStore: recentStore(), pendingAddressState: pendingAddress !== null, arrivalNotice, origin, mintCarry, myMenuVisit, myMenuArrival: pick?.kind === 'arrival', mode: 'main', settingsOpen: address.window === true, setSettingsOpen, paneId: null, paneLabel: null, visitKey: arrival.visitKey, readVisitKey, url, hidden, readAddress, readAccepted: readAddress, navigation: pageNavigation, commit, go, onScopeValid: rememberScope };
   const state = deriveScreenState(app, source, runtime, values, previous?.state, event, dispatch, committedEntry, chart, published, traversed);
   const { screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault } = state;
   const { pathname, route, contractError, navigate, currentSpace } = screen;

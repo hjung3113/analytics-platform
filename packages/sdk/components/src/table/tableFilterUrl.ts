@@ -1,6 +1,6 @@
 import { encodeFilterParams, filterParamLimit, FILTER_PARAM_LIMITS, parseFilterParams, validateFilters, type ColumnFilter, type ColumnFilterSpec, type FilterParamRejection, type Text } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 
 /**
  * A page-declared old single key (`status=active`) read for one release and rewritten into the filter key (ADR-0105 §6). The SDK has
@@ -34,19 +34,19 @@ export type TableFilterRead =
 /** Why a filter state was refused, in the user's words (the sentence's cause; never the enum token). */
 export function filterProblemCause(reason: TableFilterProblem['reason'], lang: Lang): string {
   switch (reason) {
-    case 'invalid-id': return formatText(COMPONENTS_MESSAGES.tableFilterProblemInvalidId, lang);
-    case 'undeclared-field': return formatText(COMPONENTS_MESSAGES.tableFilterProblemUndeclared, lang);
-    case 'duplicate-field': return formatText(COMPONENTS_MESSAGES.tableFilterProblemDuplicate, lang);
-    case 'op-not-allowed': return formatText(COMPONENTS_MESSAGES.tableFilterProblemOpNotAllowed, lang);
-    case 'bad-value': return formatText(COMPONENTS_MESSAGES.tableFilterProblemBadValue, lang);
-    case 'multiple-not-allowed': return formatText(COMPONENTS_MESSAGES.tableFilterProblemMultipleNotAllowed, lang);
-    case 'requires-unmet': return formatText(COMPONENTS_MESSAGES.tableFilterProblemRequiresUnmet, lang);
-    case 'malformed': return formatText(COMPONENTS_MESSAGES.tableFilterProblemMalformed, lang);
-    case 'too-many-conditions': return formatText(COMPONENTS_MESSAGES.tableFilterProblemTooManyConditions, lang, { limit: FILTER_PARAM_LIMITS.conditions });
-    case 'too-many-values': return formatText(COMPONENTS_MESSAGES.tableFilterProblemTooManyValues, lang, { limit: FILTER_PARAM_LIMITS.listValues });
-    case 'too-long': return formatText(COMPONENTS_MESSAGES.tableFilterProblemTooLong, lang);
-    case 'value-invalid': return formatText(COMPONENTS_MESSAGES.tableFilterProblemValueInvalid, lang);
-    case 'legacy-invalid': return formatText(COMPONENTS_MESSAGES.tableFilterProblemLegacyInvalid, lang);
+    case 'invalid-id': return formatText(TABLE_MESSAGES.tableFilterProblemInvalidId, lang);
+    case 'undeclared-field': return formatText(TABLE_MESSAGES.tableFilterProblemUndeclared, lang);
+    case 'duplicate-field': return formatText(TABLE_MESSAGES.tableFilterProblemDuplicate, lang);
+    case 'op-not-allowed': return formatText(TABLE_MESSAGES.tableFilterProblemOpNotAllowed, lang);
+    case 'bad-value': return formatText(TABLE_MESSAGES.tableFilterProblemBadValue, lang);
+    case 'multiple-not-allowed': return formatText(TABLE_MESSAGES.tableFilterProblemMultipleNotAllowed, lang);
+    case 'requires-unmet': return formatText(TABLE_MESSAGES.tableFilterProblemRequiresUnmet, lang);
+    case 'malformed': return formatText(TABLE_MESSAGES.tableFilterProblemMalformed, lang);
+    case 'too-many-conditions': return formatText(TABLE_MESSAGES.tableFilterProblemTooManyConditions, lang, { limit: FILTER_PARAM_LIMITS.conditions });
+    case 'too-many-values': return formatText(TABLE_MESSAGES.tableFilterProblemTooManyValues, lang, { limit: FILTER_PARAM_LIMITS.listValues });
+    case 'too-long': return formatText(TABLE_MESSAGES.tableFilterProblemTooLong, lang);
+    case 'value-invalid': return formatText(TABLE_MESSAGES.tableFilterProblemValueInvalid, lang);
+    case 'legacy-invalid': return formatText(TABLE_MESSAGES.tableFilterProblemLegacyInvalid, lang);
   }
 }
 

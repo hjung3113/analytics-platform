@@ -43,12 +43,13 @@ const NearestOwner = createContext<CommittedScreen | null>(null);
 
 function createScreenActions(initial: ScreenPlatform, ownsMain: boolean) {
   let current = initial;
-  const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded'> & Partial<Pick<HostPlatform, 'switchSpace'>> = {
+  const actions: Pick<HostPlatform, 'navigate' | 'setPage' | 'setGlobal' | 'resetContext' | 'setDetailExpanded' | 'setSettingsOpen'> & Partial<Pick<HostPlatform, 'switchSpace'>> = {
     navigate: (...args) => current.navigate(...args),
     setPage: (...args) => { current.setPage(...args); },
     setGlobal: (...args) => { current.setGlobal(...args); },
     resetContext: () => { current.resetContext(); },
     setDetailExpanded: (...args) => { current.setDetailExpanded(...args); },
+    setSettingsOpen: (...args) => { current.setSettingsOpen(...args); },
     ...(ownsMain ? { switchSpace: (...args) => { current.switchSpace(...args); } } : {}),
   };
   return { actions, bind: (next: ScreenPlatform) => { current = next; } };

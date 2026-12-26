@@ -28,7 +28,7 @@ export const Donut: Story = { args: { chartId: 'sb-donut', title: '비가동 사
 export const Scatter: Story = { args: { chartId: 'sb-scatter', title: '사이클타임과 가동률', unit: '%', spec: {
   kind: 'scatter', points: SCATTER, xUnit: '초', xLabel: '사이클타임', yLabel: '가동률', groups: PROCESSES.map(p => ({ id: p, label: p })), referenceLines: [{ axis: 'y', value: 85, label: '목표 85%' }],
 } } };
-/** 공정별 사이클타임 분포(호출자 계산 통계). 세정은 통계가 없어 미확인이다. */
+/** 공정별 사이클타임 분포(호출자 계산 통계). 세정은 통계가 없어 «미측정»이다. */
 export const BoxPlot: Story = { args: { chartId: 'sb-box', title: '공정별 사이클타임', unit: '초', spec: { kind: 'boxPlot', groups: CYCLE_STATS, whisker: 'minMax' } } };
 /** 알람 코드 파레토: 값 내림차순 막대와 누적 % 선, 표시 한도 밖은 «기타». */
 export const Pareto: Story = { args: { chartId: 'sb-pareto', title: '알람 코드 파레토', unit: '건', spec: { kind: 'pareto', items: ALARM_CODES, maxItems: 5 } } };

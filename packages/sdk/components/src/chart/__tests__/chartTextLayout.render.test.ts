@@ -166,8 +166,9 @@ describe('the row names of a heatmap and of horizontal bars', () => {
     for (const [width, height] of [...SIZES, [340, 120] as const]) {
       const drawing = draw(build(names(16)), width, height);
       const every = Math.ceil(16 / (drawing.plot.height / 16));
-      if (every < 3) expect(drawing.rows).toHaveLength(16);
-      expect(drawing.rows.filter(({ text }) => text !== '·').map(({ index }) => index)).toEqual(Array.from({ length: Math.ceil(16 / every) }, (_unused, i) => i * every));
+      // M4 (#4560): omitted row names get 4px axis ticks instead of `·` labels.
+      expect(drawing.rows.some(({ text }) => text === '·')).toBe(false);
+      expect(drawing.rows.map(({ index }) => index)).toEqual(Array.from({ length: Math.ceil(16 / every) }, (_unused, i) => i * every));
       expectClearNames(drawing.rows, drawing);
     }
   });

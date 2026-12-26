@@ -8,7 +8,7 @@ import { TablePager, useTablePager } from './TablePager';
 import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { useEndpointWatchSnapshot, useHostPlatformSelector, useScreenSessionGeneration } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
@@ -385,7 +385,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const p = { ...props, ...effective, filterFields: source.filterFields };
   const dataVersion = props.rows ? source.version : watch;
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const highlightedRows = useMemo(() => p.highlightedRowIds?.length ? new Set(p.highlightedRowIds) : undefined, [p.highlightedRowIds]);
   const analysisSection = useContext(AnalysisSectionContext);
   const inPanel = useInWorkspacePanel();

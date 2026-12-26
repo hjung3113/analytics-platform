@@ -11,7 +11,8 @@ import { useSameValue } from './chartDrawing';
 import { rowAxisFont } from './chartMarks';
 import { fitRowNames } from './chartTextFit';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { boundaryNotes, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
+import { boundaryNotes, densityBins, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
+import { ChartLegendSample } from './ChartStatusLegend';
 import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
@@ -95,6 +96,14 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => setUnavailable(true), []);
   const model = useMemo(() => prepareLanes(props.lanes, props.densityInstants ?? noInstants), [props.lanes, props.densityInstants]);
+  /** The boundary marks that some interval of the data has. */
+  const boundaryKeys = useMemo(() => boundaryNotes({
+    startBoundary: model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? 'orphan' : undefined,
+    endBoundary: model.flat.some(({ segment }) => segment.endBoundary === 'open') ? 'open' : undefined,
+  }, lang), [model, lang]);
+  const hasDomainDensity = useMemo(() => !props.quiet && !unavailable && (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model, props.quiet, unavailable]);
+  /** What the renderer last drew; it reports each change, so nothing here guesses it from the data. */
+  const [stripVisible, setStripVisible] = useState(true);
   const generation = useChartFontGeneration({ enabled: true });
   const labels = useSameValue(model.lanes.map(lane => lane.label));
   const shown = useShownInputs({ labels, generation });
@@ -133,6 +142,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const state: RendererState = {
     model, props, selectedId: selectedItem?.segment.id ?? null, lang, overlays,
     onSelect: id => { setLocalSelection(id); props.onSelectedChange?.(id); }, onHover: setHover,
+    onDensityStripChange: setStripVisible,
     brush: brushOn ? { mode: brush.mode, range: brush.range, onSelect: brush.select } : null,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` diffs them.
@@ -217,8 +227,16 @@ export function LaneTimeline(props: LaneTimelineProps) {
         </>} />}
         {exportGate.allowed && <ImageActionStatus text={exportGate.status} />}
       </>} />
-    <p className={props.quiet ? 'sr-only' : 'px-4 py-2 text-text-secondary'}>{m('laneBoundaryHelp')}</p>
-    <p id={helpId} className="sr-only">{m(brushOn ? 'laneAccessibleHelpBrush' : 'laneAccessibleHelp')}</p>
+    {(hasDomainDensity || boundaryKeys.length > 0) && (
+      <div className={props.quiet ? 'sr-only' : 'flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary'}>
+        {hasDomainDensity && <span className={stripVisible ? 'inline-flex items-center gap-1' : 'invisible inline-flex items-center gap-1'} aria-hidden={!stripVisible || undefined}>
+          <ChartLegendSample kind="event-count" />
+          {m('chartEventCount')}
+        </span>}
+        {boundaryKeys.length > 0 && <span className={props.quiet ? 'sr-only' : undefined}>{boundaryKeys.join(' · ')}</span>}
+      </div>
+    )}
+    <p id={helpId} className="sr-only">{m(brushOn ? 'laneInteractionHelpBrush' : 'laneInteractionHelp')}</p>
     {unavailable ? <ChartUnavailable /> : (
     <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">
