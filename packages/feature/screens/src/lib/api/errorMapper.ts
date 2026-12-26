@@ -54,7 +54,7 @@ const CATALOG_EN: Partial<Record<ErrorCode, CatalogEntry>> = {
   'validation.immutable_field': { tone: 'error', message: 'This field cannot be changed.' },
   'validation.unexpected_field': { tone: 'error', message: 'The request contains an unsupported field.' },
 
-  'conflict.idempotency_key_reuse': { tone: 'error', message: 'A different action was attempted with the same request key. Refresh and try again.' },
+  'conflict.idempotency_key_reuse': { tone: 'error', message: 'This may already have been processed. Check whether it was applied first.' },
   'conflict.capability_already_granted': { tone: 'info', message: 'This permission is already granted.' },
   'conflict.capability_already_denied': { tone: 'info', message: 'This permission is already denied.' },
   'conflict.permission_request_duplicate': { tone: 'info', message: 'An identical permission request is already in review.' },
@@ -143,7 +143,7 @@ export const CATALOG: Partial<Record<ErrorCode, CatalogEntry>> = {
   'validation.unexpected_field':          { tone: 'error', message: '허용되지 않는 필드가 포함되어 있습니다.' },
 
   // conflict.*
-  'conflict.idempotency_key_reuse':        { tone: 'error', message: '같은 요청 키로 다른 작업을 시도했습니다. 새로고침 후 다시 시도해 주세요.' },
+  'conflict.idempotency_key_reuse':        { tone: 'error', message: '이미 처리됐을 수 있습니다. 반영됐는지 먼저 확인해 주세요.' },
   'conflict.capability_already_granted':   { tone: 'info',  message: '이미 권한이 부여되어 있습니다.' },
   'conflict.capability_already_denied':    { tone: 'info',  message: '이미 권한이 거부되어 있습니다.' },
   'conflict.permission_request_duplicate': { tone: 'info',  message: '동일한 권한 요청이 이미 진행 중입니다.' },

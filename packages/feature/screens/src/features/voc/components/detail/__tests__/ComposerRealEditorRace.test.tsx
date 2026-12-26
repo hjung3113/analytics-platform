@@ -11,9 +11,48 @@ vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock('../../../../../lib/api/client', () => ({
-  apiClient: vi.fn(),
-}));
+vi.mock('../../../../../lib/api/client', () => {
+  const apiClient = vi.fn();
+  const apiRequest = vi.fn(
+    async (
+      method: string,
+      path: string,
+      parser: ((data: unknown) => unknown) | { parse: (data: unknown) => unknown },
+      opts?: unknown,
+    ) => {
+      const res = (await apiClient(method, path, opts)) as { data: unknown; [k: string]: unknown };
+      const raw = res?.data;
+      let data: unknown = raw;
+      if (raw && typeof raw === 'object' && 'voc' in raw) {
+        const {
+          makeInternalCommentReceipt,
+          makePublicUpdateReceipt,
+          makeReporterReplyReceipt,
+        } = await import('./_fixtures');
+        const voc = (raw as { voc: VocDetailEnvelope }).voc;
+        const body = (opts as { body?: { body_rich_content?: unknown } } | undefined)?.body;
+        const bodyOverride =
+          body?.body_rich_content !== undefined
+            ? { body_rich_content: body.body_rich_content }
+            : {};
+        const base = path.includes('/public-updates')
+          ? makePublicUpdateReceipt(voc, bodyOverride)
+          : path.includes('/reporter-replies')
+            ? makeReporterReplyReceipt(voc, bodyOverride)
+            : path.includes('/internal-comments')
+              ? makeInternalCommentReceipt(voc, {
+                  actor_id: voc.owner_user_id ?? voc.reporter_id,
+                  ...bodyOverride,
+                })
+              : {};
+        data = { ...base, ...(raw as Record<string, unknown>) };
+      }
+      const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
+      return { ...res, data: parse(data) };
+    },
+  );
+  return { apiClient, apiRequest };
+});
 
 import * as attachmentsApi from '../../../../../lib/api/attachments';
 import { apiClient } from '../../../../../lib/api/client';
@@ -34,7 +73,7 @@ const BASE_VOC: VocDetailEnvelope = {
   id: '00000000-0000-4000-8000-000000004811',
   display_id: 'VOC-4811',
   title: '테스트 VOC',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000000020',
   analytics_area_id: null,
   reporter_id: ACTOR_ID,
   owner_user_id: ACTOR_ID,
@@ -53,6 +92,8 @@ const BASE_VOC: VocDetailEnvelope = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
+  attachment_count: 0,
 } as unknown as VocDetailEnvelope;
 
 const ME: MeResponse = {

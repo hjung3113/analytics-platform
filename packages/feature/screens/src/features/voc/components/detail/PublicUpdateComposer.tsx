@@ -59,7 +59,7 @@
 // Error matrix (D-5.6: Callout copy sourced from backend detail.reason, not errorMapper):
 //   reporter_facing_status.invalid_transition → red Callout inline
 //   reporter_facing_status.gate_blocked       → amber Callout inline
-//   conflict.idempotency_key_reuse            → lock Submit + Preview until VOC switch
+//   conflict.idempotency_key_reuse            → lock Submit + Preview for the conflicted content until edited or VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
@@ -70,7 +70,7 @@ import {
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
-import type { ApiError } from '../../../../lib/api/types';
+import { ApiError } from '../../../../lib/api/types';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
@@ -81,6 +81,7 @@ import {
 } from '@ap/feature-shared';
 import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Megaphone } from 'lucide-react';
 import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
@@ -140,6 +141,11 @@ function getComposerErrorTone(code: string): 'red' | 'amber' | null {
   return null;
 }
 
+function isUnknownSendOutcome(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status < 400 || error.status === 408 || error.status >= 500;
+}
+
 function isDetailLaterThanAnswer(
   detailUpdatedAt: string,
   answerVoc: VocDetailEnvelope | VocSummaryEnvelope,
@@ -172,6 +178,7 @@ export function PublicUpdateComposer({
   initialNextStatus,
   focusOnOpen = false,
 }: PublicUpdateComposerProps): ReactElement {
+  const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
   const { editorHandle, focusEditor } = useComposerEditorFocus({ focusOnRegister: focusOnOpen });
 
@@ -344,17 +351,22 @@ export function PublicUpdateComposer({
   });
 
   const mutation = useVocPublicUpdateMutation({
-    onSuccess: (data) => {
+    onSuccess: (data, vars) => {
       submitInFlightRef.current = false;
+      draftRevision.markSucceeded(vars.idempotencyKey);
       const sameGeneration = draftRevision.isSentGenerationCurrent();
       const sentVocId = sentVocIdRef.current;
       const latestVoc = latestVocRef.current;
       const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
-      const publishedStatus = data.voc.reporter_facing_status;
+      const receiptStatus =
+        data.public_update.reporter_facing_status_after;
       const detailLaterThanAnswer =
         sameVoc && isDetailLaterThanAnswer(latestVoc.updatedAt, data.voc);
+      const presentStatus = detailLaterThanAnswer
+        ? latestVoc.status
+        : data.voc.reporter_facing_status;
       if (sameVoc) {
-        setStagedStatus(detailLaterThanAnswer ? latestVoc.status : publishedStatus);
+        setStagedStatus(presentStatus);
       }
       const linkedIds = sentAttachmentIdsRef.current;
       if (sameGeneration && linkedIds.length > 0) {
@@ -365,9 +377,9 @@ export function PublicUpdateComposer({
       const draftCleared = sameGeneration && draftRevision.isSentCurrent();
       if (sameGeneration) {
         setSavedStatus(
-          !detailLaterThanAnswer && publishedStatus !== latestVoc.status ? publishedStatus : null,
+          !detailLaterThanAnswer && presentStatus !== latestVoc.status ? presentStatus : null,
         );
-        setPickedStatus((prev) => (prev === publishedStatus ? null : prev));
+        setPickedStatus((prev) => (prev === receiptStatus ? null : prev));
         if (draftCleared) {
           surface.markSaved();
           // clear draft (calls onDraftChange?.(null) when controlled)
@@ -380,9 +392,19 @@ export function PublicUpdateComposer({
       onPublishSettled?.({ draftCleared });
       onSendingChange?.(false);
     },
-    onError: (error) => {
+    onError: (error, vars) => {
       submitInFlightRef.current = false;
       onSendingChange?.(false);
+      if (isUnknownSendOutcome(error)) {
+        draftRevision.markUnknownOutcome(vars.idempotencyKey);
+      } else if (!(error instanceof ApiError && error.status === 429)) {
+        draftRevision.clearUnknownOutcome(vars.idempotencyKey);
+      }
+      if (error.code === 'conflict.idempotency_key_reuse') {
+        draftRevision.markConflict(vars.idempotencyKey);
+        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+      }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
@@ -390,14 +412,14 @@ export function PublicUpdateComposer({
   });
 
   const mutationError = mutation.error as ApiError | null;
-  const isIdempotencyLocked =
-    mutationError != null && mutationError.code === 'conflict.idempotency_key_reuse';
+  const isIdempotencyLocked = draftRevision.isConflictLocked;
+  const isTransitionBlocked = isForbiddenSelected && !draftRevision.hasUnknownOutcome;
   const isSubmitBlocked =
     submissionBlocked ||
     isEmpty ||
     mutation.isPending ||
     isGateBlocked ||
-    isForbiddenSelected ||
+    isTransitionBlocked ||
     isIdempotencyLocked ||
     attachmentsUploading;
 
@@ -407,15 +429,18 @@ export function PublicUpdateComposer({
     setHasStartedSend(true);
     onSendingChange?.(true);
     sentVocIdRef.current = voc.id;
-    draftRevision.markSending({
+    const snapshot = {
       body: draftDoc,
       status: nextStatus,
       attachmentIds,
-    });
+    };
+    draftRevision.markSending(snapshot);
+    const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
+      idempotencyKey,
       body: {
         skip_public_update: false,
         body_rich_content: draftDoc,
@@ -461,7 +486,7 @@ export function PublicUpdateComposer({
 
   // ── Error matrix ─────────────────────────────────────────────────────────────
   // Inline Callout copy comes from backend detail.reason per D-5.6 in PLAN-21.
-  // conflict.idempotency_key_reuse → lock both Submit + Preview until VOC switch.
+  // conflict.idempotency_key_reuse → lock Submit + Preview for the conflicted content until edited or VOC switch.
 
   const inlineCalloutTone = mutationError != null ? getComposerErrorTone(mutationError.code) : null;
   const inlineCalloutReason =

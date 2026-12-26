@@ -360,6 +360,7 @@ Mirrors prototype `screen-voc-create.jsx · TriageScreen.handleAct`.
 - One key per logical user-intent batch. Generating a fresh key on undo prevents the dedupe layer from returning the cached confirm response when the user intends a different write.
 - Keys are UUIDv4, client-generated, 24-hour TTL server-side.
 - Same key with different payload → `409 conflict.idempotency_key_reuse` (per FO ADR-0012 / FO ADR-0015) → display "다시 시도해 주세요" toast.
+- Conversation composers (Public Update, Reporter Reply, Internal Comment) keep one `Idempotency-Key` per draft content (body, status selection, and attachments): resending unchanged content after a lost response reuses the same key, editing mints a new key, and changing back recovers the first key. A key ends on success of that content, confirmed discard, VOC switch, or unmount. On `409 conflict.idempotency_key_reuse`, all three lock only the unchanged content (editing unlocks) and refresh the VOC detail and conversation queries so the user can check whether the message was recorded.
 
 ### 5.4 Detail panel header actions
 
