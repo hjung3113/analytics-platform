@@ -160,6 +160,77 @@ bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator r
   for file in "$@"; do [ -z "$file" ] || cmd="$cmd -f $(printf '%q' "$file")"; done
   printf '%s\n' "$cmd"
 }
+# The one rule for the container of an installed service, stopped ones included, for every caller. By label: `compose ps -a` also
+# names a one-off `run` container, which can hold another image.
+bk_service_container() { # bk_service_container <service>: 0 one container, 1 none, 2 several, 3 docker cannot answer. Sets SVC_ID (one container only), SVC_NAMES, and SVC_RUNNING (the names of those that run)
+  local rows
+  SVC_ID=''; SVC_NAMES=''; SVC_RUNNING=''
+  rows="$(docker ps -a --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=$1" \
+    --filter 'label=com.docker.compose.oneoff=False' --format '{{.ID}} {{.Names}} {{.State}}')" || return 3
+  [ -n "$rows" ] || return 1
+  SVC_NAMES="$(awk '{printf "%s%s", sep, $2; sep = ", "}' <<<"$rows")"
+  SVC_RUNNING="$(awk '$3 == "running" {printf "%s%s", sep, $2; sep = ", "}' <<<"$rows")"
+  case "$rows" in *$'\n'*) return 2 ;; esac
+  SVC_ID="${rows%% *}"
+}
+bk_container_image() { # bk_container_image <container id>: its image id (sha256:...)
+  local id
+  id="$(docker inspect --format '{{.Image}}' "$1" 2>/dev/null)" || return 1
+  [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
+  printf '%s\n' "$id"
+}
+bk_service_image() { # bk_service_image <service>: the answers of bk_service_container, and 4: its image cannot be read. Sets SVC_IMAGE (0 only) and SVC_WHY (why there is none)
+  local rc=0
+  SVC_IMAGE=''; SVC_WHY=''
+  bk_service_container "$1" || rc=$?
+  case "$rc" in
+    0) SVC_IMAGE="$(bk_container_image "$SVC_ID")" || { SVC_WHY="the image of the $1 container $SVC_NAMES could not be read"; rc=4; } ;;
+    1) SVC_WHY="there is no installed $1 container" ;;
+    2) SVC_WHY="there are several $1 containers ($SVC_NAMES), and nothing tells which one is installed" ;;
+    *) SVC_WHY="could not ask docker for the $1 container" ;;
+  esac
+  return "$rc"
+}
+bk_data_up_cmd() { # bk_data_up_cmd [--force-recreate]: starts postgres and minio and applies their settings. Without the restore pin file, which names neither
+  # The flag is for a way back to other volumes: before 2.32.0 compose does not see a changed volume `name:` as a change (restore.sh).
+  printf '%s up -d %s--no-deps --wait postgres minio\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
+}
+# For the reads before a refusal and for a backup: starts postgres and minio when they are down. A container that exists is started
+# as it is; compose (which can restart it for a changed network, also with --no-recreate) is asked only for a missing one.
+bk_data_services_up() {
+  local kept='Nothing was stopped or recreated.' svc rc state end fix missing='' started=() item
+  # Without --force-recreate: these containers are on the right volumes, and compose recreates for a changed image or setting by itself.
+  fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files and overrides) must name the volumes these containers use now: $(bk_data_up_cmd)"
+  end=$((SECONDS + ${BK_DATA_WAIT_SECONDS:-120}))
+  for svc in postgres minio; do
+    rc=0
+    bk_service_container "$svc" || rc=$?
+    case "$rc" in
+      0) [ -n "$SVC_RUNNING" ] || docker start "$SVC_ID" >/dev/null \
+           || bk_die "the container $SVC_NAMES could not be started (the message of docker is above). $kept $fix"
+         started+=("$SVC_ID $SVC_NAMES") ;;
+      1) missing="$missing $svc" ;;
+      2) bk_die "there are several $svc containers ($SVC_NAMES). $kept An interrupted \`up\` can leave two: find the one that is in use, remove the other (docker rm <name>, without -v), then run this again." ;;
+      *) bk_die "could not ask docker for the $svc container. $kept" ;;
+    esac
+  done
+  if [ -n "$missing" ]; then
+    # shellcheck disable=SC2086 # one or two service names
+    COMPOSE_REMOVE_ORPHANS=false bk_dc up -d --no-deps --no-recreate --wait $missing >/dev/null \
+      || bk_die "there was no container of${missing/postgres minio/postgres and minio}, and compose could not create and start it (its message is above). $kept Correct the cause, load a missing image (docker load or docker pull), then run this again."
+  fi
+  for item in ${started[@]+"${started[@]}"}; do
+    while :; do
+      state="$(docker inspect --format '{{.State.Status}}{{if .State.Health}} {{.State.Health.Status}}{{end}}' "${item%% *}" 2>/dev/null)" || state='not readable'
+      case "$state" in
+        running | 'running none' | 'running healthy') break ;; # without a health check, running is all there is to know
+        exited* | dead*) bk_die "the container ${item#* } stopped again after its start (docker logs ${item#* } shows why). $kept $fix" ;;
+      esac
+      [ "$SECONDS" -lt "$end" ] || bk_die "the container ${item#* } did not become healthy within ${BK_DATA_WAIT_SECONDS:-120} s (state: $state; docker logs ${item#* } can show why). $kept $fix"
+      sleep 1
+    done
+  done
+}
 # Judges the menu declaration bundle and snapshot of the backend service in the target image, with the code its server starts
 # with (#4655). Silent success when the service has no bundle; 1 with the reason on stderr otherwise.
 # Compose starts it as a one-off container of the `backend` service, so the environment, volumes, user and working directory
@@ -190,16 +261,19 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   esac
   return 1
 }
-# Read under the lock, before the stop. One question for both answers, so the container that counts as running is the one to start
-# again; never a one-off `run`, which `compose ps --status running` counts too. The name is docker's (compatibility mode: <project>_backend_1).
-bk_read_running_backend() { # sets BACKEND_WAS_RUNNING and, when 1, BACKEND_NAME; refuses on a docker error (that is not "stopped") or two names
+# Read under the lock, before the stop. One question for the state, the name and the image, so the container that is started again and
+# the one whose image is compared or recorded cannot differ. The name is docker's (compatibility mode: <project>_backend_1).
+bk_read_running_backend() { # sets BACKEND_WAS_RUNNING, BACKEND_NAME (the running one), BACKEND_ID (the image; empty with the reason in BACKEND_WHY) and BACKEND_FOUND (the answer of bk_service_image); refuses on a docker error (that is not "stopped") or two running ones
   BACKEND_WAS_RUNNING=0
-  BACKEND_NAME="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" --filter 'label=com.docker.compose.service=backend' \
-    --filter 'label=com.docker.compose.oneoff=False' --filter status=running --format '{{.Names}}')" \
-    || bk_die 'could not read the backend state (docker ps failed); nothing was stopped by this script'
+  BACKEND_FOUND=0
+  bk_service_image backend || BACKEND_FOUND=$?
+  BACKEND_ID="$SVC_IMAGE"
+  BACKEND_WHY="$SVC_WHY"
+  BACKEND_NAME="$SVC_RUNNING"
+  [ "$BACKEND_FOUND" -ne 3 ] || bk_die 'could not read the backend state (docker ps failed); nothing was stopped by this script'
   [ -n "$BACKEND_NAME" ] || return 0
   [[ "$BACKEND_NAME" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] \
-    || bk_die "expected one running backend container of project $PROJECT, found: ${BACKEND_NAME//$'\n'/, }; nothing was stopped by this script"
+    || bk_die "expected one running backend container of project $PROJECT, found: $BACKEND_NAME; nothing was stopped by this script"
   BACKEND_WAS_RUNNING=1
 }
 # The one command that starts the stopped backend container again, for a script to run and to print. By name, because
@@ -227,19 +301,12 @@ bk_pins_image() { # bk_pins_image <pin file> <service>: the image id it names fo
   [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
   printf '%s\n' "$id"
 }
-# Image id (sha256:...) of the container of a compose service, running or not; fails when there is none.
-# With `ok` as second argument the container must also have exited 0 (the last successful migrate run).
-bk_container_image() { # bk_container_image <service> [ok]
-  local cid id code
-  cid="$(bk_dc ps -a -q "$1" 2>/dev/null | head -n 1)" || cid=''
-  [ -n "$cid" ] || return 1
-  if [ "${2:-}" = ok ]; then
-    code="$(docker inspect --format '{{.State.ExitCode}}' "$cid" 2>/dev/null)" || return 1
-    [ "$code" = 0 ] || return 1
-  fi
-  id="$(docker inspect --format '{{.Image}}' "$cid" 2>/dev/null)" || return 1
-  [[ "$id" =~ ^sha256:[A-Za-z0-9]+$ ]] || return 1
-  printf '%s\n' "$id"
+bk_migrate_image() { # the image id of the installed migrate container; fails unless there is one, it can be read, and it ran and exited 0 (one that never ran has the code 0 too)
+  local ended
+  bk_service_image migrate || return 1
+  ended="$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$SVC_ID" 2>/dev/null)" || return 1
+  [ "$ended" = 'exited 0' ] || return 1
+  printf '%s\n' "$SVC_IMAGE"
 }
 
 # --- one maintenance lock per installation (OPS-05) ---
