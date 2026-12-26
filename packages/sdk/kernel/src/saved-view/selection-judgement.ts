@@ -58,7 +58,7 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   if (!support || (!ready && (traversal.kind !== 'pending' || view === null))) return { kind: 'wait', state };
 
   const emptied = state.arrival !== arrival.arrival;
-  const handingOff = ready && (arriving || emptied) && arrival.sidebar === 'arrival';
+  const handingOff = ready && arriving && arrival.sidebar === 'arrival';
   let mismatch = false;
   if (!handingOff && view !== null && compares) {
     const excludeDrill = traversal.kind === 'pending' && view.kind === 'menu-view'
@@ -73,8 +73,8 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   if (!ready) return mismatch ? { kind: 'clear', state, delivery: 'none' } : { kind: 'wait', state };
 
   state.entry = arrival.entry;
-  if (handingOff) return { kind: 'keep', state, delivery: 'none' };
   state.arrival = arrival.arrival;
+  if (handingOff) return { kind: 'keep', state, delivery: 'none' };
   if (selected.id !== null && (view === null || mismatch)) {
     return { kind: 'clear', state, delivery: arriving ? 'consider-default' : 'none' };
   }

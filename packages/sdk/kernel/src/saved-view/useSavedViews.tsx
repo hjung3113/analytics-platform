@@ -598,7 +598,6 @@ function useSavedViewController(
   }, [versions]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
-  const [settledSidebarPick, setSettledSidebarPick] = useState<MyMenuPick | undefined>(undefined);
   const [tick, setTick] = useState(0);
   const readSeq = useRef(0);
   const listWaiters = useRef(new Set<() => void>());
@@ -979,14 +978,7 @@ function useSavedViewController(
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
-    if (id != null) {
-      const currentPick = sidebarPick;
-      void apply(id, 'selected', currentPick).then(outcome => {
-        currentPick?.onOutcome?.(outcome);
-        // The late answer of an earlier pick says nothing about the one on screen now.
-        if (currentPick?.isCurrent()) setSettledSidebarPick(currentPick);
-      });
-    }
+    if (id != null) void apply(id, 'selected', sidebarPick).then(sidebarPick?.onOutcome);
   }, [enabled, blocked, host.scope.status, host.scope.scopeId, sidebarPick, apply]);
   useEffect(() => {
     if (!entry || !entryKey) return;
@@ -1017,7 +1009,7 @@ function useSavedViewController(
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const sidebar = sidebarPick === undefined || sidebarPick === settledSidebarPick ? 'none' : 'arrival';
+  const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
@@ -1040,17 +1032,14 @@ function useSavedViewController(
         : open?.takenBy.has(arrival) === true;
       const untaken = selected && comparisonSupport && sidebar === 'none' && !taken && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
-      // A pick that was given up lets the view behind it come back, but not over panels the person made meanwhile, unless the slot keeps those itself.
-      const givesWay = sidebarPick !== undefined && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null
-        && !(selected?.view.kind === 'menu-view' && panelSlots?.keepsSlot(PANELS_SLOT, PANELS_SLOT, savedPanelsSlot(selected.view, currentScope)[PANELS_SLOT], selected.view.id));
-      const view = taken || givesWay ? null : judgement.delivery === 'restore' ? judgement.view : untaken;
+      const view = judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') resume(view, currentScope);
       else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope });
     }
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, sidebarPick, panelSlots, drillPath, traversal, resumed, defaultOnEntry, key]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry, key]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
