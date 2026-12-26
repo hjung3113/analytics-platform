@@ -180,7 +180,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
 }
 
 type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite' };
-type Held = { kind: 'held'; change: AddressChange; raw: string };
+type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp; hidden?: readonly Pair[] };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {
   kind: 'admitted';
@@ -204,11 +204,13 @@ export type Plan =
     focus?: Focus;
     memos: MemoChange[];
     scroll: boolean;
+    /** Whether this write is a confirmed leave whose accepted destination gives up hidden tab work. */
+    giveUp?: boolean;
     /** Asked once the calls are done: `same` also for a push that the browser dropped. */
     shows: (written: BrowserEntry) => Shows;
     nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
   }
-  | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable' }
+  | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable'; giveUp?: boolean }
   | {
     kind: 'compensate';
     delta: number;
@@ -230,12 +232,13 @@ export function planWrite(entry: MainAddressEntry, asked: WriteRequest, admissio
   const { target, browser, stamping } = admission;
   // A boundary without entry state could not tell the window's entry from the one behind it, so the window opens in place.
   const request: WriteRequest = { ...asked, how: target.changes === 'window' && !stamping ? 'replace' : target.how };
-  if (target.changes === 'side' || target.changes === 'window') return planSideWrite(entry, request, target, admission);
+  const giveUp = request.options.kind === 'confirmed-leave' || request.options.kind === 'failed-pop';
+  if (target.changes === 'side' || target.changes === 'window') return planSideWrite(entry, request, target, admission, giveUp);
   const history = planHistory(entry, request, target, browser, admission);
   return {
     kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
-    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, shows: showsAfter(request, history),
+    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, ...(giveUp && { giveUp }), shows: showsAfter(request, history),
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
@@ -257,7 +260,7 @@ function showsAfter({ how, options }: WriteRequest, { idx }: PushedPosition) {
 const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolean) => (stamping && idx !== null ? withHistoryIdx(state, idx, seg) : state);
 
 /** Only the screens beside the first one or the window over it change: one entry at the same address, on the first screen's step, and nothing of that one is touched. */
-function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, admission: Admitted): Plan {
+function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, admission: Admitted, giveUp: boolean): Plan {
   const { url, hidden, declaresHidden, stamp, window, paired } = target;
   const { browser, stamping } = admission;
   let position: PushedPosition = { idx: entry.idx, seg: entry.seg };
@@ -277,7 +280,7 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, shows: showsAfter(request, position),
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, ...(giveUp && { giveUp }), shows: showsAfter(request, position),
     nextEntry: () => ({ entry: { ...entry, ...position }, memos: [], move: { kind: 'stamp' } }),
   };
 }
@@ -397,7 +400,8 @@ function popFocus(from: string, to: string): PageFocus | undefined {
 type Position = Pick<MainAddressEntry, 'idx' | 'seg'>;
 export type Traversal = { kind: 'idle' | 'undo' | 'closing' } | { kind: 'guarded'; compensating?: number; replaying?: number };
 type Shown = Pick<MainAddressEntry, 'stamp' | 'window' | 'over'>;
-export type BrowserPop = Position & Shown & { url: string; state: unknown; hiddenKeys: readonly string[] };
+/** `loses`: the entry ends unsaved work that its tab keeps. */
+export type BrowserPop = Position & Shown & { url: string; state: unknown; hiddenKeys: readonly string[]; loses?: boolean; keepsTabWork?: 'all' | 'main' };
 export type RewriteOperation = { kind: 'rewrite-arrival' | 'rewrite-legacy'; arrival: Arrival };
 
 export function trackTraversal(traversal: Traversal, patch: { compensating?: number; replaying?: number }): Traversal {
@@ -411,14 +415,14 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
   if (traversal.kind === 'guarded') {
     // Coalesced corrections still complete when they reach the origin (R2-1).
     if (position.idx !== null && position.seg === entry.seg && position.idx === traversal.compensating) return 'compensated';
-    if (position.idx === traversal.replaying) return 'replayed';
+    if (position.idx !== null && position.seg === entry.seg && position.idx === traversal.replaying) return 'replayed';
   }
   return 'fresh';
 }
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), side: besideChange(entry.stamp, browser.stamp) };
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: true }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
 /**

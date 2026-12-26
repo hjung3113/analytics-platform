@@ -33,6 +33,19 @@ vi.mock('@ap/components', async importOriginal => {
 let support: SavedViewSupport = baseSupport;
 let platform: ReturnType<typeof useHostPlatform>;
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
+function usePanelsAfterOpen(options: Parameters<typeof useSavedViewPanels>[0]) {
+  const [handed, setHanded] = useState<{ value: MenuViewPanels | null } | null>(null);
+  useSavedViewPanels({
+    ...options,
+    value: handed ? handed.value : options.value,
+    onOpen: (outcome, viewId) => {
+      setHanded({ value: outcome === 'unreadable' || outcome?.instances?.length === 0 ? null : outcome });
+      options.onOpen(outcome, viewId);
+    },
+  });
+  useLayoutEffect(() => { if (handed) setHanded(null); }, [handed]);
+}
+
 function Probe() { useSavedViewSupport(support); platform = useHostPlatform(); return null; }
 const mount = (store: FakeViewStore | undefined, url = '/', body: ReactNode = <GlobalContextBar />, screenRegistry = registry, adapter?: PlatformAdapter) =>
   mountScreen(store, url, <><Probe />{body}</>, screenRegistry, adapter);
@@ -180,7 +193,7 @@ describe('saved view save blocks', () => {
   const otherReason = '패널 이름을 입력하세요.';
   function Draft({ initial = true }: { initial?: boolean }) {
     const [blocked, setBlocked] = useState(initial);
-    useSavedViewPanels({ value: null, onOpen: () => {}, saveBlocked: blocked ? reason : undefined });
+    usePanelsAfterOpen({ value: null, onOpen: () => {}, saveBlocked: blocked ? reason : undefined });
     return <button type="button" onClick={() => setBlocked(value => !value)}>초안 상태 전환</button>;
   }
   function TableDraft({ readReason }: { readReason: () => string | undefined }) {
@@ -2662,7 +2675,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     const [shown, setShown] = useState(room);
     if (shown !== room) { setShown(room); setState({ value: null, lifetime: {} }); }
     const setValue = (next: typeof edited | null) => setState(now => ({ ...now, value: next }));
-    useSavedViewPanels({ value, lifetime, unsaved: value && 'easy', onOpen: () => setState({ value: null, lifetime: {} }) });
+    usePanelsAfterOpen({ value, lifetime, unsaved: value && 'easy', onOpen: () => setState({ value: null, lifetime: {} }) });
     return <button type="button" onClick={() => setValue(edited)}>패널 바꾸기</button>;
   }
   async function open(view = L1, menus = registry, others: (typeof L1)[] = []) {
@@ -3821,7 +3834,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     function Draft() {
       const [ready, setReady] = useState(false);
       settle = () => setReady(true);
-      useSavedViewPanels({ value: ready ? edited : null, onOpen: () => {}, saveBlocked: ready ? undefined : '초안' });
+      usePanelsAfterOpen({ value: ready ? edited : null, onOpen: () => {}, saveBlocked: ready ? undefined : '초안' });
       return null;
     }
     mount(store, `/?scopeId=MEM&${period}`, <><Draft /><GlobalContextBar /></>);
@@ -3860,5 +3873,30 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await user.click(dialog.getByRole('button', { name: '저장' }));
     await waitFor(() => expect(store.calls).toEqual(['save']));
+  }, 15_000);
+
+  it('a screen that ignores handed panels asks on the first direct save, sends nothing until confirmed, and saves without asking afterwards (#4523, #4745)', async () => {
+    const user = userEvent.setup();
+    const store = createFakeViewStore([L1]);
+    function Fixed() { useSavedViewPanels({ value: edited, onOpen: () => {} }); return null; }
+    mount(store, `/?scopeId=MEM&${period}`, <><Fixed /><GlobalContextBar /></>);
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await user.click(selector());
+    await pick(user, L1.name);
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${L1.name}`));
+    const calls = store.calls.length;
+    const press = overwriteBy(user, 'menu');
+    await press();
+    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+    expect([store.calls.length, store.rows.get(L1.id)]).toEqual([calls, L1]);
+    await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 1, panels: edited }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull());
+    // Next direct save asks nothing and writes the next version.
+    act(() => { platform.setGlobal({ from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }); });
+    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'));
+    await press();
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 2, panels: edited }));
+    expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
   }, 15_000);
 });

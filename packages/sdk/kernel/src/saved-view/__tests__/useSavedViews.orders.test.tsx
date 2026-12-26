@@ -38,7 +38,11 @@ const registry = createRegistry({
 const SUPPORT: SavedViewSupport = { menuId: MENU, menuSchemaVersion: 1, contextKeys: [], pageKeys: ['q'] };
 const session = testSession(['platform:view']);
 const groups = (label: string): TableViewState => ({ groups: { basis: 'b', items: [{ id: 'u:1', label, members: ['m'] }] } });
-const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ id, source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] })) });
+const chartInstance = (id: string, field = 'quantity'): MenuViewPanels['instances'][number] => ({
+  id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [],
+});
+const charts = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => chartInstance(id)) });
+const serializePanels = (panels: MenuViewPanels | null | undefined) => JSON.stringify(panels?.instances ?? []);
 const viewOf = (name: string, q: string) => testSavedView<'menu-view'>({
   id: 'chart', name: 'chart', kind: 'menu-view', menuId: MENU, menuSchemaVersion: 1, context: {}, page: [['q', q]], chartOptions: {}, layout: null, panels: charts(name), tables: { rows: groups(name) },
 });
@@ -48,13 +52,25 @@ let shown: { panels: MenuViewPanels | null; make: (panels: MenuViewPanels | null
 /** The person's own table settings outlive the screen, as the preferences do. */
 let tableKept: TableViewState = {};
 let outlet = true, redraw = () => {};
+/** Separate steps for receiving (`onOpen`) and opening (applying to registered value) handed panels (#4523). */
+let panelsWait = false, pendingPanels: (() => void) | null = null;
+/** What the page has taken via `onOpen` (kept apart from what was handed, also while no page is registered). */
+let takenByPage: string | null = null;
 const listeners = new Set<() => void>();
 const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 
 function Page() {
   const [panels, make] = useState<MenuViewPanels | null>(null);
   const [table, setTable] = useState(tableKept);
-  useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome !== 'unreadable') make(outcome); } });
+  useSavedViewPanels({
+    value: panels,
+    onOpen: outcome => {
+      if (outcome === 'unreadable') return;
+      const open = () => { pendingPanels = null; takenByPage = serializePanels(outcome); make(outcome); };
+      if (panelsWait) pendingPanels = open;
+      else open();
+    },
+  });
   useSavedViewTableState('rows', { value: table, ready: true, apply: value => { tableKept = value; setTable(value); } });
   shown = { panels, make, regroup: value => { tableKept = value; setTable(value); } };
   return null;
@@ -80,14 +96,14 @@ type Part = 'q' | 'p' | 't' | 'c';
 const stored = (store: Store): Record<Part, string> => {
   const row = store.rows.get('chart')!;
   if (row.kind !== 'menu-view') throw new Error('no menu view');
-  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: JSON.stringify(row.panels?.instances.map(({ id }) => id) ?? []), t: JSON.stringify(row.tables ?? {}), c: row.savedScopeId?.startsWith('ELSEWHERE') ? row.savedScopeId : '' };
+  return { q: new URLSearchParams(row.page as [string, string][]).get('q') ?? '', p: serializePanels(row.panels), t: JSON.stringify(row.tables ?? {}), c: row.savedScopeId?.startsWith('ELSEWHERE') ? row.savedScopeId : '' };
 };
-const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id => id.startsWith('made'));
+const madeIn = (panels: string) => (JSON.parse(panels) as MenuViewPanels['instances']).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'confirm', 'refuse', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'saveAs', 'confirm', 'refuse', 'openPrompt', 'answerPrompt', 'unmountPage', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
-  always: ['stored', 'answer', 'lose', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
+  always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
 type Act = (typeof ACTS)[keyof typeof ACTS][number];
 const EVERY: readonly Act[] = Object.values(ACTS).flat();
@@ -101,35 +117,56 @@ async function play(order: readonly Act[]): Promise<string[]> {
   sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
   tableKept = {};
   outlet = true;
+  panelsWait = false;
+  pendingPanels = null;
+  takenByPage = null;
+  let handedPanels: string | null = null;
+  let handoverSeq = 0;
+  let heldPrompt: { over: ReturnType<ReturnType<SavedViews['startSave']>['overwrite']>; version: number; handoverSeq: number; graph: string; record: number; visit: number } | null = null;
+  let pickedAwaitingPanels: { theirs: number; copy: Record<Part, string> } | null = null;
   const wrong: string[] = [];
   /**
    * What each of the two stores holds that somebody else saved and this screen has not shown: single values, and a copy as a whole. `theirs` counts their saves:
    * `own` as of the last own one that went through, `known` as of the last pick or conflict the person saw. `cameWith`: the column groups the screen came with or
    * saved last, and `cameFrom` the whole copy. To have those back is no news to it. `renamed`: case (c). `swapped`: the store took the place of the other, and the record still has the number `at` of the store `from`.
    */
-  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
+  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), saveNew: store.save.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
   const sides = [sideOf(createFakeSavedViewStore([viewOf('one', '1')])), sideOf(createFakeSavedViewStore([viewOf('two', '5')]))] as const;
   let side: ReturnType<typeof sideOf> = sides[0];
   side.entered = true;
-  /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
-  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
-  type Sent = { of: typeof side; press: Press | null; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
+  /** What a store was sent and has not answered: `press` for an overwrite, `saveAs` for a new copy, none for a new name. */
+  type Wrote = 'these' | 'other' | 'none';
+  type Press = { panels: string; wrote: Wrote; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
+  type Sent = { of: typeof side; kind: 'overwrite' | 'saveAs' | 'rename'; press: Press | null; wrote: Wrote; panels: string; record: number; visit: number; sentAddress: string; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
   const waiting: Sent[] = [];
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
   let making: Press | null = null;
-  let heldStart: ReturnType<SavedViews['startSave']> | null = null;
+  let heldStart: { start: ReturnType<SavedViews['startSave']>; graph: string; wrote: Wrote } | null = null;
   let last = '' as string;
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
   for (const of of sides) {
+    of.store.save = draft => new Promise((done, reject) => {
+      if (of !== side) wrong.push('sent Save As to a store that was replaced');
+      const capturedPanels = draft.kind === 'menu-view' ? serializePanels(draft.panels) : '';
+      const wrote: Wrote = draft.kind === 'menu-view' && outlet ? 'these' : 'none';
+      let result: Awaited<ReturnType<Store['save']>>;
+      const sent: Sent = {
+        of, kind: 'saveAs', press: null, wrote, panels: capturedPanels, record, visit, sentAddress: window.location.pathname + window.location.search,
+        stored: false, went: false, done: () => done(result), fail: () => reject(new Error('offline')),
+        store: async () => { sent.stored = true; result = await of.saveNew(draft); sent.went = result.ok; },
+      };
+      waiting.push(sent);
+    });
     of.store.update = (...args) => new Promise((done, reject) => {
       if (of !== side) wrong.push('sent to a store that was replaced');
       const [, patch, { expectedVersion }] = args, press = 'context' in patch ? making : null, { swapped } = of;
       if (press && running('this record').length > 0) wrong.push('sent while an overwrite of the record ran');
+      if (press && waiting.some(other => other.press !== null && other.of === of && other.press.record === record)) wrong.push('two overwrites in flight for one record');
       const judged = !swapped || swapped.from === of.store || (expectedVersion > swapped.at && !swapped.taken);
       let result: Awaited<ReturnType<Store['update']>>;
-      const sent: Sent = { of, press, record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
+      const sent: Sent = { of, kind: press ? 'overwrite' : 'rename', press, wrote: press ? ('panels' in patch ? press.wrote : 'none') : 'none', panels: press?.panels ?? '', record, visit, sentAddress: window.location.pathname + window.location.search, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
         const beforeVersion = of.store.rows.get('chart')!.version;
@@ -174,12 +211,22 @@ async function play(order: readonly Act[]): Promise<string[]> {
   const numberIsHigher = (of: typeof side) => of.swapped !== null && of.swapped.at >= of.store.rows.get('chart')!.version;
   const land = async (sent: Sent) => {
     waiting.splice(waiting.indexOf(sent), 1);
+    const beforeHolder = views.selected?.view.id ?? null;
+    const beforeGraph = outlet ? serializePanels(shown.panels) : null;
+    const beforeGuard = views.unsavedPanels;
+    const saveAsMoved = sent.kind === 'saveAs' && (hidden || sent.visit !== visit || sent.of !== side || sent.sentAddress !== window.location.pathname + window.location.search);
     await act(async () => {
       if (!sent.stored) await sent.store();
-      if (!sent.press && sent.went && !hidden && sent.visit === visit && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
+      if (sent.kind === 'rename' && sent.went && !hidden && sent.visit === visit && sent.record === record && !behind && running('this record').length === 0) sent.of.renamed = false;
       sent.done();
     });
     await quiet();
+    // Table B: a Save As answering after move, hide, return or store swap changes no holder, graph or guard.
+    if (saveAsMoved) {
+      if ((views.selected?.view.id ?? null) !== beforeHolder) wrong.push('moved Save As changed selected holder');
+      if (outlet && serializePanels(shown.panels) !== beforeGraph) wrong.push('moved Save As changed graph');
+      if (views.unsavedPanels !== beforeGuard) wrong.push('moved Save As changed unsavedPanels guard');
+    }
   };
   const lose = async (sent: Sent) => {
     waiting.splice(waiting.indexOf(sent), 1);
@@ -187,7 +234,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       if (!sent.stored) await sent.store();
       if (sent.press) {
         sent.press.lost = true;
-        if (sent.went && sent.press.record === record) behind = true;
+        if (sent.went && (sent.press.record === record || sent.of === side)) behind = true;
       }
       sent.fail();
     });
@@ -199,18 +246,28 @@ async function play(order: readonly Act[]): Promise<string[]> {
     if (closed || running('this record').some(({ press }) => press!.panels !== stored(side.store).p)) begins();
     outlet = withPage;
     visit += 1;
+    handedPanels = stored(side.store).p;
+    takenByPage = null;
     await move(() => { tabs.activate('a', address); });
     hidden = false;
     closed = false;
   };
+  const pageTookHanded = () => outlet && pendingPanels === null && (handedPanels === null || takenByPage === handedPanels || serializePanels(shown.panels) === handedPanels);
   const acts: Record<Act, () => unknown> = {
     edit: () => edit(`e${count}`),
     editToStored: () => edit(stored(side.store).q),
     editBack: () => edit(conditions.at(-2) ?? '1'),
-    make: () => move(() => { shown.make(charts(...(shown.panels?.instances.map(({ id }) => id) ?? []), `made${count}`)); }),
+    make: () => move(() => { shown.make({ version: 1, instances: [...(shown.panels?.instances ?? []), chartInstance(`made${count}`)] }); }),
+    editChart: () => move(() => {
+      const current = shown.panels?.instances ?? [];
+      if (!current.length) return;
+      const [first, ...rest] = current;
+      shown.make({ version: 1, instances: [chartInstance(first!.id, `m${count}`), ...rest] });
+    }),
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || of.renamed || of.swapped !== null || running('another').length > 0, lost: false, confirmedVersion: null };
+      const of = side, handoverPending = outlet && handedPanels !== null && !pageTookHanded();
+      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', wrote: outlet ? 'these' : 'none', known: of.known, record, visit, accepted: behind || handoverPending || of.renamed || of.swapped !== null || running('another').length > 0, lost: false, confirmedVersion: null };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
@@ -227,12 +284,19 @@ async function play(order: readonly Act[]): Promise<string[]> {
           const refused = last === 'conflict';
           if (refused && !mine.accepted && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
           if (mine.record === record && result.ok) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
         });
       }).finally(() => { making = null; });
+    },
+    saveAs: () => {
+      // Sent with isCurrent: () => false so a cancelled Save As never hijacks the selection of the 'chart' record under test, while exercising Table B's cancelled/moved Save As cells.
+      return move(() => { void views.saveAs({ name: `copy-${count}`, kind: 'menu-view', isCurrent: () => false }); });
     },
     confirm: async () => {
       const of = side;
       const runs = running('this record').length > 0;
+      const startGraph = outlet ? serializePanels(shown.panels) : '';
+      const startWrote: Wrote = outlet ? 'these' : 'none';
       let over = views.startSave().overwrite();
       if (over.waiting) {
         const next = await over.waiting;
@@ -241,7 +305,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       }
       const ver = over.loss?.newerCopy?.version ?? null;
       if (ver === null) return;
-      const mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: ver };
+      const mine: Press = { panels: startGraph, wrote: startWrote, known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: ver };
       pressed.push(mine);
       making = mine;
       return move(() => {
@@ -252,6 +316,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
           if (mine.lost) { if (last !== 'unavailable') wrong.push(`a lost press ended as ${last}`); return; }
           if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving', 'newer-copy', 'list-unread'].includes(last)) wrong.push(`a confirmed press ended as ${last}`);
           if (mine.record === record && result.ok) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
         });
       }).finally(() => { making = null; });
     },
@@ -260,12 +325,44 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const over = views.startSave().overwrite();
       void over.loss;
     },
-    holdStart: () => { heldStart = views.startSave(); },
+    openPrompt: async () => {
+      const startGraph = outlet ? serializePanels(shown.panels) : '';
+      let over = views.startSave().overwrite();
+      if (over.waiting) {
+        const next = await over.waiting;
+        await quiet();
+        over = next;
+      }
+      const ver = over.loss?.newerCopy?.version ?? null;
+      if (ver === null) return;
+      heldPrompt = { over, version: ver, handoverSeq, graph: startGraph, record, visit };
+    },
+    answerPrompt: async () => {
+      if (!heldPrompt) return;
+      const prompt = heldPrompt;
+      heldPrompt = null;
+      const of = side;
+      const mine: Press = { panels: prompt.graph, wrote: prompt.graph ? 'these' : 'none', known: of.known, record: prompt.record, visit: prompt.visit, accepted: true, lost: false, confirmedVersion: prompt.version };
+      pressed.push(mine);
+      making = mine;
+      const handoverReplaced = prompt.handoverSeq !== handoverSeq;
+      return move(() => {
+        void prompt.over.save({ confirmedVersion: prompt.version }).then(result => {
+          pressed.splice(pressed.indexOf(mine), 1);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (handoverReplaced && result.ok) wrong.push('accepted stale prompt after replacement handover');
+          if (mine.record === record && result.ok) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
+        });
+      }).finally(() => { making = null; });
+    },
+    unmountPage: () => { if (!outlet) return undefined; outlet = false; return move(() => { redraw(); }); },
+    holdStart: () => { heldStart = { start: views.startSave(), graph: outlet ? serializePanels(shown.panels) : '', wrote: outlet ? 'these' : 'none' }; },
     saveHeld: () => {
       if (!heldStart) return undefined;
-      const start = heldStart;
+      const { start, graph, wrote } = heldStart;
       heldStart = null;
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
+      const of = side, mine: Press = { panels: graph, wrote, known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
       pressed.push(mine);
       making = mine;
       return move(() => {
@@ -274,6 +371,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
           pressed.splice(pressed.indexOf(mine), 1);
           last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
           if (!['saved', 'conflict', 'saving', 'list-unread', 'unavailable'].includes(last)) wrong.push(`a held start ended as ${last}`);
+          if (result.ok && mine.visit === visit) handedPanels = null;
         });
       }).finally(() => { making = null; });
     },
@@ -287,9 +385,33 @@ async function play(order: readonly Act[]): Promise<string[]> {
     return: () => comesBack(true),
     returnFirst: () => comesBack(false),
     page: () => { if (outlet) return undefined; outlet = true; return move(() => { redraw(); }); },
-    pick: async () => { await move(() => { void views.select('chart'); }); picked(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
-    renew: () => { handedAgain(); begins(); return move(() => { listeners.forEach(listener => listener()); }); },
-    scope: () => { handedAgain(); begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
+    deferPanels: () => { panelsWait = true; },
+    applyPanels: async () => {
+      panelsWait = false;
+      if (pendingPanels) await move(() => { pendingPanels?.(); });
+      if (pickedAwaitingPanels && pageTookHanded()) {
+        const { theirs: atPick, copy } = pickedAwaitingPanels;
+        pickedAwaitingPanels = null;
+        side.known = Math.max(side.known, atPick);
+        side.cameWith = copy.t;
+        if (side.theirs === atPick) picked(side);
+      }
+    },
+    pick: async () => {
+      const copy = stored(side.store);
+      const atPick = side.theirs;
+      handedPanels = copy.p;
+      handoverSeq += 1;
+      takenByPage = null;
+      await move(() => { void views.select('chart'); });
+      if (pageTookHanded()) { picked(side); pickedAwaitingPanels = null; }
+      else pickedAwaitingPanels = { theirs: atPick, copy };
+      Object.assign(side, { renamed: false, swapped: null });
+      behind = false;
+      begins();
+    },
+    renew: () => { handedAgain(); handedPanels = stored(side.store).p; handoverSeq += 1; takenByPage = null; begins(); return move(() => { listeners.forEach(listener => listener()); }); },
+    scope: () => { handedAgain(); handedPanels = stored(side.store).p; handoverSeq += 1; takenByPage = null; begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
     rename: async () => { act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); }); await quiet(); },
     theirCondition: () => theirs({ page: [['q', `c${count}`]] }, 'q'),
@@ -317,13 +439,13 @@ async function play(order: readonly Act[]): Promise<string[]> {
     side.unseen = side.unseen.filter(({ part, value }) => part !== 't' || value !== side.cameWith);
     if (JSON.stringify(stored(side.store)) === side.cameFrom) side.unshown = null;
     if (hidden) return;
-    const now: Record<Part, string | null> = { q: q(), p: outlet ? JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []) : null, t: JSON.stringify({ rows: tableKept }), c: null }, held = stored(side.store);
+    const now: Record<Part, string | null> = { q: q(), p: outlet ? serializePanels(shown.panels) : null, t: JSON.stringify({ rows: tableKept }), c: null }, held = stored(side.store);
     side.unseen = side.unseen.filter(({ part, value }) => now[part] !== value);
     if (side.unshown && now.q === held.q && now.p === held.p && (!side.unshown.groups || now.t === held.t || side.cameWith === held.t)) side.unshown = null;
   };
   const run = async (next: Act) => {
     if (hidden ? (ACTS.shown as readonly Act[]).includes(next) : (ACTS.hidden as readonly Act[]).includes(next)) return;
-    if (!outlet && (next === 'make' || next === 'regroup' || next === 'save' || next === 'pick')) return;
+    if (!outlet && (next === 'make' || next === 'editChart' || next === 'regroup' || next === 'save')) return;
     count += 1;
     await acts[next]();
     look();
@@ -340,6 +462,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
   // The person comes back, everything is answered, and one more changed condition is saved.
   await run('return');
   await run('page');
+  await run('applyPanels');
   while (waiting.length > 0) await run('answer');
   await run('edit');
   await run('save');
@@ -495,6 +618,16 @@ describe('an overwrite in generated orders (#4523)', () => {
 
   it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: LOADED }, async seed => {
     expect(await playAll(drawnOrders(seed, 200))).toEqual({ played: 200, failed: '' });
+  });
+
+  it('catches late-registration loss, pick-before-registration loss, and chart setting loss', { timeout: LOADED }, async () => {
+    const targeted: readonly (readonly Act[])[] = [
+      ['make', 'edit', 'save', 'stored', 'edit', 'leave', 'returnFirst', 'deferPanels', 'page', 'answer', 'save'],
+      ['make', 'editChart', 'save', 'stored', 'edit', 'leave', 'returnFirst', 'deferPanels', 'page', 'answer', 'save'],
+      ['leave', 'returnFirst', 'theirPanels', 'pick', 'deferPanels', 'page', 'save'],
+      ['edit', 'save', 'leave', 'deferPanels', 'return', 'save'],
+    ];
+    expect(await playAll(targeted)).toEqual({ played: targeted.length, failed: '' });
   });
 
   it('an older start answered after a newer save does not drop the newer saved chart (C1)', { timeout: LOADED }, async () => {

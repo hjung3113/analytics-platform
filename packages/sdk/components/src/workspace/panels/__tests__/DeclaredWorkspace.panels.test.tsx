@@ -624,6 +624,13 @@ describe('the declaration', () => {
     declaredWorkspace({ ...declaration, panels: PANELS, bodies, added: [] });
     // @ts-expect-error -- a layout names roles, as in `workspace()`
     declaredWorkspace({ ...declaration, panels: PANELS, bodies, layout: tabs('storeBar') });
+    // Paired depth / depthOf options: both absent, depth-only, and paired depth+depthOf compile; depthOf alone fails.
+    declaredWorkspace({ ...declaration, panels: PANELS, bodies });
+    declaredWorkspace({ ...declaration, panels: PANELS, bodies, depth: 1 });
+    declaredWorkspace({ ...declaration, panels: PANELS, bodies, depth: 1, depthOf: () => 1 });
+    declaredWorkspace({ ...declaration, panels: PANELS, bodies, depth: undefined, depthOf: () => 1 });
+    // @ts-expect-error -- `depthOf` requires `depth`
+    declaredWorkspace({ ...declaration, panels: PANELS, bodies, depthOf: () => 1 });
     expect(within(document.body).queryByRole('alert')).toBeNull();
   });
 });

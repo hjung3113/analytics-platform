@@ -55,19 +55,18 @@ export function createRecentScreens() {
 }
 export type RecentScreensStore = ReturnType<typeof createRecentScreens>;
 
-/** One record per place, kept while the place is not shown. `forget` empties one, and all of them without a key. */
+/** One record per place of a live tab, kept while it is not shown. `platform/tab-memory.ts` says when one ends; `forget` empties it. */
 export function createRecentPlaces() {
   const places = new Map<string, RecentScreensStore>();
+  const keyOf = (place: 'main' | 'side', tab: string) => `${place}:${tab}`;
   return {
-    of(key: string): RecentScreensStore {
+    of(place: 'main' | 'side', tab: string): RecentScreensStore {
+      const key = keyOf(place, tab);
       const held = places.get(key) ?? createRecentScreens();
       places.set(key, held);
       return held;
     },
-    forget(key?: string) {
-      if (key !== undefined) places.get(key)?.clear();
-      else for (const place of places.values()) place.clear();
-    },
+    forget(place: 'main' | 'side', tab: string) { places.get(keyOf(place, tab))?.clear(); },
   };
 }
 

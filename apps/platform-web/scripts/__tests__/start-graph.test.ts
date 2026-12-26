@@ -87,6 +87,7 @@ describe('findStartOffenders (#4380)', () => {
     // #4639: the words of those parts load with them.
     ['shell condition bar', '/repo/packages/sdk/shell/src/context/text.ts'],
     ['saved views', '/repo/packages/sdk/shell/src/saved-view/text.ts'],
+    ['saved views', '/repo/packages/sdk/components/src/saved-view/text.ts'],
     ['module screen frame', '/repo/packages/sdk/shell/src/routing/moduleText.ts'],
     ['board destination dialog', '/repo/packages/sdk/shell/src/board/OpenInBoardDialog.tsx'],
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],

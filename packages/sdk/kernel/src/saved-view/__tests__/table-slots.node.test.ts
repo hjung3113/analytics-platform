@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { deliverPanels, receiptOf } from '../panel-receipt';
 import { createViewSlotStore } from '../table-slots';
 
 it('collects the latest registration, applies to all, and never reapplies a consumed key on remount', () => {
@@ -50,4 +51,34 @@ it.each([
   screen.register('tables', 'raw', { value: 'first', apply, ...first });
   screen.register('tables', 'raw', { value: 'second', apply, ...second });
   expect(screen.capture('tables')).toEqual(stored === undefined ? {} : { raw: stored });
+});
+
+it('settles a handed callback when the screen replaces its lifetime even if its registered value differs (#4523)', () => {
+  const screen = createViewSlotStore().screen('home');
+  let value: unknown = null;
+  let lifetime: object = {};
+  const handed = vi.fn();
+  screen.register('panels', 'panels', {
+    get value() { return value; },
+    get lifetime() { return lifetime; },
+    apply: () => { value = { version: 1, instances: [] }; lifetime = {}; },
+  });
+  screen.apply('v', { panels: { panels: { version: 1, instances: [{ id: 'a' }] } } }, handed);
+  screen.changed();
+  expect(handed).toHaveBeenCalledExactlyOnceWith('applied');
+});
+
+it('takeSave returns null only when no registration matches, and false when a matching slot lacks a receiver (#4523)', () => {
+  const screen = createViewSlotStore().screen('home');
+  const lifetime = {};
+  const answer = { lifetime, viewId: 'v', stored: null, opens: false };
+  // No matching registration -> null
+  expect(screen.takeSave('panels', 'panels', answer)).toBeNull();
+  // Matching registration without takeSave -> false (must not fall back to kept work)
+  screen.register('panels', 'panels', { value: null, lifetime, apply: () => {} });
+  expect(screen.takeSave('panels', 'panels', answer)).toBe(false);
+  const work = vi.fn(() => true);
+  const receipt = receiptOf({ source: 'screen', graph: null, read: { value: null, lifetime, isCurrent: () => true } })!;
+  expect(deliverPanels(receipt, { viewId: 'v', opens: false }, { slots: screen, work, unmovedHost: () => true })).toBe(false);
+  expect(work).not.toHaveBeenCalled();
 });

@@ -69,6 +69,12 @@ type AddressEnvironment = WriteEnvironment & {
   admitsPick: (pick: MainCommitOptions['myMenuPick']) => boolean;
   settlePick: (pick: MainCommitOptions['myMenuPick'], keeps: boolean) => void;
   dropPick: () => void;
+  /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
+  losesWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => boolean;
+  /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+  keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
+  /** Marks kept work that an agreed move would end as given up before the move runs. */
+  giveUpWork?: (url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => void;
 };
 
 type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
@@ -170,7 +176,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false } = {}) {
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
@@ -184,6 +190,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     applyMemos(plan.memos, env.originProofs);
     // The stamp, the window, what it is over and the pair were taken from the browser's entry when that was written or arrived at.
     entry = { ...plan.entry, stamp: entry.stamp, window: entry.window, over: entry.over, paired: entry.paired, ...(plan.move.kind === 'traversal' && { traversed: plan.entry.arrival.generation }) };
+    if (giveUp) env.giveUpWork?.(entry.arrival.url, entry.stamp, entry.arrival.hidden);
     switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
@@ -272,10 +279,12 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const asked = prepareWrite(from, request, raw, env);
     const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
+    const loses = env.losesWork?.(url, asked.stamp, asked.hidden) === true;
+    const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
     const shownUrl = readEntry(location).url;
-    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), side: beside && options.opens ? { ...beside, opens: true } : beside };
+    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), ...(loses && { loses: true }), ...(keepsTabWork && { keepsTabWork }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
-    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
+    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
 
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
     // asked for no longer holds, so the write is refused and named rather than fitted to the new entry.
@@ -353,7 +362,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll });
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp });
         plan.onWritten?.();
         return true;
       }
@@ -388,7 +397,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const record = idx === null || step === undefined ? undefined : memos.origin(step, { url: arrived.url, owner: env.originProofs });
         const arrival = planPopArrival(from, { idx, seg, stamp, window, over }, arrived, record, { ...env, generation: Symbol() });
         countMove('another');
-        accept(arrival, env);
+        accept(arrival, env, { giveUp: plan.giveUp });
         return false;
       }
       case 'compensate': {
@@ -450,13 +459,16 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return { kind: 'none' };
       case 'replayed':
         traversal = trackTraversal(traversal, { replaying: undefined });
-        return { kind: 'arrive', idx };
+        return { kind: 'arrive', idx, giveUp: true };
       case 'fresh': {
         const from = seen();
         if (isWindowMove(from, position)) return { kind: 'arrive', idx };
         const { url: read, window } = readEntry(location);
         const url = read ?? '';
-        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp: seenTab(readTabStamp(state)), window, over: readOver(state) };
+        const stamp = seenTab(readTabStamp(state));
+        const hiddenKeys = env.hiddenKeysFor(url);
+        const arrived = readArrival(url, state, hiddenKeys);
+        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: env.losesWork?.(arrived.url, stamp, arrived.hidden) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }

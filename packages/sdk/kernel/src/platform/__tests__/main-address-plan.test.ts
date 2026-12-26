@@ -59,7 +59,8 @@ const record: OriginRecord = {
 it.each<{ name: string; position: Pick<BrowserPop, 'idx' | 'seg'>; tracker: Traversal; result: string }>([
   { name: 'compensating index in the same segment', position: entry, tracker: { kind: 'guarded', compensating: idx }, result: 'compensated' },
   { name: 'compensating index in another segment', position: { idx, seg: 'foreign' }, tracker: { kind: 'guarded', compensating: idx }, result: 'fresh' },
-  { name: 'replaying index', position: browser, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'replayed' },
+  { name: 'replaying index in the same segment', position: browser, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'replayed' },
+  { name: 'replaying index in another segment', position: { idx: destinationIndex, seg: 'foreign' }, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'fresh' },
   { name: 'idle tracker', position: browser, tracker: { kind: 'idle' }, result: 'fresh' },
 ])('settles a pop with $name as $result', ({ position, tracker, result }) => {
   expect(settlePop(entry, position, tracker)).toBe(result);
