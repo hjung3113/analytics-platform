@@ -37,6 +37,7 @@ import { formatCount } from '../../../lib/format/count';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
+import { useOutsideRowClose } from '../../../lib/host/useOutsideRowClose';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { FindingDto } from '@ap/feature-shared';
@@ -101,9 +102,9 @@ export function FindingsScreen({ capability = 'finding.read', renderDetail, rend
   // Stale/invalid `selected` (deleted, or filtered away): once the list has
   // settled (loaded, no refetch in flight), replace-drop it so Back is not trapped
   // in the invalid URL. While loading or refetching, or when the list failed, the
-  // deep-linked selection is kept.
-  const reconcileSelection = React.useCallback((): void => {
-    write((previous) => ({ ...previous, selected: undefined }), { replace: true });
+  // deep-linked selection is kept. `guard` asks first when the detail holds written text.
+  const reconcileSelection = React.useCallback(({ guard }: { guard: boolean }): void => {
+    write((previous) => ({ ...previous, selected: undefined }), { replace: true, guard });
   }, [write]);
 
   const resetFilters = React.useCallback((): void => {
@@ -170,7 +171,7 @@ function FindingsListShell({
   renderDetail: FindingsScreenProps['renderDetail'];
   renderDetailInPlace: boolean;
   onSelect: (id: string) => void;
-  onSelectionReconciled: () => void;
+  onSelectionReconciled: (options: { guard: boolean }) => void;
   onResetFilters: () => void;
 }): React.ReactElement {
   const { hostCarriesReturn } = useHostSeam();
@@ -306,13 +307,19 @@ function FindingsListShell({
     [teamsQuery.data],
   );
 
+  const settleSelection = useOutsideRowClose({ selectedId, managedSystemId, close: onSelectionReconciled });
   React.useEffect(() => {
     if (!listQuery.isSuccess || listQuery.isFetching || !scopeVerified || selectedId === null) return;
+    // A Finding that is gone has no form left to ask about.
+    if (selectedQuery.error instanceof ApiError && selectedQuery.error.status === 404) {
+      onSelectionReconciled({ guard: false });
+      return;
+    }
     const item = selectedQuery.data;
+    if (item === undefined) return;
+    const outsideSystem = managedSystemId !== undefined && item.primary_managed_system_id !== managedSystemId;
     const filteredOut =
-      item !== undefined &&
-      ((managedSystemId !== undefined && item.primary_managed_system_id !== managedSystemId) ||
-        (assignment === 'unassigned' &&
+      ((assignment === 'unassigned' &&
           (item.owner_actor_id !== null || item.owner_team_id !== null)) ||
         (assignment === 'assigned' &&
           item.owner_actor_id === null &&
@@ -333,11 +340,11 @@ function FindingsListShell({
                 link.relation_type === 'requested_task' &&
                 link.status === 'active',
             ))));
-    if (
-      (selectedQuery.error instanceof ApiError && selectedQuery.error.status === 404) ||
-      filteredOut
-    )
-      onSelectionReconciled();
+    settleSelection(
+      outsideSystem || filteredOut
+        ? { system: outsideSystem, filter: JSON.stringify([assignment, status, analyticsAreaId, execution]) }
+        : null,
+    );
   }, [
     listQuery.isSuccess,
     listQuery.isFetching,
@@ -352,6 +359,7 @@ function FindingsListShell({
     execution,
     assignment,
     onSelectionReconciled,
+    settleSelection,
   ]);
 
   const detailPanel = renderDetail(selectedId, {

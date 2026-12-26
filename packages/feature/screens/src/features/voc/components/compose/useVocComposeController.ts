@@ -352,6 +352,7 @@ export function useVocComposeController({
     hasAttachmentErrors,
     attachmentLimitExceeded,
     attachmentQueue,
+    dirty,
     uploadEditorAttachment,
     setAttachmentIds,
     setAttachmentsUploading,

@@ -266,6 +266,33 @@ describe('bulk change', () => {
     const cached = client.getQueryData<{ id: string; voc_create_mode: string; updated_at: string }[]>(['managed-systems', 'voc-permissions']);
     expect(cached?.find(s => s.id === A)).toMatchObject({ voc_create_mode: 'restricted', updated_at: '2026-11-01T00:00:09.000Z' });
   });
+
+  it('#4801 5: uses unconfirmed wording for unknown rows (5xx and non-proving after-unknown) while keeping mapped error for confirmed 4xx and blocked reasons', async () => {
+    const { result } = await setup();
+    const request = result.current.batch.prepare(A, 'open');
+
+    // 5xx -> unknown with unconfirmed wording.
+    answer = () => json({ code: 'internal.unexpected', message: 'boom' }, 500);
+    let outcome: unknown;
+    await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'first' }); });
+    expect(outcome).toEqual({ kind: 'unknown', message: '저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.' });
+
+    // Non-proving after-unknown (403) -> unknown with unconfirmed wording.
+    answer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+    await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
+    expect(outcome).toEqual({ kind: 'unknown', message: '저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.' });
+
+    // Confirmed 4xx refusal -> refused with mapped error (NOT unconfirmed wording).
+    answer = () => json({ code: 'validation.failed', message: 'bad' }, 422);
+    await act(async () => { outcome = await result.current.batch.send(result.current.batch.prepare(B, 'open'), { signal: new AbortController().signal, attempt: 'first' }); });
+    expect(outcome).toMatchObject({ kind: 'refused' });
+    expect((outcome as { message: string }).message).not.toBe('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
+
+    // Page-refused after-unknown (read failed -> blocked(UNREAD)) keeps its own reason.
+    readFails = true;
+    await act(async () => { outcome = await result.current.batch.send(request, { signal: new AbortController().signal, attempt: 'after-unknown' }); });
+    expect(outcome).toEqual({ kind: 'unknown', message: '시스템의 현재 등록 모드를 확인하지 못했습니다.' });
+  });
 });
 
 describe('undo', () => {

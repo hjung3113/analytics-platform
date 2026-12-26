@@ -82,6 +82,7 @@ describe('TokenIssueDrawer session-expiry draft (#1887)', () => {
     const user = await openIssue();
     await user.type(screen.getByLabelText('토큰 이름'), '새 토큰');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '취소' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
     snapshotSessionDrafts('u1');
     expect(draftKeys()).toEqual([]);
   });
