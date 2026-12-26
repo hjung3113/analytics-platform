@@ -1545,13 +1545,6 @@ describe('dock renderer: pending focus hand-offs respect user focus moves (#4834
         for (const [id] of batch) held.delete(id);
         act(() => { for (const [, item] of batch) item.run(); });
       },
-      flushFirst(delay?: number) {
-        const entry = Array.from(held.entries()).find(([, item]) => delay === undefined || item.delay === delay);
-        if (!entry) return false;
-        held.delete(entry[0]);
-        act(() => { entry[1].run(); });
-        return true;
-      },
       restore() { capturing = false; spy.mockRestore(); clearSpy.mockRestore(); },
     };
   }
