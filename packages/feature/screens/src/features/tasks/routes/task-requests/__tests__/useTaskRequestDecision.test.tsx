@@ -178,8 +178,105 @@ describe('useTaskRequestDecision success toast', () => {
     expect(result.current.dialog).toMatchObject({ action: 'reject', value: '검토 메모' });
 
     rerender({ item: { ...taskRequest } });
+    expect(result.current.dialog).toMatchObject({ action: 'reject', value: '검토 메모' });
+    expect(result.current.isSubmitting).toBe(false);
+  });
+
+  it.each([
+    ['approve', 'approved', () => api.approveTaskRequest],
+    ['reject', 'rejected', () => api.rejectTaskRequest],
+    ['request-more-evidence', 'needs_more_evidence', () => api.requestMoreEvidenceForTaskRequest],
+  ] as const)('keeps text and 409 error and blocks submit after refetch delivers a decided DTO of the same id (%s)', async (action, nextStatus, getMock) => {
+    const mock = getMock();
+    mock.mockReset().mockRejectedValue(new ApiError(409, { code: 'conflict.stale_write', message: 'x' }));
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    const { result, rerender } = renderHook(
+      ({ item }: { item: TaskRequestDto }) =>
+        useTaskRequestDecision({
+          item,
+          currentActorId: '60000000-0000-0000-0000-000000000006',
+          currentRole: 'admin',
+        }),
+      {
+        initialProps: { item: taskRequest },
+        wrapper: ({ children }: PropsWithChildren) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    act(() => {
+      if (action === 'approve') result.current.approve();
+      else if (action === 'reject') result.current.reject();
+      else result.current.requestEvidence();
+    });
+    act(() => result.current.changeValue('작성한 결정 사유'));
+    submitDecision(result.current);
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    const keys = spy.mock.calls.map((c) => JSON.stringify(c[0]?.queryKey));
+    expect(keys).toContain(JSON.stringify(['task-requests']));
+    expect(keys).toContain(JSON.stringify(['task-request']));
+    const errorMessage = result.current.dialog?.error;
+    expect(errorMessage).toBeTruthy();
+
+    // Refetch returns a new DTO of the SAME request id that is already decided.
+    rerender({ item: { ...taskRequest, status: nextStatus } });
+    expect(result.current.dialog).toMatchObject({
+      requestId: taskRequest.id,
+      action,
+      value: '작성한 결정 사유',
+      error: errorMessage,
+      blocked: true,
+    });
+
+    // Re-submitting is blocked.
+    submitDecision(result.current);
+    expect(mock).toHaveBeenCalledTimes(1);
+
+    // Switching to a different request id clears everything.
+    rerender({ item: { ...taskRequest, id: '60000000-0000-0000-0000-000000000099' } });
     expect(result.current.dialog).toBeNull();
     expect(result.current.isSubmitting).toBe(false);
+  });
+
+  it('does not release a pending submit when a refetch arrives for the same request id', async () => {
+    let resolvePending!: (value: TaskRequestDto) => void;
+    api.rejectTaskRequest.mockReset().mockImplementation(
+      () => new Promise<TaskRequestDto>((resolve) => { resolvePending = resolve; }),
+    );
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result, rerender } = renderHook(
+      ({ item }: { item: TaskRequestDto }) =>
+        useTaskRequestDecision({
+          item,
+          currentActorId: '60000000-0000-0000-0000-000000000006',
+          currentRole: 'admin',
+        }),
+      {
+        initialProps: { item: taskRequest },
+        wrapper: ({ children }: PropsWithChildren) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+
+    act(() => result.current.reject());
+    act(() => result.current.changeValue('진행 중 사유'));
+    submitDecision(result.current);
+    expect(result.current.isSubmitting).toBe(true);
+    await waitFor(() => expect(api.rejectTaskRequest).toHaveBeenCalledTimes(1));
+
+    // A background refetch arrives with a new object for the same request id.
+    rerender({ item: { ...taskRequest } });
+    expect(result.current.isSubmitting).toBe(true);
+    submitDecision(result.current);
+    expect(api.rejectTaskRequest).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      resolvePending({ ...taskRequest, status: 'rejected' });
+    });
+    await waitFor(() => expect(result.current.isSubmitting).toBe(false));
   });
 
   describe('Idempotency-Key and error handling (#1888)', () => {

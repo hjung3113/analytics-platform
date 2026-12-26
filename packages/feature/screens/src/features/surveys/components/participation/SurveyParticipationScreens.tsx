@@ -32,7 +32,8 @@ import { type RespondentAnswer, RespondentQuestion } from '../respond/Respondent
 import { getVisibleRespondentQuestions } from '../respond/branching';
 import { countNonEmptyRespondentAnswers } from '../respond/progress';
 import { useSurveyManageAnySystemGate } from '../../routes/SurveyPermissionGate';
-import { RereadFailedNotice, rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
+import { RereadFailedNotice } from '../../../../components/RereadFailedNotice';
+import { rereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
 
 type Variant = 'page' | 'embedded';
 const MANAGEMENT_PATH = '/surveys';
@@ -398,6 +399,10 @@ export function RespondSurveyScreen({
     if (Object.keys(fieldErrors).length > 0) setFieldErrors({});
     if (validationSummary !== null) setValidationSummary(null);
   }
+  const resetSubmit = submit.reset;
+  React.useEffect(() => {
+    if (form.isError && !form.data && submit.isError) resetSubmit();
+  }, [form.isError, form.data, submit.isError, resetSubmit]);
 
   const closedOnSubmit =
     submit.error instanceof ApiError &&
@@ -408,6 +413,7 @@ export function RespondSurveyScreen({
       : null;
 
   function send(): void {
+    if (closedOnSubmit !== null) return;
     const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
     setFieldErrors(validation.errors);
     if (validation.body.answers.length === 0) {
@@ -425,8 +431,8 @@ export function RespondSurveyScreen({
   const surface = useFormSurface({
     values: null,
     dirty: countNonEmptyRespondentAnswers(allQuestions, answers) > 0,
-    // Only while the form is on screen: a sent response, a closed survey or a refused read has nothing left to lose.
-    active: form.data !== undefined && !submit.isSuccess && closedOnSubmit === null,
+    // Only while the form is on screen: a sent response or a refused read has nothing left to lose.
+    active: form.data !== undefined && !submit.isSuccess,
     // The page moves the focus itself.
     modal: true,
     onSubmit: send,
@@ -504,16 +510,9 @@ export function RespondSurveyScreen({
     );
   }
 
-  if (closedOnSubmit) {
-    return (
-      <RespondentPageMessage
-        variant={variant}
-        message={errorMapper(closedOnSubmit.envelope).message}
-      />
-    );
-  }
   const submitError = submit.isError
-    ? submit.error instanceof ApiError && submit.error.status === 422
+    ? submit.error instanceof ApiError &&
+      (submit.error.status === 422 || closedOnSubmit !== null)
       ? errorMapper(submit.error.envelope).message
       : mapUnknownError(submit.error).message
     : null;
@@ -569,7 +568,7 @@ export function RespondSurveyScreen({
                       const { [question.id]: _removed, ...rest } = current;
                       return rest;
                     });
-                    if (submit.isError) submit.reset();
+                    if (submit.isError && closedOnSubmit === null) submit.reset();
                   }}
                 />
                 {fieldErrors[question.id] !== undefined && (
@@ -591,7 +590,7 @@ export function RespondSurveyScreen({
                   countNonEmptyRespondentAnswers(visibleQuestions, answers),
                 )}
               </span>
-              <Button type="submit" disabled={submit.isPending}>
+              <Button type="submit" disabled={submit.isPending || closedOnSubmit !== null}>
                 {SURVEY_PARTICIPATION_COPY.submit}
               </Button>
             </footer>

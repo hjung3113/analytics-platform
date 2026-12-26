@@ -1,7 +1,6 @@
 import { RequestAccessButton } from '../../../admin/public';
 import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
-import { FindingRequestTaskDraftHost } from '../../../findings/components/FindingDetail/FindingRequestTaskDraftHost';
-import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
+import { FindingRequestTaskDraftHost, useFindingDetail } from '../../../findings/public';
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';

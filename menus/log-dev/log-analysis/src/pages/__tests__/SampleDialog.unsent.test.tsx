@@ -121,6 +121,8 @@ describe('a new investigation', () => {
 
   it('another saved Source asks before it replaces a typed owner or file list, and keeps the title', async () => {
     await mount();
+    // Create a prior Platform history entry so Back moves to a different address.
+    expect(await leaves()).toBe(false);
     type('조사 이름', '작성 중');
     await pick('a');
     type('Source 소유자', 'a, 직접 고침');
@@ -133,6 +135,14 @@ describe('a new investigation', () => {
     await waitFor(() => expect(field('Source 소유자').value).toBe('b'));
     expect(field(/파일 참조/).value).toBe(`b.log\t${'a'.repeat(64)}`);
     expect(field('조사 이름').value).toBe('작성 중');
+
+    // Remaining investigation name is still guarded for reload, Back and another screen (C13).
+    const beforeUnload = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(beforeUnload);
+    expect(beforeUnload.defaultPrevented).toBe(true);
+    window.history.back();
+    await waitFor(() => expect(screen.queryByText('이동 확인')).not.toBeNull());
+    expect(await leaves()).toBe(true);
   });
 
   it('another saved Source asks nothing over copied values', async () => {

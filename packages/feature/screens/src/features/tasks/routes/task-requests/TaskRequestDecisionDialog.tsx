@@ -25,6 +25,7 @@ export interface DecisionDialogState {
   value: string;
   error: string | null;
   reasonInvalid?: boolean;
+  blocked?: boolean;
 }
 
 export function TaskRequestDecisionDialog({
@@ -247,7 +248,7 @@ export function TaskRequestDecisionDialog({
           <form
             {...surface.formProps}
             onSubmit={(event) => {
-              if (isSubmitting || successfulClose) {
+              if (isSubmitting || successfulClose || liveDialog?.blocked) {
                 event.preventDefault();
                 return;
               }
@@ -301,7 +302,7 @@ export function TaskRequestDecisionDialog({
               </Button>
               <Button
                 type="submit"
-                disabled={successfulClose}
+                disabled={successfulClose || Boolean(liveDialog?.blocked)}
                 aria-busy={isSubmitting}
                 aria-disabled={isSubmitting || undefined}
               >

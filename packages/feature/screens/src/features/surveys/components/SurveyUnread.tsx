@@ -1,7 +1,7 @@
 // What the Survey screens (builder, results, follow-up) show in place of a read that left nothing to show. A read that failed over an
 // answer is no case for these: the screen stays, and the gate tells it (`failure` of `SurveyPermissionGate`).
 
-import type { RereadFailure } from '../../voc/components/detail/RereadFailedNotice';
+import type { RereadFailure } from '../../../components/RereadFailedNotice';
 import { ListStateMessage } from '../../../components/ListStateMessage';
 import { isPermissionDenied } from '../../../lib/api/types';
 import { SURVEY_READ_COPY } from '../../../lib/copy/survey-read';

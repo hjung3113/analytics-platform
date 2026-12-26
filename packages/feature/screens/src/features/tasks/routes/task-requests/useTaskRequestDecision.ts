@@ -68,7 +68,7 @@ export function useTaskRequestDecision({
   const [decisionDialog, setDecisionDialog] = React.useState<DecisionDialogState | null>(null);
   const [isDecisionSubmitting, setIsDecisionSubmitting] = React.useState(false);
   const decisionSubmittingRef = React.useRef(false);
-  const lastItemRef = React.useRef(item);
+  const lastItemIdRef = React.useRef(item.id);
   // One Idempotency-Key per open dialog until success, so a retry after a lost response replays the same request.
   const keyRef = React.useRef<string | null>(null);
   // The last submitted action + normalized body. A retry reuses the key only for an identical payload (a lost response must
@@ -76,14 +76,14 @@ export function useTaskRequestDecision({
   const sentRef = React.useRef<string | null>(null);
 
   React.useEffect(() => {
-    if (lastItemRef.current === item) return;
-    lastItemRef.current = item;
+    if (lastItemIdRef.current === item.id) return;
+    lastItemIdRef.current = item.id;
     keyRef.current = null;
     sentRef.current = null;
     setDecisionDialog(null);
     setIsDecisionSubmitting(false);
     decisionSubmittingRef.current = false;
-  }, [item]);
+  }, [item.id]);
 
   // The open decision and its typed reason are kept across a session expiry (#1887) and reopen for the same request.
   const { discard: discardDraft } = useFormDraftAcrossExpiry({
@@ -117,6 +117,23 @@ export function useTaskRequestDecision({
   const canApprove = canApproveTaskRequest(item.status);
   const canReject = canRejectTaskRequest(item.status);
   const canRequestEvidence = canRequestEvidenceForTaskRequest(item.status);
+  const decisionBlocked =
+    decisionDialog !== null &&
+    decisionDialog.requestId === item.id &&
+    ((decisionDialog.action === 'approve' && !canApprove) ||
+      (decisionDialog.action === 'reject' && !canReject) ||
+      (decisionDialog.action === 'request-more-evidence' && !canRequestEvidence));
+  const dialog: DecisionDialogState | null =
+    decisionDialog === null
+      ? null
+      : decisionBlocked
+        ? {
+            ...decisionDialog,
+            blocked: true,
+            error: decisionDialog.error ?? TASK_REQUEST_COPY.decisionComplete,
+            reasonInvalid: decisionDialog.error !== null ? (decisionDialog.reasonInvalid ?? false) : false,
+          }
+        : decisionDialog;
 
   const decisionMutation = useMutation<
     TaskRequestDto,
@@ -215,7 +232,7 @@ export function useTaskRequestDecision({
 
   function submitDecision(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    if (!decisionDialog || decisionSubmittingRef.current) return;
+    if (!decisionDialog || decisionSubmittingRef.current || decisionBlocked) return;
     const value = decisionDialog.value.trim();
     const error = decisionReasonError(decisionDialog.action, isSelfApproval, value);
     if (error) {
@@ -238,7 +255,9 @@ export function useTaskRequestDecision({
   }
 
   function changeValue(value: string): void {
-    setDecisionDialog((current) => (current ? { ...current, value, error: null } : current));
+    setDecisionDialog((current) =>
+      current ? { ...current, value, error: decisionBlocked ? current.error : null } : current,
+    );
   }
 
   function close(): void {
@@ -248,7 +267,7 @@ export function useTaskRequestDecision({
   }
 
   return {
-    dialog: decisionDialog,
+    dialog,
     isSubmitting: isDecisionSubmitting,
     isPending: decisionMutation.isPending,
     result: decisionMutation.data ?? null,

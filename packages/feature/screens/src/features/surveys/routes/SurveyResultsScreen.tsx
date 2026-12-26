@@ -6,7 +6,7 @@ import { ReadFailed, SurveyUnread, useSurveyUnread } from '../components/SurveyU
 import { SurveyPermissionDeniedState } from '../components/results/SurveyPermissionDeniedState';
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { SurveyResultsSummary } from '../components/results/SurveyResultsSummary';
-import { RereadFailedNotice, type RereadFailure } from '../../voc/components/detail/RereadFailedNotice';
+import { RereadFailedNotice, type RereadFailure } from '../../../components/RereadFailedNotice';
 import { useSurveyWritePending } from '../hooks/useSurveyWritePending';
 import { useSurveyResultsController } from '../hooks/useSurveyResultsController';
 import { mapUnknownError } from '../../../lib/api/errorMapper';

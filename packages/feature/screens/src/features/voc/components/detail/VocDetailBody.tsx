@@ -191,6 +191,7 @@ export function VocDetailBody({
             evidenceSummaryDefault={vocEvidenceSummaryDefault(voc)}
             isSubmitting={requestTaskIsPending}
             source={{ type: 'voc', id: vocId }}
+            discard={closeGuard.nestedDiscardRef}
             onClose={closeRequestTaskDraft}
             onSubmit={handleRequestTaskSubmit}
           />
@@ -281,6 +282,7 @@ export function VocDetailBody({
   const overlays = (
     <>
       <DirtyConfirmation open={dirtyConfirmOpen} onConfirm={confirmClose} onCancel={cancelClose} />
+      {closeGuard.guard}
       <CreateFindingModal
         vocId={vocId}
         managedSystemId={voc.primary_managed_system_id}

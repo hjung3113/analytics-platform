@@ -46,10 +46,8 @@ vi.mock('../../../admin/public', () => ({
     </button>
   ),
 }));
-vi.mock('../../../findings/components/FindingDetail/FindingRequestTaskDraftHost', () => ({
+vi.mock('../../../findings/public', () => ({
   FindingRequestTaskDraftHost: () => null,
-}));
-vi.mock('../../../findings/hooks/useFindingDetail', () => ({
   useFindingDetail: () => ({ data: undefined, isError: false, isFetching: false }),
 }));
 vi.mock('../../components/results/CreateFindingDraftPanel', () => ({

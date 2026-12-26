@@ -139,12 +139,23 @@ describe('answering a survey', () => {
     expect(reloadAsks()).toBe(true);
   });
 
-  it('asks nothing when the survey closed before the send', async () => {
+  it.each([
+    ['conflict.survey_not_open', '이 설문은 현재 응답을 받을 수 없습니다.'],
+    ['conflict.survey_response_already_submitted', '이 설문에는 이미 응답을 제출했습니다.'],
+  ] as const)('keeps the answers readable, blocks submit and still asks on 409 %s, until a refused read withdraws it', async (code, message) => {
     await open();
     type();
-    sendAnswer = () => json({ code: 'conflict.survey_not_open', message: 'x' }, 409);
+    sendAnswer = () => json({ code, message: 'x' }, 409);
     press('제출');
-    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(message));
+    expect(screen.getByRole('textbox')).toHaveValue(TEXT);
+    expect(screen.getByRole('textbox')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(reloadAsks()).toBe(true);
+
+    // A later refused READ still withdraws the form as before.
+    await reread(() => json({ code, message: 'x' }, 409));
+    expect(screen.queryByRole('textbox')).toBeNull();
     expect(reloadAsks()).toBe(false);
   });
 
@@ -265,5 +276,51 @@ describe('the reason of a follow-up decision', () => {
     view.rerender(review({ ...read, personal_access: false } as OutcomeFollowUpReadDto));
     await waitFor(() => expect(asking()).toBeNull());
     expect(reloadAsks()).toBe(false);
+  });
+
+  it.each([
+    ['action_no_longer_available', '이 응답은 더 이상 후속 조치 대상이 아닙니다.', 'open'],
+    ['recovery_item_resolved', '이미 처리된 응답입니다.', 'no_follow_up'],
+  ] as const)('keeps a written reason visible, blocks submit and asks once when 409 %s refetch removes the action', async (failureCode, expectedNotice, nextResolution) => {
+    respond = () => json({ code: 'conflict.stale_write', message: 'x', detail: { failure_code: failureCode } }, 409);
+    const view = open();
+    type();
+    press('후속 조치 없음');
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(expectedNotice));
+
+    // Refetch returns the updated item where the action is no longer allowed.
+    const updated = {
+      classifiable: true, personal_access: true,
+      items: [{
+        response_id: ID, response_number: 4, submitted_at: '2026-09-21T00:00:00.000Z', low_answers: [], resolution: nextResolution, finding: null, decision: null,
+        next_actions: [{ id: 'mark_no_follow_up', availability: 'blocked' }],
+      }],
+    } as unknown as OutcomeFollowUpReadDto;
+    view.rerender(review(updated));
+
+    expect(reason()).toHaveValue(TEXT);
+    expect(screen.getByRole('alert')).toHaveTextContent(expectedNotice);
+    expect(screen.getByRole('button', { name: '후속 조치 없음' })).toBeDisabled();
+    expect(reloadAsks()).toBe(true);
+
+    press('취소');
+    expect(asking()).toBeVisible();
+    answer('버리기');
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it('closes an empty decision editor when refetch removes the action', async () => {
+    const view = open();
+    const updated = {
+      classifiable: true, personal_access: true,
+      items: [{
+        response_id: ID, response_number: 4, submitted_at: '2026-09-21T00:00:00.000Z', low_answers: [], resolution: 'open', finding: null, decision: null,
+        next_actions: [{ id: 'mark_no_follow_up', availability: 'blocked' }],
+      }],
+    } as unknown as OutcomeFollowUpReadDto;
+    view.rerender(review(updated));
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull());
+    expect(asking()).toBeNull();
   });
 });

@@ -20,7 +20,7 @@ import { useSurvey } from '../hooks/useSurveys';
 import { surveyReadSecurityEpoch, useSurveyReadDenial } from '../policy/resultsReadDenial';
 import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
-import { RereadFailedNotice } from '../../voc/components/detail/RereadFailedNotice';
+import { RereadFailedNotice } from '../../../components/RereadFailedNotice';
 import { Button, EmptyState } from '@ap/ui';
 import { type ReactNode, useRef } from 'react';
 import { useSurveyReadGate } from './SurveyPermissionGate';

@@ -27,6 +27,8 @@ export interface TaskRequestDraftCardProps {
   source?: { type: TaskRequestSourceType; id: string } | undefined;
   /** Holds the draft's exit request while the draft is open. */
   leave?: LeaveDraft | undefined;
+  /** Releases and clears this draft when its parent surface has already confirmed a discard. */
+  discard?: { current: (() => void) | null } | undefined;
 }
 
 export function TaskRequestDraftCard({
@@ -38,6 +40,7 @@ export function TaskRequestDraftCard({
   onSubmit,
   source,
   leave,
+  discard,
 }: TaskRequestDraftCardProps): React.ReactElement {
   const form = useForm<CreateTaskRequestRequest>({
     resolver: zodResolver(createTaskRequestRequestSchema, { errorMap: koreanZodErrorMap }),
@@ -91,7 +94,7 @@ export function TaskRequestDraftCard({
     onSubmit: () => form.handleSubmit(onSubmit)(),
   });
 
-  const { requestExit } = surface;
+  const { requestExit, markSaved } = surface;
   React.useLayoutEffect(() => {
     if (!leave) return;
     // The card can outlive the exit (a list tab, while the list is not read), so the discarded text goes here.
@@ -102,6 +105,18 @@ export function TaskRequestDraftCard({
       });
     return () => {
       leave.current = null;
+    };
+  });
+
+  React.useLayoutEffect(() => {
+    if (!discard) return;
+    discard.current = () => {
+      markSaved();
+      resetDraft();
+      onClose();
+    };
+    return () => {
+      discard.current = null;
     };
   });
 

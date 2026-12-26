@@ -104,3 +104,115 @@ it('ArrowRight asks once: «계속 작성» keeps the tab, the detail and the te
   // One step: the move that was confirmed.
   expect(window.history.length).toBe(entries + 1);
 }, 60_000);
+
+async function mountInboxAndOpenVoc() {
+  const session = testSession(['platform:view', 'features:access'], { user: { id: ME } });
+  window.history.replaceState(null, '', '/flow/inbox?tab=mine');
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+    <AppShell><RouteOutlet /></AppShell>
+  </PlatformProvider></I18nProvider>);
+  const row = await screen.findByText('로그인이 안 됩니다', {}, { timeout: 30_000 });
+  await userEvent.click(row);
+  await screen.findByRole('button', { name: /Task 요청/ }, { timeout: 30_000 });
+}
+
+async function writeInternalComment(text: string) {
+  await userEvent.click(await screen.findByRole('tab', { name: '내부 코멘트' }));
+  await waitFor(() => expect(screen.getByTestId('internal-comment-composer').querySelector('.ProseMirror')).not.toBeNull());
+  const dom = screen.getByTestId('internal-comment-composer').querySelector('.ProseMirror') as HTMLElement & {
+    editor?: { commands: { setContent: (v: string) => void }; getText: () => string };
+  };
+  act(() => { dom.editor!.commands.setContent(text); });
+  return dom;
+}
+
+async function writeTaskDraft(text: string) {
+  await userEvent.click(screen.getByRole('button', { name: /Task 요청/ }));
+  const field = outcome()!;
+  fireEvent.change(field, { target: { value: text } });
+  return field;
+}
+
+const anyAlertDialog = () => screen.queryByRole('alertdialog');
+const answerAlert = (kind: 'keep' | 'discard') => {
+  const dlg = anyAlertDialog()!;
+  const btn = kind === 'keep'
+    ? within(dlg).getByRole('button', { name: '계속 작성' })
+    : within(dlg).getByRole('button', { name: /^(버리기|이동)$/ });
+  return userEvent.click(btn);
+};
+
+it.each(['X', 'Escape', 'Back'] as const)('closing VOC detail with both an unsent comment and a Task request draft asks ONCE for %s', async (gesture) => {
+  await mountInboxAndOpenVoc();
+  const commentDom = await writeInternalComment('작성 중인 내부 댓글');
+  const draftField = await writeTaskDraft(TEXT);
+
+  const trigger = async () => {
+    if (gesture === 'X') {
+      await userEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+    } else if (gesture === 'Escape') {
+      act(() => screen.getByRole('button', { name: '상세 닫기' }).focus());
+      await userEvent.keyboard('{Escape}');
+    } else {
+      await act(async () => { window.history.back(); });
+    }
+  };
+
+  // Cancel («계속 작성») keeps both texts and leaves the detail open.
+  await trigger();
+  await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+  await answerAlert('keep');
+  await settle();
+  expect(anyAlertDialog()).toBeNull();
+  expect(param('focus')).toBe(VOC);
+  expect(outcome()).toBe(draftField);
+  expect(draftField.value).toBe(TEXT);
+  expect(commentDom.editor?.getText()).toContain('작성 중인 내부 댓글');
+
+  // Confirm closes both and changes the address ONCE (no second prompt).
+  const entries = window.history.length;
+  await trigger();
+  await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+  await answerAlert('discard');
+  await waitFor(() => expect(param('focus')).toBeNull());
+  await settle();
+  expect(anyAlertDialog()).toBeNull();
+  expect(outcome()).toBeNull();
+  expect(window.history.length).toBe(gesture === 'Back' ? entries : entries + 1);
+}, 60_000);
+
+it('closing VOC detail with only an unsent comment or only a Task request draft still asks once', async () => {
+  // Comment alone: Back and X each ask once.
+  await mountInboxAndOpenVoc();
+  await writeInternalComment('댓글만 작성');
+
+  await act(async () => { window.history.back(); });
+  await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+  await answerAlert('keep');
+  await settle();
+  expect(anyAlertDialog()).toBeNull();
+  expect(param('focus')).toBe(VOC);
+
+  const entries = window.history.length;
+  await userEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+  await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+  await answerAlert('discard');
+  await waitFor(() => expect(param('focus')).toBeNull());
+  await settle();
+  expect(anyAlertDialog()).toBeNull();
+  expect(window.history.length).toBe(entries + 1);
+
+  // Reopen and test Task request draft alone: X asks once.
+  await userEvent.click(await screen.findByText('로그인이 안 됩니다'));
+  await screen.findByRole('button', { name: /Task 요청/ });
+  await writeTaskDraft(TEXT);
+
+  const entries2 = window.history.length;
+  await userEvent.click(screen.getByRole('button', { name: '상세 닫기' }));
+  await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+  await answerAlert('discard');
+  await waitFor(() => expect(param('focus')).toBeNull());
+  await settle();
+  expect(anyAlertDialog()).toBeNull();
+  expect(window.history.length).toBe(entries2 + 1);
+}, 60_000);

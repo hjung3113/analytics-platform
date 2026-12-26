@@ -768,16 +768,16 @@ describe('respondent form', () => {
   it.each([
     ['conflict.survey_not_open', '이 설문은 현재 응답을 받을 수 없습니다.'],
     ['conflict.survey_response_already_submitted', '이 설문에는 이미 응답을 제출했습니다.'],
-  ])('shows the page-level %s response state', async (code, message) => {
+  ])('keeps answers visible and blocks submit on %s', async (code, message) => {
     installFetch({ postStatuses: [{ status: 409, code }] });
     renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
     await screen.findByText('사용하기 쉬웠나요?');
     await userEvent.setup().click(screen.getByRole('radio', { name: '아니오' }));
     await userEvent.setup().click(screen.getByRole('button', { name: '제출' }));
 
-    expect(await screen.findByText(message)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '제출' })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByRole('radio', { name: '아니오' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {
