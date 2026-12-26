@@ -597,6 +597,7 @@ function useSavedViewController(
   }, [versions]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
+  const [settledSidebarPick, setSettledSidebarPick] = useState<MyMenuPick | undefined>(undefined);
   const [tick, setTick] = useState(0);
   const readSeq = useRef(0);
   const listWaiters = useRef(new Set<() => void>());
@@ -977,7 +978,13 @@ function useSavedViewController(
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
-    if (id != null) void apply(id, 'selected', sidebarPick).then(sidebarPick?.onOutcome);
+    if (id != null) {
+      const currentPick = sidebarPick;
+      void apply(id, 'selected', currentPick).then(outcome => {
+        currentPick?.onOutcome?.(outcome);
+        setSettledSidebarPick(currentPick);
+      });
+    }
   }, [enabled, blocked, host.scope.status, host.scope.scopeId, sidebarPick, apply]);
   useEffect(() => {
     if (!entry || !entryKey) return;
@@ -1008,7 +1015,7 @@ function useSavedViewController(
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
+  const sidebar = sidebarPick === undefined || sidebarPick === settledSidebarPick ? 'none' : 'arrival';
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
@@ -1030,7 +1037,7 @@ function useSavedViewController(
         : open?.takenBy.has(arrival) === true;
       const untaken = selected && comparisonSupport && sidebar === 'none' && !taken && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
-      const view = judgement.delivery === 'restore' ? judgement.view : untaken;
+      const view = taken ? null : judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') resume(view, currentScope);
       else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope });
     }

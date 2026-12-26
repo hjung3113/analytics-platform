@@ -401,3 +401,41 @@ it('a condition set keeps its running overwrite across a Scope change (#4868)', 
     expect(await test.views.saveToSelected()).toMatchObject({ ok: true, value: { view: { id: 'cs', version: 3 } } });
   });
 });
+
+it('sidebar arrival: refuses a null-panel new view while the picked view is still being read (#4868)', async () => {
+  const test = setup({ sidebar: true });
+  window.sessionStorage.setItem(key, 'a');
+  let release!: () => void;
+  test.store.getHold.set('b', new Promise(resolve => { release = resolve; }));
+  const saveSpy = vi.spyOn(test.store, 'save');
+  test.mount();
+  test.open();
+  await test.ready();
+
+  test.selection('a');
+  await act(async () => {
+    expect(await test.views.saveAs({ name: 'NullDuringPick', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+  });
+  expect(saveSpy).not.toHaveBeenCalled();
+
+  await act(async () => release());
+  await waitFor(() => test.selection('b'));
+});
+
+it('sidebar arrival: a superseded pick hands the still-selected view X over (#4868)', async () => {
+  const test = setup({ sidebar: true });
+  window.sessionStorage.setItem(key, 'a');
+  let release!: () => void;
+  test.store.getHold.set('b', new Promise(resolve => { release = resolve; }));
+  test.mount();
+  test.open();
+  await test.ready();
+  test.dirty();
+  test.panelOpens.mockClear();
+
+  await act(async () => release());
+  await waitFor(() => expect(test.leave).not.toBeNull());
+  act(() => test.leave?.cancel());
+  await waitFor(() => expect(test.panelOpens).toHaveBeenCalledWith(heldPanels, 'a'));
+  test.selection('a');
+});
