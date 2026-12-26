@@ -1,7 +1,7 @@
 import { type Query, type QueryClient, type QueryKey, notifyManager } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
-import { clearAnswer, dropAnswer } from '../../../lib/query/refused-read';
+import { clearAnswer, settleRefused } from '../../../lib/query/refused-read';
 
 export type VocListFamilyName = 'triage' | 'inbox';
 export type VocListFamily = readonly ['vocs', VocListFamilyName];
@@ -133,15 +133,7 @@ export async function readVocList<T>(
   } catch (error) {
     if (signal.aborted || !isListForbidden(error)) throw error;
     const refused = issuing();
-    if (refused) {
-      dropAnswer(refused);
-      // Leaving the list before the refusal has settled makes TanStack Query put back the state from before this read.
-      const settling = refused.promise;
-      const dropAgain = () => {
-        if (refused.promise === settling && refused.state.status !== 'error') dropAnswer(refused);
-      };
-      void settling?.then(dropAgain, dropAgain);
-    }
+    if (refused) settleRefused(refused, error);
     if (family !== null) withdrawVocLists(client, ['vocs', family], refused);
     throw error;
   }

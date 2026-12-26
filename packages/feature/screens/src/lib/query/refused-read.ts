@@ -49,6 +49,26 @@ export function clearAnswer(client: QueryClient, query: Query): void {
 }
 
 /**
+ * Ends the read of a query and writes the refusal as its outcome, in one step. Until a read has settled, TanStack Query can put back the
+ * state from before it (an observer that leaves cancels with `revert`), and that state holds the withdrawn answer. A silent cancel settles
+ * the read, so nothing is left to put back, whoever leaves, returns or asks next.
+ */
+export function settleRefused(query: Query, error: unknown): void {
+  const refusal = error instanceof Error ? error : new Error(String(error));
+  void query.cancel({ silent: true });
+  query.setState({
+    data: undefined,
+    status: 'error',
+    error: refusal,
+    errorUpdatedAt: Date.now(),
+    errorUpdateCount: query.state.errorUpdateCount + 1,
+    fetchStatus: 'idle',
+    fetchFailureCount: 0,
+    fetchFailureReason: null,
+  });
+}
+
+/**
  * Runs one read and, when it is refused, drops the answers `refused` names. Queries take it as `withdrawOnRefusal`; only a page read of an
  * infinite query calls it in its `queryFn`, because TanStack Query puts its own `behavior` on those.
  */

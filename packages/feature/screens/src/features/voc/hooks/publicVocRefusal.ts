@@ -1,7 +1,7 @@
 import type { PublicVocListResponse } from '@ap/feature-shared';
 import type { InfiniteData, Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
-import { dropAnswer } from '../../../lib/query/refused-read';
+import { dropAnswer, settleRefused } from '../../../lib/query/refused-read';
 
 export const PUBLIC_VOC_PAGES_KEY = ['vocs', 'public', 'pages'] as const;
 
@@ -63,23 +63,13 @@ export function publicVocListsRefusedWith(
   const current = cache.find({ queryKey, exact: true });
   if (!isListForbidden(error)) return current ? [current] : [];
 
-  const errorUpdatedAt = Date.now();
   for (const query of cache.findAll({ queryKey: PUBLIC_VOC_PAGES_KEY })) {
     if (query === current) continue;
     if (query.getObserversCount() === 0) {
       dropAnswer(query);
       cache.remove(query);
     } else {
-      void query.cancel({ silent: true });
-      query.setState({
-        data: undefined,
-        status: 'error',
-        error,
-        errorUpdatedAt,
-        fetchStatus: 'idle',
-        fetchFailureCount: 0,
-        fetchFailureReason: null,
-      });
+      settleRefused(query, error);
     }
   }
   return current ? [current] : [];
