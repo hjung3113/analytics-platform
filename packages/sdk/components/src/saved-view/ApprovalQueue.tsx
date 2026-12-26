@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { SavedView, SavedViewListItem, SavedViewEntry, ViewApproval } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
-import { Input } from '@ap/ui';
+import { Input, requestFormExit, type FormExitRef } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { SegmentedRadio } from '../RadioGroup';
-import { ViewDetail, ViewRow, leaveDetail, rowHasReason, useRowElements, useVanishedLayers, type LeaveDetail } from './ViewParts';
+import { ViewDetail, ViewRow, rowHasReason, useRowElements, useVanishedLayers } from './ViewParts';
 import { approvalText } from './text';
 import { type ApprovalRequestInfo, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
 
@@ -43,7 +43,7 @@ export type QueuePanelProps = ApprovalQueueProps & {
   /** Row elements shared with the host so it can return focus; own ones when absent. */
   elements?: ReturnType<typeof useRowElements>;
   /** The open detail's exit request, for the host's own ways out; an own one when absent. */
-  leave?: LeaveDetail;
+  leave?: FormExitRef;
 };
 
 const involves = (entry: SavedViewEntry, request: ApprovalRequestInfo | undefined, userId: string): boolean =>
@@ -71,7 +71,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
   const setReasonsId = (id: string | null) => { setOwnReasons(id); onReasonsChange?.(id); };
   const ownEls = useRowElements();
   const els = elements ?? ownEls;
-  const ownLeave = useRef<LeaveDetail['current']>(null);
+  const ownLeave = useRef<FormExitRef['current']>(null);
   const leave = hostLeave ?? ownLeave;
   const search = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -88,7 +88,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
   }, [entries, requests, personName]);
   const visible = useMemo(() => matching(status, query), [matching, status, query]);
   // A filter closes the open detail only when it drops that row.
-  const narrow = (next: readonly SavedViewEntry[], apply: () => void) => { if (next.some(entry => entry.view.id === selectedId)) apply(); else leaveDetail(leave, apply); };
+  const narrow = (next: readonly SavedViewEntry[], apply: () => void) => { if (next.some(entry => entry.view.id === selectedId)) apply(); else requestFormExit(leave, apply); };
 
   // After a decision the opened row may leave this list; focus must not fall to the page.
   useEffect(() => {
@@ -111,7 +111,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
     // The question over a typed reason sits outside this element and keeps its own Escape.
     if (event.key !== 'Escape' || controlledId !== undefined || !event.currentTarget.contains(event.target as Node)) return;
     if (reasonsId) { event.preventDefault(); event.stopPropagation(); const id = reasonsId; setReasonsId(null); els.focusReason(id); }
-    else if (selectedId) { event.preventDefault(); event.stopPropagation(); leaveDetail(leave, () => closeDetail(selectedId)); }
+    else if (selectedId) { event.preventDefault(); event.stopPropagation(); requestFormExit(leave, () => closeDetail(selectedId)); }
   };
 
   return <div ref={root} className="grid min-h-0 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]" onKeyDown={onKeyDown}>
@@ -133,7 +133,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
             const request = requests?.[view.id];
             return <ViewRow
               key={view.id} entry={entry} selected={view.id === selectedId} diagnosis={diagnoses?.[view.id]} reasonsOpen={reasonsId === view.id}
-              onSelect={() => { if (view.id !== selectedId) leaveDetail(leave, () => select(view.id)); }} onToggleReasons={() => setReasonsId(reasonsId === view.id ? null : view.id)}
+              onSelect={() => { if (view.id !== selectedId) requestFormExit(leave, () => select(view.id)); }} onToggleReasons={() => setReasonsId(reasonsId === view.id ? null : view.id)}
               rowRef={els.rowRef(view.id)} reasonRef={els.reasonRef(view.id)} personName={personName} formatTime={formatTime}
               meta={request ? `${personName(request.requestedBy)} · v${request.targetVersion}` : undefined} />;
           })}
@@ -142,7 +142,7 @@ export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultS
     {selected && <ViewDetail
       key={selected.view.id} entry={selected} leave={leave} currentUserId={currentUserId} request={requests?.[selected.view.id]} diagnosis={diagnoses?.[selected.view.id]}
       personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={onMigrate}
-      onClose={() => leaveDetail(leave, () => closeDetail(selected.view.id))}
+      onClose={() => requestFormExit(leave, () => closeDetail(selected.view.id))}
       onDone={(kind, name) => {
         const handledOpen = openId.current === selected.view.id;
         const at = visible.findIndex(entry => entry.view.id === selected.view.id);
