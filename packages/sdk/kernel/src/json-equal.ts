@@ -4,7 +4,7 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a)) {
     const right = b as unknown[];
-    return a.length === right.length && a.every((item, i) => jsonEqual(item, right[i]));
+    return a.length === right.length && Array.from(a).every((item, i) => jsonEqual(item, right[i]));
   }
   const left = a as Record<string, unknown>;
   const right = b as Record<string, unknown>;

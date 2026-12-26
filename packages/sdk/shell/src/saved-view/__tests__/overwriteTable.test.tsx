@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -224,6 +224,12 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     await pressSave(user, 'dialog');
     expect(sent()).toEqual([1]);
     expect(alertsAndToasts()).toContain(LIST_UNREAD);
+    // «다시 시도하세요»: the next press of the same dialog reads anew.
+    net.offline = false;
+    await pressSave(user, 'dialog');
+    expect(question()).toHaveTextContent('파레토');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
   }, TIMEOUT);
 
   it.each(ROUTES)('row 6: store refused R, list read, still N <= R -> reads once more, then says newer copy could not be read and sends nothing (%s)', async route => {
@@ -439,7 +445,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await heldWrite;
   }, TIMEOUT);
 
-  it('row 2 (dialog close): closing the parent Save View dialog closes the overwrite question and sends nothing', async () => {
+  it('row 2 (cancel): cancelling the question of the Save View dialog keeps the dialog and sends nothing', async () => {
     const mine = viewWith();
     const other = viewWith({ id: 'l2', name: '둘째 뷰' });
     const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
@@ -457,6 +463,30 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await settle();
     expect(question()).toBeNull();
     expect(sent()).toEqual([]);
+  }, TIMEOUT);
+
+  it('row 2 (dialog close): closing the Save View dialog takes its question along, sends nothing and leaves the next save free', async () => {
+    const mine = viewWith();
+    const { user, store, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, 'dialog');
+    expect(question()).not.toBeNull();
+    // The question covers the dialog, so its own close button is reached as an outside close would.
+    fireEvent.click(within(screen.getAllByRole('dialog', { hidden: true }).find(({ textContent }) => textContent!.includes('저장 단위') || textContent!.includes('현재 뷰 갱신'))!).getByRole('button', { name: '취소', hidden: true }));
+    await settle();
+    // The dialog has input, so leaving it is confirmed first.
+    const leave = screen.getAllByRole('alertdialog', { hidden: true }).find(({ textContent }) => !textContent!.includes('저장본이 바뀌었습니다'))!;
+    fireEvent.click(within(leave).getAllByRole('button', { hidden: true }).find(({ textContent }) => !/취소|닫기|계속/.test(textContent!))!);
+    await settle();
+    expect(question()).toBeNull();
+    expect(screen.queryAllByRole('dialog', { hidden: true })).toEqual([]);
+    expect(sent()).toEqual([]);
+    await pressSave(user, 'menu');
+    await answer(user, true);
+    expect(sent()).toEqual([2]);
   }, TIMEOUT);
 });
 
@@ -770,6 +800,10 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
 
     await answer(user, true);
     expect(sent()).toEqual([]);
+    // The answer for V2 leads to a new read, and the question about V3.
+    expect(question()).toHaveTextContent('분포');
+    await answer(user, true);
+    expect(sent()).toEqual([3]);
   }, TIMEOUT);
 
   it('C5: switch-save waiting on a held list owns the surface; a second menu press says saving and the switch finishes once confirmed', async () => {
@@ -855,5 +889,43 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await pressSave(user, 'dialog');
     expect(question()).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
     await answer(user, false);
+  }, TIMEOUT);
+
+  it('names table columns only where the stored copy has that table: one that only this screen shows replaces nothing', async () => {
+    const mine = viewWith({ tables: undefined });
+    const { user, store } = await openScreen(mine);
+    act(() => { setTableState(groups('바꿈')); });
+    store.rows.set(mine.id, viewWith({ version: 2, tables: undefined, panels: panelsOf('first', 'pareto') }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, 'dialog');
+    expect(question()).toHaveTextContent('없어지는 패널: 파레토.');
+    expect(question()).not.toHaveTextContent('표 컬럼');
+    await answer(user, false);
+  }, TIMEOUT);
+
+  it('C11: an answer to a pick that was asked for before a list read does not undo what that list says', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net } = await openScreen(mine, { extraViews: [other] });
+    const { get } = store;
+    let release = () => {};
+    const gate = new Promise<void>(done => { release = done; });
+    store.get = async id => { const item = await get(id); if (id === other.id) await gate; return item; };
+    await user.click(selector());
+    await pick(user, other.name);
+    // The later list says that the view is read-only now, at the same version.
+    const { list } = store;
+    store.list = async key => (await list(key)).map(row => (!row.denied && row.view.id === other.id ? { ...row, capabilities: { ...row.capabilities, canEdit: false } } : row));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    release();
+    await waitFor(() => expect(savedViews.selected?.view.id).toBe(other.id));
+    await settle();
+    net.updates.length = 0;
+    let answered: unknown;
+    await act(async () => { answered = await savedViews.saveToSelected(); });
+    expect(answered).toMatchObject({ ok: false, reason: 'forbidden' });
+    expect(net.updates).toEqual([]);
   }, TIMEOUT);
 });

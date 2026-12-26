@@ -537,9 +537,10 @@ function useSavedViewController(
   // The view the last restore or save was accepted with: it is the selected view's snapshot until a newer list answer replaces it.
   const [fresh, setFresh] = useState<{ gen: object; entry: SavedViewEntry } | null>(null);
   const freshRef = useRef<{ screen: object; entry: RestorableEntry; seq: number } | null>(null);
-  const recordFresh = useCallback((at: object, entry: SavedViewEntry) => {
+  /** `seq`: when the store was asked for `entry`, so a list asked for later outranks it (#4745). A write's own answer is the newest. */
+  const recordFresh = useCallback((at: object, entry: SavedViewEntry, seq = ++readSeq.current) => {
     const restorable = entryOf(entry);
-    if (restorable) freshRef.current = { screen: live.current.screen, entry: restorable, seq: ++readSeq.current };
+    if (restorable) freshRef.current = { screen: live.current.screen, entry: restorable, seq };
     setFresh({ gen: at, entry });
   }, []);
   const [data, setData] = useState<{ gen: object; tick: number; status: 'ready' | 'unavailable'; menuViews: readonly SavedViewListItem[]; conditionSets: readonly SavedViewListItem[]; defaultId: string | null } | null>(null);
@@ -723,12 +724,13 @@ function useSavedViewController(
       else entry.send({ type: 'restore-released', key: decision, intent: mine });
     };
     // Always asks the store: a restore is judged on the view's current capabilities, never on an earlier list answer or the cached copy.
-    let found: SavedViewListItem | null;
+    let found: SavedViewListItem | null, askedAt = ++readSeq.current;
     try {
       const older = (item: SavedViewListItem | null) => item !== null && !item.denied && !isNewest(item.view);
       found = await store.get(id);
       // Read before a write or a delete that has landed since: its panels are no longer the view's (#4638). One more read, and what is still older is not available now.
       if (older(found) && stillCurrent()) {
+        askedAt = ++readSeq.current;
         found = await store.get(id);
         if (older(found)) found = null;
       }
@@ -765,7 +767,7 @@ function useSavedViewController(
     const sameAddress = (current.appliedUrl === current.url && result.href === current.url) || result.href === current.pathname + buildQuery(current.global, current.page, current.extras);
     const applySlots = () => deliverSelection({ kind: 'apply', view, source, scopeId: current.global.scopeId });
     const confirmSelection = () => {
-      recordFresh(at, found);
+      recordFresh(at, found, askedAt);
       deliverSelection({ kind: 'select', id });
       fromSidebar?.accept?.();
     };
@@ -942,7 +944,8 @@ function useSavedViewController(
       const { patch, panelsPatch } = buildPatch(view);
       const conditions = !jsonEqual(patch.context, view.context);
       const page = view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), pagePairs(patch.page ?? []));
-      const tablesChanged = view.kind === 'menu-view' && !jsonEqual(view.tables ?? {}, patch.tables ?? {});
+      // Only what the stored copy has can be replaced: a table that this screen alone shows is added.
+      const tablesChanged = view.kind === 'menu-view' && Object.entries(view.tables ?? {}).some(([key, stored]) => !jsonEqual(stored, patch.tables?.[key]));
       const changedPanels: PanelInstance[] = [];
       const removedPanels: PanelInstance[] = [];
       let panelOrder = false;
@@ -983,7 +986,7 @@ function useSavedViewController(
       const newestView = known.entry && known.entry.view.version >= open.version ? known.entry.view : (!open.onlyVersion ? open.view : null);
       const newestVersion = newestView?.version ?? 0;
       if ((needed > open.version || (open.version > base.version && open.onlyVersion)) && newestVersion < needed) {
-        if (!live.current.listReading || known.status === 'unavailable' || known.status === 'idle') return refusedOverwrite(LIST_UNREAD);
+        if (!live.current.listReading || known.status === 'idle') return refusedOverwrite(LIST_UNREAD);
         if (known.status === 'loading') return { refused: null, waiting: waitForList(allowReread), loss: null, save: async () => LIST_UNREAD };
         if (allowReread) { refresh(); return { refused: null, waiting: waitForList(false), loss: null, save: async () => LIST_UNREAD }; }
         return refusedOverwrite(LIST_UNREAD);
@@ -1008,7 +1011,7 @@ function useSavedViewController(
         const now = knownView(id);
         if (now.refusal) return now.refusal;
         if (Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, now.highest) > held.version) {
-          return now.status === 'unavailable' || !live.current.listReading ? LIST_UNREAD : NEWER_COPY;
+          return live.current.listReading ? NEWER_COPY : LIST_UNREAD;
         }
 
         used = true;

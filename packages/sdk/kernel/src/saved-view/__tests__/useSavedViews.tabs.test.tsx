@@ -320,23 +320,16 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       const read = holdLists(store, how === 'not readable');
       expect(await press(start)).toBe('conflict');
       if (how === 'not readable') await read();
-      const next = start.overwrite();
-      if (how === 'still being read') {
-        expect(next.waiting).not.toBeNull();
-        expect(sent).toEqual([1]);
-        await read();
-        const ready = await next.waiting!;
-        expect(ready.loss?.newerCopy?.version).toBe(2);
-        await act(async () => { expect(await ready.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
-      } else {
-        expect(next.refused).toMatchObject({ code: 'list-unread' });
-        expect(sent).toEqual([1]);
-        await act(async () => { views.refresh(); });
-        await quiet();
-        const ready = start.overwrite();
-        expect(ready.loss?.newerCopy?.version).toBe(2);
-        await act(async () => { expect(await ready.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
-      }
+      // Where the read failed, this press reads once more by itself.
+      let next!: ReturnType<typeof start.overwrite>;
+      act(() => { next = start.overwrite(); });
+      expect(next.waiting).not.toBeNull();
+      expect(sent).toEqual([1]);
+      if (how === 'still being read') await read();
+      let ready!: typeof next;
+      await act(async () => { ready = await next.waiting!; });
+      expect(ready.loss?.newerCopy?.version).toBe(2);
+      await act(async () => { expect(await ready.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
       expect(storedQ(store)).toBe('9');
       expect(sent).toEqual([1, 2]);
     });
