@@ -83,7 +83,7 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
           return row && [row.groupLabel ?? row.label, valueWithUnit(valueLabel(row), unit)];
         }),
         xAxis: { type: 'value', min: 0, ...(unitName ? rowValueAxisName(unitName, unitAxis().startGap) : {}),
-          ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
+          ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences), { splitNumber: fittedSplit ?? undefined }) : {}),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
         yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, fitNames: { room: ROW_LABEL_WIDTH } satisfies FitNames } },
         series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),

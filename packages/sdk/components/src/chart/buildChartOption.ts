@@ -364,7 +364,6 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   }
   // A signed raw fallback must leave room for the negative side of the stack.
   const valueMin = i.negativeShares || signedBars ? undefined : 0;
-  const horizontalEnds = axisEnds(extent => Math.min(extent.min, markMin, ...valueReferences), extent => Math.max(extent.max, ...valueReferences));
   const bounds = projectChartBounds(i);
   const segments = horizontal && !!i.stacked && i.displayed.length > 1 && (i.valueLabels === 'segment' || i.valueLabels === 'both');
   const totalTexts = horizontal && !!i.stacked && (i.valueLabels === 'total' || i.valueLabels === 'both') && i.totals?.size ? i.totals : null;
@@ -440,6 +439,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   // A narrow plot (a 400px drawer) cannot hold five numeric ticks: fewer ticks, and any that still touch are dropped; a wide plot keeps ECharts' defaults instead of printing `1,0002,000`.
   const gridPlotWidth = (i.tickRoom ?? i.chartWidth) - (groupLayout?.gutter ?? (i.rowPitch !== undefined ? pitchGutter : categoryRoom)) - gridRight;
   const valueAxisTicks = fittedValueAxisTicks(gridPlotWidth);
+  const horizontalEnds = axisEnds(
+    extent => Math.min(extent.min, markMin, ...valueReferences),
+    extent => Math.max(extent.max, ...valueReferences),
+    { splitNumber: valueAxisTicks.splitNumber },
+  );
   const noteWidths = noteLabelWidths(i.noteSpans, pxPerUnit, plotWidth);
   // The selection label is one more row of the note labels, above the plot, so it hides no bar's end (#4522) and never lands on a note saved over
   // it (#320). Where notes hold the first row it goes above them if the grid has the headroom, else to the next free row. Rows leave the grid alone.
@@ -643,16 +647,30 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     if (!i.rightAxis || horizontal || fitY || i.percent) return undefined;
     const leftValues: number[] = [];
     const rightValues: number[] = [];
+    const stackedPos = new Map<string, number>();
+    const stackedNeg = new Map<string, number>();
     for (const series of i.displayed) {
       const target = series.axis === 'right' ? rightValues : leftValues;
-      for (const [, v] of series.points) if (typeof v === 'number' && Number.isFinite(v)) target.push(v);
+      const isStackedBar = !!i.stacked && series.axis !== 'right' && (series.kind ?? 'line') === 'bar';
+      for (const [x, v] of series.points) {
+        if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+        target.push(v);
+        if (isStackedBar) {
+          const map = v >= 0 ? stackedPos : stackedNeg;
+          map.set(x, (map.get(x) ?? 0) + v);
+        }
+      }
     }
     if (!leftValues.length || !rightValues.length) return undefined;
-    const leftLow = Math.min(0, ...leftValues, boundExtent?.min ?? Infinity, ...valueReferences);
-    const leftHigh = Math.max(0, ...leftValues, boundExtent?.max ?? -Infinity, ...valueReferences);
+    const leftAll = [...leftValues, ...stackedPos.values(), ...stackedNeg.values()];
+    const leftLow = Math.min(0, ...leftAll, boundExtent?.min ?? Infinity, ...valueReferences);
+    const leftHigh = Math.max(0, ...leftAll, boundExtent?.max ?? -Infinity, ...valueReferences);
     const rightLow = Math.min(0, ...rightValues);
     const rightHigh = Math.max(0, ...rightValues);
-    return alignedAxisPair({ low: leftLow, high: leftHigh }, { low: rightLow, high: rightHigh });
+    return alignedAxisPair(
+      { low: leftLow, high: leftHigh, integer: leftValues.every(Number.isInteger) },
+      { low: rightLow, high: rightHigh, integer: rightValues.every(Number.isInteger) },
+    );
   })();
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
   const valueAxis = { type: 'value', ...(dualScales ? dualScales.left : fitY ? { scale: true } : { min: valueMin }), ...shareAxis, ...axisName(valueAxisName), nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),

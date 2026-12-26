@@ -8,7 +8,7 @@ import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartS
 import { pieceGapTrim, selectionRing } from './chartMarks';
 import { axisName, centredAxisName } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
-import { axisEnds, valueAxisLabel } from './valueAxis';
+import { axisEnds, roundAxisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS } from './valueAxisTicks';
 
 /** Histogram numeric axis uses the same sparse tick budget as the frame. */
@@ -34,23 +34,18 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, xName, sele
   let min = bins[0]?.start ?? 0; let max = bins.at(-1)?.end ?? 1;
   for (const value of referenceValues(references, 'x', { bandExtent: 'optional' })) { min = Math.min(min, value); max = Math.max(max, value); }
   if (min < (bins[0]?.start ?? 0) || max > (bins.at(-1)?.end ?? 1)) {
-    const span = { min, max }; const xEnds = axisEnds(extent => extent.min, extent => extent.max);
-    min = xEnds.min(span); max = xEnds.max(span);
+    ({ min, max } = roundAxisEnds(min, max));
   }
   const yReferences = referenceValues(references, 'y', { bandExtent: 'required' });
   const bands = referenceBandData(theme, references);
   const sharedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
     ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
   // Menu-fixed maximum (`yMax`) wins: only round noisy floats outwards to a short label, never widen to a coarser step (#4560 C1).
-  const fixedMax = sharedMax === undefined ? undefined : (() => {
-    const decimals = Math.min(100, Math.max(0, 2 - Math.floor(Math.log10(sharedMax))));
-    const nearest = Number(sharedMax.toFixed(decimals));
-    return nearest >= sharedMax ? nearest : Number((nearest + 10 ** -decimals).toFixed(decimals));
-  })();
+  const fixedMax = sharedMax === undefined ? undefined : roundAxisEnds(0, sharedMax).max;
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const yMin = Math.min(0, ...yReferences);
-  const ends = axisEnds(() => yMin, extent => sharedMax ?? Math.max(extent.max, ...yReferences));
+  const ends = axisEnds(() => yMin, extent => sharedMax ?? Math.max(extent.max, ...yReferences), { minInterval: 1 });
   const statusPeaks: { bin: HistogramBin; status: ChartStatus }[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;

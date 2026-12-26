@@ -25,66 +25,179 @@ export function fittedValueAxisTicks(gridPlotWidth: number): Partial<ReturnType<
   return split === null ? {} : ticksForSplit(split);
 }
 
-const NICE_STEPS = [1, 2, 2.5, 4, 5, 10] as const;
+/**
+ * Readable steps for aligned axes: extends `heatmapScale.ts` (`1, 2, 2.5, 3, 4, 5, 6, 8`) with `1.2` and `1.5`
+ * so a fixed split count (such as Pareto's 5 steps) never jumps 2x between 1 and 2 and leaves half the plot empty.
+ */
+const ALIGNED_STEPS = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10] as const;
+const PLAIN_STEPS = new Set<number>([1, 2, 2.5, 5, 10]);
+const DUAL_SPLITS = [4, 5, 6, 7] as const;
+const NEAR_TIE_EMPTY = 0.05;
+const ECHARTS_NICE_STEPS = [1, 2, 3, 5] as const;
 
-function cleanStepValue(value: number): number {
-  return value === 0 ? 0 : Number(value.toPrecision(12));
+function quantityExponent(val: number): number {
+  if (val === 0) return 0;
+  let exp = Math.floor(Math.log(val) / Math.LN10);
+  if (val / 10 ** exp >= 10) exp++;
+  return exp;
+}
+
+function roundToStep(value: number, step: number): number {
+  if (value === 0) return 0;
+  const exp = quantityExponent(Math.abs(step));
+  const decimals = Math.min(15, Math.max(0, -exp + 2));
+  const rounded = Number(value.toFixed(decimals));
+  return rounded === 0 ? 0 : rounded;
+}
+
+function isPlainStep(step: number): boolean {
+  const power = 10 ** quantityExponent(step);
+  return PLAIN_STEPS.has(Number((step / power).toPrecision(6)));
+}
+
+function nextAlignedStep(raw: number, integer = false): number {
+  if (!(raw > 0) || !Number.isFinite(raw)) return 1;
+  if (integer && raw <= 1) return 1;
+  const exp = quantityExponent(raw);
+  const power = 10 ** exp;
+  const unit = raw / power;
+  const chosen = ALIGNED_STEPS.find(step => step >= unit - 1e-12 && (!integer || Number.isInteger(roundToStep(step * power, power)))) ?? 10;
+  return roundToStep(chosen * power, power);
 }
 
 /** Smallest readable round step that spans `span` in at most `splits` intervals. */
-export function niceAxisStep(span: number, splits = DEFAULT_TICKS): number {
+export function niceAxisStep(span: number, splits = DEFAULT_TICKS, options?: { integer?: boolean }): number {
   if (!(span > 0) || !Number.isFinite(span)) return 1;
-  const raw = span / Math.max(1, splits);
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const unit = raw / power;
-  const chosen = NICE_STEPS.find(step => step >= unit - 1e-12) ?? 10;
-  return cleanStepValue(chosen * power);
+  return nextAlignedStep(span / Math.max(1, splits), options?.integer ?? false);
 }
 
 /** Fixed axis scale with exactly `splits` equal round intervals covering `[low, high]`, so two value axes share one grid. */
-export function alignedAxisScale(low: number, high: number, splits = DEFAULT_TICKS): { min: number; max: number; interval: number } {
+export function alignedAxisScale(
+  low: number,
+  high: number,
+  splits = DEFAULT_TICKS,
+  options?: { integer?: boolean },
+): { min: number; max: number; interval: number } {
   const count = Math.max(1, splits);
   const lo = Number.isFinite(low) ? low : 0;
   const hi = Number.isFinite(high) ? high : 0;
+  const integer = options?.integer ?? false;
   if (lo >= 0 && hi >= 0) {
     if (hi === 0) return { min: 0, max: count, interval: 1 };
-    const interval = niceAxisStep(hi, count);
-    return { min: 0, max: cleanStepValue(interval * count), interval };
+    const interval = nextAlignedStep(hi / count, integer);
+    return { min: 0, max: roundToStep(interval * count, interval), interval };
   }
   if (hi <= 0 && lo < 0) {
-    const interval = niceAxisStep(-lo, count);
-    return { min: cleanStepValue(-interval * count), max: 0, interval };
+    const interval = nextAlignedStep(-lo / count, integer);
+    return { min: roundToStep(-interval * count, interval), max: 0, interval };
   }
-  let interval = niceAxisStep(hi - lo, count);
+  let interval = nextAlignedStep((hi - lo) / count, integer);
   while (Math.ceil(hi / interval - 1e-12) - Math.floor(lo / interval + 1e-12) > count) {
-    interval = niceAxisStep(interval * count * 1.0001, count);
+    interval = nextAlignedStep(interval * (1 + 1e-9), integer);
   }
   const startStep = Math.floor(lo / interval + 1e-12);
   return {
-    min: cleanStepValue(startStep * interval),
-    max: cleanStepValue((startStep + count) * interval),
+    min: roundToStep(startStep * interval, interval),
+    max: roundToStep((startStep + count) * interval, interval),
     interval,
   };
 }
 
-/** Pair of value-axis scales sharing the same split count so right ticks stand on left grid lines. */
-export function alignedAxisPair(
-  left: { low: number; high: number },
-  right: { low: number; high: number },
-  splits = DEFAULT_TICKS,
-): { left: ReturnType<typeof alignedAxisScale>; right: ReturnType<typeof alignedAxisScale> } {
-  return {
-    left: alignedAxisScale(left.low, left.high, splits),
-    right: alignedAxisScale(right.low, right.high, splits),
-  };
+function axisEmptyShare(scale: { min: number; max: number }, low: number, high: number): number {
+  const dataSpan = Math.max(0, high) - Math.min(0, low);
+  const scaleSpan = scale.max - scale.min;
+  return dataSpan > 0 && scaleSpan > 0 ? Math.max(0, (scaleSpan - dataSpan) / scaleSpan) : 0;
 }
 
-/** Moves `[low, high]` outwards to even multiples of a readable step so a limit-widened axis ends on a step. */
-export function stepAlignedEnds(low: number, high: number, splits = DEFAULT_TICKS): { min: number; max: number } {
+/**
+ * Pair of value-axis scales sharing one split count (4..7) so right ticks stand on left grid lines with minimal empty room.
+ * On a near tie (within 5 pp of the worst empty share), prefers plain steps (1, 2, 2.5, 5) and then a count near 5.
+ */
+export function alignedAxisPair(
+  left: { low: number; high: number; integer?: boolean },
+  right: { low: number; high: number; integer?: boolean },
+): { left: ReturnType<typeof alignedAxisScale>; right: ReturnType<typeof alignedAxisScale> } {
+  const candidates = DUAL_SPLITS.map(splits => {
+    const leftScale = alignedAxisScale(left.low, left.high, splits, { integer: left.integer });
+    const rightScale = alignedAxisScale(right.low, right.high, splits, { integer: right.integer });
+    const leftEmpty = axisEmptyShare(leftScale, left.low, left.high);
+    const rightEmpty = axisEmptyShare(rightScale, right.low, right.high);
+    return {
+      splits,
+      left: leftScale,
+      right: rightScale,
+      worstEmpty: Math.max(leftEmpty, rightEmpty),
+      totalEmpty: leftEmpty + rightEmpty,
+      plainCount: (isPlainStep(leftScale.interval) ? 1 : 0) + (isPlainStep(rightScale.interval) ? 1 : 0),
+      nearDefault: Math.abs(splits - DEFAULT_TICKS),
+    };
+  });
+  const minWorst = Math.min(...candidates.map(c => c.worstEmpty));
+  const sorted = candidates
+    .filter(c => c.worstEmpty <= minWorst + NEAR_TIE_EMPTY + 1e-12)
+    .sort((a, b) =>
+      b.plainCount - a.plainCount
+      || a.nearDefault - b.nearDefault
+      || a.worstEmpty - b.worstEmpty
+      || a.totalEmpty - b.totalEmpty,
+    );
+  const best = sorted[0] ?? candidates[0];
+  if (!best) return { left: alignedAxisScale(left.low, left.high), right: alignedAxisScale(right.low, right.high) };
+  return { left: best.left, right: best.right };
+}
+
+/** Matches ECharts' `intervalScaleCalcNiceTicks` (`nice(span / splitNumber, true)` with optional `minInterval`). */
+function echartsInterval(span: number, splits: number, minInterval?: number): number {
+  const val = span / Math.max(1, Math.round(splits));
+  const exp = quantityExponent(val);
+  const exp10 = 10 ** exp;
+  const f = val / exp10;
+  const nf = f < 1.5 ? 1 : f < 2.5 ? 2 : f < 4 ? 3 : f < 7 ? 5 : 10;
+  const interval = roundToStep(nf * exp10, exp10);
+  return minInterval !== undefined && interval < minInterval ? minInterval : interval;
+}
+
+/**
+ * Moves `[low, high]` outwards to exact multiples of the step ECharts itself will pick for the resulting span,
+ * so every drawn tick is evenly spaced and the last tick is the axis end.
+ */
+export function stepAlignedEnds(
+  low: number,
+  high: number,
+  splits = DEFAULT_TICKS,
+  minInterval?: number,
+): { min: number; max: number } {
   if (!Number.isFinite(low) || !Number.isFinite(high) || high <= low) return { min: low, max: high };
-  const step = niceAxisStep(high - low, splits);
+  const count = Math.max(1, Math.round(splits));
+  const baseExp = quantityExponent((high - low) / count);
+  const steps: number[] = [];
+  if (minInterval !== undefined && minInterval > 0) steps.push(minInterval);
+  for (let exp = baseExp - 1; exp <= baseExp + 2; exp++) {
+    const power = 10 ** exp;
+    for (const unit of ECHARTS_NICE_STEPS) {
+      const step = roundToStep(unit * power, power);
+      if (minInterval === undefined || step >= minInterval - 1e-12) steps.push(step);
+    }
+  }
+  let best: { min: number; max: number; span: number; splitDiff: number } | undefined;
+  for (const step of steps) {
+    let min = roundToStep(Math.floor(low / step + 1e-12) * step, step);
+    if (min > low) min = roundToStep(min - step, step);
+    let max = roundToStep(Math.ceil(high / step - 1e-12) * step, step);
+    if (max < high) max = roundToStep(max + step, step);
+    const span = max - min;
+    if (!(span > 0)) continue;
+    const actual = echartsInterval(span, count, minInterval);
+    if (Math.abs(actual - step) > step * 1e-9) continue;
+    const splitDiff = Math.abs(span / step - count);
+    if (!best || span < best.span - step * 1e-9 || (Math.abs(span - best.span) <= step * 1e-9 && splitDiff < best.splitDiff)) {
+      best = { min, max, span, splitDiff };
+    }
+  }
+  if (best) return { min: best.min, max: best.max };
+  const fallback = echartsInterval(high - low, count, minInterval);
   return {
-    min: cleanStepValue(Math.floor(low / step + 1e-12) * step),
-    max: cleanStepValue(Math.ceil(high / step - 1e-12) * step),
+    min: roundToStep(Math.floor(low / fallback + 1e-12) * fallback, fallback),
+    max: roundToStep(Math.ceil(high / fallback - 1e-12) * fallback, fallback),
   };
 }

@@ -87,7 +87,7 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
       const theme = chartTheme();
       const chosen = new Set(active);
       const maxBar = Math.max(0, ...values);
-      const leftScale = alignedAxisScale(0, maxBar, DEFAULT_TICKS);
+      const leftScale = alignedAxisScale(0, maxBar, DEFAULT_TICKS, { integer: values.length > 0 && values.every(Number.isInteger) });
       return {
         grid: { top: unitName ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: 24, left: GRID_LEFT, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {

@@ -46,7 +46,7 @@ type ZRElement = {
 type AxisModel = {
   axis: {
     getViewLabels: () => { formattedLabel: string; tick: { value: number } }[];
-    scale: { getExtent: () => [number, number] };
+    scale: { getExtent: () => [number, number]; getTicks: () => { value: number }[] };
     dataToCoord: (v: number) => number;
     toGlobalCoord: (v: number) => number;
     getBandWidth?: () => number;
@@ -82,6 +82,15 @@ function axisTicks(model: InternalModel, type: 'xAxis' | 'yAxis', index = 0) {
     value: tick.value,
     coord: axis.toGlobalCoord(axis.dataToCoord(tick.value)),
   }));
+}
+
+function engineScaleTicks(model: InternalModel, type: 'xAxis' | 'yAxis', index = 0) {
+  const axis = model.getComponent(type, index).axis;
+  const extent = axis.scale.getExtent();
+  const values = axis.scale.getTicks().map(t => t.value);
+  const coords = values.map(v => axis.toGlobalCoord(axis.dataToCoord(v)));
+  const steps = values.slice(1).map((v, i) => Number((v - itemAt(values, i)).toPrecision(10)));
+  return { extent, values, coords, steps };
 }
 
 function visibleTexts(displayList: readonly ZRElement[]): { text: string; x: number; y: number }[] {
@@ -311,6 +320,177 @@ describe('C1: one grid and reference names once at their own axis', () => {
     try {
       expect(fm.getComponent('yAxis', 0).axis.scale.getExtent()[0]).toBeGreaterThan(50);
     } finally { fc.dispose(); }
+  });
+
+  describe('F1: aligned scales keep empty room small on Pareto and dual-axis charts', () => {
+    it.each([
+      { maxBar: 337.5, expectedTicks: [0, 80, 160, 240, 320, 400], label: '337.5 -> 0..400 by 80' },
+      { maxBar: 1024, expectedTicks: [0, 250, 500, 750, 1000, 1250], label: '1024 -> 0..1250 by 250' },
+      { maxBar: 3, expectedTicks: [0, 1, 2, 3, 4, 5], label: 'whole-number count 3 never uses step < 1' },
+      { maxBar: 12, expectedTicks: [0, 3, 6, 9, 12, 15], label: 'whole-number count 12 uses integer step 3' },
+    ])('Pareto left axis ($label) aligns 5 even steps with right 0..100% at high and low plots', ({ maxBar, expectedTicks }) => {
+      const option = paretoData({
+        kind: 'pareto',
+        items: [
+          { id: 'a', label: 'Alpha', value: maxBar },
+          { id: 'b', label: 'Beta', value: Number.isInteger(maxBar) ? Math.max(1, Math.floor(maxBar / 2)) : maxBar / 2 },
+        ],
+      }, 'en', 'ea').option([], undefined, ['ea']);
+      for (const height of [320, 180]) {
+        const { chart, model } = renderChart(option, 600, height);
+        try {
+          const left = engineScaleTicks(model, 'yAxis', 0);
+          const right = engineScaleTicks(model, 'yAxis', 1);
+          expect(right.values).toEqual([0, 20, 40, 60, 80, 100]);
+          expect(left.values).toEqual(expectedTicks);
+          expect(left.extent[1]).toBe(left.values.at(-1));
+          expect(left.extent[1]).toBeGreaterThanOrEqual(maxBar);
+          for (let i = 0; i < right.coords.length; i++) {
+            expect(itemAt(left.coords, i)).toBeCloseTo(itemAt(right.coords, i), 1);
+          }
+        } finally { chart.dispose(); }
+      }
+    });
+
+    it.each([
+      { name: '32 with 5.6 (both <= 20% empty)', leftPts: [10, 32], rightPts: [2.1, 5.6], maxEmpty: 0.2 },
+      { name: '337.5 with 1024', leftPts: [100, 337.5], rightPts: [400, 1024], maxEmpty: 0.25 },
+      { name: 'whole-number counts 3 with 5.6', leftPts: [1, 3], rightPts: [2.1, 5.6], leftInteger: true, maxEmpty: 0.45 },
+      { name: 'both axes negative', leftPts: [-15, 32], rightPts: [-2.5, 5.6], maxEmpty: 0.35 },
+      { name: 'left negative, right non-negative', leftPts: [-15, 32], rightPts: [1.2, 5.6], maxEmpty: 0.35 },
+    ])('dual value axes align grid lines with even steps and zero tick ($name)', ({ leftPts, rightPts, leftInteger, maxEmpty }) => {
+      const series: ChartSeries[] = [
+        { id: 'bars', name: 'Left', color: 'chart-series-1', kind: 'bar', points: [['Q1', itemAt(leftPts, 0)], ['Q2', itemAt(leftPts, 1)]] },
+        { id: 'line', name: 'Right', color: 'chart-series-2', kind: 'line', axis: 'right', points: [['Q1', itemAt(rightPts, 0)], ['Q2', itemAt(rightPts, 1)]] },
+      ];
+      const option = frameOption(series, {
+        horizontal: false,
+        stacked: false,
+        rightAxis: { unit: '%', valueFormat: String },
+      });
+      for (const height of [320, 180]) {
+        const { chart, model } = renderChart(option, 600, height);
+        try {
+          const left = engineScaleTicks(model, 'yAxis', 0);
+          const right = engineScaleTicks(model, 'yAxis', 1);
+          expect(left.values.length).toBe(right.values.length);
+          expect(left.steps.length).toBeGreaterThanOrEqual(4);
+          expect(left.steps.length).toBeLessThanOrEqual(7);
+          expect(new Set(left.steps).size).toBe(1);
+          expect(new Set(right.steps).size).toBe(1);
+          expect(left.values).toContain(0);
+          expect(right.values).toContain(0);
+          expect(left.extent[0]).toBe(left.values[0]);
+          expect(left.extent[1]).toBe(left.values.at(-1));
+          expect(right.extent[0]).toBe(right.values[0]);
+          expect(right.extent[1]).toBe(right.values.at(-1));
+          for (const v of leftPts) {
+            expect(v).toBeGreaterThanOrEqual(left.extent[0]);
+            expect(v).toBeLessThanOrEqual(left.extent[1]);
+          }
+          for (const v of rightPts) {
+            expect(v).toBeGreaterThanOrEqual(right.extent[0]);
+            expect(v).toBeLessThanOrEqual(right.extent[1]);
+          }
+          if (leftInteger) expect(itemAt(left.steps, 0)).toBeGreaterThanOrEqual(1);
+          const leftDataSpan = Math.max(0, ...leftPts) - Math.min(0, ...leftPts);
+          const rightDataSpan = Math.max(0, ...rightPts) - Math.min(0, ...rightPts);
+          const leftEmpty = (left.extent[1] - left.extent[0] - leftDataSpan) / (left.extent[1] - left.extent[0]);
+          const rightEmpty = (right.extent[1] - right.extent[0] - rightDataSpan) / (right.extent[1] - right.extent[0]);
+          expect(Math.max(leftEmpty, rightEmpty)).toBeLessThanOrEqual(maxEmpty + 1e-9);
+          for (let i = 0; i < left.coords.length; i++) {
+            expect(itemAt(left.coords, i)).toBeCloseTo(itemAt(right.coords, i), 1);
+          }
+        } finally { chart.dispose(); }
+      }
+    });
+  });
+
+  describe('F2: widened axis ends on an even engine step', () => {
+    const probeValues = [
+      3, 6, 7, 9, 11, 12, 13, 14, 16, 17, 18, 22, 23, 32.4, 37, 48, 61, 0.12, 1.2, 120, 1800,
+      337.5, 1024,
+      ...[1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap(d => [Number((d * 0.01).toPrecision(6)), d, d * 100]),
+    ];
+
+    it.each(probeValues)('Frame with limit %d draws even engine ticks ending at the axis end with <= 25% empty room', high => {
+      const option = frameOption(
+        [{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: [['Q1', high * 0.5], ['Q2', high * 0.8]] }],
+        { horizontal: false, stacked: false, referenceMarks: [{ type: 'band', axis: 'y', from: 0, to: high, label: 'Limit' }] },
+      );
+      for (const height of [320, 180]) {
+        const { chart, model } = renderChart(option, 600, height);
+        try {
+          const ticks = engineScaleTicks(model, 'yAxis', 0);
+          expect(ticks.steps.length).toBeGreaterThanOrEqual(2);
+          expect(new Set(ticks.steps).size).toBe(1);
+          expect(ticks.values[0]).toBe(ticks.extent[0]);
+          expect(ticks.values.at(-1)).toBe(ticks.extent[1]);
+          expect(ticks.extent[1]).toBeGreaterThanOrEqual(high);
+          const emptyShare = (ticks.extent[1] - high) / (ticks.extent[1] - ticks.extent[0]);
+          expect(emptyShare).toBeLessThanOrEqual(0.25 + 1e-9);
+        } finally { chart.dispose(); }
+      }
+    });
+
+    it.each([
+      { low: -11, high: 13 },
+      { low: -32.4, high: 12 },
+      { low: -120, high: -13 },
+    ])('Frame with negative range [$low, $high] draws even engine ticks ending at both ends', ({ low, high }) => {
+      const option = frameOption(
+        [{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['Q1', low], ['Q2', high]] }],
+        { horizontal: false, stacked: false, referenceMarks: [{ type: 'band', axis: 'y', from: low, to: high, label: 'Limit' }] },
+      );
+      const { chart, model } = renderChart(option, 600, 320);
+      try {
+        const ticks = engineScaleTicks(model, 'yAxis', 0);
+        expect(new Set(ticks.steps).size).toBe(1);
+        expect(ticks.values[0]).toBe(ticks.extent[0]);
+        expect(ticks.values.at(-1)).toBe(ticks.extent[1]);
+        expect(ticks.extent[0]).toBeLessThanOrEqual(low);
+        expect(ticks.extent[1]).toBeGreaterThanOrEqual(high);
+      } finally { chart.dispose(); }
+    });
+
+    it('keeps ticks even on a zoomed Frame whose visible extent changes', () => {
+      const option = frameOption(
+        [{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'line', points: [['Q1', 120], ['Q2', 11], ['Q3', 13], ['Q4', 9]] }],
+        { horizontal: false, stacked: false, zoom: [25, 100], referenceMarks: [{ type: 'band', axis: 'y', from: 0, to: 11, label: 'Limit' }] },
+      );
+      const { chart, model } = renderChart(option, 600, 320);
+      try {
+        const ticks = engineScaleTicks(model, 'yAxis', 0);
+        expect(new Set(ticks.steps).size).toBe(1);
+        expect(ticks.values.at(-1)).toBe(ticks.extent[1]);
+        expect(ticks.extent[1]).toBeGreaterThanOrEqual(13);
+      } finally { chart.dispose(); }
+    });
+
+    it('keeps histogram count ticks even (>= 1) and does not widen histogram x axis by a whole step', () => {
+      const option = histogramData({
+        kind: 'histogram',
+        xLabel: 'Duration',
+        xUnit: 's',
+        bins: [{ start: 0, end: 1, count: 5 }, { start: 1, end: 2, count: 11 }],
+        referenceMarks: [
+          { type: 'band', axis: 'y', from: 0, to: 13, label: 'Cap' },
+          { type: 'line', axis: 'x', value: 4.737499999999999, label: 'Spec' },
+        ],
+      }, 'en').option([]);
+      const { chart, model } = renderChart(option, 600, 320);
+      try {
+        const yTicks = engineScaleTicks(model, 'yAxis', 0);
+        expect(new Set(yTicks.steps).size).toBe(1);
+        expect(itemAt(yTicks.steps, 0)).toBeGreaterThanOrEqual(1);
+        expect(yTicks.values.at(-1)).toBe(yTicks.extent[1]);
+        expect(yTicks.extent[1]).toBeGreaterThanOrEqual(13);
+        const xExtent = model.getComponent('xAxis', 0).axis.scale.getExtent();
+        // Rounded outwards as #4448 (4.74), NOT widened by a whole step to 5 or 6.
+        expect(xExtent[0]).toBe(0);
+        expect(xExtent[1]).toBeCloseTo(4.74, 4);
+      } finally { chart.dispose(); }
+    });
   });
 });
 

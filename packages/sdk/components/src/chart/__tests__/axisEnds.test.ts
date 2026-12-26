@@ -33,14 +33,14 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
   it.each([
     [0, NOISY, 0, 5],
     [-NOISY, NOISY, -6, 6],
-    [-3, 50, -20, 60],
+    [-3, 50, -10, 50],
     [0, 4.3, 0, 5],
-    [0, 0.0012345, 0, 0.00125],
-    [0, 1234.2, 0, 1250],
-    [0, 123456, 0, 125000],
+    [0, 0.0012345, 0, 0.0015],
+    [0, 1234.2, 0, 1500],
+    [0, 123456, 0, 150000],
     [1000.123, 1000.987, 1000, 1001],
     // A narrow range far from zero: the end never moves inwards.
-    [10000000000.006, 10000000002.004, 10000000000, 10000000002.4],
+    [10000000000.006, 10000000002.004, 10000000000, 10000000002.5],
   ])('moves %d and %d outwards to an even step', (low, high, min, max) => {
     const ends = axisEnds(extent => extent.min, extent => extent.max);
     expect([ends.min({ min: low, max: high }), ends.max({ min: low, max: high })]).toEqual([min, max]);

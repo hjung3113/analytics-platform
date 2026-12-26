@@ -163,8 +163,6 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['a pile of notes', 'A–N', PILE],
   ['totals under a limit', 'O–R', FIXED],
   ['a glyph on a limit', 'A–B', FIXED],
-  ['a glyph on a limit', 'A–K', FIXED],
-  ['a glyph on a limit', 'A–R', FIXED],
   ['a glyph on a limit', 'B–K', FIXED],
   ['a glyph on a limit', 'B–R', FIXED],
   ['a glyph on a limit', 'K–R', FIXED],
@@ -259,6 +257,7 @@ describe('every text clears every other text on its canvas', () => {
   const LOST: Record<string, readonly [size: string, value: string, reason: string]> = {
     'two selected bars of one low row': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
     'a selected bar beside a status': ['484x90', '100', 'the value axis ends at 100 and no longer at 120, so the bars reach the edge of the plot'],
+    'a selected segment in a band': ['412x120', '50', 'the value axis ends at 100 and no longer at 120 when fittedSplit grows, so the bar reaches the edge of the plot'],
     'a chip above the range': ['340x128', '1', 'the label of the range is drawn from here on, and not in a lower panel'],
   };
   it.each(cases)('loses no value when the panel grows: %s', (name, size, option) => {
@@ -307,8 +306,8 @@ describe('every text clears every other text on its canvas', () => {
     return statuses.reduce((sum, a, i) => sum + statuses.slice(i + 1).reduce((more, b) => more + shared(a.box, b.box), 0), 0);
   };
   const tiny = (values: readonly number[], more: More = {}) => frame(values.map(value => [value]), { flagged: values.map((_, n) => [n, 0] as const), ...marks(band(0, 100)), ...more });
-  // Px² at 984318d50, where each status stood at the end of its piece.
-  it.each([['the listed pieces', tiny([1, 1]), 149.87], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 69.55]] as const)('covers no status with another one: %s', (_, option, before) => {
+  // Px² where each status stood at the end of its piece before layout (band 0..100 ends at 120 at narrow splitNumber 3 for even engine ticks, #4560).
+  it.each([['the listed pieces', tiny([1, 1]), 155.22], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 88.29]] as const)('covers no status with another one: %s', (_, option, before) => {
     expect(covered(ownersOf(unplaced(option(340)), [340, 170])), 'where the engine draws them').toBeCloseTo(before, 1);
     const owners = ownersOf(option(340), [340, 170]);
     expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);
