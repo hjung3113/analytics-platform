@@ -2,7 +2,8 @@ import type * as React from 'react';
 import { createElement } from 'react';
 import { createContext, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-type OverlayKind = 'transient' | 'modal' | 'tooltip';
+type ScopedKind = 'transient' | 'modal';
+type OverlayKind = ScopedKind | 'tooltip';
 type ScopeEntry = {
   active: boolean;
   modalActive: boolean;
@@ -44,18 +45,17 @@ export function TransientOverlayScope({
 
 type OpenProps = { open?: boolean | undefined; defaultOpen?: boolean | undefined; onOpenChange?: ((open: boolean) => void) | undefined };
 /** The unscoped branch delegates state and notification timing entirely to Radix. */
-export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType<P>, kind: OverlayKind = 'transient'): React.FC<P> {
+export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType<P>, kind: ScopedKind = 'transient'): React.FC<P> {
   return function OverlayRoot(props: P) {
     const scope = useContext(OverlayVisibility);
-    const scoped = kind === 'tooltip' ? scope?.holdPolicy : scope !== null;
-    return scoped ? createElement(ScopedOverlayRoot<P>, { Root, props, kind }) : createElement(Root, props);
+    return scope !== null ? createElement(ScopedOverlayRoot<P>, { Root, props, kind }) : createElement(Root, props);
   };
 }
-function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: OverlayKind }) {
+function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: ScopedKind }) {
   const scoped = useScopedOverlay(props, kind);
   return createElement(Root, { ...props, ...scoped });
 }
-function useScopedOverlay(props: OpenProps, kind: OverlayKind): OpenProps {
+function useScopedOverlay(props: OpenProps, kind: ScopedKind): OpenProps {
   const active = useOverlayVisible(kind);
   const [local, setLocal] = useState(props.defaultOpen ?? false);
   const open = props.open ?? local;
@@ -71,7 +71,7 @@ function useScopedOverlay(props: OpenProps, kind: OverlayKind): OpenProps {
 }
 
 /** Read the live flag: Radix dispatches close autofocus after unmount, possibly after an identity change. */
-export function useScopedAutofocus<T extends { preventDefault: () => void }>(callback?: (event: T) => void, kind: Exclude<OverlayKind, 'tooltip'> = 'transient') {
+export function useScopedAutofocus<T extends { preventDefault: () => void }>(callback?: (event: T) => void, kind: ScopedKind = 'transient') {
   const scope = useContext(OverlayVisibility);
   return (event: T) => {
     const token = kind === 'modal' ? scope?.modalStatus : scope?.status;

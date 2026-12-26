@@ -1,11 +1,12 @@
-import { useOverlayVisible, withScopedOverlay } from '../TransientOverlayScope';
+import { useOverlayVisible } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
-export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
+/** Radix keeps the open state itself: a controlled root misses a close that follows its open in one batch. `TooltipContent` hides under an inactive scope. */
+export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = TooltipPrimitive.Root;
 export const TooltipTrigger = TooltipPrimitive.Trigger;
 
 interface TooltipContentProps

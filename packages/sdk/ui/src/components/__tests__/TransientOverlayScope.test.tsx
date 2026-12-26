@@ -128,6 +128,23 @@ it('requests close once on hide while a controlled caller keeps open and rerende
 });
 
 describe('keepModals option for reading passes', () => {
+  // Focus passes through a trigger when a detail opens. A tooltip left open there takes the Escape meant for the detail (#4648).
+  it('closes a tooltip whose trigger gains and loses focus in one batch', () => {
+    render(<TransientOverlayScope active keepModals>
+      <TooltipProvider><Tooltip><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip></TooltipProvider>
+      <button type="button">next</button>
+    </TransientOverlayScope>);
+    act(() => { screen.getByRole('button', { name: 'trigger' }).focus(); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
+    act(() => { screen.getByRole('button', { name: 'next' }).focus(); });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    act(() => {
+      screen.getByRole('button', { name: 'trigger' }).focus();
+      screen.getByRole('button', { name: 'next' }).focus();
+    });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
   it.each(['tooltip', 'focus-tooltip'] as const)('closes opted-in %s under a hard-hidden ancestor', kind => {
     function Fixture({ active }: { active: boolean }) {
       return <TransientOverlayScope active={active}>
