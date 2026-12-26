@@ -4,6 +4,9 @@ import type { ChartSeries } from './AnalysisChartFrame';
 
 /** Why a slot of a chart holds no reading: its value is null, or no record was given for it. */
 export type AbsentState = 'null' | 'none';
+/** The one classification of a chart slot `(series, x)`. */
+export type SlotState = 'finite' | 'null' | 'none' | 'not-applicable' | 'no-share';
+
 export const absentLabel = (state: AbsentState, lang: Lang) => formatText(COMPONENTS_MESSAGES[state === 'null' ? 'chartNotMeasured' : 'chartNoData'], lang);
 /** The absent states among the slots that a chart draws, in the order of their keys. A slot without a record is `undefined`. */
 export function absentStates(slots: Iterable<number | null | undefined>): AbsentState[] {
@@ -18,27 +21,90 @@ export function absentStates(slots: Iterable<number | null | undefined>): Absent
 }
 
 /** A series the chart has laid out on its own categories. */
-export type ProjectedSeries = ChartSeries & {
-  /** The categories written as `null` because the series has no record of them. */
-  noRecord?: ReadonlySet<string>;
+export type ProjectedSeries = ChartSeries;
+
+/** First-occurrence lookup for a series, built once per series so table and tooltip cells never scan. */
+export type SeriesSlotIndex = {
+  readonly id: string;
+  readonly values: ReadonlyMap<string, number | null>;
+  readonly noRecord?: ReadonlySet<string>;
+  readonly notApplicable?: ReadonlySet<string>;
 };
+
+export function indexSeriesSlot(series: ProjectedSeries): SeriesSlotIndex {
+  const values = new Map<string, number | null>();
+  for (const [x, value] of series.points) if (!values.has(x)) values.set(x, value);
+  return { id: series.id, values, noRecord: series.noRecord, notApplicable: series.notApplicable };
+}
+
+export function indexSeriesSlots(series: readonly ProjectedSeries[]): ReadonlyMap<string, SeriesSlotIndex> {
+  return new Map(series.map(s => [s.id, indexSeriesSlot(s)]));
+}
 
 export function isNotApplicable(series: ChartSeries, x: string, value: number | null | undefined): boolean {
   return value == null && series.notApplicable?.has(x) === true;
 }
 
-/** What stands for the value that `raw` does not have at `x`. A measured value can lack only its share, when its row adds up to 0. */
-export function absentValueText(raw: ProjectedSeries | undefined, x: string, lang: Lang): string {
-  const point = raw?.points.find(([key]) => key === x);
-  if (Number.isFinite(point?.[1])) return '—';
-  return absentLabel(point === undefined || raw?.noRecord?.has(x) ? 'none' : 'null', lang);
+/**
+ * Classifies one `(series, x)` slot across raw, aligned, projected, split, percent, Top N remainder,
+ * compare and time-stack series. Pass `plotted` when the drawn values differ from `raw` (percent shares).
+ */
+export function classifySlot(
+  raw: SeriesSlotIndex | undefined,
+  x: string,
+  plotted?: SeriesSlotIndex,
+): SlotState {
+  if (!raw) return 'none';
+  const hasRaw = raw.values.has(x);
+  const rawValue = raw.values.get(x);
+  const rawFinite = rawValue != null && Number.isFinite(rawValue);
+  if (!rawFinite && raw.notApplicable?.has(x) === true) return 'not-applicable';
+  const plottedValue = plotted ? plotted.values.get(x) : rawValue;
+  if (plottedValue != null && Number.isFinite(plottedValue)) return 'finite';
+  if (rawFinite) return 'no-share';
+  return !hasRaw || raw.noRecord?.has(x) === true ? 'none' : 'null';
 }
 
-/** The slots at which a drawn line stops: `null`, or `undefined` without a record. A series without a value draws no line. */
-export function lineSlots(series: readonly ProjectedSeries[]): (null | undefined)[] {
-  return series.filter(s => (s.kind ?? 'line') === 'line' && s.points.some(([, value]) => Number.isFinite(value)))
-    .flatMap(s => s.points.flatMap(([x, value]) => {
-      if (Number.isFinite(value) || isNotApplicable(s, x, value)) return [];
-      return [s.noRecord?.has(x) ? undefined : null];
-    }));
+/** The word for a non-finite slot state in tables and tooltips. */
+export function slotAbsentText(state: Exclude<SlotState, 'finite'>, lang: Lang): string {
+  switch (state) {
+    case 'not-applicable': return formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
+    case 'no-share': return '—';
+    case 'none': return absentLabel('none', lang);
+    case 'null': return absentLabel('null', lang);
+  }
+}
+
+/** What stands for the value that `raw` does not have at `x`. A measured value can lack only its share, when its row adds up to 0. */
+export function absentValueText(
+  raw: SeriesSlotIndex | ProjectedSeries | undefined,
+  x: string,
+  lang: Lang,
+  plotted?: SeriesSlotIndex,
+): string {
+  const index = raw && 'values' in raw ? raw : raw ? indexSeriesSlot(raw) : undefined;
+  const state = classifySlot(index, x, plotted);
+  return state === 'finite' ? '—' : slotAbsentText(state, lang);
+}
+
+/** The slots at which a drawn line stops: `null`, or `undefined` without a record. Decides from `plotted` whether a line draws and from `raw` why a slot is empty. */
+export function lineSlots(
+  plotted: readonly ProjectedSeries[],
+  raw: readonly ProjectedSeries[] = plotted,
+): (null | undefined)[] {
+  const rawById = indexSeriesSlots(raw);
+  return plotted.flatMap(series => {
+    if ((series.kind ?? 'line') !== 'line') return [];
+    const plotIndex = indexSeriesSlot(series);
+    const rawIndex = rawById.get(series.id) ?? plotIndex;
+    let draws = false;
+    const gaps: (null | undefined)[] = [];
+    for (const [x] of series.points) {
+      const state = classifySlot(rawIndex, x, plotIndex);
+      if (state === 'finite') draws = true;
+      else if (state === 'null') gaps.push(null);
+      else if (state === 'none') gaps.push(undefined);
+    }
+    return draws ? gaps : [];
+  });
 }

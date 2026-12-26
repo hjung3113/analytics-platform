@@ -78,13 +78,20 @@ export function projectCategoryBars(categories: string[], series: ChartSeries[],
     other = { key, label: otherLabel(lang), groupLabel: otherGroupLabel(lang, remainder.length) };
   }
   const displayed = columns.map(({ series: s, values }): ProjectedSeries => {
+    const { noRecord: sourceNoRecord, ...rest } = s;
     const points: ChartSeries['points'] = kept.map(x => [x, values.get(x) ?? null]);
-    const noRecord = new Set(kept.filter(x => !values.has(x)));
-    if (other && remainder.every(x => !values.has(x))) noRecord.add(other.key);
-    const projected = { ...s, points, ...(noRecord.size ? { noRecord } : {}) };
-    if (!other) return projected;
-    points.push([other.key, sumCategoryValues(remainder, x => values.get(x))]);
-    if (!s.notApplicable?.size) return projected;
+    const hasRecord = (x: string) => values.has(x) && !sourceNoRecord?.has(x);
+    const noRecord = new Set(kept.filter(x => !hasRecord(x)));
+    if (other) {
+      const sum = sumCategoryValues(remainder, x => values.get(x));
+      points.push([other.key, sum]);
+      if (sum === null) {
+        const applicable = remainder.filter(x => !isNotApplicable(s, x, values.get(x)));
+        if (applicable.length > 0 && applicable.every(x => !hasRecord(x))) noRecord.add(other.key);
+      }
+    }
+    const projected: ProjectedSeries = { ...rest, points, ...(noRecord.size ? { noRecord } : {}) };
+    if (!other || !s.notApplicable?.size) return projected;
     const notApplicable = new Set(kept.filter(x => s.notApplicable?.has(x)));
     if (remainder.every(x => isNotApplicable(s, x, values.get(x)))) notApplicable.add(other.key);
     return { ...projected, notApplicable };

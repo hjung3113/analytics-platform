@@ -6,7 +6,7 @@ import { GUTTER_ROOM, MIN_LABEL_TEXT, rowGroup, rowLabel, type ChartRowGroups } 
 import { CANVAS_INSET, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
 import { bareLabel, bareUnit, leastUnitWidth, ownUnit, unitWidth, withUnit } from './chartUnitText';
 
-export { bareLabel, bareUnit, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColumn } from './chartUnitText';
+export { bareLabel, bareUnit, bareValue, columnHeader, ownUnit, valueWithUnit, withUnit, type UnitColumn } from './chartUnitText';
 
 /**
  * Where a chart picture says its unit, and what it says (chart contract §16 (15)). A picture says each unit once: on the value axis as its name,

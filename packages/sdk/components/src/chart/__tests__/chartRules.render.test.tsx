@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { itemAt } from '../../itemAt';
 import type { AnalysisChartProps } from '../AnalysisChart';
 import type { ChartSeries } from '../AnalysisChartFrame';
@@ -81,7 +81,13 @@ describe('A1 a unit is said once', () => {
     await mount(kind('ea', flow([3, 2, 1]), { chrome }), SIZE);
     const said = everything().match(/전체 \d[^|·]*/g) ?? [];
     expect(said.length).toBeGreaterThan(0);
-    expect(said.filter(text => text.includes('ea'))).toEqual([]);
+    expect([...new Set(said.map(text => text.trim()))]).toEqual(['전체 6']);
+  });
+  it.each(['standard', 'full'] as const)('a Sankey with a unit-appending formatter still gives the total without the unit (%s)', async chrome => {
+    await mount(kind('ea', flow([3, 2, 1], { valueFormat: (v: number) => `${v} ea` }), { chrome }), SIZE);
+    const said = everything().match(/전체 \d[^|·]*/g) ?? [];
+    expect(said.length).toBeGreaterThan(0);
+    expect([...new Set(said.map(text => text.trim()))]).toEqual(['전체 6']);
   });
 });
 
@@ -93,14 +99,24 @@ describe('A2 digits and the rounding note', () => {
     expect(values).toEqual(['1.00', '2.50', '3.25', '4.00']);
   });
   const NOTE = '반올림해 합계와 다를 수 있음';
+  const skippedColumn: Spec = {
+    kind: 'sankey',
+    items: ['A', 'B', 'C', 'D', 'F'].map(id => ({ id, label: id })),
+    totals: [
+      { from: 'A', to: 'B', value: 1 }, { from: 'A', to: 'C', value: 1 }, { from: 'A', to: 'D', value: 1 }, { from: 'A', to: 'F', value: 3 },
+      { from: 'B', to: 'F', value: 1 }, { from: 'C', to: 'F', value: 1 }, { from: 'D', to: 'F', value: 1 },
+    ],
+  };
   it.each<[string, Spec, number]>([
     ['donut', { kind: 'donut', slices: NAMES.map(label => ({ id: label, label, value: 1 })) }, 1],
     ['Sankey', flow([1, 1, 1]), 1],
     ['donut that adds up', { kind: 'donut', slices: NAMES.slice(0, 2).map(label => ({ id: label, label, value: 1 })) }, 0],
     ['Sankey that adds up', flow([1, 1]), 0],
+    ['Sankey column that misses a part', skippedColumn, 0],
   ])('%s', async (_, spec, times) => {
     await mount(kind('ea', spec), SIZE);
     expect(seen().split(NOTE)).toHaveLength(times + 1);
+    if (times > 0 && spec.kind === 'sankey') expect(follows(plot(), screen.getByText(NOTE))).toBe(true);
   });
 });
 
@@ -181,6 +197,8 @@ describe('A4 a key stands only for what is in the data', () => {
     ['lines of full chrome, null', lines([[NAMES, [1, null, 3]]], { chrome: 'full' }), [NULL]],
     ['lines without a legend', lines([[NAMES, [1, null, 3]]], { legend: false }), []],
     ['lines, null in a hidden series', lines([[NAMES, [1, 2, 3]], [NAMES, [1, null, 3]]], { visibleSeriesIds: ['s0'] }), []],
+    ['lines, percent with undrawable series (C3)', lines([[NAMES, [0, null, 0]], [NAMES, [0, 1, 0]]], { stackMode: 'percent', reaggregation: 'sum' }), []],
+    ['lines, percent with visible gaps of each origin (C3)', lines([[NAMES, [1, null, 0]], [NAMES.slice(0, 2), [1, 1]]], { stackMode: 'percent', reaggregation: 'sum' }), [`${NULL} · ${NONE}`]],
     ['lines that do not apply there', frame('ea', { series: [over(NAMES, [1, null, 3], { notApplicable: new Set([NAMES[1]!]) })] }), []],
     ['lines in time, null', inTime([over(TIMES, [1, null, 3, 4])]), [NULL]],
     ['lines in time, each with its own times', inTime([over(TIMES.slice(0, 2), [1, 2]), over(TIMES.slice(2), [1, 2], { id: 'b', name: 'Lots' })]), []],
@@ -197,9 +215,23 @@ describe('A4 a key stands only for what is in the data', () => {
     expect(absent()).toEqual(words);
   });
   it('a zoomed line keeps the key of what it holds', async () => {
-    await mount(lines([[NAMES, [1, null, 3]]]), SIZE);
-    itemAt(engines(), 0).dispatchAction({ type: 'dataZoom', start: 80, end: 100 });
+    await mount(lines([[NAMES, [1, null, 3]]], { chrome: 'full' }), SIZE);
+    const plotNode = plot();
+    expect(painted().some(({ text }) => text === NAMES[1])).toBe(true);
+    act(() => { itemAt(engines(), 0).dispatchAction({ type: 'dataZoom', start: 80, end: 100 }); });
+    await waitFor(() => {
+      const texts = painted().map(({ text }) => text);
+      expect(texts).not.toContain(NAMES[1]);
+      expect(texts).toContain(NAMES[2]);
+    });
     expect(absent()).toEqual([NULL]);
+    expect(plot()).toBe(plotNode);
+    await press('초기화');
+    await waitFor(() => {
+      expect(painted().map(({ text }) => text)).toContain(NAMES[1]);
+    });
+    expect(absent()).toEqual([NULL]);
+    expect(plot()).toBe(plotNode);
   });
   const segment = { id: 'x', start: Date.parse('2026-01-05T00:00:00Z'), end: Date.parse('2026-01-06T00:00:00Z') };
   it.each<[string, object, string[]]>([['neither', {}, []], ['unknown start', { startBoundary: 'orphan' }, ['시작 미확인']], ['unknown end', { endBoundary: 'open' }, ['종료 미확인']], ['both', { startBoundary: 'orphan', endBoundary: 'open' }, ['시작 미확인', '종료 미확인']]])('lanes, %s', async (_, edges, words) => {

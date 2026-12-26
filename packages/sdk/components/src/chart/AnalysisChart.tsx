@@ -582,7 +582,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     measureGrid(chart.current);
   }, [option, instanceReady, measureGrid]);
   const summary = extended?.summary ?? (spec.kind === 'heatmap'
-    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
+    ? m('chartHeatmapSummary', { cells: cells.length, missing: spec.xLabels.length * spec.yLabels.length - cells.length, noDataLabel: m('chartNoData').toLowerCase(), unknown: cells.filter(c => c.value === null).length, nullLabel: spec.nullLabel ?? nullLabel.toLowerCase() })
     : m('chartDonutSummary', { count: rows.length, total: valueWithUnit(format(total), unit) }));
   const controlledActionRows = controlledActionRow ? [controlledActionRow] : [];
   const actionRows = controlledCellSupplied ? controlledActionRows : selectedRows;

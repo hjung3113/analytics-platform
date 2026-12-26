@@ -319,8 +319,8 @@ export const COMPONENTS_MESSAGES = {
   },
   chartCumulativePct: { ko: '누적 %', en: 'Cumulative %' },
   chartHeatmapSummary: {
-    ko: '{cells}칸 · {missing}칸 데이터 없음 · {unknown}칸 {nullLabel}',
-    en: '{cells} cells · {missing} no data · {unknown} {nullLabel}',
+    ko: '{cells}칸 · {missing}칸 {noDataLabel} · {unknown}칸 {nullLabel}',
+    en: '{cells} cells · {missing} {noDataLabel} · {unknown} {nullLabel}',
   },
   chartHeatmapEmptyColumns: { ko: '칸이 없는 열 {count}개', en: 'Columns without cells: {count}' },
   chartHeatmapEmptyRows: { ko: '칸이 없는 행 {count}개', en: 'Rows without cells: {count}' },

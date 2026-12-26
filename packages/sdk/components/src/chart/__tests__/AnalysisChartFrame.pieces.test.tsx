@@ -797,6 +797,40 @@ describe('not-applicable series points', () => {
     const remainder = table.getByRole('row', { name: /해당 없음/ });
     expect(within(remainder).getAllByRole('cell').slice(1).map(cell => cell.textContent)).toEqual(['해당 없음', 'No values in this row']);
   });
+
+  it('classifies the Top N remainder from applicable members only (C6)', async () => {
+    const one = itemAt(applicabilitySeries, 0); const two = itemAt(applicabilitySeries, 1);
+    const three = { ...one, id: 'three', name: 'Three' };
+    const four = { ...two, id: 'four', name: 'Four' };
+    await mount({
+      orientation: 'vertical',
+      reaggregation: 'sum',
+      categoryTopN: { count: 1, sortBy: 'original' },
+      series: [
+        { ...one, kind: 'bar', points: [['Keep', 2], ['X', 3], ['Y', 4]] },
+        // X is inapplicable (with null), Y is omitted -> applicable remainder has no record (데이터 없음).
+        { ...two, kind: 'bar', points: [['Keep', 1], ['X', null]], notApplicable: new Set(['X']) },
+        // X is inapplicable, Y is an explicit null -> applicable remainder is unmeasured (미측정).
+        { ...three, kind: 'bar', points: [['Keep', 1], ['X', null], ['Y', null]], notApplicable: new Set(['X']) },
+        // All remainder members are inapplicable -> 해당 없음.
+        { ...four, kind: 'bar', points: [['Keep', 1], ['X', null], ['Y', null]], notApplicable: new Set(['X', 'Y']) },
+      ],
+    });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const rows = within(screen.getByRole('table')).getAllByRole('row').slice(1);
+    const remainderCells = within(rows[1]!).getAllByRole('cell').slice(1).map(cell => cell.textContent);
+    expect(remainderCells).toEqual(['7', '데이터 없음', '미측정', '해당 없음']);
+    const option = plot.option as { tooltip: { formatter: (params: unknown) => string } };
+    const tip = option.tooltip.formatter([
+      { seriesId: 'one', dataIndex: 1 },
+      { seriesId: 'two', dataIndex: 1 },
+      { seriesId: 'three', dataIndex: 1 },
+      { seriesId: 'four', dataIndex: 1 },
+    ]);
+    expect(tip).toContain('Two: <strong>데이터 없음</strong>');
+    expect(tip).toContain('Three: <strong>미측정</strong>');
+    expect(tip).toContain('Four: <strong>해당 없음</strong>');
+  });
 });
 
 it('keeps the all-off notice without a Show all control in a preview', () => {

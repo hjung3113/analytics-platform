@@ -387,7 +387,16 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     if (held === undefined) return [formattedTotal(x, t)];
     return isDrawn(x) ? [held, formattedTotal(x, t)] : [held];
   };
-  const totalRoom = totalTexts ? Math.max(...[...totalTexts].flatMap(([x, t]) => roomTexts(x, t).map(text => totalWidth(x, t, text)))) + TOTAL_GAP + PARTIAL_MARKER : 0;
+  let maxTotalWidth = 0;
+  if (totalTexts) {
+    for (const [x, t] of totalTexts) {
+      for (const text of roomTexts(x, t)) {
+        const w = totalWidth(x, t, text);
+        if (w > maxTotalWidth) maxTotalWidth = w;
+      }
+    }
+  }
+  const totalRoom = totalTexts ? maxTotalWidth + TOTAL_GAP + PARTIAL_MARKER : 0;
   const timeBuckets = xType === 'time' ? timeBucketStep(i.displayed) : undefined;
   const timeBoundaries = timeBuckets?.boundaries;
   const inTimeWindow = zoomedAxis ? zoomedTimes(timeBoundaries, i.zoom) : undefined;
@@ -407,7 +416,15 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const rowLabelFont = rowLabelData.length ? { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 'bold' as const } : undefined;
   const rowGutter = rowLabelGutter(i.rowLabelWidth, autoRowGutter && !groups ? categories.map(axisLabel) : [], measuredAxisFont, widthOf);
   // Without rowPitch the category labels also eat `containLabel` plot width. Their width is estimated (capped).
-  const categoryRoom = i.rowPitch !== undefined ? rowGutter : 52 + Math.min(MAX_CATEGORY_ROOM, Math.max(0, ...categories.map(text => labelWidth(text))));
+  let maxCategoryWidth = 0;
+  if (i.rowPitch === undefined) {
+    for (const text of categories) {
+      const w = labelWidth(text);
+      if (w > maxCategoryWidth) maxCategoryWidth = w;
+      if (maxCategoryWidth >= MAX_CATEGORY_ROOM) { maxCategoryWidth = MAX_CATEGORY_ROOM; break; }
+    }
+  }
+  const categoryRoom = i.rowPitch !== undefined ? rowGutter : 52 + maxCategoryWidth;
   const baseGridRight = GRID_RIGHT + totalRoom + (i.rightAxis ? RIGHT_AXIS_ROOM : 0);
   const anchorRoom = TOTAL_GAP + ROW_LABEL_ANCHOR_SIZE;
   const fullLabelWidth = rowLabelFont ? Math.ceil(rowLabelData.reduce((max, { text }) => Math.max(max, widthOf(text, rowLabelFont)), 0)) : 0;
@@ -645,31 +662,53 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const boundExtent = bounds?.extent;
   const dualScales = (() => {
     if (!i.rightAxis || horizontal || fitY || i.percent) return undefined;
-    const leftValues: number[] = [];
-    const rightValues: number[] = [];
+    let hasLeft = false;
+    let hasRight = false;
+    let leftLow = 0;
+    let leftHigh = 0;
+    let leftInteger = true;
+    let rightLow = 0;
+    let rightHigh = 0;
+    let rightInteger = true;
     const stackedPos = new Map<string, number>();
     const stackedNeg = new Map<string, number>();
     for (const series of i.displayed) {
-      const target = series.axis === 'right' ? rightValues : leftValues;
-      const isStackedBar = !!i.stacked && series.axis !== 'right' && (series.kind ?? 'line') === 'bar';
+      const isRight = series.axis === 'right';
+      const isStackedBar = !!i.stacked && !isRight && (series.kind ?? 'line') === 'bar';
       for (const [x, v] of series.points) {
         if (typeof v !== 'number' || !Number.isFinite(v)) continue;
-        target.push(v);
-        if (isStackedBar) {
-          const map = v >= 0 ? stackedPos : stackedNeg;
-          map.set(x, (map.get(x) ?? 0) + v);
+        if (isRight) {
+          hasRight = true;
+          if (v < rightLow) rightLow = v;
+          if (v > rightHigh) rightHigh = v;
+          if (rightInteger && !Number.isInteger(v)) rightInteger = false;
+        } else {
+          hasLeft = true;
+          if (v < leftLow) leftLow = v;
+          if (v > leftHigh) leftHigh = v;
+          if (leftInteger && !Number.isInteger(v)) leftInteger = false;
+          if (isStackedBar) {
+            const map = v >= 0 ? stackedPos : stackedNeg;
+            const next = (map.get(x) ?? 0) + v;
+            map.set(x, next);
+            if (next < leftLow) leftLow = next;
+            if (next > leftHigh) leftHigh = next;
+          }
         }
       }
     }
-    if (!leftValues.length || !rightValues.length) return undefined;
-    const leftAll = [...leftValues, ...stackedPos.values(), ...stackedNeg.values()];
-    const leftLow = Math.min(0, ...leftAll, boundExtent?.min ?? Infinity, ...valueReferences);
-    const leftHigh = Math.max(0, ...leftAll, boundExtent?.max ?? -Infinity, ...valueReferences);
-    const rightLow = Math.min(0, ...rightValues);
-    const rightHigh = Math.max(0, ...rightValues);
+    if (!hasLeft || !hasRight) return undefined;
+    if (boundExtent) {
+      if (boundExtent.min < leftLow) leftLow = boundExtent.min;
+      if (boundExtent.max > leftHigh) leftHigh = boundExtent.max;
+    }
+    for (const ref of valueReferences) {
+      if (ref < leftLow) leftLow = ref;
+      if (ref > leftHigh) leftHigh = ref;
+    }
     return alignedAxisPair(
-      { low: leftLow, high: leftHigh, integer: leftValues.every(Number.isInteger) },
-      { low: rightLow, high: rightHigh, integer: rightValues.every(Number.isInteger) },
+      { low: leftLow, high: leftHigh, integer: leftInteger },
+      { low: rightLow, high: rightHigh, integer: rightInteger },
     );
   })();
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */

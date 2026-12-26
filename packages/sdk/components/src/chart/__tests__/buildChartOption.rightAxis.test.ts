@@ -72,4 +72,25 @@ describe('units on value axes with no numeric extent', () => {
     const option = vertical({ unit: '건', rightAxis: { unit: '%', valueFormat: String }, markLines: undefined }, displayed);
     expect(option.yAxis).toMatchObject(names.map(name => ({ name })));
   });
+
+  it('aligns dual axes without throwing a RangeError on 200,000 points (L1)', () => {
+    const count = 200_000;
+    const categories: string[] = [];
+    const leftPoints: [string, number | null][] = [];
+    const rightPoints: [string, number | null][] = [];
+    for (let idx = 0; idx < count; idx += 1) {
+      const x = `P${idx}`;
+      categories.push(x);
+      leftPoints.push([x, idx % 100]);
+      rightPoints.push([x, (idx % 50) * 0.5]);
+    }
+    const option = vertical(
+      { xType: 'category', categories, unit: '건', rightAxis: { unit: '%', valueFormat: String }, markLines: undefined },
+      [{ ...time('a'), points: leftPoints }, { ...time('b', 'right'), points: rightPoints }],
+    );
+    const axes = option.yAxis as { min: number; max: number; interval: number }[];
+    expect(axes).toHaveLength(2);
+    expect(axes[0]!.max).toBeGreaterThanOrEqual(99);
+    expect(axes[1]!.max).toBeGreaterThanOrEqual(24.5);
+  });
 });

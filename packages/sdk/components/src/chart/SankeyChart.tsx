@@ -17,7 +17,7 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { chartDiagnostic } from './chartRows';
 import { AnalysisChartPart, ChartHeading, ChartLegendLayout, ChartTrustFooter } from './analysisChartFrameParts';
 import { ChartUnitLine } from './ChartUnitLine';
-import { bareUnit, placeUnits, unitLineText, unitTexts } from './chartUnit';
+import { bareUnit, bareValue, placeUnits, unitLineText, unitTexts } from './chartUnit';
 import { IntervalTable, type IntervalTableColumn } from './canvasChartTable';
 import { useChartContextKey } from './chartContextKey';
 import { chartToolVariant } from './chartChrome';
@@ -349,7 +349,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
 
   const facts = [
     ...(graph.form === 'paths' && !empty ? [countsParts ? m('pathCountParts', { n: graph.paths.size, part: partLabel }) : m('pathCount', { n: graph.paths.size })] : []),
-    ...(empty ? [] : [m(graph.arrangement === 'ends' ? 'totalMoves' : 'total', { total: text.number(graph.total) })]),
+    ...(empty ? [] : [m(graph.arrangement === 'ends' ? 'totalMoves' : 'total', { total: bareValue(text.number(graph.total), p.unit) })]),
   ].join(' · ');
   const reasons = ([['excludedValue', excluded.value], ['excludedEmpty', excluded.empty], ['excludedVisit', excluded.visit], ['excludedUnknown', excluded.unknown], ['excludedStep', excluded.step]] as const)
     .flatMap(([key, n]) => n ? [m(key, { n })] : []).join(', ');

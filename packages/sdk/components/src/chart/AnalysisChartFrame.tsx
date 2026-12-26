@@ -10,7 +10,7 @@ import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { ChartUnitLine } from './ChartUnitLine';
 import { bareLabel, bareUnit, frameUnitPlaces, leastGroupGutter, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
-import { absentLabel, absentStates, absentValueText, isNotApplicable, lineSlots } from './chartApplicability';
+import { absentLabel, absentStates, absentValueText, indexSeriesSlots, isNotApplicable, lineSlots } from './chartApplicability';
 import { pointTimeText } from './chartTimeLabels';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
@@ -83,6 +83,8 @@ export type ChartSeries = {
   points: [string, number | null][];
   /** X keys where a null or omitted observation is structurally absent. Keep null placeholders for category order and aligned time stacks. */
   notApplicable?: ReadonlySet<string>;
+  /** X keys written as `null` placeholders for geometry because the series has no record of them. */
+  noRecord?: ReadonlySet<string>;
   /** Display unit for this series. Omission falls back to its axis unit and warns in development. */
   unit?: string;
   kind?: 'line' | 'bar';
@@ -847,7 +849,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const text = plotRowLabels.byCategory.get(x);
     return text === undefined ? undefined : `${plotRowLabels.name}: ${text}`;
   };
-  const absentText = (seriesId: string, x: string) => absentValueText(displayed.find(series => series.id === seriesId), x, lang);
+  const rawTableIndex = useMemo(() => indexSeriesSlots(rawTableSeries), [rawTableSeries]);
+  const tableIndex = useMemo(() => tableSeries === rawTableSeries ? rawTableIndex : indexSeriesSlots(tableSeries), [tableSeries, rawTableSeries, rawTableIndex]);
+  const displayedIndex = useMemo(() => indexSeriesSlots(displayed), [displayed]);
+  const plotIndex = useMemo(() => plotSeries === displayed ? displayedIndex : indexSeriesSlots(plotSeries), [plotSeries, displayed, displayedIndex]);
+  const absentText = (seriesId: string, x: string) => absentValueText(displayedIndex.get(seriesId), x, lang, plotIndex.get(seriesId));
+  const tableAbsentText = useCallback((seriesId: string, x: string) => absentValueText(rawTableIndex.get(seriesId), x, lang, tableIndex.get(seriesId)), [rawTableIndex, tableIndex, lang]);
   const renderValues = { plotFormat, formatBound, rightFormat, itemText, axisApplicability, absentText, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
   // Option callbacks read live values only from this ref instead of capturing render data.
   const live = useRef<{ renderValues: typeof renderValues; axisTooltip: AxisTooltip | undefined }>({ renderValues, axisTooltip: undefined });
@@ -893,10 +900,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       ? [...xs].sort()
       : [...new Set(tableCategories.filter(x => xs.has(x))), ...[...xs].filter(x => !tableCategories.includes(x))];
     return order.map(x => [x, tableSeries.map(s => {
-      const value = s.points.find(([px]) => px === x)?.[1] ?? null;
+      const value = tableIndex.get(s.id)?.values.get(x) ?? null;
       return isNotApplicable(s, x, value) ? notApplicableText : value;
     })] as const);
-  }, [tableSeries, xType, tableCategories, notApplicableText]);
+  }, [tableSeries, tableIndex, xType, tableCategories, notApplicableText]);
   const tableFormat = (s: ChartSeries) => percent ? plotFormat : fmtOf(s);
   const rows = useMemo(() => showTable ? chartRows() : undefined, [showTable, chartRows]);
 
@@ -1370,7 +1377,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const legendMarks = plotCategoryValueMarks?.byCategory.size ? plotCategoryValueMarks : undefined;
   const showMinMax = !!extremes?.size;
   // The whole of the data given, not the zoomed part of it.
-  const absent = useMemo(() => horizontal || plotEmpty ? [] : absentStates(lineSlots(displayed)), [horizontal, plotEmpty, displayed]);
+  const absent = useMemo(() => horizontal || plotEmpty ? [] : absentStates(lineSlots(plotSeries, displayed)), [horizontal, plotEmpty, plotSeries, displayed]);
   const frameLegend = <FrameLegend legend={p.legend} chrome={chrome} side={p.legendPlacement === 'side'} compact={compact} horizontal={horizontal}
     unitParts={chrome === 'minimal' ? [] : unitParts} unitReserved={chrome !== 'minimal' && unitReserved} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
     allSeries={allSeries} series={heldSeries} compareSeries={heldCompareSeries} showPeriodGroups={showPeriodGroups}
@@ -1752,7 +1759,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     {rows && <FrameTable rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
       columnName={columnName} totals={totals} totalName={totalName} unit={unit} bounds={bounds} statusEnabled={statusEnabled}
       categoryValueMarks={categoryValueMarks} rowLabels={rowLabels} categoryTableLabel={categoryTableLabel} tableFormat={tableFormat}
-      emptyLabels={emptyLabels} absentText={(seriesId, x) => absentValueText(rawTableSeries.find(series => series.id === seriesId), x, lang)} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
+      emptyLabels={emptyLabels} absentText={tableAbsentText} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
