@@ -136,7 +136,7 @@ function heatmapRectRing<T extends HeatmapRingItem>(
       r: Math.max(0, heatmapCellRadius(cell.width, cell.height) - inset),
     };
     return { type: 'rect', ignore: cell.width <= 0 || cell.height <= 0 || lineWidth <= 0, shape, style: { fill: 'none', stroke, lineWidth, lineDash: item.value[2] === null ? 'dashed' : undefined }, blur: { style: { opacity: 1 } } };
-  });
+  }, ({ stroke }) => ({ stroke }));
 }
 
 // Pixel borders share the same inset geometry and paint before the selection series.

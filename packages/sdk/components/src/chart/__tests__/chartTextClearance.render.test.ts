@@ -315,23 +315,22 @@ describe('every text clears every other text on its canvas', () => {
   });
   // One case for each stack: 46 widths, each drawn twice, in one case for all three came close to the time limit of a test on CI (#4658).
   it.each([
-    ['two short pieces', tiny([1, 1])],
-    ['two short pieces and their total', tiny([1, 1], { ...totals })],
-    // The status of the longer piece leans over the edge by a few px only: when it stays there, the other one has to keep off it.
-    ['a short and a long piece', tiny([1, 45])],
-  ] as const)('moves a status only to a clear place, and leaves it where the engine drew it when there is none: %s', (_, option) => {
-    const stays: number[] = [];
+    ['two short pieces', tiny([1, 1]), true],
+    ['two short pieces and their total', tiny([1, 1], { ...totals }), true],
+    // No panel has room for both: a status goes past no piece that holds its own, and a panel too narrow for that holds one status.
+    ['a short and a long piece', tiny([1, 45]), false],
+  ] as const)('moves a status only to a clear place, and leaves it out when there is none: %s', (_, option, both) => {
+    let [leftOut, whole] = [0, 0];
     for (let width = 70; width <= 340; width += 6) {
       const [drawn, moved] = [ownersOf(unplaced(option(width)), [width, 170]), ownersOf(option(width), [width, 170])];
       const [from, to] = [drawn, moved].map(owners => owners.filter(({ role }) => role === 'K')) as [Owner[], Owner[]];
-      expect(to).toHaveLength(from.length);
-      expect(covered(moved), `${width}px`).toBeLessThanOrEqual(covered(drawn) + 0.01);
-      to.forEach((status, i) => {
-        if (Math.abs(status.box.x - itemAt(from, i).box.x) < 0.01) { stays.push(width); return; }
+      if (to.length < from.length) leftOut += 1; else whole += 1;
+      to.forEach(status => {
         expect(moved.filter(other => other !== status && overlaps(other.box, status.box)).map(({ role, text }) => `${role} ${text}`), `${width}px`).toEqual([]);
       });
     }
-    expect(stays.length, 'a panel without room for each status').toBeGreaterThan(0);
+    expect(leftOut, 'a panel without room for each status').toBeGreaterThan(0);
+    expect(whole > 0, 'a panel with room for each status').toBe(both);
   });
   it('shortens a label of a reference line to the free length of that line, and of a band to the width of the plot', () => {
     const drawnBy = (mark: ChartReferenceMark, role: Role) => ownersOf(frame([[5, 10, 15]], { ...plain, ...marks(mark) })(340), [340, 170]).find(each => each.role === role);
@@ -412,9 +411,10 @@ describe('every text clears every other text on its canvas', () => {
       engine.setOption(rooted(unplaced(option)));
       chart.setOption(rooted(option));
       const [before, after] = [paintedLeaves(engine), paintedLeaves(chart)];
-      // The two drawings hold the same leaves in the same order, but for the values, which yield.
+      // The two drawings hold the same leaves in the same order, but for the values, which yield, and the statuses without room (#4778), so a status is known by its bar.
       const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
-        const kind = leaf.owner?.role ?? leaf.name;
+        const bar = leaf.owner?.role === 'K' ? leaves.find(({ element }) => element === leaf.element.__hostTarget) : undefined;
+        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}` : leaf.owner?.role ?? leaf.name;
         const n = counts.get(kind) ?? 0;
         counts.set(kind, n + 1);
         return [`${kind} ${n}`, leaf] as const;
@@ -433,7 +433,9 @@ describe('every text clears every other text on its canvas', () => {
           if (now > then + 1) found.push(`${leaf.name} on ${each.name}: ${then} to ${now}`);
         }
       }
-      expect([...was.keys()].filter(key => !is.has(key)), 'what the engine draws and is no value').toEqual([]);
+      const { plot } = read(chart);
+      const hadRoom = ({ owner }: Leaf) => owner !== undefined && within(owner.box, plot) && before.every(other => other.owner === owner || other.owner?.role !== 'K' || !overlaps(other.owner.box, owner.box));
+      expect([...was].filter(([key, leaf]) => !is.has(key) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
       const level = (option.yAxis as { type?: string }).type === 'category';
       for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
         const { x, y, width: wide, height: high } = value.owner.box;
@@ -469,9 +471,8 @@ describe('every text clears every other text on its canvas', () => {
   });
   it.each([['a piece with room for its own', {}], ['the start of the next lane', { startAlign: true }]] as const)('carries no status past %s, where it would be read as that of another bar', (_, more) => {
     const option = frame([[1], [100]], { ...flag, ...more })(340);
-    const [kept, engine] = [option, unplaced(option)].map(each => ownersOf(each, [340, 170]).find(({ role }) => role === 'K')?.box.x);
-    expect(engine).toBeDefined();
-    expect(kept).toBe(engine);
+    const [now, engine] = [option, unplaced(option)].map(each => ownersOf(each, [340, 170]).filter(({ role }) => role === 'K').length);
+    expect([engine, now], 'without a place of its own it is left out (#4778)').toEqual([1, 0]);
   });
   it('places captions and statuses the same while a Brush is dragged', () => {
     const chart = engineFor(340, 170);
