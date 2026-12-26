@@ -27,6 +27,7 @@
 //   - On 200: invalidate ['voc', voc.id], clear draft, toast 내부 코멘트가 추가되었습니다.
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
+import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
 import { MentionPickerButton } from '../../../cross-system/mentions/MentionPickerButton';
 import { extractMentions } from '../../../cross-system/mentions/extractMentions';
 import { insertMention } from '../../../cross-system/mentions/insertMention';
@@ -34,12 +35,15 @@ import { useVocInternalCommentMutation } from '../../hooks/useVocInternalComment
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import { useMentionLabelResolver } from '../../../../lib/cross-system/useMentionLabelResolver';
-import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-editor-upload';
+import {
+  isDiscardedEditorUpload,
+  useRichEditorUpload,
+} from '../../../../lib/attachments/rich-editor-upload';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
 import type { TipTapEditor } from '../../../../ui/index';
 import type { TipTapDoc } from '@ap/ui';
-import { RichEditor } from '@ap/ui';
+import { RichEditor, useFormSurface } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachment-refs';
@@ -58,6 +62,12 @@ export interface InternalCommentComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Called after a comment is added (the conversation timeline switches to 내부). */
   onCommentAdded?: () => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -70,6 +80,9 @@ export function InternalCommentComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onCommentAdded,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
 }: InternalCommentComposerProps): React.ReactElement {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -104,22 +117,90 @@ export function InternalCommentComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = React.useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = React.useState(false);
-  // #354: bumped on submit success so the dropzone drops the rows the server
+  // #354: bumped on submit success so the dropzone drops only the rows the server
   // has now linked to the added comment.
-  const [attachmentResetToken, setAttachmentResetToken] = React.useState(0);
+  const [attachmentReset, setAttachmentReset] = React.useState<{ token: number; serverIds: readonly string[] }>({
+    token: 0,
+    serverIds: [],
+  });
+  const sentAttachmentIdsRef = React.useRef<readonly string[]>([]);
+  // #4801: bumped on confirmed discard so the dropzone aborts running uploads
+  // and drops all rows (kept separate from send-success resetToken).
+  const [attachmentDiscardToken, setAttachmentDiscardToken] = React.useState(0);
+  const scopeKey = `${voc.id}:${discardGeneration}`;
+  const editorUpload = useRichEditorUpload(scopeKey, {
+    onUploadingChange: (uploading) => {
+      draftRevision.update({ editorUploading: uploading });
+    },
+  });
+  const draftRevision = useDraftSendRevision(scopeKey, {
+    body: draftDoc,
+    attachmentIds,
+    uploading: attachmentsUploading,
+    editorUploading: editorUpload.isUploading,
+  });
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = React.useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setAttachmentDiscardToken((n) => n + 1);
+    setAttachmentIds([]);
+    setAttachmentsUploading(false);
+  }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading || editorUpload.isUploading;
+  const onExtraDirtyChangeRef = React.useRef(onExtraDirtyChange);
+  onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  React.useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty, discardGeneration]);
+
+  const handleAttachmentIdsChange = React.useCallback(
+    (ids: string[]) => {
+      draftRevision.update({ attachmentIds: ids });
+      setAttachmentIds(ids);
+    },
+    [draftRevision],
+  );
+  const handleAttachmentsUploadingChange = React.useCallback(
+    (uploading: boolean) => {
+      draftRevision.update({ uploading });
+      setAttachmentsUploading(uploading);
+    },
+    [draftRevision],
+  );
+
+  const surface = useFormSurface({
+    values: { draftDoc, attachmentIds },
+    dirty: !isEmpty || extraDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      draftRevision.markDiscarded();
+      editorUpload.discard();
+      setDraftDoc(null);
+      setAttachmentDiscardToken((n) => n + 1);
+      setAttachmentIds([]);
+      setAttachmentsUploading(false);
+    },
+  });
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
-      setDraftDoc(null); // calls onDraftChange?.(null) when controlled
-      // #354: linked to the added comment now — re-sending would be already_linked.
-      // attachmentIds clears through the dropzone's onChange, not from here.
-      setAttachmentResetToken((n) => n + 1);
+      const linkedIds = sentAttachmentIdsRef.current;
+      if (linkedIds.length > 0) {
+        setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
+      }
+      if (draftRevision.isSentCurrent()) {
+        surface.markSaved();
+        setDraftDoc(null); // calls onDraftChange?.(null) when controlled
+        focusEditor();
+      }
       notifySuccess('내부 코멘트가 추가되었습니다.');
       onCommentAdded?.();
-      focusEditor();
     },
     onError: (error) => {
       notifyError(mapUnknownError(error).message);
@@ -128,6 +209,8 @@ export function InternalCommentComposer({
 
   function handleSubmit() {
     if (!draftDoc) return;
+    draftRevision.markSending({ body: draftDoc, attachmentIds });
+    sentAttachmentIdsRef.current = attachmentIds;
     const mentions = extractMentions(draftDoc);
     // The comment allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
@@ -159,10 +242,13 @@ export function InternalCommentComposer({
         ariaLabel="내부 코멘트 내용"
         // REV-3 Cluster Z: explicit value (null = clear).
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.update({ body: doc });
+          setDraftDoc(doc);
+        }}
         placeholder="내부 코멘트를 입력하세요..."
         minHeight={84}
-        onAttach={uploadRichEditorAttachment}
+        onAttach={editorUpload.onAttach}
         resolveMentionLabel={resolveMentionLabel}
         toolbar={(editor, api) => {
           // Keep editor ref in sync for mention insertion.
@@ -179,7 +265,9 @@ export function InternalCommentComposer({
                   // below.
                 }}
                 onAttach={(file) => api.attach(file)}
-                onAttachError={(e) => notifyError(mapUnknownError(e).message)}
+                onAttachError={(e) => {
+                  if (!isDiscardedEditorUpload(e)) notifyError(mapUnknownError(e).message);
+                }}
               />
             </>
           );
@@ -201,9 +289,11 @@ export function InternalCommentComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="internal-comment-attachment-dropzone"
-        onChange={setAttachmentIds}
-        onUploadingChange={setAttachmentsUploading}
-        resetToken={attachmentResetToken}
+        onChange={handleAttachmentIdsChange}
+        onUploadingChange={handleAttachmentsUploadingChange}
+        resetToken={attachmentReset.token}
+        resetServerIds={attachmentReset.serverIds}
+        discardToken={attachmentDiscardToken}
       />
 
       {/* ComposerFooter — Preview disabled per D-5.4 */}
@@ -215,10 +305,11 @@ export function InternalCommentComposer({
         onSubmit={handleSubmit}
         isEmpty={isEmpty}
         isSubmitting={mutation.isPending}
-        isSubmitDisabled={attachmentsUploading}
+        isSubmitDisabled={attachmentsUploading || editorUpload.isUploading}
         isPreviewDisabled={true}
         statusHint={statusHint}
       />
+      {surface.confirmation}
     </div>
   );
 }

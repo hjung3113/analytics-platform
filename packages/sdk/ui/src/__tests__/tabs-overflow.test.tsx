@@ -302,3 +302,17 @@ it.each([
   expect(document.activeElement).toBe(tabByLabel('분포'));
   expect.soft(selected()).toEqual([tabByLabel('분포').textContent]);
 });
+
+it('a press on the tab that already has the focus leaves the next arrow key to it working (#4801)', () => {
+  const onValueChange = vi.fn();
+  const { rerender } = render(tree({ value: 'c', onValueChange }));
+  resizeTo(400);
+  act(() => tabByLabel('분포').focus());
+  fireEvent.mouseDown(tabByLabel('분포'), { button: 0 });
+  // The owner moves to another tab, so an arrow key back to this one is a choice.
+  rerender(tree({ value: 'a', onValueChange }));
+  act(() => moreButton()!.focus());
+  fireEvent.keyDown(moreButton()!, { key: 'ArrowLeft' });
+  expect(document.activeElement).toBe(tabByLabel('분포'));
+  expect(onValueChange).toHaveBeenCalledExactlyOnceWith('c');
+});

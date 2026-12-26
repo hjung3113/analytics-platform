@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type Ref } from 'react';
 import { canTransition, type DeniedSavedView, type SavedView, type SavedViewEntry, type SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, StatusBadge, Textarea, useFormSurface } from '@ap/ui';
+import { Button, StatusBadge, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { approvalText, contentLines, failureText, reasonText, visibilityText } from './text';
 import { APPROVAL_TONE, type ApprovalRequestInfo, type ViewActionOutcome, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
@@ -68,14 +68,10 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
   </li>;
 }
 
-/** The open detail's exit request: asks before a typed reject reason is lost, else proceeds. Null while no detail is open. */
-export type LeaveDetail = { current: ((proceed: () => void) => void) | null };
-export const leaveDetail = (detail: LeaveDetail, proceed: () => void): void => { if (detail.current) detail.current(proceed); else proceed(); };
-
 /** Detail of one entry. Approve / reject / revoke exist only while the store's capabilities and the state allow them. */
 export function ViewDetail({ entry, leave, currentUserId, request, diagnosis, personName, groupName, describeView, formatTime, onOpenReview, onDecide, onRevoke, onMigrate, onClose, onDone }: {
   entry: SavedViewEntry;
-  leave: LeaveDetail;
+  leave: FormExitRef;
   currentUserId: string;
   request?: ApprovalRequestInfo;
   diagnosis?: ViewDiagnosis;

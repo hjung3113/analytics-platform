@@ -11,6 +11,8 @@ import { type UpdateManagedSystemBody, updateManagedSystem } from '../../../lib/
 import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
+import { BATCH_WRITE_UNCONFIRMED_COPY } from '../../../lib/copy/admin-permissions';
+import { useHostLang } from '../../../lib/host/host-seam';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
 import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
@@ -93,6 +95,7 @@ const activeScopedGrants = (items: PermissionGrantAdminItem[], id: string) =>
 
 export function useVocPermissions() {
   const client = useQueryClient();
+  const lang = useHostLang();
   const systems = useQuery({ queryKey: systemsKey, queryFn: ({ signal }) => fetchSystems(signal), retry: false });
   const grants = useQuery(permissionGrantsListQuery(client));
   const admin = useWorkspaceAdmin();
@@ -431,9 +434,13 @@ export function useVocPermissions() {
         return { kind: 'gone' } as const;
       }
       if (confirming) {
-        return { kind: provedUnappliedOnConfirm(error) ? 'refused' : 'unknown', message } as const;
+        return provedUnappliedOnConfirm(error)
+          ? { kind: 'refused', message } as const
+          : { kind: 'unknown', message: BATCH_WRITE_UNCONFIRMED_COPY[lang] } as const;
       }
-      return { kind: definitelyRefused(error) ? 'refused' : 'unknown', message } as const;
+      return definitelyRefused(error)
+        ? { kind: 'refused', message } as const
+        : { kind: 'unknown', message: BATCH_WRITE_UNCONFIRMED_COPY[lang] } as const;
     }
     if (signal.aborted) invalidate();
     // Same updated_at as expected means the server wrote nothing: do not count it as done or for undo.

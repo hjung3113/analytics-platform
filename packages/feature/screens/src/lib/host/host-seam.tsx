@@ -2,6 +2,7 @@ import {
   type ButtonHTMLAttributes,
   type ComponentType,
   type HTMLAttributes,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -16,7 +17,7 @@ import type { HostSearch } from './search';
 export type HostLinkProps = {
   to: string;
   className?: string;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
   children: ReactNode;
 } & Record<string, unknown>;
 
@@ -154,7 +155,16 @@ export type HostUnsavedGuardOptions = {
   leaves?: { pageKeys: readonly string[] };
 };
 
-export type HostNavigate = (to: string, options?: { replace?: boolean }) => void;
+/**
+ * Navigates within the host. For any push or replace (including `{ replace: true; guard: true }`),
+ * a host that held or refused the move answers `false`; any other answer says nothing.
+ * `{ replace: true; guard: true }` holds a `replace` for unsaved text as a push is held
+ * (platform ADR-0115): only for closing a detail its row left.
+ */
+export interface HostNavigate {
+  (to: string, options: { replace: true; guard: true }): unknown;
+  (to: string, options?: { replace?: boolean }): void;
+}
 
 const useNoPermissionRequestReturn = () => null;
 
