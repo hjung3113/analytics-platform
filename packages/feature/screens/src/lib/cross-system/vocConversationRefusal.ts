@@ -1,24 +1,18 @@
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
-import { type Query, type QueryClient, skipToken, useQuery } from '@tanstack/react-query';
+import { type Query, type QueryClient, type QueryKey, skipToken, useQuery } from '@tanstack/react-query';
 import { ApiError } from '../api/types';
 
 export interface VocConversationRefusal {
   error: unknown;
-  order: number;
+  detailSucceeded: boolean;
 }
 
 type VocConversationRefusals = Record<string, VocConversationRefusal | undefined>;
 
-let readOrder = 0;
-
-export function startVocConversationRead(): number {
-  return ++readOrder;
-}
-
 // Own top-level key so no existing prefix removal (`['voc']`, `['voc-conversation']`, `['vocs']`) or `findAll` matches it.
 const refusalKey = ['voc-conversation-refusal'] as const;
 
-function refusalStateKey(vocId: string): string {
+function normalizeVocId(vocId: string): string {
   return vocId.toLowerCase();
 }
 
@@ -31,75 +25,101 @@ export function useVocConversationRefusal(vocId: string): VocConversationRefusal
   // This cache belongs to the feature session. Keep the refusal across tab switches,
   // remounts and ordinary detail/conversation cache expiry.
   const refusals = useQuery<VocConversationRefusals>({ queryKey: refusalKey, queryFn: skipToken, gcTime: Infinity }).data;
-  return refusals?.[refusalStateKey(vocId)];
+  return refusals?.[normalizeVocId(vocId)];
 }
 
 function getVocConversationRefusal(
   client: QueryClient,
   vocId: string,
 ): VocConversationRefusal | undefined {
-  return client.getQueryData<VocConversationRefusals>(refusalKey)?.[refusalStateKey(vocId)];
+  return client.getQueryData<VocConversationRefusals>(refusalKey)?.[normalizeVocId(vocId)];
 }
 
-function recordVocConversationRefusal(client: QueryClient, vocId: string, error: unknown): void {
-  const order = startVocConversationRead();
-  const key = refusalStateKey(vocId);
+function recordVocConversationRefusal(client: QueryClient, vocId: string, error: unknown): boolean {
+  const id = normalizeVocId(vocId);
+  const existing = getVocConversationRefusal(client, id);
+  const hadRecord = existing !== undefined;
   client.setQueryData<VocConversationRefusals>(refusalKey, (states) => ({
     ...states,
-    [key]: { error, order },
+    [id]: { error, detailSucceeded: existing?.detailSucceeded ?? false },
   }));
+  return hadRecord;
 }
 
-export function clearVocConversationRefusal(
-  client: QueryClient,
-  vocId: string,
-  readStartedAt: number,
-): void {
-  const key = refusalStateKey(vocId);
+export function clearVocConversationRefusal(client: QueryClient, vocId: string): void {
+  const id = normalizeVocId(vocId);
   client.setQueryData<VocConversationRefusals>(refusalKey, (states) => {
-    const existing = states?.[key];
-    if (!existing || readStartedAt <= existing.order) return states;
-    return { ...states, [key]: undefined };
+    if (!states?.[id]) return states;
+    return { ...states, [id]: undefined };
   });
 }
 
 /**
- * Records a conversation refusal for one VOC and names the cached conversation queries that `withdrawAnswers` drops with it.
- * Also clears the inline timeline on `['voc', vocId]` without touching the rest of the detail.
+ * Records a conversation refusal for one VOC:
+ * 1. Remembers whether a record already stood, then sets the record to this error.
+ * 2. Resets every other conversation query of this VOC (ending its fetch silently and clearing its data),
+ *    and returns the refusing query so `withdrawAnswers` drops its own answer.
+ * 3. Empties `conversation_timeline` and `conversation_page` on `['voc', id]`, and — only when no record
+ *    stood before — invalidates `['voc', id]` so an active detail cancels any running fetch and re-reads.
  */
-export function conversationRefusedWith(client: QueryClient, vocId: string, error: unknown): Query[] {
+export function conversationRefusedWith(
+  client: QueryClient,
+  vocId: string,
+  refusingQueryKey: QueryKey,
+  error: unknown,
+): Query[] {
   if (!isConversationRefused(error)) return [];
-  recordVocConversationRefusal(client, vocId, error);
+  const id = normalizeVocId(vocId);
+  const hadRecord = recordVocConversationRefusal(client, id, error);
   const cache = client.getQueryCache();
-  // `setState` leaves the age of the detail and a pending re-read of it as they are.
-  const detail = cache.find<Partial<VocDetailEnvelope>>({ queryKey: ['voc', vocId], exact: true });
+  const refusingQuery = cache.find({ queryKey: refusingQueryKey, exact: true });
+  for (const query of cache.findAll({ queryKey: ['voc-conversation', id] })) {
+    if (query !== refusingQuery) {
+      query.reset();
+    }
+  }
+  const detail = cache.find<Partial<VocDetailEnvelope>>({ queryKey: ['voc', id], exact: true });
   if (detail?.state.data?.conversation_timeline !== undefined) {
     detail.setState({
       data: { ...detail.state.data, conversation_timeline: [], conversation_page: { has_more: false } },
     });
   }
-  return cache.findAll({ queryKey: ['voc-conversation', vocId] });
+  if (!hadRecord) {
+    void client.invalidateQueries({ queryKey: ['voc', id], exact: true });
+  }
+  return refusingQuery ? [refusingQuery] : [];
 }
 
 /**
- * Reconciles a detail response with an active conversation refusal:
- * - A summary answer without `conversation_timeline` clears nothing.
- * - A detail read started at or before the refusal strips its timeline before storage, preserving all other fields.
- * - A detail read started after the refusal clears the record and revalidates that VOC's conversation queries.
+ * Records that a detail read has succeeded since a standing refusal, and when the response carries
+ * `conversation_timeline`, revalidates that VOC's conversation queries once the detail commits.
+ * The refusal record stays until a conversation read itself succeeds.
  */
-export function settleVocDetailConversation<T extends VocDetailEnvelope | VocSummaryEnvelope>(
+export function onVocDetailRead(
   client: QueryClient,
   vocId: string,
-  data: T,
-  readStartedAt: number,
-): T {
-  if (!('conversation_timeline' in data)) return data;
-  const refusal = getVocConversationRefusal(client, vocId);
-  if (!refusal) return data;
-  if (readStartedAt <= refusal.order) {
-    return { ...data, conversation_timeline: [], conversation_page: { has_more: false } };
+  data: VocDetailEnvelope | VocSummaryEnvelope,
+): void {
+  const id = normalizeVocId(vocId);
+  const current = getVocConversationRefusal(client, id);
+  if (!current) return;
+  if (!current.detailSucceeded) {
+    client.setQueryData<VocConversationRefusals>(refusalKey, (states) => {
+      const existing = states?.[id];
+      if (!existing || existing.detailSucceeded) return states;
+      return { ...states, [id]: { ...existing, detailSucceeded: true } };
+    });
   }
-  clearVocConversationRefusal(client, vocId, readStartedAt);
-  void client.invalidateQueries({ queryKey: ['voc-conversation', vocId] });
-  return data;
+  if (!('conversation_timeline' in data)) return;
+  const detail = client.getQueryCache().find({ queryKey: ['voc', id], exact: true });
+  void detail?.promise?.then(
+    async () => {
+      // Allow a synchronously-chained refusing conversation query to finish unwinding to `fetchStatus: 'idle'`.
+      await Promise.resolve();
+      if (getVocConversationRefusal(client, id)) {
+        void client.invalidateQueries({ queryKey: ['voc-conversation', id] });
+      }
+    },
+    () => undefined,
+  );
 }

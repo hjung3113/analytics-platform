@@ -80,7 +80,7 @@ export function useVocDetailParts({
   const summaryRef = React.useRef<HTMLDivElement>(null);
   // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
-    ((isSuccess && !isFetching) || isError) && data?.id === vocId && 'title' in data
+    ((isSuccess && !isFetching) || isError) && data?.id.toLowerCase() === vocId.toLowerCase() && 'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
       : null;
   // `null` while the scope-exit effect clears `selected`: rendering the old record for that tick is the bug this closes.
