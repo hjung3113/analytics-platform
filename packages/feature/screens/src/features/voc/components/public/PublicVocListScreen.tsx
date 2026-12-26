@@ -17,8 +17,10 @@ import {
   Button, EmptyState, ListToolbar, SearchInput, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   RowSelectionBar, ToggleGroup, ToggleGroupItem, cn,
 } from '@ap/ui';
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { isFinalAnswer, withdrawAnswers } from '../../../../lib/query/refused-read';
+import { PUBLIC_VOC_PAGES_KEY, publicVocListsRefusedWith } from '../../hooks/publicVocRefusal';
 import { fetchPublicVocPage } from './public-voc-api';
 import { PUBLIC_VOC_QUERY_MAX, type PublicVocQuery } from './public-voc-query';
 
@@ -56,21 +58,27 @@ export function PublicVocListScreen({
   query, onQueryChange, initialFocus, onInitialFocusClaimed, selectedId, onSelect,
 }: PublicVocListScreenProps): React.ReactElement {
   const { q, mine, systemId } = query;
+  const client = useQueryClient();
+  const queryKey = [...PUBLIC_VOC_PAGES_KEY, { q, mine, systemId }] as const;
   // The cursor never enters the URL or the key; any key change restarts at page one.
   const list = useInfiniteQuery({
-    queryKey: ['vocs', 'public', 'pages', { q, mine, systemId }] as const,
+    queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ signal, pageParam }) => fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam }),
+    queryFn: ({ signal, pageParam }) =>
+      withdrawAnswers(
+        () => fetchPublicVocPage({ q, mine, systemId }, { signal, cursor: pageParam }),
+        (error) => publicVocListsRefusedWith(client, queryKey, error),
+      ),
     getNextPageParam: (last) => (last.page.has_more ? last.page.cursor : undefined),
     staleTime: 30_000,
-    retry: 1,
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
   });
   const systems = useQuery({
     queryKey: ['managed-systems', { includeArchived: false }],
     queryFn: ({ signal }) => fetchManagedSystems({ includeArchived: false, signal }),
   });
   const items = React.useMemo(() => list.data?.pages.flatMap((page) => page.items) ?? [], [list.data]);
-  const error = list.isFetchNextPageError ? null : list.error;
+  const error = list.isFetchNextPageError && items.length > 0 ? null : list.error;
 
   const writeSearch = React.useCallback((draft: string): boolean | undefined => {
     if (draft.length > PUBLIC_VOC_QUERY_MAX) return false;
