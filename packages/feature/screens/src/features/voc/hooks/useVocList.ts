@@ -110,7 +110,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
   if (
     retainedPage.current &&
     (retainedPage.current.contextKey !== contextKey ||
-      !isVocListAnswerAfterRefusal(client, family, retainedPage.current.query.state.dataUpdatedAt))
+      !isVocListAnswerAfterRefusal(client, family, retainedPage.current.query))
   ) {
     retainedPage.current = null;
   }
@@ -136,7 +136,7 @@ export function useVocList(params: UseVocListParams): UseQueryResult<VocListPage
     // Triage keeps rows only for a pin-only change; tabs/scopes still load empty.
     placeholderData: (previousData, previousQuery) =>
       previousQuery &&
-      isVocListAnswerAfterRefusal(client, family, previousQuery.state.dataUpdatedAt) &&
+      isVocListAnswerAfterRefusal(client, family, previousQuery) &&
       (view !== 'triage' || hashKey(previousQuery.queryKey.slice(0, -1)) === contextKey)
         ? previousData
         : undefined,

@@ -6,21 +6,19 @@ import { clearAnswer, dropAnswer } from '../../../lib/query/refused-read';
 export type VocListFamilyName = 'triage' | 'inbox';
 export type VocListFamily = readonly ['vocs', VocListFamilyName];
 
-type RefusalState = { epoch: number; at: number };
-const refusals = new WeakMap<QueryClient, Map<VocListFamilyName, RefusalState>>();
+/** How many refusals each family has seen. It counts and does not use the clock, which can be set back. */
+const refusalEpochs = new WeakMap<QueryClient, Map<VocListFamilyName, number>>();
+/** The epoch in which a list got its rows. A refusal empties every cached list, so an older epoch means a list the cache had already let go. */
+const answeredIn = new WeakMap<object, number>();
 const refusalListeners = new WeakMap<QueryClient, Map<VocListFamilyName, Set<() => void>>>();
 
 function getVocListRefusalEpoch(client: QueryClient, family: VocListFamilyName): number {
-  return refusals.get(client)?.get(family)?.epoch ?? 0;
+  return refusalEpochs.get(client)?.get(family) ?? 0;
 }
 
-export function isVocListAnswerAfterRefusal(
-  client: QueryClient,
-  family: VocListFamilyName | null,
-  dataUpdatedAt: number,
-): boolean {
-  const refusedAt = family ? (refusals.get(client)?.get(family)?.at ?? 0) : 0;
-  return refusedAt === 0 || dataUpdatedAt > refusedAt;
+/** Whether `query`, which may have left the cache, got its rows after the last refusal of its family. */
+export function isVocListAnswerAfterRefusal(client: QueryClient, family: VocListFamilyName | null, query: object): boolean {
+  return family === null || (answeredIn.get(query) ?? 0) === getVocListRefusalEpoch(client, family);
 }
 
 function subscribeVocListRefusal(
@@ -45,13 +43,12 @@ function subscribeVocListRefusal(
 }
 
 function notifyVocListRefusal(client: QueryClient, family: VocListFamilyName): void {
-  let byFamily = refusals.get(client);
+  let byFamily = refusalEpochs.get(client);
   if (!byFamily) {
     byFamily = new Map();
-    refusals.set(client, byFamily);
+    refusalEpochs.set(client, byFamily);
   }
-  const prev = byFamily.get(family);
-  byFamily.set(family, { epoch: (prev?.epoch ?? 0) + 1, at: Math.max(prev?.at ?? 0, Date.now()) });
+  byFamily.set(family, (byFamily.get(family) ?? 0) + 1);
   const listeners = refusalListeners.get(client)?.get(family);
   if (listeners) {
     for (const listener of listeners) listener();
@@ -127,12 +124,24 @@ export async function readVocList<T>(
   },
   read: () => Promise<T>,
 ): Promise<T> {
+  const issuing = () => client.getQueryCache().find({ queryKey, exact: true });
   try {
-    return await read();
+    const answer = await read();
+    const query = issuing();
+    if (!signal.aborted && family !== null && query) answeredIn.set(query, getVocListRefusalEpoch(client, family));
+    return answer;
   } catch (error) {
     if (signal.aborted || !isListForbidden(error)) throw error;
-    const refused = client.getQueryCache().find({ queryKey, exact: true });
-    if (refused) dropAnswer(refused);
+    const refused = issuing();
+    if (refused) {
+      dropAnswer(refused);
+      // Leaving the list before the refusal has settled makes TanStack Query put back the state from before this read.
+      const settling = refused.promise;
+      const dropAgain = () => {
+        if (refused.promise === settling && refused.state.status !== 'error') dropAnswer(refused);
+      };
+      void settling?.then(dropAgain, dropAgain);
+    }
     if (family !== null) withdrawVocLists(client, ['vocs', family], refused);
     throw error;
   }

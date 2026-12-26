@@ -103,7 +103,7 @@ export function useVocListPages(params: UseVocListPagesParams) {
     placeholderData: (previousData, previousQuery) =>
       transition.block ||
       !previousQuery ||
-      !isVocListAnswerAfterRefusal(client, family, previousQuery.state.dataUpdatedAt)
+      !isVocListAnswerAfterRefusal(client, family, previousQuery)
         ? undefined
         : placeholderPages(queryKey, transition.allowTabChange, previousData, previousQuery),
     initialPageParam: undefined as string | undefined,
