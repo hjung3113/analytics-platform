@@ -2,7 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { Result } from '@ap/contracts';
 import { failureText } from '@ap/components';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTitle, StatusBadge, Textarea, useIsTruncated } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogFooter, DialogTitle, StatusBadge, Textarea, useFormSurface, useIsTruncated } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
 
 export type ReviewAction = 'approve' | 'reject' | 'withdraw';
@@ -40,6 +40,11 @@ export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true,
   const scopeClipped = useIsTruncated(scopeRef);
   const scopeLabel = m('savedViewReviewScope', { scope });
   const reasonId = useId();
+  const surface = useFormSurface({
+    values: null, dirty: reason.trim() !== '', active: reject, modal: true,
+    onClose: () => { setReject(false); setSubmission({ busy: false }); },
+    onSubmit: () => { if (reason.trim()) void run('reject', reason.trim()); },
+  });
   useLayoutEffect(() => {
     close.current?.focus();
   }, []);
@@ -50,7 +55,7 @@ export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true,
     try { result = note === undefined ? await onAction(action) : await onAction(action, note); }
     catch { setSubmission({ busy: false, error: m('savedViewUnavailable') }); return; }
     setSubmission(result.ok ? { busy: false } : { busy: false, error: failureText(result, tx) });
-    if (result.ok) onClose();
+    if (result.ok) { surface.markSaved(); onClose(); }
   };
   return <div className="shrink-0 border-b border-border-chrome bg-surface-card break-keep" role="region" aria-label={m('savedViewReview')}>
     <div className="flex min-h-toolbar items-center gap-3 px-4">
@@ -67,19 +72,20 @@ export function ApprovalReviewFrame({ name, scope, canDecide, canApprove = true,
       </div>
     </div>
     {!reject && error && <p role="alert" className="px-4 pb-2 text-sm text-text-danger-label [overflow-wrap:anywhere]">{error}</p>}
-    <Dialog open={reject} onOpenChange={open => { if (!busy) { setReject(open); setSubmission({ busy: false }); } }}>
+    <Dialog open={reject} onOpenChange={open => { if (!open && !busy) surface.requestExit(); }}>
       <DialogContent aria-describedby={undefined} closeLabel={t('close')} className="break-keep [overflow-wrap:anywhere]">
         <DialogTitle>{m('savedViewReviewReject')}</DialogTitle>
-        <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (reason.trim()) void run('reject', reason.trim()); }}>
+        <form {...surface.formProps} className="space-y-3">
           <label htmlFor={reasonId}>{m('savedViewReviewReason')}</label>
           <Textarea id={reasonId} required value={reason} onChange={event => setReason(event.target.value)} disabled={busy} />
           {error && <p role="alert" className="text-text-danger-label">{error}</p>}
           <DialogFooter>
-            <DialogClose asChild><Button type="button" variant="secondary" disabled={busy}>{t('cancel')}</Button></DialogClose>
+            <Button type="button" variant="secondary" disabled={busy} onClick={() => surface.requestExit()}>{t('cancel')}</Button>
             <Button type="submit" variant="destructive" disabled={busy || !reason.trim()}>{m('savedViewReviewReject')}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
   </div>;
 }
