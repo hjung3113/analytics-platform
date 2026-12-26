@@ -8,6 +8,7 @@ import type { ChartChrome, ChartChromeOptions } from './chartChrome';
 import type { AnalysisChartFrameProps } from './AnalysisChartFrame';
 import { chartTrustText, sameTrustFooter, type ChartTrust } from '../state/trustFormat';
 import { DataTrustIndicatorContent } from '../state/DataTrustIndicator';
+import { CHART_LEGEND_ROW } from './ChartStatusLegend';
 import { fillPart, type PanelShown } from './usePanelFit';
 import { DeclaredQueryPanelContext, QueryPanelTrustContext } from '../workspace/panelContext';
 
@@ -89,10 +90,6 @@ export function ChartTrustFooter({ trust: input, assessments, metricVersion, sin
   </footer>;
 }
 
-export function ChartLegendLabel({ name, children = name }: { name: string; children?: ReactNode }) {
-  return <span className="min-w-0 max-w-full truncate" title={name}>{children}</span>;
-}
-
 /** Shared overflow popover used by a fitted legend («+N») and a fitted note list («주석 N»). */
 export function ChartOverflowPopover({ label, trigger, open, onOpenChange, children }: {
   label: string;
@@ -117,7 +114,7 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
   const centerSide = side && round && row;
   const fittedLegend = fit != null;
   const cut = fit?.cut;
-  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? cn('flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden px-2 py-1 [&>*]:shrink-0', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto [scrollbar-gutter:stable]') : cn('flex max-h-20 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap px-2 py-1', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto'), side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
+  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? cn('flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden px-2 py-1 [&>*]:shrink-0', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto [scrollbar-gutter:stable]') : cn(CHART_LEGEND_ROW, 'max-h-20 min-w-0 whitespace-nowrap px-2 py-1', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto'), side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
     // eslint-disable-next-line shadcn/no-inline-styles -- the height of the lines that the panel has room for
     style={cut && (side ? { maxHeight: 'none' } : { height: cut.height, maxHeight: 'none' })}>
     {legend}

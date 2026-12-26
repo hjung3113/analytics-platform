@@ -1,5 +1,5 @@
 import { CHART_MARKS } from './chartMarks';
-import { ChartLegendSample } from './ChartStatusLegend';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { token } from './EChart';
 import { useDockChartHead } from '../dock/DockChartHead';
 import {
@@ -513,26 +513,26 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         {help}
       </p>
       {!restricted && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary">
+        <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
           {Object.entries(props.states).map(([key, state]) => (
-            <span key={key} className="inline-flex items-center gap-1">
+            <span key={key} className={CHART_LEGEND_ITEM}>
               <ChartLegendSample kind="rect" fill={token(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data')} rx={CHART_MARKS.legendSwatchRadius} />
               {state.label}
             </span>
           ))}
-          {keysInData.point && <span className="inline-flex items-center gap-1">
+          {keysInData.point && <span className={CHART_LEGEND_ITEM}>
             <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
           </span>}
-          {!textView && !(loading && data.length === 0) && keysInData.eventCount && <span className={stripVisible ? 'inline-flex items-center gap-1' : 'invisible inline-flex items-center gap-1'} aria-hidden={!stripVisible || undefined}>
+          {!textView && !(loading && data.length === 0) && keysInData.eventCount && <span className={cn(CHART_LEGEND_ITEM, !stripVisible && 'invisible')} aria-hidden={!stripVisible || undefined}>
             <ChartLegendSample kind="event-count" />
             {m('chartEventCount')}
           </span>}
-          {keysInData.openEnd && <span className="inline-flex items-center gap-1">
+          {keysInData.openEnd && <span className={CHART_LEGEND_ITEM}>
             <ChartLegendSample kind="open-end" />
             {m('intervalEndUnknownIncomplete')}
           </span>}
-          {keysInData.carryover && <span className="inline-flex items-center gap-1">
+          {keysInData.carryover && <span className={CHART_LEGEND_ITEM}>
             <ChartLegendSample kind="carryover" />
             {m('intervalBoundaryCarryoverIncomplete')}
           </span>}

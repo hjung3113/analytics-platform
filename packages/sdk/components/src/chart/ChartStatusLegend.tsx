@@ -1,8 +1,15 @@
+import type { ReactNode } from 'react';
 import { cn } from '@ap/ui';
-import { ChartLegendLabel } from './analysisChartFrameParts';
 import { CHART_MARKS } from './chartMarks';
 import type { ChartStatus } from './chartStatus';
 import { statusColor, statusGlyph, statusKey } from './chartStatus';
+
+/** The space between the entries of every chart legend: 12px along a line, 4px between lines. */
+export const CHART_LEGEND_GAPS = 'gap-x-3 gap-y-1';
+/** A legend row, which wraps between its entries. */
+export const CHART_LEGEND_ROW = `flex flex-wrap items-center ${CHART_LEGEND_GAPS}`;
+/** One entry of a legend: its mark, 4px, its text. A checkbox stands in the entry as a mark does. */
+export const CHART_LEGEND_ITEM = 'inline-flex items-center gap-1';
 
 export type LegendEdgeMark = { edge: 'top' | 'bottom'; color: string };
 
@@ -96,13 +103,18 @@ export function ChartLegendSample(props: ChartLegendSampleProps) {
   return <span aria-hidden data-legend-sample="rect" className={cn('inline-block size-3', !props.stroke && !props.mark && 'forced-colors:outline forced-colors:outline-1 forced-colors:outline-current', shrink)} style={{ backgroundColor: props.fill, borderRadius: props.rx, opacity: props.opacity, ...strokeStyle, ...edgeStyle }} />;
 }
 
+/** The text of an entry that may be cut to the row, with the whole name for a pointer. */
+export function ChartLegendLabel({ name, children = name }: { name: string; children?: ReactNode }) {
+  return <span className="min-w-0 max-w-full truncate" title={name}>{children}</span>;
+}
+
 /** The glyph that marks a status, as a legend sample. */
 export function ChartStatusSample({ status, fixed = false }: { status: ChartStatus; fixed?: boolean }) {
   return <ChartLegendSample kind="status" status={status} fixed={fixed} />;
 }
 
 export function ChartStatusLegend({ statuses, singleLine = false }: { statuses: readonly ChartStatus[]; singleLine?: boolean }) {
-  return statuses.map(status => <span key={statusKey(status)} className={cn('inline-flex items-center gap-1 text-xs text-text-secondary', singleLine && 'min-w-0 max-w-full')} data-chart-status-legend>
+  return statuses.map(status => <span key={statusKey(status)} className={cn(CHART_LEGEND_ITEM, 'text-xs text-text-secondary', singleLine && 'min-w-0 max-w-full')} data-chart-status-legend>
     <ChartStatusSample status={status} fixed={singleLine} />
     {singleLine ? <ChartLegendLabel name={status.label} /> : status.label}
   </span>);
