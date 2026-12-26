@@ -76,11 +76,12 @@ export class ConversationEntries extends React.Component<ConversationEntriesProp
 
   override componentDidUpdate(previous: ConversationEntriesProps, _state: object, control: HTMLElement | null): void {
     if (control === null || control.isConnected) return;
-    // The added entries need not follow the ones already shown: the detail can hold an older entry than the pages did.
+    // A press asks for older entries, so ignore newly arrived entries above the first one already shown;
+    // an older entry added between shown ones still stands after it, and an empty list takes the first added entry.
     const shownBefore = new Set(mergeEntries(previous.pageEntries, previous.inline).map((entry) => entry.id));
-    const firstAdded = mergeEntries(this.props.pageEntries, this.props.inline).findIndex(
-      (entry) => !shownBefore.has(entry.id),
-    );
+    const entries = mergeEntries(this.props.pageEntries, this.props.inline);
+    const firstShown = entries.findIndex((entry) => shownBefore.has(entry.id));
+    const firstAdded = entries.findIndex((entry, index) => index > firstShown && !shownBefore.has(entry.id));
     const list = this.list.current;
     const target = this.loadMore.current ?? list?.children[firstAdded] ?? list?.lastElementChild ?? this.root.current;
     if (target instanceof HTMLElement) target.focus();

@@ -333,6 +333,76 @@ describe.each([
     const first = screen.getAllByTestId('entry-body')[0];
     expect(first?.compareDocumentPosition(alert)).toBe(Node.DOCUMENT_POSITION_PRECEDING);
   });
+
+  it('moves focus to the first older entry when the first read failed and pressing the control brings a newer top entry too', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    answers = { '': page(entries(7, 6, 5, 4, 3)) };
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('moves focus to the first older entry when the control is pressed while the first read is held and brings a newer top entry too', async () => {
+    const first = held();
+    answers = { '': first.promise };
+    mount(entries(6, 5, 4));
+    await settled();
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await first.release(page(entries(7, 6, 5, 4, 3)));
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('moves focus to the first older entry from the next-page retry button after the first read failed and pressing the control also failed', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    const retry = await waitFor(() => {
+      const button = screen.getByRole('button', { name: RETRY });
+      expectAfterLastEntry(button);
+      return button;
+    });
+
+    answers = { '': page(entries(7, 6, 5, 4, 3)) };
+    retry.focus();
+    fireEvent.click(retry);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4, 3]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expectFocusOnEntry(3);
+  });
+
+  it('falls back to the last entry when the answer after a failed first read brings only a newer top entry and nothing older', async () => {
+    answers = { '': new Error('first read failed') };
+    mount(entries(6, 5, 4));
+    await screen.findByRole('alert');
+
+    answers = { '': page(entries(7, 6, 5, 4)) };
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+
+    await waitFor(() => expect(shown()).toEqual([7, 6, 5, 4]));
+    expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+    expectFocusOnEntry(4);
+  });
 });
 
 describe('conversation surfaces', () => {
