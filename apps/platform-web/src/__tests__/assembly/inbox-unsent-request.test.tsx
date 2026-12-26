@@ -216,3 +216,56 @@ it('closing VOC detail with only an unsent comment or only a Task request draft 
   expect(anyAlertDialog()).toBeNull();
   expect(window.history.length).toBe(entries2 + 1);
 }, 60_000);
+
+function isBeforeUnloadGuarded(): boolean {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+}
+
+it.each(['comment', 'comment + task'] as const)(
+  'tab change keeping the same VOC open clears %s on «버리기», frees beforeunload, and guards text typed afterwards',
+  async (mode) => {
+    await mountInboxAndOpenVoc();
+    const commentDom = await writeInternalComment('검토 중인 댓글');
+    if (mode === 'comment + task') await writeTaskDraft(TEXT);
+
+    await waitFor(() => expect(isBeforeUnloadGuarded()).toBe(true));
+
+    // Cancel («계속 작성») keeps the tab, the detail, and the draft(s).
+    await userEvent.click(tab(/^미분류/));
+    await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+    await answerAlert('keep');
+    await settle();
+    expect(anyAlertDialog()).toBeNull();
+    expect(param('tab')).toBe('mine');
+    expect(param('focus')).toBe(VOC);
+    expect(commentDom.editor?.getText()).toContain('검토 중인 댓글');
+    if (mode === 'comment + task') expect(outcome()?.value).toBe(TEXT);
+
+    // Confirm («버리기») asks once, moves to the tab with the same VOC open, clears drafts, and frees beforeunload.
+    const entries = window.history.length;
+    await userEvent.click(tab(/^미분류/));
+    await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+    await answerAlert('discard');
+    await waitFor(() => expect(param('tab')).toBe('untriaged'));
+    await settle();
+    expect(anyAlertDialog()).toBeNull();
+    expect(window.history.length).toBe(entries + 1);
+    expect(param('focus')).toBe(VOC);
+    expect(commentDom.editor?.getText().trim()).toBe('');
+    expect(outcome()).toBeNull();
+    expect(isBeforeUnloadGuarded()).toBe(false);
+
+    // Text typed afterwards is guarded again.
+    act(() => { commentDom.editor!.commands.setContent('다시 쓴 댓글'); });
+    await waitFor(() => expect(isBeforeUnloadGuarded()).toBe(true));
+    await userEvent.click(tab(/^내 담당/));
+    await waitFor(() => expect(anyAlertDialog()).not.toBeNull());
+    await answerAlert('keep');
+    await settle();
+    expect(param('tab')).toBe('untriaged');
+    expect(commentDom.editor?.getText()).toContain('다시 쓴 댓글');
+  },
+  60_000,
+);

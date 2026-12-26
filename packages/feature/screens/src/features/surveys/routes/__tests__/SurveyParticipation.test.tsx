@@ -778,6 +778,10 @@ describe('respondent form', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('radio', { name: '아니오' })).toBeChecked();
     expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute(
+      'href',
+      '/surveys/participate',
+    );
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

@@ -2320,7 +2320,9 @@ describe('Pending Survey write presentation', () => {
       for (const name of [`미해소 ${openCount}`, `해소됨 ${resolvedCount}`, `후속 없음 ${noFollowUpCount}`]) {
         expect(await screen.findByText(name)).toBeInTheDocument();
       }
-      if (canRetry) expect(screen.getAllByText(/최신 평점/).length).toBeGreaterThan(0);
+      if (keepsEditor && spec.latest !== 'omits response') {
+        expect(screen.getAllByText(/최신 평점/).length).toBeGreaterThan(0);
+      }
     }
     if (spec.latest && !followUp) {
       expect(await screen.findByText('최신 집계')).toBeInTheDocument();
@@ -2426,4 +2428,38 @@ it('withdraws a held Follow-up response when the cohort is no longer classifiabl
   await draft.settle('success');
   expect(draft.notify).not.toHaveBeenCalled();
   expect(draft.onSelect).not.toHaveBeenCalled();
+});
+
+it('hides excerpt, rating, and decision state when a follow-up row drops out of the list after a refused write', async () => {
+  const reopenSpec = editorCases.find((spec) => spec.editor === 'reopen');
+  if (!reopenSpec) throw new Error('Missing reopen fixture');
+  const draft = mountWriteCase(reopenSpec, 'Results 500', 'controlled');
+  const detail = await screen.findByTestId('follow-up-detail-panel');
+
+  // Before the row drops out, the excerpt, rating, and prior decision state are all visible.
+  expect(await within(detail).findByText('비밀 개인 발췌 B1', { exact: false })).toBeInTheDocument();
+  expect(within(detail).getByText(/만족도 1 \/ 5/)).toBeInTheDocument();
+  expect(within(detail).getByText('후속 없음')).toBeInTheDocument();
+  expect(within(detail).getByText(/기존 보류 사유/)).toBeInTheDocument();
+
+  await draft.open('보류 해제 사유');
+  await draft.user.click(draft.submit());
+  await waitFor(() => expect(draft.requests).toHaveLength(1));
+
+  draft.publish('omits response');
+  await draft.refresh();
+  await draft.settle('409');
+
+  // Afterwards, sensitive item details are gone; only the generic title, written reason, notice, and disabled submit remain.
+  const detailAfter = screen.getByTestId('follow-up-detail-panel');
+  expect(within(detailAfter).getByText('후속 검토')).toBeInTheDocument();
+  expect(within(detailAfter).queryByText('비밀 개인 발췌 B1', { exact: false })).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText(/만족도 1 \/ 5|최신 평점/)).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText('후속 없음')).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText(/기존 보류 사유/)).not.toBeInTheDocument();
+
+  const dialog = screen.getByRole('dialog');
+  expect(draft.reason()).toHaveValue('보류 해제 사유');
+  expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+  expect(draft.submit()).toBeDisabled();
 });

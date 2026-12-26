@@ -63,7 +63,7 @@ export function VocDetailBody({
   titleInHeader,
   renderRegions,
 }: VocDetailBodyProps): React.ReactElement {
-  const { setComposerDirty, dirtyConfirmOpen, confirmClose, cancelClose } = closeGuard;
+  const { setComposerDirty, setDiscardHandler, dirtyConfirmOpen, confirmClose, cancelClose } = closeGuard;
   const {
     createFindingOpen,
     setCreateFindingOpen,
@@ -228,6 +228,7 @@ export function VocDetailBody({
           me={me}
           canTriage={canTriage}
           onDirtyChange={setComposerDirty}
+          onRegisterDiscard={setDiscardHandler}
           onConversationPosted={(tab) =>
             setPostSignal((previous) => ({ tab, seq: previous.seq + 1 }))
           }

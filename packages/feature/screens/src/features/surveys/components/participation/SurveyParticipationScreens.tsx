@@ -583,6 +583,16 @@ export function RespondSurveyScreen({
                 {showSummary}
               </p>
             )}
+            {closedOnSubmit !== null && (
+              <p>
+                <HostLink
+                  to="/surveys/participate"
+                  className="inline-flex text-sm font-medium text-accent-primary underline"
+                >
+                  {SURVEY_PARTICIPATION_COPY.backToParticipation}
+                </HostLink>
+              </p>
+            )}
             <footer className="flex items-center justify-between gap-4 border-t border-border-subtle pt-4 text-xs text-text-muted">
               <span>
                 {SURVEY_PARTICIPATION_COPY.questionCount(visibleQuestions.length)} ·{' '}

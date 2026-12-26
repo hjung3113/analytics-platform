@@ -5,6 +5,10 @@ import * as React from 'react';
 export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
   const [composerDirty, setComposerDirty] = React.useState(false);
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = React.useState(false);
+  const discardRef = React.useRef<(() => void) | null>(null);
+  const setDiscardHandler = React.useCallback((handler: (() => void) | null) => {
+    discardRef.current = handler;
+  }, []);
   const nestedDiscardRef = React.useRef<(() => void) | null>(null);
   // A different record starts clean (the guard outlives the keyed body that reports into it).
   const [guardedKey, setGuardedKey] = React.useState(recordKey);
@@ -22,6 +26,8 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
+      discardRef.current?.();
+      nestedDiscardRef.current?.();
       setComposerDirty(false);
       setDirtyConfirmOpen(false);
     },
@@ -49,6 +55,7 @@ export function useDetailCloseGuard(onClose: () => void, recordKey: string) {
 
   return {
     setComposerDirty,
+    setDiscardHandler,
     dirtyConfirmOpen,
     requestClose,
     confirmClose,

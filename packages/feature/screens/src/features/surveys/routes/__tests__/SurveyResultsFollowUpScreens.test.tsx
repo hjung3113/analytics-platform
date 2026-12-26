@@ -27,7 +27,10 @@ const {
   markFollowUp: vi.fn(),
 }));
 
-vi.mock('../../hooks/useSurveys', () => ({ useSurvey }));
+vi.mock('../../hooks/useSurveys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useSurveys')>()),
+  useSurvey,
+}));
 vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>()),
   useSurveyOutcomeRead,

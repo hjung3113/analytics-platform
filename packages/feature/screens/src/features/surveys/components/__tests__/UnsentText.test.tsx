@@ -151,6 +151,7 @@ describe('answering a survey', () => {
     expect(screen.getByRole('textbox')).toHaveValue(TEXT);
     expect(screen.getByRole('textbox')).not.toBeDisabled();
     expect(screen.getByRole('button', { name: '제출' })).toBeDisabled();
+    expect(screen.getByRole('link', { name: '설문 참여로 돌아가기' })).toHaveAttribute('href', '/surveys/participate');
     expect(reloadAsks()).toBe(true);
 
     // A later refused READ still withdraws the form as before.

@@ -65,6 +65,8 @@ export interface ComposerSectionProps {
   onDirtyChange?: (dirty: boolean) => void;
   /** Successful posts select 공개, or 내부 for an internal comment with canTriage. */
   onConversationPosted?: (tab: 'public' | 'internal') => void;
+  /** Registers a discard callback so a parent route guard drops all composer drafts on 버리기. */
+  onRegisterDiscard?: (discard: (() => void) | null) => void;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -76,6 +78,7 @@ export function ComposerSection({
   onCloseRequest,
   onDirtyChange,
   onConversationPosted,
+  onRegisterDiscard,
 }: ComposerSectionProps): React.ReactElement | null {
   const visibility = useComposerVisibility(voc, me, canTriage);
   // REV-1 #7: draft state is now wired into all three composers as controlled props.
@@ -145,6 +148,13 @@ export function ComposerSection({
   React.useEffect(() => {
     onDirtyChangeRef.current?.(isDirty);
   }, [isDirty]);
+
+  const { clearAll } = draft;
+  React.useEffect(() => {
+    if (!onRegisterDiscard) return;
+    onRegisterDiscard(clearAll);
+    return () => onRegisterDiscard(null);
+  }, [clearAll, onRegisterDiscard]);
 
   // No visible tabs → render nothing.
   if (!visibility) return null;

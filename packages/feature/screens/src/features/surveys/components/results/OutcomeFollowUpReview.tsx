@@ -31,10 +31,13 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
+  type OutcomeSurveyReadPayload,
   invalidateOutcomeFollowUpAfterConflict,
   useMarkOutcomeFollowUpNoAction,
   useReopenOutcomeFollowUp,
 } from '../../hooks/useOutcomeFollowUp';
+import { surveyKeys } from '../../hooks/useSurveys';
+import type { SurveyRead } from '../../policy/resultsReadDenial';
 import type { Survey } from '../../types';
 import {
   CreateFindingDraftPanel,
@@ -44,8 +47,40 @@ import { SurveyResultHeader } from './SurveyResultHeader';
 
 type ResolutionFilter = OutcomeFollowUpItem['resolution'];
 type DecisionAction = 'mark' | 'reopen';
+type RefusedDecisionWrite = {
+  responseId: string;
+  action: DecisionAction;
+  followUpRead: OutcomeFollowUpReadDto | null;
+  readUpdateCount: number;
+};
+
+function readOutcomeQuerySnapshot(
+  queryClient: ReturnType<typeof useQueryClient>,
+  surveyId: string,
+  fallbackFollowUp: OutcomeFollowUpReadDto | null,
+) {
+  const state = queryClient.getQueryState<SurveyRead<OutcomeSurveyReadPayload>>(
+    surveyKeys.outcomeRead(surveyId),
+  );
+  return {
+    readUpdateCount: state?.dataUpdateCount ?? 0,
+    followUpRead: state
+      ? (state.data?.data.kind === 'agreed' ? state.data.data.followUp : null)
+      : fallbackFollowUp,
+  };
+}
 
 const DECISION_ACTION_IDS = { mark: 'mark_no_follow_up', reopen: 'reopen_follow_up' } as const;
+
+function isTerminalDecisionRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 403 || error.status === 404) return true;
+  return (
+    error.status === 409 &&
+    (error.detail?.failure_code === 'action_no_longer_available' ||
+      error.detail?.failure_code === 'recovery_item_resolved')
+  );
+}
 
 const NOT_CLASSIFIABLE_BODY =
   '후속 검토는 마감된 성과 설문 중 충분한 응답이 모인 경우에만 제공됩니다.';
@@ -175,6 +210,8 @@ function OutcomeFollowUpDetail({
   followUpLoaded,
   onClose,
   onDecisionDirtyChange,
+  onDecisionTerminalRefusal,
+  refusedAction,
   writeNotice,
   setWriteNotice,
   renderDetail,
@@ -188,6 +225,8 @@ function OutcomeFollowUpDetail({
   followUpLoaded: boolean;
   onClose: () => void;
   onDecisionDirtyChange: (dirty: boolean) => void;
+  onDecisionTerminalRefusal: (action: DecisionAction) => void;
+  refusedAction: DecisionAction | null;
   writeNotice: string | null;
   setWriteNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -217,7 +256,8 @@ function OutcomeFollowUpDetail({
     if (decisionDirty) setDecisionDirty(false);
   }
   const decisionAction = activeEditor === 'mark' || activeEditor === 'reopen' ? activeEditor : null;
-  const decisionBlocked = followUpLoaded && (!item || !actionAllowed);
+  const refusedByWrite = decisionAction !== null && refusedAction === decisionAction;
+  const decisionBlocked = refusedByWrite || (followUpLoaded && (!item || !actionAllowed));
 
   useEffect(() => {
     onDecisionDirtyChange(decisionAction !== null && decisionDirty);
@@ -391,6 +431,7 @@ function OutcomeFollowUpDetail({
           onCancel={closeEditor}
           onDirtyChange={setDecisionDirty}
           onSuccess={closeDetail}
+          onTerminalRefusal={() => onDecisionTerminalRefusal(decisionAction)}
           readFailure={readFailure}
           responseId={item?.response_id}
           setNotice={setWriteNotice}
@@ -415,6 +456,7 @@ function FollowUpDecisionEditor({
   onCancel,
   onDirtyChange,
   onSuccess,
+  onTerminalRefusal,
   readFailure,
   responseId,
   setNotice,
@@ -427,6 +469,7 @@ function FollowUpDecisionEditor({
   onCancel: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onSuccess: () => void;
+  onTerminalRefusal: () => void;
   readFailure: ReactNode;
   responseId: string | undefined;
   setNotice: (notice: string | null) => void;
@@ -460,7 +503,9 @@ function FollowUpDecisionEditor({
     } catch (error) {
       const conflict = error instanceof ApiError && error.status === 409;
       const keyConflict = isSurveyWriteKeyConflict(error);
-      write.finish(!keyConflict, () => {
+      const terminalRefusal = isTerminalDecisionRefusal(error);
+      write.finish(!keyConflict && !terminalRefusal, () => {
+        if (terminalRefusal) onTerminalRefusal();
         if (keyConflict) {
           setNotice(SURVEY_RESULTS_COPY.writeKeyExpired);
         } else if (conflict && error.detail?.failure_code === 'action_no_longer_available') {
@@ -471,7 +516,7 @@ function FollowUpDecisionEditor({
           setNotice(error instanceof ApiError ? errorMapper(error.envelope).message : '요청을 처리하지 못했습니다.');
         }
       });
-      if (conflict) await invalidateOutcomeFollowUpAfterConflict(queryClient, surveyId);
+      if (conflict || terminalRefusal) await invalidateOutcomeFollowUpAfterConflict(queryClient, surveyId);
     }
   }
 
@@ -574,6 +619,16 @@ export function OutcomeFollowUpReview({
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
 }) {
   const controlled = selection !== undefined;
+  const queryClient = useQueryClient();
+  const readUpdateCount =
+    queryClient.getQueryState(surveyKeys.outcomeRead(survey.id))?.dataUpdateCount ?? 0;
+  const [refusedWrite, setRefusedWrite] = useState<RefusedDecisionWrite | null>(null);
+  const newerReadArrived =
+    refusedWrite !== null &&
+    followUpRead !== null &&
+    (followUpRead !== refusedWrite.followUpRead || readUpdateCount > refusedWrite.readUpdateCount);
+  if (newerReadArrived) setRefusedWrite(null);
+  const activeRefusedWrite = newerReadArrived ? null : refusedWrite;
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   if (followUpRead && !hasRead) {
@@ -684,6 +739,11 @@ export function OutcomeFollowUpReview({
         key={detailId}
         onClose={() => setSelectedResponseId(null)}
         onDecisionDirtyChange={handleDecisionDirtyChange}
+        onDecisionTerminalRefusal={(action) => {
+          const snapshot = readOutcomeQuerySnapshot(queryClient, survey.id, followUpRead);
+          setRefusedWrite({ responseId: detailId, action, ...snapshot });
+        }}
+        refusedAction={activeRefusedWrite?.responseId === detailId ? activeRefusedWrite.action : null}
         readFailure={followUpRead ? null : readFailure}
         renderDetail={frame}
         setWriteNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
