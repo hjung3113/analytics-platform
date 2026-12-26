@@ -1,13 +1,32 @@
-import { useOverlayVisible } from '../TransientOverlayScope';
+import { useOverlayVisible, useTooltipBlurClose, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
 export const TooltipProvider = TooltipPrimitive.Provider;
-/** Radix keeps the open state itself: a controlled root misses a close that follows its open in one batch. `TooltipContent` hides under an inactive scope. */
-export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = TooltipPrimitive.Root;
-export const TooltipTrigger = TooltipPrimitive.Trigger;
+export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
+export const TooltipTrigger = React.forwardRef<
+  React.ElementRef<typeof TooltipPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
+>(({ onBlur, ...props }, ref) => {
+  const flushBlurClose = useTooltipBlurClose();
+  return (
+    <TooltipPrimitive.Trigger
+      ref={ref}
+      {...props}
+      onBlur={
+        flushBlurClose
+          ? event => {
+              onBlur?.(event);
+              if (!event.defaultPrevented) flushBlurClose();
+            }
+          : onBlur
+      }
+    />
+  );
+});
+TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
 
 interface TooltipContentProps
   extends React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> {

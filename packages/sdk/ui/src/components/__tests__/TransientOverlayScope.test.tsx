@@ -130,18 +130,61 @@ it('requests close once on hide while a controlled caller keeps open and rerende
 describe('keepModals option for reading passes', () => {
   // Focus passes through a trigger when a detail opens. A tooltip left open there takes the Escape meant for the detail (#4648).
   it('closes a tooltip whose trigger gains and loses focus in one batch', () => {
+    const onOpenChange = vi.fn();
     render(<TransientOverlayScope active keepModals>
-      <TooltipProvider><Tooltip><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip></TooltipProvider>
+      <TooltipProvider><Tooltip onOpenChange={onOpenChange}><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip></TooltipProvider>
       <button type="button">next</button>
     </TransientOverlayScope>);
     act(() => { screen.getByRole('button', { name: 'trigger' }).focus(); });
     expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
     act(() => { screen.getByRole('button', { name: 'next' }).focus(); });
     expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+    onOpenChange.mockClear();
     act(() => {
       screen.getByRole('button', { name: 'trigger' }).focus();
       screen.getByRole('button', { name: 'next' }).focus();
     });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    expect(onOpenChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it.each(['pointer', 'focus'] as const)('keeps an uncontrolled tooltip opened by %s closed after scope hide and show', async via => {
+    function Fixture({ active }: { active: boolean }) {
+      return <TransientOverlayScope active={active} keepModals>
+        <TooltipProvider delayDuration={0}>
+          <Tooltip><TooltipTrigger>trigger</TooltipTrigger><TooltipContent portal>tip</TooltipContent></Tooltip>
+        </TooltipProvider>
+      </TransientOverlayScope>;
+    }
+    const view = render(<Fixture active />);
+    const trigger = screen.getByRole('button', { name: 'trigger' });
+    if (via === 'pointer') fireEvent.pointerMove(trigger, { pointerType: 'mouse' });
+    else act(() => { trigger.focus(); });
+    await waitFor(() => expect(screen.getByRole('tooltip')).toHaveTextContent('tip'));
+    view.rerender(<Fixture active={false} />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    view.rerender(<Fixture active />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('requests close once from a controlled tooltip caller when the scope hides', () => {
+    const requests: boolean[] = [];
+    function Fixture({ active, tick }: { active: boolean; tick: number }) {
+      return <TransientOverlayScope active={active} keepModals>
+        <TooltipProvider>
+          <Tooltip open onOpenChange={next => { requests.push(next); }}>
+            <TooltipTrigger>trigger {tick}</TooltipTrigger>
+            <TooltipContent portal>tip</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </TransientOverlayScope>;
+    }
+    const view = render(<Fixture active tick={0} />);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('tip');
+    view.rerender(<Fixture active={false} tick={1} />);
+    view.rerender(<Fixture active={false} tick={2} />);
+    expect(requests).toEqual([false]);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 

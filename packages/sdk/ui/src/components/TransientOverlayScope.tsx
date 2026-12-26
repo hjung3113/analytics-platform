@@ -1,9 +1,8 @@
 import type * as React from 'react';
 import { createElement } from 'react';
-import { createContext, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
-type ScopedKind = 'transient' | 'modal';
-type OverlayKind = ScopedKind | 'tooltip';
+type OverlayKind = 'transient' | 'modal' | 'tooltip';
 type ScopeEntry = {
   active: boolean;
   modalActive: boolean;
@@ -13,6 +12,7 @@ type ScopeEntry = {
 };
 
 const OverlayVisibility = createContext<ScopeEntry | null>(null);
+const TooltipBlurClose = createContext<(() => void) | null>(null);
 
 /** Hiding retained content dismisses its transient portals without unmounting ordinary state or docked content. */
 export function TransientOverlayScope({
@@ -45,33 +45,63 @@ export function TransientOverlayScope({
 
 type OpenProps = { open?: boolean | undefined; defaultOpen?: boolean | undefined; onOpenChange?: ((open: boolean) => void) | undefined };
 /** The unscoped branch delegates state and notification timing entirely to Radix. */
-export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType<P>, kind: ScopedKind = 'transient'): React.FC<P> {
+export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType<P>, kind: OverlayKind = 'transient'): React.FC<P> {
   return function OverlayRoot(props: P) {
     const scope = useContext(OverlayVisibility);
-    return scope !== null ? createElement(ScopedOverlayRoot<P>, { Root, props, kind }) : createElement(Root, props);
+    const scoped = kind === 'tooltip' ? scope?.holdPolicy : scope !== null;
+    return scoped ? createElement(ScopedOverlayRoot<P>, { Root, props, kind }) : createElement(Root, props);
   };
 }
-function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: ScopedKind }) {
-  const scoped = useScopedOverlay(props, kind);
-  return createElement(Root, { ...props, ...scoped });
+function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: OverlayKind }) {
+  const { scoped, flushBlurClose } = useScopedOverlay(props, kind);
+  const root = createElement(Root, { ...props, ...scoped });
+  return kind === 'tooltip' ? createElement(TooltipBlurClose.Provider, { value: flushBlurClose }, root) : root;
 }
-function useScopedOverlay(props: OpenProps, kind: ScopedKind): OpenProps {
+function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenProps; flushBlurClose: () => void } {
   const active = useOverlayVisible(kind);
   const [local, setLocal] = useState(props.defaultOpen ?? false);
   const open = props.open ?? local;
+  const effectiveOpen = active && open;
   const onOpenChange = props.onOpenChange;
   // One close request per hide: a new callback identity (an inline handler) must not repeat it while the caller keeps `open`.
   // A ref, not useEffectEvent (React 19.2+), keeps the `react ^19.0.0` peer range.
   const latestOnOpenChange = useRef(onOpenChange);
-  useInsertionEffect(() => { latestOnOpenChange.current = onOpenChange; });
+  const renderedOpen = useRef(effectiveOpen);
+  const lastRequest = useRef(effectiveOpen);
+  useInsertionEffect(() => {
+    latestOnOpenChange.current = onOpenChange;
+    renderedOpen.current = effectiveOpen;
+    lastRequest.current = effectiveOpen;
+  });
   useLayoutEffect(() => {
     if (!active && open) { setLocal(false); latestOnOpenChange.current?.(false); }
   }, [active, open]);
-  return { open: active && open, onOpenChange: next => { setLocal(next); onOpenChange?.(next); } };
+  // Controlled Radix drops a close requested before the matching open commits (`false === renderedOpen`); take that close on blur.
+  const flushBlurClose = useCallback(() => {
+    if (!renderedOpen.current && lastRequest.current) {
+      lastRequest.current = false;
+      setLocal(false);
+      latestOnOpenChange.current?.(false);
+    }
+  }, []);
+  return {
+    scoped: {
+      open: effectiveOpen,
+      onOpenChange: next => {
+        lastRequest.current = next;
+        setLocal(next);
+        onOpenChange?.(next);
+      },
+    },
+    flushBlurClose,
+  };
+}
+export function useTooltipBlurClose() {
+  return useContext(TooltipBlurClose);
 }
 
 /** Read the live flag: Radix dispatches close autofocus after unmount, possibly after an identity change. */
-export function useScopedAutofocus<T extends { preventDefault: () => void }>(callback?: (event: T) => void, kind: ScopedKind = 'transient') {
+export function useScopedAutofocus<T extends { preventDefault: () => void }>(callback?: (event: T) => void, kind: Exclude<OverlayKind, 'tooltip'> = 'transient') {
   const scope = useContext(OverlayVisibility);
   return (event: T) => {
     const token = kind === 'modal' ? scope?.modalStatus : scope?.status;
