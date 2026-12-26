@@ -13,7 +13,7 @@ import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
-import { PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
+import { BATCH_WRITE_UNCONFIRMED_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
 import type { PermissionGrantAdminItem, RevokePermissionResult } from '@ap/feature-shared';
@@ -206,7 +206,7 @@ export function useBatchRevokePermission(onGrantRevoked: (id: string) => void, r
       }
       // A disconnected response, invalid success body or gateway failure can follow a committed revoke.
       if (!canWrite() || !(error instanceof ApiError) || error.status < 400 || error.status >= 500) {
-        return { kind: 'unknown', message } as const;
+        return { kind: 'unknown', message: BATCH_WRITE_UNCONFIRMED_COPY[lang] } as const;
       }
       return { kind: 'refused', message } as const;
     }

@@ -1,11 +1,11 @@
-import { type FormEvent, type ReactNode, type RefObject, useId, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useId, useRef, useState } from 'react';
 import type { UseQueryResult } from '@tanstack/react-query';
 import { type ActorListItem, visibleApiTokenScopeBundles } from '@ap/feature-shared';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Callout, Checkbox, Input,
   Label, RadioGroup, RadioGroupItem,
-  copyText, useImeEnterGuard,
+  copyText, useFormSurface,
 } from '@ap/ui';
 import { GroupedSelectionList } from '@ap/ui';
 import { tokenSelectionGroups } from '../../lib/copy/permission-selection';
@@ -37,7 +37,6 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
   service: boolean; actors: UseQueryResult<ActorListItem[], Error>;
   renderDrawer: (parts: ApiTokenDrawerParts) => ReactNode; onClose: () => void; onIssued: () => Promise<unknown>;
 }) {
-  const ime = useImeEnterGuard();
   const bundles = visibleApiTokenScopeBundles(undefined, { service });
   const formId = useId();
   const groups = tokenSelectionGroups(service);
@@ -73,7 +72,24 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
     },
     restore: draft => { setName(draft.name); setSelected(draft.scopes); setExpiry(draft.expiry); setDate(draft.date); },
   });
-  function requestClose() { if (pending) return; if (secret) setCloseConfirm(true); else { discardDraft(); onClose(); } }
+  const preIssueDirty = secret === null && (
+    name.trim().length > 0 ||
+    actorId !== '' ||
+    expiry !== '90' ||
+    date !== '' ||
+    selected.length !== initialScopes.length ||
+    selected.some(scope => !initialScopes.includes(scope))
+  );
+  const surface = useFormSurface({
+    values: { name, actorId, expiry, date, selected },
+    dirty: preIssueDirty,
+    active: secret === null,
+    modal: true,
+    onSubmit: async () => { await submit(); },
+    onClose: () => { discardDraft(); onClose(); },
+    onRouteDiscard: () => { discardDraft(); onClose(); },
+  });
+  function requestClose() { if (pending) return; if (secret) setCloseConfirm(true); else surface.requestExit(); }
   function closeSecret() { setSecret(null); setCopyMessage(''); setCloseConfirm(false); onClose(); }
   async function copySecret() {
     if (!secret) return;
@@ -82,8 +98,7 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
       setCopyMessage(copied ? COPY.copied : COPY.copyFailed);
     } catch { setCopyMessage(COPY.copyFailed); }
   }
-  async function submit(event: FormEvent) {
-    event.preventDefault();
+  async function submit() {
     if (lock.current || secret) return;
     const errors: Field[] = [];
     if (!name.trim()) errors.push({ path: 'name', message: COPY.requiredName });
@@ -96,6 +111,7 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
     lock.current = true; setPending(true);
     try {
       const result = await issueApiToken(service, { name: name.trim(), scopes: selected, expiresAt, ...(service ? { actorId } : {}) });
+      surface.markSaved();
       setSecret(result.token);
       discardDraft();
       // Only list metadata is invalidated. Never hand the issued response to a query/mutation cache or a toast.
@@ -112,7 +128,7 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
     <p role="status" className="text-sm text-text-secondary">{copyMessage}</p>
     <label className="flex items-center gap-2 text-sm"><Checkbox checked={stored} onCheckedChange={checked => setStored(checked === true)} />{COPY.stored}</label>
     <Button variant="primary" className="w-full" disabled={!stored} onClick={requestClose}>완료 · 토큰 값 닫기</Button>
-  </div> : <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} id={formId} onSubmit={event => void submit(event)} className="space-y-5 break-keep">
+  </div> : <form {...surface.formProps} id={formId} className="space-y-5 break-keep">
     <p className="text-xs text-text-secondary">{COPY.session}</p>
     <div className="space-y-2"><Label htmlFor="token-name">{COPY.name}</Label><Input id="token-name" value={name} onChange={event => setName(event.target.value)} maxLength={100} autoComplete="off" disabled={pending} aria-invalid={fieldError('name').length > 0} aria-describedby="token-name-error" />{errorsFor('name')}</div>
     {service ? <fieldset className="space-y-2" disabled={pending}><legend className="text-sm font-medium">{COPY.actor}</legend>
@@ -141,6 +157,7 @@ export function TokenIssueDrawer({ service, actors, renderDrawer, onClose, onIss
 
   </form>;
   return <>{renderDrawer({ title: secret ? COPY.secretTitle : service ? COPY.serviceIssue : COPY.personalIssue, returnFocusRef, subtitle: secret ? COPY.secretSubtitle : service ? 'system Actor 귀속' : '내 계정에 귀속', body, footer: secret ? undefined : <div className="flex justify-end gap-2"><Button type="button" variant="secondary" disabled={pending} onClick={requestClose}>{COPY.cancel}</Button><Button type="submit" form={formId} variant="primary" disabled={pending || (service && !actors.isSuccess)}>{pending ? '발급 중…' : COPY.issue}</Button></div>, requestClose })}
+    {surface.confirmation}
     <AlertDialog open={closeConfirm} onOpenChange={setCloseConfirm}><AlertDialogContent className="break-keep"><AlertDialogHeader><AlertDialogTitle>{COPY.closeTitle}</AlertDialogTitle><AlertDialogDescription>{COPY.closeHint}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>{COPY.keep}</AlertDialogCancel><AlertDialogAction onClick={closeSecret}>{COPY.close}</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </>;
 }

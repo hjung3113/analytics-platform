@@ -1399,6 +1399,12 @@ describe('/admin/permissions/grants screen', () => {
     );
 
     await chooseSelectOption('대상자', /^Actor One/);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole(
+        'button',
+        { name: '버리기' },
+      ),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Actor One'),
     );
@@ -1852,6 +1858,7 @@ describe('/admin/permissions/grants screen', () => {
     await selectDirectGrantTargetAndScopeWithUser(user);
     const link = within(dialog).getByRole('link', { name: /차단 해제/ });
     await user.click(link);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
 
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID }),
@@ -1928,6 +1935,7 @@ describe('/admin/permissions/grants screen', () => {
     await user.click(within(dialog).getByTestId('direct-grant-submit'));
     const link = await within(dialog).findByRole('link', { name: /차단 해제/ });
     await user.click(link);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
 
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID }),
@@ -2081,6 +2089,7 @@ describe('/admin/permissions/grants screen', () => {
       target: { value: '첫 번째 초안입니다.' },
     });
     fireEvent.keyDown(firstDialog, { key: 'Escape' });
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
 
     const secondDialog = await openDirectGrantDialog();

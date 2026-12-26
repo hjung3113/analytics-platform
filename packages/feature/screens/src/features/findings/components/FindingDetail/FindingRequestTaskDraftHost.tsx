@@ -1,5 +1,4 @@
 import { TaskRequestDraftCard } from '../../../cross-system/request-task/TaskRequestDraftCard';
-import type { LeaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { findingEvidenceSummaryDefault } from '../../../cross-system/request-task/evidence-summary';
 import { errorMapper } from '../../../../lib/api/errorMapper';
 import type { ApiError } from '../../../../lib/api/types';
@@ -8,6 +7,7 @@ import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import type { FindingDto } from '@ap/feature-shared';
+import type { FormExitRef } from '@ap/ui';
 import type * as React from 'react';
 import { useRequestTaskFromFinding } from '../../hooks/useRequestTaskFromFinding';
 
@@ -17,7 +17,7 @@ export interface FindingRequestTaskDraftHostProps {
   open: boolean;
   onClose: () => void;
   /** Holds the draft's exit request, for an owner that can replace the draft itself. */
-  leave?: LeaveDraft | undefined;
+  leave?: FormExitRef | undefined;
 }
 
 function FindingRequestTaskDraftSubmission({
@@ -31,7 +31,7 @@ function FindingRequestTaskDraftSubmission({
   idempotencyKey: string;
   markConsumed: () => void;
   onClose: () => void;
-  leave: LeaveDraft | undefined;
+  leave: FormExitRef | undefined;
 }): React.ReactElement {
   const { canLink, notifyError, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();

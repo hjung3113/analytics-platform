@@ -2,7 +2,7 @@ import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, DialogContent, DialogDescription, DialogTitle, FormField, Input, FormSurfaceSubmit, Sheet, SheetContent, SheetDescription, SheetTitle, useFormSurface } from '../../index';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, FormField, Input, FormSurfaceSubmit, Sheet, SheetContent, SheetDescription, SheetTitle, requestFormExit, useFormSurface, type FormExitRef } from '../../index';
 
 afterEach(cleanup);
 
@@ -227,4 +227,31 @@ it('replaces the shortcut chip visually with a spinner while pending without cha
   await act(async () => settle());
   expect(chip).not.toHaveClass('invisible');
   expect(save.querySelector('svg')).toBeNull();
+});
+
+it('guards the text again when a confirmed discard leaves the form open (#4801)', async () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const { onClose } = mount();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Draft' } });
+  // The guard is off while the exit itself runs, so an exit that leaves the page asks once.
+  let askedDuringExit: boolean | undefined;
+  onClose.mockImplementation(() => { askedDuringExit = reloadAsks(); });
+  await userEvent.click(screen.getByRole('button', { name: 'Switch row' }));
+  await userEvent.click(screen.getByRole('button', { name: '버리기' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  expect(askedDuringExit).toBe(false);
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Draft');
+  expect(reloadAsks()).toBe(true);
+});
+
+it('asks the open form for an exit, and proceeds at once while none is open (#4801)', () => {
+  const proceed = vi.fn();
+  requestFormExit(undefined, proceed);
+  requestFormExit({ current: null }, proceed);
+  expect(proceed).toHaveBeenCalledTimes(2);
+  const form: FormExitRef = { current: vi.fn() };
+  requestFormExit(form, proceed);
+  expect(form.current).toHaveBeenCalledExactlyOnceWith(proceed);
+  expect(proceed).toHaveBeenCalledTimes(2);
 });

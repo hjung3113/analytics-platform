@@ -1,11 +1,10 @@
 import { RequestAccessButton } from '../../../admin/public';
-import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { FindingRequestTaskDraftHost, useFindingDetail } from '../../../findings/public';
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
-import { Button, EmptyState } from '@ap/ui';
+import { Button, EmptyState, type FormExitRef, requestFormExit } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
@@ -156,7 +155,7 @@ function SelectedFindingRequest({
   onClose: () => void;
   onLoadError: (findingId: string) => void;
   onReady: (findingId: string) => void;
-  leave: LeaveDraft;
+  leave: FormExitRef;
 }) {
   const finding = useFindingDetail(findingId);
   const loaded = finding.data?.id === findingId ? finding.data : undefined;
@@ -192,7 +191,7 @@ function NextActions({
   const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
-  const leave = useRef<LeaveDraft['current']>(null);
+  const leave = useRef<FormExitRef['current']>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
   const groups = findingRead === 'confirmed' && results ? excerptsByResponse(results) : [];
@@ -356,7 +355,7 @@ function NextActions({
                 }
                 loading={actionLoading}
                 onClick={() =>
-                  leaveDraft(leave, () => {
+                  requestFormExit(leave, () => {
                     setLoadErrorFindingId(null);
                     setReadyFindingId(null);
                     setSelectedFindingId(action.source_finding_id);
