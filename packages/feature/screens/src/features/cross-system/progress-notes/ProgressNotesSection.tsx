@@ -2,8 +2,9 @@
 //
 // A dedicated component per the #377 FE brief: the VOC ConversationTimeline is
 // bound to public/internal tabs and VOC kind labels and is deliberately NOT
-// reused. Structure follows the VOC InternalTimeline cursor pattern — newest
-// entry at the bottom, "load more" control at the top prepends older pages.
+// reused. The order differs too: here the newest entry is at the bottom and the
+// "load more" control at the top prepends older pages, while the VOC conversation
+// is newest first with its control after the oldest entry.
 //
 // Copy is per-surface (brief copy table): the Finding panel is Korean, the
 // Task panel is English. The composer renders only with manage-level
@@ -79,7 +80,7 @@ export function ProgressNotesSection(props: ProgressNotesSectionProps): React.Re
   }
 
   // Server pages are newest-first (created_at DESC); render chronologically so
-  // fetching an older page prepends it above, matching the VOC InternalTimeline.
+  // fetching an older page prepends it above, under the control at the top.
   const entries = (query.data?.pages ?? []).flatMap((page) => page.items).reverse();
 
   // NOT a type-narrowing cast (astra medium review, PR #450): TS does not
