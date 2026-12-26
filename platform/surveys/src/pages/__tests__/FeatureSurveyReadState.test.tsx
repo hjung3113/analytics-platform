@@ -460,6 +460,8 @@ describe('FeatureSurvey bridge shared Outcome read state and denial barriers', (
 
     // Dismiss dialog, then intentionally close the bridge drawer -> URL focus clears via parts.requestClose.
     await user.click(screen.getByRole('button', { name: '취소' }));
+    if (actor === 'same') await user.click(screen.getByRole('button', { name: '버리기' }));
+
     const recoveredDrawer = await screen.findByRole('dialog', { name: '응답 #04' });
     await user.click(within(recoveredDrawer).getByRole('button', { name: '상세 닫기' }));
     expect(screen.queryByRole('dialog', { name: '응답 #04' })).toBeNull();

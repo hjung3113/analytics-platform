@@ -14,7 +14,8 @@ import {
 } from '@ap/feature-shared';
 
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
-import { UUID_REGEX, requireIdempotencyKey } from '../../lib/http-headers.js';
+import { requireIdempotencyKey } from '../../lib/http-headers.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
@@ -81,7 +82,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const query = req.query as { managed_system_id?: unknown };
       const managedSystemId =
         typeof query.managed_system_id === 'string' ? query.managed_system_id : undefined;
-      if (managedSystemId !== undefined && !UUID_REGEX.test(managedSystemId)) {
+      if (managedSystemId !== undefined && !isUuid(managedSystemId)) {
         return sendError(reply, 'validation.failed', 'invalid query parameters', {
           fields: [{ path: ['managed_system_id'], code: 'invalid' }],
         });
@@ -107,7 +108,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -133,7 +134,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -170,7 +171,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -205,7 +206,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -240,12 +241,12 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id, voc_id: vocId } = req.params as { id: string; voc_id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
       }
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'voc_id must be a valid UUID', {
           fields: [{ path: ['voc_id'], code: 'invalid' }],
         });
@@ -274,7 +275,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -318,7 +319,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -361,7 +362,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -404,7 +405,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -439,7 +440,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -474,7 +475,7 @@ export const vocClustersRoutes: FastifyPluginAsync<VocClustersRoutesOptions> = a
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });

@@ -1,11 +1,13 @@
+import type { ComponentProps } from 'react';
 import { FeatureDetailDrawer } from '@ap/feature-bridge';
-import { useClusterDetailParts } from '@ap/feature-screens/operator-screens/voc-clusters';
+import { type ClusterListScreen, useClusterDetailParts } from '@ap/feature-screens/operator-screens/voc-clusters';
 
 /**
  * The operator cluster detail in the shell detail slot. It renders inside `FeatureBridge` (the feature providers) and portals into the slot through
- * `FeatureDetailDrawer`. The cluster parts have no unsent-draft guard, so `onClose` is the close itself. Key it on the cluster.
+ * `FeatureDetailDrawer`. `onClose` is the close itself: it pushes the address, so the Kernel guard of a written draft asks first.
+ * `leave` serves the ways out that push nothing (the list tabs). Key it on the cluster.
  */
-export function ClusterDetailDrawer({ clusterId, onClose }: { clusterId: string; onClose: () => void }) {
-  const parts = useClusterDetailParts({ clusterId });
+export function ClusterDetailDrawer({ clusterId, onClose, leave }: { clusterId: string; onClose: () => void } & Pick<ComponentProps<typeof ClusterListScreen>, 'leave'>) {
+  const parts = useClusterDetailParts({ clusterId, leave });
   return <FeatureDetailDrawer parts={parts} onClose={onClose} />;
 }

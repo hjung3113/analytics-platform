@@ -4,8 +4,9 @@ import { SURVEY_BUILDER_COPY } from '../../../../lib/copy/survey-builder';
 import { surveyQuestionKindSchema } from '@ap/feature-shared';
 import { Button, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/ui';
 import { ArrowLeft, Check, Megaphone } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
+import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';
@@ -54,6 +55,7 @@ export function SurveyBuilder({
   survey,
   canManage,
   gateState,
+  failure,
   managedSystemNamesById,
   onBack,
   onDirtyChange,
@@ -61,6 +63,8 @@ export function SurveyBuilder({
   survey: Survey;
   canManage: boolean;
   gateState?: 'loading' | 'error' | 'absent';
+  /** A read behind the open editor that failed in passing. */
+  failure?: RereadFailure;
   managedSystemNamesById?: ReadonlyMap<string, string> | undefined;
   onBack: () => void;
   onDirtyChange?: (dirty: boolean) => void;
@@ -111,6 +115,7 @@ export function SurveyBuilder({
     onBack,
     ...(onDirtyChange ? { onDirtyChange } : {}),
   });
+  const editorRef = useRef<HTMLElement>(null);
   const titleIsBlank = editable && title.trim().length === 0;
   const titleErrorId = 'survey-title-error';
   const [showValidationErrors, setShowValidationErrors] = useState(false);
@@ -127,7 +132,12 @@ export function SurveyBuilder({
   );
 
   const builderPage = (
-    <main className="flex h-full flex-col bg-surface-canvas" data-testid="survey-builder">
+    <main
+      ref={editorRef}
+      tabIndex={-1}
+      className="flex h-full flex-col bg-surface-canvas outline-hidden"
+      data-testid="survey-builder"
+    >
       <header
         className="flex h-toolbar items-center gap-3 border-b border-border-subtle px-4"
         data-shell-header="toolbar"
@@ -224,6 +234,11 @@ export function SurveyBuilder({
           </>
         )}
       </header>
+      {failure && (
+        <div className="shrink-0 border-b border-border-subtle px-4 py-2">
+          <RereadFailedNotice failure={failure} detailRef={editorRef} framed />
+        </div>
+      )}
       {editable ? (
         <div className="border-b border-border-subtle px-4 py-3">
           <label className="block text-sm" htmlFor="survey-builder-description">

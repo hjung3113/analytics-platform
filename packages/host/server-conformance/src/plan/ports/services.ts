@@ -1,7 +1,7 @@
 import { DATA_FILE_MIME_TYPES, UPLOAD_FILE_MAX_BYTES, sha256Hex } from '@ap/contracts';
 import type { ActionResponse, ApiResponse, CreateNoticeInput, Notice, PreferencesSnapshot, UploadedFile } from '@ap/contracts';
 import type { ConformanceCheck, PortMethod, ServerConformanceHarness } from '../../types';
-import { CONSOLE_ACCESS, assessmentProblem, describeAction, describeResponse, missingEnvelopeKey } from '../../helpers';
+import { CONSOLE_ACCESS, assessmentProblem, describeAction, describeResponse, missingEnvelopeKey, sameJson } from '../../helpers';
 
 /** Each preference check reads back what it wrote, so every one declares the three preference methods. */
 const PREFERENCES: readonly PortMethod[] = ['readPreferences', 'patchPreferences', 'importPreferences'];
@@ -46,7 +46,8 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       const first = await adapter.patchPreferences({ set: { [a]: { n: [1, 'x', null] }, [b]: null } });
       const bad = snapshotProblem(first, 'patchPreferences');
       if (bad) return bad;
-      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce' } });
+      const theme = { version: 1, from: 'violet', chart: { set: 'sample' } };
+      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce', theme } });
       const mergedBad = snapshotProblem(merged, 'patchPreferences (merge)');
       if (mergedBad) return mergedBad;
       const read = await adapter.readPreferences();
@@ -57,6 +58,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       if (Object.hasOwn(values, b)) return 'remove did not delete the key';
       if (values['lang'] !== 'ko') return 'set did not store the language preference';
       if (values['motion'] !== 'reduce') return 'readPreferences did not return the motion choice written by patchPreferences';
+      if (!sameJson(values['theme'], theme)) return 'readPreferences did not return the theme written by patchPreferences, unread parts included';
       const stored = await adapter.patchPreferences({ set: { [b]: null } });
       if (stored.outcome !== 'ok' || stored.data?.values[b] !== null) return 'null must be stored as null, not treated as remove';
       return null;

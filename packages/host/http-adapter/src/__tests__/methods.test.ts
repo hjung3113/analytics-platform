@@ -1,6 +1,6 @@
-import type { PlatformAdapter } from '@ap/contracts';
-import { uploadedFileSchema } from '@ap/contract-schemas/source';
-import { DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
+import type { PlatformAdapter, UploadFileProfile } from '@ap/contracts';
+import { uploadedFileSchemaByProfile } from '@ap/contract-schemas/source';
+import { DATA_FILE_UPLOAD_TIMEOUT_MS, LOG_ARCHIVE_ENTRY_NAME_MAX } from '@ap/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_OK, ENVELOPE, json, ready, type Call, type Handler } from './test-support.js';
 import { fakeUploadXhr } from './fake-upload-xhr.js';
@@ -15,6 +15,91 @@ const NOTICE_CREATE = { title: TEXT, content: TEXT, scopeId: null, until: '2026-
 const NOTICE_DELETE = { id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k-2' };
 const UPLOADED = { id: 'f-1', name: 'a.batch.json', size: 2, mimeType: 'application/json' };
 const FILE_ID = '0000000a-0000-4000-8000-00000000000B';
+
+const UPLOAD_NAMES = { default: 'a.json', 'data-file': 'capture.csv', 'log-archive': 'hour.zip' } satisfies Record<UploadFileProfile, string>;
+const UPLOAD_PROFILES = Object.keys(UPLOAD_NAMES) as UploadFileProfile[];
+const MIB = 1024 * 1024;
+const HASH = 'ab'.repeat(32);
+const HASHED = { ...UPLOADED, sha256: HASH };
+const ENTRY = { name: 'log.txt', order: 1, sha256: HASH, lineCount: 1, inflatedBytes: 10 };
+const ARCHIVE = { ...HASHED, archiveEntries: [ENTRY] };
+const without = (value: object, key: string) => Object.fromEntries(Object.entries(value).filter(([name]) => name !== key));
+const numbered = (count: number, over: object = {}) => Array.from({ length: count }, (_, i) => ({ ...ENTRY, name: `${i}.txt`, order: i + 1, ...over }));
+
+const NONE: UploadFileProfile[] = [];
+const HASH_OPTIONAL: UploadFileProfile[] = ['default'];
+const NO_ENTRIES: UploadFileProfile[] = ['default', 'data-file'];
+const DATA_FILE: UploadFileProfile[] = ['data-file'];
+const LOG_ARCHIVE: UploadFileProfile[] = ['log-archive'];
+
+/** An upload answer and the profiles that accept it. */
+const UPLOAD_ANSWERS: [label: string, data: unknown, accepting: UploadFileProfile[]][] = [
+  ['no hash', UPLOADED, HASH_OPTIONAL],
+  ['valid hash', HASHED, NO_ENTRIES],
+  ['hash and entries', ARCHIVE, LOG_ARCHIVE],
+  ['entries without a hash', { ...UPLOADED, archiveEntries: [ENTRY] }, NONE],
+  ...([
+    ['0', 0, NO_ENTRIES, LOG_ARCHIVE],
+    ['32 MiB', 32 * MIB, NO_ENTRIES, LOG_ARCHIVE],
+    ['32 MiB + 1', 32 * MIB + 1, DATA_FILE, NONE],
+    ['40 MiB', 40 * MIB, DATA_FILE, NONE],
+    ['64 MiB', 64 * MIB, DATA_FILE, NONE],
+    ['64 MiB + 1', 64 * MIB + 1, NONE, NONE],
+    ['-1', -1, NONE, NONE],
+    ['1.5', 1.5, NONE, NONE],
+    ['Infinity', Number.POSITIVE_INFINITY, NONE, NONE],
+    ['a string', '2', NONE, NONE],
+  ] as const).flatMap(([label, size, hashed, archive]): [string, unknown, UploadFileProfile[]][] => [
+    [`size ${label}, no hash`, { ...UPLOADED, size }, hashed.filter((profile) => profile === 'default')],
+    [`size ${label}, hash`, { ...HASHED, size }, [...hashed]],
+    [`size ${label}, entries`, { ...ARCHIVE, size }, [...archive]],
+  ]),
+  ...([
+    ['upper case', 'AB'.repeat(32)],
+    ['63 characters', 'a'.repeat(63)],
+    ['65 characters', 'a'.repeat(65)],
+    ['not hexadecimal', 'g'.repeat(64)],
+    ['trailing newline', `${HASH}\n`],
+    ['empty', ''],
+    ['a number', 123],
+    ['null', null],
+  ] as const).flatMap(([label, sha256]): [string, unknown, UploadFileProfile[]][] => [
+    [`hash ${label}`, { ...UPLOADED, sha256 }, NONE],
+    [`hash ${label}, entries`, { ...ARCHIVE, sha256 }, NONE],
+  ]),
+  ...([
+    ['100 entries', numbered(100), LOG_ARCHIVE],
+    ['101 entries', numbered(101), NONE],
+    ['no entry', [], NONE],
+    ['null', null, NONE],
+    ['an object', { 0: ENTRY }, NONE],
+    ['a null entry', [null], NONE],
+    ['an extra entry key', [{ ...ENTRY, extra: 1 }], NONE],
+    ...Object.keys(ENTRY).map((key) => [`an entry without ${key}`, [without(ENTRY, key)], NONE] as const),
+    ['an unsafe name', [{ ...ENTRY, name: '../log.txt' }], NONE],
+    ['a name at the limit', [{ ...ENTRY, name: 'a'.repeat(LOG_ARCHIVE_ENTRY_NAME_MAX) }], LOG_ARCHIVE],
+    ['a name over the limit', [{ ...ENTRY, name: 'a'.repeat(LOG_ARCHIVE_ENTRY_NAME_MAX + 1) }], NONE],
+    ['a repeated name', [ENTRY, { ...ENTRY, order: 2 }], NONE],
+    ['order not matching the position', [{ ...ENTRY, order: 2 }], NONE],
+    ['an upper-case entry hash', [{ ...ENTRY, sha256: 'AB'.repeat(32) }], NONE],
+    ['more lines than bytes', [{ ...ENTRY, lineCount: 11 }], NONE],
+    ['too many inflated bytes in total', numbered(17, { inflatedBytes: 128 * MIB }), NONE],
+  ] as [string, unknown, UploadFileProfile[]][]).map(([label, archiveEntries, accepting]): [string, unknown, UploadFileProfile[]] => [`entries: ${label}`, { ...HASHED, archiveEntries }, accepting]),
+  ...[UPLOADED, HASHED, ARCHIVE].flatMap((answer, shape) => [
+    ...Object.keys(UPLOADED).flatMap((key): [string, unknown, UploadFileProfile[]][] => [
+      [`shape ${shape} without ${key}`, without(answer, key), NONE],
+      [`shape ${shape} with null ${key}`, { ...answer, [key]: null }, NONE],
+    ]),
+    ...['id', 'name', 'mimeType'].flatMap((key): [string, unknown, UploadFileProfile[]][] => [
+      [`shape ${shape} with empty ${key}`, { ...answer, [key]: '' }, NONE],
+      [`shape ${shape} with numeric ${key}`, { ...answer, [key]: 1 }, NONE],
+    ]),
+    [`shape ${shape} with an extra key`, { ...answer, extra: 1 }, NONE] as [string, unknown, UploadFileProfile[]],
+    [`shape ${shape} in an array`, [answer], NONE] as [string, unknown, UploadFileProfile[]],
+  ]),
+  ['null', null, NONE],
+  ['a string', 'f-1', NONE],
+];
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -374,36 +459,17 @@ describe('method table', () => {
     expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
 
-  it.each(['ab'.repeat(32), 'AB'.repeat(32), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64), 123])(
-    'matches the uploaded-file schema for a provided SHA-256 (%s)',
-    async (sha256) => {
-      const data = { ...UPLOADED, sha256 };
+  // One table for both sides: which profiles take an answer is written out, then the adapter and the published schema must both agree.
+  it.each(UPLOAD_ANSWERS.flatMap(([label, data, accepting]) => UPLOAD_PROFILES.map((profile) => [label, profile, data, accepting.includes(profile)] as const)))(
+    'upload answer «%s» for %s: the adapter and the profile schema agree',
+    async (_label, profile, data, accepted) => {
       const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
-      const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-8', profile: 'data-file' });
-      expect(result?.outcome === 'ok').toBe(uploadedFileSchema.safeParse(data).success);
+      const result = await adapter.uploadFile?.({ file: new Blob(['x']), name: UPLOAD_NAMES[profile], idempotencyKey: 'k-5', profile });
+      // The schema judges what the wire carried: JSON drops an undefined key and turns Infinity into null.
+      const wire: unknown = JSON.parse(JSON.stringify(data));
+      expect({ adapter: result?.outcome === 'ok', schema: uploadedFileSchemaByProfile[profile].safeParse(wire).success }).toEqual({ adapter: accepted, schema: accepted });
     },
   );
-
-  it.each<[string, unknown, boolean]>([
-    ['valid', UPLOADED, true],
-    ['empty size', { ...UPLOADED, size: 0 }, true],
-    ['size at the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES }, true],
-    ['size over the cap', { ...UPLOADED, size: UPLOAD_FILE_MAX_BYTES + 1 }, false],
-    ['negative size', { ...UPLOADED, size: -1 }, false],
-    ['fractional size', { ...UPLOADED, size: 1.5 }, false],
-    ['non-finite size', { ...UPLOADED, size: Number.POSITIVE_INFINITY }, false],
-    ['empty id', { ...UPLOADED, id: '' }, false],
-    ['empty name', { ...UPLOADED, name: '' }, false],
-    ['empty mimeType', { ...UPLOADED, mimeType: '' }, false],
-    ['extra key', { ...UPLOADED, extra: 1 }, false],
-    ['missing mimeType', { id: 'f-1', name: 'a', size: 2 }, false],
-    ['string size', { ...UPLOADED, size: '2' }, false],
-    ['array', [UPLOADED], false],
-  ])('uploadFile validates the default upload response: %s', async (_name, data, accepted) => {
-    const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
-    const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-5' });
-    expect(result?.outcome === 'ok').toBe(accepted);
-  });
 
   it('lookupPeople returns the items and turns a judged 4xx into a PortError', async () => {
     const member = { userId: 'u1', displayName: 'Kim', affiliation: 'Fab' };

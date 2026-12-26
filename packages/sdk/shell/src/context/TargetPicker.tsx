@@ -8,7 +8,7 @@ import { VisibilityOptionsPicker } from '@ap/components';
 import { ChevronDown, X } from 'lucide-react';
 import { CONTEXT_CHIP, CONTEXT_CHIP_TONE } from './contextChip';
 import { MeasuringContext } from './ContextBarLayout';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { MembershipBasis } from './MembershipBasis';
 import { useSessionKey } from '../frame/sessionKey';
 import { useCustomGroupOptions, type CustomGroupOptions, type GroupOption } from './customGroupOptions';
@@ -77,7 +77,7 @@ export function TargetPicker(props: Props) {
 function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, compact, disabled, reasonId, openRequest, onRequestHandled, groups, children }: Props) {
   const { adapter, route, queryDraft, savedViewStore, session, revision, scope, url } = useHostPlatformSelector(({ adapter, route, queryDraft, savedViewStore, session, revision, scope, url }) => ({ adapter, route, queryDraft, savedViewStore, session, revision, scope, url }), 'shallow');
   const { t, tx } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const axes = useEquipmentAxes();
   const dialogId = useId();
   const facts = useEquipmentFacts(g.scopeId ?? '');
@@ -376,7 +376,7 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
 }
 
 function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, shareOptions, onSave }: GroupSaveSlotProps) {
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const [state, setState] = useState<GroupSaveState>('closed');
   const [name, setName] = useState('');

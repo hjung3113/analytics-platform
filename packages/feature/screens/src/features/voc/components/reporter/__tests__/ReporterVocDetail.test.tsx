@@ -82,7 +82,8 @@ const OPERATOR_ENVELOPE = {
   next_actions: [{ kind: 'request_finding', label: 'Finding 요청' }],
   next_reporter_states: { allowed: ['closed'], forbidden: {} },
   linked_execution: { findingRef: null, taskRef: null },
-  conversation_timeline: [PUBLIC, REPLY, INTERNAL],
+  // Server answers newest first: the reporter's reply came after the staff's public update.
+  conversation_timeline: [REPLY, PUBLIC, INTERNAL],
   conversation_page: { has_more: true },
   permission_decisions: {},
   attachments: [
@@ -134,7 +135,7 @@ function stubFetch(detail: () => Response, meId = ME) {
         });
       if (path === `/vocs/${VOC_ID}`) return detail();
       if (path.startsWith(`/vocs/${VOC_ID}/conversation`))
-        return json({ items: [PUBLIC, REPLY, INTERNAL], has_more: false });
+        return json({ items: [REPLY, PUBLIC, INTERNAL], has_more: false });
       if (path === '/actors?workspace=current') {
         return json({
           actors: [
@@ -190,8 +191,8 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     expect(await screen.findByRole('heading', { name: '로그인이 안 됩니다' })).toBeTruthy();
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(1);
     expect(screen.getByText('VOC-0042')).toBeTruthy();
-    // The status badge and the progress stage line (current step) both name the status.
-    expect(screen.getAllByText('검토 중')).toHaveLength(2);
+    // The status badge is the current step of the progress stage line, so the status is said once (#4694).
+    expect(screen.getAllByText('검토 중')).toHaveLength(1);
     expect(screen.getByRole('listitem', { current: 'step' }).textContent).toBe('검토 중');
     expect(screen.getByText('아침마다 로그인이 실패합니다.')).toBeTruthy();
     expect(screen.getByRole('link', { name: /log\.txt/ })).toBeTruthy();
@@ -206,7 +207,7 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     // The only writes are timeline paging and the reporter's own reply (ReporterVocDetail.reply.test.tsx):
     // no public update or internal composer, triage or Finding control.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(
-      expect.arrayContaining(['이전 항목 더보기', '답변 보내기']),
+      expect.arrayContaining(['이전 항목 더보기', '답글 보내기']),
     );
     expect(screen.queryByTestId('reporter-reply-composer')).not.toBeNull();
     expect(screen.queryByTestId('public-update-composer')).toBeNull();
@@ -277,7 +278,7 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     for (const className of ['p-4', 'rounded-md', 'bg-surface-card-elevated']) {
       expect(description).not.toHaveClass(className);
     }
-    expect(description).toHaveTextContent(empty ? '설명 없음' : '아침마다 로그인이 실패합니다.');
+    expect(description).toHaveTextContent(empty ? '본문 없음' : '아침마다 로그인이 실패합니다.');
     cleanup();
     mount();
     expect((await screen.findByTestId('reporter-voc-detail')).className).toMatch(/px-6/);

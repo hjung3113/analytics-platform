@@ -62,6 +62,13 @@ export function useFrameFocusReveal(
 /** Shows a whole row of controls with the least scroll. `revealFocused` writes scroll offsets directly, so there is no motion to reduce. */
 export const revealRow = (row: HTMLElement | null) => { if (row) revealFocused(row, { roundingRoom: 1 }); };
 
+/** Moves the focus to the plot of the chart frame inside `within`, drawn or empty. False when there is none (06 §16). */
+export function focusChartPlot(within: HTMLElement): boolean {
+  const plot = within.querySelector<HTMLElement>('[data-chart-plot]');
+  plot?.focus({ preventScroll: true });
+  return plot !== null;
+}
+
 export function useFramePlotFocus() {
   const plotTarget = useRef<HTMLDivElement | null>(null);
   const restoreFocus = useRef(false);

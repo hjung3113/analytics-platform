@@ -24,6 +24,7 @@
  * tokens measured on each status tint over every Task badge surface.
  * #1945: caption is 12px, matching the current DESIGN typography contract.
  * #2456: white card palette; canvas and muted text have independent semantic values.
+ * #4639: `--shadow-focus` reads roles as valid colours; label, info fill, fallback, scrim and effect roles were added.
  * #2722: the owner's v3 look (white chrome, #eceff3 canvas, neutral two-layer shadows, card frame tokens);
  * labels that fell below 4.5:1 on their tint over the new canvas were darkened again (HLS lightness only).
  */
@@ -72,6 +73,7 @@ export const PACK_17_TOKENS: TokenEntry[] = [
 
   // --- Semantic text tokens ---
   { tokenName: '--text-primary', raw: 'var(--color-porcelain)' },
+  { tokenName: '--text-placeholder', hex: '#9ca3af', rgb: '156 163 175' },
   { tokenName: '--text-secondary', raw: 'var(--color-light-steel)' },
   { tokenName: '--text-muted', raw: '91 102 120' },
   { tokenName: '--text-disabled', raw: 'var(--color-fog-grey)' },
@@ -110,11 +112,14 @@ export const PACK_17_TOKENS: TokenEntry[] = [
   { tokenName: '--border-chrome', hex: '#e3e7ec', rgb: '227 231 236' },
   { tokenName: '--border-row', hex: '#eef1f5', rgb: '238 241 245' },
   { tokenName: '--border-selected', raw: 'var(--color-aether-blue)' },
+  { tokenName: '--border-default-fallback', hex: '#e5e7eb', rgb: '229 231 235' },
   // #2028: shared accent definitions moved from platform-tokens.css; values unchanged.
   { tokenName: '--accent-primary', raw: 'var(--color-neon-lime)' },
   { tokenName: '--accent-primary-hover', raw: '16 32 128' },
   { tokenName: '--accent-primary-soft', raw: '228 232 246' },
+  { tokenName: '--accent-primary-label', raw: 'var(--accent-primary)' },
   { tokenName: '--accent-info', raw: 'var(--color-cyan-spark)' },
+  { tokenName: '--accent-info-soft', raw: '228 232 246' },
   { tokenName: '--accent-success', raw: 'var(--color-emerald)' },
   { tokenName: '--accent-success-soft', raw: '227 245 237' },
   { tokenName: '--accent-warn', raw: 'var(--color-amber)' },
@@ -245,7 +250,12 @@ export const PACK_17_TOKENS: TokenEntry[] = [
   { tokenName: '--shadow-subtle', raw: 'rgb(229, 234, 240) 0px 0px 0px 1px inset' },
   { tokenName: '--shadow-subtle-2', raw: 'rgba(17, 24, 39, 0.08) 0px 0px 0px 1px' },
   { tokenName: '--shadow-xl', raw: '0 12px 32px rgba(17, 24, 39, 0.14), 0 2px 6px rgba(17, 24, 39, 0.08)' },
-  { tokenName: '--shadow-focus', raw: '0 0 0 2px #ffffff, 0 0 0 4px var(--color-neon-lime)' },
+  { tokenName: '--shadow-focus', raw: '0 0 0 2px rgb(var(--surface-card)), 0 0 0 4px rgb(var(--focus-ring))' },
+  { tokenName: '--scrim-modal', raw: 'rgb(0 0 0 / 0.8)' },
+  { tokenName: '--scrim-palette', raw: 'rgb(var(--accent-primary) / 0.16)' },
+  { tokenName: '--stale-tint-blend', raw: 'multiply' },
+  { tokenName: '--skeleton-pulse-brightness', raw: '0.94' },
+  { tokenName: '--stand-in-brightness', raw: '0.95' },
 
   // --- Typography: font families ---
   {

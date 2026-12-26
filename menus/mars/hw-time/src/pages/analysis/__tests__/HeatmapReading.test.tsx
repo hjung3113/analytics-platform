@@ -94,3 +94,35 @@ it.each(cases)('projects the HW Time reason without repeating the verdict in $pa
     }
   }
 });
+
+const verdicts = { over: { value: 9, lower: 1, upper: 4, status: 'over' }, under: { value: 0.5, lower: 1, upper: 4, status: 'under' } } as const satisfies Record<string, HtmJudgement>;
+it.each([
+  { panel: 'heatmap', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가', '미측정'], over: 'HTM 상한 초과' },
+  { panel: 'equipmentDays', lang: 'ko', legend: ['정상', '상한 초과', '하한 미달', '판정 불가', '미측정'], over: 'HTM 상한 초과' },
+  { panel: 'heatmap', lang: 'en', legend: ['Normal', 'Over upper limit', 'Under lower limit', 'Unjudgeable', 'Not measured'], over: 'Above HTM upper' },
+] as const)('lists over and under once in the $panel legend and keeps the judgement in the checkbox name ($lang)', async ({ panel, lang, legend, over }) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  await renderOverview(`&moduleType=PM&pins=${panel}&drillMotion=Pump`, request => {
+    const result = answer(request);
+    if (request.endpoint === hwTimeOverview.matrix.id && (request.params as { moduleType: string }).moduleType === 'PM') {
+      const matrix = fixtureMatrix('PM');
+      return { ...result, data: { ...matrix, cells: matrix.cells.filter(cell => cell.moduleId === 'PM1').slice(0, 2).map((cell, index) => ({ ...cell, motions: { Pump: index ? verdicts.under : verdicts.over } })) } };
+    }
+    if (request.endpoint === hwTimeOverview.equipmentDays.id) return { ...result, data: { rows: [
+      { equipmentId: 'PHOTO0103', date: '2026-09-20', judgement: verdicts.over }, { equipmentId: 'PHOTO0103', date: '2026-09-21', judgement: verdicts.under },
+    ] } };
+    return result;
+  }, { realChart: panels[panel] });
+  const region = screen.getByRole('region', { name: `panel ${panel}` });
+  const target = within(region);
+  await target.findByRole('img', {}, { timeout: CHART_READY_TIMEOUT_MS });
+  const swatches = [...region.querySelectorAll<HTMLElement>('span[aria-hidden]')].filter(swatch => swatch.style.backgroundColor);
+  expect(swatches.map(swatch => swatch.parentElement?.textContent)).toEqual(legend);
+  expect(swatches.map(swatch => swatch.style.borderWidth).slice(0, 4)).toEqual(['', '3px 1px 1px', '1px 1px 3px', '']);
+  expect(region.querySelectorAll('[data-chart-status-legend]')).toHaveLength(0);
+  fireEvent.click(await target.findByRole('button', { name: language[lang].table }));
+  expect(target.getAllByRole('checkbox', { name: new RegExp(`${legend[1]} · 9.* · ${over}$`) })).toHaveLength(1);
+});

@@ -9,6 +9,7 @@ import * as React from 'react';
 
 import { VocHeaderActions } from './DetailHeader';
 import { DetailPanelNotFound } from './DetailPanelNotFound';
+import { RereadFailedNotice, rereadFailure } from './RereadFailedNotice';
 import { SummaryPermissionBody } from './SummaryPermissionView';
 import { VocDetailBody, type RenderVocDetailRegions } from './VocDetailBody';
 import { useDetailCloseGuard } from './useDetailCloseGuard';
@@ -73,9 +74,13 @@ export function useVocDetailParts({
   onClose,
   titleInHeader,
 }: UseVocDetailPartsArgs): VocDetailParts {
-  const { data, isLoading, isError, isSuccess, isFetching, error } = useVocDetail(vocId);
+  const detail = useVocDetail(vocId);
+  const { data, isLoading, isError, isSuccess, isFetching, error } = detail;
+  const lost = isError && data === undefined;
+  const summaryRef = React.useRef<HTMLDivElement>(null);
+  // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
-    isSuccess && !isFetching && data?.id === vocId && 'title' in data
+    ((isSuccess && !isFetching) || isError) && data?.id === vocId && 'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
       : null;
   // `null` while the scope-exit effect clears `selected`: rendering the old record for that tick is the bug this closes.
@@ -84,15 +89,15 @@ export function useVocDetailParts({
   const selectedScopeExcludesVoc =
     managedSystemId !== undefined &&
     !isLoading &&
-    !isError &&
+    !lost &&
     data !== undefined &&
     data.primary_managed_system_id !== managedSystemId;
 
-  // The guard follows the full body's lifetime: any state that discards the body (error, summary, hidden, loading)
+  // The guard follows the full body's lifetime: any state that discards the body (lost, summary, hidden, loading)
   // gives the next full body a clean guard, as the keyed full view did.
   const fullBodyShown =
     !isLoading &&
-    !isError &&
+    !lost &&
     data !== undefined &&
     !selectedScopeExcludesVoc &&
     !isSummaryEnvelope(data);
@@ -114,7 +119,7 @@ export function useVocDetailParts({
     };
   }
 
-  if (isError) {
+  if (lost) {
     const code = (error as { code?: string } | null)?.code;
     if (code === 'not_found.record') {
       return {
@@ -149,6 +154,8 @@ export function useVocDetailParts({
     return { ...base, view: { kind: 'hidden' }, title: 'VOC', body: null };
   }
 
+  const failure = rereadFailure(detail);
+
   if (isSummaryEnvelope(data)) {
     return {
       ...base,
@@ -156,7 +163,12 @@ export function useVocDetailParts({
       id: data.display_id,
       title: data.display_id,
       headerActions: <VocHeaderActions vocId={vocId} displayId={data.display_id} />,
-      body: <SummaryPermissionBody data={data} />,
+      body: (
+        <div ref={summaryRef} tabIndex={-1} className="flex flex-1 flex-col outline-hidden">
+          {failure ? <RereadFailedNotice failure={failure} detailRef={summaryRef} /> : null}
+          <SummaryPermissionBody data={data} />
+        </div>
+      ),
     };
   }
 
@@ -182,6 +194,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}
@@ -195,6 +208,7 @@ export function useVocDetailParts({
         voc={voc}
         vocId={vocId}
         closeGuard={closeGuard}
+        failure={failure}
         {...(managedSystemId !== undefined ? { managedSystemId } : {})}
         isReporterOnOwnVoc={isReporterOnOwnVoc}
         canRenderAllowedTask={canRenderAllowedTask}

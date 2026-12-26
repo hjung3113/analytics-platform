@@ -124,11 +124,14 @@ exports[`default heatmap preserves numeric values across rendering, events, tool
         "animation": false,
         "clip": true,
         "data": [
-          [
-            1,
-            0,
-            0,
-          ],
+          {
+            "stroke": "rgb(102,112,131)",
+            "value": [
+              1,
+              0,
+              0,
+            ],
+          },
         ],
         "emphasis": {
           "disabled": true,

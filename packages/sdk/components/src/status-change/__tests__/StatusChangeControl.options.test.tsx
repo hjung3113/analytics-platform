@@ -7,7 +7,7 @@ import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { useLeaveRequest } from '@ap/kernel/host';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { KernelFormSurfaceHost, StatusChangeControl, type StatusChangeControlProps, type StatusChangeResult } from '../../index';
+import { DeferredStatusChangeControl, KernelFormSurfaceHost, StatusChangeControl, type StatusChangeControlProps, type StatusChangeResult } from '../../index';
 
 afterEach(cleanup);
 beforeAll(() => {
@@ -82,6 +82,74 @@ describe('StatusChangeControl defaultOpen', () => {
     const { view, props } = renderControl();
     view.rerender(<StatusChangeControl {...props} defaultOpen />);
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+  });
+});
+
+describe('StatusChangeControl defaultSelection (#4702)', () => {
+  const chosen = { targetId: 'accept', values: { reason: 'Kept reason' } };
+
+  it('starts with the target chosen and its values, sends nothing by itself and submits what it shows', async () => {
+    const { user, onSubmit } = renderControl({ defaultSelection: chosen });
+    expect(panel()).not.toBeNull();
+    expect(screen.getByRole('radio', { name: 'Accept' })).toBeChecked();
+    expect(reasonField()).toHaveValue('Kept reason');
+    expect(onSubmit).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Accept' }));
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('accept', { reason: 'Kept reason' });
+  });
+
+  it('starts with an empty form of the chosen target when it brings no values', () => {
+    renderControl({ defaultSelection: { targetId: 'accept' } });
+    expect(screen.getByRole('radio', { name: 'Accept' })).toBeChecked();
+    expect(reasonField()).toHaveValue('');
+  });
+
+  it.each([
+    { scenario: 'the target is not declared', props: { defaultSelection: { targetId: 'gone', values: { reason: 'x' } } } },
+    { scenario: 'the control is disabled', props: { defaultSelection: chosen, disabled: true } },
+  ])('counts as absent when $scenario, also once that changes', ({ props }) => {
+    const { view, props: mounted } = renderControl(props);
+    expect(panel()).toBeNull();
+    view.rerender(<StatusChangeControl {...mounted} disabled={false} targets={[...targets, { id: 'gone', label: 'Gone', tone: 'neutral', reason: 'required' }]} />);
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('leaves defaultOpen as it is when the target is not declared', () => {
+    renderControl({ defaultOpen: true, defaultSelection: { targetId: 'gone' } });
+    expect(screen.queryByRole('radio', { checked: true })).toBeNull();
+    expect(screen.getAllByRole('radio')[0]).toHaveFocus();
+  });
+
+  it('is read at mount only', () => {
+    const { view, props } = renderControl({ defaultSelection: chosen });
+    view.rerender(<StatusChangeControl {...props} defaultSelection={{ targetId: 'return' }} />);
+    expect(screen.getByRole('radio', { name: 'Accept' })).toBeChecked();
+    expect(reasonField()).toHaveValue('Kept reason');
+  });
+
+  it.each(['accept', 'return'])('moves focus to the chosen target (%s) only together with defaultOpen', (targetId) => {
+    const { view } = renderControl({ defaultSelection: { targetId } });
+    expect(document.body).toHaveFocus();
+    view.unmount();
+    renderControl({ defaultOpen: true, defaultSelection: { targetId } });
+    expect(screen.getByRole('radio', { checked: true })).toHaveFocus();
+  });
+
+  it.each(CLOSE_METHODS)('asks before %s discards it, and does not bring it back after the discard', async (method) => {
+    const { user } = renderControl({ defaultSelection: chosen });
+    if (method === 'Escape') act(() => reasonField().focus());
+    await close(user, method);
+    expect(confirmDialog()).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: '버리기' }));
+    await dialogFocusReturn();
+    expect(panel()).toBeNull();
+    await openTarget(user, 'Accept');
+    expect(reasonField()).toHaveValue('');
+  });
+
+  it('works in the deferred variant', () => {
+    render(<DeferredStatusChangeControl current={{ label: 'Pending review', tone: 'neutral' }} targets={targets} onSubmit={vi.fn()} defaultSelection={chosen} />, { wrapper: I18nProvider });
+    expect(reasonField()).toHaveValue('Kept reason');
   });
 });
 
@@ -285,6 +353,13 @@ describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => 
   it('counts a chosen target without typed text as input', async () => {
     const { user } = renderInPlatform({ confirmDiscard: true });
     await openTarget(user, 'Return');
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(leaveQuestion()).not.toBeNull();
+    expect(address()).toBe(START);
+  });
+
+  it('counts a target chosen by defaultSelection as input (#4702)', async () => {
+    const { user } = renderInPlatform({ defaultSelection: { targetId: 'return' } });
     await user.click(screen.getByRole('button', { name: 'Other row' }));
     expect(leaveQuestion()).not.toBeNull();
     expect(address()).toBe(START);

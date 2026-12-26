@@ -49,7 +49,7 @@
 //   - No dangerouslySetInnerHTML: render via <RichContentRenderer mode="reporter_visible">
 //   - bg-surface-canvas  → var(--surface-canvas) replaces prototype's var(--color-pitch-black)
 //   - border-border-subtle for the inset shadow equivalent
-//   - "업데이트" chip: bg-accent-primary/15 text-accent-primary (replaces rgba(20,40,160,0.18))
+//   - "업데이트" chip: bg-accent-primary/15 text-accent-primary-label (replaces rgba(20,40,160,0.18))
 
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
 import { REPORTER_STATUS_LABELS } from '../../../../lib/copy/reporter-status-labels';
@@ -121,7 +121,7 @@ export function ComposerPublicPreview({
           <span className="text-xs font-mono text-text-muted">{voc.display_id}</span>
           <ReporterStatusBadge status={nextStatus} />
           {isStatusChanging && (
-            <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium bg-accent-primary/15 text-accent-primary">
+            <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium bg-accent-primary/15 text-accent-primary-label">
               업데이트
             </span>
           )}
