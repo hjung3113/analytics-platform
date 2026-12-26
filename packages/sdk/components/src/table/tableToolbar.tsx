@@ -7,6 +7,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'rea
 import { ChevronDown, Columns3, Copy, Download, FileSpreadsheet, FileText, Loader2, MoreHorizontal } from 'lucide-react';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { TABLE_SIZES, parseTableSize, type TableSize } from './tableSize';
 import {
   Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger,
@@ -40,7 +41,7 @@ export function ToolbarTitle({ title, subtitle, srOnly, lang, descriptionId }: {
 
 /** The same tooltip and accessible description beside either the title or the merged result count. */
 export function ToolbarDescription({ subtitle, descriptionId }: { subtitle?: ReactNode; lang: Lang; descriptionId?: string }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   if (!subtitle) return null;
   // One persistent description for both the section and the ⓘ (`InfoTip` keeps it in its sr-only paragraph).
   return <InfoTip data-table-description label={m('tableDescription')} descriptionId={descriptionId}>{subtitle}</InfoTip>;
@@ -50,13 +51,13 @@ type GroupOption = { id: string; header: string };
 
 function useGroupLabel(value: string, options: GroupOption[]) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const chosen = options.find(o => o.id === value)?.header ?? t('none');
   return `${m('tableGroupBy')}: ${chosen}`;
 }
 
 function GroupRadios({ value, options, onChange }: { value: string; options: GroupOption[]; onChange: (id: string) => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   return <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
     <DropdownMenuRadioItem value="">{m('tableNoGrouping')}</DropdownMenuRadioItem>
     {options.map(o => <DropdownMenuRadioItem key={o.id} value={o.id}>{o.header}</DropdownMenuRadioItem>)}
@@ -85,7 +86,7 @@ export function GroupSubmenu({ value, options, onChange }: { lang: Lang; value: 
 
 const SIZE_KEY = { small: 'tableSizeSmall', normal: 'tableSizeNormal', large: 'tableSizeLarge' } as const;
 function SizeRadios({ value, onChange }: { value: TableSize; onChange: (size: TableSize) => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   return <DropdownMenuRadioGroup value={value} onValueChange={v => { const size = parseTableSize(v); if (size) onChange(size); }}>
     {TABLE_SIZES.map(size => <DropdownMenuRadioItem key={size} value={size}>{m(SIZE_KEY[size])}</DropdownMenuRadioItem>)}
   </DropdownMenuRadioGroup>;
@@ -93,7 +94,7 @@ function SizeRadios({ value, onChange }: { value: TableSize; onChange: (size: Ta
 
 /** 「표 크기: 보통 ▾」: a 32px menu button like 그룹 (▾ because it picks a value) over a radio list: 작게 / 보통 / 크게. One per-user setting for every table. */
 export function TableSizeMenu({ value, onChange }: { lang: Lang; value: TableSize; onChange: (size: TableSize) => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <Button variant="secondary" size="toolbar" data-table-size-select>{m('tableSizeLabel')}: {m(SIZE_KEY[value])}<ChevronDown className="size-3.5" aria-hidden /></Button>
@@ -104,7 +105,7 @@ export function TableSizeMenu({ value, onChange }: { lang: Lang; value: TableSiz
 
 /** The same choice inside `⋯`, as a submenu. */
 export function TableSizeSubmenu({ value, onChange }: { lang: Lang; value: TableSize; onChange: (size: TableSize) => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger data-table-size-select>{m('tableSizeLabel')}: {m(SIZE_KEY[value])}</DropdownMenuSubTrigger>
     <DropdownMenuSubContent><SizeRadios value={value} onChange={onChange} /></DropdownMenuSubContent>
@@ -119,7 +120,7 @@ function MoreMenu({ children, onColumns, withholding, triggerRef, compact }: {
   triggerRef?: Ref<HTMLButtonElement>;
   compact?: boolean;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const [opening, setOpening] = useState(0);
   const pendingColumns = useRef<number | null>(null);
   // Discard the request when eligibility changes or the toolbar drops this menu.
@@ -220,7 +221,8 @@ export function TableToolbar<T>({
   exportNote, copyNote, selectedCount, copySelectionCount, allSelected, filteredCount, runExport, runCopy, onExportOpenChange,
 }: TableToolbarProps<T>) {
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   // The inline copy trigger unmounts when its action moves into the overflow menu.
   const [copyTip, setCopyTip] = useState(false);
   if (withholding && copyTip) setCopyTip(false);
@@ -265,7 +267,7 @@ export function TableToolbar<T>({
     {chooseColumns => <>
       {groupIn && <GroupSubmenu lang={lang} value={groupBy ?? ''} options={groupColumns} onChange={changeGroup} />}
       {sizeIn && <TableSizeSubmenu lang={lang} value={tableSize} onChange={setTableSize} />}
-      {columnsIn && <DropdownMenuItem className={exportItemClass} onSelect={chooseColumns}><Columns3 className="mr-2 size-3.5" aria-hidden />{m('tableColumns')}</DropdownMenuItem>}
+      {columnsIn && <DropdownMenuItem className={exportItemClass} onSelect={chooseColumns}><Columns3 className="mr-2 size-3.5" aria-hidden />{common('tableColumns')}</DropdownMenuItem>}
       {copyIn && <DropdownMenuItem className={exportItemClass} disabled={copySelectionCount === 0 || copying} aria-label={copyLabel} aria-describedby={copyHelpId} aria-keyshortcuts={copySelectionCount > 0 ? 'Control+C Meta+C' : undefined} onSelect={() => { void runCopy(); }}><Copy className="mr-2 size-3.5" aria-hidden />{copyLabel}</DropdownMenuItem>}
       {exportIn && <DropdownMenuSub>
         <DropdownMenuSubTrigger><Download className="mr-2 size-3.5" aria-hidden />{t('export')}</DropdownMenuSubTrigger>

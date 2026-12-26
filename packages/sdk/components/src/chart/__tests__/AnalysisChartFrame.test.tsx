@@ -353,10 +353,10 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     const rows = within(await screen.findByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(4);
     const cells = (row: HTMLElement) => within(row).getAllByRole('cell').map(cell => cell.textContent);
-    expect(cells(itemAt(rows, 1))).toEqual(['2026-10-01 00:00', '—', '20', '—']);
-    expect(cells(itemAt(rows, 2))).toEqual(['2026-10-02 00:00', '10', '—', '—']);
+    expect(cells(itemAt(rows, 1))).toEqual(['2026-10-01 00:00', '데이터 없음', '20', '데이터 없음']);
+    expect(cells(itemAt(rows, 2))).toEqual(['2026-10-02 00:00', '10', '데이터 없음', '데이터 없음']);
     // A null point is unknown, never 0.
-    expect(cells(itemAt(rows, 3))).toEqual(['2026-10-03 00:00', '—', '—', '—']);
+    expect(cells(itemAt(rows, 3))).toEqual(['2026-10-03 00:00', '데이터 없음', '데이터 없음', '미측정']);
   });
 
   it('exports the same projection with RFC 4180 cells and bare numbers', async () => {
@@ -399,13 +399,13 @@ describe('data table and CSV share one x-union row projection (#297)', () => {
     const table = await screen.findByRole('table');
     expect(table).toHaveAccessibleName('Chart'); // aria-labelledby → the chart title id (06 §26 table access path)
     expect(within(table).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'A (ea)', 'B (ea)']);
-    // 0 is a value; only null renders as —.
+    // 0 is a value; only null renders as not measured.
     expect(within(table).getAllByRole('row')[1]?.textContent).toContain('0');
     fireEvent.click(within(screen.getByRole('group', { name: '범례' })).getByRole('checkbox', { name: 'A' }));
     await waitFor(() => expect(within(screen.getByRole('table')).getAllByRole('columnheader').map(h => h.textContent)).toEqual(['시각', 'B (ea)']));
     const rows = within(screen.getByRole('table')).getAllByRole('row');
     expect(rows).toHaveLength(3);
-    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '—']);
+    expect(within(itemAt(rows, 1)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-01 00:00', '미측정']);
     expect(within(itemAt(rows, 2)).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['2026-10-02 00:00', '3']);
   });
 
@@ -633,7 +633,7 @@ describe('chart legend and comparison encoding (#207)', () => {
       const barSwatch = swatch('Run count').querySelector('[aria-hidden="true"]') as HTMLElement;
       expect(barSwatch.tagName).toBe('SPAN');
       expect(barSwatch.className).toContain('size-3');
-      expect(barSwatch.className).toContain('border-2');
+      expect(barSwatch.style.borderWidth).toBe('2px');
       expect(barSwatch.style.backgroundColor).toBe('rgb(161, 116, 245)');
       expect(barSwatch.style.borderColor).toBe('rgb(129, 84, 206)');
 
@@ -1667,7 +1667,7 @@ it('keeps compare, hidden series, brush selection, annotation draft and focus ac
   expect(screen.getByRole('button', { name: '비교' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('checkbox', { name: 'S1' })).not.toBeChecked();
   const legend = screen.getByRole('group', { name: '범례' });
-  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-tiny');
+  for (const label of legend.querySelectorAll('label, strong')) expect(label).toHaveClass('text-xs');
 });
 
 it.each([undefined, 'Details', <em key="rich">Details</em>])('keeps frame version visible with description %j in every size', async description => {

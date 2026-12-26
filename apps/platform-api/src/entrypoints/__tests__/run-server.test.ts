@@ -14,6 +14,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Logger as PinoLogger } from 'pino';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { checkMenuDeclarations } from '../../cli/menu-declarations-check.js';
 import type { AppConfig } from '../../config.js';
 import type { Db, DbHandle } from '../../db/client.js';
 import { RuntimeRoleError } from '../../db/runtime-role.js';
@@ -1035,13 +1036,20 @@ describe('runServer production runner (#4466 slice 1)', () => {
     const error = await runServer(missing.deps).then(() => undefined, (reason: unknown) => reason);
     expect(error).toBeInstanceOf(MenuDispatchRegistrationError);
     const { problems } = error as MenuDispatchRegistrationError;
-    expect(problems).toHaveLength(2);
-    expect(problems[0]).toContain('sample.demo.x');
-    expect(problems[1]).toContain('sample.demo.y');
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('["sample.demo.x","sample.demo.y"]');
     expect(missing.events.some((e) => e.startsWith('app.listen'))).toBe(false);
 
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
     expect(await runWithCleanup(served)).toBeDefined();
+  });
+
+  it('refuses the boot with the message the upgrade check gives for the same files (#4655)', async () => {
+    const { config } = await writeMenuFiles(['home.notices', 'sample.demo.x', 'sample.demo.y']);
+    const refusal = (run: Promise<unknown>) => run.then(() => 'accepted', (reason: unknown) => (reason as Error).message);
+    const boot = await refusal(runServer(createHarness({ config }).deps));
+    expect(boot).toContain('["sample.demo.x","sample.demo.y"]');
+    expect(await refusal(checkMenuDeclarations(config.MENU_DECLARATIONS_FILE, config.MENU_DECLARATIONS_SNAPSHOT_FILE))).toBe(boot);
   });
 
   it('boots with a deliberately absent endpoint the bundle lists and answers endpoint_not_implemented; refuses a listed id a module serves (#4459)', async () => {
@@ -1057,6 +1065,17 @@ describe('runServer production runner (#4466 slice 1)', () => {
 
     const served = createHarness({ config: (await writeMenuFiles(['home.notices'], { unimplementedEndpoints: ['home.notices'] })).config });
     await expect(runServer(served.deps)).rejects.toThrow(/home\.notices: .*this server implements it/);
+  });
+
+  it('starts when the list the refusal shows is pasted as unimplementedEndpoints of the same bundle (#4459)', async () => {
+    const snapshotOnly = ['home.notices', 'sample.demo.x', 'sample.demo.y'];
+    const refusedBoot = createHarness({ config: (await writeMenuFiles(snapshotOnly)).config });
+    const error = await runServer(refusedBoot.deps).then(() => undefined, (reason: unknown) => reason);
+    const list = defined(/\[.*\]$/m.exec((error as Error).message)?.[0], 'list in the refusal');
+    const unimplementedEndpoints: unknown = JSON.parse(list);
+    expect(unimplementedEndpoints).toEqual(['sample.demo.x', 'sample.demo.y']);
+    const pasted = createHarness({ config: (await writeMenuFiles(snapshotOnly, { unimplementedEndpoints })).config });
+    expect(await runWithCleanup(pasted)).toBeDefined();
   });
 
   it('answers declarations_stale on both menu ports with the digest of the snapshot file (#4459)', async () => {

@@ -126,16 +126,27 @@ it.each(['', '.id', 'item..id', 'item.[]', 'id.'])('rejects a receipt declaratio
 /** What `declaredContribution` adds: the ids and digest of the snapshot its bundle was checked against. */
 const fromSnapshot = (endpointIds: readonly string[], digit = 'a') => ({ declarationSnapshot: { endpointIds, digest: `sha256:${digit.repeat(64)}` } });
 const served = (id: string) => ({ endpoints: [testEndpoint({ id }).declaration] });
+/** The JSON array that ends the missing-endpoints line, as an operator would copy it. */
+const pastedIds = (message: string): unknown => JSON.parse(/does not serve.*?(\[.*\])$/m.exec(message)?.[1] ?? 'null');
 
 describe('snapshot endpoints nobody serves (#4459, ADR-0156 decision 4)', () => {
   it('refuses every snapshot id no contribution registers, naming each and the way out, with the other problems', () => {
     const message = refused(() => createMenuDispatchRegistry(
       [fromSnapshot(['test.rows', 'sample.demo.x', 'sample.demo.y']), served('test.rows'), served('test.rows')],
     ));
-    expect(message).toMatch(/endpoint sample\.demo\.x: .*declaration bundle's endpoints/);
-    expect(message).toMatch(/endpoint sample\.demo\.y: /);
-    expect(message).toMatch(/endpoint test\.rows: registered twice/);
-    expect(message).not.toMatch(/endpoint test\.rows: is in the menu declaration snapshot/);
+    expect(message).toMatch(/does not serve.*declaration bundle's endpoints.*absent on purpose.*unimplementedEndpoints/);
+    expect(pastedIds(message)).toEqual(['sample.demo.x', 'sample.demo.y']);
+    expect(message).toMatch(/^- endpoint test\.rows: registered twice$/m);
+  });
+
+  it('keeps the list valid JSON for an id with a quote, and in snapshot order without repeats', () => {
+    const ids = ['sample.demo."z"', 'sample.demo.a'];
+    expect(pastedIds(refused(() => createMenuDispatchRegistry([fromSnapshot(ids), fromSnapshot(ids)])))).toEqual(ids);
+  });
+
+  it('shows no list when another problem refuses the start and no id is missing', () => {
+    const message = refused(() => createMenuDispatchRegistry([fromSnapshot(['test.rows']), served('test.rows'), served('test.rows')]));
+    expect(message).toBe('menu dispatch registration refused:\n- endpoint test.rows: registered twice');
   });
 
   it('accepts ids served by a module or by the bundle, whichever contribution registers them', () => {
@@ -159,8 +170,9 @@ describe('deliberately absent endpoints: unimplementedEndpoints (#4459)', () => 
   it('accepts an id a contribution lists as unimplemented and names the list as the second way out for the others', () => {
     const listed = { unimplementedEndpoints: ['sample.demo.absent'] };
     expect(createMenuDispatchRegistry([listed, fromSnapshot(['sample.demo.absent'])]).isUnimplementedEndpoint?.('sample.demo.absent')).toBe(true);
-    expect(refused(() => createMenuDispatchRegistry([listed, fromSnapshot(['sample.demo.absent', 'sample.demo.x'])])))
-      .toMatch(/^menu dispatch registration refused:\n- endpoint sample\.demo\.x: .*unimplementedEndpoints/);
+    const message = refused(() => createMenuDispatchRegistry([listed, fromSnapshot(['sample.demo.absent', 'sample.demo.x'])]));
+    expect(message).toMatch(/unimplementedEndpoints/);
+    expect(pastedIds(message)).toEqual(['sample.demo.x']);
   });
 
   it.each(['before', 'after'])('refuses a bundle-listed id that a module registered %s it implements', (order) => {

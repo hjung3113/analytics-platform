@@ -1,4 +1,6 @@
 import { CHART_MARKS } from './chartMarks';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
+import { token } from './EChart';
 import { useDockChartHead } from '../dock/DockChartHead';
 import {
   useCallback,
@@ -13,7 +15,7 @@ import {
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { Ban, BrushIcon, Inbox, Info, RotateCcw, ServerCrash, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } from '@ap/ui';
-import { isThemeColorToken, readColorToken, useThemeRevision } from '@ap/ui/theme';
+import { isThemeColorToken, useThemeRevision } from '@ap/ui/theme';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -27,6 +29,7 @@ import { ImageActionStatus } from './ChartImageCopyButton';
 import { IntervalTable } from './canvasChartTable';
 import { useCanvasChartCsv } from './useCanvasChartCsv';
 import { OrderedIntervalPlot } from './OrderedIntervalPlot';
+import { densityBins } from './laneTimelineGeometry';
 import {
   clampOrderView,
   orderedTooltipPosition,
@@ -49,6 +52,8 @@ const MARKER_KIND_KEY = {
   inversion: 'intervalTimeInversion',
   partial: 'intervalPartialBoundary',
 } as const;
+
+const hasOpenEnd = (item: OrderedTrackItem) => item.kind !== 'point' && item.orderEnd === undefined;
 
 /** Consumer-declared order intervals. No pairing, timestamp sorting or domain interpretation. */
 export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
@@ -82,6 +87,20 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [recovered, setRecovered] = useState<{ title?: string; body?: unknown } | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
+  const lastInput = useRef<'keyboard' | 'pointer'>('keyboard');
+  useEffect(() => {
+    const onKey = () => { lastInput.current = 'keyboard'; };
+    const onPointer = () => { lastInput.current = 'pointer'; };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('mousedown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('mousedown', onPointer, true);
+    };
+  }, []);
   const [laneReveal, setLaneReveal] = useState(0);
   const [gestureClears, setGestureClears] = useState(0);
   const brush = useRangeBrush();
@@ -103,14 +122,32 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     () => (overCap ? [] : validOrderedItems(sourceItems)),
     [sourceItems, overCap],
   );
+  const sortedData = useMemo(
+    () => [...data].sort((a, b) => a.orderStart - b.orderStart),
+    [data],
+  );
+  const laneKeys = useMemo(() => props.lanes.map((lane) => lane.laneKey), [props.lanes]);
+  const pointOrders = useMemo(() => {
+    const keys = new Set(laneKeys);
+    const orders: number[] = [];
+    for (const item of sortedData) {
+      if (item.kind === 'point' && keys.has(item.laneKey)) orders.push(item.orderStart);
+    }
+    return orders;
+  }, [sortedData, laneKeys]);
+  /** The special marks that some item of the data has. */
+  const keysInData = useMemo(() => ({
+    point: data.some((item) => item.kind === 'point'),
+    eventCount: (densityBins(pointOrders, domain, 1)[0] ?? 0) > 0,
+    openEnd: data.some(hasOpenEnd),
+    carryover: data.some((item) => item.carryover),
+  }), [data, pointOrders, domain]);
+  /** What the plot last drew; it reports each change, so nothing here guesses it from the data. */
+  const [stripVisible, setStripVisible] = useState(true);
+  const clearKeyboardFocus = useCallback(() => setHasKeyboardFocus(false), []);
   const visible = useMemo(
-    () =>
-      visibleOrderedItems(
-        data,
-        view,
-        props.lanes.map((lane) => lane.laneKey),
-      ).sort((a, b) => a.orderStart - b.orderStart),
-    [data, view, props.lanes],
+    () => visibleOrderedItems(sortedData, view, laneKeys),
+    [sortedData, view, laneKeys],
   );
   const focused = visible.find((item) => item.id === focusId) ?? visible[0];
   const selectedId = props.selectedId === undefined ? selection : props.selectedId;
@@ -215,7 +252,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
 
   const laneLabel = (item: OrderedTrackItem) => props.lanes.find((lane) => lane.laneKey === item.laneKey)?.label ?? '';
   function itemReasons(item: OrderedTrackItem, exclude: readonly string[]) {
-    const open = item.kind !== 'point' && item.orderEnd === undefined;
+    const open = hasOpenEnd(item);
     const reasons: string[] = [];
     if (item.kind === 'point') reasons.push(m('intervalPointEvent'));
     if (open) reasons.push(m('laneEndUnknown'));
@@ -272,6 +309,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   }
   function keyboard(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget || restricted) return;
+    setHasKeyboardFocus(true);
     if (event.key === 'Escape') {
       event.preventDefault();
       select(null);
@@ -383,6 +421,15 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       aria-describedby={`${helpId} ${summaryId}`}
       aria-busy={loading}
       tabIndex={0}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        let focusVisible = false;
+        try { focusVisible = event.currentTarget.matches(':focus-visible'); } catch { /* jsdom */ }
+        setHasKeyboardFocus(focusVisible || lastInput.current !== 'pointer');
+      }}
+      onBlur={(event) => {
+        if (event.target === event.currentTarget) setHasKeyboardFocus(false);
+      }}
       onKeyDown={keyboard}
       className="relative min-w-0 break-keep rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel"
     >
@@ -466,50 +513,29 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         {help}
       </p>
       {!restricted && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary">
+        <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
           {Object.entries(props.states).map(([key, state]) => (
-            <span key={key} className="inline-flex items-center gap-1">
-              <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true">
-                <rect
-                  width="8"
-                  height="8"
-                  rx={CHART_MARKS.legendSwatchRadius}
-                  ref={(element) => {
-                    if (element)
-                      element.style.fill = readColorToken(
-                        isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data',
-                        element,
-                      );
-                  }}
-                />
-              </svg>
+            <span key={key} className={CHART_LEGEND_ITEM}>
+              <ChartLegendSample kind="rect" fill={token(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data')} rx={CHART_MARKS.legendSwatchRadius} />
               {state.label}
             </span>
           ))}
-          <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 8 8" className="size-2 fill-chart-no-data stroke-text-secondary" strokeWidth="1" aria-hidden="true">
-              <path d="M4 1 7 4 4 7 1 4Z" />
-            </svg>
+          {keysInData.point && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
-              <path d="M0 1H9V11H0Z" className="fill-chart-no-data" />
-              <path d="M10 0V12" className="stroke-text-secondary" strokeDasharray="2 2" />
-            </svg>
+          </span>}
+          {!textView && !(loading && data.length === 0) && keysInData.eventCount && <span className={cn(CHART_LEGEND_ITEM, !stripVisible && 'invisible')} aria-hidden={!stripVisible || undefined}>
+            <ChartLegendSample kind="event-count" />
+            {m('chartEventCount')}
+          </span>}
+          {keysInData.openEnd && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="open-end" />
             {m('intervalEndUnknownIncomplete')}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg
-              viewBox="0 0 8 8"
-              fill="none"
-              className="size-2 stroke-text-secondary"
-              aria-hidden="true"
-            >
-              <path d="m5 1-3 3 3 3" />
-            </svg>
+          </span>}
+          {keysInData.carryover && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="carryover" />
             {m('intervalBoundaryCarryoverIncomplete')}
-          </span>
+          </span>}
         </div>
       )}
       {notice && (
@@ -577,9 +603,13 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   {...props}
                   formatTick={displayOrder}
                   items={visible}
+                  pointOrders={pointOrders}
                   view={view}
                   selected={selectedId}
                   focused={focused?.id ?? null}
+                  showFocus={hasKeyboardFocus}
+                  onPointerInteract={clearKeyboardFocus}
+                  onDensityStripChange={setStripVisible}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}

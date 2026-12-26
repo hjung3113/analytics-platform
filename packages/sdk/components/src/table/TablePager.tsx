@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type FocusEvent, type RefObject } from 'react'
 import type { ApiResponse } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import type { PlatformDataTableProps } from './PlatformDataTable';
 
 export function useTablePager({ viewport, section, loading, success, shown, effectivePage, pageCount, groupedOutcome, outcomeBannerId, showPager }: {
@@ -80,7 +80,7 @@ export function TablePager({ pager, externalPagination, fill, loading, effective
   effectivePage: number;
   onPageChange: (page: number) => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const { previousButton, nextButton, previousDisabled, nextDisabled } = pager;
   return <div className={cn("flex items-center justify-end gap-2 border-t border-border-subtle p-2", fill && "shrink-0")}>
       {externalPagination ? externalPagination.controls : <><Button ref={previousButton} variant="secondary" size="toolbar" disabled={previousDisabled}

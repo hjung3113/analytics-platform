@@ -4,7 +4,7 @@ import { vi } from 'vitest';
 export type HistoryCall = ['push' | 'replace', string, unknown] | ['go', number];
 export type HistoryEntry = { href: string; state: unknown };
 
-/** A browser history a test moves by hand: `go` waits for `flush`, and the next push or `go` can be refused as a rate-limited browser does. */
+/** A browser history a test moves by hand: `go` waits for `flush`, and the next push, replace or `go` can be refused as a rate-limited browser does. */
 export function historyStack(start: string, state: unknown) {
   const place = window.history.replaceState.bind(window.history);
   const stack: HistoryEntry[] = [{ href: start, state }];
@@ -13,6 +13,7 @@ export function historyStack(start: string, state: unknown) {
   let cursor = 0;
   let fail = false;
   let failPush = false;
+  let failReplace = false;
   place(state, '', start);
   function move(delta: number) {
     const destination = stack[cursor + delta];
@@ -35,6 +36,10 @@ export function historyStack(start: string, state: unknown) {
   vi.spyOn(window.history, 'replaceState').mockImplementation((state, _, href) => {
     const next = String(href);
     calls.push(['replace', next, state]);
+    if (failReplace) {
+      failReplace = false;
+      throw new DOMException('rate', 'SecurityError');
+    }
     stack[cursor] = { href: next, state };
     place(state, '', next);
   });
@@ -54,8 +59,9 @@ export function historyStack(start: string, state: unknown) {
     flush: () => { while (queued.length) act(() => move(queued.shift() ?? 0)); },
     failNextGo: () => { fail = true; },
     failNextPush: () => { failPush = true; },
-    /** Neither refusal was used by what ran since. */
-    clearFailures: () => { fail = false; failPush = false; },
+    failNextReplace: () => { failReplace = true; },
+    /** No refusal was used by what ran since. */
+    clearFailures: () => { fail = false; failPush = false; failReplace = false; },
     coalesce: () => {
       const delta = queued.at(-1) ?? 0;
       queued.length = 0;

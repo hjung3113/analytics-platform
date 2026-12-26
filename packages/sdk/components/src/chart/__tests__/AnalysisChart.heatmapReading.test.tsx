@@ -118,7 +118,7 @@ it.each(cases)('$variant/$lang/$theme reads a judgment without painting a marker
   // A column without a cell is named, with no reading and nothing to select (#4618).
   const sparse = within(table.getByRole('row', { name: /^Sparse/ }));
   const [x, y, value, ...rest] = sparse.getAllByRole('cell').map(cell => cell.textContent);
-  expect([x, y, value]).toEqual(['Sparse', '', lang === 'ko' ? '비어 있음' : 'Missing']);
+  expect([x, y, value]).toEqual(['Sparse', '', lang === 'ko' ? '데이터 없음' : 'No data']);
   expect(rest.join('')).toBe('');
   expect(sparse.queryByRole('checkbox')).toBeNull();
 

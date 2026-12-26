@@ -194,6 +194,12 @@ describe('backup.sh refusals', () => {
     assert.equal(bash(BACKUP, ['--nope'], { BACKUP_ROOT: tmp() }).code, 2);
     assert.equal(bash(BACKUP, ['--help'], {}).code, 0);
   });
+  test('upgrade.sh --help prints its whole header, not the code after it', () => {
+    const r = bash(UPGRADE, ['--help'], {});
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /^Upgrade entry point/);
+    assert.match(r.err, /finish the identity cutover first \(\S+\)\.\s*$/);
+  });
 });
 
 describe('retention', () => {
@@ -438,21 +444,43 @@ function writeStub(bin, logFile) {
     join(bin, 'docker'),
     `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"${logFile}"
+printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
+printf '%s\\n' "\${COMPOSE_REMOVE_ORPHANS-unset}" >>"${logFile}.orphans"
 # The backend service container: STUB_BACKEND_NAMES (empty: none), running until \`compose stop backend\`, which leaves a one-off running.
 names="\$*"; names="\${names#*compose.project=}"; names="\${STUB_BACKEND_NAMES-\${names%% *}-backend-1}"; up="\$names"
 if [ -n "\${STUB_BACKEND_STOPPED:-}" ] || grep -q ' stop backend$' "${logFile}"; then up=''; fi
 case "$*" in
 "compose version --short") echo 2.29.1; exit 0 ;;
-"image inspect --format {{.Id}}"*) [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
+"image inspect --format {{.Id}}"*)
+  if [ -n "\${STUB_TAG_MOVES:-}" ] && [ -e "${logFile}.check" ]; then echo sha256:moved; exit 0; fi
+  [ -n "\${STUB_DISTINCT_IDS:-}" ] || { echo sha256:imageid; exit 0; }; echo "sha256:id\$(printf %s "\${5%%:*}" | tr -d -)"; exit 0 ;;
 "image inspect --format {{.Created}}"*platform-release-web*) echo "\${STUB_WEB_CREATED:-2026-01-02T00:00:00Z}"; exit 0 ;;
 "image inspect --format {{.Created}}"*platform-release-backend*) echo 2026-01-01T00:00:00Z; exit 0 ;;
 "image inspect --format"*platform-release-backend:local) echo "\${STUB_LOCAL_BACKEND_ID:-sha256:imageid}"; exit 0 ;;
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
+*" --entrypoint sh backend -c "*)
+  prev=''; for arg in "$@"; do [ "\$prev" != -f ] || last="\$arg"; prev="\$arg"; done
+  cat "\$last" >"${logFile}.check"
+  [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
+  exit "\${STUB_MENU_CHECK_RC:-0}" ;;
+*" config --quiet") [ -z "\${STUB_CONFIG_ERR:-}" ] || echo "\$STUB_CONFIG_ERR" >&2; exit "\${STUB_CONFIG_RC:-0}" ;;
+*" config --images backend")
+  # Like Compose: also the images of dependencies, and the last compose file that names the backend image decides it.
+  img="\${STUB_BACKEND_IMAGE:-platform-release-backend:local}"; n=0; prev=''
+  for arg in "$@"; do
+    if [ "\$prev" = -f ]; then
+      n=$((n + 1))
+      named="\$(sed -n '/^  backend:/,/^  [a-z]/s/^    image: //p' "\$arg")"
+      [ "\$n" -eq 1 ] || img="\${named:-\$img}"
+    fi
+    prev="\$arg"
+  done
+  printf '%s\\n' "\$img" pgvector/pgvector:pg16 \${STUB_DEPENDENCY_IMAGE:-}; exit "\${STUB_IMAGES_RC:-0}" ;;
+*" config"*) echo '{"services":{"backend":{"environment":{"MENU_DECLARATIONS_FILE":"/m/a.json","DATABASE_PASSWORD":"${SECRET}"}}}}'; exit 0 ;;
 *"--entrypoint node sha256:cbackend "*pg-boss*) echo "\${STUB_BACKEND_QUEUE-30}"; exit "\${STUB_BACKEND_QUEUE_RC:-0}" ;;
-*"--entrypoint node"*) echo "\${STUB_BACKEND_SNAPSHOT_VERSION:-2}"; exit 0 ;;
 "tag "*) exit 0 ;;
-*" up -d") exit "\${STUB_UP_RC:-0}" ;;
+*" up -d --no-build") exit "\${STUB_UP_RC:-0}" ;;
 *"exec -T backend node -e "*"/health/ready"*) exit "\${STUB_READY_RC:-0}" ;;
 "inspect --format {{.State.ExitCode}}"*) echo 0; exit 0 ;;
 "inspect --format {{.Image}} cid-edge") [ -z "\${STUB_EDGE_INSPECT_RC:-}" ] || { echo; exit "\$STUB_EDGE_INSPECT_RC"; }; echo "\${STUB_EDGE_ID-sha256:cedge}"; exit 0 ;;
@@ -499,7 +527,10 @@ case "$*" in
   case "$*" in *--exclude-table-data=core.sessions*) echo DUMP ;; *) echo "COPY core.sessions FROM stdin; ${SESSION_SECRET}" ;; esac
   exit 0 ;;
 *"--entrypoint cat"*) if [ -n "\${STUB_TWO_TAGS:-}" ]; then echo '{"entries":[{"tag":"0000_a"},{"tag":"0001_b"}]}'; else echo '{"entries":[{"tag":"0000_a"},{"tag":"0001_b"},{"tag":"0002_c"}]}'; fi; exit 0 ;;
-*"--entrypoint sh"*) printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
+*"--entrypoint sh"*)
+  # A name whose tag moved after the ids were read has the journal of another image.
+  if [ -n "\${STUB_TAG_MOVES:-}" ]; then case "\$5" in sha256:*|*:pre-*) ;; *) printf 'x1  0000_a.sql\\nx2  0001_b.sql\\nx3  0002_c.sql\\n'; exit 0 ;; esac; fi
+  printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop cid-migrate-run"*) [ -n "\${STUB_MIGRATE_STUCK:-}" ] || rm -f "\${STUB_MIGRATE_RUNNING:-@@none@@}"; exit 0 ;;
 *"run --rm --no-deps "*migrate*)
@@ -512,6 +543,14 @@ exit 0
   chmodSync(join(bin, 'docker'), 0o755);
 }
 
+// The recorded calls as argument lists: `$*` in the plain log loses where one argument ends.
+function readArgv(logFile) {
+  const words = readFileSync(`${logFile}.argv`, 'utf8').split('\0');
+  const calls = [];
+  for (let i = 0; i < words.length - 1; i += Number(words[i]) + 1)
+    calls.push(words.slice(i + 1, i + 1 + Number(words[i])));
+  return calls;
+}
 // Every compose start command in a script's output; its paths can be shell-escaped (`/a\;b/env`).
 const printedStarts = (err) =>
   err.match(/docker compose -p ((?!docker compose)(\\.|[^\\;&\n]))* up -d(\\.|[^\\;&\n])*/g) ?? [];
@@ -601,14 +640,17 @@ const MIGRATE_RUN = /run --rm --no-deps (-e \S+ )?migrate/;
 const RAISE = 'RAISE_JOB_QUEUE_VERSION';
 
 describe('upgrade.sh ordering (stub docker)', () => {
-  function go(extraEnv = {}, { envName = 'env', composeFile = COMPOSE } = {}) {
+  function go(
+    extraEnv = {},
+    { envName = 'env', composeFile = COMPOSE, secretEnv = '', trace = false } = {},
+  ) {
     const bin = tmp();
     const log = join(tmp(), 'calls.log');
     writeStub(bin, log);
     const envFile = join(tmp(), envName);
     writeFileSync(
       envFile,
-      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+      `MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n${secretEnv}`,
     );
     // The readiness loop waits 2 s between 60 tries: a stub `sleep` keeps a failing check fast.
     if (extraEnv.STUB_READY_RC) {
@@ -618,7 +660,10 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const root = tmp();
     const r = run(
       'bash',
-      [UPGRADE, 'local', '--env-file', envFile, '--compose-file', composeFile],
+      [
+        ...(trace ? ['-x'] : []),
+        ...[UPGRADE, 'local', '--env-file', envFile, '--compose-file', composeFile],
+      ],
       {
         PATH: `${bin}:${process.env.PATH}`,
         BACKUP_ROOT: root,
@@ -626,7 +671,17 @@ describe('upgrade.sh ordering (stub docker)', () => {
       },
     );
     const calls = existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean) : [];
-    return { ...r, calls, root, envFile, log: calls.join('\n') };
+    const checkImage = existsSync(`${log}.check`) ? readFileSync(`${log}.check`, 'utf8') : null;
+    return {
+      ...r,
+      calls,
+      argv: existsSync(log) ? readArgv(log) : [],
+      orphans: existsSync(log) ? readFileSync(`${log}.orphans`, 'utf8').trim().split('\n') : [],
+      checkImage,
+      root,
+      envFile,
+      log: calls.join('\n'),
+    };
   }
   // The compose command the operator is told to run, with the values of this run (CI--16).
   const dcCmd = (envFile, rest) =>
@@ -647,7 +702,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.ok(stop >= 0 && stop < dump && dump < migrate, r.log);
     assert.ok(firstStart > migrate, `no backend start before the migrate succeeded:\n${r.log}`);
     // No service named: every one-shot service runs too (that backend waits for minio-bootstrap: storage-account.test.mjs).
-    assert.match(r.calls[firstStart], / up -d$/);
+    assert.match(r.calls[firstStart], / up -d --no-build$/);
     assert.doesNotMatch(r.log, new RegExp(SECRET));
     assert.doesNotMatch(r.out + r.err, new RegExp(SECRET));
   });
@@ -759,6 +814,21 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2], r.err);
       });
     }
+    test('database newer, with an override file: every printed command keeps it, the rerun too', () => {
+      const override = join(tmp(), 'site override.yml');
+      writeFileSync(override, 'services: {}\n');
+      const r = go({
+        STUB_QUEUE_BEFORE: '49',
+        STUB_BACKEND_QUEUE: '30',
+        BK_COMPOSE_OVERRIDE: override,
+      });
+      assertUntouched(r);
+      const quoted = override.replace(' ', '\\ ');
+      const steps = r.err.split('\n').filter((line) => /^\S* *[123]\. /.test(line));
+      assert.equal(steps.length, 3, r.err);
+      for (const line of steps.slice(0, 2)) assert.ok(line.includes(` -f ${quoted} `), line);
+      assert.ok(steps[2].includes(` BK_COMPOSE_OVERRIDE=${quoted} BACKUP_ROOT=`), steps[2]);
+    });
     test('database older: refused, previous images first, no statement', () => {
       const r = go({ STUB_QUEUE_BEFORE: '30', STUB_BACKEND_QUEUE: '49' });
       assertUntouched(r);
@@ -822,34 +892,228 @@ describe('upgrade.sh ordering (stub docker)', () => {
       }
     });
   }
-  function menuEnv(schemaVersion) {
-    const assembly = tmp();
-    writeFileSync(join(assembly, 'declarations.json'), '{}');
-    writeFileSync(join(assembly, 'snapshot.json'), JSON.stringify({ schemaVersion }));
-    return {
-      MENU_ASSEMBLY_DIR: assembly,
-      MENU_DECLARATIONS_FILE: '/menu-assembly/declarations.json',
-      MENU_DECLARATIONS_SNAPSHOT_FILE: '/menu-assembly/snapshot.json',
-    };
-  }
+  // The menu check is a one-off run of the backend service; `docker` only records it here.
+  const isMenuCheck = (c) => / run .*--entrypoint sh backend -c /.test(c);
+  const checkArgv = (r) => {
+    const argv = r.argv.find((a) => a.includes('--entrypoint') && a.includes('backend'));
+    assert.ok(argv, `no menu check in:\n${r.log}`);
+    return argv;
+  };
+  const REFUSED = { STUB_MENU_CHECK_RC: '3' };
 
-  test('a snapshot version mismatch is refused before the running backend stops', () => {
-    for (const [selected, accepted] of [
-      [1, 2],
-      [2, 3],
+  // Nothing that changes the running installation may be in the call log of a refused check.
+  const assertNothingTouched = (r) => {
+    for (const re of [/ stop /, /pg_dump/, /^tag /, MIGRATE_RUN, / up -d/, /(^| )start \S*backend/])
+      assert.equal(idx(r.calls, re), -1, `${re}:\n${r.log}`);
+    assert.deepEqual(readdirSync(r.root), []);
+    assert.match(r.err, /nothing was stopped/);
+  };
+
+  test('what the server refuses stops the upgrade before anything is touched, with the line of the server', () => {
+    for (const line of [
+      'the menu declaration snapshot has 2 endpoint(s) this server does not serve — decide for each id: ["sample.demo.x","sample.demo.y"]',
+      'menu declaration snapshot at /menu-assembly/snapshot.json: schemaVersion is not 3 (this server reads only version 3)',
     ]) {
-      const r = go({ ...menuEnv(selected), STUB_BACKEND_SNAPSHOT_VERSION: String(accepted) });
+      const r = go({ ...REFUSED, STUB_MENU_CHECK_ERR: line });
       assert.equal(r.code, 1, r.err);
-      assert.match(
-        r.out + r.err,
-        new RegExp(`MENU_DECLARATIONS_SNAPSHOT_FILE.*schemaVersion.*${accepted}`),
-      );
-      assert.equal(idx(r.calls, /stop backend$/), -1, r.log);
+      assert.ok(r.err.includes(line), r.err);
+      assert.match(r.err, /refuses this menu bundle and snapshot/);
+      assert.match(r.err, /rebuild and stage the snapshot of the target release/);
+      assert.doesNotMatch(r.err, /could not run/);
+      assertNothingTouched(r);
     }
   });
 
+  test('a menu check that cannot run stops the upgrade and does not read as missing endpoints', () => {
+    for (const rc of ['1', '2', '125', '137']) {
+      const r = go({ STUB_MENU_CHECK_RC: rc });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, new RegExp(`menu check could not run.*exit ${rc}`));
+      assert.doesNotMatch(r.err, /refuses this menu bundle/);
+      assertNothingTouched(r);
+    }
+  });
+
+  test('a menu check that passes says nothing, runs once before the stop and leaves the order of the other calls', () => {
+    const r = go();
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.out + r.err, /menu check|menu bundle/);
+    assert.equal(r.calls.filter(isMenuCheck).length, 1, r.log);
+    const steps = [
+      / config --quiet$/,
+      / run .*--entrypoint sh backend -c /,
+      / config --images backend$/,
+      / up -d --no-deps --wait postgres minio$/,
+      / stop backend$/,
+      /pg_dump /,
+      MIGRATE_RUN,
+      / up -d --no-build$/,
+    ].map((step) => idx(r.calls, step));
+    assert.ok(!steps.includes(-1), `${steps}\n${r.log}`);
+    assert.deepEqual(
+      steps,
+      [...steps].sort((a, b) => a - b),
+      r.log,
+    );
+    // Before the stop only the data services are brought up.
+    const before = r.calls.slice(0, steps[4]);
+    assert.equal(before.filter((c) => / up /.test(c)).length, 1, r.log);
+    assert.equal(before.findIndex(startsBackend), -1, r.log);
+  });
+
+  test('the check is a one-off run of the backend service with its command as one argument', () => {
+    const r = go({}, { envName: 'env with space' });
+    assert.equal(r.code, 0, r.err);
+    const argv = checkArgv(r);
+    assert.deepEqual(argv.slice(0, 5), ['compose', '--env-file', r.envFile, '-f', COMPOSE]);
+    assert.deepEqual(argv.slice(argv.indexOf('run'), -1), [
+      'run',
+      '--rm',
+      '-T',
+      '--no-deps',
+      '--entrypoint',
+      'sh',
+      'backend',
+      '-c',
+    ]);
+    assert.match(argv.at(-1), /^\[ -n .* node \/app\/dist\/cli\/menu-declarations-check\.js /);
+  });
+
+  test('the command of the check, run by sh: silent without a bundle, else both paths as they are', () => {
+    const command = checkArgv(go()).at(-1);
+    const bin = tmp();
+    writeFileSync(join(bin, 'node'), '#!/bin/sh\nprintf "<%s>" "$@"\nexit 3\n');
+    chmodSync(join(bin, 'node'), 0o755);
+    const sh = (env) => run('sh', ['-c', command], { PATH: `${bin}:${process.env.PATH}`, ...env });
+    const cli = '</app/dist/cli/menu-declarations-check.js>';
+    for (const env of [{}, { MENU_DECLARATIONS_FILE: '', MENU_DECLARATIONS_SNAPSHOT_FILE: '/s' }])
+      assert.deepEqual(sh(env), { code: 0, out: '', err: '' });
+    const bundle = '/menu-assembly/v2 new/$a *.json';
+    assert.deepEqual(
+      sh({ MENU_DECLARATIONS_FILE: bundle, MENU_DECLARATIONS_SNAPSHOT_FILE: '/m/s b.json' }),
+      { code: 3, out: `${cli}<${bundle}></m/s b.json>`, err: '' },
+    );
+    for (const env of [{}, { MENU_DECLARATIONS_SNAPSHOT_FILE: '' }])
+      assert.deepEqual(sh({ MENU_DECLARATIONS_FILE: bundle, ...env }), {
+        code: 3,
+        out: `${cli}<${bundle}><>`,
+        err: '',
+      });
+  });
+
+  test('a configuration Compose refuses stops the upgrade as a check that could not run, without its error text', () => {
+    const r = go({
+      STUB_CONFIG_RC: '15',
+      STUB_CONFIG_ERR: `unexpected character near "${SECRET}"`,
+    });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /menu check could not run: .*config --quiet/);
+    assert.equal(r.calls.filter(isMenuCheck).length, 0, r.log);
+    assert.ok(!(r.out + r.err + r.log).includes(SECRET));
+    assertNothingTouched(r);
+  });
+
+  test('the check gets the id of the target image last, also over an override that names another image', () => {
+    const override = join(tmp(), 'override.yml');
+    writeFileSync(override, 'services:\n  backend:\n    image: other/backend:1\n');
+    const r = go({
+      BK_COMPOSE_OVERRIDE: override,
+      STUB_DISTINCT_IDS: '1',
+      STUB_BACKEND_IMAGE: 'other/backend:1',
+    });
+    const argv = checkArgv(r);
+    const files = argv.filter((_, i) => argv[i - 1] === '-f');
+    assert.equal(files.length, 3, argv.join(' '));
+    assert.deepEqual(files.slice(0, 2), [COMPOSE, override]);
+    assert.equal(
+      r.checkImage,
+      'services:\n  backend:\n    image: sha256:idplatformreleasebackend\n    pull_policy: never\n    networks: !reset {}\n',
+    );
+    assert.ok(!existsSync(files[2]), 'the temporary file is gone');
+    // Without a restore pin file the start would use the other image: refused before the stop.
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /does not start platform-release-backend:local/);
+    assertNothingTouched(r);
+  });
+
+  test('a dependency that uses the expected image does not stand in for a backend that starts another one', () => {
+    const dependency = { STUB_DEPENDENCY_IMAGE: 'platform-release-backend:local' };
+    const passes = go(dependency);
+    assert.equal(passes.code, 0, passes.err);
+    const r = go({ ...dependency, STUB_BACKEND_IMAGE: 'other/backend:1' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /does not start platform-release-backend:local/);
+    assertNothingTouched(r);
+    // The comparison file is given to that one call only.
+    const files = (c) => c.filter((_, i) => c[i - 1] === '-f').length;
+    const others = passes.argv.filter((c) => c.includes('--env-file') && !c.includes('--images'));
+    for (const c of others) {
+      const pinned = c.includes('--quiet') || c.includes('--entrypoint');
+      assert.equal(files(c), pinned ? 2 : 1, c.join(' '));
+    }
+  });
+
+  test('only the one-off run turns the removal of orphans off, also when the host turns it on', () => {
+    const r = go({ COMPOSE_REMOVE_ORPHANS: '1' });
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.orphans.length, r.argv.length);
+    r.argv.forEach((c, i) => {
+      const expected = isMenuCheck(c.join(' ')) ? 'false' : '1';
+      assert.equal(r.orphans[i], expected, c.join(' '));
+    });
+  });
+
+  test('a temporary compose file that cannot be written is a check that could not run', () => {
+    const bin = tmp();
+    const log = join(tmp(), 'calls.log');
+    writeStub(bin, log);
+    const r = run(
+      'bash',
+      ['-c', `. "${LIB}"; bk_menu_check sha256:imageid "${join(tmp(), 'missing')}"`],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        PROJECT: 'platform-api',
+        ENV_FILE: join(bin, 'env'),
+        COMPOSE_FILE: COMPOSE,
+      },
+    );
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /menu check could not run: .*temporary compose file/);
+    assert.ok(!existsSync(log), 'docker is not called');
+  });
+
+  test('image names that cannot be read stop the upgrade before the stop', () => {
+    const r = go({ STUB_IMAGES_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /could not read the image names/);
+    assertNothingTouched(r);
+  });
+
+  test('no secret of the env file is in a call or an output, also when bash traces', () => {
+    const secretEnv = `DATABASE_PASSWORD=${SECRET}\n`;
+    for (const env of [{}, REFUSED, { STUB_CONFIG_RC: '15', STUB_CONFIG_ERR: SECRET }]) {
+      const r = go(env, { trace: true, secretEnv });
+      assert.match(r.err, /^\+ /m, 'bash traced');
+      assert.ok(!(r.out + r.err + r.log).includes(SECRET), r.err);
+    }
+    // upgrade.sh turns the trace off; the function alone must be safe under it too.
+    const bin = tmp();
+    writeStub(bin, join(tmp(), 'calls.log'));
+    const envFile = join(tmp(), 'env');
+    writeFileSync(envFile, secretEnv);
+    const r = run('bash', ['-x', '-c', `. "${LIB}"; bk_menu_check sha256:imageid "${tmp()}"`], {
+      PATH: `${bin}:${process.env.PATH}`,
+      PROJECT: 'platform-api',
+      ENV_FILE: envFile,
+      COMPOSE_FILE: COMPOSE,
+    });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.err, /menu-declarations-check/);
+    assert.ok(!(r.out + r.err).includes(SECRET), r.err);
+  });
+
   test('local upgrade recovery pairs the previous snapshot pointer with the previous images', () => {
-    const r = go({ ...menuEnv(2), STUB_DUMP_RC: '3' });
+    const r = go({ STUB_DUMP_RC: '3' });
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, /MENU_DECLARATIONS_SNAPSHOT_FILE.*previous release/);
     assert.match(r.err, /move :local back: docker tag/);
@@ -889,7 +1153,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
   test('migration failure: no backend start at all, restore command printed, exit 1', () => {
     const composeFile = join(tmp(), 'custom compose.yml');
     copyFileSync(COMPOSE, composeFile);
-    const r = go({ ...menuEnv(2), STUB_MIGRATE_RC: '1' }, { envName: 'custom env', composeFile });
+    const r = go({ STUB_MIGRATE_RC: '1' }, { envName: 'custom env', composeFile });
     assert.equal(r.code, 1);
     assert.equal(r.calls.findIndex(startsBackend), -1, `backend must stay stopped:\n${r.log}`);
     assert.match(r.err, /MIGRATION FAILED/);
@@ -908,7 +1172,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
     const r = go({ STUB_READY_RC: '1' });
     assert.equal(r.code, 1, r.err);
     assert.ok(
-      r.calls.some((c) => / up -d$/.test(c)),
+      r.calls.some((c) => / up -d --no-build$/.test(c)),
       r.log,
     );
     assert.match(r.err, /backend not ready/);
@@ -1562,18 +1826,22 @@ describe('N2 upgrade handles the web image with the others (stub docker)', () =>
   });
 
   test('<tag>: web gets a :pre tag from the running edge container and moves to :local with the others', () => {
-    const r = upgradeRun('v2');
+    const r = upgradeRun('v2', { STUB_DISTINCT_IDS: '1' });
     assert.equal(r.code, 0, r.err);
     const preWeb = r.calls.findIndex((c) => /^tag sha256:cedge platform-release-web:pre-/.test(c));
     const dump = r.calls.findIndex((c) => /pg_dump /.test(c));
     const toLocal = r.calls.findIndex(
-      (c) => c === 'tag platform-release-web:v2 platform-release-web:local',
+      (c) => c === 'tag sha256:idplatformreleaseweb platform-release-web:local',
     );
     const migrate = r.calls.findIndex((c) => MIGRATE_RUN.test(c));
     assert.ok(preWeb >= 0 && preWeb < dump, r.log);
     assert.ok(dump < toLocal && toLocal < migrate, r.log);
-    assert.ok(r.calls.includes('tag platform-release-backend:v2 platform-release-backend:local'));
-    assert.ok(r.calls.includes('tag platform-release-migrate:v2 platform-release-migrate:local'));
+    assert.ok(
+      r.calls.includes('tag sha256:idplatformreleasebackend platform-release-backend:local'),
+    );
+    assert.ok(
+      r.calls.includes('tag sha256:idplatformreleasemigrate platform-release-migrate:local'),
+    );
   });
 
   test('a failed migration prints the web image in the rollback command', () => {
@@ -1957,7 +2225,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       'released after the container was confirmed stopped',
     );
     assert.equal(
-      calls(r).findIndex((c) => /up -d$/.test(c) && !/--no-deps/.test(c)),
+      calls(r).findIndex((c) => / up -d/.test(c) && !/--no-deps/.test(c)),
       -1,
       'the stack was not started after an interrupted migration',
     );
@@ -2909,7 +3177,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     const r = pinned('v2');
     assert.equal(r.code, 0, r.err);
     const migrate = r.calls.find((c) => MIGRATE_RUN.test(c));
-    const up = r.calls.find((c) => / up -d$/.test(c));
+    const up = r.calls.find((c) => / up -d --no-build$/.test(c));
     assert.ok(withPins(migrate), migrate);
     assert.ok(withPins(up), up);
     assert.doesNotMatch(
@@ -2929,6 +3197,57 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.match(r.err, new RegExp(`${r.pre[0]}`));
   });
 
+  test('the final start never builds an image, with and without a restore pin file', () => {
+    // `pull_policy: build` on the service would otherwise replace the checked image after the backend was stopped.
+    for (const pins of [true, false]) {
+      const r = pinned('v2', { pins });
+      assert.equal(r.code, 0, r.err);
+      const starts = r.calls.filter((c) => / up /.test(c) && !/--no-deps/.test(c));
+      assert.equal(starts.length, 1, r.log);
+      assert.match(starts[0], / up -d --no-build$/);
+      assert.equal(withPins(starts[0]), pins, starts[0]);
+    }
+  });
+
+  // The start that upgrade.sh prints to go on is the one it ran: the same compose files, no build (#4655 with #4743).
+  for (const withOverride of [false, true])
+    test(`up -d failing: the printed start is the command the script ran${withOverride ? ', override file included' : ''}`, () => {
+      const override = join(tmp(), 'override.yml');
+      writeFileSync(override, 'services: {}\n');
+      const extraEnv = {
+        STUB_UP_RC: '1',
+        ...(withOverride ? { BK_COMPOSE_OVERRIDE: override } : {}),
+      };
+      const r = pinned('v2', { pins: false, extraEnv });
+      assert.equal(r.code, 1, r.err);
+      const ran = r.calls.filter((c) => / up /.test(c) && !/--no-deps/.test(c));
+      assert.equal(ran.length, 1, r.log);
+      const [printed, ...more] = printedStarts(r.err);
+      assert.deepEqual(more, []);
+      // Only the place of the project name differs.
+      const project = ' -p platform-api';
+      assert.equal(printed.replace(project, ''), `docker ${ran[0].replace(project, '')}`);
+      assert.equal(printed.includes(` -f ${override} up -d --no-build`), withOverride, printed);
+    });
+
+  test('pin file present: the menu check has its own last compose file, and no other call or printed command gets that file', () => {
+    const r = pinned('v2', { extraEnv: { STUB_MIGRATE_RC: '1', STUB_TWO_TAGS: '1' } });
+    assert.equal(r.code, 1, r.err);
+    const last = (c) => c.match(/.* -f (\S+) /)?.[1] ?? '';
+    const isCheck = (c) => / config --quiet$| --entrypoint sh backend -c /.test(c);
+    const [config, run, ...more] = r.calls.filter(isCheck);
+    assert.deepEqual(more, [], r.log);
+    const temporary = last(config);
+    assert.match(temporary, /\/menu-check-image\.yml$/);
+    assert.equal(last(run), temporary);
+    const others = r.calls.filter((c) => !isCheck(c));
+    assert.ok(!others.some((c) => c.includes(temporary)), r.log);
+    assert.ok(!r.err.includes(temporary), r.err);
+    assert.ok(withPins(r.calls.find((c) => MIGRATE_RUN.test(c))), r.log);
+    // The installed images are read and compared after the check as without one: the pin file is still the way back.
+    assert.deepEqual(printedStarts(r.err), [`${r.dc} up -d`]);
+  });
+
   test('failing migrate: the pin file is unchanged, no copy, no leftover; the rollback names it', () => {
     const r = pinned('v2', { extraEnv: { STUB_MIGRATE_RC: '1' } });
     assert.equal(r.code, 1);
@@ -2946,7 +3265,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     return [
       `UPGRADE STOPPED (exit ${code}). The last \`up -d\`, on the new images over the migrated database, failed or was interrupted. ${state}`,
       ...(stop ? [`   ${stop} before starting a restore: ${dc} stop backend edge`] : []),
-      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d`}`,
+      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d --no-build`}`,
     ]
       .map((line) => `[upgrade] ${line}\n`)
       .join('');
@@ -3019,7 +3338,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       writeFileSync(
         join(bin, 'docker'),
         `#!/usr/bin/env bash
-case "$*" in *" up -d")
+case "$*" in *" up -d --no-build")
   trap : TERM HUP
   owner="$(sed -n 's/^pid=//p' "${maint}/platform-api.lock/owner")"
   [ "$PPID" = "$owner" ] && by='the shell' || by='another process'
@@ -3679,6 +3998,44 @@ PATH="\${PATH#*:}" exec docker "$@"
       'no image id was read before the lock',
     );
     assert.equal(r.pins, OLD_PINS);
+  });
+
+  test('a tag moved after the check changes nothing: pins and :local get the checked ids', () => {
+    for (const target of ['v2', 'local'])
+      for (const pins of [true, false]) {
+        const r = pinned(target, { pins, extraEnv: { STUB_TAG_MOVES: '1' } });
+        assert.equal(r.code, 0, r.err);
+        for (const part of ['backend', 'migrate', 'web']) {
+          const repo = `platform-release-${part}`;
+          const id = `sha256:idplatformrelease${part}`;
+          const tags = r.calls.filter((c) => c.startsWith('tag ') && c.endsWith(` ${repo}:local`));
+          assert.deepEqual(tags, [`tag ${id} ${repo}:local`]);
+          if (pins) assert.ok(r.pins.includes(`image: ${id}\n`), r.pins);
+        }
+      }
+  });
+
+  test('the journal that decides comes from the checked migrate id, not from a tag that moved', () => {
+    for (const target of ['v2', 'local']) {
+      const r = pinned(target, { extraEnv: { STUB_TAG_MOVES: '1' } });
+      const stop = r.calls.findIndex((c) => / stop backend$/.test(c));
+      const reads = r.calls
+        .slice(0, stop === -1 ? undefined : stop)
+        .filter((c) => /^run --rm --entrypoint (cat|sh) /.test(c));
+      assert.equal(reads.length, 2, r.log);
+      for (const c of reads) assert.match(c, / sha256:idplatformreleasemigrate /);
+      assert.equal(r.code, 0, r.err);
+    }
+  });
+
+  test('a compose file that starts another backend image is refused only when no pin file decides the image', () => {
+    const extraEnv = { STUB_BACKEND_IMAGE: 'other/backend:1' };
+    const r = pinned('v2', { extraEnv });
+    assert.equal(r.code, 0, r.err);
+    const refused = pinned('v2', { pins: false, extraEnv });
+    assert.equal(refused.code, 1, refused.err);
+    assert.match(refused.err, /does not start platform-release-backend:local.*nothing was stopped/);
+    assert.ok(!refused.calls.some((c) => / stop backend|^tag /.test(c)), refused.log);
   });
 
   test('no pin file: no pin option anywhere and no pin file is created', () => {

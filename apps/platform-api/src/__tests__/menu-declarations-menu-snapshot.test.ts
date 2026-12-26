@@ -127,7 +127,7 @@ describe.each([
   it('refuses an id only the snapshot has', async () => {
     const contributions = await assemble(withExtra());
     expect(() => createMenuDispatchRegistry(contributions, { scopeResolver })).toThrow(MenuDispatchRegistrationError);
-    expect(() => createMenuDispatchRegistry(contributions, { scopeResolver })).toThrow(/endpoint sample\.demo\.x: is in the menu declaration snapshot/);
+    expect(() => createMenuDispatchRegistry(contributions, { scopeResolver })).toThrow(/menu declaration snapshot.*does not serve.*\["sample\.demo\.x"\]/);
   });
 
   it('accepts the id when a module serves it, and carries the digest', async () => {

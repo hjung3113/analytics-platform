@@ -141,7 +141,7 @@ const cases: Case[] = [
 ];
 
 /** The texts that are placed or fitted: these meet nothing. */
-const FITTED = new Set<Role>(['N', 'P', 'V', 'S', 'I', 'C']);
+const FITTED = new Set<Role>(['N', 'P', 'V', 'S', 'I', 'C', 'X']);
 const meetings = (owners: readonly Owner[]) => owners.flatMap((a, i) => owners.slice(i + 1).flatMap(b => overlaps(a.box, b.box) ? [{ pair: [a.role, b.role].sort().join('–'), words: `${a.role} ${a.text} / ${b.role} ${b.text}`, fitted: FITTED.has(a.role) || FITTED.has(b.role) }] : []));
 
 const FIXED = 'neither is fitted by the rule: a reference, note, unit or end does not move in this change';
@@ -163,16 +163,8 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['a pile of notes', 'A–N', PILE],
   ['totals under a limit', 'O–R', FIXED],
   ['a glyph on a limit', 'A–B', FIXED],
-  ['a glyph on a limit', 'A–K', FIXED],
-  ['a glyph on a limit', 'A–R', FIXED],
-  ['a glyph on a limit', 'B–K', FIXED],
   ['a glyph on a limit', 'B–R', FIXED],
-  ['a glyph on a limit', 'K–R', FIXED],
-  ['a Pareto with a second limit', 'R–R', FIXED],
   ['unknown boxes', 'B–R', FIXED],
-  ['unknown boxes', 'B–X', FIXED],
-  ['unknown boxes', 'R–X', FIXED],
-  ['unknown boxes', 'X–X', FIXED],
   ['a heatmap with a long limit', 'H–R', FIXED],
   ['a low heatmap with a band', 'B–H', FIXED],
 ];
@@ -306,8 +298,8 @@ describe('every text clears every other text on its canvas', () => {
     return statuses.reduce((sum, a, i) => sum + statuses.slice(i + 1).reduce((more, b) => more + shared(a.box, b.box), 0), 0);
   };
   const tiny = (values: readonly number[], more: More = {}) => frame(values.map(value => [value]), { flagged: values.map((_, n) => [n, 0] as const), ...marks(band(0, 100)), ...more });
-  // Px² at 984318d50, where each status stood at the end of its piece.
-  it.each([['the listed pieces', tiny([1, 1]), 149.87], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 69.55]] as const)('covers no status with another one: %s', (_, option, before) => {
+  // Px² where each status stood at the end of its piece before layout (band 0..100 ends at 120 at narrow splitNumber 3 for even engine ticks, #4560; frameless 16x12 status chip, #4560 D3).
+  it.each([['the listed pieces', tiny([1, 1]), 109.05], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 51.68]] as const)('covers no status with another one: %s', (_, option, before) => {
     expect(covered(ownersOf(unplaced(option(340)), [340, 170])), 'where the engine draws them').toBeCloseTo(before, 1);
     const owners = ownersOf(option(340), [340, 170]);
     expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);
@@ -414,7 +406,8 @@ describe('every text clears every other text on its canvas', () => {
       // The two drawings hold the same leaves in the same order, but for the values, which yield, and the statuses without room (#4778), so a status is known by its bar.
       const known = (leaves: Leaf[]) => { const counts = new Map<string, number>(); return new Map(leaves.filter(({ owner }) => !owner || !PLACED.has(owner.role)).map(leaf => {
         const bar = leaf.owner?.role === 'K' ? leaves.find(({ element }) => element === leaf.element.__hostTarget) : undefined;
-        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}` : leaf.owner?.role ?? leaf.name;
+        const kind = leaf.owner?.role === 'K' ? `K ${bar ? `${bar.name} ${leaves.filter(({ name }) => name === bar.name).indexOf(bar)}` : ''}`
+          : leaf.owner?.role === 'R' ? `R ${leaf.element.style?.text ?? leaf.owner.text}` : leaf.owner?.role ?? leaf.name;
         const n = counts.get(kind) ?? 0;
         counts.set(kind, n + 1);
         return [`${kind} ${n}`, leaf] as const;
@@ -435,7 +428,11 @@ describe('every text clears every other text on its canvas', () => {
       }
       const { plot } = read(chart);
       const hadRoom = ({ owner }: Leaf) => owner !== undefined && within(owner.box, plot) && before.every(other => other.owner === owner || other.owner?.role !== 'K' || !overlaps(other.owner.box, owner.box));
-      expect([...was].filter(([key, leaf]) => !is.has(key) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
+      const dedupedRef = ({ owner }: Leaf) => owner?.role === 'R' && (
+        after.some(other => other.owner?.role === 'T' && other.owner.text.trim() === owner.text.trim())
+        || after.some(other => other.owner?.role === 'R' && other.owner.text === owner.text)
+      );
+      expect([...was].filter(([key, leaf]) => !is.has(key) && leaf.owner?.role !== 'X' && !dedupedRef(leaf) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
       const level = (option.yAxis as { type?: string }).type === 'category';
       for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
         const { x, y, width: wide, height: high } = value.owner.box;

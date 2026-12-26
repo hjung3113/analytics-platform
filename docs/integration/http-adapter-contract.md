@@ -20,7 +20,7 @@
 **[제안]** 공통 규칙:
 
 - 접두사 하나: `/api/v1`. 플랫폼 포트는 `/api/v1/platform/...`, 메뉴 조회는 `/api/v1/menu-query` 한 경로.
-- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게.
+- 요청·응답 본문은 JSON(`Content-Type: application/json; charset=utf-8`). 필드 이름은 `@ap/contracts` 타입 그대로(camelCase) — 어댑터가 이름을 바꾸지 않는다. 모르는 키는 체크리스트대로 서버가 거부한다(요청 쪽). 반대로 **어댑터는 응답의 모르는 키를 무시한다** — 서버가 필드를 더해도(§4 후보 (c), §8) 구버전 어댑터가 깨지지 않게. «무시»는 모르는 키 때문에 답을 거부하지 않는다는 뜻이다. [§8.1](#81-서버가-답에-더한-것)이 적용되는 답은 그 키를 버리고, 사람이 저장한 부분은 예외로 거부한다. 그 밖의 답은 중첩 객체 등에 모르는 키가 남은 채 호출자에게 갈 수 있으며, 호출자는 그 키에 기대지 않는다.
 - **[제안] 모든 `/api/**` 응답은 `Cache-Control: no-store`.** `bootstrap`(csrfToken 포함)·`session-state`·`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`가 사용자별 GET이라, 사내 프록시·브라우저 휴리스틱 캐시가 재사용하면 낡은 권한 판정이나 다른 사용자의 응답이 보일 수 있다. 프록시 캐시 설정은 [#151].
 - **배열·객체가 들어가는 조회 조건은 `POST` 본문**으로 보낸다(`menuQuery`·`evaluateSelection`·`auditTrail`·`accessDirectory`). 이유: `Condition`·`IdSet`·`sort`는 중첩·배열이라 쿼리스트링 인코딩 규칙(반복 키·대괄호·쉼표)을 양쪽이 따로 정해야 하고, 설비 Selection은 URL 길이 한도를 넘을 수 있으며, 쿼리스트링은 프록시·접근 로그에 남는다. 이 `POST`들은 상태를 바꾸지 않는 읽기다(CSRF 대상 아님 — §6).
 - 스칼라 몇 개뿐인 읽기는 `GET` + 쿼리스트링(`validateScope`·`contextOptions`·`listAnnotations`·`usageSummary`).
@@ -66,7 +66,7 @@
 | `deleteNotice(input)` | `POST /api/v1/platform/notices/delete` + 같은 헤더 | `{ id, expectedVersion, idempotencyKey }` | `ActionResponse<{ id }>` |
 | `restoreNotice(input)` | `POST /api/v1/platform/notices/restore` + 같은 헤더 — `console:access` | `{ id, expectedVersion, idempotencyKey }`(`expectedVersion`은 삭제 답의 `version`) | `ActionResponse<{ id }>`(공지 아이디와 새 `version`만) |
 | `fileDownloadHref(fileId)` (선택, 동기) | 요청 없음. 브라우저가 따라가는 `<base>/api/features/attachments/<id>/download`를 만든다. 앞단이 `/api/features`를 떼어 `GET /attachments/:id/download`로 보낸다([ADR-0071](../adr/0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md)). 세션 쿠키로 판정하고 감사하는 것은 서버다. | `fileId` (UUID) | `string`; UUID가 아니면 `null` |
-| `uploadFile(input)` (선택) | `POST /api/v1/platform/files`(기본) 또는 `POST /api/v1/platform/files/data-file`·`POST /api/v1/platform/files/log-archive`(해당 프로필). 헤더 `Idempotency-Key`(= `input.idempotencyKey`)·`X-CSRF-Token`, 본문 `multipart/form-data`(`file` 부분 하나, 파일 이름 = `input.name`, 형식 = `file.type`). `Content-Type`의 경계 문자열은 브라우저가 만든다. 이 포트는 XHR로 보내고 전체 전송량이 알려진 진행 이벤트에서 `onProgress(sentBytes, totalBytes)`를 호출한다. `data-file`과 `log-archive`는 [프로필의 크기·확장자](../contract/kernel.md)를 전송 전에 점검한다. 클라이언트 마감은 기본 120 s 이상, 나머지 두 프로필은 240 s 이상이다. | `{ file: Blob, name, idempotencyKey, profile?, onProgress? }` | `UploadFileResponse` (`ActionResponse<UploadedFile>`과 선택 `capacity`). 사전 점검에서 거절하면 `invalid`, 전송 후 답을 못 받으면 `unknown`. 401 또는 로그인 리다이렉트는 `unknown`(`upload_relogin_required`) (§6). `ok`의 `data`는 [요청 프로필의 업로드 응답 스키마](../../packages/sdk/contract-schemas/README.md#업로드-응답-스키마)를 지켜야 한다. 크기 상한은 기본 32 MiB, `data-file` 64 MiB, `log-archive` 32 MiB다. `data-file`과 `log-archive`는 저장 바이트의 소문자 16진수 SHA-256이 필수다. `log-archive`는 [첨부 API](../architecture/platform-api/api/attachments.md#received-log-upload-3933)의 `archiveEntries`도 요구한다. 이 조건을 어기면 `unknown`(`invalid_response`). 대기 슬롯 부족(200 + `error` + `Retry-After`)은 `capacity.reason: busy`, 요청 빈도 제한(429)은 `capacity.reason: rate_limit`을 싣는다. 유효한 지연 초는 `capacity.retryAfterSeconds`로 전달한다. |
+| `uploadFile(input)` (선택) | `POST /api/v1/platform/files`(기본) 또는 `POST /api/v1/platform/files/data-file`·`POST /api/v1/platform/files/log-archive`(해당 프로필). 헤더 `Idempotency-Key`(= `input.idempotencyKey`)·`X-CSRF-Token`, 본문 `multipart/form-data`(`file` 부분 하나, 파일 이름 = `input.name`, 형식 = `file.type`). `Content-Type`의 경계 문자열은 브라우저가 만든다. 이 포트는 XHR로 보내고 전체 전송량이 알려진 진행 이벤트에서 `onProgress(sentBytes, totalBytes)`를 호출한다. `data-file`과 `log-archive`는 [프로필의 크기·확장자](../contract/kernel.md)를 전송 전에 점검한다. 클라이언트 마감은 기본 120 s 이상, 나머지 두 프로필은 240 s 이상이다. | `{ file: Blob, name, idempotencyKey, profile?, onProgress? }` | `UploadFileResponse` (`ActionResponse<UploadedFile>`과 선택 `capacity`). 사전 점검에서 거절하면 `invalid`, 전송 후 답을 못 받으면 `unknown`. 401 또는 로그인 리다이렉트는 `unknown`(`upload_relogin_required`) (§6). `ok`의 `data`는 [요청 프로필의 업로드 응답 스키마](../../packages/sdk/contract-schemas/README.md#업로드-응답-스키마)를 지켜야 한다. 크기 상한은 기본 32 MiB, `data-file` 64 MiB, `log-archive` 32 MiB다. `data-file`과 `log-archive`는 저장 바이트의 소문자 16진수 SHA-256이 필수다. `log-archive`는 [첨부 API](../architecture/platform-api/api/attachments.md#received-log-upload-3933)의 `archiveEntries`도 요구한다. 이 조건을 어기면 `unknown`(`invalid_response`). 모르는 키는 예외로, 어댑터가 [§8.1](#81-서버가-답에-더한-것)대로 버리고 받는다. 대기 슬롯 부족(200 + `error` + `Retry-After`)은 `capacity.reason: busy`, 요청 빈도 제한(429)은 `capacity.reason: rate_limit`을 싣는다. 유효한 지연 초는 `capacity.retryAfterSeconds`로 전달한다. |
 
 `UsageSummary.undeclaredMenuPermissions?: { menuId: string; permission: string; reason: string }[]`는 서버가 메뉴 선언 스냅샷과 서버 권한 선언을 대조한 배포 진단이다(#1846). 이용 이력이 없는 메뉴도 포함하며 조회 기간과 무관하다. `reason`은 영어 진단 문자열이다. 스냅샷이 없거나 미선언 권한이 없으면 필드를 생략한다. 기존 `console:access` 권한으로만 읽고 권한 부여나 메뉴 접근 판정은 바꾸지 않는다. 이전 서버의 필드 없는 응답도 유효하다. 공유 스키마는 `@ap/contract-schemas`의 `usageSummarySchema`, 생성 파일은 `schemas/usageSummary.json`이다.
 
@@ -142,7 +142,7 @@ envelope 메서드는 **reject하지 않는다**(체크리스트 §2). 실패는
 
 ### 2.2 그 밖의 묶음
 
-- **비 envelope 비동기**(`validateScope`·`contextOptions`·`evaluateSelection`): 위 실패 상황에서 **reject**한다. 응답 모양 검사는 위 표의 실패 상황(JSON 아님·필수 필드 없음)만 보고, 모르는 키는 무시한다. **어댑터 내부 타임아웃은 `AbortError`로 reject하지 않는 것을 권한다** — `AbortSignal.timeout`(`TimeoutError`)을 쓰거나 `AbortError`가 아닌 오류로 감싼다. Kernel은 `AbortError`라는 이름으로 취소를 판정하지 않는다(#183 — 취소 판정은 `kernelSignal.aborted`뿐이다), 그래서 이 표기는 이제 로그·디버깅 가독성을 위한 취향일 뿐 필수가 아니다. `validateScope`는 어댑터가 내부에서 짧게 재시도해도 된다(체크리스트 §2) [제안: 네트워크 실패·502/503에 한해 1회].
+- **비 envelope 비동기**(`validateScope`·`contextOptions`·`evaluateSelection`): 위 실패 상황에서 **reject**한다. 응답 모양 검사는 위 표의 실패 상황(JSON 아님·필수 필드 없음)만 보고, 모르는 키는 §1의 뜻대로 무시한다(거부하지 않으며, 호출자에게 남아 갈 수 있다). **어댑터 내부 타임아웃은 `AbortError`로 reject하지 않는 것을 권한다** — `AbortSignal.timeout`(`TimeoutError`)을 쓰거나 `AbortError`가 아닌 오류로 감싼다. Kernel은 `AbortError`라는 이름으로 취소를 판정하지 않는다(#183 — 취소 판정은 `kernelSignal.aborted`뿐이다), 그래서 이 표기는 이제 로그·디버깅 가독성을 위한 취향일 뿐 필수가 아니다. `validateScope`는 어댑터가 내부에서 짧게 재시도해도 된다(체크리스트 §2) [제안: 네트워크 실패·502/503에 한해 1회].
 - **새 비 envelope 조회**(listAxisOptions·searchEquipment·resolveSelection·listEquipmentFacts): §1의 4xx(`{code,message,field?}` 본문)는 `PortError`로 reject하고, 그 밖의 실패 상황(네트워크·타임아웃·잘못된 응답)은 `PortError`가 아닌 오류로 reject한다. 성공·실패 세 갈래의 원본은 [실서버 체크리스트 §2](real-server-checklist.md#2-platformadapter-메서드별로-지킬-것)다.
 - **fire-and-forget**(`recordUsage`·`reportClientError`): 200이면 본문(`{ accepted }`), 422면 `{ accepted: 0 }`/`{ accepted: false }`로 **푼다**(필수 — §2, 적합성 묶음이 거부 호출의 resolve를 기대한다). 그 밖의 전송 실패(네트워크·5xx 등)는 reject해도 된다(Kernel이 무시). 재시도하지 않는다.
 - **동기 스냅샷**은 네트워크를 타지 않는다(§3).
@@ -166,7 +166,7 @@ GET /api/v1/platform/bootstrap
     - 응답은 메모리에만 두고 첫 요청 한 번에만 쓴다. 앱이 먼저 실행되면 앱이 평소대로 묻고 늦은 스크립트는 보내지 않는다. 앱의 첫 요청이 같은 주소의 부트스트랩 `GET`이 아니면 먼저 보낸 요청을 중단하고 평소대로 보낸다.
     - 먼저 보낸 요청이 응답 없이 네트워크에서 실패했을 때만 평소 요청을 한 번 더 보내고 그 결과로 화면을 정한다. 타임아웃과 취소는 먼저 보낸 요청까지 중단하며 다시 보내지 않는다. 타임아웃 30초는 앱이 응답을 넘겨받은 때부터 잰다. 앱이 같은 30초 안에 넘겨받지 않으면 스크립트가 요청을 중단하고 응답을 버리며, 그 뒤에 시작한 앱은 평소 요청을 보낸다.
     - mock 빌드, `dev:real`, 응답을 넘겨받는 코드가 없는 조립에는 스크립트와 태그가 없다. 저장소 밖 조립의 시작 키트도 자기 페이지와 빌드를 쓰므로 해당하지 않는다.
-  - **구현 상태(#154)**: `@ap/http-adapter`의 모든 포트 메서드·부트스트랩·`subscribe`·타임아웃·CSRF·Correlation ID와 비동기 조립·`real` 모드가 구현됐다. 서버에 없는 경로(분석 데이터 경로와 코어 서버에 핸들러가 없는 포트 메서드 일곱 — 지원 표는 [코어 서버 포트](../architecture/platform-api/api/platform-port.md) «Method support»)는 계약 경로로 호출해 404 변환(§2.1)이 동작한다. 실서버 대상 적합성 묶음 하네스는 플랫폼 API 통합 테스트에서 실어댑터와 `app.inject`로 구현돼 있다([체크리스트 §4](real-server-checklist.md#4-적합성-묶음으로-확인하기)). 미구현 포트·site grant가 필요한 검사는 skipped이며, 이를 통과로 세지 않는다. 세대 경로(#165), 선언 버전 헤더(#154), 세션 만료 배너 안 (b)(#150)는 구현하지 않았다.
+  - **구현 상태(#154)**: `@ap/http-adapter`의 모든 포트 메서드·부트스트랩·`subscribe`·타임아웃·CSRF·Correlation ID와 비동기 조립·`real` 모드가 구현됐다. 서버에 없는 경로(분석 데이터 경로와 코어 서버에 핸들러가 없는 포트 메서드 일곱 — 지원 표는 [코어 서버 포트](../architecture/platform-api/api/platform-port.md) «Method support»)는 계약 경로로 호출해 404 변환(§2.1)이 동작한다. 실서버 대상 적합성 묶음 하네스는 플랫폼 API 통합 테스트에서 실어댑터와 `app.inject`로 구현돼 있다([체크리스트 §4](real-server-checklist.md#4-적합성-묶음으로-확인하기)). 미구현 포트·site grant가 필요한 검사는 skipped이며, 이를 통과로 세지 않는다. 세대 경로(#165), 세션 만료 배너 안 (b)(#150)는 구현하지 않았다.
 - **identity 규칙 [제안] — 둘로 나눈다**:
   1. **세션 스냅샷 객체**(`session()` identity): 어댑터는 스냅샷 하나를 들고 `session()`마다 **같은 객체**를 돌려준다. 새 부트스트랩 결과의 `sessionVersion`이 다를 때만 새 객체로 바꾸고, 같으면 스냅샷은 그대로 둔다(Kernel이 identity로 Scope 재검증 여부를 정한다 — 체크리스트 §2).
   2. **전송 자격(`csrfToken`)**: 같은 사용자의 부트스트랩을 받을 때마다 `sessionVersion`과 무관하게 **항상 새 값으로 바꾼다**. 다른 사용자의 답이면 세션이 끝나므로 바꾸지 않는다(§4). 토큰은 세션 내용이 아니라 세션(쿠키) 자체에 묶여 있어서, 만료 뒤 같은 사용자가 재로그인하면 `sessionVersion`은 같아도 토큰은 바뀐다. 스냅샷과 함께 버리면 이후 상태 변경 호출이 전부 403이 되고 새로고침 전까지 복구되지 않는다.
@@ -241,9 +241,31 @@ GET /api/v1/platform/bootstrap
 
 - 경로 버전 `/api/v1` [제안]. 호환이 깨지는 변경만 `/api/v2`(필드 추가는 v1 안에서 — 단, 서버가 모르는 키를 거부하므로 **요청** 필드 추가는 서버 먼저 배포).
 - 클라이언트 번들과 서버의 엔드포인트 선언 사본이 다를 때: 모르는 엔드포인트 id는 200 + `error`(체크리스트 §3 1단계), 선언과 다른 kind는 Kernel `contract_violation`. 이것만으로도 화면에 드러나지만 원인이 버전 차이인지 알 수 없다.
-- 선언 버전 헤더는 [ADR-0095](../adr/0095-dual-backend-fastify-core-fastapi-analytics.md) §4가 채택한 `X-Platform-Declarations`와 `endpoints.json` 해시를 따른다. 헤더 활성화와 불일치 응답의 구체 전송 규칙은 아직 구현하지 않았으며 #154에서 다룬다([ADR-0096](../adr/0096-contract-schemas-zod-source-and-reference-implementations.md)).
+- 선언 버전 헤더: `POST /api/v1/menu-query`와 `POST /api/v1/menu-action`에만 `X-Platform-Declarations: sha256:<소문자 16진수 64자>`를 싣는다. 값은 이 웹을 빌드할 때 낸 메뉴 선언 스냅샷의 `digest`다([ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)).
+  - 빌드 플러그인(`menuDeclarationSnapshotPlugin`)이 같은 값을 페이지의 `<meta name="ap-declarations">`에 적고 어댑터가 부트스트랩 때 읽는다. 조립이 `declarationsDigest`를 넘기면 그 값을 쓴다. 값이 없거나 형식이 다르면(dev 서버, 이전 빌드) 헤더를 보내지 않는다. Vite가 태그를 페이지의 `<head>` 태그 바로 뒤에 넣고, 어댑터는 그 이름의 첫 태그를 읽는다. 페이지에는 `<head>` 태그를 직접 적어야 한다. Vite가 처리한 페이지(`public/`에서 그대로 복사한 파일 제외)에 이 태그가 정확히 한 번 있지 않으면 빌드가 실패한다.
+  - `base`가 다른 출처인 조립은 서버의 CORS 허용 헤더(`Access-Control-Allow-Headers`)에 `X-Platform-Declarations`를 넣는다. 빠지면 브라우저가 메뉴 조회와 동작 요청을 보내지 않는다.
+  - 답: 200 + `error`, `message`는 `declarations_stale: web sha256:…, server sha256:…`. 서버가 언제 이렇게 답하는지는 [ADR-0156](../adr/0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)이 정한다. 클라이언트는 digest를 비교하지 않는다.
+  - 화면은 버전이 다르다고 알리고 새로고침을 안내한다. Kernel은 `reportClientError`로 `name: 'declarations_stale'` 보고를 페이지를 불러온 뒤 한 번만 보낸다. 보고에 digest는 싣지 않는다.
+  - 저장 실패를 직접 그리는 메뉴는 이 안내의 원인과 조치 문구를 Kernel `errorGuidance`에서 가져오고 응답의 추적 번호를 함께 보인다.
 
 대안(한 줄): 헤더 버전(`Accept: application/vnd...v1+json`) — 프록시·로그에서 보이지 않아 기각.
+
+### 8.1 서버가 답에 더한 것
+
+저장된 뷰·공유 스냅샷·주소 상태 명령과 파일 올리기의 답에 적용한다(#3246).
+
+| 서버의 답에 있는 것 | 클라이언트 |
+| --- | --- |
+| 답 객체의 모르는 키 | 받고 그 키를 버린다. 호출자에게 넘기지 않는다. |
+| 필수 키 없음, 아는 키의 잘못된 값 | 거부한다. |
+| 아는 열거값·판별값(`kind`·`status`·`reason`·`approval`·`schemaVersion` 등)의 새 값 | 거부한다. |
+| 사람이 저장한 부분(뷰의 `context`·`target`·`page`·`chartOptions`·`layout`·`panels`·`tables`·`visibility`)의 고정 필드 사이에 있는 모르는 키 | 거부한다. 버리면 저장한 것과 다른 조건으로 조회하고, 다음 저장이 그 키를 지운다. |
+
+메뉴가 이름을 정하는 `page`의 키와 `chartOptions`·`layout` 안의 허용된 JSON은 정의상 열려 있어 모르는 키로 보지 않는다. 기존 값 검사(값 모양, 금지 키)는 그대로 한다.
+
+파일 올리기는 성공과 거부 모두 쓰기 봉투(`fieldErrors` 행, `message`, `data`)까지 이 표를 따른다. 쓰기 봉투의 `version`·`replayed`·`fieldErrors` 타입이 틀리면 [§2.1](#21-어댑터-변환-표--envelope-메서드)의 다른 봉투와 같이 `invalid_envelope`이고, 올리기 답의 `message`나 `data`가 틀리면 `invalid_response`다. 메뉴 쓰기와 공지 쓰기는 봉투 최상위와 `fieldErrors` 행의 모르는 키를 버리고, `data` 안의 키는 그대로 넘긴다.
+
+클라이언트가 무시하면 안 되는 필드는 새 판별값이나 `/api/v2`로 낸다. 새 열거값은 옛 클라이언트에 호환이 깨지는 변경이다.
 
 ## 9. 합의 뒤 할 일
 
@@ -268,7 +290,7 @@ GET /api/v1/platform/bootstrap
 9. 세션 만료 때 로그인 경로와 `return_to` 규칙(기능 `/auth/login`과 공유?)은? 미인증 `/api/**`가 302가 아니라 401을 답하게 게이트웨이를 설정할 수 있는가? (§6, [#150]·[#151])
 10. Correlation ID 헤더 이름 — 사내 표준이 있는가? 받은 id를 형식 검사(`^[A-Za-z0-9._-]{1,128}$`) 뒤 envelope `correlationId`에 그대로 되돌려 줄 수 있는가? (§7, #151)
 11. rate limit을 둘 것인가, 둔다면 429 + `Retry-After`인가? (§2)
-12. 선언 버전 헤더는 [ADR-0095](../adr/0095-dual-backend-fastify-core-fastapi-analytics.md) §4가 채택한 `X-Platform-Declarations`와 `endpoints.json` 해시를 따른다. 헤더 활성화와 불일치 응답의 구체 전송 규칙은 아직 구현하지 않았으며 #154에서 다룬다([ADR-0096](../adr/0096-contract-schemas-zod-source-and-reference-implementations.md)).
+12. 사내 프록시와 게이트웨이가 요청 헤더 `X-Platform-Declarations`를 지우지 않고 넘기는가? (§8)
 
 ## 11. 실조립 브라우저 검증 (#593)
 

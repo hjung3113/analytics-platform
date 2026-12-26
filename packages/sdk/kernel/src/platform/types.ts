@@ -258,6 +258,13 @@ export type HostPlatform = {
   detailExpanded: boolean;
   /** Same-entry replace, never held by the unsaved guard. No-op on platform screens and panes. */
   setDetailExpanded: (on: boolean) => void;
+  /** Host-only: the settings window is open over the main screen, which stays as it is (ADR-0191). Always false in a pane and on an unresolved share link. */
+  settingsOpen: boolean;
+  /**
+   * Opens the window as one Back step at the same address, or closes it: by Back where opening made that step, also after a reload, else in place.
+   * The screen under it does not arrive again and its unsaved input is not asked about. No-op in a pane and on an unresolved share link.
+   */
+  setSettingsOpen: (on: boolean) => void;
   pathname: string;
   route: RouteMatch | null;
   /**

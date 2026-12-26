@@ -396,16 +396,17 @@ describe('I2 — mode-level rowPitch option pair merges and keeps brush/grid mod
         // Only the engine's own shells: a plain empty `label`, and an `emphasis` whose only key is such a `label`.
         const emptyLabel = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 0;
         const emptyEmphasis = (value: unknown) => isOptionObject(value) && Object.keys(value).length === 1 && emptyLabel(value.label);
-        return { ...s, markArea: { ...rest, ...(emptyLabel(label) ? {} : { label }), ...(emptyEmphasis(emphasis) ? {} : { emphasis }) } };
+        return { ...s, markArea: { ...rest, ...(label === undefined || emptyLabel(label) ? {} : { label }), ...(emphasis === undefined || emptyEmphasis(emphasis) ? {} : { emphasis }) } };
       }),
     });
-    // Each engine writes its own functions for the names it fits (#4604); `fitNames` says what they answer from.
+    // Each engine writes its own functions for the names and hidden-row ticks it fits (#4604, #4560 M4); `fitNames` says what they answer from.
     const stripFittedNames = (opt: EChartsCoreOption) => ({
       ...opt,
-      yAxis: (opt.yAxis as { axisLabel: { fitNames?: object; interval?: unknown; formatter?: unknown } }[]).map(axis => {
+      yAxis: (opt.yAxis as { axisLabel: { fitNames?: object; interval?: unknown; formatter?: unknown }; axisTick?: { interval?: unknown } }[]).map(axis => {
         expect(axis.axisLabel.fitNames).toBeDefined();
         const { interval: _interval, formatter: _formatter, ...axisLabel } = axis.axisLabel;
-        return { ...axis, axisLabel };
+        const { interval: _tickInterval, ...axisTick } = axis.axisTick ?? {};
+        return { ...axis, axisLabel, ...(axis.axisTick ? { axisTick } : {}) };
       }),
     });
     const shape = (chart: ECharts) => stripFittedNames(stripEmptyMarkAreaDefaults(chart.getOption()));

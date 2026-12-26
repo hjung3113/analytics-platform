@@ -2,7 +2,8 @@ import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { topNData } from './topNBar';
 import { histogramData } from './histogram';
-import { seriesColors, unknownLabel, type KindProjection } from './analysisChartShared';
+import { seriesColors, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
 import { scatterData } from './scatterOption';
 import { boxPlotData } from './boxPlotOption';
 import { paretoData } from './paretoOption';
@@ -16,7 +17,11 @@ import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDE
 export type { ChartRow };
 export const cellKey = (x: string, y: string) => JSON.stringify([x, y]);
 
-export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? formatText(COMPONENTS_MESSAGES.chartHeatmapNotMeasured, lang);
+export const heatmapNullLabel = (spec: HeatmapSpec, lang: Lang) => spec.nullLabel ?? absentLabel('null', lang);
+/** A value for each cell, and one missing slot when the declared columns and rows make more cells than were given. */
+export const heatmapSlots = (spec: HeatmapSpec, cells: readonly HeatmapCell[]) => [
+  ...cells.map(cell => cell.value), ...(cells.length < spec.xLabels.length * spec.yLabels.length ?[undefined] : []),
+];
 
 /** The reading adds facts beyond the category and the visible status, which keep their existing wording and glyph. */
 export function heatmapReadingDetail({ reading, status, categoryLabel }: ChartRow, { categoryShown = true } = {}): string | undefined {
@@ -67,7 +72,7 @@ export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cel
     const nullLabel = heatmapNullLabel(spec, lang);
     return { cells, total: 0, rows: cells.map(c => {
       const category = c.category === undefined ? undefined : categories?.get(c.category);
-      const categoryLabel = categories && (category ? formatText(category.label, lang) : unknownLabel(lang));
+      const categoryLabel = categories && formatText(category ? category.label : COMPONENTS_MESSAGES.chartUnknown, lang);
       const label = [c.y, c.x, categoryLabel, c.value === null ? nullLabel : undefined].filter(part => part !== undefined).join(' · ');
       return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status, ...(category?.statusEdge && { statusEdge: category.statusEdge }) }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
     }) };

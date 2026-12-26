@@ -4,7 +4,7 @@ import { invalidValueSentence, useI18n, usePageParam, usePlatformSelector, type 
 import { encodeFilterParams } from '@ap/contracts';
 import { encodeTableSort, parsePageIndex, parseTableSort, type TableUrlState } from './PlatformDataTable';
 import { filterProblemCause, readTableFilters, type TableFilterOption, type TableFilterRead } from './tableFilterUrl';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { StateMessage } from '../StateView';
 import { RecoverButton } from '../state/RecoverButton';
 
@@ -48,7 +48,7 @@ export function useTableUrlWarning(allowedSort: readonly string[], filters?: Tab
     !parsedPage.ok ? invalidValueSentence(lang, 'value', text('invalidTablePage'), pageRaw ?? '') : null,
     ...(filterRead && !filterRead.ok ? filterRead.problems.map(({ field, raw, reason, detail }) => {
       const label = (filters?.labels && Object.hasOwn(filters.labels, field) ? filters.labels[field] : undefined) ?? field;
-      const name = field === '' ? COMPONENTS_MESSAGES.tableFilterGenericLabel : { ko: label, en: label };
+      const name = field === '' ? TABLE_MESSAGES.tableFilterGenericLabel : { ko: label, en: label };
       return `${invalidValueSentence(lang, 'filter', name, raw)} ${detail ? detail[lang] : filterProblemCause(reason, lang)}`;
     }) : []),
   ].filter((sentence): sentence is string => sentence !== null);
