@@ -336,26 +336,40 @@ describe('C5 (real editor): content-based comparison for sent draft', () => {
       );
 
       const editor = await getLiveEditor(composerTestId);
+      const usesLink = typeof editor.commands.setLink === 'function';
       act(() => {
-        editor.commands.setContent('<p><a href="https://example.com">링크</a></p>');
+        editor.commands.setContent(
+          usesLink
+            ? '<p><a href="https://example.com">링크</a></p>'
+            : '<ol><li><p>항목</p></li></ol>',
+        );
       });
       await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
 
       fireEvent.click(screen.getByRole('button', { name: submitLabel }));
       await waitFor(() => expect(resolveSend).toBeDefined());
 
-      // Trigger a real ProseMirror docChanged transaction whose normalized doc JSON is identical to A.
+      // Trigger a real ProseMirror docChanged transaction allowed on this surface
+      // whose normalized doc JSON is identical to A, and verify onUpdate ran with docChanged.
+      let docChangedUpdatesDuringSend = 0;
+      const trackUpdate = ({ transaction }: { transaction: { docChanged: boolean } }) => {
+        if (transaction.docChanged) docChangedUpdatesDuringSend += 1;
+      };
+      editor.on('update', trackUpdate);
       act(() => {
-        if (typeof editor.commands.setLink === 'function') {
+        if (usesLink) {
           editor
             .chain()
             .selectAll()
             .setLink({ href: 'https://example.com', target: '_self' })
             .run();
         } else {
-          editor.commands.setContent(editor.getJSON(), { emitUpdate: true });
+          // public-update allows orderedList; TipTap's `start` attr is stripped by normalizeClient.
+          editor.commands.updateAttributes('orderedList', { start: 2 });
         }
       });
+      editor.off('update', trackUpdate);
+      expect(docChangedUpdatesDuringSend).toBeGreaterThan(0);
 
       await act(async () => {
         resolveSend();
