@@ -1,6 +1,6 @@
 import { useMainMetadata, useMainScreenMetadata, useScreenMetadata } from '../platform/subscriptions';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { buildQuery, validateSavedView, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type PanelInstance, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewContext, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
+import { buildQuery, validateSavedView, type ExpectedVersion, type JsonValue, type MenuView, type MenuViewPanels, type Pair, type PanelInstance, type Result, type SavedViewDraft, type SavedViewEntry, type SavedViewContext, type SavedViewListItem, type SavedViewStore, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { drillPathKeys } from '../context/drillReset';
 import { hiddenKeysOf } from '../context/hiddenState';
 import { useI18n, type Text } from '../i18n';
@@ -900,10 +900,10 @@ function useSavedViewController(
     if (pick?.kind !== 'current' || pick.viewId !== id || !pick.isCurrent()) return Promise.resolve({ ok: false, reason: 'cancelled' });
     return apply(id, 'selected', pick);
   }, [apply, pick]);
-  // A written view that is still the selected one is the new snapshot, unless a newer version is known; picks and the selection stay untouched.
-  const viewWritten = useCallback((entry: SavedViewEntry, at: object) => {
+  // A written view that is still the selected one is the new snapshot, unless a newer version is known; picks and the selection stay untouched. `sentAt`: the version the write went over.
+  const viewWritten = useCallback((entry: SavedViewEntry, at: object, sentAt: number) => {
     const open = records.at(place);
-    if (open && entry.view.kind !== 'custom-group' && keepsContent(open, entry.view)) records.move(open, entry.view);
+    if (open && entry.view.kind !== 'custom-group' && keepsContent(open, entry.view, sentAt)) records.move(open, entry.view);
     if (isNewest(entry.view) && live.current.selectedId === entry.view.id) recordFresh(at, entry);
     refresh();
   }, [records, place, refresh, isNewest, recordFresh]);
@@ -1111,7 +1111,7 @@ function useSavedViewController(
         }
         if (stale(at)) return result;
         if (result.ok) {
-          viewWritten(result.value, at);
+          viewWritten(result.value, at, consent.version);
         // Both a conflict and a lost answer reread the list (06 §21.2, #4745): the selection and the applied conditions stay.
         } else if (result.reason === 'conflict' || result.reason === 'unavailable') refresh();
         return result;
@@ -1229,12 +1229,14 @@ function useSavedViewController(
     else if (after && !result.ok && result.reason === 'conflict' && !stale(at)) refresh();
     return result;
   }, [enabled, store, gen, refresh, publishChange]);
-  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => write(s => s.update(id, patch, opts), viewWritten), [write, viewWritten]);
-  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => write(s => s.setVisibility(id, visibility, opts), viewWritten), [write, viewWritten]);
-  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => write(s => s.requestOfficial(id, opts), viewWritten), [write, viewWritten]);
-  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => write(async s => s.withdraw?.(id, opts) ?? OFF, viewWritten), [write, viewWritten]);
-  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => write(s => s.decide(id, decision, note, opts), viewWritten), [write, viewWritten]);
-  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => write(s => s.revoke(id, opts), viewWritten), [write, viewWritten]);
+  const writeView = useCallback((opts: ExpectedVersion, send: (store: SavedViewStore) => Promise<Result<SavedViewEntry>>) =>
+    write(send, (entry, at) => { viewWritten(entry, at, opts.expectedVersion); }), [write, viewWritten]);
+  const update = useCallback<SavedViewStore['update']>((id, patch, opts) => writeView(opts, s => s.update(id, patch, opts)), [writeView]);
+  const setVisibility = useCallback<SavedViewStore['setVisibility']>((id, visibility, opts) => writeView(opts, s => s.setVisibility(id, visibility, opts)), [writeView]);
+  const requestOfficial = useCallback<SavedViewStore['requestOfficial']>((id, opts) => writeView(opts, s => s.requestOfficial(id, opts)), [writeView]);
+  const withdraw = useCallback<SavedViews['withdraw']>((id, opts) => writeView(opts, async s => s.withdraw?.(id, opts) ?? OFF), [writeView]);
+  const decide = useCallback<SavedViewStore['decide']>((id, decision, note, opts) => writeView(opts, s => s.decide(id, decision, note, opts)), [writeView]);
+  const revoke = useCallback<SavedViewStore['revoke']>((id, opts) => writeView(opts, s => s.revoke(id, opts)), [writeView]);
   const createGroup = useCallback<SavedViewStore['createGroup']>((...args) => write(s => s.createGroup(...args)), [write]);
   const updateGroup = useCallback<SavedViewStore['updateGroup']>((...args) => write(s => s.updateGroup(...args)), [write]);
 

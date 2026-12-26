@@ -687,6 +687,37 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 1, '9']);
     });
 
+    describe.each([
+      ['a new name', {}, (expectedVersion: number) => views.update('chart', { name: 'renamed' }, { expectedVersion })],
+      ['another visibility', {}, (expectedVersion: number) => views.setVisibility('chart', { kind: 'people', userIds: ['colleague'] }, { expectedVersion })],
+      ['a request to make it official', {}, (expectedVersion: number) => views.requestOfficial('chart', { expectedVersion })],
+      ['a withdrawn request', { approval: 'pending' }, (expectedVersion: number) => views.withdraw('chart', { expectedVersion })],
+      ['a decision', { approval: 'pending' }, (expectedVersion: number) => views.decide('chart', 'reject', 'no', { expectedVersion })],
+      ['a revoked approval', { approval: 'approved', visibility: { kind: 'official' } }, (expectedVersion: number) => views.revoke('chart', { expectedVersion })],
+    ] as const)('%s', (_name, more, write) => {
+      it('over the conditions a colleague changed and put back does not let the next save go over them unasked (#4828)', async () => {
+        const store = await mount([{ ...view(menuId), ...more }]);
+        await edit('9');
+        // Another person stores other conditions, then the first ones again: the same content, two versions on.
+        store.rows.set('chart', { ...row(store)!, version: 3 });
+        await act(async () => { views.refresh(); });
+        await quiet();
+        await act(async () => { expect(await write(3)).toMatchObject({ ok: true, value: { view: { version: 4 } } }); });
+        await quiet();
+        expect(screen()).toEqual({ ...OPEN, modified: true });
+        expect([await save(), storedQ(store)]).toEqual(['conflict', '1']);
+        expect([await confirmSave(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+
+      it('with nothing stored in between lets the next save through', async () => {
+        const store = await mount([{ ...view(menuId), ...more }]);
+        await edit('9');
+        await act(async () => { expect(await write(1)).toMatchObject({ ok: true, value: { view: { version: 2 } } }); });
+        await quiet();
+        expect([await save(), storedQ(store)]).toEqual(['saved', '9']);
+      });
+    });
+
     describe.each(['before', 'after'])('an answer that comes %s the tab does', when => {
       it.each([
         ['a new name', 'update', () => views.update('chart', { name: 'renamed' }, { expectedVersion: 1 })],
