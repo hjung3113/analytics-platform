@@ -568,23 +568,25 @@ describe('the queue is read again', () => {
     const good = pages(ok({ items: [LATER_ROW], page: { has_more: false } }));
     queue = pages(REFUSED);
     await openQueue();
+    // Both the later page and the re-asked first page are refused -> denial card, no rows.
+    queue = REFUSED;
     fireEvent.click(screen.getByRole('button', { name: /더 / }));
     await waitFor(() => expect(card()).toBeInTheDocument());
     expect(rows()).toHaveLength(0);
     queue = failWith(503);
     await rereadQueue();
-    expect(rows()).toHaveLength(0);
-    // The later page is not asked again before the first one answers, so its denial still stands.
-    expect(card()).toBeInTheDocument();
+    expectLoadError();
     queue = good;
     await rereadQueue();
+    await waitFor(() => expect(rows()).not.toHaveLength(0));
+    // Paging returned to not requested after the refusal; asking again loads the next page.
+    fireEvent.click(screen.getByRole('button', { name: /더 / }));
     await waitFor(() => expect(screen.queryAllByText('다음 쪽의 VOC')).not.toHaveLength(0));
     // Both pages loaded now: a refusal of the first one takes the appended one with it.
     await refuseQueue();
     queue = failWith(503);
     await rereadQueue();
-    expect(rows()).toHaveLength(0);
-    expect(card()).toBeInTheDocument();
+    expectLoadError();
   });
 
   it.each([['a 401', failWith(401, 'auth.session_invalid')], ['503', failWith(503)], ['a network error', networkError]])(
