@@ -829,3 +829,27 @@ test('workflow-level and job-level env blocks only use contexts GitHub offers th
   }
   assert.deepEqual(found, []);
 });
+
+// #4820: git ends a stalled HTTP fetch so actions/checkout@v7 can retry instead of hanging for the whole job timeout.
+test('every workflow with a full-history checkout sets git HTTP low-speed timeouts without job or step overrides', () => {
+  const dir = new URL('../workflows/', import.meta.url);
+  const expected = { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' };
+  const checked = [];
+  for (const file of readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const doc = parse(readFileSync(new URL(file, dir), 'utf8'));
+    const jobs = Object.entries(doc.jobs ?? {});
+    const hasFullFetch = jobs.some(([, job]) => (job.steps ?? []).some((step) => step.with?.['fetch-depth'] === 0));
+    if (!hasFullFetch) continue;
+    checked.push(file);
+    for (const [key, value] of Object.entries(expected)) {
+      assert.equal(doc.env?.[key], value, `${file}: workflow env.${key} must be '${value}'`);
+      for (const [id, job] of jobs) {
+        assert.equal(Object.hasOwn(job.env ?? {}, key), false, `${file}: jobs.${id}.env must not override ${key}`);
+        for (const [index, step] of (job.steps ?? []).entries()) {
+          assert.equal(Object.hasOwn(step.env ?? {}, key), false, `${file}: jobs.${id}.steps[${index}].env must not override ${key}`);
+        }
+      }
+    }
+  }
+  assert.ok(checked.length > 0, 'at least one workflow with fetch-depth: 0 must be checked');
+});

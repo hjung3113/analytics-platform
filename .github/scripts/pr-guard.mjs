@@ -955,7 +955,7 @@ function localSelfTest() {
     put('body.md', goodBody);
     run('update-ref', 'refs/remotes/origin/main', 'main');
     const unknownReview = 'abcdef0';
-    const mockedCi = (head, body) => {
+    const mockedCi = (head, body, statuses = {}) => {
       const base = run('rev-parse', 'main');
       const routes = {
         '/pulls/1': { head: { sha: head, ref: 'topic', repo: { full_name: 'fake/repo' } }, base: { sha: base, ref: 'main' },
@@ -967,9 +967,11 @@ function localSelfTest() {
         '/contents/.planning/releases': [], '/git/matching-refs/tags/v': [], '/issues/1/events': [],
       };
       const preload = `const routes = ${JSON.stringify(routes)};
+        const statuses = ${JSON.stringify(statuses)};
         routes['/commits/${unknownReview}'] = null;
         globalThis.fetch = async (url) => {
           const key = new URL(url).pathname.replace('/repos/fake/repo', '');
+          if (key in statuses) return new Response(statuses[key] === 422 ? 'No commit found for SHA: ${unknownReview}' : 'error', { status: statuses[key] });
           if (!(key in routes)) throw new Error('Unexpected API call: ' + key);
           return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
         };`;
@@ -990,6 +992,21 @@ function localSelfTest() {
     const unresolvablePassCi = mockedCi(first, goodBody.replace(first, unknownReview));
     assert.equal(unresolvablePassCi.status, 1, 'an unresolvable PASS fails CI');
     assert.match(unresolvablePassCi.stdout, /unknown commit: @abcdef0.*Review a pushed commit or record a passing review at the head/);
+    const unpushedPassCi = mockedCi(first, goodBody.replace(first, unknownReview), { [`/commits/${unknownReview}`]: 422 });
+    assert.equal(unpushedPassCi.status, 1, 'a 422 commit lookup alone fails CI with the review table');
+    assert.match(unpushedPassCi.stdout, /\| review \| FAIL \|.*unknown commit: @abcdef0/);
+    const unpushedThenHeadPassCi = mockedCi(first, `${goodBody.replace(first, unknownReview)}\nReview: review-final PASS @${first}\n`, { [`/commits/${unknownReview}`]: 422 });
+    assert.equal(unpushedThenHeadPassCi.status, 0, `a 422 commit lookup plus a head PASS passes CI: ${unpushedThenHeadPassCi.stderr}`);
+    for (const status of [403, 500]) {
+      const lookupErrCi = mockedCi(first, goodBody.replace(first, unknownReview), { [`/commits/${unknownReview}`]: status });
+      assert.equal(lookupErrCi.status, 1, `${status} on commit lookup stops the guard`);
+      assert.match(lookupErrCi.stderr, new RegExp(`HTTP ${status}`));
+      assert.doesNotMatch(lookupErrCi.stdout, /## PR guard/);
+    }
+    const other422Ci = mockedCi(first, goodBody, { '/pulls/1/files': 422 });
+    assert.equal(other422Ci.status, 1, '422 on another request stops the guard');
+    assert.match(other422Ci.stderr, /HTTP 422/);
+    assert.doesNotMatch(other422Ci.stdout, /## PR guard/);
     run('checkout', '-qb', 'upstream', 'main');
     put('upstream.ts', 'export const upstream = 1;\n');
     run('add', '--', 'upstream.ts'); run('commit', '-qm', 'main advances');
@@ -1087,10 +1104,10 @@ function localSelfTest() {
   }
 }
 
-async function api(path, { raw = false, missing = raw, signal } = {}) {
+async function api(path, { raw = false, missing = raw, missingStatuses = missing ? [404] : [], signal } = {}) {
   const url = path.startsWith('https://') ? path : `https://api.github.com${path}`;
   const res = await fetch(url, { signal, headers: { Authorization: `Bearer ${process.env.GITHUB_TOKEN}`, Accept: raw ? 'application/vnd.github.raw+json' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' } });
-  if (res.status === 404 && missing) return null;
+  if (missingStatuses.includes(res.status)) return null;
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status} ${await res.text()}`);
   return raw ? res.text() : res.json();
 }
@@ -1163,8 +1180,8 @@ async function main() {
     const refs = reviewRecords(pr.body).filter((m) => m[2] !== 'CHANGES-REQUIRED').map((m) => m[3].toLowerCase());
     for (const ref of new Set(refs)) {
       if (resolveCommit(ref)) continue;
-      // A force-pushed pre-rebase SHA may not be reachable from any fetched ref.
-      const commit = await api(`/repos/${repo}/commits/${ref}`, { missing: true });
+      // A force-pushed pre-rebase SHA may not be reachable from any fetched ref; GitHub answers 422 for an unknown short SHA.
+      const commit = await api(`/repos/${repo}/commits/${ref}`, { missingStatuses: [404, 422] });
       if (commit && /^[a-f0-9]{40}$/.test(commit.sha)) {
         if (!resolveCommit(commit.sha)) {
           const fetch = spawnSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', commit.sha]);
