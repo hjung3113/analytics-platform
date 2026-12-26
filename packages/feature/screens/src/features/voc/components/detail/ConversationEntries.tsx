@@ -13,6 +13,8 @@ import type { ConversationEntry } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import * as React from 'react';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
+import { mapUnknownError } from '../../../../lib/api/errorMapper';
+import { isConversationRefused } from '../../hooks/evictDeniedVocRead';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
@@ -361,6 +363,17 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const entries = answerFirst ? [...visible].reverse() : visible;
     const control = this.renderControl(visible.length < merged.length);
 
+    // Asking again gets the same answer, so there is no retry, and nothing is said about how many entries there are.
+    if (query?.isError && isConversationRefused(query.error)) {
+      return (
+        <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
+          <div role="alert" className="py-2 text-center text-sm text-text-muted">
+            {mapUnknownError(query.error).message}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
         {query?.isError && !query.isFetchNextPageError && (
@@ -372,7 +385,11 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         )}
 
         {answerFirst && control}
-        {entries.length === 0 ? <EmptyState size="sm" title="아직 대화가 없습니다." /> : this.renderList(entries)}
+        {entries.length > 0 ? this.renderList(entries) : query?.isPending ? (
+          <p role="status" className="py-2 text-center text-sm text-text-muted">불러오는 중…</p>
+        ) : (
+          <EmptyState size="sm" title="아직 대화가 없습니다." />
+        )}
         {!answerFirst && control}
       </div>
     );
