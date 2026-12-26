@@ -310,6 +310,29 @@ describe('selected-rows bar below the rows', () => {
     expect(mounted).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps page 2 and the selected row on an ordinary table when the adapter is replaced with the same user and revision', async () => {
+    const firstSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const secondSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const firstAdapter = testAdapter({ session: () => firstSession });
+    const secondAdapter = testAdapter({ session: () => secondSession });
+    const tree = (currentAdapter: typeof firstAdapter) => (
+      <I18nProvider><PlatformProvider adapter={currentAdapter} registry={registry}>
+        <PlatformDataTable<Row> {...base} rows={rows} pageSize={2}
+          bulkActions={ids => <span data-testid="bulk-ids">{ids.join(',')}</span>} />
+      </PlatformProvider></I18nProvider>
+    );
+    const view = render(tree(firstAdapter));
+    await screen.findByRole('checkbox', { name: '선택 r1' });
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByRole('checkbox', { name: '선택 r3' });
+    fireEvent.click(box('r3'));
+    expect(screen.getByTestId('bulk-ids')).toHaveTextContent('r3');
+    // Replacing the adapter with the same user id and revision (0) keeps page 2 and the selected row.
+    view.rerender(tree(secondAdapter));
+    expect(await screen.findByRole('checkbox', { name: '선택 r3' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByTestId('bulk-ids')).toHaveTextContent('r3');
+  });
+
   it('lends its count and clear to a BatchActionBar inside it', async () => {
     const send = vi.fn().mockResolvedValue({ kind: 'done' });
     function Page() {
@@ -486,6 +509,41 @@ describe('result block above the actions row', () => {
       [{ rowId: 'r3', label: 'Gamma', reason: 'Lost' }],
     );
   });
+
+  it('asks confirm again on retry in the table bar when a retried row key changed', async () => {
+    const confirm = vi.fn<NonNullable<Action['confirm']>>()
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(true);
+    const send = vi.fn<Action['send']>()
+      .mockResolvedValueOnce({ kind: 'done' })
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy' })
+      .mockResolvedValueOnce({ kind: 'done' });
+    let bumpVersion!: () => void;
+    function RetryConfirmPage() {
+      const [selectedIds, setSelectedIds] = useState<readonly string[]>(['r1', 'r2']);
+      const [version, setVersion] = useState(1);
+      bumpVersion = () => setVersion(2);
+      return <PlatformDataTable<Row> {...base} rows={rows} getRowLabel={row => row.name} rowSelection={{
+        selectedIds, onChange: setSelectedIds,
+        bar: ids => <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+          actions={[{
+            id: 'apply', label: 'Apply', reason: 'optional', canSend: () => null, prepare: row => row, send, confirm,
+            rowConfirmKey: row => `${row.id}:${row.id === 'r2' ? version : 1}`,
+          }]}
+          onRowsSucceeded={done => setSelectedIds(current => current.filter(id => !done.includes(id)))} />,
+      }} />;
+    }
+    render(frame(<RetryConfirmPage />));
+    await screen.findAllByRole('checkbox', { name: /^선택 / });
+    fireEvent.change(inBar().getByRole('textbox'), { target: { value: 'Audit' } });
+    fireEvent.click(button('Apply'));
+    const retry = await inBar().findByRole('button', { name: '실패한 행만 다시 시도' });
+    act(() => bumpVersion());
+    fireEvent.click(retry);
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls[1]).toEqual([[rows[1]], 'Audit']);
+  });
 });
 
 it('centres the header checkbox like the row checkboxes: a flex item of its cell, not text in a line', async () => {
@@ -578,4 +636,194 @@ it('forbids combinations the table cannot make safe', () => {
   acceptSelection({ enabled: true, selectAllResults: false, rows, getRowId: row => row.id, total: 4, resultOk: true, isRowLocked: row => !!row.locked });
   // @ts-expect-error locked rows cannot be combined with selectAllResults in useTableSelection
   acceptSelection({ enabled: true, selectAllResults: true, rows, getRowId: row => row.id, total: 4, resultOk: true, isRowLocked: row => !!row.locked });
+});
+
+describe('table state transitions (ordinary vs owned selection)', () => {
+  type Transition = 'user change' | 'revision change' | 'Context change' | 'filterKey change' | 'adapter replaced';
+  const cases = [
+    ['ordinary', 'user change'],
+    ['ordinary', 'revision change'],
+    ['ordinary', 'Context change'],
+    ['ordinary', 'filterKey change'],
+    ['ordinary', 'adapter replaced'],
+    ['owned', 'user change'],
+    ['owned', 'revision change'],
+    ['owned', 'Context change'],
+    ['owned', 'filterKey change'],
+    ['owned', 'adapter replaced'],
+  ] as const;
+
+  it.each(cases)('%s table handles page, selection, cell focus, and held page on %s', async (kind, transition: Transition) => {
+    let currentSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const listeners = new Set<() => void>();
+    const makeAdapter = () => testAdapter({
+      session: () => currentSession,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    });
+    let activeAdapter = makeAdapter();
+    let platform: ReturnType<typeof usePlatform> | undefined;
+    function Capture() { platform = usePlatform(); return null; }
+    const mountedBar = vi.fn();
+    function BarContent() { useState(mountedBar); return <span>bar</span>; }
+    const onOwnedChange = vi.fn();
+    function Harness({ filterKey, rowsLoading }: { filterKey: string; rowsLoading: boolean }) {
+      const [selectedIds, setSelectedIds] = useState<readonly string[]>(['r3']);
+      const shared = {
+        ...base,
+        rows,
+        pageSize: 2,
+        filterKey,
+        rowsLoading,
+        withholdRowsWhileLoading: true,
+        onSelectCell: () => {},
+      };
+      return <I18nProvider><PlatformProvider adapter={activeAdapter} registry={registry}>
+        <Capture />
+        {kind === 'owned'
+          ? <PlatformDataTable<Row> {...shared} rowSelection={{
+              selectedIds,
+              onChange: ids => { onOwnedChange(ids); setSelectedIds(ids); },
+              bar: () => <BarContent />,
+            }} />
+          : <PlatformDataTable<Row> {...shared} bulkActions={ids => <span data-testid="bulk-ids">{ids.join(',')}</span>} />}
+      </PlatformProvider></I18nProvider>;
+    }
+    const view = render(<Harness filterKey="f1" rowsLoading={false} />);
+    await screen.findByRole('checkbox', { name: '선택 r1' });
+    // Move to page 2, select r3, and move cell focus to r4's Name cell.
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    await screen.findByRole('checkbox', { name: '선택 r3' });
+    if (kind === 'ordinary') fireEvent.click(box('r3'));
+    const r4Cell = rowOf('r4').querySelector<HTMLElement>('[data-column="name"]')!;
+    act(() => r4Cell.focus());
+    expect(r4Cell).toHaveFocus();
+
+    let nextFilterKey = 'f1';
+    const trigger = (loading: boolean) => {
+      if (transition === 'user change') {
+        currentSession = testSession(['platform:view'], { user: { id: 'user-b' } });
+        act(() => { listeners.forEach(l => l()); });
+      } else if (transition === 'revision change') {
+        act(() => { listeners.forEach(l => l()); });
+      } else if (transition === 'Context change') {
+        act(() => platform?.setGlobal({ ppid: 'PP-NEW' }));
+      } else if (transition === 'filterKey change') {
+        nextFilterKey = 'f2';
+        view.rerender(<Harness filterKey={nextFilterKey} rowsLoading={loading} />);
+      } else {
+        activeAdapter = makeAdapter();
+        view.rerender(<Harness filterKey={nextFilterKey} rowsLoading={loading} />);
+      }
+    };
+
+    const resetsTable = transition !== 'adapter replaced';
+    trigger(false);
+    if (resetsTable) {
+      // Page resets to 1 (r1 visible, r3 not visible), selection clears, cell focus resets to r1.
+      expect(await screen.findByRole('checkbox', { name: '선택 r1' })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.queryByRole('checkbox', { name: '선택 r3' })).toBeNull();
+      expect(rowOf('r1').querySelector('[data-column="name"]')).toHaveFocus();
+      if (kind === 'owned') {
+        expect(onOwnedChange).toHaveBeenCalledWith([]);
+        expect(mountedBar).toHaveBeenCalledTimes(transition === 'filterKey change' ? 1 : 2);
+      } else {
+        expect(screen.queryByTestId('bulk-ids')).toBeNull();
+      }
+    } else {
+      // Adapter replaced with same user & revision keeps page 2 and cell focus on r4; only owned selection clears & bar remounts.
+      expect(await screen.findByRole('checkbox', { name: '선택 r3' })).toHaveAttribute('aria-checked', kind === 'ordinary' ? 'true' : 'false');
+      expect(rowOf('r4').querySelector('[data-column="name"]')).toHaveFocus();
+      if (kind === 'owned') {
+        expect(onOwnedChange).toHaveBeenCalledWith([]);
+        expect(mountedBar).toHaveBeenCalledTimes(2);
+      } else {
+        expect(screen.getByTestId('bulk-ids')).toHaveTextContent('r3');
+      }
+    }
+
+    // Verify held page: measure body height, enter loading, then trigger the same transition again.
+    const bodyGroup = view.container.querySelectorAll<HTMLElement>('[role="rowgroup"]')[1]!;
+    bodyGroup.getBoundingClientRect = () => ({ height: 160, width: 800, top: 32, bottom: 192, left: 0, right: 800, x: 0, y: 32, toJSON: () => ({}) });
+    view.rerender(<Harness filterKey={nextFilterKey} rowsLoading={true} />);
+    expect(view.container.querySelector<HTMLElement>('[data-table-held-body]')?.style.height).toBe('160px');
+    if (transition === 'user change') {
+      currentSession = testSession(['platform:view'], { user: { id: 'user-c' } });
+      act(() => { listeners.forEach(l => l()); });
+    } else if (transition === 'revision change') {
+      act(() => { listeners.forEach(l => l()); });
+    } else if (transition === 'Context change') {
+      act(() => platform?.setGlobal({ ppid: 'PP-NEW-2' }));
+    } else if (transition === 'filterKey change') {
+      nextFilterKey = 'f3';
+      view.rerender(<Harness filterKey={nextFilterKey} rowsLoading={true} />);
+    } else {
+      activeAdapter = makeAdapter();
+      view.rerender(<Harness filterKey={nextFilterKey} rowsLoading={true} />);
+    }
+    if (resetsTable) {
+      expect(view.container.querySelector('[data-table-held-body]')).toBeNull();
+    } else {
+      expect(view.container.querySelector<HTMLElement>('[data-table-held-body]')?.style.height).toBe('160px');
+    }
+  });
+
+  it.each(['user change', 'revision change', 'Context change', 'filterKey change', 'adapter replaced'] as const)('ordinary table handles collapsed group folds on %s', async (transition: Transition) => {
+    let currentSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const listeners = new Set<() => void>();
+    const makeAdapter = () => testAdapter({
+      session: () => currentSession,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    });
+    let activeAdapter = makeAdapter();
+    let platform: ReturnType<typeof usePlatform> | undefined;
+    function Capture() { platform = usePlatform(); return null; }
+    const groupedColumns: PlatformColumn<Row>[] = [
+      { id: 'name', header: 'Name' },
+      { id: 'line', header: 'Line', groupable: true },
+    ];
+    const loadPage: NonNullable<PlatformDataTableProps<Row>['loadPage']> = async () => ({
+      outcome: 'ok',
+      data: {
+        rows: [rows[0]!, rows[2]!],
+        total: 2,
+        groups: [{ key: 'A', label: 'A', count: 2, start: 0, length: 2, continued: false }],
+      },
+      assessments: [],
+      trust: null,
+      correlationId: 'g-1',
+    });
+    function GroupedHarness({ filterKey }: { filterKey: string }) {
+      return <I18nProvider><PlatformProvider adapter={activeAdapter} registry={registry}>
+        <Capture />
+        <PlatformDataTable<Row> {...base} columns={groupedColumns} loadPage={loadPage} filterKey={filterKey} />
+      </PlatformProvider></I18nProvider>;
+    }
+    const user = userEvent.setup();
+    const view = render(<GroupedHarness filterKey="f1" />);
+    await user.click(await screen.findByRole('button', { name: /^그룹: / }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Line' }));
+    const groupToggle = await screen.findByRole('button', { name: 'A 그룹 접기' });
+    fireEvent.click(groupToggle);
+    expect(screen.getByRole('button', { name: 'A 그룹 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+
+    if (transition === 'user change') {
+      currentSession = testSession(['platform:view'], { user: { id: 'user-b' } });
+      act(() => { listeners.forEach(l => l()); });
+    } else if (transition === 'revision change') {
+      act(() => { listeners.forEach(l => l()); });
+    } else if (transition === 'Context change') {
+      act(() => platform?.setGlobal({ ppid: 'PP-NEW' }));
+    } else if (transition === 'filterKey change') {
+      view.rerender(<GroupedHarness filterKey="f2" />);
+    } else {
+      activeAdapter = makeAdapter();
+      view.rerender(<GroupedHarness filterKey="f1" />);
+    }
+
+    if (transition !== 'adapter replaced') {
+      expect(await screen.findByRole('button', { name: 'A 그룹 접기' })).toHaveAttribute('aria-expanded', 'true');
+    } else {
+      expect(screen.getByRole('button', { name: 'A 그룹 펼치기' })).toHaveAttribute('aria-expanded', 'false');
+    }
+  });
 });

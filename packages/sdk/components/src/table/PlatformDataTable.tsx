@@ -9,7 +9,7 @@ import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { useEndpointWatchSnapshot, useHostPlatformSelector } from '@ap/kernel/host';
+import { useEndpointWatchSnapshot, useHostPlatformSelector, useScreenSessionGeneration } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
 import { SavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
@@ -705,7 +705,8 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     },
   });
   // What the bar holds (a result with row names, an undo) belongs to one Kernel session generation and Context; a page-owned `filterKey` only empties the selection.
-  const [appliedContext, sessionGeneration] = contextKey;
+  const sessionGeneration = useScreenSessionGeneration();
+  const [appliedContext] = contextKey;
   const readerIdentity = JSON.stringify([appliedContext, sessionGeneration]);
   const hiddenSelected = groupedItems ? rows.filter(r => r.getIsSelected()).length - groupedItems.filter(it => it.kind === 'row' && it.row.getIsSelected()).length : 0;
   const { rows: givenRows, getRowId } = p;

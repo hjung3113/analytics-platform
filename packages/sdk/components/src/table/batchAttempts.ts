@@ -4,6 +4,7 @@ type AttemptRow = {
   rowId: string;
   label: string;
   reason: string | undefined;
+  confirmKey?: string;
 };
 
 type FailedAttempt<Request> = AttemptRow & { message: string } & (
@@ -60,14 +61,16 @@ export function hasRetryableRows<Request>(records: AttemptRecords<Request>, sele
   return settledAttempts(records).some(attempt => canRetry(attempt, selection, scope));
 }
 
-function queue<Request>(attempt: FailedAttempt<Request>): WaitingAttempt<Request> {
+function queue<Request>(attempt: FailedAttempt<Request>, confirmKey?: string): WaitingAttempt<Request> {
   const { rowId, label, reason } = attempt;
-  const pending = { rowId, label, reason, state: 'waiting', previous: attempt } as const;
-  return attempt.state === 'sent-unknown' ? { ...pending, request: attempt.request } : pending;
+  if (attempt.state === 'sent-unknown') {
+    return { rowId, label, reason, confirmKey: attempt.confirmKey, state: 'waiting', previous: attempt, request: attempt.request };
+  }
+  return { rowId, label, reason, confirmKey, state: 'waiting', previous: attempt };
 }
 
 export function planRun<Request>(
-  selection: Selection, records: AttemptRecords<Request>, reason: string | undefined, mode: RunMode,
+  selection: Selection, records: AttemptRecords<Request>, reason: string | undefined, mode: RunMode, confirmKey?: string,
 ): Map<string, BatchAttempt<Request>> {
   const plan = new Map<string, BatchAttempt<Request>>();
   const settled = settledAttempts(records);
@@ -76,7 +79,7 @@ export function planRun<Request>(
     for (const attempt of settled) {
       if (attempt.state === 'dropped-before-send') continue;
       if (scope !== 'failed' && attempt.state === 'sent-unknown' && !selection.has(attempt.rowId)) continue;
-      plan.set(attempt.rowId, canRetry(attempt, selection, scope) ? queue(attempt) : attempt);
+      plan.set(attempt.rowId, canRetry(attempt, selection, scope) ? queue(attempt, confirmKey) : attempt);
     }
     return plan;
   }
@@ -87,10 +90,10 @@ export function planRun<Request>(
     const previous = confirmations.get(rowId);
     if (previous) {
       // A confirmation already missing at press time is reported for explicit retry.
-      if (label !== undefined) plan.set(rowId, queue(previous));
+      if (label !== undefined) plan.set(rowId, queue(previous, confirmKey));
       else plan.set(rowId, previous);
     } else {
-      plan.set(rowId, { rowId, label: label ?? rowId, reason, state: 'waiting' });
+      plan.set(rowId, { rowId, label: label ?? rowId, reason, confirmKey, state: 'waiting' });
     }
   }
   return plan;
@@ -98,14 +101,14 @@ export function planRun<Request>(
 
 type Refusal = Extract<BatchRowOutcome, { kind: 'gone' | 'refused' }>;
 
-export function settleRefusal<Request>({ rowId, label, reason }: WaitingAttempt<Request>, outcome: Refusal): SettledAttempt<Request> {
-  if (outcome.kind === 'gone') return { rowId, label, reason, state: 'dropped-before-send' };
-  return { rowId, label, reason, state: 'settled-failed', message: outcome.message };
+export function settleRefusal<Request>({ rowId, label, reason, confirmKey }: WaitingAttempt<Request>, outcome: Refusal): SettledAttempt<Request> {
+  if (outcome.kind === 'gone') return { rowId, label, reason, confirmKey, state: 'dropped-before-send' };
+  return { rowId, label, reason, confirmKey, state: 'settled-failed', message: outcome.message };
 }
 
 export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome: BatchRowOutcome):
   { attempt: SettledAttempt<Request> } | { attempt: PreparedAttempt<Request>; seconds: number } {
-  const { rowId, label, reason, request } = attempt;
+  const { rowId, label, reason, confirmKey, request } = attempt;
   if (outcome.kind === 'retry-after') {
     if (Number.isFinite(outcome.seconds)) return { attempt, seconds: Math.max(1, Math.ceil(outcome.seconds)) };
     // An invalid delay cannot schedule a timer. Only an earlier unknown send needs confirmation.
@@ -115,13 +118,13 @@ export function applyOutcome<Request>(attempt: PreparedAttempt<Request>, outcome
   }
   switch (outcome.kind) {
     case 'done':
-      return { attempt: { rowId, label, reason, state: 'settled-ok' } };
+      return { attempt: { rowId, label, reason, confirmKey, state: 'settled-ok' } };
     case 'gone':
     case 'refused':
       return { attempt: settleRefusal(attempt, outcome) };
     case 'retry-after':
     case 'unknown':
-      return { attempt: { rowId, label, reason, state: 'sent-unknown', message: outcome.message, request } };
+      return { attempt: { rowId, label, reason, confirmKey, state: 'sent-unknown', message: outcome.message, request } };
   }
 }
 

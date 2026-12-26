@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { serializeGlobal, type ColumnFilter } from '@ap/contracts';
 import { useQueryContext } from '@ap/kernel';
-import { useScreenSessionGeneration } from '@ap/kernel/host';
+import { useHostPlatformSelector, useScreenSessionGeneration } from '@ap/kernel/host';
 import type { RowSelectionState, Updater } from '@tanstack/react-table';
 import type { TableCell, TableRowSelection } from './PlatformDataTable';
 
@@ -16,10 +16,10 @@ function scopeChange(previous: Scope, current: Scope) {
 }
 
 export function useTableContextKey(filterKey: string) {
-  const sessionGeneration = useScreenSessionGeneration();
+  const { user, revision } = useHostPlatformSelector(({ user, revision }) => ({ user, revision }), 'shallow');
   const global = useQueryContext();
-  // §15: use the Context narrowed to the applied Condition preset, scoped to one Kernel session generation.
-  return [serializeGlobal(global), sessionGeneration, filterKey] as const;
+  // §15: use the Context narrowed to the applied Condition preset.
+  return [serializeGlobal(global), user.id, filterKey, revision] as const;
 }
 
 const NO_ROWS_SELECTED: RowSelectionState = {};
@@ -42,9 +42,11 @@ function useOwnedSelection(owned: TableRowSelection | undefined, refused: readon
 }
 
 export function useTableContextState({ contextKey, filters, grid, rowSelection }: { contextKey: ReturnType<typeof useTableContextKey>; filters: ColumnFilter[]; grid: boolean; rowSelection?: TableRowSelection }) {
+  const sessionGeneration = useScreenSessionGeneration();
   const contextIdentity = JSON.stringify([...contextKey, filters]);
   // Column filters are part of the result, not of a page-owned selection.
-  const selectionIdentity = JSON.stringify(contextKey);
+  // An owned selection is also scoped to one Kernel session generation.
+  const selectionIdentity = JSON.stringify([contextKey, sessionGeneration]);
   const [previousScope, setScope] = useState<Scope>({ contextIdentity, selectionIdentity, grid });
   const [page, setPage] = useState(0);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -62,7 +64,7 @@ export function useTableContextState({ contextKey, filters, grid, rowSelection }
   const scope = { contextIdentity, selectionIdentity, grid };
   const changed = scopeChange(previousScope, scope);
   // Adjust during render so a new Context requests page 1 in the same commit.
-  if (changed !== 'none') {
+  if (changed !== 'none' || selectionScopeChanged) {
     setScope(scope);
     if (changed === 'context') {
       setPage(0);
@@ -71,7 +73,7 @@ export function useTableContextState({ contextKey, filters, grid, rowSelection }
       setAll(null);
     }
     if (selectionScopeChanged) setRefused(refusedNow);
-    setSelectionFocus(null);
+    if (changed !== 'none') setSelectionFocus(null);
   } else if (refused !== null && rowSelection?.selectedIds !== refused) setRefused(null);
 
   function getScopeChange() {

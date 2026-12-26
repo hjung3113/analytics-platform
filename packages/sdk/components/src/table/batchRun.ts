@@ -7,11 +7,28 @@ type LiveBatch<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
 };
 
+export type ReadKey =
+  | { ok: true; value: string | undefined }
+  | { ok: false };
+
 export type ConfirmedSnapshot = {
   actionKey: string | undefined;
-  rowKeys: ReadonlyMap<string, string | undefined>;
+  rowKeys: ReadonlyMap<string, ReadKey>;
   changedMessage: string;
 };
+
+export function readRowConfirmKey<Row, Request>(action: BatchAction<Row, Request>, row: Row): ReadKey {
+  if (!action.rowConfirmKey) return { ok: true, value: undefined };
+  try {
+    return { ok: true, value: action.rowConfirmKey(row) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function keysMatch(approved: ReadKey | undefined, live: ReadKey): boolean {
+  return approved !== undefined && approved.ok && live.ok && approved.value === live.value;
+}
 
 type BatchRunOptions<Row, Request> = {
   actionId: string;
@@ -72,9 +89,9 @@ export async function runBatch<Row, Request>({
             records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
             break;
           }
-          if (queued.attempt === 'first' && confirmed) {
-            const currentRowKey = action.rowConfirmKey?.(row);
-            if (action.confirmKey !== confirmed.actionKey || currentRowKey !== confirmed.rowKeys.get(id)) {
+          if (confirmed) {
+            const liveKey = readRowConfirmKey(action, row);
+            if (action.confirmKey !== confirmed.actionKey || !keysMatch(confirmed.rowKeys.get(id), liveKey)) {
               records.set(id, settleRefusal(attempt, { kind: 'refused', message: confirmed.changedMessage }));
               break;
             }

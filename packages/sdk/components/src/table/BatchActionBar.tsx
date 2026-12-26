@@ -11,7 +11,7 @@ import {
   hasRetryableRows, planRun, rememberConfirmations, settledAttempts, waitingRows,
   type AttemptRecords, type ConfirmationLedger, type RunMode,
 } from './batchAttempts';
-import { runBatch, type ConfirmedSnapshot } from './batchRun';
+import { keysMatch, readRowConfirmKey, runBatch, type ConfirmedSnapshot, type ReadKey } from './batchRun';
 
 const messages = {
   selected: { ko: '{count}개 선택', en: '{count} selected' },
@@ -34,6 +34,7 @@ const messages = {
   clear: { ko: '선택 해제', en: 'Clear selection' },
   unexpected: { ko: '처리 결과를 확인하지 못했습니다.', en: 'Could not confirm the result.' },
   changedWhileAsking: { ko: '확인하는 동안 선택이나 권한이 바뀌어 보내지 않았습니다. 다시 확인해 주세요.', en: 'The selection or permission changed while you were confirming, so nothing was sent. Confirm again.' },
+  unknownFirst: { ko: '앞서 보낸 결과를 아직 확인하지 못한 행은 보내지 않았습니다. 먼저 결과를 확인해 주세요.', en: 'Rows whose earlier result is still unconfirmed were not sent. Confirm those results first.' },
   succeededRows: { ko: '완료: {names}', en: 'Succeeded: {names}' },
   resultDetails: { ko: '결과 상세', en: 'Result details' },
   undo: { ko: '일괄 변경 되돌리기', en: 'Undo bulk change' },
@@ -81,20 +82,22 @@ export type BatchAction<Row, Request> = {
    */
   send(request: Request, ctx: { signal: AbortSignal; attempt: BatchSendAttempt }): Promise<BatchRowOutcome>;
   /**
-   * Optional key for the action's own write meaning. Taken when `confirm` opens and compared before the first send so an
-   * action that changed meaning while confirming is not sent.
+   * Optional key for the action's own write meaning. Taken when `confirm` opens and compared before each new send,
+   * unapplied resend (`after-unapplied`) and failed-row retry.
    */
   confirmKey?: string;
   /**
-   * Optional key for a row's write inputs. Taken when `confirm` opens and compared before the first send so a row whose
-   * write inputs changed while confirming or before its first send is not sent.
+   * Optional key for a row's write inputs. Taken when `confirm` opens and compared before each new send,
+   * unapplied resend (`after-unapplied`) and failed-row retry. A throwing call is unreadable and never matches.
    */
   rowConfirmKey?(row: Row): string;
   /**
    * Ask before a new run, e.g. with a page-owned dialog. Nothing is prepared, sent or locked before approval; `false`, `[]`,
-   * or a rejection returns focus to the action's button. Returning `true` approves all selected rows; returning a list of row
-   * IDs approves only those rows. If the selection, the action, a `canSend` answer, `confirmKey` or `rowConfirmKey` changed
-   * meanwhile, nothing is sent and the bar says so. An explicit retry of failed rows does not ask again.
+   * or a rejection returns focus to the action's button. Only rows handed to `confirm` can be approved: returning `true`
+   * approves all of them and returning a list of row IDs approves only those rows. If the selection, the action, a `canSend`
+   * answer, `confirmKey` or `rowConfirmKey` changed meanwhile (or a key throws), nothing is sent and the bar says so.
+   * An explicit retry of failed rows reuses the approval when `confirmKey` and every retried row's key still match, and
+   * opens `confirm` again for the retried rows with the same reason otherwise.
    */
   confirm?(rows: readonly Row[], reason: string | undefined): Promise<boolean | readonly string[]>;
   /**
@@ -132,7 +135,7 @@ type LeaveNotice = (
   failures: readonly { label: string; reason: string }[],
   unknowns?: readonly { label: string; reason: string }[],
 ) => void;
-type Batch<Request> = { actionId: string; records: AttemptRecords<Request> };
+type Batch<Request> = { actionId: string; records: AttemptRecords<Request>; confirmed?: ConfirmedSnapshot };
 type RunPhase<Request> =
   | { kind: 'idle' | 'running'; batch?: Batch<Request> }
   | { kind: 'waiting'; seconds: number; batch: Batch<Request> };
@@ -149,29 +152,32 @@ function summarize<Request>(records: AttemptRecords<Request>) {
   let succeeded = 0;
   const failures: LeaveRow[] = [];
   const unknowns: LeaveRow[] = [];
+  const combined: LeaveRow[] = [];
   for (const attempt of settledAttempts(records)) {
     if (attempt.state === 'settled-ok') succeeded++;
     if (attempt.state === 'settled-failed') {
-      failures.push({ rowId: attempt.rowId, label: attempt.label, reason: attempt.message });
+      const row = { rowId: attempt.rowId, label: attempt.label, reason: attempt.message };
+      failures.push(row);
+      combined.push(row);
     }
     if (attempt.state === 'sent-unknown') {
-      unknowns.push({ rowId: attempt.rowId, label: attempt.label, reason: attempt.message });
+      const row = { rowId: attempt.rowId, label: attempt.label, reason: attempt.message };
+      unknowns.push(row);
+      combined.push(row);
     }
   }
-  return { succeeded, failures, unknowns };
+  return { succeeded, failures, unknowns, combined };
 }
 
 /** What each selected row would answer if the action ran now; equal answers and keys mean the confirmed set still holds. */
 function sendAnswers<Row, Request>(action: BatchAction<Row, Request>, selection: ReadonlyMap<string, unknown>, byId: ReadonlyMap<string, Row>) {
   return new Map([...selection.keys()].map(id => {
     const row = byId.get(id);
-    if (row === undefined) return [id, { answer: 'gone' as const, key: undefined }] as const;
+    if (row === undefined) return [id, { answer: 'gone' as const, key: { ok: true, value: undefined } as ReadKey }] as const;
     // A throwing check is reported per row by the run itself.
     let answer: null | string | 'gone' | undefined;
     try { answer = action.canSend(row); } catch { answer = undefined; }
-    let key: string | undefined;
-    try { key = action.rowConfirmKey?.(row); } catch { key = undefined; }
-    return [id, { answer, key }] as const;
+    return [id, { answer, key: readRowConfirmKey(action, row) }] as const;
   }));
 }
 
@@ -232,12 +238,11 @@ export function BatchActionBar<Row, Request>({
     activeRun.current = null;
     active.unlock();
     if (!active.wait || !active.onLeaveDuringWait) return;
-    const { succeeded, failures, unknowns } = summarize(active.wait.records);
+    const { succeeded, failures, unknowns, combined } = summarize(active.wait.records);
     if (active.separateUnknown) {
       if (succeeded > 0 || failures.length > 0 || unknowns.length > 0) active.onLeaveDuringWait(succeeded, failures, unknowns);
-    } else {
-      const combined = [...failures, ...unknowns];
-      if (succeeded > 0 || combined.length > 0) active.onLeaveDuringWait(succeeded, combined);
+    } else if (succeeded > 0 || combined.length > 0) {
+      active.onLeaveDuringWait(succeeded, combined);
     }
   }, []);
   useLayoutEffect(() => {
@@ -284,19 +289,36 @@ export function BatchActionBar<Row, Request>({
     return target.reason === 'forbidden' ? undefined : enteredReason?.trim() || undefined;
   }
 
-  async function ask(target: BatchAction<Row, Request>, enteredReason: string) {
+  async function askApproval(
+    target: BatchAction<Row, Request>,
+    askedSelection: ReadonlyMap<string, string | undefined>,
+    liveSelectionFor: (live: typeof current) => ReadonlyMap<string, string | undefined>,
+    confirmReason: string | undefined,
+    focusOnRefusal: () => HTMLButtonElement | null | undefined,
+    onApproved: (
+      live: typeof current,
+      liveTarget: BatchAction<Row, Request>,
+      approvedSet: ReadonlySet<string>,
+      confirmed: ConfirmedSnapshot,
+    ) => void,
+  ) {
     if (activeRun.current || held.current || selection.size === 0) return;
     const question = {};
     held.current = question;
     setNote(null);
-    const asked = sendAnswers(target, selection, byId);
-    const askedRows = [...selection.keys()].flatMap(id => {
+    const asked = sendAnswers(target, askedSelection, byId);
+    const askedRows: Row[] = [];
+    const askedRowIds = new Set<string>();
+    for (const id of askedSelection.keys()) {
       const row = byId.get(id);
-      return row === undefined ? [] : [row];
-    });
+      if (row !== undefined) {
+        askedRows.push(row);
+        askedRowIds.add(id);
+      }
+    }
     let answer: boolean | readonly string[] = false;
     try {
-      answer = (await target.confirm?.(askedRows, sharedReasonOf(target, enteredReason))) ?? false;
+      answer = (await target.confirm?.(askedRows, confirmReason)) ?? false;
     } catch {
       // A dialog that failed or was torn down did not say yes.
     }
@@ -307,32 +329,85 @@ export function BatchActionBar<Row, Request>({
     if (approved) {
       const live = latest.current;
       const liveTarget = live.actions.find(item => item.id === target.id);
-      const answers = liveTarget && sendAnswers(liveTarget, live.selection, live.byId);
+      const answers = liveTarget && sendAnswers(liveTarget, liveSelectionFor(live), live.byId);
       const sameAction = liveTarget !== undefined && liveTarget.confirmKey === target.confirmKey;
       const sameRows = answers !== undefined && answers.size === asked.size && [...asked].every(([id, prev]) => {
         const next = answers.get(id);
-        return next !== undefined && next.answer === prev.answer && next.key === prev.key;
+        return next !== undefined && next.answer === prev.answer && keysMatch(prev.key, next.key);
       });
-      const validSubset = approvedIds === null || approvedIds.every(id => asked.has(id));
+      const validSubset = approvedIds === null || approvedIds.every(id => askedRowIds.has(id));
       if (sameAction && sameRows && validSubset) {
-        const confirmed: ConfirmedSnapshot | undefined = target.confirmKey !== undefined || target.rowConfirmKey !== undefined
-          ? {
-              actionKey: target.confirmKey,
-              rowKeys: new Map([...asked].map(([id, entry]) => [id, entry.key])),
-              changedMessage: t('changedWhileAsking'),
-            }
-          : undefined;
-        void live.execute(liveTarget, 'new', enteredReason, undefined, {
-          approvedIds: approvedIds ? new Set(approvedIds) : undefined,
-          confirmed,
-        });
+        const approvedSet = approvedIds ? new Set(approvedIds) : askedRowIds;
+        const confirmed: ConfirmedSnapshot = {
+          actionKey: target.confirmKey,
+          rowKeys: new Map([...approvedSet].map(id => [id, asked.get(id)?.key ?? { ok: false }])),
+          changedMessage: t('changedWhileAsking'),
+        };
+        onApproved(live, liveTarget, approvedSet, confirmed);
         return;
       }
       setNote(t('changedWhileAsking'));
     }
-    const button = actionButtonRefs.current.get(target.id);
+    const button = focusOnRefusal();
     if (button && !button.disabled) button.focus();
     else summaryRef.current?.focus();
+  }
+
+  function ask(target: BatchAction<Row, Request>, enteredReason: string) {
+    return askApproval(
+      target,
+      selection,
+      live => live.selection,
+      sharedReasonOf(target, enteredReason),
+      () => actionButtonRefs.current.get(target.id),
+      (live, liveTarget, approvedSet, confirmed) => {
+        void live.execute(liveTarget, 'new', enteredReason, undefined, {
+          approvedIds: approvedSet,
+          confirmed,
+        });
+      },
+    );
+  }
+
+  function retryFailed(target: BatchAction<Row, Request>, mode: RunMode, batch: Batch<Request>) {
+    if (activeRun.current || held.current || selection.size === 0) return;
+    const retriedFailed = settledAttempts(batch.records).filter(attempt =>
+      attempt.state === 'settled-failed' && selection.has(attempt.rowId) && byId.has(attempt.rowId));
+    if (!target.confirm || retriedFailed.length === 0) {
+      void execute(target, mode, undefined, batch.records, { confirmed: batch.confirmed });
+      return;
+    }
+    const approved = batch.confirmed;
+    const matchesApproval = approved !== undefined
+      && target.confirmKey === approved.actionKey
+      && retriedFailed.every(attempt => {
+        const row = byId.get(attempt.rowId);
+        return row !== undefined && keysMatch(approved.rowKeys.get(attempt.rowId), readRowConfirmKey(target, row));
+      });
+    if (matchesApproval) {
+      void execute(target, mode, undefined, batch.records, { confirmed: approved });
+      return;
+    }
+    const retriedSelection = new Map(retriedFailed.map(attempt => [attempt.rowId, selection.get(attempt.rowId)] as const));
+    return askApproval(
+      target,
+      retriedSelection,
+      live => new Map([...retriedSelection.keys()].filter(id => live.selection.has(id)).map(id => [id, live.selection.get(id)] as const)),
+      retriedFailed[0]?.reason,
+      () => retryRef.current,
+      (live, liveTarget, approvedSet, confirmed) => {
+        const retryIds = new Set(approvedSet);
+        if (mode === 'retry') {
+          for (const attempt of settledAttempts(batch.records)) {
+            if (attempt.state === 'sent-unknown' && live.selection.has(attempt.rowId)) retryIds.add(attempt.rowId);
+          }
+        }
+        void live.execute(liveTarget, mode, undefined, batch.records, {
+          approvedIds: retryIds,
+          confirmed,
+        });
+      },
+    );
   }
 
   async function undoSucceeded() {
@@ -382,9 +457,27 @@ export function BatchActionBar<Row, Request>({
       ? new Map([...selection].filter(([id]) => approvedIds.has(id)))
       : selection;
     if (runSelection.size === 0) return;
-    setNote(null);
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
-    const planned = planRun(runSelection, prior, sharedReason, mode);
+    let effectiveSelection = runSelection;
+    let skippedMismatchedUnknown = false;
+    if (mode === 'new') {
+      const filtered = new Map<string, string | undefined>();
+      for (const [id, label] of runSelection) {
+        const existing = prior.get(id);
+        if (existing?.state === 'sent-unknown' && existing.confirmKey !== target.confirmKey) {
+          skippedMismatchedUnknown = true;
+          continue;
+        }
+        filtered.set(id, label);
+      }
+      effectiveSelection = filtered;
+    }
+    if (effectiveSelection.size === 0) {
+      if (skippedMismatchedUnknown) setNote(t('unknownFirst'));
+      return;
+    }
+    setNote(skippedMismatchedUnknown ? t('unknownFirst') : null);
+    const planned = planRun(effectiveSelection, prior, sharedReason, mode, target.confirmKey);
     const controller = new AbortController();
     const unlock = () => onRunChange?.(null);
     const succeededBefore = mode === 'new' ? 0 : summarize(prior).succeeded;
@@ -397,7 +490,7 @@ export function BatchActionBar<Row, Request>({
       actionId: target.id, records: planned, signal: controller.signal, getLive: () => latest.current,
       onRowsSucceeded, unexpected: t('unexpected'), confirmed: options?.confirmed,
       onWait: (seconds, records) => {
-        const batch = { actionId: target.id, records: new Map(records) };
+        const batch = { actionId: target.id, records: new Map(records), confirmed: options?.confirmed };
         run.wait = batch;
         setPhase({ kind: 'waiting', seconds, batch });
       },
@@ -410,7 +503,7 @@ export function BatchActionBar<Row, Request>({
     setConfirmations(ledger => rememberConfirmations(ledger, target.id, records));
     activeRun.current = null;
     unlock();
-    setPhase({ kind: 'idle', batch: { actionId: target.id, records } });
+    setPhase({ kind: 'idle', batch: { actionId: target.id, records, confirmed: options?.confirmed } });
     const unavailable = Array.from(records.values())
       .filter(attempt => attempt.state === 'dropped-before-send')
       .map(attempt => attempt.rowId);
@@ -440,7 +533,7 @@ export function BatchActionBar<Row, Request>({
       if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
       if (succeeded > 0 || failures.length > 0 || unknowns.length > 0) {
         const settled = settledAttempts(wait.records);
-        batch = { actionId: wait.actionId, records: new Map(settled.map(attempt => [attempt.rowId, attempt])) };
+        batch = { actionId: wait.actionId, records: new Map(settled.map(attempt => [attempt.rowId, attempt])), confirmed: wait.confirmed };
       }
     }
     setPhase({ kind: 'idle', batch });
@@ -545,7 +638,7 @@ export function BatchActionBar<Row, Request>({
   const failures = report
     ? (inSelectionBar
       ? (report.failures.length > 0 ? report.failures : null)
-      : (report.failures.length > 0 || report.unknowns.length > 0 ? [...report.failures, ...report.unknowns] : null))
+      : (report.combined.length > 0 ? report.combined : null))
     : null;
   const unknowns = inSelectionBar && report && report.unknowns.length > 0 ? report.unknowns : null;
   const failureList = failures && <ul {...resultListProps} className={`space-y-1 text-sm text-accent-danger${resultScrollClass}`}>
@@ -559,12 +652,12 @@ export function BatchActionBar<Row, Request>({
   const retryButton = failures && <Button ref={managesFocus ? retryRef : undefined} type="button" variant="secondary" size="toolbar"
     disabled={pending || undoing || !retryAction || !phase.batch || !hasRetryableRows(phase.batch.records, selection, retryScope)}
     onClick={() => {
-      if (retryAction) void execute(retryAction, retryMode, undefined, phase.batch?.records);
+      if (retryAction && phase.batch) void retryFailed(retryAction, retryMode, phase.batch);
     }}>{t('retry')}</Button>;
   const confirmUnknownButton = unknowns && retryAction && <Button ref={confirmUnknownRef} type="button" variant="secondary" size="toolbar"
     disabled={pending || undoing || !phase.batch || !hasRetryableRows(phase.batch.records, selection, 'unknown')}
     onClick={() => {
-      void execute(retryAction, 'confirm-unknown', undefined, phase.batch?.records);
+      void execute(retryAction, 'confirm-unknown', undefined, phase.batch?.records, { confirmed: phase.batch?.confirmed });
     }}>
     {t('confirmAgain', { action: typeof retryAction.label === 'function' ? retryAction.label(unknowns.length) : retryAction.label })}
   </Button>;
