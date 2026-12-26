@@ -231,9 +231,9 @@ export const hwTruth: Truth = {
       counts: { 'motion-distribution': saying({ x: '회차별 (초)', y: '개수' }, { name: '개수', values: hwRuns(at, module).filter(run => within(run.at, state.days) && (!state.mark || run.id === state.mark)).map(run => run.seconds[motion] ?? NaN) }) },
     };
   },
-  chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
+  chartRows: at => ({ head: ['구간', `${place(at).motion} (초)`, '합계 (초)'], rows: ETCH.map(({ id }) => { const [row] = equipmentRows(at, { mark: id }, average); const seconds = onScreen(row?.seconds ?? NaN); return [id, seconds, seconds]; }) }),
   sources: (at, mark) => ({ head: ['EquipmentID', '하위 항목', `${place(at).motion} (초)`, '합계 (초)'], paged: true,
-    rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
+    rows: ['H1', 'H2', 'H3', 'H4'].flatMap(item => equipmentRows(at, { mark }, average).map(({ seconds }): Row => [mark, item, onScreen(seconds), onScreen(seconds)])) }),
   sheet: (at, mark) => ({ head: ['EquipmentID', ...TOTAL_HEAD], rows: totalRows(at, mark), paged: true }),
   file: at => ({ head: ['EquipmentID', ...TOTAL_HEAD.slice(0, -1), '판정', '합계 (초)'], rows: totalRows(at).map(row => [...row.slice(0, -1), UNJUDGED, row.at(-1) ?? null]) }),
   averageOfAverages: (at, days) => equipmentRows(at, { days }, (runs, motion) => mean(group(runs, run => dayOf(run.at)).map(([, daily]) => average(daily, motion)))).map(equipmentCells),

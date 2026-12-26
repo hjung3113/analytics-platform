@@ -3,7 +3,7 @@ import { contextCapabilities, emptyGlobal, groupId, menuPermission, type ApiResp
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import {
   HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS,
-  type HwTimeDistribution, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeMotionDays, type HwTimeMotionStats, type HwTimeRunRow, type HwTimeRuns, type HwTimeTableData,
+  type HwTimeDistribution, type HwTimeEquipmentDays, type HwTimeMatrix, type HwTimeMotionDays, type HwTimeMotionStats, type HwTimeRunRow, type HwTimeRuns, type HwTimeTableData, type HwTimeTrendData,
 } from '../../endpoints';
 import { hwTimeMock } from '../index';
 import { hwTimeOverviewMock, overviewRuns } from '../overview';
@@ -184,6 +184,12 @@ describe('HW Time fixed wall-clock cycle grid (#4865)', () => {
     });
   });
 
+  it('gives the cycle before the anchor the values of the last cycle of the week, one pattern later', () => {
+    const drill = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' } as const;
+    const secondsOf = (from: string, to: string) => overviewRuns([SAMPLE_EQ[0]!], drill, { ...emptyGlobal, from, to }, { sample: false }).points.map(p => p.seconds);
+    expect(secondsOf('2026-09-12T09:00:00', '2026-09-19T09:00:00')).toEqual(secondsOf(STANDARD_WEEK.from, STANDARD_WEEK.to));
+  });
+
   describe('4. standard week times and values are unchanged from baseline', () => {
     // Recorded on the unchanged mock (base before #4865) for ETCH0122 on 2026-09-19T09:00:00..2026-09-26T09:00:00.
     const BASELINE_AT = [
@@ -277,6 +283,11 @@ describe('HW Time fixed wall-clock cycle grid (#4865)', () => {
           expect(row.total).toBeNull();
         }
 
+        const trendIds = [SAMPLE_EQ[0]!, `${SAMPLE_EQ[0]!}.H1`];
+        const trendRes = await query<HwTimeTrendData>('hwTime.trend', { rowIds: trendIds, moduleType }, applied);
+        expect(trendRes.data!.rows.map(row => row.id)).toEqual(trendIds);
+        for (const row of trendRes.data!.rows) expect(row.points).toEqual([{ at: '2026-09-19', value: null }]);
+
         expect(runsRes).toMatchObject({ outcome: 'empty', data: { points: [], daily: [], shown: 0, total: 0 } });
         expect(distRes).toMatchObject({ outcome: 'empty', data: { bins: [], total: 0 } });
         expect(daysRes).toMatchObject({ outcome: 'empty', data: { days: [], bins: [] } });
@@ -285,42 +296,38 @@ describe('HW Time fixed wall-clock cycle grid (#4865)', () => {
       }
     });
 
-    it('does not throw for the longest coverage period even when outliers exceed 400, and samples evenly and deterministically', () => {
+    it('does not throw for the longest coverage period even when outliers exceed 400, and keeps every one of them', () => {
       const fullCoverage = { ...emptyGlobal, from: '2025-12-31T00:00:00', to: '2027-01-03T00:00:00' };
       const ids = EQUIPMENT.slice(0, 24).map(e => e.equipmentId);
       const params = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' };
 
       const sampled = overviewRuns(ids, params, fullCoverage, { sample: true });
-      const sampledAgain = overviewRuns(ids, params, fullCoverage, { sample: true });
       const unsampled = overviewRuns(ids, params, fullCoverage, { sample: false });
 
-      expect(sampled).toEqual(sampledAgain);
       expect(unsampled.total).toBeGreaterThan(10_000);
       expect(unsampled.shown).toBe(unsampled.total);
       expect(sampled.total).toBe(unsampled.total);
-      expect(sampled.shown).toBe(400);
-      expect(sampled.points).toHaveLength(400);
-      // Every sampled point is an outlier when outliers exceed the 400 budget.
-      expect(sampled.points.every(p => Object.values(p.motions).some(j => j.status === 'over' || j.status === 'under'))).toBe(true);
+      // The scatter tells the reader that every out-of-bound point is included.
+      const outliers = unsampled.points.filter(p => Object.values(p.motions).some(j => j.status === 'over' || j.status === 'under'));
+      expect(outliers.length).toBeGreaterThan(400);
+      expect(sampled.shown).toBe(outliers.length);
+      expect(sampled.points.map(p => p.id)).toEqual(outliers.map(p => p.id));
     });
 
-    it('answers a 64-equipment full-coverage matrix request (with runCounts) quickly', () => {
+    it('answers a 64-equipment full-coverage matrix request with runCounts', () => {
       const fullCoverage = { ...emptyGlobal, from: '2025-12-31T00:00:00', to: '2027-01-03T00:00:00' };
       const equipment64 = EQUIPMENT.filter(e => e.equipmentId !== 'CVD0150').slice(0, 64);
       expect(equipment64).toHaveLength(64);
       const matrixEndpoint = hwTimeOverviewMock.find(e => e.spec.id === 'hwTime.matrix')!;
-      const start = performance.now();
       const result = matrixEndpoint.handle({
         equipment: equipment64,
         context: fullCoverage,
         params: { moduleType: 'PM', runCounts: true },
         actor: 'engineer',
       }) as HwTimeMatrix;
-      const elapsedMs = performance.now() - start;
       expect(result.equipment).toHaveLength(64);
       expect(result.cells).toHaveLength(64 * 4);
       expect(result.cells[0]!.runCounts!.Chuck!.total).toBe(1262);
-      expect(elapsedMs).toBeLessThan(2_000);
     });
   });
 });

@@ -170,12 +170,14 @@ function validateTrend(rowIds: string[]): string | null {
 /**
  * A sub-item's daily total over all Modules and Motions: the latest day equals its L1 total (the measured values summed, as the
  * table shows them per Module), earlier days vary deterministically within ±15% so a trend reads next to the table value.
+ Without any measured value every day is null.
  */
-function subItemTrend(seed: number, total: number, days: number): number[] {
+function subItemTrend(seed: number, total: number | null, days: number): (number | null)[] {
   // Anchor the existing sample values to the end of the period, even when earlier days are added.
   const originalLastDayIndex = 7;
   const variationSteps = 301;
   return Array.from({ length: days }, (_, dayIndex) => {
+    if (total === null) return null;
     const daysBeforeLast = days - 1 - dayIndex;
     if (daysBeforeLast === 0) return total;
     const step = (seed * 37 + (originalLastDayIndex - daysBeforeLast) * 53) % variationSteps;
@@ -184,17 +186,16 @@ function subItemTrend(seed: number, total: number, days: number): number[] {
 }
 
 /** A sub-item id gives its own daily values; an equipment id gives their per-day sum over H1–H4. */
-function trendValues(id: string, type: HwTimeModuleType, days: number, context: Pick<GlobalContext, 'from' | 'to'>): number[] {
+function trendValues(id: string, type: HwTimeModuleType, days: number, context: Pick<GlobalContext, 'from' | 'to'>): (number | null)[] {
   const [equipmentId, subItem] = id.split('.H');
   const equipmentSeed = numberOf(equipmentId!) * SUB_ITEM_IDS.length;
   const modules = type.modules.map(module => subItemJudgements(equipmentId!, module, type, context));
   const indices = subItem === undefined ? SUB_ITEM_IDS.map((_, index) => index) : [Number(subItem) - 1];
   const items = indices.map(index => {
-    const measured = modules.flatMap(judgements => Object.values(judgements[index]!));
-    const total = measured.reduce((sum, motion) => sum + (motion.value ?? 0), 0);
-    return subItemTrend(equipmentSeed + index, total, days);
+    const measured = modules.flatMap(judgements => Object.values(judgements[index]!)).flatMap(motion => motion.value ?? []);
+    return subItemTrend(equipmentSeed + index, completeSum(measured), days);
   });
-  return items[0]!.map((_, dayIndex) => items.reduce((sum, item) => sum + item[dayIndex]!, 0));
+  return items[0]!.map((_, dayIndex) => completeSum(items.map(item => item[dayIndex]!)));
 }
 
 const MAX_SYNTHETIC_TREND_DAYS = 366;

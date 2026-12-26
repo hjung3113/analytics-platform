@@ -279,7 +279,7 @@ function runPopulation(ids: readonly string[], params: HwTimeRunParams, context:
   return source.filter(point => (!params.verdict || point.judgement.status === params.verdict) && (!params.date || point.at.slice(0, 10) === params.date));
 }
 
-/** Server sample retains outliers of every aligned Motion while they fit the budget, and samples them evenly when they exceed it. */
+/** The sample keeps every outlier of every aligned Motion, as the screen says, even past the budget; other points fill what is left of it. */
 export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext, { sample }: { sample: boolean }): HwTimeRuns {
   const bounds = htmBounds(params.moduleType, params.drillMotion);
   const points = runPopulation(ids, params, context);
@@ -287,15 +287,10 @@ export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, co
   let shown = points;
   if (sample && points.length > SAMPLE_LIMIT) {
     const mandatory = points.filter(outside);
-    const picked = new Set<string>();
-    if (mandatory.length > SAMPLE_LIMIT) {
-      for (let i = 0; i < SAMPLE_LIMIT; i++) picked.add(mandatory[Math.floor(i * mandatory.length / SAMPLE_LIMIT)]!.id);
-    } else {
-      const normal = points.filter(point => !outside(point));
-      const slots = SAMPLE_LIMIT - mandatory.length;
-      for (const point of mandatory) picked.add(point.id);
-      for (let i = 0; i < slots; i++) picked.add(normal[Math.floor(i * normal.length / slots)]!.id);
-    }
+    const normal = points.filter(point => !outside(point));
+    const slots = SAMPLE_LIMIT - mandatory.length;
+    const picked = new Set(mandatory.map(point => point.id));
+    for (let i = 0; i < slots; i++) picked.add(normal[Math.floor(i * normal.length / slots)]!.id);
     shown = points.filter(point => picked.has(point.id));
   }
   return { points: shown, daily: dailyMeans(points, params), shown: shown.length, total: points.length,
