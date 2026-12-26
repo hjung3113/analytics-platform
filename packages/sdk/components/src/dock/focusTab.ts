@@ -19,22 +19,42 @@ const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HT
 
 /**
  * Focuses what `find` returns once the engine or host has drawn it and it is visible: a changed tree is laid out a moment later, and a tab
- * may be rebuilt or moved to another group meanwhile. Retries every 30 ms for about 300 ms while `alive`, then gives up.
+ * may be rebuilt or moved to another group meanwhile. Retries every 30 ms for about 300 ms while `alive`, then gives up. Any focus move that
+ * is not the dock's own (`isProgrammaticFocus`) ends the hand-off so a late timer never takes back focus the user moved.
  */
-function focusWhenDrawn(find: () => HTMLElement | null | undefined, focus: (element: HTMLElement) => void, alive: () => boolean = () => true, done?: () => void): () => void {
+function focusWhenDrawn(
+  find: () => HTMLElement | null | undefined,
+  focus: (element: HTMLElement) => void,
+  alive: () => boolean = () => true,
+  done?: () => void,
+  ignoreFocus?: (target: EventTarget | null) => boolean,
+): () => void {
   let tries = 0;
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    document.removeEventListener('focusin', onFocus, true);
+    done?.();
+  };
+  function onFocus(event: FocusEvent) {
+    if (!isProgrammaticFocus() && !ignoreFocus?.(event.target)) finish();
+  }
   const attempt = () => {
-    if (!alive()) { done?.(); return; }
+    if (finished) return;
+    if (!alive()) { finish(); return; }
     const element = find();
     if (element?.isConnected && !element.closest('[inert], [hidden]')) {
       programmaticFocus(() => { focus(element); });
-      done?.();
+      finish();
     } else if (++tries < 10) timer = setTimeout(attempt, 30);
-    else done?.();
+    else finish();
   };
+  document.addEventListener('focusin', onFocus, true);
   timer = setTimeout(attempt, 0);
-  return () => clearTimeout(timer);
+  return finish;
 }
 
 /**
@@ -71,8 +91,8 @@ export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined,
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */
-export function focusSoon(find: () => HTMLElement | null | undefined): void {
-  focusWhenDrawn(find, element => { element.focus(); });
+export function focusSoon(find: () => HTMLElement | null | undefined, ignoreFocus?: (target: EventTarget | null) => boolean): void {
+  focusWhenDrawn(find, element => { element.focus(); }, undefined, undefined, ignoreFocus);
 }
 
 const shown = (element: Element | null | undefined): element is HTMLElement =>
@@ -91,14 +111,9 @@ export function focusRevealedTab(root: HTMLElement, panelId: string) {
     if (activeWatch !== stop) return;
     activeWatch = null;
     cancelRetry?.();
-    document.removeEventListener('focusin', onFocus, true);
     USER_SCROLL_INPUT.forEach(type => document.removeEventListener(type, stop, true));
   };
-  function onFocus() {
-    if (!isProgrammaticFocus()) stop();
-  }
   activeWatch = stop;
-  document.addEventListener('focusin', onFocus, true);
   USER_SCROLL_INPUT.forEach(type => document.addEventListener(type, stop, { capture: true, passive: true }));
   cancelRetry = focusWhenDrawn(() => {
     const tab = workspaceTab(root, panelId);
