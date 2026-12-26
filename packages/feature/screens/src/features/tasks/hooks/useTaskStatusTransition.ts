@@ -52,6 +52,8 @@ type Delta = {
   openKey: QueryKey | null;
   openPrevious: { item: TaskDto; index: number } | null;
   detailKey: QueryKey | null;
+  /** The server answered a read of the detail while the save was under way. */
+  detailReread: boolean;
   readKeys: QueryKey[];
 };
 
@@ -269,6 +271,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
             });
           }
           if (delta.detailKey && hashKey(delta.detailKey) === key) {
+            delta.detailReread = true;
             client.setQueryData<TaskDetailDto>(delta.detailKey, (old) => {
               if (!old) return old;
               delta.previous = stripDetail(old);
@@ -368,6 +371,7 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         openKey: null,
         openPrevious: null,
         detailKey: null,
+        detailReread: false,
         readKeys: [['task', task.id]],
       };
       if (!isSessionCurrent()) return delta;
@@ -471,11 +475,14 @@ export function useTaskStatusTransition(caches: TaskBoardCaches, scopeKey = '') 
         return;
       }
       if (context) pendingDeltas.current.delete(context);
-      // The save settles only what it wrote. The rest of the detail, a source VOC among it, belongs to the reads: this answer can come
-      // after a later read that shows less.
+      // The answer of the save is a whole detail, and usually the newest: it may show less than the one before. After a read that came
+      // while the save was under way it is the older one, and then it settles only what the save wrote.
       const detail = context?.detailKey ? client.getQueryData<TaskDetailDto>(context.detailKey) : undefined;
       if (context?.detailKey && detail && Date.parse(detail.updated_at) <= Date.parse(data.updated_at)) {
-        client.setQueryData<TaskDetailDto>(context.detailKey, { ...detail, status: data.status, updated_at: data.updated_at });
+        client.setQueryData<TaskDetailDto>(
+          context.detailKey,
+          context.detailReread ? { ...detail, status: data.status, updated_at: data.updated_at } : data,
+        );
       }
       void invalidateRecovery(client);
     },
