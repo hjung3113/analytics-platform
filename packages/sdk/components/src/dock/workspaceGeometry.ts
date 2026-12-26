@@ -3,7 +3,7 @@ import { DEFAULT_MIN_PANEL_SIZE } from './dockTypes';
 import { locate, type FreeNode, type Layout } from './engine/tree';
 
 export const WORKSPACE_ID = /^[a-z][a-z0-9._-]{0,63}$/;
-export const WORKSPACE_PANEL_ID = /^[a-z][a-z0-9._-]{0,1023}$/;
+export const WORKSPACE_PANEL_ID = /^[a-z][A-Za-z0-9._-]{0,1023}$/;
 export const ROW_MIN_HEIGHT = 200;
 export const NEW_ROW_HEIGHT = 360;
 
