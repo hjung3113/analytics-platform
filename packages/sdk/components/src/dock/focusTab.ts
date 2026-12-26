@@ -1,5 +1,5 @@
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
-import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
+import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
@@ -20,7 +20,7 @@ const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HT
 /**
  * Focuses what `find` returns once the engine or host has drawn it and it is visible: a changed tree is laid out a moment later, and a tab
  * may be rebuilt or moved to another group meanwhile. Retries every 30 ms for about 300 ms while `alive`, then gives up. Any focus move that
- * is not the dock's own (`isProgrammaticFocus`) ends the hand-off so a late timer never takes back focus the user moved.
+ * is not the dock's own recovery (`isRecoveryFocus`) ends the hand-off so a late timer never takes back focus the user moved.
  */
 function focusWhenDrawn(
   find: () => HTMLElement | null | undefined,
@@ -40,14 +40,14 @@ function focusWhenDrawn(
     done?.();
   };
   function onFocus(event: FocusEvent) {
-    if (!isProgrammaticFocus() && !ignoreFocus?.(event.target)) finish();
+    if (!isRecoveryFocus() && !ignoreFocus?.(event.target)) finish();
   }
   const attempt = () => {
     if (finished) return;
     if (!alive()) { finish(); return; }
     const element = find();
     if (element?.isConnected && !element.closest('[inert], [hidden]')) {
-      programmaticFocus(() => { focus(element); });
+      programmaticFocus(() => { focus(element); }, 'recovery');
       finish();
     } else if (++tries < 10) timer = setTimeout(attempt, 30);
     else finish();
@@ -91,8 +91,13 @@ export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined,
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */
-export function focusSoon(find: () => HTMLElement | null | undefined, ignoreFocus?: (target: EventTarget | null) => boolean): void {
-  focusWhenDrawn(find, element => { element.focus(); }, undefined, undefined, ignoreFocus);
+export function focusSoon(
+  find: () => HTMLElement | null | undefined,
+  ignoreFocus?: (target: EventTarget | null) => boolean,
+  alive?: () => boolean,
+  done?: () => void,
+): () => void {
+  return focusWhenDrawn(find, element => { element.focus(); }, alive, done, ignoreFocus);
 }
 
 const shown = (element: Element | null | undefined): element is HTMLElement =>
@@ -181,10 +186,10 @@ export function keepFocusAfterPanelAdd(trigger: HTMLElement, panelId: string, on
     if (!root?.isConnected) { unavailable(); return; }
     if (lost()) {
       const again = current();
-      if (shown(again)) programmaticFocus(() => { again.focus({ preventScroll: true }); });
+      if (shown(again)) programmaticFocus(() => { again.focus({ preventScroll: true }); }, 'recovery');
       else if (covered() || tries === 19) {
         const tab = workspaceTab(root, panelId);
-        if (shown(tab)) { stop(); programmaticFocus(() => { focusRevealing(tab, root, root.dataset.workspaceMode === 'stack'); }); return; }
+        if (shown(tab)) { stop(); programmaticFocus(() => { focusRevealing(tab, root, root.dataset.workspaceMode === 'stack'); }, 'recovery'); return; }
       }
     }
     if (++tries < 20) timer = setTimeout(attempt, 30);
@@ -217,13 +222,13 @@ const menuClaims = new WeakMap<Element, { panelId: string; release: () => void }
 export function returnToGroupMenu(trigger: HTMLElement, layout: Element, panelId: string): boolean {
   const menu = shown(trigger) ? trigger : groupMenu(layout, panelId);
   if (!shown(menu)) return false;
-  programmaticFocus(() => { menu.focus({ preventScroll: true }); });
+  programmaticFocus(() => { menu.focus({ preventScroll: true }); }, 'recovery');
   if (document.activeElement !== menu) return false;
   menuClaims.get(layout)?.release();
-  // The engine's own focus moves and focus on this group's (new) menu keep the claim.
+  // The engine's own recovery focus moves and focus on this group's (new) menu keep the claim.
   const onFocus = (event: FocusEvent) => {
     const target = event.target;
-    if (isProgrammaticFocus()) return;
+    if (isRecoveryFocus()) return;
     if (target instanceof HTMLElement && target.matches('[data-dock-group-menu]') && target.closest('[data-dock-group-actions]')?.getAttribute('data-dock-active') === panelId) return;
     release();
   };

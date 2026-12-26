@@ -67,20 +67,23 @@ describe('command focus hand-offs respect user focus moves (#4831)', () => {
     'removes its focusin listener when the hand-off ends (%s)',
     end => {
       vi.useFakeTimers();
-      const added = new Set<EventListenerOrEventListenerObject>();
+      const added = new Map<EventListenerOrEventListenerObject, boolean>();
       const realAdd = document.addEventListener.bind(document);
       const realRemove = document.removeEventListener.bind(document);
+      const captureOf = (options?: boolean | AddEventListenerOptions) =>
+        typeof options === 'boolean' ? options : Boolean(options?.capture);
       vi.spyOn(document, 'addEventListener').mockImplementation((type, listener, options) => {
-        if (type === 'focusin' && listener) added.add(listener);
+        if (type === 'focusin' && listener) added.set(listener, captureOf(options));
         realAdd(type, listener, options);
       });
       vi.spyOn(document, 'removeEventListener').mockImplementation((type, listener, options) => {
-        if (type === 'focusin' && listener) added.delete(listener);
+        if (type === 'focusin' && listener && added.get(listener) === captureOf(options)) added.delete(listener);
         realRemove(type, listener, options);
       });
 
       const { root, tab, other } = mountTabs(end === 'gave up' ? ['a'] : ['a', 'b']);
       const cancel = focusTabSoon(() => root, 'b');
+      expect(added.size).toBe(1);
       if (end === 'focused') {
         vi.advanceTimersByTime(5);
         expect(document.activeElement).toBe(tab('b'));

@@ -858,14 +858,31 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     else edgeButtons.current.delete(id);
   }, []);
   const focusEdge = useCallback((id: string, pressed?: EventTarget | null) => {
-    let consumed = false;
+    const alive = () => root.current?.isConnected === true;
+    if (!(pressed instanceof Node)) {
+      focusSoon(() => edgeButtons.current.get(id), undefined, alive);
+      return;
+    }
+    let exempt = true;
+    const expire = () => {
+      if (!exempt) return;
+      exempt = false;
+      document.removeEventListener('pointercancel', expire, true);
+      document.removeEventListener('pointerdown', expire, true);
+      document.removeEventListener('keydown', expire, true);
+    };
+    document.addEventListener('pointercancel', expire, true);
+    document.addEventListener('pointerdown', expire, true);
+    document.addEventListener('keydown', expire, true);
     focusSoon(
       () => edgeButtons.current.get(id),
-      pressed instanceof Node ? target => {
-        if (consumed || !(target instanceof Node) || !target.contains(pressed)) return false;
-        consumed = true;
+      target => {
+        if (!exempt || !(target instanceof Node) || !target.contains(pressed)) return false;
+        expire();
         return true;
-      } : undefined,
+      },
+      alive,
+      expire,
     );
   }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
