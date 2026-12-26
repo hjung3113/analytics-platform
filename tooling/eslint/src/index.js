@@ -801,6 +801,8 @@ export const featureBridgePreset = [
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/FeatureBridge.tsx']),
   // The session bridge checks host generation before its own layout effect can apply a session notice.
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/session.ts']),
+  // The seam's `useNavigate` passes on the host-only `guard`: closing a detail whose row left the list asks about unsaved text first (ADR-0115, #4801).
+  testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/links.tsx']),
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [TEST_ENTRY_SUBPATH, HOST_ENTRY_SUBPATH], ['src/feature/__tests__/session.test.tsx']),
   {
     files: ['src/pages/**/*.{ts,tsx}'],

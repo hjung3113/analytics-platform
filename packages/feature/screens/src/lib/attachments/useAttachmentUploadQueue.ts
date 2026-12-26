@@ -39,6 +39,18 @@ export interface UseAttachmentUploadQueueOptions {
    * in flight) and a row that failed both stay, so nothing is silently lost.
    */
   resetToken?: number;
+  /**
+   * #4801: when paired with `resetToken`, drops only the `uploaded` rows whose
+   * `serverId` was actually linked by the completed post, preserving any newer
+   * files uploaded while the post was in flight.
+   */
+  resetServerIds?: readonly string[];
+  /**
+   * #4801: bump this when the user discards a draft. Aborts every running upload,
+   * drops all rows (uploading, uploaded, error), and ignores any late responses
+   * from the discarded generation. Kept separate from `resetToken`.
+   */
+  discardToken?: number;
 }
 
 function mintRowId(): string {
@@ -58,6 +70,8 @@ export function useAttachmentUploadQueue({
   onErrorCountChange,
   notifyError,
   resetToken,
+  resetServerIds,
+  discardToken,
 }: UseAttachmentUploadQueueOptions = {}) {
   const [rows, setRows] = React.useState<AttachmentUploadQueueRow[]>([]);
   const [dragOver, setDragOver] = React.useState(false);
@@ -119,18 +133,40 @@ export function useAttachmentUploadQueue({
 
   // #354: the parent bumps resetToken after a successful post. Rows that are
   // still uploading or that errored are kept — only the linked ones go away.
+  // When resetServerIds is provided (#4801), only those linked ids are dropped
+  // so a file uploaded while the post was in flight stays.
   // Dropping them re-runs the uploadedIds effect above, so the parent's
   // attachment id list clears through the same onChange path as any other edit.
+  const lastResetTokenRef = React.useRef(resetToken);
   React.useEffect(() => {
-    if (resetToken === undefined) return;
+    if (resetToken === undefined || lastResetTokenRef.current === resetToken) return;
+    lastResetTokenRef.current = resetToken;
+    const linked = resetServerIds ? new Set(resetServerIds) : null;
+    const isLinked = (row: AttachmentUploadQueueRow) =>
+      row.state.kind === 'uploaded' && (linked === null || linked.has(row.state.serverId));
     setRows((current) =>
-      current.some((row) => row.state.kind === 'uploaded')
-        ? current.filter((row) => row.state.kind !== 'uploaded')
-        : current,
+      current.some(isLinked) ? current.filter((row) => !isLinked(row)) : current,
     );
-  }, [resetToken]);
+  }, [resetToken, resetServerIds]);
+
+  // #4801: discarding a draft empties the entire queue, aborts running uploads,
+  // and invalidates the current generation so late responses are ignored.
+  const queueGenerationRef = React.useRef(0);
+  const lastDiscardTokenRef = React.useRef(discardToken);
+  React.useLayoutEffect(() => {
+    if (discardToken === undefined || lastDiscardTokenRef.current === discardToken) return;
+    lastDiscardTokenRef.current = discardToken;
+    queueGenerationRef.current += 1;
+    setRows((current) => {
+      for (const row of current) {
+        if (row.state.kind === 'uploading') row.abort.abort();
+      }
+      return current.length === 0 ? current : [];
+    });
+  }, [discardToken]);
 
   const uploadFile = React.useCallback(async (file: File) => {
+    const generation = queueGenerationRef.current;
     const rejection = clientSideRejection(file);
     const row: AttachmentUploadQueueRow = {
       rowId: mintRowId(), file, idempotencyKey: mintIdempotencyKey(), abort: new AbortController(),
@@ -140,9 +176,11 @@ export function useAttachmentUploadQueue({
     if (rejection) throw new Error(rejection.message);
     try {
       const result = await uploadAttachment(file, { idempotencyKey: row.idempotencyKey, signal: row.abort.signal });
+      if (queueGenerationRef.current !== generation || row.abort.signal.aborted) return result;
       setRows(current => current.map(item => item.rowId === row.rowId ? { ...item, state: { kind: 'uploaded', serverId: result.id } } : item));
       return result;
     } catch (err) {
+      if (queueGenerationRef.current !== generation || row.abort.signal.aborted) throw err;
       const apiErr = err as ApiError;
       const mapped = mapHostedError(err, { lang: langRef.current });
       if (apiErr.code === 'storage.unavailable') notifyErrorRef.current(mapped.message);

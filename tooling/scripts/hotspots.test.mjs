@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered } from './hotspots.mjs';
+
+const HOTSPOTS_CLI = fileURLToPath(new URL('./hotspots.mjs', import.meta.url));
 
 const RS = '\x1e';
 
@@ -146,6 +150,7 @@ test('uncovered lists hotspots no rule path covers; a folder rule covers files u
   const rules = [{ target: 'pkg/a' }, { target: 'pkg/b/z.ts' }];
   assert.deepEqual(uncovered(files, rules).map(([file]) => file), ['pkg/ab/y.ts', 'other.ts']);
   assert.deepEqual(uncovered([['pkg/a/x.ts', {}]], [{ target: 'pkg/a/' }]), [], 'a trailing slash still covers the folder');
+  assert.deepEqual(uncovered([['pkg/a/x.ts', {}], ['pkg/c/y.ts', {}]], [{ targets: ['pkg/a/*.ts'] }, { targets: [] }]).map(([file]) => file), ['pkg/c/y.ts'], 'glob targets cover matching files and empty targets (common rules) cover none');
 });
 
 test('uncited lists rules no report names, skipping rules added after since or of unknown age', () => {
@@ -161,4 +166,74 @@ test('parseArgs reads the write and report options and refuses unknown or empty 
   assert.throws(() => parseArgs(['--days', '0']), /positive/);
   assert.throws(() => parseArgs(['--out']), /needs a value/);
   assert.throws(() => parseArgs(['--x']), /unknown/);
+});
+
+test('CLI --report keeps a moved rule original declaration date, ignores prose mentions, and reads Korean folder paths', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-cli-'));
+  const git = (args, date) => execFileSync('git', args, {
+    cwd: repo,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'test',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'test',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+      ...(date ? { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } : {}),
+    },
+  });
+  try {
+    git(['init', '-q']);
+    mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
+    mkdirSync(path.join(repo, 'packages/demo'), { recursive: true });
+    mkdirSync(path.join(repo, 'packages/예시'), { recursive: true });
+    mkdirSync(path.join(repo, 'empty-reports'), { recursive: true });
+
+    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), JSON.stringify({ files: {} }));
+    writeFileSync(path.join(repo, 'packages/demo/a.ts'), 'export const a = 1;\n');
+    // Commit 1 (before since): declare TST-01 in AGENTS.md, and only mention TST-02 in prose.
+    writeFileSync(path.join(repo, 'packages/demo/AGENTS.md'), [
+      '# Demo',
+      '',
+      'See **TST-02** in prose before it is declared.',
+      '',
+      '## Invariants',
+      '',
+      '- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`',
+    ].join('\n') + '\n');
+    writeFileSync(path.join(repo, 'packages/예시/rules.md'), [
+      '# Korean folder rules',
+      '',
+      '- **TST-03** · `packages/demo/a.ts` · keep korean path · check: `pnpm test`',
+    ].join('\n') + '\n');
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'add TST-01, prose TST-02, and Korean folder TST-03'], '2026-10-01T00:00:00Z');
+
+    // Commit 2 (after since): move TST-01 to rules.md and declare TST-02 for the first time.
+    writeFileSync(path.join(repo, 'packages/demo/AGENTS.md'), '# Demo\n');
+    writeFileSync(path.join(repo, 'packages/demo/rules.md'), [
+      '# Demo rules',
+      '',
+      '- **TST-01** · `packages/demo/a.ts` · keep a · check: `pnpm test`',
+      '- **TST-02** · `packages/demo/a.ts` · newly declared · check: `pnpm test`',
+    ].join('\n') + '\n');
+    git(['add', '.']);
+    git(['commit', '-q', '-m', 'move TST-01 and declare TST-02'], '2026-12-20T00:00:00Z');
+
+    const out = execFileSync('node', [
+      HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'empty-reports'),
+    ], {
+      cwd: repo,
+      encoding: 'utf8',
+      // A user's forced colours put escape codes into patches; the dates must not depend on them.
+      env: { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'color.ui', GIT_CONFIG_VALUE_0: 'always' },
+    });
+
+    assert.match(out, /\(2 of 3;.*1 newer rule\(s\) not judged\)/, `expected TST-01 and TST-03 uncited, TST-02 too new:\n${out}`);
+    assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
+    assert.match(out, /- \*\*TST-03\*\* · `packages\/예시\/rules\.md:3`/);
+    assert.doesNotMatch(out, /- \*\*TST-02\*\*/);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
 });

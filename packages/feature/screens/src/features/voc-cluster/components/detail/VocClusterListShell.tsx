@@ -6,7 +6,6 @@
 import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { useHostPrimaryActionTarget } from '../../../../lib/host/host-seam';
 import { ScopedListDenialCard } from '../../../../components/ScopedListDenialCard';
-import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { useVocClusterDetail } from '../../hooks/useVocClusterDetail';
 import { useVocClusterList } from '../../hooks/useVocClusterList';
 import { useMeBridge } from '../../../../lib/api/me';
@@ -25,16 +24,20 @@ import {
   useScopedEmptyListPermission,
   type ScopedEmptyListPermission,
 } from '../../../../lib/cross-system/useListDenial';
+import { useOutsideRowClose } from '../../../../lib/host/useOutsideRowClose';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import {
   Button,
+  type FormExitRef,
   ListShell,
   ListToolbar,
   type ListToolbarTab,
   ObjectRow,
   SkeletonRows,
+  requestFormExit,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import type { VocClusterDto } from '@ap/feature-shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { useState } from 'react';
 import {
@@ -185,8 +188,11 @@ export function VocClusterListShell({
    */
   primaryAction?: React.ReactNode;
   resetTabFor?: string | undefined;
-  /** `reconcile: true` = the shell dropped a selection that fell out of the visible list (not a user close). */
-  onCloseDetail: (opts?: { reconcile?: boolean }) => void;
+  /**
+   * `reconcile: true` = the shell dropped a selection that fell out of the visible list (not a user close).
+   * `guard: true` = ask first when the detail holds written text; a refused list and a Scope change close without it.
+   */
+  onCloseDetail: (opts?: { reconcile?: boolean; guard?: boolean }) => void;
   defaultToFirst?: boolean;
   /** Optional scope from the list route's `managedSystem` URL param (undefined = caller's scope union). */
   managedSystemId?: string | undefined;
@@ -197,8 +203,9 @@ export function VocClusterListShell({
     options: { onClose: () => void },
   ) => React.ReactNode | undefined;
   /** The exit request of the draft in that host's detail. */
-  leave?: LeaveDraft | undefined;
+  leave?: FormExitRef | undefined;
 }): React.ReactElement {
+  const queryClient = useQueryClient();
   const listQuery = useVocClusterList(managedSystemId);
   const clusters = listQuery.data?.items ?? [];
   const { data: me } = useMeBridge();
@@ -284,11 +291,15 @@ export function VocClusterListShell({
       onSuggestionModeChange?.(tab === 'suggestions', { preserveSelection: false });
       setActiveTab(tab);
     };
-    const selected = clusters.find((cluster) => cluster.id === selectedId) ?? selectedDetailQuery.data;
+    // While the list is not read, the open detail's own read says what the cluster is.
+    const selected =
+      clusters.find((cluster) => cluster.id === selectedId) ??
+      selectedDetailQuery.data ??
+      queryClient.getQueryData<VocClusterDto>(['voc-cluster', selectedId]);
     // The suggestions put their own panel in the place of the detail. A cluster that is not read may be hidden once it is.
     const hidesDetail =
       tab === 'suggestions' || (tab !== 'all' && (selected === undefined || !matchesTab(tab, selected)));
-    if (hidesDetail) leaveDraft(leave, change);
+    if (hidesDetail) requestFormExit(leave, change);
     else change();
   }
 
@@ -297,11 +308,16 @@ export function VocClusterListShell({
       onSelect(visibleClusters[0].id);
   }, [pauseClusterSelection, listUsable, defaultToFirst, onSelect, selectedId, visibleClusters]);
 
+  const closeOutsideRow = React.useCallback(
+    ({ guard }: { guard: boolean }) => onCloseDetail({ reconcile: true, ...(guard ? { guard } : {}) }),
+    [onCloseDetail],
+  );
+  const settleSelection = useOutsideRowClose({ selectedId, managedSystemId, close: closeOutsideRow });
   React.useEffect(() => {
     if (pauseClusterSelection || !listUsable || selectedId === null) return;
 
     if (selectedInList) {
-      if (!selectedVisibleInList) onCloseDetail({ reconcile: true });
+      settleSelection(selectedVisibleInList ? null : { system: false, filter: activeTab });
       return;
     }
 
@@ -309,12 +325,16 @@ export function VocClusterListShell({
     const outsideManagedSystem =
       managedSystemId !== undefined &&
       selectedDetailQuery.data.primary_managed_system_id !== managedSystemId;
-    if (outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.data))
-      onCloseDetail({ reconcile: true });
+    settleSelection(
+      outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.data)
+        ? { system: outsideManagedSystem, filter: activeTab }
+        : null,
+    );
   }, [
+    activeTab,
     managedSystemId,
     matchesActiveTab,
-    onCloseDetail,
+    settleSelection,
     pauseClusterSelection,
     listUsable,
     selectedDetailQuery.data,

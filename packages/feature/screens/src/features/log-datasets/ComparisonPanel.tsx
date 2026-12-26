@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { Button, FieldList, FieldRow, InfoTip, Textarea, useFormSurface } from '@ap/ui';
-import { CLASSIFICATIONS, type Classification, type ComparedItem, type Comparison, type LeaveForm, type RerunDiff, type RuleRow, type ScreenProps } from './contracts';
+import { Button, FieldList, FieldRow, InfoTip, Textarea, requestFormExit, useFormSurface, type FormExitRef } from '@ap/ui';
+import { CLASSIFICATIONS, type Classification, type ComparedItem, type Comparison, type RerunDiff, type RuleRow, type ScreenProps } from './contracts';
 import { Choice, DatasetBadge, Pager, Panel, ReadView, reviewLabel, StaleBadge, WriteError, pageSummary } from './presentation';
 import { useDatasetWrite } from './useDatasetWrite';
 import { datasetMessages as m } from './messages';
@@ -8,10 +8,10 @@ import { useHostText, type HostText } from '../../lib/host/host-text';
 
 type VisibleItem = Extract<ComparedItem, { restricted: false }>;
 const REASONS: Record<Classification, HostText> = m.comparison.reason;
-export function ComparisonPanel(props: ScreenProps & { datasetId: string; suiteRunId: string; leaveForm?: LeaveForm }) {
-  const ownForm = useRef<LeaveForm['current']>(null);
+export function ComparisonPanel(props: ScreenProps & { datasetId: string; suiteRunId: string; leaveForm?: FormExitRef }) {
+  const ownForm = useRef<FormExitRef['current']>(null);
   const leaveForm = props.leaveForm ?? ownForm;
-  const selectItem = (next: string) => { if (leaveForm.current) leaveForm.current(() => setOrdinal(next)); else setOrdinal(next); };
+  const selectItem = (next: string) => { requestFormExit(leaveForm, () => setOrdinal(next)); };
   const head = props.api.useRead<Comparison>('comparison', { suiteRunId: props.suiteRunId, page: 0, pageSize: 1 });
   const [ordinal, setOrdinal] = useState('');
   const { tx } = useHostText();
@@ -21,7 +21,7 @@ export function ComparisonPanel(props: ScreenProps & { datasetId: string; suiteR
     return selected ? <>{items.length > 1 ? <div className="max-w-sm"><Choice label={tx(m.comparison.item)} value={String(selected.ordinal)} onChange={selectItem} options={items.map(i => [String(i.ordinal), `r${i.revisionSeq} · Baseline b${i.baselineSeq}`])} /></div> : null}<ComparisonContent key={selected.ordinal} {...props} leaveForm={leaveForm} ordinal={selected.ordinal} /></> : <p role="status" className="text-sm">{tx(m.comparison.noDataset)}</p>;
   }}</ReadView>;
 }
-function ComparisonContent(props: ScreenProps & { leaveForm: LeaveForm; datasetId: string; suiteRunId: string; ordinal: number }) {
+function ComparisonContent(props: ScreenProps & { leaveForm: FormExitRef; datasetId: string; suiteRunId: string; ordinal: number }) {
   const [classification, setClassification] = useState('all');
   const [page, setPage] = useState(0);
   const query = props.api.useRead<Comparison>('comparison', { suiteRunId: props.suiteRunId, ordinal: props.ordinal, page, pageSize: 25, filters: classification === 'all' ? [] : [{ id: 'classification', op: 'in', value: [classification] }], sorting: [] });
@@ -30,7 +30,7 @@ function ComparisonContent(props: ScreenProps & { leaveForm: LeaveForm; datasetI
   // Another set of rows starts the open review again, as its re-read does.
   const [rowSet, setRowSet] = useState(0);
   const { leaveForm } = props;
-  const leave = (proceed: () => void) => { if (leaveForm.current) leaveForm.current(proceed); else proceed(); };
+  const leave = (proceed: () => void) => { requestFormExit(leaveForm, proceed); };
   const showRows = (nextClassification: string, nextPage: number) => leave(() => { setClassification(nextClassification); setPage(nextPage); setRowSet(n => n + 1); });
   function review(row: RuleRow, opener: HTMLElement) {
     const open = () => { returnFocusRef.current = opener; setReviewing(row); };
@@ -62,7 +62,7 @@ function ComparisonContent(props: ScreenProps & { leaveForm: LeaveForm; datasetI
     ] })}{reviewing && item ? <ReviewDrawer key={`${props.suiteRunId}:${reviewing.ordinal}:${reviewing.ruleId}:${rowSet}`} {...props} item={item} row={reviewing} onClose={() => setReviewing(null)} returnFocusRef={returnFocusRef} /> : null}</div>;
   }}</ReadView>;
 }
-function ReviewDrawer(props: ScreenProps & { leaveForm: LeaveForm; suiteRunId: string; item: VisibleItem; row: RuleRow; onClose(): void; returnFocusRef: React.RefObject<HTMLElement | null> }) {
+function ReviewDrawer(props: ScreenProps & { leaveForm: FormExitRef; suiteRunId: string; item: VisibleItem; row: RuleRow; onClose(): void; returnFocusRef: React.RefObject<HTMLElement | null> }) {
   const [label, setLabel] = useState('needs_review');
   const [reason, setReason] = useState('');
   const write = useDatasetWrite(props.api.useAction('reviewLabelAdd'));

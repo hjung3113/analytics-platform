@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { House } from 'lucide-react';
 import { useState, type ReactElement, type ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, usePlatform } from '@ap/kernel';
+import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { noContext, testAdapter, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
 import { addressStateId, carrySetId, groupId, spaceId, type AddressStateStore } from '@ap/contracts';
 import { useHostSeam } from '@ap/feature-screens/global-screens/core';
@@ -107,6 +107,21 @@ describe('hostLinks().useNavigate on a mounted platform', () => {
     act(() => result.current('/vocs?view=inbox&sort=x', { replace: true }));
     expect(window.location.href).toBe(url);
     expect(window.history.length).toBe(before);
+  });
+
+  it('holds a replace for unsaved text only with guard, and answers false when it did not move (#4801)', () => {
+    at('/inbox?v=1&managedSystem=ms1&focus=a');
+    const { result } = renderHook(() => {
+      useUnsavedGuard(true, { leaves: 'address', onDiscard: () => undefined });
+      return useNavigate();
+    }, { wrapper });
+    const answers: unknown[] = [];
+    act(() => { answers.push(result.current('/vocs?view=inbox', { replace: true, guard: true })); });
+    expect(new URLSearchParams(window.location.search).get('focus')).toBe('a');
+    act(() => { answers.push(result.current('/tasks?view=inbox')); });
+    act(() => { answers.push(result.current('/vocs?view=inbox', { replace: true })); });
+    expect(new URLSearchParams(window.location.search).get('focus')).toBeNull();
+    expect(answers).toEqual([false, false, true]);
   });
 });
 

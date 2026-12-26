@@ -10,6 +10,7 @@ import {
   DetailPanelSectionNav,
   FieldList,
   FieldRow,
+  type FormExitRef,
   type PanelSection,
   PanelSectionTitle,
   SkeletonBlocks,
@@ -21,7 +22,6 @@ import * as React from 'react';
 import { useState } from 'react';
 
 import { TaskRequestDraftCard } from '../../../cross-system/request-task/TaskRequestDraftCard';
-import type { LeaveDraft } from '../../../cross-system/request-task/leave-draft';
 import { vocClusterEvidenceSummaryDefault } from '../../../cross-system/request-task/evidence-summary';
 import { useConfirmCluster } from '../../hooks/useConfirmCluster';
 import { useRemoveClusterMember } from '../../hooks/useRemoveClusterMember';
@@ -85,7 +85,7 @@ export function useClusterDetailParts({
   clusterId: string;
   variant?: 'embedded' | 'standalone';
   /** Shared with the list, whose tabs can take this detail and its open Task request draft away. */
-  leave?: LeaveDraft | undefined;
+  leave?: FormExitRef | undefined;
 }): ClusterDetailParts {
   // Parts are embedded by the platform drawer; the standalone panel owns its own insets.
   const embedded = variant === 'embedded';

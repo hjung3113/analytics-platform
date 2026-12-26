@@ -35,6 +35,9 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  requestFormExit,
+  useFormSurface,
+  type FormExitRef,
 } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
@@ -60,11 +63,12 @@ export function OwnerPermissionRequestDialog({
     (managedSystems.data?.items ?? []).map((system) => [system.id, system.name]),
   );
   const [pending, setPending] = React.useState(false);
+  const exitRef = React.useRef<((proceed: () => void) => void) | null>(null);
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open && !pending) onClose();
+        if (!open && !pending) requestFormExit(exitRef, () => onClose());
       }}
     >
       <DialogContent
@@ -84,6 +88,7 @@ export function OwnerPermissionRequestDialog({
             refresh={() => query.refetch()}
             onClose={onClose}
             onPending={setPending}
+            exitRef={exitRef}
           />
         ) : (
           <>
@@ -108,6 +113,7 @@ function OwnerForm({
   refresh,
   onClose,
   onPending,
+  exitRef,
 }: {
   detail: PermissionRequestOwnerDetail;
   managedSystemNames: Record<string, string>;
@@ -116,6 +122,7 @@ function OwnerForm({
   refresh: () => Promise<unknown>;
   onClose: (options?: { removed?: boolean }) => void;
   onPending: (pending: boolean) => void;
+  exitRef?: FormExitRef;
 }) {
   const qc = useQueryClient();
   const { notifySuccess } = useHostSeam();
@@ -178,6 +185,7 @@ function OwnerForm({
         qc.setQueryData<{ requests: Array<{ id: string }> }>(permissionRequestsMineKey, (old) =>
           old ? { ...old, requests: old.requests.filter((row) => row.id !== result.id) } : old,
         );
+      markSavedRef.current();
       if (mounted.current) onClose(result.status === 'cancelled' ? { removed: true } : undefined);
       await Promise.all([
         qc.invalidateQueries({ queryKey: permissionRequestsMineKey }),
@@ -299,6 +307,27 @@ function OwnerForm({
     reason.trim() !== baseline.reason ||
     scope !== (baseline.requested_managed_system_id ?? 'workspace') ||
     expirationDraft !== baseline.requested_expiration;
+  const hasUnsaved = !mutation.isSuccess && (dirty || withdrawReason.trim().length > 0);
+  const surface = useFormSurface({
+    values: { reason, scope, expirationMode, date, withdrawReason },
+    dirty: hasUnsaved,
+    active: true,
+    modal: true,
+    onSubmit: () => {},
+    onClose: () => onClose(),
+    onRouteDiscard: () => onClose(),
+  });
+  const markSavedRef = React.useRef(surface.markSaved);
+  const requestExitRef = React.useRef(surface.requestExit);
+  React.useLayoutEffect(() => {
+    markSavedRef.current = surface.markSaved;
+    requestExitRef.current = surface.requestExit;
+  });
+  React.useLayoutEffect(() => {
+    if (!exitRef) return;
+    exitRef.current = (proceed) => requestExitRef.current(proceed);
+    return () => { exitRef.current = null; };
+  }, [exitRef]);
   // Supplementation answers the Admin question, and the answer lives in 사유:
   // a scope/expiry-only change is not an answer, so 보완 제출 stays blocked
   // until the reason differs from the baseline. 수정 keeps the general
@@ -482,7 +511,7 @@ function OwnerForm({
             data-testid="owner-request-close"
             variant="secondary"
             disabled={mutation.isPending}
-            onClick={() => onClose()}
+            onClick={() => surface.requestExit()}
           >
             {COPY.close}
           </Button>
@@ -516,6 +545,7 @@ function OwnerForm({
           ) : null}
         </DialogFooter>
       )}
+      {surface.confirmation}
     </div>
   );
 }

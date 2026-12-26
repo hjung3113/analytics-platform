@@ -1,11 +1,11 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, Input } from '@ap/ui';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, Input, requestFormExit, type FormExitRef } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { SegmentedRadio } from '../RadioGroup';
 import { QueuePanel } from './ApprovalQueue';
-import { ViewDetail, ViewRow, leaveDetail, rowHasReason, useRowElements, useVanishedLayers, type LeaveDetail } from './ViewParts';
+import { ViewDetail, ViewRow, rowHasReason, useRowElements, useVanishedLayers } from './ViewParts';
 import { type ApprovalRequestInfo, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
 
 export type ViewManagementFilter = 'all' | 'pending' | 'attention';
@@ -43,14 +43,14 @@ const DONE_KEY = {
 /** The requested `뷰 관리` surface: views with owner, time, contents, status and why-text, and the approval queue as a filter. */
 export function ViewManagement(props: ViewManagementProps) {
   const { open, onOpenChange, trigger } = props;
-  const leave = useRef<LeaveDetail['current']>(null);
-  return <Dialog open={open} onOpenChange={next => { if (next) onOpenChange(next); else leaveDetail(leave, () => onOpenChange(next)); }}>
+  const leave = useRef<FormExitRef['current']>(null);
+  return <Dialog open={open} onOpenChange={next => { if (next) onOpenChange(next); else requestFormExit(leave, () => onOpenChange(next)); }}>
     {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
     {open && <Body {...props} leave={leave} />}
   </Dialog>;
 }
 
-function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilter = 'all', onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: ViewManagementProps & { leave: LeaveDetail }) {
+function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilter = 'all', onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: ViewManagementProps & { leave: FormExitRef }) {
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const formatTime = suppliedFormatTime ?? formatListTime;
@@ -84,10 +84,10 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
   // The queue shows the same layers from this state, so both filters take the same path.
   const onEscapeKeyDown = (event: KeyboardEvent) => {
     if (reasonsId) { event.preventDefault(); const id = reasonsId; setReasonsId(null); els.focusReason(id); }
-    else if (selectedId) { event.preventDefault(); leaveDetail(leave, () => closeDetail(selectedId)); }
+    else if (selectedId) { event.preventDefault(); requestFormExit(leave, () => closeDetail(selectedId)); }
   };
   // Under «낡음» an updated view leaves the list, and its detail with it.
-  const migrate = onMigrate && filter === 'attention' ? (id: string) => leaveDetail(leave, () => onMigrate(id)) : onMigrate;
+  const migrate = onMigrate && filter === 'attention' ? (id: string) => requestFormExit(leave, () => onMigrate(id)) : onMigrate;
   const done = (kind: 'approve' | 'reject' | 'revoke', name: string) => { setNotice(m(DONE_KEY[kind], { name })); onDone?.(kind, name); };
 
   return <DialogContent className="max-w-4xl" onEscapeKeyDown={onEscapeKeyDown} aria-describedby={undefined}>
@@ -97,7 +97,7 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
     </DialogHeader>
     <SegmentedRadio<ViewManagementFilter>
       label={m('svManageFilterLabel')} value={filter}
-      onChange={next => leaveDetail(leave, () => { setFilter(next); setSelectedId(null); setReasonsId(null); })}
+      onChange={next => requestFormExit(leave, () => { setFilter(next); setSelectedId(null); setReasonsId(null); })}
       options={[{ value: 'all', label: t('all') }, { value: 'pending', label: m('svManagePending') }, { value: 'attention', label: m('svManageAttention') }]} />
     <p role="status" className="min-h-4 text-xs text-text-muted">{notice}</p>
     {filter === 'pending'
@@ -109,7 +109,7 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
         <div className="flex min-h-0 flex-col gap-2">
           <Input ref={search} type="search" aria-label={m('svManageSearch')} placeholder={m('svManageSearch')} value={query} onChange={event => {
             const next = event.target.value;
-            if (matching(next).some(item => idOf(item) === selectedId)) setQuery(next); else leaveDetail(leave, () => setQuery(next));
+            if (matching(next).some(item => idOf(item) === selectedId)) setQuery(next); else requestFormExit(leave, () => setQuery(next));
           }} />
           <p role="status" className="text-xs text-text-muted">{m('svManageCount', { count: visible.length })}</p>
           {visible.length === 0
@@ -119,7 +119,7 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
                 const id = item.denied === true ? item.id : item.view.id;
                 return <ViewRow
                   key={id} entry={item} selected={id === selectedId} diagnosis={diagnoses?.[id]} reasonsOpen={reasonsId === id}
-                  onSelect={() => { if (id !== selectedId) leaveDetail(leave, () => setSelectedId(id)); }} onToggleReasons={() => setReasonsId(reasonsId === id ? null : id)}
+                  onSelect={() => { if (id !== selectedId) requestFormExit(leave, () => setSelectedId(id)); }} onToggleReasons={() => setReasonsId(reasonsId === id ? null : id)}
                   rowRef={els.rowRef(id)} reasonRef={els.reasonRef(id)} personName={personName} formatTime={formatTime} />;
               })}
             </ul>}
@@ -127,7 +127,7 @@ function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilte
         {selected && <ViewDetail
           key={selected.view.id} entry={selected} leave={leave} currentUserId={currentUserId} request={requests?.[selected.view.id]} diagnosis={diagnoses?.[selected.view.id]}
           personName={personName} groupName={groupName} describeView={describeView} formatTime={formatTime} onOpenReview={onOpenReview} onDecide={onDecide} onRevoke={onRevoke} onMigrate={migrate}
-          onClose={() => leaveDetail(leave, () => closeDetail(selected.view.id))} onDone={done} />}
+          onClose={() => requestFormExit(leave, () => closeDetail(selected.view.id))} onDone={done} />}
       </div>}
   </DialogContent>;
 }
