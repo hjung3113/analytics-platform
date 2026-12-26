@@ -49,13 +49,23 @@ let shown: { panels: MenuViewPanels | null; make: (panels: MenuViewPanels | null
 /** The person's own table settings outlive the screen, as the preferences do. */
 let tableKept: TableViewState = {};
 let outlet = true, redraw = () => {};
+/** Separate steps for receiving (`onOpen`) and opening (applying to registered value) handed panels (#4523). */
+let panelsWait = false, pendingPanels: (() => void) | null = null;
 const listeners = new Set<() => void>();
 const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 
 function Page() {
   const [panels, make] = useState<MenuViewPanels | null>(null);
   const [table, setTable] = useState(tableKept);
-  useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome !== 'unreadable') make(outcome); } });
+  useSavedViewPanels({
+    value: panels,
+    onOpen: outcome => {
+      if (outcome === 'unreadable') return;
+      const open = () => { pendingPanels = null; make(outcome); };
+      if (panelsWait) pendingPanels = open;
+      else open();
+    },
+  });
   useSavedViewTableState('rows', { value: table, ready: true, apply: value => { tableKept = value; setTable(value); } });
   shown = { panels, make, regroup: value => { tableKept = value; setTable(value); } };
   return null;
@@ -88,7 +98,7 @@ const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id =>
 const ACTS = {
   shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
-  always: ['stored', 'answer', 'lose', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
+  always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
 type Act = (typeof ACTS)[keyof typeof ACTS][number];
 const EVERY: readonly Act[] = Object.values(ACTS).flat();
@@ -102,6 +112,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
   sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
   tableKept = {};
   outlet = true;
+  panelsWait = false;
+  pendingPanels = null;
   const wrong: string[] = [];
   /**
    * What each of the two stores holds that somebody else saved and this screen has not shown: single values, and a copy as a whole. `theirs` counts their saves:
@@ -208,7 +220,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
     make: () => move(() => { shown.make(charts(...(shown.panels?.instances.map(({ id }) => id) ?? []), `made${count}`)); }),
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
-      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || of.swapped !== null || running('another').length > 0, lost: false };
+      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: behind || pendingPanels !== null || of.swapped !== null || running('another').length > 0, lost: false };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
@@ -242,7 +254,9 @@ async function play(order: readonly Act[]): Promise<string[]> {
     return: () => comesBack(true),
     returnFirst: () => comesBack(false),
     page: () => { if (outlet) return undefined; outlet = true; return move(() => { redraw(); }); },
-    pick: async () => { await move(() => { void views.select('chart'); }); tell(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
+    deferPanels: () => { panelsWait = true; },
+    applyPanels: () => { panelsWait = false; if (pendingPanels) return move(() => { pendingPanels?.(); }); },
+    pick: async () => { await move(() => { void views.select('chart'); }); if (!pendingPanels || JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []) === stored(side.store).p) tell(side); Object.assign(side, { renamed: false, swapped: null }); behind = false; begins(); },
     renew: () => { handedAgain(); begins(); return move(() => { listeners.forEach(listener => listener()); }); },
     scope: () => { handedAgain(); begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
@@ -295,6 +309,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
   // The person comes back, everything is answered, and one more changed condition is saved.
   await run('return');
   await run('page');
+  await run('applyPanels');
   while (waiting.length > 0) await run('answer');
   await run('edit');
   await run('save');

@@ -19,10 +19,12 @@ export function useTabWork<T>(): TabWork<T> | null {
   const lent = useContext(LentPanelPlatformContext) !== null;
   const place = useScreenPlace();
   const tab = useTabKey();
-  const route = useHostPlatformOptional()?.route;
+  const host = useHostPlatformOptional();
+  const route = host?.route;
+  const scopeId = host?.global.scopeId ?? null;
   const store = tabs && !lent ? app?.internal.tabWork ?? null : null;
   const screen = route ? screenName(route.menu.id, route.params) : null;
-  const at = useMemo((): WorkPlace | null => place !== 'pane' && screen !== null ? { tab, place, screen } : null, [tab, place, screen]);
+  const at = useMemo((): WorkPlace | null => place !== 'pane' && screen !== null ? { tab, place, screen, scopeId } : null, [tab, place, screen, scopeId]);
   const [left] = useState(() => store && at ? store.read(at) as T | undefined : undefined);
   /** Whether this mount is on the screen; the object itself names the mount. */
   const drawn = useRef(false);

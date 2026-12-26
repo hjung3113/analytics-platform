@@ -38,6 +38,19 @@ let setPanels: (value: MenuViewPanels | null) => void;
 let setMounted: (value: boolean) => void;
 const opened = vi.fn();
 
+function usePanelsAfterOpen(options: Parameters<typeof useSavedViewPanels>[0]) {
+  const [handed, setHanded] = useState<{ value: MenuViewPanels | null } | null>(null);
+  useSavedViewPanels({
+    ...options,
+    value: handed ? handed.value : options.value,
+    onOpen: (outcome, viewId) => {
+      setHanded({ value: outcome === 'unreadable' || outcome?.instances.length === 0 ? null : outcome });
+      options.onOpen(outcome, viewId);
+    },
+  });
+  useLayoutEffect(() => { if (handed) setHanded(null); }, [handed]);
+}
+
 function PanelSlot() {
   const [value, update] = useState<MenuViewPanels | null>(null);
   setPanels = update;
@@ -807,7 +820,7 @@ it('a save block decides at the start only (#4592)', async () => {
   function Draft() {
     const [blocked, setBlocked] = useState(false);
     setBlock = setBlocked;
-    useSavedViewPanels({ value: edited, onOpen: () => {}, saveBlocked: blocked ? mappingReason : undefined });
+    usePanelsAfterOpen({ value: edited, onOpen: () => {}, saveBlocked: blocked ? mappingReason : undefined });
     return null;
   }
   const store = await mount({ registrations: 0, children: <Draft /> });
@@ -1017,7 +1030,7 @@ function BoundPanels({ value }: { value: MenuViewPanels | null }) {
   const holder = useRef<string | null>(null), unsaved = useRef<UnsavedPanels | null>(null);
   const [lifetime] = useState(() => ({}));
   land = level => { unsaved.current = level; };
-  useSavedViewPanels({
+  usePanelsAfterOpen({
     value, lifetime, current: () => ({ heldBy: holder.current, unsaved: unsaved.current }), onOpen: (_outcome, viewId) => { holder.current = viewId ?? null; },
     onViewIdChange: (viewId, stored) => { bound(viewId, stored); if (stored !== undefined) holder.current = viewId ?? (stored && holder.current); },
   });
@@ -1046,7 +1059,7 @@ it.each(['a new view', 'the open view'] as const)('a save as %s hands back the p
 
 it('only a save that made the view says so (#4680)', async () => {
   const made = vi.fn();
-  function Made() { useSavedViewPanels({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
+  function Made() { usePanelsAfterOpen({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
   await mount({ registrations: 0, children: <Made /> });
   await act(async () => { await views.select('saved'); });
   made.mockClear();
@@ -1438,4 +1451,17 @@ it('a new lifetime alone is told to the reader, so work of the ended one stops c
   expect(views.unsavedPanels).toBeNull();
   act(() => renew());
   expect([views.unsavedPanels, reloadAsks()]).toEqual(['costly', true]);
+});
+
+it('a screen that ignores handed panels conflicts on the first save, and saves once the list is read again (#4523)', async () => {
+  function Fixed() { useSavedViewPanels({ value: edited, onOpen: () => {} }); return null; }
+  const store = await mount({ registrations: 0, children: <Fixed /> });
+  await act(async () => { await views.select('saved'); });
+  const reads = store.reads.length;
+  await act(async () => { expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 1, panels });
+  await waitFor(() => expect(store.reads.length).toBeGreaterThan(reads));
+  await act(async () => {});
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 2, panels: edited } } }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: edited });
 });

@@ -70,6 +70,10 @@ type AddressEnvironment = WriteEnvironment & {
   dropPick: () => void;
   /** Whether showing this entry of a tab ends unsaved work that tab keeps. */
   losesWork?: (url: string, stamp: TabStamp | undefined) => boolean;
+  /** Whether the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
+  keepsTabWork?: (url: string, stamp: TabStamp | undefined) => 'all' | 'main' | undefined;
+  /** Marks kept work that an agreed move would end as given up before the move runs. */
+  giveUpWork?: (url: string, stamp: TabStamp | undefined) => void;
 };
 
 type Operation = { kind: 'write'; request: WriteRequest } | { kind: 'pop' }
@@ -251,9 +255,11 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const asked = prepareWrite(from, request, raw, env);
     const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
-    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged, ...(env.losesWork?.(url, asked.stamp) && { loses: true }) }), side: beside && options.opens ? { ...beside, opens: true } : beside };
+    const loses = env.losesWork?.(url, asked.stamp) === true;
+    const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
+    const change: AddressChange = { from: sideOnly ? url : location.read() ?? '', to: url, ...(tabChanged && { tabChanged }), ...(loses && { loses: true }), ...(keepsTabWork && { keepsTabWork }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
-    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw };
+    if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp };
 
     // The host runs only after a confirmed leave, and can cancel the write (#2061). One that moved history has overtaken it: what was
     // asked for no longer holds, so the write is refused and named rather than fitted to the new entry.
@@ -307,6 +313,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
+            env.giveUpWork?.(plan.raw, plan.stamp);
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
@@ -362,6 +369,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
+          env.giveUpWork?.(raw, tab);
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
           try { executeHistory(location, { kind: 'go', delta: destinationIndex - entry.idx }); } catch {
             traversal = trackTraversal(traversal, { replaying: undefined });
@@ -404,7 +412,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const url = location.read() ?? '';
         const from = seen();
         const stamp = seenTab(readTabStamp(state));
-        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp, loses: env.losesWork?.(url, stamp) === true };
+        const browser = { ...position, url, state, hiddenKeys: env.hiddenKeysFor(url), stamp, loses: env.losesWork?.(url, stamp) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }

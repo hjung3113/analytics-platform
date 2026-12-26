@@ -8,15 +8,19 @@ import { routeKey } from './tab-stamp';
  * allow less. A payload names one of the two and cleans up nothing itself.
  */
 export type TabGeneration = { readonly session: string; readonly renewal: string };
-/** What an entry shows: its live tab by screen key, and the screen in each place of it. */
-export type ShownEntry = { readonly tab: string; readonly main: string; readonly side: string | null };
+/** What an entry shows or will show: used by both asking (`loses`, `giveUp`) and ending (`arrive`). */
+export type TabEntry =
+  | { readonly kind: 'menu'; readonly tab: string; readonly main: string; readonly side: string | null; readonly scopeId: string | null }
+  | { readonly kind: 'short'; readonly tab: string; readonly main: string | null; readonly side: string | null }
+  | { readonly kind: 'share'; readonly tab: string }
+  | { readonly kind: 'none'; readonly tab: string };
 /** A place of a live tab and the screen in it. */
-export type WorkPlace = { readonly tab: string; readonly place: 'main' | 'side'; readonly screen: string };
-type Work = WorkPlace & { readonly value: unknown; readonly unsaved: boolean; readonly drawn: boolean; readonly mount: object };
+export type WorkPlace = { readonly tab: string; readonly place: 'main' | 'side'; readonly screen: string; readonly scopeId: string | null };
+type Work = WorkPlace & { readonly value: unknown; readonly unsaved: boolean; readonly drawn: boolean; readonly givenUp: boolean; readonly mount: object; readonly onMessage?: (message: unknown) => void };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
 export const screenName = (menuId: string, params: Record<string, string>) => routeKey({ menuId, params, query: '' });
-const samePlace = (a: WorkPlace, b: WorkPlace) => a.tab === b.tab && a.place === b.place && a.screen === b.screen;
+const samePlace = (a: WorkPlace, b: WorkPlace) => a.tab === b.tab && a.place === b.place && a.screen === b.screen && a.scopeId === b.scopeId;
 
 /**
  * The one owner of what the Kernel remembers per live tab, in memory only (#4523): which tab, which generation, and when a record retires. `of` gives it
@@ -27,16 +31,24 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
   const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces> }>();
   let works: readonly Work[] = [];
   let closed: ReadonlySet<string> = new Set();
-  let shown: ShownEntry | null = null;
+  let shown: Extract<TabEntry, { kind: 'menu' }> | null = null;
   let release: (() => void) | null = null;
   let attached = false;
 
-  /** A reload would lose the work of every open tab. What is drawn asks by itself. */
+  /** A reload would lose the work of every open tab that was not given up. What is drawn asks by itself. */
   const sync = () => {
-    if (attached && works.some(({ tab, drawn, unsaved }) => unsaved && !drawn && !closed.has(tab))) release ??= guard.register(() => ({}), 'away');
+    if (attached && works.some(({ tab, drawn, unsaved, givenUp }) => unsaved && !drawn && !givenUp && !closed.has(tab))) release ??= guard.register(() => ({}), 'away');
     else { release?.(); release = null; }
   };
-  const retired = (entry: ShownEntry) => works.filter(({ tab, place, screen }) => tab === entry.tab && entry[place] !== screen);
+  /** The one place that decides which kept work `entry` would end (for asking, giving up, and ending on arrival). */
+  const wouldEnd = (entry: TabEntry): readonly Work[] => {
+    switch (entry.kind) {
+      case 'none': return [];
+      case 'share': return works.filter(({ tab }) => tab === entry.tab);
+      case 'short': return works.filter(({ tab, place, screen }) => tab === entry.tab && entry[place] !== screen);
+      case 'menu': return works.filter(({ tab, place, screen, scopeId }) => tab === entry.tab && (entry[place] !== screen || scopeId !== entry.scopeId));
+    }
+  };
 
   return {
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
@@ -72,10 +84,12 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
           put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean): boolean {
             if (!isCurrent()) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
-            if (drawn && shown?.tab === at.tab && shown[at.place] !== at.screen) return false;
+            if (drawn && shown?.tab === at.tab && (shown[at.place] !== at.screen || shown.scopeId !== at.scopeId)) return false;
             const kept = works.find(work => samePlace(work, at));
             if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
-            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, drawn }];
+            const onMessage = kept?.mount === mount ? kept.onMessage : undefined;
+            const givenUp = drawn ? false : kept?.givenUp ?? false;
+            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, drawn, givenUp, ...(onMessage && { onMessage }) }];
             sync();
             return true;
           },
@@ -83,23 +97,52 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register'>) {
           leave(at: WorkPlace, mount: object) {
             const kept = works.find(work => samePlace(work, at));
             if (!isCurrent() || kept?.mount !== mount) return;
-            const stays = shown?.tab !== at.tab || shown[at.place] !== at.screen;
+            const stays = shown?.tab !== at.tab || shown[at.place] !== at.screen || shown.scopeId !== at.scopeId;
             works = works.flatMap(work => (work !== kept ? [work] : stays ? [{ ...work, drawn: false }] : []));
             sync();
           },
+          /** Attaches a receiver for a late save answer that lands while the tab is hidden or closed. Ends with the work itself. */
+          attach(at: WorkPlace, onMessage: (message: unknown) => void) {
+            if (!isCurrent()) return;
+            works = works.map(work => (samePlace(work, at) ? { ...work, onMessage } : work));
+          },
+          /** Delivers a late save answer to kept work while its tab is hidden or closed. */
+          send(at: WorkPlace, message: unknown): boolean {
+            if (!isCurrent()) return false;
+            const kept = works.find(work => samePlace(work, at));
+            if (!kept || kept.drawn || !kept.onMessage) return false;
+            kept.onMessage(message);
+            return true;
+          },
         },
-        /** The address shows `entry` now; null where it names no menu, which retires nothing. */
-        arrive(entry: ShownEntry | null) {
+        /** The address shows `entry` now. Only a menu arrival ends work; unread addresses and the board end nothing yet. */
+        arrive(entry: TabEntry) {
           if (!isCurrent()) return;
+          if (entry.kind !== 'menu') {
+            shown = null;
+            sync();
+            return;
+          }
           shown = entry;
-          if (!entry) return;
-          const gone = retired(entry);
-          if (gone.length) works = works.filter(work => !gone.includes(work));
+          const gone = wouldEnd(entry);
+          works = works
+            .filter(work => !gone.includes(work))
+            .map(work => (work.tab === entry.tab && entry[work.place] === work.screen && work.scopeId === entry.scopeId && work.givenUp
+              ? { ...work, givenUp: false } : work));
           if (entry.side === null) recents.forget('side', entry.tab);
           sync();
         },
-        /** Whether arriving at `entry` would end unsaved work the person does not see. A closed tab was given up already. */
-        loses: (entry: ShownEntry): boolean => isCurrent() && !closed.has(entry.tab) && retired(entry).some(({ drawn, unsaved }) => unsaved && !drawn),
+        /** Whether arriving at `entry` would end unsaved work the person does not see. A closed tab or a Scope change never asks. */
+        loses: (entry: TabEntry): boolean => isCurrent() && !closed.has(entry.tab)
+          && wouldEnd(entry).some(({ drawn, unsaved, givenUp, scopeId }) => unsaved && !drawn && !givenUp && (entry.kind !== 'menu' || scopeId === entry.scopeId)),
+        /** Marks the work that `entry` would end as given up after an agreed question, so it does not ask again (including at reload). */
+        giveUp(entry: TabEntry) {
+          if (!isCurrent()) return;
+          const targets = wouldEnd(entry);
+          if (!targets.length) return;
+          works = works.map(work => (targets.includes(work) ? { ...work, givenUp: true } : work));
+          sync();
+        },
         /** The tab was closed: what was seen in it does not come back with it. */
         close(tab: string) {
           recents.forget('main', tab);

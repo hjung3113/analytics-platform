@@ -45,8 +45,9 @@ type Entry = { read: () => GuardOptions; seq: number; screen: GuardedScreen };
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
 /** `loses`: the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. */
 /** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
+/** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: boolean; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: boolean; keepsTabWork?: 'all' | 'main'; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -103,7 +104,12 @@ export function createNavigationGuard() {
 
   const blocks = (entry: Entry, move: AddressChange): boolean => {
     if (entry.screen === 'away') return move.loses === true;
-    if (move.tabChanged) return entry.read().staysInTab !== true;
+    if (entry.read().staysInTab === true) {
+      if (move.tabChanged || move.keepsTabWork === 'all') return false;
+      if (entry.screen === 'main' && move.keepsTabWork === 'main') return false;
+    } else if (move.tabChanged) {
+      return true;
+    }
     if (entry.screen === 'side' && !move.side) return false;
     // A side screen keeps every page key in its own query, so no key of it is hidden.
     const change: AddressChange = entry.screen === 'side' && move.side ? { from: sideAddress(move.side.from), to: sideAddress(move.side.to) } : move;

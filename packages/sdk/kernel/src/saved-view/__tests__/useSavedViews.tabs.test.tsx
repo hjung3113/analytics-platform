@@ -1662,6 +1662,49 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '8']);
       });
+
+      it('RECHECK3 1: a late page registration that defers applying handed panels conflicts and keeps the colleague\'s graph', async () => {
+        const store = await mount();
+        await edit('8');
+        await open('b', at('2'));
+        await store.update('chart', { page: [['q', '6']], panels: Y }, { expectedVersion: 1 });
+        outlet = false;
+        await show('a', at('8'));
+        await edit('6');
+        panelsWait = true;
+        outlet = true;
+        await move(() => { redraw(); });
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '6']);
+        await move(() => { arrivePanels(); });
+        await edit('7');
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['saved', 2, '7']);
+      });
+
+      it('RECHECK3 2: an own answer does not credit a returning page that defers applying handed panels', async () => {
+        const store = await mount();
+        await move(() => { shown.make(Y); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        await edit('9');
+        await open('b', at('2'));
+        panelsWait = true;
+        await show('a', at('9'));
+        await held.land();
+        held.free();
+        expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '8']);
+      });
+
+      it('RECHECK3 3: an explicit pick whose page defers applying handed panels conflicts until the panels are applied', async () => {
+        const second = { ...view(menuId), id: 'second', name: 'second', panels: Y };
+        const store = await mount([view(menuId), second]);
+        panelsWait = true;
+        await pick('second');
+        expect([await save(), storedPanels(store, 'second')]).toEqual(['conflict', 2]);
+        await move(() => { arrivePanels(); });
+        expect([await save(), storedPanels(store, 'second')]).toEqual(['saved', 2]);
+      });
     });
   });
 });

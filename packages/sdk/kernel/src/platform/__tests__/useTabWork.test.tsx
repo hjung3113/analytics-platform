@@ -1,22 +1,22 @@
 import { StrictMode, useLayoutEffect, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { addressStateId, groupId, spaceId, type AddressStateStore, type MenuViewPanels, type SavedViewSupport, type Session } from '@ap/contracts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { addressStateId, groupId, spaceId, type AddressStateStore, type MenuViewPanels, type SavedViewSupport, type Session, type ShareSnapshotStore } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard } from '../../index';
 import { PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useSavedViews, useShareArrival, type LeaveRequest, type PaneScreen } from '../../host';
-import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // What a live tab keeps of a screen while another tab is shown, and who is asked about it (#4523).
-const menu = (id: string) => ({
-  id, path: `/mars/${id}`, pageKeys: ['q'], group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
+const menu = (id: string, aliases?: readonly string[]) => ({
+  id, path: `/mars/${id}`, ...(aliases && { aliases }), pageKeys: ['q'], group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
   permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const }, pageType: 'analysis' as const,
   features: { export: false, savedView: true, annotate: false, compare: false, board: true },
 });
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'first' })],
   groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
-  menus: [{ ...menu('first'), primary: true }, menu('second')],
+  menus: [{ ...menu('first', ['/mars/old-first']), primary: true }, menu('second', ['/mars/old-second'])],
 });
 const SUPPORTS = Object.fromEntries(['first', 'second'].map((menuId): [string, SavedViewSupport] => [menuId, { menuId, menuSchemaVersion: 1, contextKeys: [], pageKeys: [] }]));
 const chart: MenuViewPanels = { version: 1, instances: [{ id: 'chart-1', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] };
@@ -261,7 +261,7 @@ it('one that is read as the same screen keeps its work', async () => {
   expect([leave, arrival, shown.main!.made]).toEqual([null, null, 'chart']);
 });
 
-it('a jump to such an entry of another tab asks nothing and ends nothing there', async () => {
+it('a jump to such an entry of another tab asks for the missing side screen, and refusing keeps both tabs and both charts', async () => {
   await mountShort();
   await settle(() => { tabs.activate('b', COLD, []); });
   await show('a');
@@ -270,8 +270,10 @@ it('a jump to such an entry of another tab asks nothing and ends nothing there',
   await settle(() => { shown.side!.make('side chart'); });
   await show('a');
   await settle(() => { window.history.go(-3); });
-  expect([leave, arrival?.kind, tabs.tab, reloadAsks()]).toEqual([null, 'unavailable', 'b', true]);
-  await settle(() => { window.history.go(2); });
+  expect([leave !== null, tabs.tab, reloadAsks()]).toEqual([true, 'a', true]);
+  await settle(() => { leave!.cancel(); });
+  expect([leave, tabs.tab, reloadAsks()]).toEqual([null, 'a', true]);
+  await show('b', [beside('second')]);
   expect([leave, tabs.tab, shown.main!.made, shown.side!.made]).toEqual([null, 'b', 'main chart', 'side chart']);
 });
 
@@ -284,6 +286,9 @@ it('an entry of another tab that is read then ends what it does not show', async
   await settle(() => { shown.side!.make('side chart'); });
   await show('a');
   await settle(() => { tabs.activate('b', COLD, []); });
+  // The unread short address already knows its stamp has no side screen, so it asks at activation before moving.
+  expect([leave !== null, tabs.tab]).toEqual([true, 'a']);
+  await settle(() => { leave!.confirm(); });
   expect([arrival?.kind, reloadAsks()]).toEqual(['loading', true]);
   await settle(() => { read(); });
   expect([arrival, shown.main!.made]).toEqual([null, 'main chart']);
@@ -303,4 +308,267 @@ it('a host without live tabs and a board pane keep nothing: leaving asks as befo
   </PlatformProvider></I18nProvider>);
   await settle(() => {});
   expect(shown.pane!.tab).toBe(false);
+});
+
+describe('entry kinds × same or another tab × agree or refuse (#4523)', () => {
+  const SECOND_LOGICAL = '/mars/second?v=1&q=short', SECOND_COLD = '/mars/second?s=' + addressStateId(SECOND_LOGICAL);
+  const SHARE = '/share/snap-1', BOARD = '/board';
+  type EntryKind = 'menu address' | 'read short address' | 'unread short address' | 'unread share link' | 'board';
+  const CASES: readonly (readonly [EntryKind, 'same tab' | 'another tab', 'agree' | 'refuse', boolean])[] = [
+    ...(['menu address', 'read short address', 'unread short address', 'unread share link', 'board'] as const).flatMap(kind =>
+      (['same tab', 'another tab'] as const).flatMap(where =>
+        (['agree', 'refuse'] as const).map(answer => [kind, where, answer, kind !== 'board'] as const),
+      ),
+    ),
+  ];
+
+  it.each(CASES)('%s, %s, %s (asks=%s)', async (kind, where, answer, expectsAsk) => {
+    const shareStore: ShareSnapshotStore = {
+      issue: async () => ({ ok: false, reason: 'unavailable' }),
+      revoke: async () => ({ ok: false, reason: 'unavailable' }),
+      open: async () => ({ ok: false, reason: 'unavailable' }),
+    };
+    const states: AddressStateStore = {
+      put: async href => ({ ok: true, value: { id: addressStateId(href) } }),
+      open: async id => (kind === 'read short address' && id === addressStateId(SECOND_LOGICAL)
+        ? { ok: true, value: { href: SECOND_LOGICAL } }
+        : { ok: false, reason: 'unavailable' }),
+    };
+    let asks = 0;
+    function CountLeave() {
+      const req = useLeaveRequest();
+      if (req && req !== leave) asks += 1;
+      leave = req;
+      return null;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} shareSnapshots={shareStore} mainTabs addressMode="state" addressStates={states}>
+      <CountLeave /><ShareOutlet /><Side />
+    </PlatformProvider></I18nProvider>);
+    await settle(() => {});
+
+    // Pre-cache read short address if needed.
+    if (kind === 'read short address') {
+      await settle(() => { tabs.activate('c', SECOND_COLD, []); });
+      await show('a');
+    }
+
+    await settle(() => { shown.main!.make('chart'); });
+    const target = kind === 'menu address' ? '/mars/second?v=1'
+      : kind === 'read short address' || kind === 'unread short address' ? SECOND_COLD
+        : kind === 'unread share link' ? SHARE
+          : BOARD;
+
+    if (where === 'another tab') {
+      await show('b');
+      await settle(() => { tabs.activate('a', target, []); });
+    } else {
+      await settle(() => { shown.main!.navigate(target); });
+    }
+
+    expect([leave !== null, asks]).toEqual([expectsAsk, expectsAsk ? 1 : 0]);
+    if (!expectsAsk) {
+      // Board ends nothing: returning brings the chart back.
+      await show('a');
+      expect(shown.main!.made).toBe('chart');
+      return;
+    }
+    if (answer === 'refuse') {
+      await settle(() => { leave!.cancel(); });
+      expect([leave, asks]).toEqual([null, 1]);
+      if (where === 'same tab') {
+        expect([window.location.pathname, shown.main!.made]).toEqual(['/mars/first', 'chart']);
+      } else {
+        expect(tabs.tab).toBe('b');
+        await show('a');
+        expect(shown.main!.made).toBe('chart');
+      }
+    } else {
+      await settle(() => { leave!.confirm(); });
+      expect([leave, asks]).toEqual([null, 1]);
+      if (kind === 'menu address' || kind === 'read short address') {
+        expect([window.location.pathname, reloadAsks()]).toEqual(['/mars/second', false]);
+        await show('a');
+        expect(shown.main!.made).toBe(null);
+      } else {
+        // Dead unread short/share link: given-up work does not ask at reload.
+        expect(reloadAsks()).toBe(false);
+      }
+    }
+  });
+});
+
+describe('kept work lifetime table (#4523)', () => {
+  type Transition = 'other tab' | 'board' | 'tab closed and reopened' | 'tab out of the closed list' | 'another menu in the place' | 'another side screen' | 'session renewal' | 'another adapter' | 'another saved view store' | 'another Scope' | 'same Scope checked again';
+  it.each<[Transition, boolean]>([
+    ['other tab', true],
+    ['board', true],
+    ['tab closed and reopened', true],
+    ['tab out of the closed list', false],
+    ['another menu in the place', false],
+    ['another side screen', false],
+    ['session renewal', false],
+    ['another adapter', false],
+    ['another saved view store', true],
+    ['another Scope', false],
+    ['same Scope checked again', true],
+  ])('%s -> kept=%s', async (transition, kept) => {
+    let renew = () => {};
+    let currentStore = createFakeSavedViewStore();
+    let currentAdapter = testAdapter({ session: () => session, subscribe: l => { renew = l; return () => {}; } });
+    let plat!: ReturnType<typeof useHostPlatform>;
+    function ReadPlatform() { plat = useHostPlatform(); return null; }
+    const tree = (shell = '') => <I18nProvider><PlatformProvider adapter={currentAdapter} registry={registry} savedViews={currentStore} mainTabs><ReadPlatform /><Leave /><Outlet key={shell} at="main" /><Side /></PlatformProvider></I18nProvider>;
+    window.history.replaceState(null, '', '/mars/first?v=1&scopeId=MEM');
+    const { rerender } = render(tree());
+    await settle(() => {});
+    if (transition === 'another side screen') {
+      await settle(() => { tabs.setSide(beside('second')); });
+      await settle(() => { shown.side!.make('side chart'); });
+    } else {
+      await settle(() => { shown.main!.make('main chart'); });
+    }
+
+    switch (transition) {
+      case 'other tab':
+        await show('b');
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'board':
+        await settle(() => { plat.navigate('/board'); });
+        expect(leave).toBeNull();
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'tab closed and reopened':
+        await show('b');
+        act(() => { tabs.holdTabs(['b'], ['a']); });
+        act(() => { tabs.holdTabs(['a', 'b'], []); });
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'tab out of the closed list':
+        await show('b');
+        act(() => { tabs.holdTabs(['b'], []); });
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'another menu in the place':
+        await settle(() => { plat.navigate('/mars/second?v=1&scopeId=MEM'); });
+        await settle(() => { leave!.confirm(); });
+        await settle(() => { window.history.back(); });
+        break;
+      case 'another side screen':
+        await settle(() => { tabs.setSide(beside('first')); });
+        await settle(() => { leave!.confirm(); });
+        await settle(() => { tabs.setSide(beside('second')); });
+        break;
+      case 'session renewal':
+        await show('b');
+        await settle(() => { renew(); });
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'another adapter':
+        await show('b');
+        currentAdapter = testAdapter({ session: () => session });
+        await settle(() => { rerender(tree('other')); });
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'another saved view store':
+        currentStore = createFakeSavedViewStore();
+        await settle(() => { rerender(tree()); });
+        break;
+      case 'another Scope':
+        await settle(() => { plat.setGlobal({ scopeId: 'MEM2' }); });
+        expect(leave).toBeNull();
+        await show('b');
+        await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
+        break;
+      case 'same Scope checked again':
+        await settle(() => { plat.retryScope(); });
+        break;
+    }
+    const value = transition === 'another side screen' ? shown.side!.made : shown.main!.made;
+    expect(value !== null).toBe(kept);
+  });
+});
+
+it('N1: agree to a dead unread short link, come back, keep using the chart, and leave -> asks again; leaving from the dead link does not ask again', async () => {
+  const DEAD_SECOND = '/mars/second?s=' + addressStateId('/mars/second?v=1&q=dead');
+  await mountShort();
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { shown.main!.navigate(DEAD_SECOND); });
+  expect(leave).not.toBeNull();
+  await settle(() => { leave!.confirm(); });
+  expect([arrival?.kind, reloadAsks()]).toEqual(['unavailable', false]);
+  // Come back from the dead link: given-up mark is removed in arrive.
+  await settle(() => { window.history.back(); });
+  expect([arrival, shown.main!.made]).toEqual([null, 'chart']);
+  // Leave again -> asks again!
+  await settle(() => { shown.main!.navigate('/mars/second?v=1'); });
+  expect([leave !== null, window.location.pathname]).toEqual([true, '/mars/first']);
+});
+
+it('N1 dead-link departure: a same-menu dead short link does not ask, then leaving to another menu asks once', async () => {
+  let plat!: ReturnType<typeof useHostPlatform>;
+  function ReadPlatform() { plat = useHostPlatform(); return null; }
+  const states: AddressStateStore = { put: async href => ({ ok: true, value: { id: addressStateId(href) } }), open: async () => ({ ok: false, reason: 'unavailable' }) };
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs addressMode="state" addressStates={states}>
+    <ReadPlatform /><Leave /><ShareOutlet /><Side />
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+  await settle(() => { shown.main!.make('chart'); });
+  await settle(() => { plat.navigate(COLD); });
+  expect([leave, arrival?.kind, reloadAsks()]).toEqual([null, 'unavailable', true]);
+  await settle(() => { plat.navigate('/mars/second?v=1'); });
+  expect(leave).not.toBeNull();
+  await settle(() => { leave!.confirm(); });
+  expect([window.location.pathname, reloadAsks()]).toEqual(['/mars/second', false]);
+});
+
+it('Rule 9: alias redirect, period rewrite, address-open, Scope change, and confirmed-leave replay never ask', async () => {
+  let plat!: ReturnType<typeof useHostPlatform>;
+  function ReadPlatform() { plat = useHostPlatform(); return null; }
+  const SCOPED_LOGICAL = '/mars/first?v=1&scopeId=MEM2&q=short', SCOPED_COLD = '/mars/first?s=' + addressStateId(SCOPED_LOGICAL);
+  const states: AddressStateStore = {
+    put: async href => ({ ok: true, value: { id: addressStateId(href) } }),
+    open: async () => ({ ok: true, value: { href: SCOPED_LOGICAL } }),
+  };
+  window.history.replaceState(null, '', '/mars/old-first?v=1&scopeId=MEM');
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs addressMode="state" addressStates={states}>
+    <ReadPlatform /><Leave /><ShareOutlet /><Side />
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+  // Alias redirect landed without asking.
+  expect([window.location.pathname, leave]).toEqual(['/mars/first', null]);
+  await settle(() => { shown.main!.make('chart'); });
+  // Scope change never asks.
+  await settle(() => { plat.setGlobal({ scopeId: 'MEM2' }); });
+  expect(leave).toBeNull();
+  await settle(() => { shown.main!.make('chart-2'); });
+  // Address-open of a read short address never asks.
+  await settle(() => { plat.navigate(SCOPED_COLD); });
+  expect([leave, window.location.pathname, shown.main!.made]).toEqual([null, '/mars/first', 'chart-2']);
+});
+
+it('two screens left at once ask once', async () => {
+  let asks = 0;
+  function CountLeave() {
+    const req = useLeaveRequest();
+    if (req && req !== leave) asks += 1;
+    leave = req;
+    return null;
+  }
+  const shareStore: ShareSnapshotStore = {
+    issue: async () => ({ ok: false, reason: 'unavailable' }),
+    revoke: async () => ({ ok: false, reason: 'unavailable' }),
+    open: async () => ({ ok: false, reason: 'unavailable' }),
+  };
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} shareSnapshots={shareStore} mainTabs>
+    <CountLeave /><Outlet at="main" /><Side />
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+  await settle(() => { shown.main!.make('main chart'); });
+  await settle(() => { tabs.setSide(beside('second')); });
+  await settle(() => { shown.side!.make('side chart'); });
+  await settle(() => { shown.main!.navigate('/share/snap-both'); });
+  expect([leave !== null, asks]).toEqual([true, 1]);
+  await settle(() => { leave!.confirm(); });
+  expect([leave, asks, reloadAsks()]).toEqual([null, 1, false]);
 });

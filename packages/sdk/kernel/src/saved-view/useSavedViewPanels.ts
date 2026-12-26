@@ -2,9 +2,10 @@ import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react
 import { followHeldSets, type MenuViewPanels } from '@ap/contracts';
 import type { Text } from '../i18n';
 import { AppContext, LentPanelPlatformContext, SideScreenContext } from '../platform/contexts';
-import { useHostPlatformOptional, useUnsavedGuard } from '../platform/hooks';
+import { useHostPlatformOptional, useLeaveGuard } from '../platform/hooks';
+import { screenName } from '../platform/tab-memory';
 import type { HostPlatform } from '../platform/types';
-import { useMainTabIdentity } from '../platform/useMainTab';
+import { useMainTabIdentity, useTabKey } from '../platform/useMainTab';
 import { saveBlockKey, slotScreenKey } from './table-slots';
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 
@@ -45,6 +46,10 @@ export function useSavedViewPanels(options: {
    * when only the selection goes, and what `unsaved` says then. With it, a view that is gone or saved again while another one is selected is still told to them.
    */
   current?(): { heldBy: string | null; unsaved: UnsavedPanels | null };
+  /** The panels come back with their live tab (`useTabWork`): going to another tab does not ask about `unsaved`. */
+  staysInTab?: boolean;
+  /** At the call, whether the panels came back with their tab and no view has reached them since. */
+  resumed?(): boolean;
   onOpen(outcome: SavedViewPanelsOutcome, viewId?: string): void;
   /** While set, saving the current conditions as a new view or over the selected view is blocked. */
   saveBlocked?: string | Text | undefined;
@@ -70,9 +75,25 @@ export function useSavedViewPanels(options: {
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
   const beside = useContext(SideScreenContext) && menu?.features.savedView === true;
-  useUnsavedGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly');
+  useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
+  const tabWork = app?.internal.tabWork ?? null;
+  const tabKey = useTabKey();
+  const route = host?.route;
+  const screen = route ? screenName(route.menu.id, route.params) : null;
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
+  // Attach the save receiver to the tab's kept work so a late save while hidden or closed updates the same PanelState (#4523).
+  useLayoutEffect(() => {
+    if (!tabWork || !slots || !screen) return;
+    tabWork.attach({ tab: tabKey, place: 'main', screen, scopeId: scopeId ?? null }, raw => {
+      const msg = raw as { lifetime: object; heldBy: string | null; viewId: string | null; stored: MenuViewPanels | null; created: boolean; selectedId: string | null };
+      const current = committed.current;
+      if (current.lifetime !== msg.lifetime) return;
+      if (msg.heldBy !== null && (current.current?.().heldBy ?? null) !== msg.heldBy) return;
+      current.onViewIdChange?.(msg.viewId, msg.stored, msg.created);
+      if (msg.selectedId !== msg.viewId) current.onViewIdChange?.(msg.selectedId);
+    });
+  });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or
   // selection answers, so nothing saved in the new Scope carries the previous Scope's members (R2862C-2 C1).
   const heldScope = useRef(scopeId);
@@ -99,6 +120,8 @@ export function useSavedViewPanels(options: {
         get value() { return committed.current.value; },
         get lifetime() { return committed.current.lifetime; },
         get heldBy() { return committed.current.current?.().heldBy ?? null; },
+        get staysInTab() { return committed.current.staysInTab; },
+        get resumed() { return committed.current.resumed?.() === true; },
         get unsaved() { return unsavedNow(); },
         get edit() { return unsavedNow() ? committed.current.lifetime : undefined; },
         get blocked() { return committed.current.saveBlocked; },

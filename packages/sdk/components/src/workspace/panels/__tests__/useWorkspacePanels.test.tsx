@@ -1100,27 +1100,6 @@ describe('live tabs (#4523)', () => {
     expect(idsOf(store)).toEqual(['one', 'two', 'chart']);
   });
 
-  it.each<[string, () => Promise<void>]>([
-    ['another menu opened in its tab', async () => {
-      await act(async () => { platform.navigate('/mars/other'); });
-      await act(async () => { leave!.confirm(); });
-      expect(window.location.pathname).toBe('/mars/other');
-    }],
-    ['its tab fell out of the list', async () => {
-      await act(async () => { tabs!.activate('b', '/mars/other', []); });
-      await act(async () => { tabs!.holdTabs(['b'], []); });
-    }],
-  ])('an overwrite answered after %s leaves the version kept for the tab', async (_name, end) => {
-    const store = await opened({ rules: PINNED }, CHARTS);
-    const kept = () => sessionStorage.getItem(`platform:saved-view:open-version:v1:platform:saved-view:main-selected:v2:${JSON.stringify([testSession(['analytics:view']).user.id, 'demo', 'a'])}`);
-    await act(async () => { panels.addChart(madeChart('chart')); });
-    const answer = heldWrite(store);
-    await act(async () => { void views.saveToSelected(); });
-    await end();
-    await answer();
-    expect([store.rows.get('view')!.version, kept()]).toEqual([2, '1:view']);
-  });
-
   it('a save answered after its tab was shown and hidden again holds the panels, and the next one goes over it', async () => {
     const store = await opened({ rules: PINNED }, CHARTS);
     await act(async () => { panels.addChart(madeChart('chart')); });

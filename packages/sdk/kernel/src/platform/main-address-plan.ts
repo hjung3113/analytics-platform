@@ -153,7 +153,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
 }
 
 type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite' };
-type Held = { kind: 'held'; change: AddressChange; raw: string };
+type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {
   kind: 'admitted';
@@ -356,8 +356,8 @@ function popFocus(from: string, to: string): PageFocus | undefined {
 
 type Position = Pick<MainAddressEntry, 'idx' | 'seg'>;
 export type Traversal = { kind: 'idle' | 'undo' } | { kind: 'guarded'; compensating?: number; replaying?: number };
-/** `loses`: in another tab, the entry ends unsaved work that tab keeps. */
-export type BrowserPop = Position & { url: string; state: unknown; hiddenKeys: readonly string[]; stamp?: TabStamp; loses?: boolean };
+/** `loses`: the entry ends unsaved work that its tab keeps. */
+export type BrowserPop = Position & { url: string; state: unknown; hiddenKeys: readonly string[]; stamp?: TabStamp; loses?: boolean; keepsTabWork?: 'all' | 'main' };
 export type RewriteOperation = { kind: 'rewrite-arrival' | 'rewrite-legacy'; arrival: Arrival };
 
 export function trackTraversal(traversal: Traversal, patch: { compensating?: number; replaying?: number }): Traversal {
@@ -378,7 +378,7 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged, ...(browser.loses && { loses: true }) }), side: besideChange(entry.stamp, browser.stamp) };
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: true }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
 export function planPop(entry: MainAddressEntry, browser: BrowserPop, env: { blocked: boolean; hasGo: boolean }): Plan {

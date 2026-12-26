@@ -147,10 +147,8 @@ describe('a slow overwrite that lands after something else happened', () => {
   it.each([
     ...row('nothing', ALL, 'saved', 'the record is the one that sent it'),
     ...row('the tab hidden', ALL, 'saved', 'the record of a hidden tab lives on'),
-    ...row('the tab hidden and shown', ['none', 'unchanged'], 'saved', 'the same panels came back'),
-    ...row('the tab hidden and shown', ['made'], 'conflict', 'the made chart was lost on leaving'),
-    ...row('the tab hidden, shown and hidden', ['none', 'unchanged'], 'saved', 'the same panels came back'),
-    ...row('the tab hidden, shown and hidden', ['made'], 'conflict', 'a record begun while a save is on its way takes no newer copy'),
+    ...row('the tab hidden and shown', ALL, 'saved', 'the kept panels and record live on'),
+    ...row('the tab hidden, shown and hidden', ALL, 'saved', 'the kept panels and record live on'),
     ...row('the same view opened again', ALL, 'conflict', 'an open is a new record at the version that was read'),
     ...row('another view opened', ALL, 'saved', 'it goes over the other view'),
     ...row('the selection cleared', ALL, 'unavailable', 'nothing is open'),
@@ -213,7 +211,7 @@ describe('panels that come back with their tab while a save is on its way', () =
     expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new'], '3']);
   });
 
-  it('a chart made after the save started is lost on leaving, and a condition edited then is saved over what that save stored', async () => {
+  it('a chart made after the save started comes back with the tab, and a later save stores it with the edited condition', async () => {
     const store = await mount([viewOf(HELD)]);
     await make(chart('new'));
     const answer = await slowSave(store, true);
@@ -222,7 +220,8 @@ describe('panels that come back with their tab while a save is on its way', () =
     await hide();
     await show();
     await answer();
-    expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new'], '2']);
+    expect([shownIds(), views.unsavedPanels]).toEqual([['held', 'new', 'later'], 'costly']);
+    expect([await overwrite(), storedIds(store), storedQ(store)]).toEqual(['saved', ['held', 'new', 'later'], '2']);
   });
 });
 
@@ -315,5 +314,57 @@ describe('another store takes the place of the first (#4523)', () => {
     if (when === 'finished') await theirs(other, []);
     const { version } = other.rows.get('view')!;
     expect([await overwrite(), storedIds(other), other.rows.get('view')!.version]).toEqual(['conflict', [], version]);
+  });
+});
+
+describe('Section 1: kept panels never silently overwrite a colleague\'s panel change (#4523)', () => {
+  const COLLEAGUE = [
+    ['changes a panel', [chart('held', 'cost')]],
+    ['adds a panel', [chart('held'), chart('colleague')]],
+    ['removes a panel', []],
+  ] as const;
+
+  it.each(COLLEAGUE.flatMap(([what, instances]) => (['hidden', 'closed', 'shown before own save answers'] as const).map(when => [what, when, instances] as const)))(
+    'colleague %s while the tab is %s: kept panels stay, and the next overwrite conflicts',
+    async (_what, when, instances) => {
+      const store = await mount([viewOf(HELD)]);
+      await make(chart('new'));
+      let land: (() => Promise<void>) | undefined;
+      if (when === 'shown before own save answers') land = await slowSave(store);
+      await hide();
+      if (when === 'closed') {
+        await step(() => { tabs.forget('a'); tabs.holdTabs(['b'], ['a']); });
+      }
+      await theirs(store, instances);
+      if (when === 'closed') {
+        await step(() => { tabs.holdTabs(['a', 'b'], []); });
+      }
+      await show();
+      if (land) await land();
+      expect(shownIds()).toEqual(['held', 'new']);
+      expect([await overwrite(), store.rows.get('view')!.version, storedIds(store)]).toEqual(['conflict', 2, instances.map(({ id }) => id)]);
+    },
+  );
+
+  it('where kept panels come back and a newer copy has the same panels, tables and conditions, the record moves to it', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    await hide();
+    await store.update('view', { name: 'renamed' }, { expectedVersion: 1 });
+    await show();
+    expect(shownIds()).toEqual(['held', 'new']);
+    expect([await overwrite(), store.rows.get('view')!.version, storedIds(store)]).toEqual(['saved', 3, ['held', 'new']]);
+  });
+
+  it('after a tab was closed and opened again, only the version is known: kept panels conflict even if the newer copy has the same panels', async () => {
+    const store = await mount([viewOf(HELD)]);
+    await make(chart('new'));
+    await hide();
+    await step(() => { tabs.forget('a'); tabs.holdTabs(['b'], ['a']); });
+    await store.update('view', { name: 'renamed' }, { expectedVersion: 1 });
+    await step(() => { tabs.holdTabs(['a', 'b'], []); });
+    await show();
+    expect(shownIds()).toEqual(['held', 'new']);
+    expect([await overwrite(), store.rows.get('view')!.version, storedIds(store)]).toEqual(['conflict', 2, ['held']]);
   });
 });

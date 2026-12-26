@@ -21,7 +21,7 @@ import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 import type { PaneScreen } from './PaneProviders';
-import { screenName, type ShownEntry } from './tab-memory';
+import { screenName, type TabEntry } from './tab-memory';
 import { besideOf, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
@@ -66,20 +66,38 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
   const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
   const tabOwner = useMemo(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
-  /** What an entry shows; null at an address that names no menu, such as the board or a short one still being read. */
-  const shownBy = useCallback((url: string, tab: string, side: PaneScreen | null): ShownEntry | null => {
-    if (pendingAddressFor(url) !== null) return null;
+  /** One function for both asking (`loses`, `giveUp`) and ending (`arrive`): which screens an entry shows or will show. */
+  const entryOf = useCallback((url: string, stamp: TabStamp | undefined): TabEntry => {
+    const tab = mainAddress.screenKey(tabOwner, { stamp });
+    const side = stamp?.owner === tabOwner.id ? besideOf(stamp) : null;
+    const sideName = side && screenName(side.menuId, side.params);
+    const pending = pendingAddressFor(url);
+    if (pending !== null) {
+      const route = matchRoute(pending.path);
+      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, side: sideName };
+    }
     const [path = ''] = url.split('?');
+    if (path.startsWith(`${SHARE_PATH}/`)) return { kind: 'share', tab };
     const route = matchRoute(path);
-    return route && { tab, main: screenName(route.menu.id, route.params), side: side && screenName(side.menuId, side.params) };
-  }, [matchRoute, pendingAddressFor]);
-  const losesWork = useCallback((url: string, stamp: TabStamp | undefined) => {
-    const shown = mainTabs ? shownBy(url, mainAddress.screenKey(tabOwner, { stamp }), besideOf(stamp)) : null;
-    return shown !== null && tabMemory.loses(shown);
-  }, [mainTabs, shownBy, mainAddress, tabOwner, tabMemory]);
+    if (!route) return { kind: 'none', tab };
+    const scopeId = originProofs.address(url)?.scopeId ?? null;
+    return { kind: 'menu', tab, main: screenName(route.menu.id, route.params), side: sideName, scopeId };
+  }, [mainAddress, tabOwner, pendingAddressFor, matchRoute, originProofs]);
+  const losesWork = useCallback((url: string, stamp: TabStamp | undefined) => mainTabs && tabMemory.loses(entryOf(url, stamp)), [mainTabs, entryOf, tabMemory]);
+  const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp)); }, [mainTabs, entryOf, tabMemory]);
+  const keepsTabWork = useCallback((url: string, stamp: TabStamp | undefined): 'all' | 'main' | undefined => {
+    if (!mainTabs) return undefined;
+    const target = entryOf(url, stamp);
+    if (target.kind === 'none') return 'all';
+    if (target.kind === 'short') {
+      const current = entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp);
+      if (current.kind === 'menu' && current.tab === target.tab && current.main === target.main) return 'main';
+    }
+    return undefined;
+  }, [mainTabs, entryOf, mainAddress]);
   useInsertionEffect(() => {
     mainAddress.bind({ tabOwner: mainTabs ? tabOwner : undefined, location, registry, addressState, addressPolicy, addressStateMode, pageNavigation, guard, usageNav,
-      originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick, losesWork });
+      originProofs, gen, menuFor, hiddenKeysFor, traversalFrom, admitsPick, settlePick, dropPick, losesWork, keepsTabWork, giveUpWork });
   });
 
   const commit = useCallback((next: string, how: 'push' | 'replace', options: MainCommitOptions = {}) =>
@@ -95,10 +113,10 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   // The accepted entry says which records of its tab are over, whichever way it was reached.
   useLayoutEffect(() => {
     if (!mainTabs) return;
-    const arrived = () => { tabMemory.arrive(shownBy(mainAddress.get().arrival.url, screenKey(), mainAddress.side(tabOwner))); };
+    const arrived = () => { tabMemory.arrive(entryOf(mainAddress.get().arrival.url, mainAddress.get().stamp)); };
     arrived();
     return mainAddress.subscribe(arrived);
-  }, [mainTabs, mainAddress, shownBy, screenKey, tabMemory, tabOwner]);
+  }, [mainTabs, mainAddress, entryOf, tabMemory]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
   const { openRecords } = app.internal;
@@ -117,20 +135,18 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       },
       side: () => mainAddress.side(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideRecent: key => recents.of(sidePlace(key)),
+      sideRecent: key => recents.of('side', key),
       forget: tab => {
-        const key = mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
-        recents.forget(mainPlace(key));
-        recents.forget(sidePlace(key));
+        tabMemory.close(keyOf(tab));
         openRecords.close(tab);
       },
+      holdTabs: (open, closed) => { tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) }); },
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, openRecords]);
-  const recentStore = useCallback(() => recents.of(mainPlace(screenKey())), [recents, screenKey]);
-  const [drafts] = useState(createTabDrafts);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords]);
+  const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);
   const runtime = useScreenRuntime(app, draftView);
@@ -304,6 +320,7 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
       if (matchRoute(target)?.menu.id !== menuId || !canOpen(menuId)) return false;
       return commit(href, 'replace', {
         focus: 'page',
+        kind: 'address-open',
         shareNotice: { value: { kind: 'share', issuedAt }, pathname: target, gen },
       });
     }

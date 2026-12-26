@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createTabMemory, screenName, type ShownEntry, type TabGeneration, type WorkPlace } from '../tab-memory';
+import { createTabMemory, screenName, type TabEntry, type TabGeneration, type WorkPlace } from '../tab-memory';
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
 const FIRST = screenName('first', {}), SECOND = screenName('second', {}), OTHER = screenName('second', { id: '1' });
 const NOW: TabGeneration = { session: 's1', renewal: 's1:0' };
-const MAIN: WorkPlace = { tab: 'a', place: 'main', screen: FIRST }, SIDE: WorkPlace = { tab: 'a', place: 'side', screen: SECOND };
-const LEFT_WITH: ShownEntry = { tab: 'a', main: FIRST, side: SECOND }, IN_B: ShownEntry = { tab: 'b', main: FIRST, side: null };
+const MAIN: WorkPlace = { tab: 'a', place: 'main', screen: FIRST, scopeId: 'MEM' }, SIDE: WorkPlace = { tab: 'a', place: 'side', screen: SECOND, scopeId: 'MEM' };
+const LEFT_WITH: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'a', main: FIRST, side: SECOND, scopeId: 'MEM' };
+const IN_B: Extract<TabEntry, { kind: 'menu' }> = { kind: 'menu', tab: 'b', main: FIRST, side: null, scopeId: 'MEM' };
 const session = {} as never;
 const OWNER = { session, place: 'p' };
 
@@ -36,17 +37,20 @@ function left(unsaved = true) {
 const ALL = [true, true], NONE = [false, false], MAIN_ONLY = [true, false], SIDE_ONLY = [false, true];
 
 describe('an entry of a tab that is not shown', () => {
-  it.each<[string, ShownEntry | null, work: boolean[], seen: boolean[], loses: boolean]>([
+  it.each<[string, TabEntry, work: boolean[], seen: boolean[], loses: boolean]>([
     ['the same screens', LEFT_WITH, ALL, ALL, false],
     ['no side screen', { ...LEFT_WITH, side: null }, MAIN_ONLY, MAIN_ONLY, true],
     ['another side screen', { ...LEFT_WITH, side: FIRST }, MAIN_ONLY, ALL, true],
     ['the side menu at other route params', { ...LEFT_WITH, side: OTHER }, MAIN_ONLY, ALL, true],
     ['another main screen', { ...LEFT_WITH, main: SECOND }, SIDE_ONLY, ALL, true],
-    ['no menu', null, ALL, ALL, false],
-    ['a third tab', { tab: 'c', main: SECOND, side: null }, ALL, ALL, false],
+    ['another Scope (ends without asking)', { ...LEFT_WITH, scopeId: 'MEM2' }, NONE, ALL, false],
+    ['unread short address without side (asks, ends nothing yet)', { kind: 'short', tab: 'a', main: FIRST, side: null }, ALL, ALL, true],
+    ['unread share link (asks for all, ends nothing yet)', { kind: 'share', tab: 'a' }, ALL, ALL, true],
+    ['board (asks nothing, ends nothing)', { kind: 'none', tab: 'a' }, ALL, ALL, false],
+    ['a third tab', { kind: 'menu', tab: 'c', main: SECOND, side: null, scopeId: 'MEM' }, ALL, ALL, false],
   ])('%s', (_name, entry, work, seen, loses) => {
     const { memory, kept } = left();
-    if (entry) expect(memory.loses(entry)).toBe(loses);
+    expect(memory.loses(entry)).toBe(loses);
     // Asking changes nothing: a refused move ends here.
     expect(kept()).toEqual({ work: ALL, seen: ALL });
     memory.arrive(entry);
