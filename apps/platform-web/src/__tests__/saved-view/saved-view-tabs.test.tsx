@@ -622,6 +622,7 @@ async function roundTrip() {
   expect([host.global.scopeId, chartsOnScreen()]).toEqual(['MEM', 0]);
   return read;
 }
+const renew = async () => { await act(async () => { listeners.forEach(listener => { listener(); }); }); await settle(); };
 const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
 
 it('another Scope and back before the list is read: the chart of the view opens again, and a save keeps it', async () => {
@@ -647,10 +648,25 @@ it('another Scope and back before the list is read: a chart made there stays, an
   expect([chartIds(), store.rows.get('Chart')!.version, chartsOnScreen()]).toEqual([[['chart-9', 'bar']], 1, 1]);
 });
 
+it('another Scope and back, then a renewed session before the list is read: the chart made after it stays, and the selected row opens the view again', async () => {
+  const read = await roundTrip();
+  await renew();
+  await makeChart();
+  await read();
+  expect([chartsOnScreen(), views.unsavedPanels, views.awaitsReopening()]).toEqual([1, 'costly', true]);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+  expect(store.rows.get('Chart')!.version).toBe(1);
+  await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+  await click(await waitFor(() => { const row = document.querySelector<HTMLElement>('[data-view-row]'); expect(row).not.toBeNull(); return row!; }));
+  await click(within(await screen.findByRole('dialog', { name: '변경한 내용을 어떻게 할까요?' })).getByRole('button', { name: '버리고 이동' }));
+  expect(await seen()).toEqual(OPEN);
+});
+
 it('a renewed session in the same Scope opens the chart of the view again, and a save asks nothing', async () => {
   const read = holdList();
-  await act(async () => { listeners.forEach(listener => { listener(); }); });
-  await settle();
+  await renew();
+  // The renewal started the panels again, and the view waits for its list.
+  expect([chartsOnScreen(), views.selected]).toEqual([0, null]);
   await read();
   expect(await seen()).toEqual(OPEN);
   await click(control('button', 'PM2 단계로 이동'));

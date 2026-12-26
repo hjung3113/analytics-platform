@@ -954,7 +954,8 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     store.save = async (...args) => { const result = await save.apply(store, args); await waits; return result; };
     let saved!: ReturnType<SavedViews['saveAs']>;
     const send = () => step(() => { saved = views.saveAs({ name: 'Mine', kind: 'menu-view' }); });
-    if (shown[0] === 'held') { await send(); await read(); await happen(); } else { await make(chart('new')); await send(); await happen(); await read(); }
+    if (_name === 'the person opened the view again') { await read(); await send(); await happen(); }
+    else if (shown[0] === 'held') { await send(); await read(); await happen(); } else { await make(chart('new')); await send(); await happen(); await read(); }
     const before = [shownIds(), views.selected?.view.id ?? null, views.unsavedPanels];
     expect(before[0]).toEqual(shown);
     await step(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });

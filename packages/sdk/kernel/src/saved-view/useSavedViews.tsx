@@ -420,6 +420,8 @@ function useSavedViewController(
     const open = readRecord(id);
     return open?.revision === revision && open.takenBy.has(entryGen) ? open : null;
   }, [readRecord, revision, entryGen]);
+  /** The record whose Scope the screen has left: its panels started again, so the view is handed out once more. The screen still counts as having taken it. */
+  const scopeLeft = useRef<OpenView | null>(null);
   /** The latest panel handover of this visit (`entryGen`) and whether the registered page has not yet taken it (#4523). */
   const handover = useRef<{ entry: object; token: object; pending: boolean } | null>(null);
   const settleHandover = useCallback((forEntry: object, token?: object) => {
@@ -453,6 +455,7 @@ function useSavedViewController(
     if (canContinueKept) {
       open = kept;
       open.takenBy.add(entryGen);
+      scopeLeft.current = null;
     } else {
       const since = kept?.version ?? (key === null ? null : readOpenVersion(openVersionKey(key), view.id));
       // The record of a closed tab counts here too: what it sent can still be stored.
@@ -487,7 +490,7 @@ function useSavedViewController(
         const { view, scopeId } = delivery;
         const method = delivery.kind === 'restore' || delivery.source === 'default' ? 'restore' : 'apply';
         // A view that arrives by itself on panels that stay moves nothing: a save sent from them still belongs to this screen.
-        const stays = method === 'restore' && view.kind === 'menu-view' && panelSlots?.keepsSlot(PANELS_SLOT, PANELS_SLOT, savedPanelsSlot(view, scopeId)[PANELS_SLOT], view.id) === true;
+        const stays = delivery.kind === 'restore' && view.kind === 'menu-view' && panelSlots?.keepsSlot(PANELS_SLOT, PANELS_SLOT, savedPanelsSlot(view, scopeId)[PANELS_SLOT], view.id) === true;
         if (!stays) opens.current += 1;
         // Re-entry binds the ID without table values. Panels are projected into the new Scope.
         const tables = delivery.kind === 'apply' && view.kind === 'menu-view' ? { tables: view.tables } : {};
@@ -498,7 +501,7 @@ function useSavedViewController(
         if (method === 'apply') {
           takeContent(view, scopeId);
           handPanels = view.kind === 'menu-view';
-        } else if (readOpenView(view.id)?.scopeId !== scopeId) {
+        } else if (readOpenView(view.id)?.scopeId !== scopeId || records.at(place) === scopeLeft.current) {
           if (delivery.kind === 'restore') onHanded = resume(view, scopeId);
           else takeContent(view, scopeId);
           handPanels = view.kind === 'menu-view';
@@ -871,7 +874,7 @@ function useSavedViewController(
   useEffect(() => {
     // Another Scope starts the panels again, so coming back to the view's own Scope hands them out again, also where no list was read in between.
     const taken = records.at(place);
-    if (taken?.view.kind === 'menu-view' && taken.scopeId !== currentScope) taken.takenBy.delete(entryGen);
+    if (taken?.view.kind === 'menu-view' && taken.scopeId !== currentScope) scopeLeft.current = taken;
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
       state: judgementState.current, entry: entryGen, scope: currentScope, revision, traversal, resumed, list, sidebar, drillPath, anchor,
     });
@@ -881,7 +884,7 @@ function useSavedViewController(
       if (selection.earlier) keepSelection(selectedId);
       // Without its record the screen has not taken the selected view: one that was updated to this menu's schema since, or a condition set, which has nothing to hand to the screen.
       const open = records.at(place);
-      const untaken = selected && comparisonSupport && sidebar === 'none' && !(open?.takenBy.has(entryGen) && open.revision === revision) && isOpenable(selected.view, comparisonSupport)
+      const untaken = selected && comparisonSupport && sidebar === 'none' && !(open?.takenBy.has(entryGen) && open.revision === revision && open !== scopeLeft.current) && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
       const view = judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') resume(view, currentScope);
