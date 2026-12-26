@@ -36,6 +36,8 @@ import { currentAuthContext, noteSessionOnlyDenial } from '../../lib/auth-contex
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
+import type { ScopeCatalog } from './scope-catalog.js';
+import { grantedRoomsBySite, readActiveSiteScopeGrants } from './site-scope-grants.js';
 
 // The capability registry (ADR-0157) is part of the approved permission check surface: other modules reach it here.
 export {
@@ -131,10 +133,12 @@ export interface CheckServiceDeps {
   now?: () => Date;
   /** This server's capability vocabulary (ADR-0157); defaults to the platform capabilities alone. */
   capabilities?: CapabilityRegistry;
+  /** Deployment Scope catalog used by `grantedRooms` for `site_room` capabilities. */
+  scopeCatalog?: ScopeCatalog | undefined;
 }
 
 /** `capabilities` is optional on the type so a stand-in or a transaction-binding wrapper stays a check service; read it with `capabilitiesOf`. */
-type OptionalCheckMethods = 'capabilities' | 'loadCapabilityRows' | 'checkCapabilityAcross' | 'savedViewApprovalSpaces';
+type OptionalCheckMethods = 'capabilities' | 'loadCapabilityRows' | 'checkCapabilityAcross' | 'savedViewApprovalSpaces' | 'grantedRooms';
 type ConcreteCheckService = ReturnType<typeof createCheckService>;
 export type CheckService = Omit<ConcreteCheckService, OptionalCheckMethods> &
   Partial<Pick<ConcreteCheckService, OptionalCheckMethods>>;
@@ -322,6 +326,7 @@ export function createCheckService(deps: CheckServiceDeps) {
       },
       async scope(actor, capability, judgment) {
         if (tokenDenial(capability, { ...tokenOptions, ...judgment })) return { kind: 'scoped', managed_system_ids: [] };
+        if (capabilities.meta(capability).grantScope === 'site_room') return { kind: 'scoped', managed_system_ids: [] };
         const bypass = actor.role_level === 'admin' ? capabilities.meta(capability).adminModuleBypass : 'none';
         if (bypass === 'always') return { kind: 'all' };
         return scopeFromRows(actor, capability, rowsOf(actor, capability), rightNow, () =>
@@ -344,7 +349,20 @@ export function createCheckService(deps: CheckServiceDeps) {
     }));
   }
 
-  return { checkCapability, savedViewApprovalSpaces, capabilityScope, loadCapabilitySnapshot, loadCapabilityRows, checkCapabilityAcross, capabilities };
+  /** Authoritative room-level judgment for a `site_room` capability; reads on `tx` when given. */
+  async function grantedRooms(
+    actor: ActorContext,
+    capability: CapabilityName,
+    options: { tx?: Tx } = {},
+  ): Promise<{ site: string; rooms: string[] }[]> {
+    return resolveGrantedRooms(options.tx ?? deps.db, actor, capability, {
+      catalog: deps.scopeCatalog,
+      capabilities,
+      at: now(),
+    });
+  }
+
+  return { checkCapability, savedViewApprovalSpaces, grantedRooms, capabilityScope, loadCapabilitySnapshot, loadCapabilityRows, checkCapabilityAcross, capabilities };
 }
 
 /**
@@ -551,6 +569,11 @@ export function decideFromRows(
     }
   }
 
+  // A `site_room` capability never allows through workspace/MS `checkCapability`, even if a legacy workspace row exists.
+  if (capabilities.meta(capability).grantScope === 'site_room') {
+    return { allow: false, reason: 'no_grant', requestable: null };
+  }
+
   // (3) direct capability grant. Active = NOT revoked AND (expires_at NULL
   // OR expires_at > now()). Rows are classified rather than filtered in SQL so
   // grant_expired / grant_revoked stay distinct from no_grant.
@@ -637,6 +660,7 @@ export async function resolveCapabilityScope(
   readRows?: CapabilityRowsReader,
 ): Promise<CapabilityScope> {
   if (tokenDenial(capability, { capabilities })) return { kind: 'scoped', managed_system_ids: [] };
+  if (capabilities.meta(capability).grantScope === 'site_room') return { kind: 'scoped', managed_system_ids: [] };
   const bypass = actor.role_level === 'admin' ? capabilities.meta(capability).adminModuleBypass : 'none';
   if (bypass === 'always') return { kind: 'all' };
 
@@ -732,6 +756,61 @@ export function applyAdminModuleBypass(
     case 'none':
       return decision;
   }
+}
+
+/**
+ * Authoritative room-level judgment for a `site_room` capability (ADR-0192):
+ * token rule -> current Role Level -> capability-wide explicit deny -> active grants -> catalog.
+ * Throws when asked for a `workspace` (non-`site_room`) or unregistered capability.
+ */
+export async function resolveGrantedRooms(
+  db: Tx,
+  actor: ActorContext,
+  capability: CapabilityName,
+  options: {
+    catalog?: ScopeCatalog | undefined;
+    capabilities?: CapabilityRegistry | undefined;
+    at?: Date | undefined;
+  } = {},
+): Promise<{ site: string; rooms: string[] }[]> {
+  const capabilities = options.capabilities ?? PLATFORM_CAPABILITY_REGISTRY;
+  const meta = capabilities.meta(capability);
+  if (meta.grantScope !== 'site_room') {
+    throw new Error(`grantedRooms requires a site_room capability, got ${capability}`);
+  }
+  if (tokenDenial(capability, { capabilities })) return [];
+  if (
+    capabilities.excludesRole(capability, actor.role_level) ||
+    (isCapability(capability) && !roleLevelMayHold(capability, actor.role_level))
+  ) {
+    return [];
+  }
+  if (!options.catalog) return [];
+  const [deny] = await db
+    .select({ id: permissionDenies.id })
+    .from(permissionDenies)
+    .where(
+      and(
+        eq(permissionDenies.workspaceId, actor.workspace_id),
+        eq(permissionDenies.actorId, actor.actor_id),
+        eq(permissionDenies.capability, capability),
+        isNull(permissionDenies.managedSystemId),
+        isNull(permissionDenies.revokedAt),
+      ),
+    )
+    .limit(1);
+  if (deny) return [];
+  const rows = await readActiveSiteScopeGrants(
+    db,
+    actor.workspace_id,
+    [actor.actor_id],
+    capabilities,
+    capability,
+    options.at,
+  );
+  return [...grantedRoomsBySite(options.catalog, rows)].flatMap(([site, rooms]) =>
+    rooms.length ? [{ site, rooms }] : [],
+  );
 }
 
 function roleSatisfies(roleLevel: RoleLevel, capability: CapabilityName): boolean {

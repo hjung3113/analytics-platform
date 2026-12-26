@@ -603,7 +603,7 @@ _Avoid_: 세션 토큰, API 토큰
 site·room 데이터 읽기 부여를 운반하는 capability. 메뉴 권한이 아니며 플랫폼 부여 표에 site 또는 site_room 종류로 저장한다. Admin도 이 부여가 있어야 데이터를 본다([ADR-0154](docs/adr/0154-site-and-room-grants-are-platform-owned.md)).
 
 **선언 capability (Declared capability)** (`ext.<모듈>.<동작>`):
-배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 선언 capability는 workspace 범위로만 신청·부여되며 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md)).
+배포 설정 묶음이 `capabilities`에 선언한 capability. 서버의 capability 어휘는 «플랫폼 ∪ 선언»이고, 기본은 `workspace` 범위로 신청·부여되며 `grantScope: 'site_room'`을 고르면 Site·공정 단위로 부여한다(메뉴는 열지 못함). 메타를 비우면 가장 닫힌 기본값(민감, Admin 우회 없음, 세션 전용, `workspace`, Admin·Developer만)을 받는다. 선언은 부여가 아니다([ADR-0157](docs/adr/0157-bundle-declares-menu-capabilities.md), [ADR-0192](docs/adr/0192-site-room-grant-scope-for-capabilities.md)).
 _Avoid_: 커스텀 권한, 사내 capability
 
 **Scope 카탈로그 (Scope catalog)** (`scopeCatalog`):

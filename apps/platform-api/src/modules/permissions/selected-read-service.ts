@@ -10,6 +10,7 @@ import {
   isDeclaredCapabilityId,
   permissionRequestAdminDetailSchema,
   permissionRequestOwnerDetailSchema,
+  roleLevelMayHold,
 } from '@ap/feature-shared/core';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
@@ -244,11 +245,28 @@ export function createSelectedReadService(deps: {
         if (row.requestedScopeKind !== 'managed_system') {
           const target = requestScope(row);
           const known = inScopeCatalog(target, deps.scopeCatalog);
-          const covering = known ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities) : undefined;
+          const covering = known ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities, cap) : undefined;
+          const matching_denies = cap === 'scope.read'
+            ? []
+            : await overlappingDenies(tx, actor.workspace_id, requester.id, cap, null);
+          const risk_indicators: PermissionRiskIndicator[] = [];
+          if (capabilities.meta(cap).sensitive)
+            risk_indicators.push({ code: 'sensitive_capability', evidence: { capability: cap } });
+          if (row.requestedExpiration === null)
+            risk_indicators.push({ code: 'no_expiration', evidence: { requested_expiration: null } });
+          const [firstDeny, ...otherDenies] = matching_denies;
+          if (firstDeny)
+            risk_indicators.push({
+              code: 'active_deny',
+              evidence: { denies: [firstDeny, ...otherDenies] },
+            });
           const policy = await getResolvedWorkspaceSettings(tx, actor.workspace_id);
           const is_requester = actor.actor_id === requester.id;
           const open = row.status === 'pending' || row.status === 'needs_more_info';
-          const canApprove = known && !(is_requester && policy.permission_self_approval === 'forbidden');
+          const roleAllowed = !capabilities.excludesRole(cap, requester.role_level)
+            && (!isCapability(cap) || roleLevelMayHold(cap, requester.role_level));
+          const canApprove = known && roleAllowed && matching_denies.length === 0
+            && !(is_requester && policy.permission_self_approval === 'forbidden');
           return permissionRequestAdminDetailSchema.parse({
             ...(await common(tx, actor, row)), requester,
             effective_access: {
@@ -261,7 +279,7 @@ export function createSelectedReadService(deps: {
             administrative_authority: { capability: 'workspace.admin', allowed: true, is_requester,
               permission_self_approval: policy.permission_self_approval, self_approval_required: is_requester && policy.permission_self_approval === 'allowed' },
             approval_scope_candidates: known ? [{ managed_system_id: null, ...scopeFields(target) }] : [],
-            matching_denies: [], risk_indicators: row.requestedExpiration === null ? [{ code: 'no_expiration', evidence: { requested_expiration: null } }] : [],
+            matching_denies, risk_indicators,
             allowed_actions: open ? [...(canApprove ? ['approve'] : []), 'reject', 'need_more_info'] : [],
           });
         }

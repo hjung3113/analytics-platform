@@ -78,6 +78,9 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
     if (row.capability === 'scope.read' || !capabilities.has(row.capability)) {
       throw new DeclarationBundleError([`permission ${row.permission}: ${row.capability} is not a platform capability nor declared in the bundle's capabilities`]);
     }
+    if (capabilities.meta(row.capability).grantScope === 'site_room') {
+      throw new DeclarationBundleError([`permission ${row.permission}: ${row.capability} is a site_room capability and cannot open a menu permission (it has no workspace-wide grant)`]);
+    }
     return { permission: row.permission, capability: row.capability };
   });
   for (const row of bundle.endpoints) {

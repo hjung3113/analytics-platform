@@ -150,7 +150,7 @@ export function createRequestService(deps: RequestServiceDeps) {
     // concurrent admin commit may have just made visible (and reads the
     // same snapshot the subsequent insert will).
     const decision = scope.kind !== 'managed_system'
-      ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities)) }
+      ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities, capability)) }
       : await checkService.checkCapability(
       actor,
       capability,
@@ -162,7 +162,7 @@ export function createRequestService(deps: RequestServiceDeps) {
       },
       { tx },
     );
-    if (scope.kind === 'managed_system') {
+    if (capability !== 'scope.read') {
       await assertNoOverlappingDeny(tx, actor.workspace_id, actor.actor_id, capability, body.requested_managed_system_id ?? null);
     }
     if (decision.allow === true) {
@@ -479,7 +479,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           requestedObjectId !== request.requestedObjectId;
         if (scopeChanged) {
           const decision = scope.kind !== 'managed_system'
-            ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities)) }
+            ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities, capability)) }
             : await checkService.checkCapability(
             actor,
             capability,
@@ -909,8 +909,8 @@ export function createRequestService(deps: RequestServiceDeps) {
   }
 
   return {
-    scopeCandidates: (actor: ActorContext) =>
-      scopeCatalogCandidates(db, actor.workspace_id, actor.actor_id, capabilitiesOf(checkService), deps.scopeCatalog),
+    scopeCandidates: (actor: ActorContext, capability: CapabilityName = 'scope.read') =>
+      scopeCatalogCandidates(db, actor.workspace_id, actor.actor_id, capabilitiesOf(checkService), deps.scopeCatalog, capability),
     checkRequestTarget: (actor: ActorContext, capability: CapabilityName, scope: CheckScope) =>
       checkPermissionRequestTarget(db, checkService, actor, capability, scope),
     createRequest,
