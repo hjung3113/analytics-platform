@@ -158,7 +158,7 @@ services:
     environment:
       NODE_ENV: development
       HOST: 0.0.0.0
-      PORT: 3001
+      PORT: "3001"
       AUTH_PROVIDER: oidc
       DATABASE_URL: postgresql://platform_app:platform_app@postgres:5432/platform
       WORKSPACE_ID: ${WORKSPACE_ID:?set WORKSPACE_ID in .env.release}
