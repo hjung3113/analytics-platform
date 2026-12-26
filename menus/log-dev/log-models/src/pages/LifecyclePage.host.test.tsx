@@ -596,7 +596,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
       outcome, data, version: null, replayed: false, correlationId: 'synthetic-register', fieldErrors: [],
     }));
     await settle(0, loss === 'rounds' ? 'unknown' : 'error');
-    await waitFor(() => expect(retry()).toBeEnabled());
+    await waitFor(() => expect(retry()).not.toHaveAttribute('aria-disabled'));
     expect(model).toBeDisabled();
     click(retry()!);
     await waitFor(() => expect(host.sent[1]?.request).toBe(host.sent[0]?.request));
@@ -793,7 +793,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     }
     await waitFor(() => expect(t.sent).toHaveLength(1));
     await act(async () => { t.sent[0]!.resolve({ outcome: 'unknown', data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'retry-test' }); await settleQueries(); });
-    await waitFor(() => expect(button('같은 요청 다시 확인')).toBeEnabled());
+    await waitFor(() => expect(button('같은 요청 다시 확인')).not.toHaveAttribute('aria-disabled'));
     click(button('같은 요청 다시 확인'));
     await waitFor(() => expect(t.sent).toHaveLength(2));
     expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
@@ -4282,7 +4282,7 @@ it('keeps the pending Gate decision across results and retries the original requ
   }));
   await traverse('back');
   const retry = () => within(container).getByRole('button', { name: '같은 요청 다시 확인' });
-  await waitFor(() => expect(retry()).toBeEnabled());
+  await waitFor(() => expect(retry()).not.toHaveAttribute('aria-disabled'));
   expect(workspaceGateReason()).toHaveValue(gateDraftReason);
   click(retry());
   await waitFor(() => expect(t.sent).toHaveLength(2));
@@ -4394,15 +4394,15 @@ it.each(['unknown', 'conflict'] as const)('suspends close during a reread and ke
   await waitFor(() => expect(feedback()).toBeVisible());
   expect(confirm()).toBeDisabled();
   expect(within(dialog()).getByRole('button', { name: '닫기' })).toBeEnabled();
-  if (outcome === 'unknown') expect(retry()).toBeDisabled();
+  if (outcome === 'unknown') expect(retry()).toHaveAttribute('aria-disabled', 'true');
   expect(t.sent).toHaveLength(1);
   await act(async () => resolveWorkspace(ok(twoRoundWorkspace)));
   await waitFor(() => expect(roundSelector()).toHaveTextContent('3차 열림'));
   expect(confirm()).toBeDisabled();
-  if (outcome === 'unknown') expect(retry()).toBeDisabled();
+  if (outcome === 'unknown') expect(retry()).toHaveAttribute('aria-disabled', 'true');
   await act(async () => resolveDetail(ok({ ...round, version: outcome === 'conflict' ? '2' : '1' })));
   if (outcome === 'unknown') {
-    await waitFor(() => expect(retry()).toBeEnabled());
+    await waitFor(() => expect(retry()).not.toHaveAttribute('aria-disabled'));
     click(retry());
     await waitFor(() => expect(t.sent[1]?.request).toMatchObject({
       input: t.sent[0]!.request.input, idempotencyKey: t.sent[0]!.request.idempotencyKey, expectedVersion: '1',
@@ -4576,7 +4576,7 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundClose'));
   }
   async function retryWrite(t: Host) {
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     click(button(retryName));
     await waitFor(() => expect(t.sent).toHaveLength(2));
     expect(t.sent[1]?.request).toBe(t.sent[0]?.request);
@@ -4731,7 +4731,7 @@ describe('Round owner lifetime', () => {
     await answer(t, 0, 'unknown');
     // A closed Gate still owns the receipt. Prove that this is the write being retired.
     await traverse('forward');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     const staleRetry = button(retryName);
     await traverse('back');
     if (loss === 'subject') {
@@ -4845,7 +4845,7 @@ describe('Round owner lifetime', () => {
     await openBareGate();
     await sendGate(t, 'approved');
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     const originalReceipt = within(gateDialog()).getByRole('alert').textContent;
     closeLinkedGate();
     await waitFor(() => expect(reason()).toBeNull());
@@ -4857,7 +4857,7 @@ describe('Round owner lifetime', () => {
     expect(within(gateDialog()).getByRole('alert').textContent).toBe(originalReceipt);
     await retryWrite(t);
     await answer(t, 1, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     click(button(retryName));
     await waitFor(() => expect(t.sent).toHaveLength(3));
     expect(t.sent.map(({ request }) => request.idempotencyKey)).toEqual(Array(3).fill(t.sent[0]!.request.idempotencyKey));
@@ -4868,7 +4868,7 @@ describe('Round owner lifetime', () => {
     await openBareGate();
     await sendGate(t, 'approved');
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     const staleRetry = button(retryName);
     closeLinkedGate();
     await waitFor(() => expect(reason()).toBeNull());
@@ -4906,7 +4906,7 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(reason()).toBeEnabled());
     await sendGate(t);
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     const originalReceipt = within(gateDialog()).getByRole('alert').textContent;
     const originalAddress = window.location.href;
     const closedQuery = query();
@@ -4965,7 +4965,7 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(reason()).toBeEnabled());
     await sendGate(t);
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     closeLinkedGate();
     await waitFor(() => expect(reason()).toBeNull());
 
@@ -5020,7 +5020,7 @@ describe('Round owner lifetime', () => {
     expect(close).toHaveFocus();
     await sendGate(t);
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     const retry = button(retryName);
     pending = deferred();
     await t.refresh('roundResults');
@@ -5039,7 +5039,7 @@ describe('Round owner lifetime', () => {
       await waitFor(() => expect(reason()).toBeEnabled());
       await sendGate(t);
       await answer(t, 0, 'unknown');
-      await waitFor(() => expect(button(retryName)).toBeEnabled());
+      await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
       const staleRetry = button(retryName);
       if (loss === 'same-Round attempt retarget') {
         act(() => {
@@ -5123,7 +5123,7 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(button(readRetry)).toBeEnabled());
     const drawer = element('[role="dialog"]');
     expect(button('차수 종료', drawer)).toBeDisabled();
-    expect(button(retryName, drawer)).toBeDisabled();
+    expect(button(retryName, drawer)).toHaveAttribute('aria-disabled', 'true');
     failed = false;
     if (endpoint === 'roundDetail') click(button(readRetry, drawer));
     else await retryRead();
@@ -5163,7 +5163,7 @@ describe('Round owner lifetime', () => {
       click(button(stage));
       await waitFor(() => expect(reason()).toBeNull());
       click(button('Gate'));
-      await waitFor(() => expect(button(retryName)).toBeEnabled());
+      await waitFor(() => expect(button(retryName)).not.toHaveAttribute('aria-disabled'));
     }
     await retryWrite(t);
   });
@@ -5508,7 +5508,7 @@ describe('Round owner lifetime', () => {
     await answer(t, 0, 'unknown');
     closeComposer();
     await openComposer();
-    await waitFor(() => expect(button(sameRequest, dialog())).toBeEnabled());
+    await waitFor(() => expect(button(sameRequest, dialog())).not.toHaveAttribute('aria-disabled'));
     click(button(sameRequest, dialog()));
     await waitFor(() => expect(t.sent[1]?.request).toBe(t.sent[0]?.request));
     await t.save(1);
@@ -5658,10 +5658,10 @@ describe('Round owner lifetime', () => {
     await sendClose(t);
     failed = true;
     await answer(t, 0, 'unknown');
-    await waitFor(() => expect(button(sameRequest, dialog())).toBeDisabled());
+    await waitFor(() => expect(button(sameRequest, dialog())).toHaveAttribute('aria-disabled', 'true'));
     failed = false;
     click(button('다시 시도', dialog()));
-    await waitFor(() => expect(button(sameRequest, dialog())).toBeEnabled());
+    await waitFor(() => expect(button(sameRequest, dialog())).not.toHaveAttribute('aria-disabled'));
     click(button(sameRequest, dialog()));
     await waitFor(() => expect(t.sent[1]?.request).toBe(t.sent[0]?.request));
   });

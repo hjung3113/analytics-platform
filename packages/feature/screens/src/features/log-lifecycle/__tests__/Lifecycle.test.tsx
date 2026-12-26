@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render as renderBase, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderBase, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
@@ -6,7 +6,7 @@ import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
 import { Attempts, RequestRegister, RequestsScreen } from '../RequestsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ActorName } from '../Discussion';
@@ -678,4 +678,77 @@ it('does not present a session-superseded Gate delivery as a server write error'
   await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '검토 완료');
   await user.click(screen.getByRole('button', { name: /결정 기록/ }));
   expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('GatePanel keeps focus on the retry while it is pending and blocks mouse, Enter and Space (#4819)', async () => {
+  let pending = false;
+  let resolveRetry!: (result: WriteResult) => void;
+  const retrySpy = vi.fn(() => {
+    pending = true;
+    rerenderHost();
+    return new Promise<WriteResult>(resolve => {
+      resolveRetry = value => { pending = false; rerenderHost(); resolve(value); };
+    });
+  });
+  let rerenderHost = () => {};
+  const gateRound: RoundDetail = {
+    ...gate(),
+    gateAvailability: {
+      ...gate().gateAvailability,
+      decisions: {
+        approved: { allowed: true, reasons: [] },
+        rejected: { allowed: false, reasons: ['blocked'] },
+        exception: { allowed: false, reasons: ['blocked'] },
+      },
+    },
+  };
+  let allowApproved = true;
+  function Host() {
+    const [, setTick] = useState(0);
+    rerenderHost = () => setTick(t => t + 1);
+    const currentRound: RoundDetail = {
+      ...gateRound,
+      gateAvailability: {
+        ...gateRound.gateAvailability,
+        decisions: {
+          ...gateRound.gateAvailability.decisions,
+          approved: { allowed: allowApproved, reasons: allowApproved ? [] : ['locked'] },
+        },
+      },
+    };
+    const api: LifecycleApi = {
+      useRead: <T,>() => ({ status: 'done', data: null as T, retry: vi.fn() }),
+      useAction: () => ({
+        pending,
+        run: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: retrySpy }),
+      }),
+    };
+    return <MenuQueryHost navigate={vi.fn()}>
+      <GatePanel api={api} ui={ui} round={currentRound} actorId={ID} />
+    </MenuQueryHost>;
+  }
+  render(<Host />);
+  const user = userEvent.setup();
+  const panel = screen.getByRole('region', { name: 'Gate 결정' });
+  await user.click(within(panel).getByRole('radio', { name: '승인' }));
+  await user.type(within(panel).getByRole('textbox'), '검토 완료');
+  await user.click(within(panel).getByRole('button', { name: /결정 기록/ }));
+  await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '기록' }));
+
+  const retryBtn = await within(panel).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryBtn.focus();
+  await user.keyboard('{Enter}');
+  expect(retrySpy).toHaveBeenCalledTimes(1);
+  expect(retryBtn).toHaveAttribute('aria-disabled', 'true');
+  expect(document.activeElement).toBe(retryBtn);
+  // While pending, mouse click, Enter, and Space must all be blocked.
+  await user.click(retryBtn);
+  await user.keyboard('{Enter}');
+  await user.keyboard(' ');
+  expect(retrySpy).toHaveBeenCalledTimes(1);
+
+  allowApproved = false;
+  resolveRetry({ outcome: 'ok', data: {}, version: '2', fieldErrors: [] });
+  await waitFor(() => expect(within(panel).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+  expect(within(panel).getByRole('button', { name: /결정 기록/ })).toBeDisabled();
 });

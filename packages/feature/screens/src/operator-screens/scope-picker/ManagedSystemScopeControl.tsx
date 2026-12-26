@@ -98,7 +98,8 @@ export function ManagedSystemScopeControl({
           variant="secondary"
           size="sm"
           aria-disabled={systemsQuery.isFetching}
-          className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+          // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+          className="aria-disabled:opacity-50 aria-disabled:hover:bg-surface-raised aria-disabled:on-canvas-band:hover:bg-transparent"
           onBlur={() => { retryOwnsFocus.current = false; }}
           onClick={(event) => {
             if (systemsQuery.isFetching) return;

@@ -656,7 +656,7 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     await waitFor(() => expect(document.body.textContent).toContain('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.'));
     expect(host.actions).toHaveLength(3);
     expect(document.body.textContent).toContain('처리 결과를 확인하지 못했습니다.');
-    expect(button('같은 요청 다시 확인').disabled).toBe(true);
+    expect(button('같은 요청 다시 확인').getAttribute('aria-disabled')).toBe('true');
     expect(() => button('결정 기록')).toThrow();
     expect(() => button('결정 바꾸기')).toThrow();
 
@@ -666,7 +666,7 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
-    await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+    await waitFor(() => expect(button('같은 요청 다시 확인').getAttribute('aria-disabled')).toBeNull());
     act(() => button('결정 바꾸기').click());
     await waitFor(() => expect(button('결정 기록').disabled).toBe(true));
     act(() => button('결정 기록').click());

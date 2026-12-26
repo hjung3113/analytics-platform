@@ -30,6 +30,10 @@ it.each([false, true])('retains retry focus pending and hands it to the selector
   expect(retry.isConnected).toBe(true);
   expect(document.activeElement).toBe(retry);
   expect(retry).toHaveAttribute('aria-disabled', 'true');
+  expect(retry.className).not.toContain('aria-disabled:pointer-events-none');
+  const callsWhileBusy = fetchSystems.mock.calls.length;
+  fireEvent.click(retry);
+  expect(fetchSystems).toHaveBeenCalledTimes(callsWhileBusy);
   if (moveFocus) screen.getByRole('button', { name: 'Elsewhere' }).focus();
   await act(async () => resolve({ items: [], total: 0 }));
   const selector = await screen.findByTestId('scope-selector');

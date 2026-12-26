@@ -413,7 +413,7 @@ export function RespondSurveyScreen({
       : null;
 
   function send(): void {
-    if (closedOnSubmit !== null) return;
+    if (submit.isPending || closedOnSubmit !== null) return;
     const validation = buildSurveyResponseSubmission(visibleQuestions, answers);
     setFieldErrors(validation.errors);
     if (validation.body.answers.length === 0) {
@@ -600,7 +600,11 @@ export function RespondSurveyScreen({
                   countNonEmptyRespondentAnswers(visibleQuestions, answers),
                 )}
               </span>
-              <Button type="submit" disabled={submit.isPending || closedOnSubmit !== null}>
+              <Button
+                type="submit"
+                aria-disabled={submit.isPending || closedOnSubmit !== null || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+              >
                 {SURVEY_PARTICIPATION_COPY.submit}
               </Button>
             </footer>
