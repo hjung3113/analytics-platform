@@ -217,7 +217,7 @@ function usePanelFocus() {
     const { activeElement, body } = trigger.ownerDocument;
     // Preserve focus already handed to a panel. If it is still mounting, let the reveal watch finish after this fallback.
     if (activeElement && activeElement !== body && !(event.target instanceof Node && event.target.contains(activeElement))) return;
-    programmaticFocus(() => { trigger.focus({ preventScroll: true }); });
+    programmaticFocus(() => { trigger.focus({ preventScroll: true }); }, 'recovery');
   } };
 }
 

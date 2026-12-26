@@ -121,6 +121,7 @@ export function useFormSurface<T>({
   const dirty = active && (declaredDirty ?? !sameFields(values, defaults));
   const [exit, setExit] = useState<(() => void) | null>(null);
   if (exit && (!enabled || !dirty)) setExit(null);
+  const [confirmedExits, setConfirmedExits] = useState(0);
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -211,7 +212,8 @@ export function useFormSurface<T>({
     submitProps: { pending, disabledReason },
     confirmation: (
       <>
-        <Guard dirty={dirty} leaves={leaves} attachRelease={attachRelease}
+        {/* A confirmed exit releases the guard. A form that is still here with text afterwards needs a new one. */}
+        <Guard key={confirmedExits} dirty={dirty} leaves={leaves} attachRelease={attachRelease}
           onRequest={() => setExit(null)}
           onDiscard={() => onRouteDiscard?.()}
         />
@@ -223,6 +225,7 @@ export function useFormSurface<T>({
             setExit(null);
             releaseNavigationGuard.current?.();
             exit?.();
+            setConfirmedExits(count => count + 1);
           }}
         />
       </>

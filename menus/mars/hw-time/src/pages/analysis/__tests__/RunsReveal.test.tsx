@@ -215,3 +215,37 @@ it('adds no Back step for a point action whose screen is shown already, in whate
   await pointRuns();
   expect([pushed.mock.calls, runsIn('run-source'), focusIn('run-source')]).toEqual([[], 'shown', true]);
 });
+
+it('does not steal focus on Back when a move command hand-off fires late after a step up (#4831)', async () => {
+  await open(module);
+  await showRuns();
+  fireEvent.keyDown(tab('run-source')!, { key: 'F10', shiftKey: true });
+  const moveItem = await screen.findByRole('menuitem', { name: '구간 분포 묶음으로 옮기기' });
+  const held = new Map<number, () => void>();
+  let nextId = 10_000_000;
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const setSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === 0 && typeof fn === 'function' && fn.name === 'attempt') {
+      const id = ++nextId;
+      held.set(id, () => fn(...args));
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }
+    return realSetTimeout(fn, delay, ...args);
+  }) as typeof setTimeout);
+  const clearSpy = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
+    if (typeof id === 'number' && held.delete(id)) return;
+    realClearTimeout(id);
+  }) as typeof clearTimeout);
+  fireEvent.click(moveItem);
+  await settle();
+  setSpy.mockRestore();
+  expect(groups()).toContain('motion-distribution+run-source');
+  expect(held.size).toBe(1);
+  await stepUp();
+  await traverse('back', 'runs');
+  act(() => { for (const run of [...held.values()]) run(); });
+  clearSpy.mockRestore();
+  expect({ runs: runsIn('run-source'), maximized: maximized(), focus: focusIn('run-source') })
+    .toEqual({ runs: 'shown', maximized: false, focus: false });
+});

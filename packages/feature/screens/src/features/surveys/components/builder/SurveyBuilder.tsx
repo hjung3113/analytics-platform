@@ -6,7 +6,7 @@ import { Button, DirtyConfirmation, Input, Textarea, WorkbenchShell } from '@ap/
 import { ArrowLeft, Check, Megaphone } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { QuestionKind, Survey } from '../../types';
-import { RereadFailedNotice, type RereadFailure } from '../../../voc/components/detail/RereadFailedNotice';
+import { RereadFailedNotice, type RereadFailure } from '../../../../components/RereadFailedNotice';
 import { SurveyManagedSystemPill } from '../SurveyManagedSystemPill';
 import { SurveyStatusBadge, surveyStatusLabel } from '../SurveyStatusBadge';
 import { SurveyStatusConfirmationDialog } from '../SurveyStatusConfirmationDialog';

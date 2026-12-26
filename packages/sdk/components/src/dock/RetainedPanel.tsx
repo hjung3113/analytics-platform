@@ -47,7 +47,7 @@ function Attach({ node, slot }: { node: HTMLElement; slot: () => HTMLElement | u
     const focus = pendingFocus.get(node);
     pendingFocus.delete(node);
     if (focus?.isConnected && !focus.closest('[inert], [hidden]') && doc.activeElement === doc.body) {
-      programmaticFocus(() => focus.focus({ preventScroll: true }));
+      programmaticFocus(() => focus.focus({ preventScroll: true }), 'recovery');
     }
   });
   return null;

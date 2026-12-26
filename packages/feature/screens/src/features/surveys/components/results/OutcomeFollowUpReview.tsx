@@ -26,14 +26,18 @@ import {
   EmptyState,
   ListShell,
   Textarea,
+  useFormSurface,
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useState } from 'react';
 import {
+  type OutcomeSurveyReadPayload,
   invalidateOutcomeFollowUpAfterConflict,
   useMarkOutcomeFollowUpNoAction,
   useReopenOutcomeFollowUp,
 } from '../../hooks/useOutcomeFollowUp';
+import { surveyKeys } from '../../hooks/useSurveys';
+import type { SurveyRead } from '../../policy/resultsReadDenial';
 import type { Survey } from '../../types';
 import {
   CreateFindingDraftPanel,
@@ -43,8 +47,76 @@ import { SurveyResultHeader } from './SurveyResultHeader';
 
 type ResolutionFilter = OutcomeFollowUpItem['resolution'];
 type DecisionAction = 'mark' | 'reopen';
+type RefusedDecisionWrite = {
+  responseId: string;
+  action: DecisionAction;
+  followUpRead: OutcomeFollowUpReadDto | null;
+  readUpdateCount: number;
+};
+
+function readOutcomeQuerySnapshot(
+  queryClient: ReturnType<typeof useQueryClient>,
+  surveyId: string,
+  fallbackFollowUp: OutcomeFollowUpReadDto | null,
+) {
+  const state = queryClient.getQueryState<SurveyRead<OutcomeSurveyReadPayload>>(
+    surveyKeys.outcomeRead(surveyId),
+  );
+  return {
+    readUpdateCount: state?.dataUpdateCount ?? 0,
+    followUpRead: state
+      ? (state.data?.data.kind === 'agreed' ? state.data.data.followUp : null)
+      : fallbackFollowUp,
+  };
+}
+
+function refusalKey(responseId: string, action: DecisionAction): string {
+  return `${responseId}:${action}`;
+}
+
+function readAllowsDecisionAction(
+  followUpRead: OutcomeFollowUpReadDto,
+  responseId: string,
+  action: DecisionAction,
+): boolean {
+  if (!followUpRead.personal_access || !followUpRead.classifiable) return false;
+  const item = followUpRead.items.find((entry) => entry.response_id === responseId);
+  if (!item) return false;
+  return item.next_actions.some(
+    (entry) => entry.id === DECISION_ACTION_IDS[action] && entry.availability === 'allowed',
+  );
+}
+
+function pruneAllowedRefusedWrites(
+  current: Record<string, RefusedDecisionWrite>,
+  followUpRead: OutcomeFollowUpReadDto,
+  readUpdateCount: number,
+): Record<string, RefusedDecisionWrite> {
+  let changed = false;
+  const next: Record<string, RefusedDecisionWrite> = {};
+  for (const [key, record] of Object.entries(current)) {
+    const newerReadArrived =
+      followUpRead !== record.followUpRead || readUpdateCount > record.readUpdateCount;
+    if (newerReadArrived && readAllowsDecisionAction(followUpRead, record.responseId, record.action)) {
+      changed = true;
+      continue;
+    }
+    next[key] = record;
+  }
+  return changed ? next : current;
+}
 
 const DECISION_ACTION_IDS = { mark: 'mark_no_follow_up', reopen: 'reopen_follow_up' } as const;
+
+function isTerminalDecisionRefusal(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false;
+  if (error.status === 403 || error.status === 404) return true;
+  return (
+    error.status === 409 &&
+    (error.detail?.failure_code === 'action_no_longer_available' ||
+      error.detail?.failure_code === 'recovery_item_resolved')
+  );
+}
 
 const NOT_CLASSIFIABLE_BODY =
   '후속 검토는 마감된 성과 설문 중 충분한 응답이 모인 경우에만 제공됩니다.';
@@ -82,6 +154,7 @@ function currentStateText(item: OutcomeFollowUpItem): string {
 
 function DecisionReasonDialog({
   action,
+  blocked = false,
   onClose,
   onSubmit,
   pending,
@@ -91,6 +164,7 @@ function DecisionReasonDialog({
   setReason,
 }: {
   action: DecisionAction;
+  blocked?: boolean;
   onClose: () => void;
   onSubmit: () => void;
   pending: boolean;
@@ -131,7 +205,7 @@ function DecisionReasonDialog({
             취소
           </Button>
           <Button
-            disabled={Boolean(readFailure) || trimmedReason.length === 0 || trimmedReason.length > 2000}
+            disabled={Boolean(readFailure) || blocked || trimmedReason.length === 0 || trimmedReason.length > 2000}
             loading={pending}
             onClick={onSubmit}
             type="button"
@@ -169,7 +243,11 @@ function OutcomeFollowUpDetail({
   survey,
   results,
   readFailure,
+  followUpLoaded,
   onClose,
+  onDecisionDirtyChange,
+  onDecisionTerminalRefusal,
+  isActionRefused,
   writeNotice,
   setWriteNotice,
   renderDetail,
@@ -180,7 +258,11 @@ function OutcomeFollowUpDetail({
   survey: Survey;
   results: SurveyResultDto | null;
   readFailure: ReactNode;
+  followUpLoaded: boolean;
   onClose: () => void;
+  onDecisionDirtyChange: (dirty: boolean) => void;
+  onDecisionTerminalRefusal: (action: DecisionAction) => void;
+  isActionRefused: (action: DecisionAction) => boolean;
   writeNotice: string | null;
   setWriteNotice: (notice: string | null) => void;
   renderDetail: (parts: ClosableDetailParts) => ReactNode;
@@ -190,6 +272,7 @@ function OutcomeFollowUpDetail({
   const { notify } = useHostNotice();
   const here = useHostHere();
   const [editor, setEditor] = useState<'finding' | DecisionAction | null>(null);
+  const [decisionDirty, setDecisionDirty] = useState(false);
   const [findingKey, setFindingKey] = useState(0);
   const responseExcerpts = item && results
     ? excerptsByResponse(results).find((group) => group[0]?.response_id === item.response_id) ?? []
@@ -197,22 +280,37 @@ function OutcomeFollowUpDetail({
   const excerptsUnavailable = responseExcerpts.length === 0;
   const actions = item?.next_actions ?? [];
   const actionId = editor === 'finding' ? 'create_finding' : editor && DECISION_ACTION_IDS[editor];
-  const canKeepEditor = writePending || !item || (
+  const actionAllowed = actions.some((action) => action.id === actionId && action.availability === 'allowed');
+  const isDecisionEditor = editor === 'mark' || editor === 'reopen';
+  const canKeepEditor = writePending || !followUpLoaded || (
     (editor !== 'finding' || !excerptsUnavailable) &&
-    actions.some((action) => action.id === actionId && action.availability === 'allowed')
+    (actionAllowed || (isDecisionEditor && decisionDirty))
   );
   const activeEditor = canKeepEditor ? editor : null;
-  if (editor !== activeEditor) setEditor(null);
+  if (editor !== activeEditor) {
+    setEditor(null);
+    if (decisionDirty) setDecisionDirty(false);
+  }
   const decisionAction = activeEditor === 'mark' || activeEditor === 'reopen' ? activeEditor : null;
+  const refusedByWrite = decisionAction !== null && isActionRefused(decisionAction);
+  const decisionBlocked = refusedByWrite || (followUpLoaded && (!item || !actionAllowed));
+
+  useEffect(() => {
+    onDecisionDirtyChange(decisionAction !== null && decisionDirty);
+  }, [decisionAction, decisionDirty, onDecisionDirtyChange]);
+
+  useEffect(() => () => onDecisionDirtyChange(false), [onDecisionDirtyChange]);
 
   function openEditor(next: 'finding' | DecisionAction) {
     setWriteNotice(null);
+    setDecisionDirty(false);
     if (next === 'finding') setFindingKey((key) => key + 1);
     setEditor(next);
   }
 
   function closeEditor() {
     setEditor(null);
+    setDecisionDirty(false);
     setWriteNotice(null);
   }
 
@@ -362,11 +460,14 @@ function OutcomeFollowUpDetail({
       {decisionAction && (
         <FollowUpDecisionEditor
           action={decisionAction}
+          blocked={decisionBlocked}
           startWrite={startWrite}
           key={decisionAction}
           notice={writeNotice}
           onCancel={closeEditor}
+          onDirtyChange={setDecisionDirty}
           onSuccess={closeDetail}
+          onTerminalRefusal={() => onDecisionTerminalRefusal(decisionAction)}
           readFailure={readFailure}
           responseId={item?.response_id}
           setNotice={setWriteNotice}
@@ -385,20 +486,26 @@ function OutcomeFollowUpDetail({
 
 function FollowUpDecisionEditor({
   action,
+  blocked,
   startWrite,
   notice,
   onCancel,
+  onDirtyChange,
   onSuccess,
+  onTerminalRefusal,
   readFailure,
   responseId,
   setNotice,
   surveyId,
 }: {
   action: DecisionAction;
+  blocked: boolean;
   startWrite: StartSurveyWrite;
   notice: string | null;
   onCancel: () => void;
+  onDirtyChange: (dirty: boolean) => void;
   onSuccess: () => void;
+  onTerminalRefusal: () => void;
   readFailure: ReactNode;
   responseId: string | undefined;
   setNotice: (notice: string | null) => void;
@@ -413,7 +520,7 @@ function FollowUpDecisionEditor({
 
   async function submit() {
     const trimmedReason = reason.trim();
-    if (!responseId || trimmedReason.length === 0 || trimmedReason.length > 2000) return;
+    if (blocked || !responseId || trimmedReason.length === 0 || trimmedReason.length > 2000) return;
     const write = attempt.start({ reason: trimmedReason });
     if (!write) return;
     setNotice(null);
@@ -426,12 +533,15 @@ function FollowUpDecisionEditor({
           tone: 'success',
           message: action === 'mark' ? '후속 조치 없음으로 기록했습니다.' : '후속 조치를 다시 열었습니다.',
         });
+        surface.markSaved();
         onSuccess();
       });
     } catch (error) {
       const conflict = error instanceof ApiError && error.status === 409;
       const keyConflict = isSurveyWriteKeyConflict(error);
-      write.finish(!keyConflict, () => {
+      const terminalRefusal = isTerminalDecisionRefusal(error);
+      write.finish(!keyConflict && !terminalRefusal, () => {
+        if (terminalRefusal) onTerminalRefusal();
         if (keyConflict) {
           setNotice(SURVEY_RESULTS_COPY.writeKeyExpired);
         } else if (conflict && error.detail?.failure_code === 'action_no_longer_available') {
@@ -442,21 +552,33 @@ function FollowUpDecisionEditor({
           setNotice(error instanceof ApiError ? errorMapper(error.envelope).message : '요청을 처리하지 못했습니다.');
         }
       });
-      if (conflict) await invalidateOutcomeFollowUpAfterConflict(queryClient, surveyId);
+      if (conflict || terminalRefusal) await invalidateOutcomeFollowUpAfterConflict(queryClient, surveyId);
     }
   }
 
+  const surface = useFormSurface({ values: null, dirty: reason.trim() !== '', modal: true, onClose: onCancel, onSubmit: () => undefined });
+  const displayNotice = notice ?? (!attempt.pending && blocked ? '이 응답은 더 이상 후속 조치 대상이 아닙니다.' : null);
+
   return (
-    <DecisionReasonDialog
-      action={action}
-      notice={notice}
-      onClose={onCancel}
-      onSubmit={() => void submit()}
-      pending={attempt.pending}
-      readFailure={readFailure}
-      reason={reason}
-      setReason={(value) => { if (!attempt.pending) setReason(value); }}
-    />
+    <>
+      <DecisionReasonDialog
+        action={action}
+        blocked={blocked}
+        notice={displayNotice}
+        onClose={() => surface.requestExit()}
+        onSubmit={() => void submit()}
+        pending={attempt.pending}
+        readFailure={readFailure}
+        reason={reason}
+        setReason={(value) => {
+          if (!attempt.pending) {
+            setReason(value);
+            onDirtyChange(value.trim() !== '');
+          }
+        }}
+      />
+      {surface.confirmation}
+    </>
   );
 }
 
@@ -533,6 +655,15 @@ export function OutcomeFollowUpReview({
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
 }) {
   const controlled = selection !== undefined;
+  const queryClient = useQueryClient();
+  const cachedRead = readOutcomeQuerySnapshot(queryClient, survey.id, followUpRead);
+  const [refusedWrites, setRefusedWrites] = useState<Record<string, RefusedDecisionWrite>>({});
+  // The cache can be one read ahead of the screen. The older read still shown says nothing about what came after a refusal.
+  const activeRefusedWrites =
+    followUpRead && followUpRead === cachedRead.followUpRead
+      ? pruneAllowedRefusedWrites(refusedWrites, followUpRead, cachedRead.readUpdateCount)
+      : refusedWrites;
+  if (activeRefusedWrites !== refusedWrites) setRefusedWrites(activeRefusedWrites);
   const [hasRead, setHasRead] = useState(false);
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(null);
   if (followUpRead && !hasRead) {
@@ -577,22 +708,29 @@ export function OutcomeFollowUpReview({
     ? !addressedItem
     : !visibleItems.some((item) => item.response_id === selectedResponseId);
 
+  const [dirtyDecisionResponseId, setDirtyDecisionResponseId] = useState<string | null>(null);
+  const hasDirtyDecision = selectedResponseId !== null && dirtyDecisionResponseId === selectedResponseId;
+  const keepDetail = writePending || hasDirtyDecision;
+
   useEffect(() => {
-    if (!writePending && followUpRead && selectedResponseId && selectionMissing && (canValidateSelection || !onSelect)) {
+    if (!keepDetail && followUpRead && selectedResponseId && selectionMissing && (canValidateSelection || !onSelect)) {
       if (onSelect) onSelect(null);
       else setLocalSelectedId(null);
     }
-  }, [canValidateSelection, followUpRead, onSelect, selectedResponseId, selectionMissing, writePending]);
+  }, [canValidateSelection, followUpRead, keepDetail, onSelect, selectedResponseId, selectionMissing]);
 
   const selectedItem = selectedResponseId
-    ? (writePending ? allItems : visibleItems).find((item) => item.response_id === selectedResponseId)
+    ? (keepDetail ? allItems : visibleItems).find((item) => item.response_id === selectedResponseId)
     : undefined;
 
-  // Keep the selection during an ordinary error or its own write. The item always comes from the current list.
+  // Keep the selection during an ordinary error, its own write, or an unsent decision reason. The item always comes from the current list.
   const [validatedSelection, setValidatedSelection] = useState<string | null>(null);
   const retainedSelection = validatedSelection === selectedResponseId ? validatedSelection : null;
-  const detailId = writePending || !followUpRead ? retainedSelection : selectedItem?.response_id ?? null;
+  const detailId = keepDetail || !followUpRead ? retainedSelection : selectedItem?.response_id ?? null;
   if (detailId !== validatedSelection) setValidatedSelection(detailId);
+  const handleDecisionDirtyChange = useCallback((dirty: boolean) => {
+    setDirtyDecisionResponseId((current) => (dirty ? detailId : current === detailId ? null : current));
+  }, [detailId]);
 
   if (followUpRead && !followUpRead.personal_access) {
     return (
@@ -632,8 +770,19 @@ export function OutcomeFollowUpReview({
         writeNotice={writeNotice}
         startWrite={startWrite}
         item={selectedItem}
+        followUpLoaded={followUpRead !== null}
         key={detailId}
         onClose={() => setSelectedResponseId(null)}
+        onDecisionDirtyChange={handleDecisionDirtyChange}
+        onDecisionTerminalRefusal={(action) => {
+          const snapshot = readOutcomeQuerySnapshot(queryClient, survey.id, followUpRead);
+          const key = refusalKey(detailId, action);
+          setRefusedWrites((current) => ({
+            ...current,
+            [key]: { responseId: detailId, action, ...snapshot },
+          }));
+        }}
+        isActionRefused={(action) => Boolean(activeRefusedWrites[refusalKey(detailId, action)])}
         readFailure={followUpRead ? null : readFailure}
         renderDetail={frame}
         setWriteNotice={(message) => setNotice(message === null ? null : { responseId: detailId, message })}
