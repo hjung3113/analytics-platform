@@ -483,6 +483,7 @@ describe('method table', () => {
       const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
       const result = await adapter.uploadFile?.({ file: new Blob(['x']), name: UPLOAD_NAMES[profile], idempotencyKey: 'k-5', profile });
       expect(uploadedFileSchemaByProfile[profile].safeParse(data).success).toBe(false);
+      expect(result).toMatchObject(handedOn === null ? { outcome: 'unknown', data: null, message: 'invalid_response' } : { outcome: 'ok' });
       expect(result?.data).toEqual(handedOn);
     },
   );
