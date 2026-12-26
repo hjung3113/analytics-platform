@@ -212,7 +212,7 @@ describe('<ReporterVocDetail> reading order', () => {
     timeline = [answer(4)];
     await open();
     fireEvent.change(screen.getByRole('textbox', { name: 'reply' }), { target: { value: '답글' } });
-    fireEvent.click(screen.getByRole('button', { name: '답변 보내기' }));
+    fireEvent.click(screen.getByRole('button', { name: '답글 보내기' }));
     await waitFor(() => expect(shown()).toEqual([4, 50]));
   });
 

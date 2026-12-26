@@ -244,7 +244,7 @@ export function ReporterReplyComposer({
 
       {/* ComposerFooter — shared across all three composer surfaces */}
       <ComposerFooter
-        submitLabel="답변 보내기"
+        submitLabel="답글 보내기"
         onPreview={() => setPreviewOpen(true)}
         onSubmit={handleSubmit}
         isEmpty={isEmpty}

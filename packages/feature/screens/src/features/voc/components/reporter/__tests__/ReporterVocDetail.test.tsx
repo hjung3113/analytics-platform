@@ -207,7 +207,7 @@ describe('<ReporterVocDetail> fed an operator envelope', () => {
     // The only writes are timeline paging and the reporter's own reply (ReporterVocDetail.reply.test.tsx):
     // no public update or internal composer, triage or Finding control.
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(
-      expect.arrayContaining(['이전 항목 더보기', '답변 보내기']),
+      expect.arrayContaining(['이전 항목 더보기', '답글 보내기']),
     );
     expect(screen.queryByTestId('reporter-reply-composer')).not.toBeNull();
     expect(screen.queryByTestId('public-update-composer')).toBeNull();
