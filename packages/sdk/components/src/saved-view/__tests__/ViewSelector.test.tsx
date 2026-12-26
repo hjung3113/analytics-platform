@@ -75,6 +75,22 @@ describe('ViewSelector', () => {
     expect(onSaveAs).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the current entry prop when the selected view is not in views yet, keeping views for browsing (C6)', async () => {
+    const user = userEvent.setup();
+    const fresh = entry('fresh', 'Fresh view');
+    const onSave = vi.fn();
+    render(<Harness currentId="fresh" current={fresh} state="modified" onSave={onSave} />);
+    expect(screen.getByRole('button', { name: '저장된 뷰: Fresh view' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    const saveCurrent = screen.getByRole('menuitem', { name: '현재 뷰에 저장' });
+    expect(saveCurrent).not.toHaveAttribute('aria-disabled');
+    await user.click(saveCurrent);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    await open(user);
+    expect(screen.queryByRole('button', row('Fresh view'))).toBeNull();
+    expect(screen.getByRole('button', row('Alpha'))).toBeVisible();
+  });
+
   it('offers save, new and revert when the view is modified', async () => {
     const user = userEvent.setup();
     render(<Harness state="modified" />);

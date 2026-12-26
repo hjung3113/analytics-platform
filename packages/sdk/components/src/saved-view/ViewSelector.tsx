@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
-import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
+import type { Result, SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -25,6 +25,8 @@ export type ViewFilter = 'all' | 'mine' | 'official' | `group:${string}`;
 export type ViewSelectorProps = {
   views: readonly SavedViewListItem[];
   currentId: string | null;
+  /** Selected view entry when it is known outside `views` (e.g. opened by ID before the list holds it); `views` stays the source for browsing. */
+  current?: SavedViewEntry | null;
   /** The user's personal default for this list; a mark apart from the current check. */
   defaultId: string | null;
   state: ViewSelectorState;
@@ -132,7 +134,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const lastRow = useRef<{ id: string; index: number } | null>(null);
   const groupNames = Object.fromEntries(groups.map(g => [g.id, g.name]));
 
-  const current = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const listed = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const current = !error && props.current && props.current.view.id === currentId ? props.current : listed;
   const shown = views.filter(v => matches(v, query, filter, userId));
 
   useLayoutEffect(() => {
