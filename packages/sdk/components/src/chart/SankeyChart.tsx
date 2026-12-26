@@ -462,7 +462,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       event.preventDefault();
       clear();
     }}
-    className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), embedded && 'rounded-none border-0 shadow-none')}>
+    className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : <>{toolbar}
         {!compactChrome && <div id={summaryId} className="px-4 py-2 text-xs text-text-secondary"><p>{summary}</p>{noteLines}</div>}
@@ -473,14 +473,16 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
         {!preview && notes.length > 0 && <div className="shrink-0 px-2 py-0.5 text-xs text-text-secondary">{noteLines}</div>}
       </> : <ImageActionStatus text={exportGate.status} />}
     </AnalysisChartPart>
-    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
+    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'} floor={fit !== null}>
       {chrome !== 'standard' && <ChartUnitLine parts={unitParts} compact={compact} place="row" />}
       <ChartLegendLayout enabled={chrome === 'standard'} row={unitParts.length > 0 || caption != null} keys={false} fill={size === 'fill'} fit={fit} placement={p.legendPlacement} legend={<ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />} caption={caption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} {...fillPart('plot')} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
             onFocus={() => { if (!pointer.current) focusNode(startNode()); }} onBlur={() => { pointer.current = false; setTarget(null); setRinged(false); }} onKeyDown={move} onClick={finishPress}
-            className={cn('relative overflow-auto scrollbar-panel', columns.shown < columns.count && 'snap-x snap-mandatory', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0' : FILL_PLOT_CLASS))}>
+            // eslint-disable-next-line shadcn/no-inline-styles -- the plot keeps its fitted floor so the panel scrolls instead of clipping
+            style={fit ? { minHeight: fit.plotBox } : undefined}
+            className={cn('relative overflow-auto scrollbar-panel', columns.shown < columns.count && 'snap-x snap-mandatory', 'focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring', size === 'fill' && (chrome === 'standard' ? cn('min-h-0 grow basis-0', fit && 'contain-size') : FILL_PLOT_CLASS))}>
             {/* eslint-disable-next-line shadcn/no-inline-styles -- wider than its box when the columns need it */}
             <div className="relative" style={{ width: columns.shown < columns.count ? columns.width : undefined }}>
               {/* The plot scrolls by whole columns, so no item is cut at its edge. */}

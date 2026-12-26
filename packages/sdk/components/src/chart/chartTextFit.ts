@@ -375,6 +375,8 @@ export function nameStrip(scan: WidthScan, names: readonly string[], pitch: numb
 const PLOT_SHARE = 0.6;
 /** Px of the lines of two axes: the unit above the plot and the numbers or names below it. */
 export const AXIS_LINES = 48;
+/** Least px of the drawing box (48px of axis text and 24px of drawing) before the panel scrolls the rest. */
+export const LEAST_PLOT = 72;
 /** Px of a table under the plot that still show some rows below its header. With less it takes the place of the plot. */
 const LEAST_TABLE = 224;
 
@@ -406,22 +408,30 @@ export type PanelParts = {
 /** What is shown. `hints`: how many, from the first. `lines` of the legend, where all of them is the whole legend, `extra`: extra selection lines, and the height the plot takes. */
 export type PanelFit = { hints: number; quiet: boolean; lines: number; extra: boolean; plot: number; table?: 'under' | 'instead'; tableHeight?: number };
 
+/** Nothing around the plot can give way any more. */
+const bare = (fit: Omit<PanelFit, 'plot'>) => fit.hints === 0 && !fit.quiet && fit.lines <= 1 && !fit.extra;
+
 /**
  * What a filled panel shows. The texts around the plot give way in one order, only as far as the plot needs it: how to use the chart, that
  * nothing is selected, the legend down to one line, then extra lines of a selection. A table under the plot counts as a text that stays; where the
  * plot cannot have its part beside it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
+ * Once nothing is left to give way the plot keeps a least height, and the panel scrolls the rest.
  */
 export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const least = Math.max(PLOT_SHARE * parts.room + axes, parts.sideMin ?? 0);
+  const floor = Math.max(LEAST_PLOT, parts.sideMin ?? 0);
   const { plot, ...texts } = textsFit(parts, least);
-  const alone = { ...texts, plot: Math.max(0, plot) };
+  const alone = { ...texts, plot: bare(texts) ? Math.max(floor, plot) : Math.max(0, plot) };
   if (table === undefined) return alone;
   const under = Math.min(table, LEAST_TABLE);
   const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
   const spare = beside.plot - least;
-  if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) return { ...alone, table: 'instead', tableHeight: Math.max(0, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0)) };
+  if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) {
+    const tableHeight = Math.max(LEAST_PLOT, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
+    return { ...alone, table: 'instead', tableHeight };
+  }
   const more = Math.min(table - under, Math.max(0, spare));
-  return { ...beside, plot: beside.plot - more, table: 'under', tableHeight: under + more };
+  return { ...beside, plot: bare(beside) ? Math.max(floor, beside.plot - more) : Math.max(0, beside.plot - more), table: 'under', tableHeight: under + more };
 }
 
 const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);

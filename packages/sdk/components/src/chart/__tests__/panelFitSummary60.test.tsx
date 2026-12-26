@@ -9,7 +9,7 @@ import { QueryPanelContentContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 import { AnalysisChartFrame, type ChartSeries } from '../AnalysisChartFrame';
 import { chartPointKey } from '../chartStatus';
-import { AXIS_LINES } from '../chartTextFit';
+import { AXIS_LINES, LEAST_PLOT } from '../chartTextFit';
 import { setChartTextMeasurer } from '../chartTextMeasure';
 import type { EChartProps } from '../EChart';
 import { focusChartPlot } from '../useFrameFocus';
@@ -320,9 +320,9 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     const section = container.querySelector<HTMLElement>('section[role="region"]')!;
     const plotHeight = plot?.height ?? 0;
     const room = wrapperRoom(section);
-    // Sankey sizes its canvas to its node layout inside an overflow-auto plot box; all other fitted kinds size their canvas to `room`.
+    // Sankey sizes its canvas to its node layout inside an overflow-auto plot box; all other fitted kinds size their canvas to `max(LEAST_PLOT, room)`.
     if (name.startsWith('Sankey')) expect(room / ROOM).toBeGreaterThanOrEqual(minShare);
-    else expect(plotHeight).toBe(room);
+    else expect(plotHeight).toBe(Math.max(LEAST_PLOT, room));
     const drawnHeight = (name.startsWith('Sankey') ? room : plotHeight) - (axes ? AXIS_LINES : 0);
     const share = drawnHeight / ROOM;
     expect(share).toBeGreaterThanOrEqual(minShare);
@@ -341,6 +341,26 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     act(() => { tip.blur(); });
     resize(340);
     expect(screen.getByText(/하한: 5 건/)).toBeVisible();
+  });
+
+  it('FIX8: keeps a 72px plot floor and lets the panel scroll when a selection leaves less than 72px', async () => {
+    const { container } = await mount(
+      <AnalysisChartFrame chartId="f-floor" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String} />,
+      550, 170,
+    );
+    // Shrink to 130px with a chosen range so room (98) - legend (28) - range line (20) = 50px < 72px.
+    act(() => {
+      (plot!.onEvents!.brushEnd as (e: object, i: object) => void)({ areas: [{ coordRange: [0, 1] }] }, { dispatchAction: () => {} });
+    });
+    resize(130);
+    expect(plot?.height).toBe(LEAST_PLOT);
+    const section = container.querySelector<HTMLElement>('section[role="region"]')!;
+    const layout = container.querySelector<HTMLElement>('[data-testid="chart-legend-layout"]')!;
+    const plotBox = container.querySelector<HTMLElement>('[data-fill-part="plot"]')!;
+    expect(section.className).toContain('min-h-min');
+    expect(layout.className).toContain('min-h-min');
+    expect(plotBox.style.minHeight).toBe(`${LEAST_PLOT}px`);
+    expect(plotBox.className).toContain('contain-size');
   });
 });
 

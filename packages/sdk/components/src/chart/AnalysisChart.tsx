@@ -847,7 +847,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
-  return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
+  return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-min' : 'min-h-0') : FILL_CARD_CLASS), donutFloor && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
@@ -860,7 +860,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {compactChrome && <p id={summaryId} className="sr-only">{summary}</p>}
     </AnalysisChartPart>
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
-    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
+    <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'} floor={fit !== null}>
       {unitRow && <ChartUnitLine id={unitId} parts={unitParts} compact={compact} place="row" />}
       <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !sharedRow} fitted={sharedRow} fit={fit} full={() => legendOf(true)} round={spec.kind === 'donut'} placement={p.legendPlacement} legend={legendOf(false)} caption={showLegend && p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} {...fillPart('plot')} hidden={fit?.table?.place === 'instead'} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
@@ -884,7 +884,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
             event.preventDefault();
             lastSelected.drill();
           }
-        } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', donutFloor && 'min-h-28')}>
+        } : undefined}
+        // eslint-disable-next-line shadcn/no-inline-styles -- the plot keeps its fitted floor so the panel scrolls instead of clipping
+        style={fit ? { minHeight: fit.plotBox } : undefined}
+        className={cn('relative', size === 'fill' && (chrome === 'standard' ? cn('min-h-0 grow basis-0 overflow-hidden', fit && 'contain-size') : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', donutFloor && 'min-h-28')}>
         <HeatmapGridContext.Provider value={heatmapGrid}>
         <HeatmapColumnAxisContext.Provider value={rowFloor ? fit?.plot ?? fill.height ?? 0 : null}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}

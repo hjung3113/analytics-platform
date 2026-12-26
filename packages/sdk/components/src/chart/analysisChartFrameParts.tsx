@@ -12,9 +12,9 @@ import { fillPart, type PanelShown } from './usePanelFit';
 import { DeclaredQueryPanelContext, QueryPanelTrustContext } from '../workspace/panelContext';
 
 /** Internal frame fragments: preserve the time-series frame's element tree. */
-export function AnalysisChartPart({ enabled, body, bounded, children }: { enabled: boolean; body?: boolean; bounded?: boolean; children: ReactNode }) {
+export function AnalysisChartPart({ enabled, body, bounded, floor, children }: { enabled: boolean; body?: boolean; bounded?: boolean; floor?: boolean; children: ReactNode }) {
   if (!enabled) return <>{children}</>;
-  return body ? <div data-analysis-chart-body className={cn('flex flex-1 flex-col', bounded && 'min-h-0')}>{children}</div>
+  return body ? <div data-analysis-chart-body className={cn('flex flex-1 flex-col', floor ? 'min-h-min' : bounded && 'min-h-0')}>{children}</div>
     : <div data-analysis-chart-head>{children}</div>;
 }
 
@@ -143,9 +143,9 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
   // fixed-size row takes its height from content, where the percentage would not resolve, so its column keeps its own (auto) height as
   // before. Items never shrink vertically; the list scrolls.
   const keys = side ? <div data-testid="chart-side-legend" className={cn('flex w-max min-w-32 max-w-[min(14rem,40%)] shrink-0 flex-col', fill && 'h-0 min-h-full')}>{list}</div> : list;
-  return <div data-testid="chart-legend-layout" hidden={fit?.table?.place === 'instead'} data-legend-placement={placement} className={cn('flex min-w-0 flex-1', floor ? 'min-h-min' : fitted && !side ? 'min-h-34' : 'min-h-0', fill && 'basis-0 overflow-hidden', side ? 'flex-row' : 'flex-col', centerSide && 'justify-center')}>
+  return <div data-testid="chart-legend-layout" hidden={fit?.table?.place === 'instead'} data-legend-placement={placement} className={cn('flex min-w-0 flex-1', (floor || fit != null) ? 'min-h-min' : fitted && !side ? 'min-h-34' : 'min-h-0', fill && 'basis-0 overflow-hidden', side ? 'flex-row' : 'flex-col', centerSide && 'justify-center')}>
     {row && placement === 'top' && keys}
-    {side ? <div className={cn('flex min-h-0 min-w-0 flex-col', centerSide ? 'aspect-square max-h-full shrink' : 'flex-1')}>{children}</div> : children}
+    {side ? <div className={cn('flex min-w-0 flex-col', fit ? 'min-h-min' : 'min-h-0', centerSide ? 'aspect-square max-h-full shrink' : 'flex-1')}>{children}</div> : children}
     {row && placement !== 'top' && keys}
   </div>;
 }

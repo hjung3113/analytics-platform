@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { panelFit, type PanelParts } from '../chartTextFit';
+import { LEAST_PLOT, panelFit, type PanelParts } from '../chartTextFit';
 
 /** Two hint lines of 20px, a quiet line of 20px, a selection of 24px in `kept`, and a legend of four lines of 24px. */
 const parts = (room: number, over: Partial<PanelParts> = {}): PanelParts => ({ room, kept: 0, hints: [20, 20], quiet: 20, legend: { lines: [24, 46, 68, 90], most: 90 }, ...over });
@@ -15,9 +15,9 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
     ['cuts the legend line by line', parts(224), [0, false, 3, 156]],
     ['cuts it to two lines', parts(169), [0, false, 2, 123]],
     ['cuts it to one line', parts(114), [0, false, 1, 90]],
-    ['keeps one line, also where the plot is left with less than 60%', parts(50), [0, false, 1, 26]],
-    ['keeps what must stay, and gives the plot the rest', parts(140, { kept: 60 }), [0, false, 1, 56]],
-    ['leaves the plot no negative height', parts(40, { kept: 60 }), [0, false, 1, 0]],
+    ['keeps one line and floors the plot at LEAST_PLOT where less than 72px remains', parts(50), [0, false, 1, 72]],
+    ['keeps what must stay and floors the plot at LEAST_PLOT when remaining height is smaller', parts(140, { kept: 60 }), [0, false, 1, 72]],
+    ['floors the plot at LEAST_PLOT even when kept exceeds room', parts(40, { kept: 60 }), [0, false, 1, 72]],
     ['counts the lines of the axes as text', parts(375, { axes: 48 }), [0, false, 4, 285]],
     ['needs no legend', parts(100, { legend: { lines: [], most: 80 } }), [1, true, 0, 60]],
     ['drops quiet when a side legend is cut even if plot has >= 60%', parts(200, { hints: [], quiet: 20, legend: { lines: [], most: 80 }, side: 190 }), [0, false, 0, 200]],
@@ -66,6 +66,38 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
       const { table, tableHeight, ...rest } = panelFit(parts(140, { table: 900, kept: 24 }));
       expect([table, tableHeight]).toEqual(['instead', 116]);
       expect(rest).toMatchObject(panelFitWithoutTable(parts(140, { kept: 24 })));
+    });
+    it('floors tableHeight at LEAST_PLOT when table takes the place of the plot in a very low panel', () => {
+      const fit = panelFit(parts(120, { table: 900, kept: 80 }));
+      expect(fit).toMatchObject({ hints: 0, quiet: false, lines: 1, extra: false, plot: LEAST_PLOT, table: 'instead', tableHeight: LEAST_PLOT });
+    });
+  });
+
+  describe('LEAST_PLOT floor (T-4560-FIX8)', () => {
+    it('floors plot at max(LEAST_PLOT, sideMin) without changing which texts or table place are shown', () => {
+      expect(LEAST_PLOT).toBe(72);
+      // 550x170 with tall kept actions (e.g. 95px) + 1 legend line (28px) in room 138 -> raw 15px, floored to 72px.
+      expect(panelFit(parts(138, { kept: 95, legend: { lines: [28, 52], most: 80 }, extra: 40, instead: 32 }))).toMatchObject({
+        hints: 0, quiet: false, lines: 1, extra: false, plot: LEAST_PLOT,
+      });
+      // Side legend: floor is max(LEAST_PLOT, sideMin).
+      expect(panelFit(parts(100, { kept: 60, hints: [], quiet: 0, legend: { lines: [], most: 80 }, side: 120, sideMin: 56 }))).toMatchObject({
+        hints: 0, quiet: false, lines: 0, extra: false, plot: LEAST_PLOT,
+      });
+      expect(panelFit(parts(100, { kept: 60, hints: [], quiet: 0, legend: { lines: [], most: 80 }, side: 140, sideMin: 96 }))).toMatchObject({
+        hints: 0, quiet: false, lines: 0, extra: false, plot: 96,
+      });
+      // When removable texts are still shown, the floor does not fire (so the panel does not scroll while hints/quiet/extra remain).
+      expect(panelFit(parts(100, { legend: { lines: [], most: 80 } }))).toMatchObject({
+        hints: 1, quiet: true, lines: 0, extra: false, plot: 60,
+      });
+      // Once everything removable is gone, plot floors at LEAST_PLOT and flags stay identical to without the floor.
+      for (const room of [40, 80, 110, 138]) for (const kept of [40, 95]) for (const table of [undefined, 300]) {
+        const fit = panelFit(parts(room, { kept, extra: 24, ...(table !== undefined && { table }) }));
+        expect(fit).toMatchObject({ hints: 0, quiet: false, lines: 1, extra: false });
+        expect(fit.plot).toBeGreaterThanOrEqual(LEAST_PLOT);
+        if (fit.table === 'instead') expect(fit.tableHeight).toBeGreaterThanOrEqual(LEAST_PLOT);
+      }
     });
   });
 

@@ -20,6 +20,8 @@ export type PanelShown = {
   quiet: boolean;
   extra: boolean;
   plot: number;
+  /** Minimum outer height (padding included) of the plot box, rounded down so that it never makes the panel scroll by itself. At its floor the panel scrolls instead of clipping the plot. */
+  plotBox: number;
   cut?: { height: number; hidden: number; left: number; top: number; line: number };
   table?: { place: 'under' | 'instead'; height: number };
 };
@@ -27,7 +29,9 @@ export type PanelShown = {
 /** The box of an open table in a filled panel: under the plot at the height left for it, or in place of the plot and the legend. */
 export function fittedTable(fit: PanelShown | null): CSSProperties | undefined {
   if (!fit?.table) return undefined;
-  return fit.table.place === 'under' ? { flex: 'none', maxHeight: fit.table.height } : { flex: '1 1 0', minHeight: 0, maxHeight: 'none' };
+  return fit.table.place === 'under'
+    ? { flex: 'none', maxHeight: fit.table.height }
+    : { flex: '1 1 0', minHeight: fit.table.height, maxHeight: 'none', contain: 'size' };
 }
 
 type Entry = { element: HTMLElement; left: number; right: number; top: number; bottom: number; title: boolean; keep?: boolean };
@@ -102,7 +106,7 @@ function readNatural(section: HTMLElement): Natural | null {
       if (part === 'quiet' || part === 'extra') free(element, { height: '', maxHeight: '' }, true);
       if (part === 'side') free(element, { height: 'auto', maxHeight: 'none' });
       if (part === 'slack') free(element, { height: 'auto' });
-      if (part === 'table') free(element, { display: 'block', flex: 'none', maxHeight: '' });
+      if (part === 'table') free(element, { display: 'block', flex: 'none', maxHeight: '', minHeight: '', contain: '' });
     }
     const hints: number[] = [];
     let slack = 0;
@@ -183,6 +187,7 @@ function readNatural(section: HTMLElement): Natural | null {
       }
     };
     walk(section);
+    if (read.toolbar >= height) return null;
     if (slack > 0) hints.push(slack);
     return read;
   } finally {
@@ -268,6 +273,15 @@ function isHeldTarget(section: HTMLElement, target: EventTarget | null): boolean
   return false;
 }
 
+/** The panel's own height without `min-h-min`, so a chart whose plot hit its floor still reads the panel height rather than its own overflow. */
+function panelHeight(section: HTMLElement): number {
+  const prev = section.style.minHeight;
+  section.style.minHeight = '0';
+  const height = section.clientHeight;
+  section.style.minHeight = prev;
+  return height;
+}
+
 /** Reads the parts when the width or a text changes, and divides the height when that changes. A hidden panel keeps what it had. */
 function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: number; axes: boolean }, show: (next: PanelShown | null) => void) {
   let natural: Natural | null = null;
@@ -281,7 +295,7 @@ function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: nu
     if (!visible) return;
     if (!force && hasFit && isHeldTarget(section, document.activeElement)) { deferred = true; return; }
     deferred = false;
-    const [nextWidth, nextHeight] = [section.clientWidth, section.clientHeight];
+    const [nextWidth, nextHeight] = [section.clientWidth, panelHeight(section)];
     if (nextWidth === 0 || nextHeight === 0 || (!changed && nextWidth === width && nextHeight === height)) return;
     const reread = changed || nextWidth !== width || !natural;
     if (reread) natural = readNatural(section);
@@ -293,7 +307,7 @@ function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: nu
     const cut = natural.sideList ? cutSideLegend(natural.sideList, plot) : cutLegend(natural, lines);
     hasFit = true;
     show({
-      hints, quiet, extra, plot: Math.max(0, Math.round(plot - natural.plotPadding)), ...(cut && { cut }),
+      hints, quiet, extra, plot: Math.max(0, Math.round(plot - natural.plotPadding)), plotBox: Math.max(0, Math.floor(plot)), ...(cut && { cut }),
       ...(table && { table: { place: table, height: Math.max(0, Math.floor(tableHeight - natural.tableMargin)) } }),
     });
   };
@@ -314,6 +328,7 @@ function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: nu
   changes.observe(section, { childList: true, characterData: true, subtree: true });
   const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { read(false); });
   sizes?.observe(section);
+  if (section.parentElement) sizes?.observe(section.parentElement);
   const leaveDock = observeDockPanelGeometry(section, { fill() { read(false); } });
   document.addEventListener('focusout', onFocusOut);
   if (visible) read(true);

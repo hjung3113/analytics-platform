@@ -214,6 +214,20 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     expect(query(page).get('to')).toBe('2026-09-26T08:00:00');
   });
 
+  /** Returns the container holding saved notes: inline in `frame`, or the portaled popover opened via «주석 N» (contract 16-03 step 4). */
+  async function notesContainer(page: Page, frame: Locator, text?: string | RegExp): Promise<Locator> {
+    const trigger = frame.getByRole('button', { name: /^주석 \d+$/ });
+    const inline = text !== undefined ? frame.getByText(text) : frame.getByRole('button', { name: /^삭제: / }).first();
+    await expect(trigger.or(inline).first()).toBeVisible();
+    if (await trigger.isVisible()) {
+      const dialog = page.getByRole('dialog', { name: /^주석 \d+$/ });
+      if (!(await dialog.isVisible())) await trigger.click();
+      await expect(dialog).toBeVisible();
+      return dialog;
+    }
+    return frame;
+  }
+
   test('주석이 있는 차트에서 끄는 중 폭이 바뀌어도 Brush 선택이 끝난다 (#808)', async ({ page }) => {
     // A note makes the option follow the plot width, so a resize mid-drag re-applies the option. Replacing the brush component
     // then dropped the brush being drawn: no brushEnd, and the selection stayed the previous one.
@@ -223,7 +237,12 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrendHead(page).getByRole('button', { name: '주석', exact: true }).click();
     await frame.getByRole('textbox', { name: '주석 내용' }).fill('끌기 중 폭 변경');
     await frame.getByRole('button', { name: '저장' }).click();
-    await expect(frame.getByText(/끌기 중 폭 변경/)).toBeVisible();
+    const notes = await notesContainer(page, frame, /끌기 중 폭 변경/);
+    await expect(notes.getByText(/끌기 중 폭 변경/)).toBeVisible();
+    if (notes !== frame) {
+      await page.keyboard.press('Escape');
+      await expect(notes).toBeHidden();
+    }
     const summary = frame.getByRole('region', { name: '선택 요약' });
     const before = await summary.innerText();
     // The saved note moves the plot: measure it again.
@@ -249,9 +268,13 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrendHead(page).getByRole('button', { name: '주석', exact: true }).click();
     await frame.getByRole('textbox', { name: '주석 내용' }).fill('MEM 전용 PM 작업');
     await frame.getByRole('button', { name: '저장' }).click();
-    const note = frame.getByText(/MEM 전용 PM 작업/);
-    await expect(note).toBeVisible();
+    const notesMem = await notesContainer(page, frame, /MEM 전용 PM 작업/);
+    await expect(notesMem.getByText(/MEM 전용 PM 작업/)).toBeVisible();
     await evidence(page, testInfo, 'annotation-mem');
+    if (notesMem !== frame) {
+      await page.keyboard.press('Escape');
+      await expect(notesMem).toBeHidden();
+    }
 
     await switchScope(page, 'FDRY');
     await expectScopeValid(page, 'FDRY · 파운드리');
@@ -261,12 +284,14 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
     await cycleTrend(page).hover();
     await expect(cycleTrendHead(page).getByRole('button', { name: '구간 선택', exact: true })).toBeVisible();
     await expect(cycleTrend(page).getByText(/MEM 전용 PM 작업/)).toHaveCount(0);
+    await expect(cycleTrend(page).getByRole('button', { name: /^주석 \d+$/ })).toHaveCount(0);
     await evidence(page, testInfo, 'annotation-fdry-isolated');
 
     await switchScope(page, 'MEM');
     await expectScopeValid(page, 'MEM · 메모리');
     await applyRoomInQueryBar(page, 'PHOTO');
-    await expect(cycleTrend(page).getByText(/MEM 전용 PM 작업/)).toBeVisible();
+    const notesBack = await notesContainer(page, cycleTrend(page), /MEM 전용 PM 작업/);
+    await expect(notesBack.getByText(/MEM 전용 PM 작업/)).toBeVisible();
   });
 
   test('주석 삭제를 키보드로 확정하면 포커스가 남은 주석의 삭제 버튼으로 옮겨진다 (06 §26)', async ({ page }) => {
@@ -281,25 +306,31 @@ test.describe('차트 계약 (06 §16 — Brush → 구간 적용 확인, 주석
       await annotate.click();
       await frame.getByRole('textbox', { name: '주석 내용' }).fill(`${tag}-${suffix}`);
       await frame.getByRole('button', { name: '저장' }).click();
-      await expect(frame.getByText(`${tag}-${suffix}`)).toBeVisible();
+      const saved = await notesContainer(page, frame, `${tag}-${suffix}`);
+      await expect(saved.getByText(`${tag}-${suffix}`)).toBeVisible();
+      if (saved !== frame) {
+        await page.keyboard.press('Escape');
+        await expect(saved).toBeHidden();
+      }
     }
-    const mine = frame.getByRole('button', { name: new RegExp(`^삭제: ${tag}-`) });
+    const notes = await notesContainer(page, frame);
+    const mine = notes.getByRole('button', { name: new RegExp(`^삭제: ${tag}-`) });
     await expect(mine).toHaveCount(2);
     const firstName = (await mine.first().getAttribute('aria-label'))!;
     const secondName = (await mine.nth(1).getAttribute('aria-label'))!;
 
-    const first = frame.getByRole('button', { name: firstName, exact: true });
+    const first = notes.getByRole('button', { name: firstName, exact: true });
     await first.focus();
     await expect(first).toBeFocused();
     await page.keyboard.press('Enter');
-    const confirmRow = frame.getByRole('group', { name: `삭제 확인: ${firstName.replace('삭제: ', '')}` });
+    const confirmRow = notes.getByRole('group', { name: `삭제 확인: ${firstName.replace('삭제: ', '')}` });
     const confirm = confirmRow.getByRole('button', { name: '삭제 확정' });
     await expect(confirm).toBeFocused();
     await page.keyboard.press('Enter');
 
-    await expect(frame.getByRole('button', { name: firstName, exact: true })).toHaveCount(0);
+    await expect(notes.getByRole('button', { name: firstName, exact: true })).toHaveCount(0);
     // Chromium blurs the removed button; focus must still land on the remaining note, not body.
-    await expect(frame.getByRole('button', { name: secondName, exact: true })).toBeFocused();
+    await expect(notes.getByRole('button', { name: secondName, exact: true })).toBeFocused();
     expect(await page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe(secondName);
   });
 
