@@ -77,13 +77,20 @@ export const CHART_MARKS = {
   heatmapEdgeBand: 3,
   heatmapEdgeFullHeight: 12,
   barMaxWidth: 40,
+  /** Wider cap for SDK upright columns (Frame, Pareto) and box plot boxes (#4560 C2); theme default `barMaxWidth` stays 40 for rows and consumer options. */
+  columnMaxWidth: 64,
   barCategoryGap: '35%',
   barGap: '12%',
   barRadius: 3,
+  /** Thin gap between touching pieces: stacked bars, donut slices and histogram bins (#4560 C3). */
+  pieceGap: 1,
+  /** Pieces thinner than this (px along the stacking/rim direction) give up no pixel of their own (#4560 C3). */
+  pieceGapMinSize: 6,
   barAxisNameTop: 32,
   /** The top margin of a vertical plot without bars whose axis has a name: the engine's gap of 15px and a line of 12px. */
   axisNameTop: 27,
-  donutRadius: 2,
+  /** Donut slices that touch have square corners; a single slice needs none (#4560 C3). */
+  donutRadius: 0,
   timelineRadius: 2,
   timelineRowGapRatio: 0.1,
   timelineGapLabelPadding: 4,
@@ -159,6 +166,51 @@ const barCorners = {
   bottom: [0, 0, CHART_MARKS.barRadius, CHART_MARKS.barRadius],
   left: [CHART_MARKS.barRadius, 0, 0, CHART_MARKS.barRadius],
 };
+
+/** Maximum bar thickness for the given bar direction (#4560 C2). */
+export function barMaxWidthFor(horizontal: boolean): number {
+  return horizontal ? CHART_MARKS.barMaxWidth : CHART_MARKS.columnMaxWidth;
+}
+
+/** Width of an upright column or box plot box in a slot of `bandWidth` px: 65% of the slot, capped at `columnMaxWidth`. */
+export function columnSlotWidth(bandWidth: number): number {
+  const share = 1 - Number.parseFloat(CHART_MARKS.barCategoryGap) / 100;
+  return Math.max(1, Math.min(CHART_MARKS.columnMaxWidth, bandWidth * share));
+}
+
+/** Gap trimmed from a touching piece of `length` px: `pieceGap` when at least `pieceGapMinSize`, else 0 (#4560 C3). */
+export function pieceGapTrim(length: number): number {
+  return length >= CHART_MARKS.pieceGapMinSize ? CHART_MARKS.pieceGap : 0;
+}
+
+/**
+ * Trims a normalized stacked-bar rectangle on its base-facing edge so touching pieces show a `pieceGap` surface-coloured gap
+ * while the stack's base stays on 0 and its outer end stays on the total (#4560 C3). Shared by bar layout and status/selection overlays.
+ */
+export function trimStackedPieceRect<R extends { x: number; y: number; width: number; height: number }>(
+  rect: R,
+  { horizontal, positive, touchesEarlier }: { horizontal: boolean; positive: boolean; touchesEarlier: boolean },
+): R {
+  if (!touchesEarlier) return rect;
+  const trim = pieceGapTrim(horizontal ? rect.width : rect.height);
+  if (trim === 0) return rect;
+  if (horizontal) return positive ? { ...rect, x: rect.x + trim, width: rect.width - trim } : { ...rect, width: rect.width - trim };
+  return positive ? { ...rect, height: rect.height - trim } : { ...rect, y: rect.y + trim, height: rect.height - trim };
+}
+
+/** Trims a donut slice's start angle by `pieceGap` px at the real outer radius `radius`, skipping slices under `pieceGapMinSize` px (#4560 C3). */
+export function trimDonutSliceAngles(
+  startAngle: number,
+  endAngle: number,
+  radius: number,
+  clockwise: boolean,
+): { startAngle: number; endAngle: number; trimmed: boolean } {
+  if (!(radius > 0)) return { startAngle, endAngle, trimmed: false };
+  const trim = pieceGapTrim(Math.abs(endAngle - startAngle) * radius);
+  if (trim === 0) return { startAngle, endAngle, trimmed: false };
+  const dir = clockwise ? 1 : -1;
+  return { startAngle: startAngle + dir * (trim / radius), endAngle, trimmed: true };
+}
 
 /** ZRender measures corners from the normalized rectangle even when its value grows in the negative direction. */
 export function barRadius(horizontal: boolean, value: number) {

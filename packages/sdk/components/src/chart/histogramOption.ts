@@ -5,7 +5,7 @@ import { itemAt, lastAt } from '../itemAt';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
-import { selectionRing } from './chartMarks';
+import { pieceGapTrim, selectionRing } from './chartMarks';
 import { axisName, centredAxisName } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
@@ -41,8 +41,12 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, xName, sele
   const bands = referenceBandData(theme, references);
   const sharedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
     ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
-  // Rounded by itself, so histograms that share a maximum keep one scale whatever else each of them marks.
-  const fixedMax = sharedMax === undefined ? undefined : axisEnds(() => 0, extent => extent.max).max({ min: 0, max: sharedMax });
+  // Menu-fixed maximum (`yMax`) wins: only round noisy floats outwards to a short label, never widen to a coarser step (#4560 C1).
+  const fixedMax = sharedMax === undefined ? undefined : (() => {
+    const decimals = Math.min(100, Math.max(0, 2 - Math.floor(Math.log10(sharedMax))));
+    const nearest = Number(sharedMax.toFixed(decimals));
+    return nearest >= sharedMax ? nearest : Number((nearest + 10 ** -decimals).toFixed(decimals));
+  })();
   const continuity = spec.markContinuity;
   const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
   const yMin = Math.min(0, ...yReferences);
@@ -77,9 +81,16 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, xName, sele
           const [left, top] = api.coord([api.value(0), api.value(2)]);
           const [right, baseline] = api.coord([api.value(1), 0]);
           const selected = selectedKey !== undefined && rows[params.dataIndex]?.key === selectedKey;
-          const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
+          const rawWidth = Math.max(0, (right ?? NaN) - (left ?? NaN));
           const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
-          return { type: 'rect', shape: { x: left, y: top, width, height },
+          const bin = bins[params.dataIndex];
+          const prev = params.dataIndex > 0 ? bins[params.dataIndex - 1] : undefined;
+          const touchesPrev = !!bin && !!prev && bin.count > 0 && prev.count > 0 && prev.end === bin.start;
+          const trim = touchesPrev ? pieceGapTrim(rawWidth) : 0;
+          const x = (left ?? NaN) + trim;
+          const width = rawWidth - trim;
+          return { type: 'rect', shape: { x, y: top, width, height },
+            ...(trim > 0 ? { extra: { hitRect: { x: left, y: top, width: rawWidth, height } } } : {}),
             ...(continuity ? { transition: ['shape'] } : {}),
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },

@@ -31,8 +31,8 @@ describe('per-x step bounds (#2333)', () => {
   it('extends the left y range, preserves markLines, and escapes labels and values in tooltip HTML', () => {
     const i = { ...input(), bounds: new Map([[itemAt(times, 0), { lower: -3, upper: 50 }]]), boundLabels: { lower: '<low>', upper: '<high>' }, valueFormat: (v: number) => `<${v}>` };
     const o = buildChartOption(i) as any;
-    expect(o.yAxis.min({ min: 2, max: 5 })).toBe(-3);
-    expect(o.yAxis.max({ min: 2, max: 5 })).toBe(50);
+    expect(o.yAxis.min({ min: 2, max: 5 })).toBe(-20);
+    expect(o.yAxis.max({ min: 2, max: 5 })).toBe(60);
     expect(o.series.find((s: any) => s.markArea).markLine.data).toEqual([{ name: '목표', yAxis: 300 }]);
     const tip = o.tooltip.formatter([{ seriesId: 'a', dataIndex: 1 }]);
     expect(tip).toContain('&lt;low&gt;: &lt;-3&gt;'); expect(tip).toContain('&lt;high&gt;: &lt;50&gt;');

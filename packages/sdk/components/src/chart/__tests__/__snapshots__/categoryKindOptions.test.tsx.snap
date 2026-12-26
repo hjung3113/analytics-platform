@@ -5,6 +5,7 @@ exports[`Pareto 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
   series: [
     {
+      barMaxWidth: 64,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
@@ -18,7 +19,7 @@ exports[`Pareto 1`] = `
       itemStyle: { color: 'rgb(11,127,117)' },
       lineStyle: { color: 'rgb(11,127,117)' },
       markLine: {
-        data: [ { name: '80%', yAxis: 80 } ],
+        data: [ { label: { show: false }, name: '80%', yAxis: 80 } ],
         fitText: 'reference',
         label: { color: 'rgb(55,65,81)', fontSize: 12, formatter: '{b}', position: 'insideEndTop' },
         lineStyle: { color: 'rgb(55,65,81)', type: 'dashed' },
@@ -64,6 +65,8 @@ exports[`Pareto 1`] = `
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
       fitTitle: { name: '', unit: 'min' },
+      interval: 100,
+      max: 500,
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -72,6 +75,7 @@ exports[`Pareto 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
       axisLine: { show: false },
+      interval: 20,
       max: 100,
       min: 0,
       position: 'right',
@@ -87,6 +91,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 48, top: 32 },
   series: [
     {
+      barMaxWidth: 64,
       data: [
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: 337.4667 },
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(46,107,217)' }, value: 60.1 },
@@ -143,6 +148,8 @@ exports[`Pareto: selection, other, target and marks 1`] = `
       axisLabel: { color: 'rgb(55,65,81)', hideOverlap: true },
       axisLine: { show: false },
       fitTitle: { name: '', unit: 'min' },
+      interval: 100,
+      max: 500,
       min: 0,
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -151,6 +158,7 @@ exports[`Pareto: selection, other, target and marks 1`] = `
     {
       axisLabel: { color: 'rgb(55,65,81)', formatter: '{value}%', hideOverlap: true },
       axisLine: { show: false },
+      interval: 20,
       max: 100,
       min: 0,
       position: 'right',
@@ -166,7 +174,7 @@ exports[`box plot 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
   series: [
     {
-      boxWidth: [ 24, 24 ],
+      boxWidth: [ '65%', 64 ],
       data: [
         { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 1.5, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
         { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
@@ -189,7 +197,19 @@ exports[`box plot 1`] = `
       symbolSize: 5,
       type: 'scatter'
     },
-    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ],
+      encode: { x: 0, y: 1 },
+      itemStyle: { color: 'rgb(255,255,255)' },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 2, width: 64, x: -32, y: 196 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 1, result: { shape: { height: 2, width: 64, x: -12, y: 192.754 }, style: { fill: 'visual:color' }, type: 'rect' } }
+        ]
+      },
+      type: 'custom',
+      z: 3
+    },
     {
       data: [ [ 1, 0.5 ] ],
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
@@ -270,7 +290,7 @@ exports[`box plot: selection and marks 1`] = `
   grid: { bottom: 24, containLabel: true, left: 24, right: 24, top: 24 },
   series: [
     {
-      boxWidth: [ 24, 24 ],
+      boxWidth: [ '65%', 64 ],
       data: [
         { itemStyle: { borderColor: 'rgb(46,107,217)', borderWidth: 3, color: 'rgb(46,107,217)' }, value: [ -2, 0, 1.5, 4, 9 ] },
         { itemStyle: { borderColor: 'rgb(11,127,117)', borderWidth: 1.5, color: 'rgb(11,127,117)' }, value: [ '-', '-', '-', '-', '-' ] },
@@ -308,7 +328,19 @@ exports[`box plot: selection and marks 1`] = `
       symbolSize: 5,
       type: 'scatter'
     },
-    { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
+    {
+      data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ],
+      encode: { x: 0, y: 1 },
+      itemStyle: { color: 'rgb(255,255,255)' },
+      renderItem: {
+        calls: [
+          { args: 0, result: { shape: { height: 2, width: 64, x: -32, y: 196 }, style: { fill: 'visual:color' }, type: 'rect' } },
+          { args: 1, result: { shape: { height: 2, width: 64, x: -12, y: 192.754 }, style: { fill: 'visual:color' }, type: 'rect' } }
+        ]
+      },
+      type: 'custom',
+      z: 3
+    },
     {
       data: [ [ 1, 0.5 ] ],
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
@@ -376,10 +408,10 @@ exports[`box plot: selection and marks 1`] = `
       axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
       fitTitle: { name: '', unit: 'min' },
       max: {
-        calls: [ { args: [ { max: 9.37, min: 2 } ], result: 21.4 }, { args: [ { max: 0, min: -4.25 } ], result: 21.4 }, { args: [ { max: 0, min: 0 } ], result: 21.4 } ]
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: 30 }, { args: [ { max: 0, min: -4.25 } ], result: 30 }, { args: [ { max: 0, min: 0 } ], result: 30 } ]
       },
       min: {
-        calls: [ { args: [ { max: 9.37, min: 2 } ], result: -9 }, { args: [ { max: 0, min: -4.25 } ], result: -9 }, { args: [ { max: 0, min: 0 } ], result: -9 } ]
+        calls: [ { args: [ { max: 9.37, min: 2 } ], result: -10 }, { args: [ { max: 0, min: -4.25 } ], result: -10 }, { args: [ { max: 0, min: 0 } ], result: -10 } ]
       },
       name: 'min',
       splitLine: { lineStyle: { color: 'rgb(238,241,245)' } },
@@ -404,7 +436,7 @@ exports[`donut 1`] = `
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(11,127,117)' }, name: 'Own colour', value: 12 }
       ],
       emphasis: { focus: 'none', scale: false },
-      itemStyle: { borderRadius: 2 },
+      itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
       selectedMode: false,
@@ -445,7 +477,7 @@ exports[`donut: selection, valueFormat, unclassified rest 1`] = `
         { itemStyle: { borderColor: 'rgb(20,40,160)', borderWidth: 0, color: 'rgb(229,234,240)' }, name: '미분류', value: 14.667000000000002 }
       ],
       emphasis: { focus: 'none', scale: false },
-      itemStyle: { borderRadius: 2 },
+      itemStyle: { borderRadius: 0 },
       label: { show: false },
       radius: [ '55%', '80%' ],
       selectedMode: false,
@@ -3270,7 +3302,15 @@ exports[`histogram 1`] = `
           { args: 0, result: { shape: { height: 6, width: 20, x: -20, y: 194 }, style: { fill: 'visual:color' }, type: 'rect' } },
           { args: 1, result: { shape: { height: 0, width: 25, x: 0, y: 200 }, style: { fill: 'visual:color' }, type: 'rect' } },
           { args: 2, result: { shape: { height: 42, width: 25, x: 25, y: 158 }, style: { fill: 'visual:color' }, type: 'rect' } },
-          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, type: 'rect' } }
+          {
+            args: 3,
+            result: {
+              extra: { hitRect: { height: 18, width: 25, x: 50, y: 182 } },
+              shape: { height: 18, width: 24, x: 51, y: 182 },
+              style: { fill: 'visual:color' },
+              type: 'rect'
+            }
+          }
         ]
       },
       type: 'custom'
@@ -3430,7 +3470,16 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
               type: 'rect'
             }
           },
-          { args: 3, result: { shape: { height: 18, width: 25, x: 50, y: 182 }, style: { fill: 'visual:color' }, transition: [ 'shape' ], type: 'rect' } }
+          {
+            args: 3,
+            result: {
+              extra: { hitRect: { height: 18, width: 25, x: 50, y: 182 } },
+              shape: { height: 18, width: 24, x: 51, y: 182 },
+              style: { fill: 'visual:color' },
+              transition: [ 'shape' ],
+              type: 'rect'
+            }
+          }
         ]
       },
       type: 'custom'
@@ -3491,7 +3540,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
     axisLine: { lineStyle: { color: 'rgb(102,112,131)' } },
     fitTitle: { name: 'Synthetic unit with a very long name that no narrow panel can print whole', unit: 's' },
     max: 7.5,
-    min: -3.2,
+    min: -5,
     name: 'Synthetic unit with a very long name that no narrow panel can print whole (s)',
     nameGap: 32,
     nameLocation: 'middle',

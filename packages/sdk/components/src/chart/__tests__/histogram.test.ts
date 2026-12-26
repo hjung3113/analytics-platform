@@ -191,7 +191,7 @@ it('has no inferred status and draws labelled dashed reference lines with extend
   expect(data.rows.every(row => row.status === undefined)).toBe(true);
   expect(data.headers).not.toContain('Status');
   expect(data.csvValues[0]).toEqual([0, 1, 3, 75]);
-  expect(option.xAxis).toMatchObject({ type: 'value', min: -2, max: 5 });
+  expect(option.xAxis).toMatchObject({ type: 'value', min: -2, max: 6 });
   expect(option.yAxis).toMatchObject({ type: 'value', min: 0, minInterval: 1, name: 'Count' });
   expect(option.series[0]?.markLine.data).toEqual([
     expect.objectContaining({ name: 'Low', xAxis: -2, lineStyle: { type: 'dashed', color: token('text-secondary') }, label: expect.objectContaining({ formatter: expect.any(Function) }) }),

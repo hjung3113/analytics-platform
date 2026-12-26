@@ -6,6 +6,7 @@ import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
 import { chartDiagnostic, unique } from './chartRows';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { chartTheme, strokeToken, token } from './EChart';
+import { CHART_MARKS, columnSlotWidth } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -79,14 +80,22 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
           ...(yReferences.length ? axisEnds(extent => Math.min(0, extent.min, ...yReferences), extent => Math.max(0, extent.max, ...yReferences)) : {}),
         }, { type: 'value', show: false, min: 0, max: 1 }],
         series: [
-          { type: 'boxplot', boxWidth: [24, 24], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
+          { type: 'boxplot', boxWidth: ['65%', CHART_MARKS.columnMaxWidth], itemStyle: { borderColor: token(strokeToken(itemAt(fills, 0))) },
             markLine: { ...referenceLineOption(theme, marks), fitText: 'reference' },
             ...(bands.length ? { markArea: { silent: true, fitText: 'reference', data: bands } } : {}),
             data: groups.map((g, i) => ({ value: g.stats ? [g.stats.min, g.stats.q1, g.stats.median, g.stats.q3, g.stats.max] : ['-', '-', '-', '-', '-'], itemStyle: { color: token(itemAt(fills, i % 4)), borderColor: token(strokeToken(itemAt(fills, i % 4))), borderWidth: chosen.has(itemAt(rows, i).key) ? 3 : 1.5 } })), // A box is drawn by its outline, so selection thickens it instead of a ring that would hide its colour (#2736).
           },
           { type: 'scatter', symbolSize: 5, data: outliers.map(o => ({ value: [o.group, o.value], itemStyle: { color: token(strokeToken(itemAt(fills, o.group % 4))) } })) },
-          // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token.
-          { type: 'scatter', symbol: 'rect', symbolSize: [24, 2], z: 3, itemStyle: { color: token('chart-median-on-fill') }, data: medians.map(({ group, value }) => ({ value: [group, value] })) },
+          // ECharts boxplot draws its median and outline in one path. Overlay an exact-width median in the on-fill token following the slot width.
+          { type: 'custom', z: 3, encode: { x: 0, y: 1 }, itemStyle: { color: token('chart-median-on-fill') },
+            renderItem: (_params: unknown, api: { value: (dim: number) => unknown; coord: (point: unknown[]) => number[]; size?: (val: number[]) => number[]; visual: (key: string) => string }) => {
+              const [cx = NaN, cy = NaN] = api.coord([api.value(0), api.value(1)]);
+              const band = Math.abs(api.size?.([1, 0])?.[0] ?? 0);
+              const w = band > 0 ? columnSlotWidth(band) : CHART_MARKS.columnMaxWidth;
+              return { type: 'rect', shape: { x: cx - w / 2, y: cy - 1, width: w, height: 2 }, style: { fill: api.visual('color') } };
+            },
+            data: medians.map(({ group, value }) => ({ value: [group, value] })),
+          },
           // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
           { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false },
             label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },

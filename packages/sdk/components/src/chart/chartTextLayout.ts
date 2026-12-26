@@ -1,9 +1,10 @@
 import * as echarts from 'echarts/core';
 import type { ECharts } from 'echarts/core';
-import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, BAR_STATUS_OUTLINE, CHART_MARKS, columnSlotWidth, pieceGapTrim, trimDonutSliceAngles } from './chartMarks';
 import { chartTextLineHeight, getChartFontGeneration, measureChartText, type ChartTextFont } from './chartTextMeasure';
 import type { StackValue } from './barSelectionPaint';
 import { CANVAS_INSET, clears, firstGap, fitAxisNames, fitTitle, labelFitsSegment, nameGutter, nameStrip, placeValues, TICK_CLEARANCE, VALUE_DISTANCE, type FitTitle, type ValueBar, type ValueObstacle, type WidthScan } from './chartTextFit';
+import { referenceLabelMatchesTick } from './referenceMarks';
 
 /**
  * Asks `chartTextFit` inside the engine's own pass, where the drawn size, the zoom window and the layout of the bars are known. An option
@@ -53,7 +54,10 @@ type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 type Element = {
   type: string; id: number; name?: string; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; path?: { data: ArrayLike<number>; len: () => number }; shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number };
-  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
+  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue; hitRect?: Rect };
+  contain?: (x: number, y: number) => boolean;
+  rectContain?: (x: number, y: number) => boolean;
+  transformCoordToLocal?: (x: number, y: number) => [number, number];
   textConfig?: { position?: unknown };
   getBoundingRect: () => Rect & { clone: () => Rect & { applyTransform: (matrix: number[]) => void } };
   getTextContent: () => Element | undefined; setTextConfig: (config: object) => void; setStyle: (style: object) => void; markRedraw: () => void;
@@ -61,9 +65,9 @@ type Element = {
 };
 type SeriesModel = Model & {
   subType: string;
-  option: { stackValues?: boolean; fitText?: FitText; markLine?: { fitText?: FitText }; markArea?: { fitText?: FitText } };
+  option: { stackValues?: boolean; fitText?: FitText; markLine?: { fitText?: FitText; data?: readonly ({ name?: string; xAxis?: number; yAxis?: number })[] }; markArea?: { fitText?: FitText } };
   id: string;
-  coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis };
+  coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis; getAxis?: (dim: 'x' | 'y') => Axis | undefined };
   getData: () => { each: (visit: (index: number) => void) => void; getRawDataItem: (index: number) => unknown; getItemLayout: (index: number) => Rect | undefined; getItemGraphicEl: (index: number) => Element | undefined };
 };
 type GlobalModel = Model & { eachComponent: ((type: string, visit: (model: AxisModel) => void) => void) & ((visit: (type: string, model: Model) => void) => void); eachSeries: (visit: (series: SeriesModel) => void) => void };
@@ -349,6 +353,34 @@ function movesOver(painted: Map<Element, Paint>, yields: ReadonlySet<Element>) {
   };
 }
 type Moves = ReturnType<typeof movesOver>;
+
+/** Hides a reference line's label when a tick of its carrying axis already writes that exact value and text (#4560 C1). */
+function dedupeReferenceLabels(ecModel: GlobalModel, api: Api) {
+  ecModel.eachComponent('markLine', model => {
+    const drawn = api.getViewOfComponentModel(model)?.markerGroupMap;
+    ecModel.eachSeries(series => {
+      const data = series.option.markLine?.fitText === 'reference' ? series.option.markLine.data : undefined;
+      if (!data?.length || !series.coordinateSystem?.getAxis) return;
+      const hosts: Element[] = [];
+      drawn?.get(series.id)?.group.traverse?.(el => { if (el.childOfName?.('line')) hosts.push(el); });
+      hosts.forEach((host, index) => {
+        const item = data[index];
+        const text = host.getTextContent();
+        if (!item || !text) return;
+        const axisDim = typeof item.yAxis === 'number' ? 'y' : typeof item.xAxis === 'number' ? 'x' : undefined;
+        const value = axisDim === 'y' ? item.yAxis : axisDim === 'x' ? item.xAxis : undefined;
+        const axis = axisDim ? series.coordinateSystem?.getAxis?.(axisDim) : undefined;
+        if (!axis || value === undefined) return;
+        const label = String(text.style.text ?? item.name ?? '');
+        const redundant = referenceLabelMatchesTick(label, value, axis.getViewLabels());
+        if (text.ignore !== redundant) {
+          text.ignore = redundant;
+          text.markRedraw();
+        }
+      });
+    });
+  });
+}
 
 /** The hosts of the labels of reference lines and bands, each label back where the engine puts it: one that is drawn again keeps what it was given. */
 function referenceHosts(ecModel: GlobalModel, api: Api): Element[] {
@@ -721,6 +753,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     });
   });
   if (!grid) return;
+  dedupeReferenceLabels(ecModel, api);
   const area = grid.getArea();
   // Only names that are fitted here stand beside the plot; a time axis keeps its own rules.
   const references = hasFittedNames(ecModel) ? referenceHosts(ecModel, api) : [];
@@ -766,6 +799,169 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   }
 }
 
+type SectorHit = { cx: number; cy: number; r0: number; r: number; startAngle: number; endAngle: number; clockwise: boolean };
+type GapHits = { rects: Map<string, Map<number, Rect>>; sectors: Map<string, Map<number, SectorHit>> };
+const managedBoxplots = new WeakSet<object>();
+const gapHitTargets = new WeakMap<object, GapHits>();
+
+function sectorContains(hit: SectorHit, lx: number, ly: number): boolean {
+  const dx = lx - hit.cx;
+  const dy = ly - hit.cy;
+  const dist = Math.hypot(dx, dy);
+  if (dist < hit.r0 || dist > hit.r) return false;
+  const pi2 = Math.PI * 2;
+  const norm = (a: number) => ((a % pi2) + pi2) % pi2;
+  const angle = norm(Math.atan2(dy, dx));
+  const span = Math.abs(hit.endAngle - hit.startAngle);
+  if (span >= pi2 - 1e-6) return true;
+  const start = norm(hit.startAngle);
+  const delta = hit.clockwise ? norm(angle - start) : norm(start - angle);
+  return delta <= span + 1e-6;
+}
+
+/** Sizes SDK box plots to 65% of the real slot width, capped at `columnMaxWidth`, before `boxplotLayout` runs (#4560 C2). */
+function sizeBoxplotWidths(ecModel: GlobalModel) {
+  ecModel.eachSeries(series => {
+    if (series.subType !== 'boxplot') return;
+    const opt = series.option as { boxWidth?: unknown };
+    const bw = opt.boxWidth;
+    const isSdkBox = managedBoxplots.has(opt) || (Array.isArray(bw) && bw[0] === '65%' && bw[1] === CHART_MARKS.columnMaxWidth);
+    if (!isSdkBox) return;
+    managedBoxplots.add(opt);
+    const axis = series.coordinateSystem?.getBaseAxis() as (Axis & { getBandWidth?: () => number }) | undefined;
+    const band = axis?.getBandWidth?.();
+    if (typeof band === 'number' && band > 0) {
+      const w = columnSlotWidth(band);
+      opt.boxWidth = [w, w];
+    }
+  });
+}
+
+/** Trims touching stacked bars and donut slices by `CHART_MARKS.pieceGap` after ECharts layout (#4560 C3). */
+function applyPieceGaps(ecModel: GlobalModel) {
+  const hits: GapHits = { rects: new Map(), sectors: new Map() };
+  gapHitTargets.set(ecModel, hits);
+  const stackTracks = new Map<string, Map<string, number>>();
+  ecModel.eachSeries(series => {
+    if (series.subType === 'bar') {
+      const stack = series.get('stack');
+      if (!stack || series.get('silent')) return;
+      const baseAxis = series.coordinateSystem?.getBaseAxis();
+      if (!baseAxis) return;
+      const horizontal = !baseAxis.isHorizontal();
+      const groupKey = `${String(stack)}:${horizontal ? 'h' : 'v'}`;
+      let tracks = stackTracks.get(groupKey);
+      if (!tracks) stackTracks.set(groupKey, tracks = new Map());
+      const data = series.getData();
+      const seriesHits = new Map<number, Rect>();
+      data.each(index => {
+        const layout = data.getItemLayout(index);
+        if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite)) return;
+        const length = horizontal ? layout.width : layout.height;
+        if (Math.abs(length) <= 0.01) return;
+        const baseEdge = horizontal ? layout.x : layout.y;
+        const outerEdge = baseEdge + length;
+        const crossCenter = horizontal ? layout.y + layout.height / 2 : layout.x + layout.width / 2;
+        const sign = Math.sign(length);
+        const trackKey = `${Math.round(crossCenter * 2)}:${sign}`;
+        const prevEnd = tracks.get(trackKey);
+        const touchesEarlier = prevEnd !== undefined && Math.abs(prevEnd - baseEdge) <= 0.5;
+        tracks.set(trackKey, outerEdge);
+        if (!touchesEarlier) return;
+        const trim = pieceGapTrim(Math.abs(length));
+        if (trim === 0) return;
+        seriesHits.set(index, {
+          x: Math.min(layout.x, layout.x + layout.width),
+          y: Math.min(layout.y, layout.y + layout.height),
+          width: Math.abs(layout.width),
+          height: Math.abs(layout.height),
+        });
+        if (horizontal) {
+          layout.x += sign * trim;
+          layout.width -= sign * trim;
+        } else {
+          layout.y += sign * trim;
+          layout.height -= sign * trim;
+        }
+      });
+      if (seriesHits.size) hits.rects.set(series.id, seriesHits);
+    } else if (series.subType === 'pie') {
+      const radius = series.get('radius');
+      if (!Array.isArray(radius) || Number(series.get('padAngle') ?? 0) > 0) return;
+      const data = series.getData();
+      type PieLayout = { startAngle: number; endAngle: number; r: number; r0: number; cx: number; cy: number; clockwise: boolean };
+      const positive: { index: number; layout: PieLayout }[] = [];
+      data.each(index => {
+        const layout = data.getItemLayout(index) as unknown as PieLayout | undefined;
+        if (layout && Number.isFinite(layout.startAngle) && Number.isFinite(layout.endAngle) && Math.abs(layout.endAngle - layout.startAngle) > 1e-6) {
+          positive.push({ index, layout });
+        }
+      });
+      if (positive.length < 2) return;
+      const seriesHits = new Map<number, SectorHit>();
+      for (const { index, layout } of positive) {
+        const origStart = layout.startAngle;
+        const trimmed = trimDonutSliceAngles(layout.startAngle, layout.endAngle, layout.r, !!layout.clockwise);
+        if (!trimmed.trimmed) continue;
+        seriesHits.set(index, {
+          cx: layout.cx, cy: layout.cy, r0: layout.r0, r: layout.r,
+          startAngle: origStart, endAngle: layout.endAngle, clockwise: !!layout.clockwise,
+        });
+        layout.startAngle = trimmed.startAngle;
+      }
+      if (seriesHits.size) hits.sectors.set(series.id, seriesHits);
+    }
+  });
+}
+
+/** Extends hit-testing on trimmed pieces so clicks in the 1px gap belong to the piece instead of falling through (#4560 C3). */
+function applyGapHitTargets(ecModel: GlobalModel) {
+  const hits = gapHitTargets.get(ecModel);
+  const attachRectHit = (el: Element, hit: Rect | undefined) => {
+    if (!hit) {
+      if (Object.hasOwn(el, 'contain')) Reflect.deleteProperty(el, 'contain');
+      if (Object.hasOwn(el, 'rectContain')) Reflect.deleteProperty(el, 'rectContain');
+      return;
+    }
+    const test = function (this: Element, px: number, py: number) {
+      const [lx, ly] = this.transformCoordToLocal ? this.transformCoordToLocal(px, py) : [px, py];
+      return lx >= hit.x && lx <= hit.x + hit.width && ly >= hit.y && ly <= hit.y + hit.height;
+    };
+    el.contain = test;
+    el.rectContain = test;
+  };
+  ecModel.eachSeries(series => {
+    const data = series.getData();
+    if (series.subType === 'bar') {
+      const seriesHits = hits?.rects.get(series.id);
+      data.each(index => {
+        const el = data.getItemGraphicEl(index);
+        if (el) attachRectHit(el, seriesHits?.get(index));
+      });
+    } else if (series.subType === 'pie') {
+      const seriesHits = hits?.sectors.get(series.id);
+      data.each(index => {
+        const el = data.getItemGraphicEl(index);
+        if (!el) return;
+        const hit = seriesHits?.get(index);
+        if (!hit) {
+          if (Object.hasOwn(el, 'contain')) Reflect.deleteProperty(el, 'contain');
+          return;
+        }
+        el.contain = function (this: Element, px: number, py: number) {
+          const [lx, ly] = this.transformCoordToLocal ? this.transformCoordToLocal(px, py) : [px, py];
+          return sectorContains(hit, lx, ly);
+        };
+      });
+    } else if (series.subType === 'custom') {
+      data.each(index => {
+        const el = data.getItemGraphicEl(index);
+        if (el && (el.extra?.hitRect || Object.hasOwn(el, 'contain'))) attachRectHit(el, el.extra?.hitRect);
+      });
+    }
+  });
+}
+
 // Guarded with `in` for tests that mock only a part of the module.
 if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'function') {
   echarts.registerProcessor((model, engine) => {
@@ -779,18 +975,30 @@ if ('registerProcessor' in echarts && typeof echarts.registerProcessor === 'func
     });
   });
 }
+if ('registerLayout' in echarts && typeof echarts.registerLayout === 'function') {
+  // Run right before ECharts' boxplotLayout (PRIORITY.VISUAL.LAYOUT = 1000) so boxes and whiskers follow the real slot width.
+  echarts.registerLayout(999, model => {
+    if (typeof model.eachSeries === 'function') sizeBoxplotWidths(model as unknown as GlobalModel);
+  });
+  // Run right after barGrid (1100) and pieLayout (1000) so rendered pieces, hover, and text layout share the trimmed geometry.
+  echarts.registerLayout(1101, model => {
+    if (typeof model.eachSeries === 'function') applyPieceGaps(model as unknown as GlobalModel);
+  });
+}
 if ('registerUpdateLifecycle' in echarts && typeof echarts.registerUpdateLifecycle === 'function') {
   // Everything is drawn and laid out then, and no element is in a hover state yet.
   const placed = new WeakSet<object>();
   echarts.registerUpdateLifecycle('series:transition', (model, engine) => {
     if (typeof model.eachSeries !== 'function') return;
     placed.add(model);
+    applyGapHitTargets(model as unknown as GlobalModel);
     placeAxisNames(model as unknown as GlobalModel, engine as unknown as Api);
     placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });
   // While a Brush is dragged the engine draws the bars again without that step.
   echarts.registerUpdateLifecycle('afterupdate', (model, engine) => {
     if (typeof model.eachSeries !== 'function' || placed.delete(model)) return;
+    applyGapHitTargets(model as unknown as GlobalModel);
     placeAxisNames(model as unknown as GlobalModel, engine as unknown as Api);
     placeTexts(model as unknown as GlobalModel, engine as unknown as Api);
   });

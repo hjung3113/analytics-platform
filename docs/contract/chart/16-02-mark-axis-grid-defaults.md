@@ -25,10 +25,10 @@
 - 선택 `EChart.brushCursor`는 옵션을 적용한 직후와 커서 값이 바뀔 때 Brush 커서를 설정한다. `brushType: false`는 선택 모드를 끄고, prop을 생략하면 커서에 손대지 않는다.
 
 - 차트 기본 글자는 12px이며 축 라벨·축 이름과 마크 안 값 라벨은 12px 이상이다. [작은 다중 차트의 상태 기호 예외](../../../packages/sdk/components/src/chart/DESIGN.md#rule-chart-status-glyph)를 따른다.
-- 격자: 값 축에만 1px 실선(`chart-grid`). 범주·시간 축에는 없다(히트맵 칸 경계는 예외). 산점도는 두 값 축 모두 격자. 오른쪽 값 축은 격자를 그리지 않는다.
-- 축: 눈금 표시 없음. 값 축 선 없음. 범주·시간 축 기준선은 `border-control`이다. 음수 막대가 있으면 기준선을 플롯 가장자리에 두고 마크가 시작하는 0의 좌표는 유지한다.
-- 막대: 최대 40px, 범주 간격 35%, 막대 간격 12%. 값 끝 모서리는 `CHART_MARKS.barRadius`를 따른다. 양수·음수 각각 누적의 가장 바깥 조각만 둥글게 하고, 조각 사이와 기준선에 닿는 쪽은 직각으로 맞댄다. 상태·선택·강조 테두리는 같은 모서리를 따른다. 히스토그램 구간은 직각으로 맞댄다.
-- 도넛은 `CHART_MARKS.donutRadius`를 쓴다. 조각 사이에 각도 간격을 두지 않고 작은 조각은 반경을 줄인다.
+- 격자: 값 축에만 1px(`chart-grid`), 산점도만 양축(히트맵 제외). 오른축은 왼격자에 맞춘다. 기준선 이름이 눈금과 같으면 빼고, 한계선 축은 눈금에서 끝난다.
+- 축: 눈금·값 축 선 없음. 기준선은 `border-control`, 음수 막대는 가장자리에 두고 0 좌표 유지.
+- 막대·상자: 세로·파레토·상자 65%·최대 64px(`columnMaxWidth`), 가로·Top N·테마 40px(`barMaxWidth`), 간격 35%·12%. 바깥 끝만 `barRadius`. 맞닿은 누적·히스토그램(직각)은 6px 이상 기준선 쪽 1px(`pieceGap`) 비움(테두리·선택·클릭 공유).
+- 도넛: 직각(`donutRadius: 0`), 맞닿는 호 6px 이상에서 1px 비움.
 - `LaneTimeline`과 `OrderedIntervalTrack`은 행 높이의 10%(`CHART_MARKS.timelineRowGapRatio`)만큼 행 사이를 띄운다. 구간 띠의 모서리 반경은 2px(`CHART_MARKS.timelineRadius`)이다. 시간과 순서의 양 끝은 같은 좌표에 두며 맞닿거나 잘린 끝에는 반경을 적용하지 않는다. 좁거나 밀도가 높은 마크는 반경을 생략한다. `separateRows`를 선언한 LaneTimeline은 기존 간격을 쓴다.
 - 순서 구간 트랙은 `미수신` 글자와 좌우 4px씩의 여백(`CHART_MARKS.timelineGapLabelPadding`)이 들어가는 구간이 있으면 축 주석 아래에 높이 20px(`CHART_MARKS.timelineGapLabelRowHeight`)의 행을 추가한다. 미수신 구간의 음영은 이 행까지 이어진다. 글자가 들어가는 구간은 왼쪽에서 4px 띄우고, 행 아래에서 4px 위에 글자 기준선을 맞춘다. 구간의 시작과 끝은 접근 가능한 요약과 표에서 읽을 수 있다.
 - 시간 눈금 글자: `AnalysisChartFrame`의 시간 축(`xType: 'time'`)과 열이 시각인 히트맵(`HeatmapSpec.xType: 'time'`)은 한 규칙(`chartTimeLabels.ts`의 `timeTickLabel`)으로 적는다. `OrderedIntervalTrack`의 눈금은 [§16.9](16-09-orderedintervaltrack.md)를 따른다. `LaneTimeline`의 눈금은 [§16.8](16-08-topn-lane-timelines.md)을 따르며, 하루 이상 간격에서도 아래 표의 «일·주» 행 대신 «하루 미만» 행으로 적는다. 바로 앞에 그린 눈금과 견주므로 자정에 눈금이 없어도 바뀐 날짜가 보인다. 글자는 한국어와 영어가 같다.

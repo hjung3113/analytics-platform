@@ -168,7 +168,7 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['a glyph on a limit', 'B–K', FIXED],
   ['a glyph on a limit', 'B–R', FIXED],
   ['a glyph on a limit', 'K–R', FIXED],
-  ['a Pareto with a second limit', 'R–R', FIXED],
+  ['a status under notes and the range', 'K–Q', FIXED],
   ['unknown boxes', 'B–R', FIXED],
   ['unknown boxes', 'B–X', FIXED],
   ['unknown boxes', 'R–X', FIXED],

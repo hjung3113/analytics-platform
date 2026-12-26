@@ -68,7 +68,24 @@ const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.1);
 export const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
   .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
 
-type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
+type LinePlacement = {
+  scatterX?: boolean;
+  histogramMidpoint?: number;
+  axisSide?: 'left' | 'right';
+  /** Known axis ticks (e.g. Pareto 0..100% by 20%) so duplicate value-only reference labels are hidden right in the option. */
+  axisTicks?: readonly { formattedLabel: string; tick: { value: number } }[];
+};
+
+/** True when a tick of the carrying axis already writes this exact value and label text (not a menu's own name). */
+export function referenceLabelMatchesTick(
+  label: string,
+  value: number,
+  ticks: readonly { formattedLabel: string; tick: { value: number } }[],
+): boolean {
+  const trimmed = label.trim();
+  if (!trimmed || !Number.isFinite(value)) return false;
+  return ticks.some(({ formattedLabel, tick }) => Math.abs(tick.value - value) <= 1e-9 && formattedLabel.trim() === trimmed);
+}
 
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
@@ -88,13 +105,19 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
           label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint,
             ranked.indexOf(mark) % 2 ? -histogramLabelRow() : 0) }];
       }
+      const sidePosition = mark.axis === 'y' && placement.axisSide === 'left' ? 'insideStartTop' as const : undefined;
+      const redundant = !!placement.axisTicks && referenceLabelMatchesTick(mark.label, mark.value, placement.axisTicks);
       return [{
         name: mark.label,
         [mark.axis === 'x' ? 'xAxis' : 'yAxis']: mark.value,
         ...(mark.tone ? { lineStyle: { color } } : {}),
-        ...(mark.axis === 'x' && placement.scatterX
-          ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
-          : mark.tone ? { label: { color } } : {}),
+        ...(redundant
+          ? { label: { show: false } }
+          : mark.axis === 'x' && placement.scatterX
+            ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
+            : (sidePosition || mark.tone)
+              ? { label: { ...(sidePosition ? { position: sidePosition } : {}), ...(mark.tone ? { color } : {}) } }
+              : {}),
       }];
     }),
   };
@@ -110,11 +133,11 @@ export function referenceBandData(theme: Theme, marks?: readonly ChartReferenceM
   });
 }
 
-export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[]): { markLine?: MarkLine; markArea?: MarkArea } {
+export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[], placement: LinePlacement = {}): { markLine?: MarkLine; markArea?: MarkArea } {
   const valid = marks?.filter(isFiniteReferenceMark);
   const bands = referenceBandData(theme, valid);
   return {
-    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid), fitText: 'reference' as const } } : {}),
+    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid, placement), fitText: 'reference' as const } } : {}),
     ...(bands.length ? { markArea: { silent: true, fitText: 'reference' as const, data: bands } } : {}),
   };
 }

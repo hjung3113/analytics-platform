@@ -46,7 +46,8 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`. `fitText` marks the texts the SDK may fit, and nothing else moved.
   // #4605 keeps the name of the axis out of the room of the plot (`outerBoundsContain`) and lets the SDK fit it (`fitTitle`); nothing else moved.
   // #4778 names the status outlines (`name: 'statusOutline'`), by which the glyphs keep off them, and gives the backing its place in the group also where none is drawn; nothing else moved.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('2103c919bd70a82a510030651ab4987bbee7bd40634de4ad31138414dd4d1b23');
+  // #4560 C2+C3 sets upright Frame column `barMaxWidth: 64` and trims 1px at the base-facing edge of touching stacked pieces.
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('d5e2217df5f73bbdd629fb362846d61c8a5cd934078fc6d58d30970742b4ede7');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {

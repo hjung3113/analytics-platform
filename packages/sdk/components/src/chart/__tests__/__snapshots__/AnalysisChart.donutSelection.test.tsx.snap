@@ -59,7 +59,7 @@ exports[`default donut keeps rendering, events, local selection and CSV unchange
           "scale": false,
         },
         "itemStyle": {
-          "borderRadius": 2,
+          "borderRadius": 0,
         },
         "label": {
           "show": false,

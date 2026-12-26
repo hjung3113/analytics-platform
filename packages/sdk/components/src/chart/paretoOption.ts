@@ -14,8 +14,10 @@ import { referenceMarkOptions } from './referenceMarks';
 import { GRID_TOP } from './analysisChartGeometry';
 import { axisName, valueWithUnit, withUnit } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
+import { alignedAxisScale, DEFAULT_TICKS } from './valueAxisTicks';
 
 const GRID_LEFT = 24;
+const PARETO_RIGHT_TICKS = [0, 20, 40, 60, 80, 100].map(value => ({ formattedLabel: `${value}%`, tick: { value } }));
 /** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
 const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 
@@ -84,6 +86,8 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
     option: (active, _split, [unitName = ''] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
+      const maxBar = Math.max(0, ...values);
+      const leftScale = alignedAxisScale(0, maxBar, DEFAULT_TICKS);
       return {
         grid: { top: unitName ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: 24, left: GRID_LEFT, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
@@ -91,11 +95,14 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
           return row && rowTexts(row, p.dataIndex, 'reading');
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', min: 0, ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
+        yAxis: [
+          { type: 'value', ...leftScale, ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
+          { type: 'value', min: 0, max: 100, interval: 20, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } },
+        ],
         series: [
-          { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
+          { type: 'bar', barMaxWidth: CHART_MARKS.columnMaxWidth, data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },
-            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: targetText, kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
+            ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: targetText, kind: 'target' }, ...(spec.referenceMarks ?? [])], { axisTicks: PARETO_RIGHT_TICKS }) },
         ],
       };
     },

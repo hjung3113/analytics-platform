@@ -257,7 +257,7 @@ it.each([NaN, Infinity, 0, -1, 1.1])('diagnoses invalid target %s and uses neutr
   mount({ ...pareto, cumulativeTarget }); await screen.findByRole('img');
   const option = plot.option as { yAxis: { min: number; max?: number }[]; series: { markLine?: { data: unknown[] } }[] };
   expect(option.yAxis[0]?.min).toBe(0); expect(option.yAxis[1]).toMatchObject({ min: 0, max: 100 });
-  expect(option.series[1]?.markLine?.data).toEqual([{ name: '80%', yAxis: 80 }]);
+  expect(option.series[1]?.markLine?.data).toEqual([{ name: '80%', yAxis: 80, label: { show: false } }]);
   expect(error).toHaveBeenCalledWith(expect.stringContaining('invalid Pareto target'));
 });
 

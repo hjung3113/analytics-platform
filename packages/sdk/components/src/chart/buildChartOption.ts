@@ -26,7 +26,7 @@ import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
 import { axisName, bareUnit, frameUnitPlaces, leastGroupGutter, ownUnit, rowValueAxisName, unitTexts, valueWithUnit, type FrameUnitPlaces } from './chartUnit';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
-import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barMaxWidthFor, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
 import { createTextWidths, type TextWidths } from './chartTextMeasure';
 import type { ProjectedRowLabels } from './projectCategoryVisibility';
 import { partialTotalText } from './chartNumbers';
@@ -37,7 +37,7 @@ import './chartTextLayout';
 import { insideLabelStyle, labelWidth, segmentLabelStyle, stackEnd, type LabelRect, type RowTotal, type ValueLabels } from './chartValueLabels';
 import { frameReferenceLines, referenceMarkOptions, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
-import { fittedValueAxisTicks } from './valueAxisTicks';
+import { alignedAxisPair, fittedValueAxisTicks } from './valueAxisTicks';
 import { createTimeAxisLayout, timeBucketStep, zoomEndpoint, type TimeAxisLayout } from './chartTimeTicks';
 
 /** Above bars (2), lines and the status marks (3). */
@@ -349,7 +349,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   };
   const valueAxisDirection = horizontal ? 'x' : 'y';
   const marks = lanes || i.percent ? undefined : i.referenceMarks ?? frameReferenceLines(i.markLines ?? [], valueAxisDirection);
-  const references = referenceMarkOptions(theme, marks);
+  const references = referenceMarkOptions(theme, marks, !horizontal && i.rightAxis ? { axisSide: 'left' } : undefined);
   const valueReferences = referenceValues(marks, valueAxisDirection, { bandExtent: 'required' });
   const selectedPoints = new Set(i.selectedPointKeys);
   const highlightedValues = new Set(i.highlightedValues);
@@ -639,9 +639,24 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   /** Value labels inside a bar piece: the text token that reads on that fill, on a surface chip when the fill is outside the checked set. */
   const insideLabel = (n: number) => insideLabelStyle(itemAt(palette.segmentText, n), palette.labelSurface);
   const boundExtent = bounds?.extent;
+  const dualScales = (() => {
+    if (!i.rightAxis || horizontal || fitY || i.percent) return undefined;
+    const leftValues: number[] = [];
+    const rightValues: number[] = [];
+    for (const series of i.displayed) {
+      const target = series.axis === 'right' ? rightValues : leftValues;
+      for (const [, v] of series.points) if (typeof v === 'number' && Number.isFinite(v)) target.push(v);
+    }
+    if (!leftValues.length || !rightValues.length) return undefined;
+    const leftLow = Math.min(0, ...leftValues, boundExtent?.min ?? Infinity, ...valueReferences);
+    const leftHigh = Math.max(0, ...leftValues, boundExtent?.max ?? -Infinity, ...valueReferences);
+    const rightLow = Math.min(0, ...rightValues);
+    const rightHigh = Math.max(0, ...rightValues);
+    return alignedAxisPair({ low: leftLow, high: leftHigh }, { low: rightLow, high: rightHigh });
+  })();
   /** A vertical value axis hides the labels that overlap (#3462): its ticks and extent stay ECharts'. */
-  const valueAxis = { type: 'value', ...(fitY ? { scale: true } : { min: valueMin }), ...shareAxis, ...axisName(valueAxisName), nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
-    ...(boundExtent || valueReferences.length ? {
+  const valueAxis = { type: 'value', ...(dualScales ? dualScales.left : fitY ? { scale: true } : { min: valueMin }), ...shareAxis, ...axisName(valueAxisName), nameTextStyle: { align: 'right' }, splitLine: theme.splitLine, axisLabel: valueAxisLabel({}),
+    ...(!dualScales && (boundExtent || valueReferences.length) ? {
       ...axisEnds(extent => Math.min(fitY ? extent.min : 0, extent.min, boundExtent?.min ?? Infinity, ...valueReferences),
         extent => Math.max(extent.max, boundExtent?.max ?? -Infinity, ...valueReferences)),
     } : {}),
@@ -679,7 +694,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       ? { type: 'time', axisLine: categoryAxisLine, splitLine: { show: false }, ...(i.timeAxisLayout ?? createTimeAxisLayout())(timeBuckets, i.zoom, plotWidth) }
       : { type: 'category', data: categories, axisLine: categoryAxisLine, axisTick: { alignWithLabel: true },
         axisLabel: { height: GRID_BOTTOM - AXIS_LABEL_MARGIN, fitNames: { ...(other ? { names: categories.map(axisLabel) } : {}), reserved: true } satisfies FitNames } },
-    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: categoryAxisLine, axisLabel: { ...(rowNameRoom === undefined ? {} : { width: rowNameRoom }), ...measuredAxisFont, ...horizontalAxisLabel, fitNames: rowNames }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
+    yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: categoryAxisLine, axisLabel: { ...(rowNameRoom === undefined ? {} : { width: rowNameRoom }), ...measuredAxisFont, ...horizontalAxisLabel, fitNames: rowNames }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName, dualScales?.right)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
     dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: i.brushMode ? false : i.directRange ? 'shift' : true }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
@@ -771,6 +786,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         };
         const real = {
           id: s.id, name: s.name, type: kind,
+          ...(kind === 'bar' && !horizontal ? { barMaxWidth: barMaxWidthFor(false) } : {}),
           // Hover updates replace series. Apply and clear emphasis without replaying entrance motion.
           ...(i.highlightedValues !== undefined ? { animation: false } : {}),
           stack: kind === 'bar' ? (i.stacked ? 'total' : undefined) : (i.explicitStack ? 'line-total' : undefined),
@@ -855,8 +871,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
 }
 
 /** The right value axis: its own scale from 0, no grid lines (the left axis owns them), its unit above the labels. */
-function rightValueAxis(name: string) {
-  return { type: 'value', min: 0, position: 'right', ...axisName(name), nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
+function rightValueAxis(name: string, scale?: { min: number; max: number; interval: number }) {
+  return { type: 'value', ...(scale ?? { min: 0 }), position: 'right', ...axisName(name), nameTextStyle: { align: 'left' }, splitLine: { show: false }, axisLabel: valueAxisLabel({}) };
 }
 
 /** A separator at every lane start with the series name under the plot, cut to its lane's pixel width. Reference markLines are ignored in lane mode: x is no longer one value scale. */
