@@ -26,6 +26,12 @@ const initialPanels: MenuViewPanels = {
     { id: 'trend', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] },
   ],
 };
+const madePanels: MenuViewPanels = {
+  version: 1,
+  instances: [
+    { id: 'made', source: { kind: 'declared', panel: 'made' }, inputs: [], outputs: [] },
+  ],
+};
 
 const baseView = () => testSavedView({
   id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1,
@@ -56,19 +62,53 @@ function mulberry32(seed: number) {
 }
 
 const SCOPES = ['MEM', 'FDRY', 'SLSI'] as const;
-type Event = 'renew' | 'changeScope' | 'scopeEnd' | 'scopeFail' | 'listEnd' | 'listFail' | 'pageMount';
-const EVENTS: readonly Event[] = ['renew', 'changeScope', 'scopeEnd', 'scopeFail', 'listEnd', 'listFail', 'pageMount'];
+type Event =
+  | 'renew'
+  | 'changeScopeAway'
+  | 'changeScopeMounted'
+  | 'noScope'
+  | 'reload'
+  | 'makePanels'
+  | 'scopeEnd'
+  | 'scopeFail'
+  | 'listEnd'
+  | 'listFail'
+  | 'pageMount';
+const EVENTS: readonly Event[] = [
+  'renew',
+  'changeScopeAway',
+  'changeScopeMounted',
+  'noScope',
+  'reload',
+  'makePanels',
+  'scopeEnd',
+  'scopeFail',
+  'listEnd',
+  'listFail',
+  'pageMount',
+];
 
 beforeEach(() => { window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
-describe('page-away random walk (#4745)', () => {
-  it('never stores a menu view with null panels while a view with panels is open across 32 seeded sequences', async () => {
-    const SEEDS = 32;
-    const STEPS = 10;
+describe('open-view panels missing random walk (#4745, #4868)', () => {
+  it('never dispatches a menu view with null panels across 64 seeded sequences, and every sequence can save once reads end', async () => {
+    const SEEDS = 64;
+    const STEPS = 8;
     let sequencesWithRefusal = 0;
     let sequencesWithSave = 0;
+    let sequencesEndingWithSave = 0;
+    let totalDispatches = 0;
+    let failedStoreDispatches = 0;
+    let scopeTwiceAfterRenewal = 0;
+    let withoutScope = 0;
 
+    // Independent oracle:
+    // Every sequence opens `saved`, which has non-null `initialPanels` (`trend`) and `context: {}`, `page: []`.
+    // Conditions never mismatch `saved`, `saved` is never deleted, any user-made panel is non-null (`madePanels`),
+    // and any saved copy inherits non-null panels before the walk re-selects `saved`.
+    // Therefore this screen ALWAYS has non-null panels to store: EVERY dispatched menu-view draft MUST have
+    // `draft.panels !== null`, regardless of whether `store.save` returns ok or fails.
     for (let seed = 1; seed <= SEEDS; seed += 1) {
       cleanup();
       window.sessionStorage.clear();
@@ -80,6 +120,7 @@ describe('page-away random walk (#4745)', () => {
       const origSave = store.save.bind(store);
       let listGate: ReturnType<typeof gateOf> | null = null;
       let listOffline = false;
+      let failNextSave = false;
       const savedDrafts: SavedViewDraft[] = [];
 
       store.list = async key => {
@@ -89,6 +130,12 @@ describe('page-away random walk (#4745)', () => {
       };
       store.save = async draft => {
         savedDrafts.push(draft);
+        totalDispatches += 1;
+        if (failNextSave) {
+          failNextSave = false;
+          failedStoreDispatches += 1;
+          return { ok: false, reason: 'unavailable' };
+        }
         return origSave(draft);
       };
 
@@ -114,20 +161,36 @@ describe('page-away random walk (#4745)', () => {
       let host!: ReturnType<typeof useHostPlatform>;
       let views!: SavedViews;
       let setPageMounted!: (v: boolean) => void;
+      let makeUserPanels: (() => void) | null = null;
 
       function PanelBody() {
         const { revision, global: { scopeId } } = useHostPlatform();
-        const [state, setState] = useState(() => ({ value: null as MenuViewPanels | null, revision, scopeId, lifetime: {}, heldBy: null as string | null }));
+        const [state, setState] = useState(() => ({
+          value: null as MenuViewPanels | null,
+          made: false,
+          revision,
+          scopeId,
+          lifetime: {},
+          heldBy: null as string | null,
+        }));
         if (state.revision !== revision || state.scopeId !== scopeId) {
-          setState({ value: null, revision, scopeId, lifetime: {}, heldBy: null });
+          setState({ value: null, made: false, revision, scopeId, lifetime: {}, heldBy: null });
         }
+        makeUserPanels = () => setState(now => ({ ...now, made: true, value: madePanels }));
         useSavedViewPanels({
           value: state.value,
           lifetime: state.lifetime,
-          unsaved: null,
-          current: () => ({ viewId: state.heldBy, heldBy: state.heldBy, unsaved: null }),
-          onOpen: (outcome, viewId) => setState({ value: outcome === 'unreadable' ? null : outcome, revision, scopeId, lifetime: {}, heldBy: viewId ?? null }),
-          onViewIdChange: viewId => setState(now => ({ ...now, heldBy: viewId })),
+          unsaved: state.made ? 'easy' : null,
+          current: () => ({ viewId: state.heldBy, heldBy: state.heldBy, unsaved: state.made ? 'easy' : null }),
+          onOpen: (outcome, viewId) => setState({
+            value: outcome === 'unreadable' ? null : outcome,
+            made: false,
+            revision,
+            scopeId,
+            lifetime: {},
+            heldBy: viewId ?? null,
+          }),
+          onViewIdChange: (viewId, stored) => setState(now => ({ ...now, heldBy: viewId, ...(stored ? { made: false } : {}) })),
         });
         return null;
       }
@@ -138,34 +201,70 @@ describe('page-away random walk (#4745)', () => {
         views = useSavedViews();
         const [mounted, setMounted] = useState(true);
         setPageMounted = setMounted;
-        if (!mounted) return <ScreenContentLoading />;
-        if (host.scope.status !== 'valid') return null;
+        if (!mounted) {
+          makeUserPanels = null;
+          return <ScreenContentLoading />;
+        }
+        if (host.scope.status !== 'valid') {
+          makeUserPanels = null;
+          return null;
+        }
         return <PanelBody />;
       }
 
+      const mountApp = () => render(
+        <I18nProvider>
+          <PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+            <Harness />
+          </PlatformProvider>
+        </I18nProvider>,
+      );
+
       window.history.replaceState(null, '', '/?scopeId=MEM');
-      render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}><Harness /></PlatformProvider></I18nProvider>);
-      await waitFor(() => expect(host.scope.status).toBe('valid'));
-      await waitFor(() => expect(views.status).toBe('ready'));
+      let rendered = mountApp();
+      await flush();
+      await waitFor(() => {
+        expect(host.scope.status).toBe('valid');
+        expect(views.status).toBe('ready');
+      }, { interval: 1, timeout: 1000 });
       await act(async () => { await views.select('saved'); });
       await flush();
 
       let scopeIdx = 0;
       let sawRefusal = false;
       let sawSave = false;
-      // Every walk starts from a renewal whose list is held.
-      listGate = gateOf();
-      act(() => { listeners.forEach(l => l()); });
+      const trace: string[] = [];
+
+      // Vary the starting trigger across seeds (not always a renewal).
+      const startMode = seed % 4;
+      if (startMode === 0) {
+        trace.push('init:renew');
+        listGate = gateOf();
+        act(() => { listeners.forEach(l => l()); });
+      } else if (startMode === 1) {
+        trace.push('init:reload');
+        listGate = gateOf();
+        rendered.unmount();
+        rendered = mountApp();
+      } else if (startMode === 2) {
+        trace.push('init:scopeMounted');
+        scopeIdx = 1;
+        listGate = gateOf();
+        act(() => { host.setGlobal({ scopeId: SCOPES[scopeIdx] }); });
+      } else {
+        trace.push('init:noScope');
+        listGate = gateOf();
+        act(() => { host.setGlobal({ scopeId: null }); });
+      }
       await flush();
 
-      const trace: string[] = [];
       for (let step = 0; step < STEPS; step += 1) {
         const ev = EVENTS[Math.floor(rand() * EVENTS.length)]!;
         trace.push(ev);
         if (ev === 'renew') {
           if (!listGate) listGate = gateOf();
           act(() => { listeners.forEach(l => l()); });
-        } else if (ev === 'changeScope') {
+        } else if (ev === 'changeScopeAway') {
           scopeIdx = (scopeIdx + 1) % SCOPES.length;
           if (!scopeGate) scopeGate = gateOf();
           if (!listGate) listGate = gateOf();
@@ -173,12 +272,38 @@ describe('page-away random walk (#4745)', () => {
             setPageMounted(false);
             host.setGlobal({ scopeId: SCOPES[scopeIdx] });
           });
+        } else if (ev === 'changeScopeMounted') {
+          scopeIdx = (scopeIdx + 1) % SCOPES.length;
+          scopeFailNext = false;
+          const gate = scopeGate;
+          scopeGate = null;
+          gate?.release();
+          if (!listGate) listGate = gateOf();
+          act(() => {
+            setPageMounted(true);
+            host.setGlobal({ scopeId: SCOPES[scopeIdx] });
+          });
+        } else if (ev === 'noScope') {
+          if (!listGate) listGate = gateOf();
+          act(() => { host.setGlobal({ scopeId: null }); });
+        } else if (ev === 'reload') {
+          if (!listGate) listGate = gateOf();
+          rendered.unmount();
+          rendered = mountApp();
+        } else if (ev === 'makePanels') {
+          if (makeUserPanels) {
+            act(() => { makeUserPanels?.(); });
+          }
         } else if (ev === 'scopeEnd') {
           scopeFailNext = false;
           const gate = scopeGate;
           scopeGate = null;
           gate?.release();
-          if (host.scope.status === 'error') act(() => { host.retryScope(); });
+          if (host.global.scopeId === null) {
+            act(() => { host.setGlobal({ scopeId: SCOPES[scopeIdx] }); });
+          } else if (host.scope.status === 'error') {
+            act(() => { host.retryScope(); });
+          }
         } else if (ev === 'scopeFail') {
           if (scopeGate) {
             const gate = scopeGate;
@@ -204,36 +329,90 @@ describe('page-away random walk (#4745)', () => {
         await flush();
 
         const beforeCount = savedDrafts.length;
+        // Exercise both ok and failed store.save answers; check EVERY dispatched draft regardless.
+        failNextSave = rand() < 0.3;
         let res!: Awaited<ReturnType<SavedViews['saveAs']>>;
         await act(async () => {
           res = await views.saveAs({ name: `walk-${seed}-${step}`, kind: 'menu-view' });
         });
-        if (!res.ok) {
-          sawRefusal = true;
-        } else {
-          sawSave = true;
-          for (let i = beforeCount; i < savedDrafts.length; i += 1) {
-            const draft = savedDrafts[i];
-            if (draft?.kind === 'menu-view') {
-              expect(draft.panels, `seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status} selected=${views.selected?.view.id ?? 'null'}`).not.toBeNull();
-            }
+        failNextSave = false;
+
+        for (let i = beforeCount; i < savedDrafts.length; i += 1) {
+          const draft = savedDrafts[i];
+          if (draft?.kind === 'menu-view') {
+            expect(
+              draft.panels,
+              `seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status} selected=${views.selected?.view.id ?? 'null'}`,
+            ).not.toBeNull();
           }
-          // The new view is the open one from here on: the walk is about the way to the first save.
-          break;
+        }
+
+        if (!res.ok && savedDrafts.length === beforeCount) {
+          sawRefusal = true;
+        } else if (res.ok) {
+          sawSave = true;
+          // Do not stop at the first save: select the first view again and keep walking.
+          await act(async () => { await views.select('saved'); });
+          await flush();
         }
       }
 
-      if (sawRefusal) sequencesWithRefusal += 1;
-      if (sawSave) sequencesWithSave += 1;
-      // Release any remaining gates so no promises dangle after cleanup.
+      // The two orders a review found by hand: the walk has to keep meeting them.
+      const [, ...afterRenewal] = trace.join(' ').split('renew');
+      if (afterRenewal.some(rest => (rest.split('reload')[0]!.match(/changeScope/g) ?? []).length > 1)) scopeTwiceAfterRenewal += 1;
+      if (trace.some(event => event.endsWith('noScope'))) withoutScope += 1;
+
+      // End every read and verify this sequence can save cleanly (nobody stays blocked).
       listOffline = false;
       scopeFailNext = false;
-      listGate?.release();
-      scopeGate?.release();
+      const endList = listGate;
+      listGate = null;
+      endList?.release();
+      const endScope = scopeGate;
+      scopeGate = null;
+      endScope?.release();
       await flush();
+      act(() => {
+        setPageMounted(true);
+        if (host.global.scopeId === null) host.setGlobal({ scopeId: 'MEM' });
+        else if (host.scope.status === 'error') host.retryScope();
+      });
+      await flush();
+      if (views.status === 'unavailable') {
+        act(() => { views.refresh(); });
+        await flush();
+      }
+      await waitFor(() => {
+        expect(host.scope.status, `seed=${seed} scope`).toBe('valid');
+        expect(views.status, `seed=${seed} views`).toBe('ready');
+      }, { interval: 1, timeout: 1000 });
+      await flush();
+
+      const beforeFinal = savedDrafts.length;
+      let finalRes!: Awaited<ReturnType<SavedViews['saveAs']>>;
+      await act(async () => {
+        finalRes = await views.saveAs({ name: `walk-${seed}-final`, kind: 'menu-view' });
+      });
+      expect(finalRes, `seed=${seed} final save stayed blocked; trace=[${trace.join(',')}]`).toMatchObject({ ok: true });
+      for (let i = beforeFinal; i < savedDrafts.length; i += 1) {
+        const draft = savedDrafts[i];
+        if (draft?.kind === 'menu-view') {
+          expect(draft.panels, `seed=${seed} final save had null panels`).not.toBeNull();
+        }
+      }
+      if (finalRes.ok) sequencesEndingWithSave += 1;
+
+      if (sawRefusal) sequencesWithRefusal += 1;
+      if (sawSave) sequencesWithSave += 1;
+      rendered.unmount();
     }
 
     expect(sequencesWithRefusal).toBeGreaterThan(0);
     expect(sequencesWithSave).toBeGreaterThan(0);
+    expect(totalDispatches).toBeGreaterThan(0);
+    expect(scopeTwiceAfterRenewal).toBeGreaterThan(5);
+    expect(withoutScope).toBeGreaterThan(5);
+    expect(failedStoreDispatches).toBeGreaterThan(0);
+    expect(sequencesEndingWithSave).toBe(SEEDS);
   });
 });
