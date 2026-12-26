@@ -24,6 +24,7 @@ import { promptForLink } from '../composer-editor/promptForLink';
 import { useComposerEditorFocus } from '../composer-editor/useComposerEditorFocus';
 import { MentionPickerButton } from '../mentions/MentionPickerButton';
 import { insertMention } from '../mentions/insertMention';
+import { useDraftSendRevision } from './useDraftSendRevision';
 import { type ProgressNotesResource, useCreateProgressNote } from './useProgressNotes';
 
 const COMPOSER_COPY = {
@@ -109,11 +110,13 @@ export function ProgressNotesComposer({
   const [draftDoc, setDraftDoc] = React.useState<TipTapDoc | null>(null);
   const editorRef = React.useRef<TipTapEditor | null>(null);
   const { editorHandle, focusEditor } = useComposerEditorFocus();
+  const draftRevision = useDraftSendRevision(`${resource.kind}:${resource.id}`);
 
   const isEmpty = draftDoc === null || isTipTapDocBlank(draftDoc);
 
   const mutation = useCreateProgressNote(resource, {
     onSuccess: () => {
+      if (!draftRevision.isSentCurrent()) return;
       surface.markSaved();
       setDraftDoc(null); // controlled value null clears the editor (REV-3)
       focusEditor();
@@ -128,13 +131,17 @@ export function ProgressNotesComposer({
     modal: true,
     leaves: 'address',
     onSubmit: () => { handleSubmit(); },
-    onRouteDiscard: () => setDraftDoc(null),
+    onRouteDiscard: () => {
+      draftRevision.markChanged();
+      setDraftDoc(null);
+    },
   });
 
   const resolveMentionLabel = useMentionLabelResolver();
 
   function handleSubmit() {
     if (draftDoc === null || isTipTapDocBlank(draftDoc)) return;
+    draftRevision.markSending();
     mutation.mutate(draftDoc);
   }
 
@@ -149,7 +156,10 @@ export function ProgressNotesComposer({
         surface="internal-comment"
         ariaLabel="진행 메모 내용"
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.markChanged();
+          setDraftDoc(doc);
+        }}
         placeholder={copy.placeholder}
         minHeight={84}
         resolveMentionLabel={resolveMentionLabel}

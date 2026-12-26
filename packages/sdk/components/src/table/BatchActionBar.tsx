@@ -131,6 +131,11 @@ export type BatchActionBarProps<Row, Request> = {
   onLeaveDuringWait?: LeaveNotice;
   /** Outside `PlatformDataTable.rowSelection`, pass unconfirmed rows as the 3rd `onLeaveDuringWait` argument instead of merging them into `failures`. Default `false`. */
   separateUnknownOnLeave?: boolean;
+  /**
+   * Which address moves drop this bar and its kept reason draft, so the host asks first.
+   * Defaults to `'path'` (leaving the screen asks; same-path filters/searches do not).
+   */
+  leaves?: 'path' | 'address' | { pageKeys: readonly string[] };
   onClear?(): void;
   /** Places compact selection controls in a caller-owned toolbar. Results stay where the bar is mounted. */
   renderToolbar?(controls: ReactNode): ReactNode;
@@ -197,7 +202,7 @@ function isUnknownUnderOfferedActions<Request>(
 }
 
 export function BatchActionBar<Row, Request>({
-  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, separateUnknownOnLeave = false, onClear, renderToolbar,
+  rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, separateUnknownOnLeave = false, leaves = 'path', onClear, renderToolbar,
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
   const common = useMessages(COMPONENTS_MESSAGES);
@@ -237,7 +242,7 @@ export function BatchActionBar<Row, Request>({
     dirty: !pending && hasTypedReason,
     active: !pending && hasTypedReason,
     modal: true,
-    leaves: 'path',
+    leaves,
     onSubmit: () => {},
     onRouteDiscard: () => setDraft(null),
   });
@@ -248,7 +253,7 @@ export function BatchActionBar<Row, Request>({
     return [id, row === undefined ? undefined : getRowLabel(row)] as const;
   }));
   const retryAction = actions.find(item => item.id === phase.batch?.actionId);
-  const current = { byId, selection, actions, confirmations, execute };
+  const current = { byId, selection, actions, confirmations, draft, execute };
   const latest = useRef(current);
   useLayoutEffect(() => { latest.current = current; });
   useLayoutEffect(() => () => { held.current = null; }, []);
@@ -520,6 +525,11 @@ export function BatchActionBar<Row, Request>({
     const prior = retryRecords ?? confirmations.get(target.id) ?? new Map();
     const planned = planRun(selection, prior, sharedReason, mode, approvals);
     if (planned.size === 0) return;
+    const sentReasons = new Set<string | undefined>();
+    if (mode === 'new') sentReasons.add(sharedReason);
+    for (const attempt of planned.values()) {
+      if (attempt.state === 'waiting') sentReasons.add(attempt.reason);
+    }
     const skippedUnknown = approvals !== undefined && (mode === 'new'
       ? [...selection.keys()].some(id => isUnknownUnderOfferedActions(id, actions, confirmations))
       : settledAttempts(prior).some(attempt =>
@@ -559,9 +569,16 @@ export function BatchActionBar<Row, Request>({
     const completed = summarize(records);
     const newlySucceeded = completed.succeeded - succeededBefore;
     if (newlySucceeded > 0) onSuccess?.(newlySucceeded);
-    if (mode === 'new' && completed.failures.length === 0 && completed.unknowns.length === 0) {
-      surface.markSaved();
-      setDraft(null);
+    if (completed.failures.length === 0 && completed.unknowns.length === 0) {
+      const liveDraft = latest.current.draft;
+      const liveReason = liveDraft?.actionId === target.id ? liveDraft.reason.trim() || undefined : undefined;
+      const clearNew = mode === 'new' && (liveDraft === null || (liveDraft.actionId === target.id && sentReasons.has(liveReason)));
+      const clearRetry = mode !== 'new' && liveDraft !== null && liveDraft.actionId === target.id
+        && liveDraft.reason.trim().length > 0 && sentReasons.has(liveReason);
+      if (clearNew || clearRetry) {
+        surface.markSaved();
+        setDraft(null);
+      }
     }
   }
 

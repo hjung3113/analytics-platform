@@ -16,7 +16,7 @@ import { FORM_SURFACE_MESSAGES as copy } from './formSurfaceMessages';
 export interface FormSurfaceGuardProps {
   dirty: boolean;
   /** `useFormSurface` `leaves`; omitted = `'address'`. */
-  leaves?: 'path' | 'address' | undefined;
+  leaves?: 'path' | 'address' | { pageKeys: readonly string[] } | undefined;
   onRequest: () => void;
   onDiscard: () => void;
   attachRelease: (release: (() => void) | null) => void;
@@ -76,9 +76,10 @@ export type FormSurfaceOptions<T> = DirtySource<T> & {
   onRouteDiscard?: () => void;
   /**
    * Which address moves drop the form, so its host asks first. `'address'` (default) asks before every pushed address change;
-   * `'path'` suits a form that stays open while its screen changes page keys.
+   * `'path'` suits a form that stays open while its screen changes page keys; `{ pageKeys }` asks when leaving the path or
+   * changing any named page key.
    */
-  leaves?: 'path' | 'address' | undefined;
+  leaves?: 'path' | 'address' | { pageKeys: readonly string[] } | undefined;
   /** Dialog or Sheet owns Escape and mount autofocus. Bind the returned handlers to it. */
   modal?: boolean;
   /** Set false when the owner keeps a closed or inactive form mounted. */

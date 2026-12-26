@@ -67,3 +67,40 @@ it('asks once for a move that the form itself was asked about', async () => {
   expect(window.location.pathname).toBe('/mars/other');
   expect(screen.queryByRole('alertdialog')).toBeNull();
 });
+
+it('C4: leaves={ pageKeys } asks only when a listed page key changes and not on other same-path keys', async () => {
+  const keyedRegistry = createRegistry({
+    spaces: [testSpace({ homeMenuId: 'editor' })],
+    groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: testSpace().id }],
+    menus: [
+      testMenu({ id: 'editor', path: '/mars/editor', primary: true, pageKeys: ['tab', 'q'] }),
+      testMenu({ id: 'other', path: '/mars/other', primary: false }),
+    ],
+  });
+  const leaves = { pageKeys: ['tab'] } as const;
+  function TabScopedForm() {
+    const { navigate } = usePlatform();
+    const [text, setText] = useState('');
+    const surface = useFormSurface({ values: text, defaults: '', leaves, onSubmit: () => undefined });
+    return <>
+      <input aria-label="Scoped" value={text} onChange={event => setText(event.target.value)} />
+      <button onClick={() => navigate('/mars/editor?q=abc')}>Filter</button>
+      <button onClick={() => navigate('/mars/editor?tab=denies')}>Switch tab</button>
+      {surface.confirmation}
+    </>;
+  }
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={keyedRegistry}>
+    <KernelFormSurfaceHost><TabScopedForm /><KernelQuestion /></KernelFormSurfaceHost>
+  </PlatformProvider></I18nProvider>);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Scoped' }), { target: { value: 'Draft' } });
+
+  press('Filter');
+  await settle();
+  expect(kernelQuestion()).toBeNull();
+  expect(window.location.search).toBe('?q=abc');
+
+  press('Switch tab');
+  await waitFor(() => expect(kernelQuestion()).not.toBeNull());
+  expect(window.location.search).toBe('?q=abc');
+});

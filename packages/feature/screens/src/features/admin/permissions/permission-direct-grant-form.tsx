@@ -30,6 +30,7 @@ import {
   disambiguatePersonLabels,
   personFallbackLabel,
   useFormSurface,
+  useSurfacePaused,
   type PersonLabelOption,
 } from '@ap/ui';
 import { GROUPED_SELECTION_MESSAGES, GroupedSelectionList } from '@ap/ui';
@@ -276,7 +277,12 @@ export function PermissionDirectGrantForm({
   const [recipientKind, setRecipientKind] = React.useState<'person' | 'system'>('person');
   const [recipientKindEdited, setRecipientKindEdited] = React.useState(false);
   const [fieldsDirty, setFieldsDirty] = React.useState(false);
-  const [busy, setBusy] = React.useState(false);
+  const [pendingOwner, setPendingOwner] = React.useState<symbol | null>(null);
+  const busy = pendingOwner !== null;
+  const setPendingFor = React.useCallback((owner: symbol, nextPending: boolean) => {
+    setPendingOwner((current) => (nextPending ? owner : current === owner ? null : current));
+  }, []);
+  const paused = useSurfacePaused();
   const [seenOpen, setSeenOpen] = React.useState(open);
   const [seenDraft, setSeenDraft] = React.useState(draft);
   if (open !== seenOpen || draft !== seenDraft) {
@@ -357,7 +363,7 @@ export function PermissionDirectGrantForm({
 
   React.useEffect(() => {
     if (open) return;
-    setBusy(false);
+    setPendingOwner(null);
   }, [open]);
 
   function handleActorChange(nextActorId: string) {
@@ -428,8 +434,10 @@ export function PermissionDirectGrantForm({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen) surface.requestExit();
-        else onOpenChange(true);
+        if (!nextOpen) {
+          if (paused) onOpenChange(false);
+          else surface.requestExit();
+        } else onOpenChange(true);
       }}
     >
       {open ? (
@@ -547,7 +555,7 @@ export function PermissionDirectGrantForm({
               cacheReturnedGrant={cacheReturnedGrant}
               onClose={() => surface.requestExit()}
               onCreated={handleCreated}
-              onPendingChange={setBusy}
+              onPendingChange={setPendingFor}
               onDirtyChange={setFieldsDirty}
               onLeaveLink={handleLeaveLink}
               {...(prefilledDraft
@@ -610,7 +618,7 @@ function DirectGrantFields({
     submittedContext: string,
     followUp: DirectGrantReadFollowUp | null,
   ) => void;
-  onPendingChange: (pending: boolean) => void;
+  onPendingChange: (owner: symbol, pending: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
   onLeaveLink: (event: React.MouseEvent<HTMLElement>, href: string, closesDialog: boolean) => void;
   initialCandidateKey?: string;
@@ -828,8 +836,9 @@ function DirectGrantFields({
             expirationDate,
           }
         : null;
+    const pendingToken = Symbol('direct-grant-submit');
     submitting.current = true;
-    onPendingChange(true);
+    onPendingChange(pendingToken, true);
     setSubmittedCandidates(selectedCandidates);
     const boundary = adminDataBoundary(client);
     const request = batch
@@ -847,7 +856,7 @@ function DirectGrantFields({
       })
       .finally(() => {
         submitting.current = false;
-        onPendingChange(false);
+        onPendingChange(pendingToken, false);
       });
   }
 

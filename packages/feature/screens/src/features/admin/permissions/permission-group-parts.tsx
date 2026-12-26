@@ -2,7 +2,7 @@ import { actorLabelsById } from '../../../lib/cross-system/actor-labels';
 // Product adaptation of the approved a2 editor and share dialog (#2408).
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { CAPABILITIES, isSensitiveCapability, canIncludeInPersonalPermissionGroup, createPermissionGroupSchema, updatePermissionGroupSchema, PERMISSION_GROUP_NAME_MAX, PERMISSION_GROUP_DESCRIPTION_MAX, PERMISSION_GROUP_SHARE_MAX, PERMISSION_BATCH_MAX_ITEMS, type PermissionGroupItem, type DeclaredCapabilityItem } from '@ap/feature-shared';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel, useFormSurface } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, GROUPED_SELECTION_MESSAGES, GroupedSelectionList, Input, Label, SearchInput, Textarea, copyText, personFallbackLabel, useFormSurface, useSurfacePaused } from '@ap/ui';
 import { usePermissionGroupWrite, createPermissionGroup, updatePermissionGroup, sharePermissionGroup } from '../../../lib/api/permission-groups';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
@@ -63,6 +63,7 @@ export function GroupEditorDialog({ group, kind, onClose, ...focusProps }: Group
     if (group) return updatePermissionGroup(group.id, updatePermissionGroupSchema.parse({ ...draft, expected_updated_at: group.updated_at }), key);
     return createPermissionGroup(createPermissionGroupSchema.parse({ ...draft, kind }), key);
   });
+  const paused = useSurfacePaused();
   const surface = useFormSurface({
     values: draft,
     dirty: isGroupDraftDirty(draft, initial),
@@ -72,7 +73,7 @@ export function GroupEditorDialog({ group, kind, onClose, ...focusProps }: Group
     onClose,
     onRouteDiscard: onClose,
   });
-  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) surface.requestExit(); }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close} {...focusProps}>
+  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) { if (paused) onClose(); else surface.requestExit(); } }}><DialogContent className="flex max-h-screen flex-col break-keep" closeLabel={COPY.close} {...focusProps}>
     <DialogHeader className="shrink-0"><DialogTitle>{group ? COPY.editTitle(group.name) : COPY.personalCreate}</DialogTitle><DialogDescription>{COPY.kind[kind]}</DialogDescription></DialogHeader>
     <div className="min-h-0 overflow-y-auto"><GroupEditorFields draft={draft} onChange={setDraft} kind={kind} declared={declared} disabled={mutation.isPending} /></div>
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error, { lang }).message}</p> : null}
@@ -95,6 +96,7 @@ export function SharePermissionGroupDialog({ group, link, onClose, onOpenAutoFoc
     people.map(person => person.actor_id),
     initialPeople.map(person => person.actor_id),
   );
+  const paused = useSurfacePaused();
   const surface = useFormSurface({
     values: { people },
     dirty: shareDirty,
@@ -108,7 +110,7 @@ export function SharePermissionGroupDialog({ group, link, onClose, onOpenAutoFoc
   const recipientLabel = (person: PermissionGroupItem['owner']) =>
     groupPersonLabel(person, names.get(person.actor_id) ?? COPY.nameUnavailable);
   const matches = (actors.actors ?? []).filter(actor => actor.actor_type !== 'system' && actor.id !== group.owner.actor_id && !people.some(person => person.actor_id === actor.id) && query.trim() && actor.display_name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) surface.requestExit(); }}><DialogContent className="break-keep" closeLabel={COPY.close} {...focusProps} onOpenAutoFocus={event => {
+  return <><Dialog open onOpenChange={open => { if (!open && !mutation.isPending) { if (paused) onClose(); else surface.requestExit(); } }}><DialogContent className="break-keep" closeLabel={COPY.close} {...focusProps} onOpenAutoFocus={event => {
     onOpenAutoFocus?.(event);
     if (event.defaultPrevented || mutation.isPending) return;
     event.preventDefault();

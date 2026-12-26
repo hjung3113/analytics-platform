@@ -62,6 +62,7 @@
 //   conflict.idempotency_key_reuse            → lock Submit + Preview until VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
+import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
 import {
   isForbiddenTransition,
   useReporterStatusTransitions,
@@ -80,7 +81,7 @@ import {
 import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { AlertCircle, Megaphone } from 'lucide-react';
-import { type ReactElement, useEffect, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
 import { ComposerPublicPreview } from './ComposerPublicPreview';
@@ -178,16 +179,26 @@ export function PublicUpdateComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
-  // #354: bumped on publish success so the dropzone drops the rows the server
+  // #354: bumped on publish success so the dropzone drops only the rows the server
   // has now linked to the published update.
-  const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
+    token: 0,
+    serverIds: [],
+  });
+  const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  // #4801: bumped on confirmed discard so the dropzone aborts running uploads
+  // and drops all rows (kept separate from send-success resetToken).
+  const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
+  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`);
   const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
     setNextStatus(initialStatus);
     setPickedStatusStart(null);
     setPreviewOpen(false);
-    setAttachmentResetToken((n) => n + 1);
+    setAttachmentDiscardToken((n) => n + 1);
+    setAttachmentIds([]);
+    setAttachmentsUploading(false);
   }
 
   // Reset state when VOC changes (status + preview; draft reset handled by parent for controlled).
@@ -227,7 +238,22 @@ export function PublicUpdateComposer({
   onExtraDirtyChangeRef.current = onExtraDirtyChange;
   useEffect(() => {
     onExtraDirtyChangeRef.current?.(extraDirty);
-  }, [extraDirty]);
+  }, [extraDirty, discardGeneration]);
+
+  const handleAttachmentIdsChange = useCallback(
+    (ids: string[]) => {
+      draftRevision.markChanged();
+      setAttachmentIds(ids);
+    },
+    [draftRevision],
+  );
+  const handleAttachmentsUploadingChange = useCallback(
+    (uploading: boolean) => {
+      if (uploading) draftRevision.markChanged();
+      setAttachmentsUploading(uploading);
+    },
+    [draftRevision],
+  );
 
   const bodyDirty = initialDraftDoc
     ? JSON.stringify(draftDoc) !== JSON.stringify(initialDraftDoc)
@@ -247,10 +273,13 @@ export function PublicUpdateComposer({
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
+      draftRevision.markChanged();
       setDraftDoc(initialDraftDoc ?? null);
       setNextStatus(initialStatus);
       setPickedStatusStart(null);
-      setAttachmentResetToken((n) => n + 1);
+      setAttachmentDiscardToken((n) => n + 1);
+      setAttachmentIds([]);
+      setAttachmentsUploading(false);
       onRouteDiscard?.();
     },
   });
@@ -258,20 +287,22 @@ export function PublicUpdateComposer({
   const mutation = useVocPublicUpdateMutation({
     onSuccess: (data) => {
       submitInFlightRef.current = false;
-      surface.markSaved();
-      // clear draft (calls onDraftChange?.(null) when controlled)
-      setDraftDoc(null);
-      setNextStatus(data.voc.reporter_facing_status);
-      setPickedStatusStart(null);
-      // #354: these attachments belong to the published update now. Keeping
-      // them would re-send already-linked ids on the next publish (422).
-      // The dropzone drops the linked rows and reports the shrunk list back
-      // through onChange, so attachmentIds clears along the one path it always
-      // travels — clearing it here as well would be a second, silent writer.
-      setAttachmentResetToken((n) => n + 1);
+      const linkedIds = sentAttachmentIdsRef.current;
+      if (linkedIds.length > 0) {
+        // #354: these attachments belong to the published update now. Drop only
+        // the linked ids so files added while the publish was in flight survive.
+        setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
+      }
+      if (draftRevision.isSentCurrent()) {
+        surface.markSaved();
+        // clear draft (calls onDraftChange?.(null) when controlled)
+        setDraftDoc(null);
+        setNextStatus(data.voc.reporter_facing_status);
+        setPickedStatusStart(null);
+        focusEditor();
+      }
       notifySuccess('답변이 공개되었습니다.');
       onPosted?.('public');
-      focusEditor();
     },
     onError: (error) => {
       submitInFlightRef.current = false;
@@ -296,6 +327,8 @@ export function PublicUpdateComposer({
   function handleSubmit() {
     if (!draftDoc || isSubmitBlocked || submitInFlightRef.current) return;
     submitInFlightRef.current = true;
+    draftRevision.markSending();
+    sentAttachmentIdsRef.current = attachmentIds;
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
@@ -363,7 +396,10 @@ export function PublicUpdateComposer({
         // editor honors an explicit clear after submit-success / VOC switch.
         // Omitting the prop left stale content visible.
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.markChanged();
+          setDraftDoc(doc);
+        }}
         placeholder="담당자 답변 내용을 입력하세요..."
         minHeight={84}
         // #745: the public-update allowlist has no attachmentRef, so the editor cannot hold an attachment here; files go
@@ -379,9 +415,11 @@ export function PublicUpdateComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="public-update-attachment-dropzone"
-        onChange={setAttachmentIds}
-        onUploadingChange={setAttachmentsUploading}
-        resetToken={attachmentResetToken}
+        onChange={handleAttachmentIdsChange}
+        onUploadingChange={handleAttachmentsUploadingChange}
+        resetToken={attachmentReset.token}
+        resetServerIds={attachmentReset.serverIds}
+        discardToken={attachmentDiscardToken}
       />
 
       {/* ReporterStatusChangeBlock — always shown in the public-update composer */}
@@ -389,6 +427,7 @@ export function PublicUpdateComposer({
         voc={voc}
         nextStatus={nextStatus}
         onChangeStatus={(status) => {
+          draftRevision.markChanged();
           setPickedStatusStart((prev) => prev ?? nextStatus);
           setNextStatus(status);
         }}

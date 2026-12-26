@@ -38,6 +38,7 @@
 //   conflict.idempotency_key_reuse      → lock Submit + Preview until VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
+import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
 import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
@@ -50,7 +51,7 @@ import { Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface 
 import type { TipTapDoc } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachment-refs';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
@@ -121,13 +122,23 @@ export function ReporterReplyComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
-  // #354: bumped on send success so the dropzone drops the rows the server
+  // #354: bumped on send success so the dropzone drops only the rows the server
   // has now linked to the sent reply.
-  const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
+    token: 0,
+    serverIds: [],
+  });
+  const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  // #4801: bumped on confirmed discard so the dropzone aborts running uploads
+  // and drops all rows (kept separate from send-success resetToken).
+  const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
+  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`);
   const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
-    setAttachmentResetToken((n) => n + 1);
+    setAttachmentDiscardToken((n) => n + 1);
+    setAttachmentIds([]);
+    setAttachmentsUploading(false);
     setPreviewOpen(false);
   }
 
@@ -149,7 +160,22 @@ export function ReporterReplyComposer({
   });
   useEffect(() => {
     onExtraDirtyChangeRef.current?.(extraDirty);
-  }, [extraDirty]);
+  }, [extraDirty, discardGeneration]);
+
+  const handleAttachmentIdsChange = useCallback(
+    (ids: string[]) => {
+      draftRevision.markChanged();
+      setAttachmentIds(ids);
+    },
+    [draftRevision],
+  );
+  const handleAttachmentsUploadingChange = useCallback(
+    (uploading: boolean) => {
+      if (uploading) draftRevision.markChanged();
+      setAttachmentsUploading(uploading);
+    },
+    [draftRevision],
+  );
 
   const surface = useFormSurface({
     values: { draftDoc, attachmentIds },
@@ -159,23 +185,29 @@ export function ReporterReplyComposer({
     leaves: 'address',
     onSubmit: () => {},
     onRouteDiscard: () => {
+      draftRevision.markChanged();
       setDraftDoc(null);
-      setAttachmentResetToken((n) => n + 1);
+      setAttachmentDiscardToken((n) => n + 1);
+      setAttachmentIds([]);
+      setAttachmentsUploading(false);
       setPreviewOpen(false);
     },
   });
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: () => {
-      surface.markSaved();
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
-      setDraftDoc(null); // calls onDraftChange?.(null) when controlled
-      // #354: linked to the sent reply now — re-sending would be already_linked.
-      // attachmentIds clears through the dropzone's onChange, not from here.
-      setAttachmentResetToken((n) => n + 1);
+      const linkedIds = sentAttachmentIdsRef.current;
+      if (linkedIds.length > 0) {
+        setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
+      }
+      if (draftRevision.isSentCurrent()) {
+        surface.markSaved();
+        setDraftDoc(null); // calls onDraftChange?.(null) when controlled
+        focusEditor();
+      }
       notifySuccess('답글이 등록되었습니다.');
       onPosted?.('public');
-      focusEditor();
     },
     onError: (error) => {
       if (getComposerErrorTone(error.code) == null) {
@@ -186,6 +218,8 @@ export function ReporterReplyComposer({
 
   function handleSubmit() {
     if (!draftDoc) return;
+    draftRevision.markSending();
+    sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
     mutation.mutate({
@@ -238,7 +272,10 @@ export function ReporterReplyComposer({
         ariaLabel="신고자 답글 내용"
         // REV-3 Cluster Z: explicit value (null = clear).
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.markChanged();
+          setDraftDoc(doc);
+        }}
         placeholder={
           me?.actor.id === voc.reporter_id
             ? VOC_REPLY_COPY.reporterPlaceholder
@@ -261,9 +298,11 @@ export function ReporterReplyComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="reporter-reply-attachment-dropzone"
-        onChange={setAttachmentIds}
-        onUploadingChange={setAttachmentsUploading}
-        resetToken={attachmentResetToken}
+        onChange={handleAttachmentIdsChange}
+        onUploadingChange={handleAttachmentsUploadingChange}
+        resetToken={attachmentReset.token}
+        resetServerIds={attachmentReset.serverIds}
+        discardToken={attachmentDiscardToken}
       />
 
       {/* Inline error Callout — reporter_facing_status.gate_blocked (amber)

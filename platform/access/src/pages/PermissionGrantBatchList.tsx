@@ -9,6 +9,7 @@ type Row = PermissionGrantBatchParts['rows'][number];
 const getRowId = (row: Row) => row.id;
 const getRowLabel = (row: Row) => row.label;
 const ignoreSelectAll = () => {};
+const GRANT_BATCH_LEAVES = { pageKeys: ['tab'] } as const;
 
 export function PermissionGrantBatchList(parts: PermissionGrantBatchParts) {
   const { global, revision, user } = usePlatform();
@@ -62,7 +63,7 @@ function GrantBatch({ copy, rows, canSend, prepare, send, onSuccess, onLeaveDuri
       focusAfterClear.current = selection.selectedIds;
       anchor.current = null;
       selection.clear();
-    }} onSuccess={onSuccess} onLeaveDuringWait={onLeaveDuringWait} separateUnknownOnLeave
+    }} onSuccess={onSuccess} onLeaveDuringWait={onLeaveDuringWait} separateUnknownOnLeave leaves={GRANT_BATCH_LEAVES}
     onRunChange={signal => {
       runSignal.current = signal;
       setSelectionLocked(signal !== null);

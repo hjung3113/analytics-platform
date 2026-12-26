@@ -76,4 +76,27 @@ describe('useHostSearchWriter', () => {
     expect(navigate).toHaveBeenNthCalledWith(1, '/vocs?view=triage', { replace: true, guard: true });
     expect(navigate).toHaveBeenNthCalledWith(2, '/vocs?view=triage&selected=a&q=x', { replace: true });
   });
+
+  it('restores previous search when a plain push or plain replace returns false', () => {
+    const { navigate, hook } = setup({ view: 'triage', selected: 'a' });
+    navigate.mockReturnValueOnce(false);
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, selected: 'b' })),
+    );
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, q: 'x' }), { replace: true }),
+    );
+    expect(navigate).toHaveBeenNthCalledWith(1, '/vocs?view=triage&selected=b');
+    expect(navigate).toHaveBeenNthCalledWith(2, '/vocs?view=triage&selected=a&q=x', { replace: true });
+
+    navigate.mockReturnValueOnce(false);
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, q: 'held' }), { replace: true }),
+    );
+    act(() =>
+      hook.result.current.write((prev: Record<string, unknown>) => ({ ...prev, tab: 'high' })),
+    );
+    expect(navigate).toHaveBeenNthCalledWith(3, '/vocs?view=triage&selected=a&q=held', { replace: true });
+    expect(navigate).toHaveBeenNthCalledWith(4, '/vocs?view=triage&selected=a&q=x&tab=high');
+  });
 });

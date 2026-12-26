@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { FormSurfaceHost, type FormSurfaceGuardProps } from '@ap/ui';
 
 import { useEditorTimerCleanup, useJsdomRangeGeometry } from '../../../../test/realEditor';
 import type { TipTapEditor } from '../../../../ui/index';
@@ -95,5 +97,83 @@ describe('ProgressNotesComposer unsent text (#4801)', () => {
     await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
     expect(editor.getText()).toBe('실패 메모');
     expect(reloadAsks()).toBe(true);
+  });
+
+  it('C5: keeps text typed while a previous send is in flight and keeps reload guard on', async () => {
+    let resolveSend!: (value: { comment: typeof NOTE }) => void;
+    vi.mocked(createFindingComment).mockImplementation(
+      () => new Promise((resolve) => { resolveSend = resolve; }),
+    );
+    const editor = await mountEditor();
+    act(() => { editor.commands.setContent('첫 메모'); });
+    await waitFor(() => expect(reloadAsks()).toBe(true));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+    act(() => { editor.commands.setContent('전송 중 새 메모'); });
+
+    await act(async () => {
+      resolveSend({ comment: NOTE });
+      await Promise.resolve();
+    });
+
+    expect(editor.getText()).toBe('전송 중 새 메모');
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('C5: keeps text written after a route discard while a previous send is in flight', async () => {
+    let resolveSend!: (value: { comment: typeof NOTE }) => void;
+    vi.mocked(createFindingComment).mockImplementation(
+      () => new Promise((resolve) => { resolveSend = resolve; }),
+    );
+    const liveGuards = new Map<symbol, FormSurfaceGuardProps>();
+    function CaptureGuard(props: FormSurfaceGuardProps) {
+      const idRef = React.useRef(Symbol());
+      liveGuards.set(idRef.current, props);
+      React.useEffect(() => {
+        const id = idRef.current;
+        return () => { liveGuards.delete(id); };
+      }, []);
+      return null;
+    }
+    const dirtyGuards = () => [...liveGuards.values()].filter((g) => g.dirty);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <FormSurfaceHost lang="ko" Guard={CaptureGuard}>
+          <ProgressNotesComposer resource={{ kind: 'finding', id: 'finding-1' }} />
+        </FormSurfaceHost>
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('progress-notes-composer').querySelector('.ProseMirror')).not.toBeNull(),
+    );
+    const dom = screen
+      .getByTestId('progress-notes-composer')
+      .querySelector('.ProseMirror') as HTMLElement & { editor: TipTapEditor };
+    const editor = dom.editor;
+
+    act(() => { editor.commands.setContent('버릴 첫 메모'); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+
+    act(() => { dirtyGuards()[0]?.onDiscard(); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(0));
+
+    act(() => { editor.commands.setContent('버린 뒤 새 메모'); });
+    await waitFor(() => expect(dirtyGuards()).toHaveLength(1));
+
+    await act(async () => {
+      resolveSend({ comment: NOTE });
+      await Promise.resolve();
+    });
+
+    expect(editor.getText()).toBe('버린 뒤 새 메모');
+    expect(dirtyGuards()).toHaveLength(1);
   });
 });

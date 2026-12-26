@@ -650,3 +650,107 @@ it('#4801 4: separates unknown rows in onLeaveDuringWait when separateUnknownOnL
     { rowId: '0', label: 'Hyun', reason: 'Lost A' },
   ]);
 });
+
+it('C6: clears the sent reason and reload guard when retry after refusal or unknown succeeds with no failure/unknown left', async () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  let sentRequests: { rowId: string; key: string; reason: string | undefined }[] = [];
+  let keySeq = 0;
+  const send = vi.fn<BatchAction<Row, { rowId: string; key: string; reason: string | undefined }>['send']>()
+    .mockResolvedValueOnce({ kind: 'refused', message: 'Conflict' })
+    .mockResolvedValueOnce(ok)
+    .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+    .mockResolvedValueOnce(ok);
+  const action: BatchAction<Row, { rowId: string; key: string; reason: string | undefined }> = {
+    id: 'revoke',
+    label: 'Revoke',
+    reason: 'required',
+    canSend: () => null,
+    prepare: (row, entered) => ({ rowId: row.id, key: `k-${++keySeq}`, reason: entered }),
+    send: async (request, ctx) => {
+      sentRequests.push(request);
+      return send(request, ctx);
+    },
+  };
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    setSelected = setIds;
+    return (
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[action]} onRowsSucceeded={done => setIds(prev => prev.filter(id => !done.includes(id)))} />
+    );
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+
+  // 1. Definite refusal -> retry without editing reason -> succeeds -> reason cleared and reload does not ask.
+  reason('재시도 사유');
+  submit();
+  await screen.findByText('0개 완료 · 1개 실패');
+  expect(reloadAsks()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+  await screen.findByText('1개 완료 · 0개 실패');
+  expect(reloadAsks()).toBe(false);
+  act(() => setSelected(['1']));
+  expect(screen.getByRole('textbox')).toHaveValue('');
+
+  // 2. Unknown result -> confirm without editing reason -> replays original key/reason -> succeeds -> reason cleared and reload does not ask.
+  sentRequests = [];
+  reason('미확정 사유');
+  submit();
+  await screen.findByText('0개 완료 · 1개 실패');
+  expect(reloadAsks()).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+  await screen.findByText('1개 완료 · 0개 실패');
+  expect(sentRequests).toHaveLength(2);
+  expect(sentRequests[1]).toEqual(sentRequests[0]);
+  expect(reloadAsks()).toBe(false);
+  act(() => setSelected(['0']));
+  expect(screen.getByRole('textbox')).toHaveValue('');
+});
+
+it('C6: keeps a newly typed reason and reload guard when confirming an earlier unknown request succeeds with its original key and reason', async () => {
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const sentRequests: { rowId: string; key: string; reason: string | undefined }[] = [];
+  let keySeq = 0;
+  const send = vi.fn<BatchAction<Row, { rowId: string; key: string; reason: string | undefined }>['send']>()
+    .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+    .mockResolvedValueOnce(ok);
+  const action: BatchAction<Row, { rowId: string; key: string; reason: string | undefined }> = {
+    id: 'revoke',
+    label: 'Revoke',
+    reason: 'required',
+    canSend: () => null,
+    prepare: (row, entered) => ({ rowId: row.id, key: `k-${++keySeq}`, reason: entered }),
+    send: async (request, ctx) => {
+      sentRequests.push(request);
+      return send(request, ctx);
+    },
+  };
+  let setSelected!: (ids: string[]) => void;
+  function Harness() {
+    const [ids, setIds] = useState(['0']);
+    setSelected = setIds;
+    return (
+      <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+        actions={[action]} onRowsSucceeded={done => setIds(prev => prev.filter(id => !done.includes(id)))} />
+    );
+  }
+  render(<Harness />, { wrapper: I18nProvider });
+
+  reason('원래 보낸 사유');
+  submit();
+  await screen.findByText('0개 완료 · 1개 실패');
+
+  // Type a brand-new reason before confirming the unknown row.
+  reason('새로 적은 사유');
+  fireEvent.click(screen.getByRole('button', { name: '실패한 행만 다시 시도' }));
+  await screen.findByText('1개 완료 · 0개 실패');
+
+  // Original request key and reason were preserved on confirmation.
+  expect(sentRequests).toHaveLength(2);
+  expect(sentRequests[1]).toEqual({ rowId: '0', key: sentRequests[0]!.key, reason: '원래 보낸 사유' });
+  // Newly typed reason stays and still guards reload.
+  expect(reloadAsks()).toBe(true);
+  act(() => setSelected(['1']));
+  expect(screen.getByRole('textbox')).toHaveValue('새로 적은 사유');
+});

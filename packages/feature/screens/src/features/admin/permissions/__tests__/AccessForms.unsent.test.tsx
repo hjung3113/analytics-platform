@@ -6,7 +6,7 @@ import type {
   PermissionRequestOwnerDetail,
 } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -764,6 +764,136 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
     expect(draftActorSelect).toHaveTextContent('다른 대상');
     await waitFor(() => expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue(''));
   });
+
+  it.each(['single', 'group'] as const)(
+    'C9: a late settlement from a closed direct grant form does not unlock the reopened form (%s branch)',
+    async (branch) => {
+      const pendingResponses: Array<{ resolve: (res: Response) => void }> = [];
+      const groupItem: PermissionGroupItem = {
+        id: UUID1,
+        name: '운영 묶음',
+        description: null,
+        kind: 'operator',
+        owner: { actor_id: UUID3, display_name: '관리자' },
+        capabilities: ['voc.triage', 'voc.read'],
+        shared_with: [],
+        grant_count: 0,
+        can_edit: true,
+        updated_at: '2026-11-17T00:00:00.000Z',
+      };
+      const prevFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (init?.method === 'POST' && (url.includes('/permissions/grants/batch') || url.includes('/permissions/grants'))) {
+          return new Promise<Response>((resolve) => {
+            pendingResponses.push({ resolve });
+          });
+        }
+        if (url.includes('/me')) {
+          return json({
+            actor: { id: UUID3, external_id: 'admin-1', email: 'admin@example.test', display_name: '관리자', role_level: 'admin' },
+            workspace_id: 'ws-1',
+          });
+        }
+        if (url.includes('/actors')) {
+          return json({
+            actors: [{ id: UUID2, display_name: '대상 사용자', email: 'u2@example.test', actor_type: 'internal_member' }],
+          });
+        }
+        if (url.includes('/permissions/grant-options')) {
+          return json({
+            recipient: { id: UUID2, display_name: '대상 사용자', role_level: 'developer' },
+            self_policy: 'allowed',
+            self_approval_required: false,
+            candidates: [
+              { capability: 'voc.triage', managed_system_id: SYSTEM, governance_required: false, preflight: { state: 'available' } },
+              { capability: 'voc.read', managed_system_id: SYSTEM, governance_required: false, preflight: { state: 'available' } },
+            ],
+          });
+        }
+        if (url.includes('/permission-groups')) return json({ items: [groupItem] });
+        return prevFetch(input, init);
+      }) as typeof globalThis.fetch;
+
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+      client.setQueryData(permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey, { state: 'approved' });
+      const baseProps = {
+        draft: {
+          actorId: UUID2,
+          capability: 'voc.triage',
+          managedSystemId: SYSTEM,
+          reason: '',
+          expirationDate: '',
+        },
+        selectionContext: 'grants:',
+        managedSystemNames: { [SYSTEM]: 'MARS' },
+        activeGrants: [],
+        cacheReturnedGrant: vi.fn(),
+        onCreated: vi.fn(),
+      };
+      const renderForm = (open: boolean, onOpenChange = vi.fn()) => (
+        <HostSeamProvider value={seam}>
+          <QueryClientProvider client={client}>
+            <PermissionDirectGrantForm {...baseProps} open={open} onOpenChange={onOpenChange} />
+          </QueryClientProvider>
+        </HostSeamProvider>
+      );
+
+      const submitForm = async (reasonText: string) => {
+        if (branch === 'group') {
+          fireEvent.click(await screen.findByRole('button', { name: '운영 묶음' }));
+          fireEvent.click(screen.getByRole('combobox', { name: '권한 그룹에 적용할 시스템' }));
+          fireEvent.click(await screen.findByRole('option', { name: 'MARS' }));
+        }
+        const reason = await screen.findByRole('textbox', { name: /사유/ });
+        fireEvent.change(reason, { target: { value: reasonText } });
+        await waitFor(() => expect(screen.getByTestId('direct-grant-submit')).toBeEnabled());
+        fireEvent.click(screen.getByTestId('direct-grant-submit'));
+      };
+
+      const onOpenChange = vi.fn();
+      const view = render(renderForm(false, onOpenChange));
+      view.rerender(renderForm(true, onOpenChange));
+
+      // Submit request A and close form A via 버리기 while A is still pending.
+      await submitForm('첫 번째 부여 사유');
+      await waitFor(() => expect(pendingResponses).toHaveLength(1));
+      expect(screen.getByRole('combobox', { name: '대상자' })).toBeDisabled();
+
+      fireEvent.click(cancelButton());
+      expect(asking()).toBeVisible();
+      answer('버리기');
+      expect(onOpenChange).toHaveBeenCalledWith(false);
+
+      // Host closes A, then reopens B.
+      view.rerender(renderForm(false, onOpenChange));
+      view.rerender(renderForm(true, onOpenChange));
+      expect(await screen.findByRole('combobox', { name: '대상자' })).toBeEnabled();
+
+      // Submit request B -> recipient and kind selects become locked.
+      await submitForm('두 번째 부여 사유');
+      await waitFor(() => expect(pendingResponses).toHaveLength(2));
+      expect(screen.getByRole('combobox', { name: '대상자' })).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: '대상자 유형' })).toBeDisabled();
+
+      // Late answer of closed form A settles: form B's busy lock MUST stay active.
+      const okItem = { id: UUID1, actor_id: UUID2, capability: 'voc.triage', managed_system_id: SYSTEM };
+      await act(async () => {
+        pendingResponses[0]?.resolve(json(branch === 'group' ? { items: [okItem] } : okItem));
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(screen.getByRole('combobox', { name: '대상자' })).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: '대상자 유형' })).toBeDisabled();
+
+      // Now settle B -> form B unlocks.
+      await act(async () => {
+        pendingResponses[1]?.resolve(json(branch === 'group' ? { items: [okItem] } : okItem));
+      });
+      await waitFor(() => expect(screen.getByRole('combobox', { name: '대상자' })).toBeEnabled());
+    },
+  );
 });
 
 describe('4. GroupEditorDialog & SharePermissionGroupDialog unsent text (#4801)', () => {

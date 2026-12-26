@@ -835,3 +835,52 @@ it('#4801 5: keeps mapped error for confirmed 4xx refusal and unconfirmed wordin
   expect(items[0]).not.toContain('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
   expect(items[1]).toContain('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
 });
+
+it('C4: asks before switching to the denies tab or Back/Forward over it when a kept reason survives unticking the last box, but never asks on filters', async () => {
+  const { list } = await mountBatch(
+    grants,
+    revokeSuccess,
+    [],
+    url => mountAt(url, { leaveGuard: true }),
+  );
+  const user = userEvent.setup();
+
+  // Visit denies then return to grants so browser history has a Kernel-stamped tab entry behind us.
+  await user.click(screen.getByRole('tab', { name: /차단/ }));
+  await screen.findByRole('tab', { name: /차단/, selected: true });
+  await user.click(screen.getByRole('tab', { selected: false }));
+  await screen.findByRole('tab', { name: /차단/, selected: false });
+
+  // Select a grant, type a revoke reason, then untick the last checkbox so tabs return while reason is kept.
+  const boxes = await list.findAllByRole('checkbox');
+  await user.click(boxes[0]!);
+  await user.type(screen.getByRole('textbox', { name: '사유' }), '보관된 회수 사유');
+  await user.click(boxes[0]!);
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+
+  // Clicking the denies tab must ask before dropping the kept reason.
+  await user.click(screen.getByRole('tab', { name: /차단/ }));
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: '계속 작성' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(screen.getByRole('tab', { name: /차단/, selected: false })).toBeTruthy();
+
+  // Filters/searches on the grants tab that keep the bar must never ask.
+  const searchBox = screen.queryByRole('searchbox');
+  if (searchBox) {
+    await user.type(searchBox, 'voc');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.clear(searchBox);
+  }
+
+  // Re-ticking restores the kept reason.
+  await user.click(list.getAllByRole('checkbox')[0]!);
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '사유' }).value).toBe('보관된 회수 사유');
+  await user.click(list.getAllByRole('checkbox')[0]!);
+
+  // Back/Forward over the tab change must also ask; confirming discard moves to denies.
+  act(() => { window.history.back(); });
+  const historyDialog = await screen.findByRole('alertdialog');
+  await user.click(within(historyDialog).getByRole('button', { name: '버리기' }));
+  await screen.findByRole('tab', { name: /차단/, selected: true });
+});

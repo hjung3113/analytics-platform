@@ -187,6 +187,10 @@ export function ComposerSection({
     setDirtyConfirmOpen(false);
     // Clear all drafts so the next render's isDirty derivation flips to false.
     draft.clearAll();
+    setPublicExtraDirty(false);
+    setReplyExtraDirty(false);
+    setInternalExtraDirty(false);
+    setDiscardGeneration((n) => n + 1);
     onCloseRequest?.();
   }
 
