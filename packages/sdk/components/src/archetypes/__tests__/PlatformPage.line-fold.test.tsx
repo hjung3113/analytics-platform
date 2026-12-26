@@ -1,13 +1,13 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { SideScreenProvider, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSpace } from '@ap/kernel/testing';
-import { PlatformPage, PlatformPageOneLineHead } from '../PlatformPage';
+import { PlatformPage, PlatformPageOneLineHead, PlatformPageTitleLead } from '../PlatformPage';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 
 // The browser half of #4523's narrow card is in `contract-side-screen.spec.ts`; here the line's widths are the test's own.
@@ -20,14 +20,20 @@ const registry = createRegistry({
 const GAP = 8;
 const PADDING = 32;
 let rowWidth: number;
+let fontScale = 1;
 let notify: Set<(entries: never[]) => void>;
 const row = () => document.querySelector<HTMLElement>('[data-workspace-query-row]')!;
 
 function partWidth(part: Element): number {
-  if (part.querySelector('[data-context-chip-lane]') || part.matches('[data-context-chip-lane]')) return part.querySelector(':scope > .invisible.mr-1') ? 200 : 40;
-  if (part.matches('[data-platform-page-title]')) return part.classList.contains('min-w-12') ? 48 : 110;
+  const scale = (px: number) => Math.round(px * fontScale);
+  if (part.querySelector('[data-context-chip-lane]') || part.matches('[data-context-chip-lane]')) return scale(part.querySelector(':scope > .invisible.mr-1') ? 200 : 40);
+  if (part.matches('[data-platform-page-title]')) {
+    if (part.classList.contains('min-w-0')) return 0;
+    return scale(part.classList.contains('min-w-12') ? 48 : 110);
+  }
+  if (part.matches('[data-title-lead]')) return part.classList.contains('min-w-0') ? scale(40) : scale(80);
   const label = part.getAttribute('aria-label') ?? part.querySelector('button')?.getAttribute('aria-label') ?? '';
-  return { '조건 편집': 38, '페이지 조건': 90, '안내 1': 50, '더보기': 28 }[label] ?? 0;
+  return scale({ '조건 편집': 38, '페이지 조건': 90, '안내 1': 50, '더보기': 28 }[label] ?? 0);
 }
 /** Right edge of each part with the row at its narrowest. */
 function rightOf(target: Element) {
@@ -51,15 +57,15 @@ function Bar() {
   }} />;
 }
 let tabs: ReturnType<typeof useMainTab>;
-function Host() {
+function Host({ lead = null }: { lead?: ReactNode }) {
   tabs = useMainTab();
-  return <SideScreenProvider onLeave={vi.fn()}><PlatformPageOneLineHead.Provider value={true}>
-    <PlatformPage contextNotes={['집계 기준 안내']} contextExtension={<input aria-label="집계 단위" />} queryBarExtension={{ appliedPageSummary: [] }}><p>본문</p></PlatformPage>
-  </PlatformPageOneLineHead.Provider></SideScreenProvider>;
+  return <SideScreenProvider onLeave={vi.fn()}><PlatformPageTitleLead.Provider value={lead}><PlatformPageOneLineHead.Provider value={true}>
+    <PlatformPage contextNotes={[<span key="1">집계 기준 안내 <a href="#note">자세히</a></span>]} contextExtension={<input aria-label="집계 단위" />} queryBarExtension={{ appliedPageSummary: [] }}><p>본문</p></PlatformPage>
+  </PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider></SideScreenProvider>;
 }
-async function mount(width: number) {
+async function mount(width: number, lead: ReactNode = null) {
   rowWidth = width;
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({})} mainTabs slots={{ contextBar: <Bar /> }}><Host /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({})} mainTabs slots={{ contextBar: <Bar /> }}><Host lead={lead} /></PlatformProvider></I18nProvider>);
   act(() => { tabs.setSide({ menuId: 'home', params: {}, query: '?v=1' }); });
   await screen.findByText('본문');
 }
@@ -73,6 +79,8 @@ const more = () => within(row()).getByRole('button', { name: '더보기' });
 
 beforeEach(() => {
   notify = new Set();
+  fontScale = 1;
+  document.documentElement.style.fontSize = '16px';
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('ResizeObserver', class {
     constructor(private callback: (entries: never[]) => void) {}
@@ -84,7 +92,7 @@ beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
     if (this.hasAttribute('data-context-chip-lane')) return new DOMRect(0, 0, reserved() ? 200 : 40, 32);
     if (this.parentElement?.hasAttribute('data-context-chip-measure')) return new DOMRect(0, 0, this.textContent?.startsWith('+') ? 30 : 150, 32);
-    if (this.parentElement === row()) return new DOMRect(0, 0, rightOf(this), 32);
+    if (this.parentElement && this.parentElement === row()) return new DOMRect(0, 0, rightOf(this), 32);
     return new DOMRect(0, 0, 0, 0);
   });
   const { getComputedStyle } = window;
@@ -94,7 +102,7 @@ beforeEach(() => {
   });
   window.history.replaceState(null, '', '/?v=1');
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { document.documentElement.style.fontSize = ''; cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 // 110 + 38 + 200 + 90 + 50 + 28, five gaps and the padding.
 const ALL = 588;
@@ -131,6 +139,8 @@ it('opens a folded note and the folded page conditions from the page menu by key
   await user.keyboard('{Enter}');
   expect(screen.getByText('집계 기준 안내')).toBeVisible();
   await user.keyboard('{Escape}');
+  expect(more()).toHaveFocus();
+  await user.keyboard('{Enter}');
   screen.getByRole('button', { name: '페이지 조건' }).focus();
   await user.keyboard('{Enter}');
   const editor = await screen.findByRole('dialog', { name: '페이지 조건' });
@@ -197,4 +207,76 @@ it('keeps the corner beside a title row too, and at its narrowest moves the page
   width = 700;
   reportSizes();
   expect(action()).not.toBeNull();
+});
+
+it('keeps the notes dialog open with its scroll position and focus when its button folds into the page menu, and returns focus on Escape', async () => {
+  await mount(ALL);
+  const user = userEvent.setup();
+  await user.click(within(row()).getByRole('button', { name: '안내 1' }));
+  const dialog = await screen.findByRole('dialog', { name: '안내 1' });
+  dialog.scrollTop = 42;
+  const link = within(dialog).getByRole('link', { name: '자세히' });
+  link.focus();
+  resize(ALL - 1);
+  expect(within(row()).queryByRole('button', { name: '안내 1' })).toBeNull();
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog).toBeVisible();
+  expect(dialog.scrollTop).toBe(42);
+  expect(link).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: '안내 1' })).toBeNull();
+  expect(more()).toHaveFocus();
+});
+
+it('keeps the notes dialog open with its scroll position and focus when its button returns to the row, and returns focus on Escape', async () => {
+  await mount(ALL - 1);
+  const user = userEvent.setup();
+  await user.click(more());
+  await user.click(screen.getByRole('button', { name: '안내 1' }));
+  const dialog = await screen.findByRole('dialog', { name: '안내 1' });
+  expect(more()).toHaveAttribute('aria-expanded', 'false');
+  dialog.scrollTop = 42;
+  const link = within(dialog).getByRole('link', { name: '자세히' });
+  link.focus();
+  resize(ALL);
+  expect(within(row()).getByRole('button', { name: '안내 1' })).toBeVisible();
+  expect(dialog.isConnected).toBe(true);
+  expect(dialog).toBeVisible();
+  expect(dialog.scrollTop).toBe(42);
+  expect(link).toHaveFocus();
+  await user.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog', { name: '안내 1' })).toBeNull();
+  expect(row().contains(document.activeElement)).toBe(true);
+});
+
+it('lets the title and Scope chip give up their floor widths only after every other part is folded and the line is still too wide', async () => {
+  await mount(ALL + 100, <button type="button" aria-label="Scope: 메모리">메모리</button>);
+  const heading = within(row()).getByRole('heading', { level: 2 });
+  const lead = row().querySelector<HTMLElement>('[data-title-lead]')!;
+  expect(heading.classList.contains('min-w-0')).toBe(false);
+  expect(lead.classList.contains('min-w-20')).toBe(true);
+  // Every part folded, still overflows (48 + 80 + 38 + 40 + 28 + 32 + 32 = 298 > 260).
+  resize(260);
+  expect(heading.classList.contains('min-w-0')).toBe(true);
+  expect(heading).toHaveAttribute('title', '사이클타임 상세');
+  expect(lead.classList.contains('min-w-0')).toBe(true);
+  expect(within(lead).getByRole('button', { name: 'Scope: 메모리' })).toBeVisible();
+  resize(ALL + 100);
+  expect(heading.classList.contains('min-w-0')).toBe(false);
+  expect(lead.classList.contains('min-w-20')).toBe(true);
+});
+
+it('forgets saved widths when the root font size changes from 16 px to 20 px and back at the same card width', async () => {
+  await mount(ALL + 5);
+  expect(onLine()).toEqual(['안내 1', '페이지 조건']);
+  fontScale = 1.25;
+  document.documentElement.style.fontSize = '20px';
+  reportSizes();
+  reportSizes();
+  expect(onLine()).toEqual([]);
+  fontScale = 1;
+  document.documentElement.style.fontSize = '16px';
+  reportSizes();
+  reportSizes();
+  expect(onLine()).toEqual(['안내 1', '페이지 조건']);
 });

@@ -518,10 +518,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const oneLine = beside && !inPane;
   const headInLine = oneLine && toolbarTarget !== null;
   const Heading = place === 'side' ? 'h2' : 'h1';
-  const headingNode = (short: boolean) => <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
+  const headingNode = (short: boolean, squeeze = false) => <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
     if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
   }}><TooltipTrigger asChild>
-    <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
+    <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', squeeze ? 'min-w-0 shrink' : short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
   const withCorner = (header: ReactNode) => place === 'side' ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
   // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
@@ -536,7 +536,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
   const corner = (className: string) => place === 'side' && <span ref={headerCorner} aria-hidden data-page-head-corner className={cn('w-9 shrink-0 border-b', className)} />;
   const lineHead = !oneLine ? null : {
-    lead: (short: boolean) => headInLine && <>{headingNode(short)}{titleLead !== null && <div data-title-lead className="flex min-w-20 max-w-36 items-center empty:hidden">{titleLead}</div>}</>,
+    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20')}>{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
     tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
     corner: corner('border-border-chrome'),

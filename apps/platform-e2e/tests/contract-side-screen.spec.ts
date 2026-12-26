@@ -168,8 +168,8 @@ for (const lang of ['ko', 'en'] as const) {
       await expect.poll(async () => Math.abs(await width(page, '[data-side-screen]') - Math.max(card, 340))).toBeLessThanOrEqual(3);
     };
     const more = side(page).locator('[data-workspace-query-row]').getByRole('button', { name: text.more, exact: true });
-    // The default half shows everything, as on a page alone.
-    await expect(side(page).getByRole('button', { name: text.page }).first()).toBeVisible();
+    // At the default half width, Page conditions is either on the line or already folded into the page `⋯` with wider fonts.
+    await expect(side(page).getByRole('button', { name: text.page }).or(more).first()).toBeVisible();
     await expect.poll(() => misplaced(page)).toEqual([]);
 
     // Between, then past the minimum, where the pane's own limit holds.
@@ -197,4 +197,73 @@ for (const lang of ['ko', 'en'] as const) {
     await expect(page.getByRole('button', { name: text.clear, exact: true })).toHaveCount(0);
     await expect.poll(() => misplaced(page)).toEqual([]);
   });
+
+  test(`20px 기본 글꼴의 340px 옆 화면에서도 ⋯와 +n이 잘리지 않고 쓸 수 있다 (${lang})`, async ({ page }) => {
+    await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+    // The browser's own setting, as Settings → Appearance → Font size → Large.
+    await (await page.context().newCDPSession(page)).send('Page.setFontSizes', { fontSizes: { standard: 20 } });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SOURCE);
+    await page.getByRole('button', { name: text.beside, exact: true }).first().click();
+    await page.getByRole('menuitem', { name: text.menu }).first().click();
+    await expect(side(page).getByRole('heading', { name: text.title, level: 2 })).toBeVisible();
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe('20px');
+    const divider = page.getByRole('separator', { name: text.divider, exact: true });
+    const [grip, box] = [(await divider.boundingBox())!, (await side(page).boundingBox())!];
+    const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + box.width - 200, y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => Math.abs(await width(page, '[data-side-screen]') - 340)).toBeLessThanOrEqual(3);
+
+    const row = side(page).locator('[data-workspace-query-row]');
+    const more = row.getByRole('button', { name: text.more, exact: true });
+    const rest = side(page).locator('[data-context-chip-lane]').getByRole('button', { name: /^\+\d+$/ });
+    await expect.poll(() => misplaced(page)).toEqual([]);
+    await expect.poll(() => row.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await expect(rest).toBeInViewport({ ratio: 1 });
+
+    await more.click();
+    await expect(page.getByRole('group', { name: text.group, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+
+    await rest.click();
+    await expect(page.getByRole('dialog', { name: text.rest, exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
 }
+
+test('옆 화면의 안내를 연 채 창을 좁히고 넓혀도 대화가 닫히지 않고 Escape가 보이는 버튼으로 포커스를 돌려준다', async ({ page }) => {
+  await page.setViewportSize({ width: 1850, height: 900 });
+  await page.goto(SOURCE);
+  await openBeside(page);
+  const row = side(page).locator('[data-workspace-query-row]');
+  const more = row.getByRole('button', { name: '더보기', exact: true });
+  const notes = row.getByRole('button', { name: /^안내 \d+$/ });
+  await expect(notes).toBeVisible();
+  await notes.click();
+  const dialog = page.getByRole('dialog', { name: /^안내 \d+$/ });
+  await expect(dialog).toBeVisible();
+
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await expect(notes).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await page.getByRole('group', { name: '기타 페이지 동작', exact: true }).getByRole('button', { name: /^안내 \d+$/ }).click();
+  await expect(dialog).toBeVisible();
+  await page.setViewportSize({ width: 1850, height: 900 });
+  await expect(notes).toBeVisible();
+  await expect(dialog).toBeVisible();
+  expect(await dialog.evaluate(node => node.contains(document.activeElement))).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  expect(await row.evaluate(node => node.contains(document.activeElement))).toBe(true);
+});

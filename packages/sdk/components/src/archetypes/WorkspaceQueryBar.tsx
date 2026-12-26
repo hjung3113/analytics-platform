@@ -46,7 +46,7 @@ export const WorkspaceQueryBarContext = createContext<{
  * until the line is up. `corner` is the room of a host control drawn over the end of the line: it stands beside the line, not on it.
  */
 export const PageLineHeadContext = createContext<{
-  lead: (tight: boolean) => ReactNode;
+  lead: (tight: boolean, squeeze?: boolean) => ReactNode;
   tail: (menu: RefObject<HTMLButtonElement | null>, tools: ReactNode) => ReactNode;
   corner: ReactNode;
 } | null>(null);
@@ -200,6 +200,7 @@ function ContextLine(props: LineProps & {
   const compact = useCompactPageDensity();
   const [fallbackPinnedTarget, setFallbackPinnedTarget] = useState<HTMLDivElement | null>(null);
   const pageEditor = useLineEditor(page.extension);
+  const notesEditor = useLineEditor();
   const live = useLineEditor();
   const { trigger: pageTrigger } = pageEditor;
   const queryExpanded = props.liveEditor ? live.shown : props.queryOpen;
@@ -216,7 +217,7 @@ function ContextLine(props: LineProps & {
   const [firstQuery] = query;
   const present = {
     notes: hasNotes, status: !hasNotes && Boolean(status), page: Boolean(page.extension), conditions: true, clear: Boolean(firstQuery?.onClear),
-    title: true, selection: Boolean(selection), actions: Boolean(props.actionsNeeded),
+    title: true, selection: Boolean(selection), actions: Boolean(props.actionsNeeded), lead: true,
   };
   // Before the focus fallbacks below, which take a lost focus to the start of the line.
   const folded = useLineFold({
@@ -407,20 +408,9 @@ function ContextLine(props: LineProps & {
   </Popover>;
   const conditions = <div ref={adoptConditions} className="shrink-0 has-[>:empty]:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />;
   const selected = <div ref={adoptSelection} className="contents" />;
-  const notices = hasNotes && <Popover>
-    <PopoverTrigger asChild>
-      <button ref={watchNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
-        <Info className="size-4" aria-hidden />{folded.has('notes') ? noticeLabel : page.notes.length}
-      </button>
-    </PopoverTrigger>
-    <PopoverContent ref={noticeContent} align="end" aria-label={noticeLabel} className="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto">
-      {page.noticeStatus}
-      <ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
-    </PopoverContent>
-  </Popover>;
   const pageText = <>{pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}</>;
   const line = <div ref={row} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1')}>
-      {head?.lead(folded.has('title'))}
+      {head?.lead(folded.has('title'), folded.has('lead'))}
       {liveEditor ? <LineEditor editor={live} label={liveEditor.label} handle={live.shown ? liveEditor.handle.collapse : liveEditor.handle.expand}
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>
         {liveEditor.icon}
@@ -470,14 +460,20 @@ function ContextLine(props: LineProps & {
       {/* A folded status is still read out when it changes. */}
       {!hasNotes && status && (folded.has('status') ? <span className="sr-only">{status}</span> : status)}
       {!oneLine && <div ref={adoptTools} data-workspace-toolbar-slot className="flex shrink-0 items-center has-[>:empty]:hidden" />}
-      {!folded.has('notes') && notices}
+      {hasNotes && <LineEditor editor={notesEditor} label={noticeLabel} handle={noticeLabel} className={chip.query}
+        pinnable={false} align="end" contentClassName="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+        content={<>{page.noticeStatus}<ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></>}
+        fallback={folded.has('notes') ? pageMenu : moreTrigger} menu={folded.has('notes') ? pageMenu : undefined}
+        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent}>
+        <Info className="size-4" aria-hidden />{page.notes.length}
+      </LineEditor>}
       {(!oneLine || props.actionsNeeded) && !folded.has('actions') && actions}
       {head?.tail(pageMenu, <>
         {folded.has('actions') && actions}
         {folded.has('selection') && selected}
         {folded.has('page') && <FoldedEditorTrigger editor={pageEditor} handle={pageName} className={chip.page} menu={pageMenu}>{pageText}</FoldedEditorTrigger>}
         {folded.has('conditions') && conditions}
-        {folded.has('notes') && notices}
+        {folded.has('notes') && <FoldedEditorTrigger editor={notesEditor} handle={noticeLabel} className={chip.query} menu={pageMenu}><Info className="size-4" aria-hidden />{noticeLabel}</FoldedEditorTrigger>}
         {folded.has('status') && status}
         <div ref={adoptTools} className="contents" />{!props.actionsNeeded && actions}
       </>)}
@@ -522,7 +518,7 @@ function FoldedEditorTrigger({ editor, handle, className, menu, children }: {
     }}>{children}</button>;
 }
 
-function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, pinnable = true, align = 'start', contentClassName }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
@@ -538,6 +534,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   watchTrigger?: (node: HTMLElement | null) => void;
   popoverContentRef?: React.RefObject<HTMLDivElement | null>;
   inlineRegionRef?: React.RefObject<HTMLElement | null>;
+  pinnable?: boolean;
+  align?: 'start' | 'end';
+  contentClassName?: string;
 }) {
   const { id, state, setState, opener, trigger, outside, shown, inline, toggle } = editor;
   const m = useMessages(MESSAGES);
@@ -548,7 +547,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const localPin = useRef<HTMLButtonElement>(null);
   const pin = extension?.linePin ?? localPin;
   const focusPin = useRef(false);
-  const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
+  const { host: localHost, adopt } = useMovableHost({ enabled: pinnable && !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
   const ownedEvents = extension?.ownedEvents ?? localEvents;
   const focusOpener = () => {
@@ -610,7 +609,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>}
-      <PopoverContent ref={popoverContentRef} align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+      <PopoverContent ref={popoverContentRef} align={align} id={id} aria-label={label} className={contentClassName ?? 'w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto'}
         onOpenAutoFocus={event => {
           // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
           // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.
@@ -628,11 +627,11 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           event.preventDefault();
           if (state === 'closed' && !outside.current) focusOpener();
         }}>
-        {state === 'popover' && body}
+        {state === 'popover' && (pinnable ? body : content)}
       </PopoverContent>
     </Popover>
     {inlineRegion && pinnedTarget && createPortal(inlineRegion, pinnedTarget)}
-    {state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
+    {pinnable && state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
     {localHost && createPortal(<TransientOverlayScope active={shown}>
       <div className="contents" onFocusCapture={recordLocalEvent} onPointerDownCapture={recordLocalEvent}>{content}</div>
     </TransientOverlayScope>, localHost)}
