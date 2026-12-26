@@ -292,17 +292,26 @@ With a declaration bundle, an older web image needs the same match before the st
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
 **Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides): the
-script does not compare volume names or paths. Before stopping or starting anything (step 0), it mounts what `postgres` (`/var/lib/postgresql/data`) and `minio` (`/data`)
-would get in a one-off probe container and checks read-only whether that target is empty. It refuses before anything is stopped when the target is empty while the
-installation has data (or when there is no installed container, or the installed container was never started), and when the check cannot run (for example, a missing
-external volume, a missing image, or an unreadable directory). It still does **not** notice a volume or folder that is not empty (a physical copy of the database, an old
-copy, or other data), nor a volume setting changed after step 0: after the start in step 3 it notices only that `postgres` runs another database cluster or `minio` does
-not have the attachment bucket that was just backed up, and it does not look at the volumes again after step 3.
-- *Refused because a target volume or folder is empty:* compare what was checked with what the installed container currently uses (both are printed), fix the volume
-  settings (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, compose files, or overrides) to name the volumes in use before, inspect and remove any empty volume or
-  folder that the check may have created only if you are sure it is unused, then run `upgrade.sh` again.
-- *Refused because the check could not run:* fix the cause in Docker's printed message (such as creating or naming an existing external volume, loading or pulling a
-  missing image, or fixing directory permissions), then run `upgrade.sh` again.
+script does not compare volume names or paths. Before stopping or starting anything (step 0), it reads what Compose resolved for `postgres` and `minio` and mounts each
+writable volume or folder read-only in a short-lived reader container on the target backend image without creating any service container, volume, or folder. It refuses
+before anything is stopped when:
+- several containers of `postgres` or `minio` exist;
+- an installed container was started before, and a configured target where that container has data would now get an empty volume or folder (including a moved data
+  directory), or the default data directory (`/var/lib/postgresql/data`, `/data`) has data in the installed container and nothing is configured there (unless the
+  container's `Config.Volumes` preserves it);
+- there is no installed container for the service, or the installed container was never started, and none of the configured writable targets has data (a first
+  installation is not a case for `upgrade.sh`);
+- the check cannot run (for example, Compose cannot resolve the configuration, a named external volume is missing, a volume with a driver or `driver_opts` does not exist
+  yet, a host folder does not exist or cannot be read, or a volume cannot be read).
+
+It still does **not** notice a volume or folder that is not empty (a physical copy of the database, an old copy, or other data), a volume setting changed after step 0,
+or — when there is no container of the service (or it was never started) — an empty data folder next to another writable mount that has data. After the start in step 3
+it notices only that `postgres` runs another database cluster or `minio` does not have the attachment bucket that was just backed up, and it does not look at the volumes
+again after step 3.
+- *Refused because a target volume or folder is empty:* compare the configured target with what the installed container currently uses (both are printed), fix the volume
+  settings (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, compose files, or overrides) to name the volumes in use before, then run `upgrade.sh` again.
+- *Refused because the check could not run:* follow the printed reason for the service, target, and volume or folder (for example, run the printed `config --quiet`
+  command, create or name an existing external or driver-backed volume, or check that the host folder exists and is readable), then run `upgrade.sh` again.
 To move data, take a backup and [restore it into a new project](#restore-into-an-isolated-project).
 
 1. Compares the applied migrations of the database (`drizzle.__drizzle_migrations`, count and hashes) with the migrations of the

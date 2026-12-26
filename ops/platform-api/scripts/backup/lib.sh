@@ -216,6 +216,9 @@ bk_data_up_cmd() { # bk_data_up_cmd [--force-recreate]: starts postgres and mini
   # The flag is for a way back to other volumes: before 2.32.0 compose does not see a changed volume `name:` as a change (restore.sh).
   printf '%s up -d %s--no-deps --wait postgres minio\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
 }
+bk_refuse_several_data() { # bk_refuse_several_data <service> <names>
+  bk_die "there are several $1 containers ($2). Nothing was stopped or recreated. An interrupted \`up\` can leave two: find the one that is in use, remove the other (docker rm <name>, without -v), then run this again."
+}
 # For the reads before a refusal and for a backup: starts postgres and minio when they are down. A container that exists is started
 # as it is; compose (which can restart it for a changed network, also with --no-recreate) is asked only for a missing one.
 bk_data_services_up() {
@@ -231,7 +234,7 @@ bk_data_services_up() {
            || bk_die "the container $SVC_NAMES could not be started (the message of docker is above). $kept $fix"
          started+=("$SVC_ID $SVC_NAMES") ;;
       1) missing="$missing $svc" ;;
-      2) bk_die "there are several $svc containers ($SVC_NAMES). $kept An interrupted \`up\` can leave two: find the one that is in use, remove the other (docker rm <name>, without -v), then run this again." ;;
+      2) bk_refuse_several_data "$svc" "$SVC_NAMES" ;;
       *) bk_die "could not ask docker for the $svc container. $kept" ;;
     esac
   done
@@ -282,175 +285,198 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   esac
   return 1
 }
-# Empty data volume check before anything is stopped (#4787). Docker mounts what postgres and minio would get via a
-# one-off probe container; a second read-only container checks whether the data directory has any entry except lost+found.
-BK_VOLUME_PROBE=''
-bk_volume_probe_cleanup() { # bk_volume_probe_cleanup [err-file]; keeps the name when docker cannot remove it, so on_exit tries again
-  [ -n "${BK_VOLUME_PROBE:-}" ] || return 0
-  docker rm -f -v "$BK_VOLUME_PROBE" >/dev/null 2>"${1:-/dev/null}" || return 1
-  BK_VOLUME_PROBE=''
-}
-bk_mount_inspect() { # bk_mount_inspect <container> <path> <err-file> -> "<type>|<name>|<source>"
-  docker inspect --format "{{range .Mounts}}{{if eq .Destination \"$2\"}}{{.Type}}|{{.Name}}|{{.Source}}{{end}}{{end}}" "$1" 2>"$3"
-}
-bk_mount_label() { # bk_mount_label "<type>|<name>|<source>" <path>
-  local spec="$1" path="$2" type rest name src
-  if [ -z "$spec" ]; then
-    printf 'no mounted volume or folder at %s' "$path"
-    return 0
-  fi
-  type="${spec%%|*}"; rest="${spec#*|}"
-  name="${rest%%|*}"; src="${rest#*|}"
-  case "$type" in
-    volume) [ -n "$name" ] && printf 'volume %s (%s)' "$name" "$path" || printf 'volume at %s' "$path" ;;
-    bind) [ -n "$src" ] && printf 'folder %s (%s)' "$src" "$path" || printf 'folder at %s' "$path" ;;
-    *) printf '%s mount at %s' "$type" "$path" ;;
+# Empty data volume check before anything is stopped (#4787). Reads what Compose resolved for postgres and minio via
+# node in the target backend image and mounts each volume or folder read-only without creating any container or volume.
+bk_mount_csv_kv() { local q='"' v="$2"; case "$v" in *[,[:space:]]*|*"$q"*) printf '"%s=%s"' "$1" "${v//$q/$q$q}" ;; *) printf '%s=%s' "$1" "$v" ;; esac; }
+bk_mount_desc() {
+  case "$1" in
+    volume) [ -n "${4:-}" ] && printf 'volume %s (subpath %s, %s)' "$3" "$4" "$2" || printf 'volume %s (%s)' "$3" "$2" ;;
+    unnamed) printf 'unnamed volume at %s' "$2" ;;
+    bind) printf 'folder %s (%s)' "$3" "$2" ;;
+    *) printf '%s mount at %s' "$1" "$2" ;;
   esac
+}
+BK_VOLCHECK_CTR='' # the container of the check that runs now; --rm does not remove one that a signal kept from starting
+BK_VOLCHECK_N=0
+bk_volcheck_name() { BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-volcheck-$$-$BK_VOLCHECK_N"; }
+bk_volcheck_cleanup() { # docker can finish creating it after its client was killed: tried again until docker names what it removed
+  local try
+  [ -n "$BK_VOLCHECK_CTR" ] || return 0
+  for try in 1 2 3 4; do
+    [ -z "$(docker rm -f "$BK_VOLCHECK_CTR" 2>/dev/null || true)" ] || return 0
+    [ "$try" -eq 4 ] || sleep 1
+  done
 }
 BK_MOUNT_STATE=''
-bk_read_mount_state() { # bk_read_mount_state <container> <image> <user> <path> <out-file> <err-file> -> sets BK_MOUNT_STATE to empty or nonempty
-  local ctr="$1" img="$2" user="$3" path="$4" out_file="$5" err_file="$6" ans=''
-  local -a user_args=()
-  BK_MOUNT_STATE=''
-  [ -z "$user" ] || user_args=(--user "$user")
-  # Foreground (no command substitution), so a signal during the read runs on_exit and cleans up the probe.
+bk_read_mount() { # <img-id> <svc> <volume|bind> <target> <source> <subpath> <ext> <drv> <vols-file> <out-file> -> BK_MOUNT_STATE=data|empty|file
+  local img="$1" svc="$2" kind="$3" target="$4" source="$5" subpath="$6" ext="$7" drv="$8" vols_file="$9" out_file="${10}"
+  local mount_arg desc ans owner
   # shellcheck disable=SC2016
-  docker run --rm --pull never --network none --security-opt label=disable --memory 64m \
-    ${user_args[@]+"${user_args[@]}"} --volumes-from "$ctr:ro" --entrypoint sh "$img" -c \
-    'p="$1"; [ -e "$p" ] || [ -L "$p" ] || { printf "empty\n"; exit 0; }; [ -d "$p" ] || { printf "nonempty\n"; exit 0; }; list="$(ls -A "$p")" || exit 1; if [ -z "$list" ] || [ "$list" = "lost+found" ]; then printf "empty\n"; else printf "nonempty\n"; fi' \
-    _ "$path" >"$out_file" 2>"$err_file" || return 1
+  local root_sh='p="$1"; [ -d "$p" ] || { printf "file\n"; exit 0; }; if list="$(ls -A "$p" 2>/dev/null)"; then [ -z "$list" ] || [ "$list" = "lost+found" ] && printf "empty\n" || printf "data\n"; exit 0; fi; owner="$(stat -c "%u:%g" "$p" 2>/dev/null)" || exit 1; case "$owner" in [0-9]*:[0-9]*) [ "$owner" != "0:0" ] && printf "owner %s\n" "$owner" && exit 0 ;; esac; exit 1'
+  # shellcheck disable=SC2016
+  local owner_sh='p="$1"; [ -d "$p" ] || { printf "file\n"; exit 0; }; list="$(ls -A "$p" 2>/dev/null)" || exit 1; [ -z "$list" ] || [ "$list" = "lost+found" ] && printf "empty\n" || printf "data\n"'
+  BK_MOUNT_STATE=''
+  desc="$(bk_mount_desc "$kind" "$target" "$source" "$subpath")"
+  if [ "$kind" = volume ] && ! grep -Fxq -- "$source" "$vols_file"; then
+    [ "$ext" != 1 ] || bk_die "could not check $svc ($target): external volume $source is missing on this host; nothing was stopped. Create or name an existing external volume, then run this again."
+    [ "$drv" != 1 ] || bk_die "could not check $svc ($target): volume $source uses a driver or driver_opts and does not exist yet; nothing was stopped. A volume with a driver or driver_opts must exist before the upgrade: create it or name the existing volume, then run this again."
+    BK_MOUNT_STATE=empty; return 0
+  fi
+  mount_arg="type=$kind,$(bk_mount_csv_kv source "$source"),target=/mnt/volcheck,readonly"
+  [ -z "$subpath" ] || mount_arg="$mount_arg,$(bk_mount_csv_kv volume-subpath "$subpath")"
+  bk_volcheck_name
+  if ! docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --security-opt label=disable --memory 64m --user 0:0 \
+    --mount "$mount_arg" --entrypoint sh "$img" -c "$root_sh" _ /mnt/volcheck </dev/null >"$out_file" 2>/dev/null; then
+    [ "$kind" = bind ] && bk_die "could not check $svc ($target): folder $source could not be read (it may not exist or its permissions do not allow reading); nothing was stopped. Check that the folder exists and is readable, then run this again."
+    bk_die "could not check $svc ($target): $desc could not be read; nothing was stopped. Check that the volume exists and its permissions allow reading, then run this again."
+  fi
   ans="$(cat "$out_file")"
   case "$ans" in
-    empty|nonempty) BK_MOUNT_STATE="$ans" ;;
-    *) return 1 ;;
+    owner\ [0-9]*:[0-9]*)
+      owner="${ans#owner }"
+      bk_volcheck_name
+      docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --security-opt label=disable --memory 64m --user "$owner" \
+        --mount "$mount_arg" --entrypoint sh "$img" -c "$owner_sh" _ /mnt/volcheck </dev/null >"$out_file" 2>/dev/null \
+        || bk_die "could not check $svc ($target): $desc could not be read as root or as its owner ($owner); nothing was stopped. Check its permissions, then run this again."
+      ans="$(cat "$out_file")" ;;
+  esac
+  BK_VOLCHECK_CTR=''
+  case "$ans" in
+    data|empty|file) BK_MOUNT_STATE="$ans" ;;
+    *) bk_die "could not check $svc ($target): $desc gave an unexpected answer; nothing was stopped." ;;
   esac
 }
-bk_volcheck_cannot() { # bk_volcheck_cannot <what> <err-file>
-  local what="$1" err_file="$2"
-  bk_volume_probe_cleanup || true
-  if [ -n "$err_file" ] && [ -s "$err_file" ]; then
-    bk_log "docker message while checking $what:"
-    sed 's/^/   /' "$err_file" >&2
-  fi
-  bk_die "could not check $what; nothing was stopped. Correct the cause (for example, a missing external volume or a missing image on this host), then run this again."
+BK_INST_TYPE=''
+BK_INST_SRC=''
+bk_find_inst_mount() { # <inst-file> <target> -> 0 if found (sets BK_INST_TYPE, BK_INST_SRC)
+  local t d s
+  BK_INST_TYPE=''; BK_INST_SRC=''
+  [ -s "$1" ] || return 1
+  while IFS=$'\x1f' read -r t d s; do
+    [ "$d" = "$2" ] || continue; BK_INST_TYPE="$t"; BK_INST_SRC="$s"; return 0
+  done <"$1"
+  return 1
 }
-bk_volcheck_refuse_empty() { # bk_volcheck_refuse_empty <svc> <path> <probe-desc> <installed-desc> <detail>
-  local svc="$1" path="$2" probe_desc="$3" inst_desc="$4" detail="$5"
+bk_volcheck_refuse_empty() { # <svc> <target> <wanted-desc> <installed-desc> <detail>
   local settings="${VOLUME_SETTINGS:-RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, or the volumes of a compose file or an override}"
-  bk_log "Data volume check for $svc ($path): target is empty ($probe_desc). $detail"
-  bk_log "   Installed $svc container currently uses: $inst_desc."
+  bk_log "Data volume check for $1 ($2): $5"
+  bk_log "   Configured target: $3."
+  bk_log "   Installed $1 container currently uses: $4."
   bk_log "   The volume settings ($settings) must name the volumes that were in use before this run."
-  bk_log "   Note: this check may have created the empty volume or folder if it did not exist yet; inspect it first and remove it yourself only if you are sure it is unused."
-  bk_die "the target data volume for $svc ($path) is empty; nothing was stopped. Fix the volume settings and run this again."
+  bk_die "the target data volume for $1 ($2) is empty; nothing was stopped. Fix the volume settings and run this again."
 }
-bk_check_data_volumes() { # bk_check_data_volumes <private-tmp-dir>: refuses before any stop when postgres or minio would get an empty volume
-  local tmp_dir="$1" svc path rc installed_id installed_name installed_img probe yml err_file
-  local probe_img probe_user probe_mount probe_type probe_vol probe_desc ans
-  local vols inst_user inst_mount inst_desc inst_state inst_ans
-  local BK_COMPOSE_PINS=''
+bk_check_data_volumes() { # <backend-image-id> <private-tmp-dir>: refuses before any stop when postgres or minio would get an empty volume
+  local img="$1" tmp_dir="$2" svc rc pg_id='' pg_name='' minio_id='' minio_name=''
+  local wanted_file="$tmp_dir/volcheck-wanted" vols_file="$tmp_dir/volcheck-volumes" out_file="$tmp_dir/volcheck-out"
+  local installed_id installed_name inst_sub default_target has_container was_started inst_file cvols_file inst_state t d s
+  local w_svc w_kind w_ext w_drv w_target w_src w_sub seen_default has_data first_target first_desc first_inst
+  local node_script='const c=JSON.parse(require("fs").readFileSync(0,"utf8")),vs=c.volumes||{},bad=s=>/[\r\n\x1f]/.test(s);for(const svc of["postgres","minio"]){for(const v of(c.services&&c.services[svc]&&c.services[svc].volumes)||[]){if(v.read_only)continue;let k="",ext=0,drv=0,src="",sub="";if(v.type==="volume"){if(v.source){k="volume";const d=vs[v.source]||{};src=d.name||v.source;ext=d.external?1:0;drv=(d.driver||(d.driver_opts&&Object.keys(d.driver_opts).length>0))?1:0;sub=(v.volume&&v.volume.subpath)||"";}else{k="unnamed";}}else if(v.type==="bind"){k="bind";src=v.source?require("path").posix.resolve("/",v.source):"";}else continue;const t=v.target?require("path").posix.resolve("/",v.target):"";if(!t||(k!=="unnamed"&&!src)||bad(t)||bad(src)||bad(sub))process.exit(2);process.stdout.write([svc,k,ext,drv,t,src,sub].join("\x1f")+"\n");}}'
+
   for svc in postgres minio; do
-    if [ "$svc" = postgres ]; then path='/var/lib/postgresql/data'; else path='/data'; fi
-    err_file="$tmp_dir/volcheck-$svc.err"
-    : >"$err_file"
-    rc=0
-    bk_service_container "$svc" 2>"$err_file" || rc=$?
+    rc=0; bk_service_container "$svc" 2>/dev/null || rc=$?
     case "$rc" in
-      0) installed_id="$SVC_ID"; installed_name="$SVC_NAMES"
-         installed_img="$(bk_container_image "$installed_id")" \
-           || bk_volcheck_cannot "the image of the installed $svc container $installed_name" '' ;;
-      1) installed_id=''; installed_name=''; installed_img='' ;;
-      2) continue ;; # several containers: bk_data_services_up refuses and names them
-      *) bk_volcheck_cannot "the $svc container (could not ask docker for the $svc container)" "$err_file" ;;
+      0) if [ "$svc" = postgres ]; then pg_id="$SVC_ID"; pg_name="$SVC_NAMES"; else minio_id="$SVC_ID"; minio_name="$SVC_NAMES"; fi ;;
+      1) ;;
+      2) bk_refuse_several_data "$svc" "$SVC_NAMES" ;;
+      *) bk_die "could not ask docker for the $svc container. Nothing was stopped or recreated." ;;
     esac
+  done
 
-    yml="$tmp_dir/volcheck-$svc.yml"
-    if [ -n "$installed_img" ]; then
-      printf 'services:\n  %s:\n    image: %s\n    pull_policy: never\n    networks: !reset {}\n' "$svc" "$installed_img" >"$yml"
+  # A folder and a target are written the way docker does it when it mounts them (a/link/../d is a/d): --mount looks for the folder before that.
+  # Pipe Compose JSON directly into node in the target backend image so secrets never touch disk, args or output.
+  rc=0
+  bk_volcheck_name
+  bk_dc config --format json 2>/dev/null \
+    | docker run --rm -i --name "$BK_VOLCHECK_CTR" --pull never --network none --memory 128m --entrypoint node "$img" -e "$node_script" \
+    >"$wanted_file" 2>/dev/null || rc=$?
+  BK_VOLCHECK_CTR=''
+  [ "$rc" -ne 2 ] || bk_die 'could not check the data volumes: a configured mount path or volume name contains a line break; nothing was stopped. Fix the volume setting and run this again.'
+  [ "$rc" -eq 0 ] || bk_die "could not check the data volumes: docker compose could not resolve the configuration; nothing was stopped. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+
+  docker volume ls --format '{{.Name}}' >"$vols_file" 2>/dev/null \
+    || bk_die 'could not check the data volumes: could not list docker volumes; nothing was stopped. Check that docker is reachable, then run this again.'
+
+  for svc in postgres minio; do
+    if [ "$svc" = postgres ]; then installed_id="$pg_id"; installed_name="$pg_name"; default_target='/var/lib/postgresql/data'
+    else installed_id="$minio_id"; installed_name="$minio_name"; default_target='/data'; fi
+    inst_file="$tmp_dir/volcheck-inst-$svc"; cvols_file="$tmp_dir/volcheck-cvols-$svc"; : >"$inst_file"
+    has_container=0; was_started=0
+    if [ -n "$installed_id" ]; then
+      has_container=1
+      docker inspect --format '{{.State.Status}} {{.State.StartedAt}}' "$installed_id" >"$out_file" 2>/dev/null \
+        || bk_die "could not check the $svc container $installed_name; nothing was stopped. Check that docker is reachable, then run this again."
+      inst_state="$(cat "$out_file")"
+      case "$inst_state" in 'created '*|*' 0001-01-01T00:00:00Z') was_started=0 ;; *) was_started=1 ;; esac
+      docker inspect --format '{{range .Mounts}}{{if and .RW (or (eq .Type "volume") (eq .Type "bind"))}}{{.Type}}{{"\u001f"}}{{.Destination}}{{"\u001f"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{"\n"}}{{end}}{{end}}' \
+        "$installed_id" >"$inst_file" 2>/dev/null \
+        || bk_die "could not check the mounts of the $svc container $installed_name; nothing was stopped. Check that docker is reachable, then run this again."
+      while IFS=$'\x1f' read -r t d s; do
+        [ -n "$t$d$s" ] || continue # docker ends the output with an empty line
+        case "$t" in volume|bind) [ -n "$d" ] && [ -n "$s" ] ;; *) false ;; esac \
+          || bk_die "could not check the mounts of the $svc container $installed_name (unsupported mount path); nothing was stopped."
+      done <"$inst_file"
+    fi
+
+    if [ "$was_started" -eq 1 ]; then
+      # Rule A: every wanted target where the installed container has data must still have data.
+      seen_default=0
+      while IFS=$'\x1f' read -r w_svc w_kind w_ext w_drv w_target w_src w_sub <&3; do
+        [ "$w_svc" = "$svc" ] || continue
+        [ "$w_target" != "$default_target" ] || seen_default=1
+        bk_find_inst_mount "$inst_file" "$w_target" || continue
+        inst_sub=''
+        if [ -n "$w_sub" ]; then # .Mounts does not name it; a docker that mounts a subpath knows the field
+          docker inspect --format '{{range .HostConfig.Mounts}}{{.Target}}{{"\u001f"}}{{with .VolumeOptions}}{{.Subpath}}{{end}}{{"\n"}}{{end}}' "$installed_id" >"$out_file" 2>/dev/null \
+            || bk_die "could not check the mounts of the $svc container $installed_name; nothing was stopped. Check that docker is reachable, then run this again."
+          while IFS=$'\x1f' read -r d s; do [ "${d%/}" != "$w_target" ] || inst_sub="$s"; done <"$out_file"
+        fi
+        bk_read_mount "$img" "$svc" "$BK_INST_TYPE" "$w_target" "$BK_INST_SRC" "$inst_sub" 0 0 "$vols_file" "$out_file"
+        [ "$BK_MOUNT_STATE" = data ] || continue
+        [ "$w_kind" != unnamed ] || continue
+        bk_read_mount "$img" "$svc" "$w_kind" "$w_target" "$w_src" "$w_sub" "$w_ext" "$w_drv" "$vols_file" "$out_file"
+        [ "$BK_MOUNT_STATE" = data ] || bk_volcheck_refuse_empty "$svc" "$w_target" \
+          "$(bk_mount_desc "$w_kind" "$w_target" "$w_src" "$w_sub")" "$(bk_mount_desc "$BK_INST_TYPE" "$w_target" "$BK_INST_SRC")" \
+          "The installed $svc container has data at $w_target, but the configured target is empty."
+      done 3<"$wanted_file"
+      if [ "$seen_default" -eq 0 ] && bk_find_inst_mount "$inst_file" "$default_target"; then
+        bk_read_mount "$img" "$svc" "$BK_INST_TYPE" "$default_target" "$BK_INST_SRC" '' 0 0 "$vols_file" "$out_file"
+        if [ "$BK_MOUNT_STATE" = data ]; then
+          docker inspect --format '{{range $k, $_ := .Config.Volumes}}{{$k}}{{"\n"}}{{end}}' "$installed_id" >"$cvols_file" 2>/dev/null \
+            || bk_die "could not check Config.Volumes of the $svc container $installed_name; nothing was stopped. Check that docker is reachable, then run this again."
+          grep -Fxq -- "$default_target" "$cvols_file" || bk_volcheck_refuse_empty "$svc" "$default_target" \
+            "no mounted volume or folder at $default_target" "$(bk_mount_desc "$BK_INST_TYPE" "$default_target" "$BK_INST_SRC")" \
+            "The installed $svc container has data at $default_target, but nothing is configured to mount there."
+        fi
+      fi
     else
-      printf 'services:\n  %s:\n    pull_policy: never\n    networks: !reset {}\n' "$svc" >"$yml"
-    fi || bk_volcheck_cannot "writing temporary compose file $yml for $svc" ''
-
-    probe="${PROJECT}-volcheck-${svc}-$$"
-    BK_VOLUME_PROBE="$probe"
-    BK_COMPOSE_PINS="$yml"
-    : >"$err_file"
-    if ! COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run -T --no-deps --name "$probe" --entrypoint true "$svc" </dev/null >/dev/null 2>"$err_file"; then
-      bk_volcheck_cannot "the $svc data volume ($path)" "$err_file"
-    fi
-    BK_COMPOSE_PINS=''
-
-    probe_img="$(bk_container_image "$probe")" \
-      || bk_volcheck_cannot "the image of the $svc probe container" ''
-    : >"$err_file"
-    probe_user="$(docker inspect --format '{{.Config.User}}' "$probe" 2>"$err_file")" \
-      || bk_volcheck_cannot "the user of the $svc probe container" "$err_file"
-    : >"$err_file"
-    probe_mount="$(bk_mount_inspect "$probe" "$path" "$err_file")" \
-      || bk_volcheck_cannot "the mount of the $svc probe container at $path" "$err_file"
-    probe_desc="$(bk_mount_label "$probe_mount" "$path")"
-
-    : >"$err_file"
-    bk_read_mount_state "$probe" "$probe_img" "$probe_user" "$path" "$tmp_dir/volcheck-$svc.out" "$err_file" \
-      || bk_volcheck_cannot "the contents of $svc at $path ($probe_desc)" "$err_file"
-    ans="$BK_MOUNT_STATE"
-
-    # A probe that stays would keep an unnamed volume, which would then look like a named one below.
-    : >"$err_file"
-    bk_volume_probe_cleanup "$err_file" \
-      || bk_volcheck_cannot "the $svc data volume ($path): the temporary container $probe could not be removed" "$err_file"
-
-    if [ "$ans" = nonempty ]; then
-      continue
-    fi
-
-    if [ -z "$installed_id" ]; then
-      bk_volcheck_refuse_empty "$svc" "$path" "$probe_desc" "none (no installed $svc container)" \
-        "There is no installed $svc container and the configured target is empty."
-    fi
-
-    # Unnamed volume: docker rm -v removed it, while `up` keeps the installed container's own volume.
-    probe_type="${probe_mount%%|*}"
-    probe_vol=''
-    if [ "$probe_type" = volume ]; then
-      probe_vol="${probe_mount#*|}"
-      probe_vol="${probe_vol%%|*}"
-    fi
-    if [ -n "$probe_vol" ]; then
-      : >"$err_file"
-      vols="$(docker volume ls --format '{{.Name}}' 2>"$err_file")" \
-        || bk_volcheck_cannot "whether the $svc probe volume still exists after cleanup" "$err_file"
-      if ! grep -Fxq -- "$probe_vol" <<<"$vols"; then
-        continue
+      # Rule B: no installed container or never started; at least one wanted target must have data.
+      has_data=0; first_target=''; first_desc=''; first_inst=''
+      while IFS=$'\x1f' read -r w_svc w_kind w_ext w_drv w_target w_src w_sub <&3; do
+        [ "$w_svc" = "$svc" ] || continue
+        if [ "$w_kind" = unnamed ]; then
+          if [ "$has_container" -eq 1 ] && bk_find_inst_mount "$inst_file" "$w_target"; then
+            bk_read_mount "$img" "$svc" "$BK_INST_TYPE" "$w_target" "$BK_INST_SRC" '' 0 0 "$vols_file" "$out_file"
+          else BK_MOUNT_STATE=empty; fi
+        else
+          bk_read_mount "$img" "$svc" "$w_kind" "$w_target" "$w_src" "$w_sub" "$w_ext" "$w_drv" "$vols_file" "$out_file"
+        fi
+        if [ "$BK_MOUNT_STATE" = data ]; then has_data=1; break
+        elif [ "$BK_MOUNT_STATE" = empty ] && [ -z "$first_target" ]; then
+          first_target="$w_target"; first_desc="$(bk_mount_desc "$w_kind" "$w_target" "$w_src" "$w_sub")"
+          [ "$has_container" -eq 1 ] && bk_find_inst_mount "$inst_file" "$w_target" && first_inst="$(bk_mount_desc "$BK_INST_TYPE" "$w_target" "$BK_INST_SRC")" || true
+        fi
+      done 3<"$wanted_file"
+      if [ "$has_data" -eq 0 ]; then
+        [ -n "$first_target" ] || { first_target="$default_target"; first_desc="no mounted volume or folder at $default_target"; }
+        if [ "$has_container" -eq 0 ]; then
+          bk_volcheck_refuse_empty "$svc" "$first_target" "$first_desc" "none (no installed $svc container)" \
+            "There is no installed $svc container and the configured target is empty."
+        else
+          bk_volcheck_refuse_empty "$svc" "$first_target" "$first_desc" "${first_inst:-no mounted volume or folder}" \
+            "The installed $svc container $installed_name was never started and the configured target is empty."
+        fi
       fi
     fi
-
-    : >"$err_file"
-    inst_user="$(docker inspect --format '{{.Config.User}}' "$installed_id" 2>"$err_file")" \
-      || bk_volcheck_cannot "the user of the installed $svc container $installed_name" "$err_file"
-    : >"$err_file"
-    inst_mount="$(bk_mount_inspect "$installed_id" "$path" "$err_file")" \
-      || bk_volcheck_cannot "the mount of the installed $svc container $installed_name at $path" "$err_file"
-    inst_desc="$(bk_mount_label "$inst_mount" "$path")"
-
-    : >"$err_file"
-    bk_read_mount_state "$installed_id" "$installed_img" "$inst_user" "$path" "$tmp_dir/volcheck-$svc.out" "$err_file" \
-      || bk_volcheck_cannot "the contents of the installed $svc container $installed_name at $path ($inst_desc)" "$err_file"
-    inst_ans="$BK_MOUNT_STATE"
-
-    if [ "$inst_ans" = nonempty ]; then
-      bk_volcheck_refuse_empty "$svc" "$path" "$probe_desc" "$inst_desc" \
-        "The installed $svc container has data at $path, but the configured target is empty."
-    fi
-
-    # Both target and installed container are empty at P: fine only when the installed container was started before.
-    : >"$err_file"
-    inst_state="$(docker inspect --format '{{.State.Status}} {{.State.StartedAt}}' "$installed_id" 2>"$err_file")" \
-      || bk_volcheck_cannot "the state of the installed $svc container $installed_name" "$err_file"
-    case "$inst_state" in
-      'created '*|*' 0001-01-01T00:00:00Z')
-        bk_volcheck_refuse_empty "$svc" "$path" "$probe_desc" "$inst_desc" \
-          "The installed $svc container $installed_name was never started and its target at $path is empty." ;;
-    esac
   done
 }
 # Read under the lock, before the stop. One question for the state, the name and the image, so the container that is started again and
