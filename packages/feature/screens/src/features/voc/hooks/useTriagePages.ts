@@ -52,6 +52,8 @@ export function useTriagePages(params: UseVocListParams) {
     isSuccess: first.isSuccess && !more.isError,
     isError: first.isError || more.isError,
     isFetching: first.isFetching || more.isFetching,
+    // A later page that waits for the network has not answered either.
+    fetchStatus: first.fetchStatus === 'idle' ? more.fetchStatus : first.fetchStatus,
     hasMore,
     morePending: more.isFetching,
     moreError: more.isError,

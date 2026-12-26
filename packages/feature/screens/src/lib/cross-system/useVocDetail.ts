@@ -2,7 +2,7 @@ import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQu
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
 import { fetchVocDetail } from './fetchVocDetail';
 import type { VocDetailResult } from './vocDetailSchema';
-import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists } from './vocListRemoval';
+import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, markVocRead, removeVocFromLists } from './vocListRemoval';
 
 export type { VocDetailResult };
 
@@ -18,6 +18,7 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
       // metadata and pass ifNoneMatch; handle 304 by returning cached data.
       // Skipped for #20 per plan; contract is in place.
       const answer = await fetchVocDetail(id, signal);
+      if (!signal.aborted && 'title' in answer) markVocRead(client, id);
       // A summary (no title) means that the record is outside the read scope of the operator lists.
       // Run list removal once the query's own promise settles (`setData(answer)` has already committed
       // and the retryer is resolved), so swapping a consumer panel to the summary view cannot trigger

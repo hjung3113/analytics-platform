@@ -33,9 +33,10 @@ import {
 } from '../../../../ui/index';
 import { type AvatarUser, RowSelectionBar, UserAvatar, UserChip, cn } from '@ap/ui';
 import { Paperclip } from 'lucide-react';
-import type * as React from 'react';
+import * as React from 'react';
 
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -100,6 +101,8 @@ export function VocRow({
   areaName,
   className,
 }: VocRowProps) {
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  useFocusHandOver(rowRef);
   const ownerMissing = voc.owner_user_id === null && voc.owner_team_id === null;
   const showIdentities = permissionLimited !== true && !reporterView;
   const metadataItemClass = showIdentityColumns
@@ -137,6 +140,7 @@ export function VocRow({
 
   return (
     <div
+      ref={rowRef}
       role="row"
       aria-selected={selected}
       data-list-row=""

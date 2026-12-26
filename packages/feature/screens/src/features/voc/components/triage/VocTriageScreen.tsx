@@ -8,6 +8,7 @@
 // C3.2: the screen controller passes optimisticRemove + optimisticRestore
 // into TriagePanel so the panel can drive queue side-effects on mutation.
 
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { CreateFindingModal } from '../../../cross-system/create-finding/CreateFindingModal';
 import { PublicUpdateComposer } from '../detail/PublicUpdateComposer';
 import { VocHeaderActions } from '../detail/DetailHeader';
@@ -25,6 +26,7 @@ import {
   DetailPanelFullscreenContext,
   DetailPanelFullscreenToggle,
   DetailPanelReadingColumn,
+  cn,
   Button,
   Dialog,
   DialogContent,
@@ -102,6 +104,16 @@ interface PublicUpdateSession {
   dismissUndo: () => void;
   composer: PublicUpdateComposerState | null;
   discardConfirmationOpen: boolean;
+}
+
+/** Draws no box of its own. Hands the focus to the panel frame when its content goes away with it. */
+function FocusHandOver({ returnFocus, children }: {
+  returnFocus: React.RefObject<HTMLElement | null>;
+  children: React.ReactNode;
+}): React.ReactElement {
+  const ref = useRef<HTMLDivElement>(null);
+  useFocusHandOver(ref, returnFocus);
+  return <div ref={ref} className="contents">{children}</div>;
 }
 
 export function VocTriageScreen({
@@ -265,16 +277,26 @@ export function VocTriageScreen({
     queueContext: queueContext ?? activeTab,
     queueSettled: queueSettled === true,
   });
-  const cachedSelected =
-    selectedId !== null ? queryClient.getQueryData<VocDetailResult>(['voc', selectedId]) : undefined;
-  const hasCachedSelectedSummary = cachedSelected !== undefined && !('title' in cachedSelected);
-  const selectedDetailQuery = useVocDetail(hasCachedSelectedSummary ? selectedId : null);
+  // The VOC whose panel is on screen: the selected one, or the first of the queue. If that first one answers with a summary and leaves the
+  // queue, its panel stays until the person selects another VOC or the queue context changes.
+  const shownContext = queueContext ?? activeTab;
+  const holdsSummary = (id: string): boolean => {
+    const cached = queryClient.getQueryData<VocDetailResult>(['voc', id]);
+    return cached !== undefined && !('title' in cached);
+  };
+  const [firstShown, setFirstShown] = useState<{ id: string; context: string } | null>(null);
+  const keepsFirst = firstShown !== null && firstShown.context === shownContext && holdsSummary(firstShown.id);
+  const firstId = selectedId !== null ? null : keepsFirst ? firstShown.id : (selectedVoc?.id ?? null);
+  if (firstId !== (firstShown?.id ?? null) || (firstShown !== null && firstShown.context !== shownContext)) {
+    setFirstShown(firstId === null ? null : { id: firstId, context: shownContext });
+  }
+  const shownId = selectedId ?? firstId;
+  const shownDetailQuery = useVocDetail(shownId !== null && holdsSummary(shownId) ? shownId : null);
   const selectedSummary: VocSummaryEnvelope | null =
-    selectedId !== null &&
-    selectedDetailQuery.data !== undefined &&
-    !('title' in selectedDetailQuery.data)
-      ? selectedDetailQuery.data
+    shownId !== null && shownDetailQuery.data !== undefined && !('title' in shownDetailQuery.data)
+      ? shownDetailQuery.data
       : null;
+  const panelFrameRef = useRef<HTMLDivElement>(null);
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -558,64 +580,59 @@ export function VocTriageScreen({
           </div>
         )}
 
-        {/* Right: summary view when the selected VOC answered with a summary and left the queue */}
-        {selectedSummary !== null && (
+        {/* Right: the detail panel, or the summary view when the VOC on screen answered with a summary. One frame for both, so that it can
+            take the focus when the control that had it goes away with the other content. */}
+        {(selectedSummary !== null || selectedVoc !== null) && (
           <div
-            className={
-              isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'
-            }
+            ref={panelFrameRef}
+            tabIndex={-1}
+            className={cn(
+              'outline-hidden',
+              isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0',
+            )}
           >
             <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
               <DetailPanelReadingColumn data-testid="triage-panel-column">
-                <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
-                  <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
-                    <span className="font-mono text-xs text-text-muted tabular-nums">
-                      {selectedSummary.display_id}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      <VocHeaderActions
-                        vocId={selectedSummary.id}
-                        displayId={selectedSummary.display_id}
-                      />
-                      <DetailPanelFullscreenToggle />
+                {selectedSummary !== null ? (
+                  <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
+                    <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
+                      <span className="font-mono text-xs text-text-muted tabular-nums">
+                        {selectedSummary.display_id}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <VocHeaderActions
+                          vocId={selectedSummary.id}
+                          displayId={selectedSummary.display_id}
+                        />
+                        <DetailPanelFullscreenToggle />
+                      </div>
                     </div>
+                    <SummaryPermissionBody data={selectedSummary} />
                   </div>
-                  <SummaryPermissionBody data={selectedSummary} />
-                </div>
-              </DetailPanelReadingColumn>
-            </DetailPanelFullscreenContext.Provider>
-          </div>
-        )}
-
-        {/* Right: detail panel (always rendered when queue non-empty) */}
-        {selectedSummary === null && selectedVoc !== null && (
-          <div
-            className={
-              isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'
-            }
-          >
-            <DetailPanelFullscreenContext.Provider value={{ expanded: isFullscreen, toggle }}>
-              <DetailPanelReadingColumn data-testid="triage-panel-column">
-                <TriagePanel
-                  voc={selectedVoc}
-                  serverReviewPostponedAt={serverReviewPostponedAt}
-                  onAct={handleAct}
-                  onConfirmSuccess={handleConfirmSuccess}
-                  onUndoConfirm={handleUndoConfirm}
-                  onOptimisticRemove={(id, input) => {
-                    setPendingFocus(null);
-                    handleOptimisticRemove(id, input);
-                  }}
-                  onOptimisticPostpone={(id, input) => {
-                    setPendingFocus(null);
-                    handleOptimisticPostpone(id, input);
-                  }}
-                  onMutationFailure={handleSelectVoc}
-                  onQueueOutcome={handleQueueOutcome}
-                  onOptimisticRollback={handleOptimisticRollback}
-                  onOptimisticRestore={handleOptimisticRestore}
-                  {...(onProcessed !== undefined ? { onProcessed } : {})}
-                />
+                ) : selectedVoc !== null ? (
+                  <FocusHandOver returnFocus={panelFrameRef}>
+                    <TriagePanel
+                      voc={selectedVoc}
+                      serverReviewPostponedAt={serverReviewPostponedAt}
+                      onAct={handleAct}
+                      onConfirmSuccess={handleConfirmSuccess}
+                      onUndoConfirm={handleUndoConfirm}
+                      onOptimisticRemove={(id, input) => {
+                        setPendingFocus(null);
+                        handleOptimisticRemove(id, input);
+                      }}
+                      onOptimisticPostpone={(id, input) => {
+                        setPendingFocus(null);
+                        handleOptimisticPostpone(id, input);
+                      }}
+                      onMutationFailure={handleSelectVoc}
+                      onQueueOutcome={handleQueueOutcome}
+                      onOptimisticRollback={handleOptimisticRollback}
+                      onOptimisticRestore={handleOptimisticRestore}
+                      {...(onProcessed !== undefined ? { onProcessed } : {})}
+                    />
+                  </FocusHandOver>
+                ) : null}
               </DetailPanelReadingColumn>
             </DetailPanelFullscreenContext.Provider>
           </div>

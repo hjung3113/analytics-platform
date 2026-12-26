@@ -1,6 +1,6 @@
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
-import { type QueryClient } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { type QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -30,6 +30,7 @@ import { createFeatureQueryClient } from '../../../../lib/query/query-client';
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
 import { PublicVocListScreen } from '../../components/public/PublicVocListScreen';
 import { TriageScreen } from '../../components/triage/TriageScreen';
+import { useTriagePages } from '../../hooks/useTriagePages';
 import { InboxScreen } from '../InboxScreen';
 
 const MS_A = '10000000-0000-4000-8000-000000000001';
@@ -794,4 +795,214 @@ describe('request counts for one detail refusal across mounted and hidden lists'
       expect(afterRemount.filter((r) => r.url.pathname === '/vocs' && r.url.searchParams.get('view') === 'my')).toHaveLength(1);
     });
   });
+});
+
+const rereadDetail = (id: string) => act(async () => {
+  await client.refetchQueries({ queryKey: ['voc', id], exact: true });
+});
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+const twoRows = (hasMore = false) =>
+  json({ items: [listRow(VOC_1, '첫 번째 VOC'), listRow(VOC_2, '두 번째 VOC')], page: hasMore ? { has_more: true, cursor: 'c2' } : { has_more: false } });
+const VOC_3 = '10000000-0000-4000-8000-000000000103';
+
+describe('a page the cache has let go does not draw the removed row again', () => {
+  it('triage keeps the row out after the pin read failed and the older list left the cache', async () => {
+    let refused = false;
+    installTransport({
+      triage: (url) =>
+        url.searchParams.get('pin_voc_id') === VOC_2 ? json({ code: 'internal.unavailable', message: 'busy' }, 503) : twoRows(),
+      detail: (id) =>
+        refused ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC')),
+    });
+    mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const queue = await screen.findByRole('tabpanel');
+    await within(queue).findByText('두 번째 VOC');
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_2 }));
+    await screen.findByText('두 번째 VOC 본문');
+    await waitFor(() =>
+      expect(client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] }).some((query) => query.state.status === 'error')).toBe(true),
+    );
+    expect(within(queue).getByText('두 번째 VOC')).toBeInTheDocument();
+    act(() => {
+      for (const query of client.getQueryCache().findAll({ queryKey: ['vocs', 'triage'] })) {
+        if (query.getObserversCount() === 0) client.getQueryCache().remove(query);
+      }
+    });
+
+    refused = true;
+    await rereadDetail(VOC_2);
+    await waitFor(() => expect(screen.queryByText('두 번째 VOC')).toBeNull());
+  });
+});
+
+describe('triage keeps the VOC it showed first when that one answers with a summary', () => {
+  it.each([
+    ['with a sibling', [listRow(VOC_2, '두 번째 VOC')]],
+    ['without a sibling', []],
+  ])('%s, until the person selects another', async (_name, rest) => {
+    let summaryMode = false;
+    installTransport({
+      triage: () => json({ items: summaryMode ? rest : [listRow(VOC_1, '첫 번째 VOC'), ...rest], page: { has_more: false } }),
+      detail: (id) => json(id === VOC_1 && summaryMode ? summaryEnvelope(VOC_1) : detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC')),
+    });
+    mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
+    const queue = await screen.findByRole('tabpanel');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    summaryMode = true;
+    await rereadDetail(VOC_1);
+    await waitFor(() => expect(within(queue).queryByText('첫 번째 VOC')).toBeNull());
+    await settle();
+    expect(within(screen.getByTestId('triage-panel-column')).getByText('VOC-101')).toBeInTheDocument();
+    expect(requestedUrls.filter((r) => r.url.pathname === `/vocs/${VOC_2}`)).toHaveLength(0);
+
+    if (rest.length === 0) return;
+    fireEvent.click(within(queue).getByText('두 번째 VOC'));
+    await screen.findByText('두 번째 VOC 본문');
+    expect(within(screen.getByTestId('triage-panel-column')).queryByText('VOC-101')).toBeNull();
+    // The held VOC does not come back when the selection is cleared again.
+    act(() => setSearch({ view: 'triage', tab: 'untriaged', managedSystem: MS_A }));
+    await settle();
+    expect(within(screen.getByTestId('triage-panel-column')).queryByText('VOC-101')).toBeNull();
+  });
+});
+
+describe('a read somebody waits for still arrives after a row was removed', () => {
+  it('the first public list read ends with rows and without the removed one', async () => {
+    const firstRead = deferred<Response>();
+    let refused = false;
+    installTransport({
+      publicList: () => firstRead.promise,
+      detail: (id) => (refused ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, '첫 번째 VOC'))),
+    });
+    mountScreen(
+      <>
+        <PublicVocListScreen query={{ q: '', mine: false, systemId: null }} onQueryChange={() => undefined} selectedId={null} onSelect={() => undefined} />
+        <VocDetailPanel vocId={VOC_1} onClose={() => undefined} />
+      </>,
+    );
+    await screen.findByText('첫 번째 VOC 본문');
+    refused = true;
+    await rereadDetail(VOC_1);
+    await act(async () => {
+      firstRead.resolve(json({ items: [publicRow(VOC_1, '첫 번째 VOC'), publicRow(VOC_2, '두 번째 VOC')], page: { has_more: false } }));
+    });
+    expect(await screen.findByText('두 번째 VOC')).toBeInTheDocument();
+    expect(screen.queryByText('첫 번째 VOC')).toBeNull();
+  });
+
+  it.each(['inbox', 'triage', 'public'] as const)('%s: the page asked for with the button arrives', async (view) => {
+    const nextPage = deferred<Response>();
+    let refused = false;
+    let nextCalls = 0;
+    const list: Responder = (url) => {
+      const row = view === 'public' ? publicRow : listRow;
+      const page = (id: string, title: string) => json({ items: [row(id, title)], page: { has_more: false } });
+      if (url.searchParams.get('cursor') === 'c2') {
+        nextCalls += 1;
+        return nextCalls === 1 ? nextPage.promise : page(VOC_3, '세 번째 VOC');
+      }
+      return view === 'public'
+        ? json({ items: [publicRow(VOC_1, '첫 번째 VOC'), publicRow(VOC_2, '두 번째 VOC')], page: { has_more: true, cursor: 'c2' } })
+        : refused
+          ? json({ items: [listRow(VOC_2, '두 번째 VOC')], page: { has_more: true, cursor: 'c2' } })
+          : twoRows(true);
+    };
+    installTransport({
+      inbox: list, triage: list, publicList: list,
+      detail: (id) => (refused && id === VOC_1 ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, '첫 번째 VOC'))),
+    });
+    const detail = <VocDetailPanel vocId={VOC_1} onClose={() => undefined} />;
+    if (view === 'triage') mountScreen(<TriageScreen />, { view, tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    else if (view === 'inbox') mountScreen(<><InboxScreen view="inbox" renderDetail={() => null} />{detail}</>, { view, tab: 'untriaged', selected: VOC_1 });
+    else mountScreen(<><PublicVocListScreen query={{ q: '', mine: false, systemId: null }} onQueryChange={() => undefined} selectedId={null} onSelect={() => undefined} />{detail}</>);
+    await screen.findByText('첫 번째 VOC 본문');
+    fireEvent.click(await screen.findByRole('button', { name: /더 (보기|불러오기)/ }));
+    await waitFor(() => expect(nextCalls).toBe(1));
+
+    refused = true;
+    await rereadDetail(VOC_1);
+    await act(async () => {
+      nextPage.resolve(json({ items: [view === 'public' ? publicRow(VOC_3, '세 번째 VOC') : listRow(VOC_3, '세 번째 VOC')], page: { has_more: false } }));
+    });
+    expect(await screen.findByText('세 번째 VOC')).toBeInTheDocument();
+    await settle();
+    expect(screen.getByText('세 번째 VOC')).toBeInTheDocument();
+    expect(screen.queryByText('첫 번째 VOC')).toBeNull();
+  });
+});
+
+describe('focus stays in the screen when the element that had it leaves with the VOC', () => {
+  it.each(['triage row', 'triage panel', 'inbox row'] as const)('%s', async (place) => {
+    let summaryMode = false;
+    const list = () => (summaryMode ? json({ items: [listRow(VOC_2, '두 번째 VOC')], page: { has_more: false } }) : twoRows());
+    installTransport({
+      triage: list, inbox: list,
+      detail: (id) => json(summaryMode ? summaryEnvelope(id) : detailEnvelope(id, '첫 번째 VOC')),
+    });
+    if (place === 'inbox row') {
+      mountScreen(<><InboxScreen view="inbox" renderDetail={() => null} /><VocDetailPanel vocId={VOC_1} onClose={() => undefined} /></>, { view: 'inbox', tab: 'untriaged', selected: VOC_1 });
+    } else {
+      mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    }
+    await screen.findByText('첫 번째 VOC 본문');
+    const listBox = place === 'inbox row' ? screen.getByRole('region', { name: 'VOC 목록' }) : screen.getByRole('tabpanel');
+    const row = (await within(listBox).findByText('첫 번째 VOC')).closest<HTMLElement>('[data-list-row]');
+    const focused = place === 'triage panel' ? within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: /확정/ }) : row;
+    focused?.focus();
+    expect(document.activeElement).toBe(focused);
+
+    summaryMode = true;
+    await rereadDetail(VOC_1);
+    await waitFor(() => expect(within(listBox).queryByText('첫 번째 VOC')).toBeNull());
+    await settle();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.getAttribute('tabindex')).toBe('-1');
+  });
+});
+
+describe('a list that keeps naming a VOC whose detail is refused', () => {
+  it('is asked again once, and once more only after the detail answered in full', async () => {
+    let refused = true;
+    installTransport({
+      triage: () => twoRows(),
+      detail: (id) =>
+        refused && id === VOC_1 ? json({ code: 'permission.denied', message: 'forbidden' }, 403) : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC')),
+    });
+    const lists = () => requestedUrls.filter((r) => r.url.searchParams.get('view') === 'triage').length;
+    mountScreen(<TriageScreen />, { view: 'triage', tab: 'untriaged', managedSystem: MS_A });
+    await screen.findByText('두 번째 VOC 본문');
+    await settle();
+    expect(lists()).toBe(2);
+    expect(within(screen.getByRole('tabpanel')).queryByText('첫 번째 VOC')).toBeNull();
+
+    refused = false;
+    await act(async () => { await client.refetchQueries({ queryKey: ['vocs', 'triage'] }); });
+    await screen.findByText('첫 번째 VOC 본문');
+    expect(lists()).toBe(3);
+    refused = true;
+    await rereadDetail(VOC_1);
+    await settle();
+    expect(lists()).toBe(4);
+  });
+});
+
+it('a later triage page that waits for the network counts as unanswered', async () => {
+  installTransport({ triage: (url) => (url.searchParams.has('cursor') ? json({ items: [listRow(VOC_3, '세 번째 VOC')], page: { has_more: false } }) : twoRows(true)) });
+  const { result } = renderHook(() => useTriagePages({ view: 'triage', managedSystemId: MS_A, tab: 'untriaged' }), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.hasMore).toBe(true));
+  act(() => result.current.loadMore());
+  await waitFor(() => expect(result.current.data?.items).toHaveLength(3));
+  try {
+    act(() => {
+      onlineManager.setOnline(false);
+      void client.refetchQueries({ queryKey: ['vocs', 'triage', 'more'] });
+    });
+    await waitFor(() => expect(result.current.fetchStatus).toBe('paused'));
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+  await waitFor(() => expect(result.current.fetchStatus).toBe('idle'));
 });

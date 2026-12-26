@@ -1,6 +1,7 @@
 import { Button, Callout } from '@ap/ui';
 import { TriangleAlert } from 'lucide-react';
 import * as React from 'react';
+import { useFocusHandOver } from './useFocusHandOver';
 
 export interface RereadFailure {
   /** Failures so far: a further one is announced again. */
@@ -8,15 +9,6 @@ export interface RereadFailure {
   /** A read that failed is running again. */
   retrying: boolean;
   onRetry: () => void;
-}
-
-/** Without a scroll: the person stays where they are reading. */
-function focusReturnTarget(
-  returnFocus: React.RefObject<HTMLElement | null> | undefined,
-  button: HTMLButtonElement,
-): void {
-  const target = returnFocus ? returnFocus.current : button.closest<HTMLElement>('[tabindex="-1"]');
-  target?.focus({ preventScroll: true });
 }
 
 /** The one «다시 시도» of a failed detail read. It keeps its focus while the read runs, asks once, and hands focus back if it unmounts while focused. */
@@ -39,13 +31,7 @@ export function ReadAgainButton({
     },
     [ref],
   );
-  React.useLayoutEffect(() => {
-    const button = buttonRef.current;
-    // Runs before the button leaves the document, so it still has the focus and its ancestors here.
-    return () => {
-      if (button !== null && button === document.activeElement) focusReturnTarget(returnFocus, button);
-    };
-  }, [returnFocus]);
+  useFocusHandOver(buttonRef, returnFocus);
 
   return (
     <Button

@@ -146,42 +146,66 @@ function stripVocFromQuery(query: Query, normalizedId: string): boolean {
   return false;
 }
 
-/**
- * Removes one VOC's row from cached queries in `families` without cancelling or invalidating them.
- * If a read is already under way, reapplies the removal when that read settles so a stale snapshot
- * cannot restore the row while preserving in-flight load-more and freshness metadata.
- * Used by the public-detail refusal path, which already enforces the public access rule directly.
- */
-export function stripVocFromCachedLists(
-  client: QueryClient,
-  vocId: string,
-  families: ReadonlyArray<QueryKey>,
-): void {
-  const normalizedId = vocId.toLowerCase();
-  const cache = client.getQueryCache();
-  const seen = new Set<Query>();
-  for (const queryKey of families) {
-    for (const query of cache.findAll({ queryKey })) {
-      if (seen.has(query)) continue;
-      seen.add(query);
-      stripVocFromQuery(query, normalizedId);
-      const inflight = query.state.fetchStatus !== 'idle' ? query.promise : undefined;
-      if (!inflight) continue;
-      const reapply = () => {
-        if (query.promise === inflight && cache.get(query.queryHash) === query) {
-          stripVocFromQuery(query, normalizedId);
-        }
-      };
-      void inflight.then(reapply, reapply);
-    }
-  }
+function cachedLists(client: QueryClient, families: ReadonlyArray<QueryKey>): Query[] {
+  return [...new Set(families.flatMap((queryKey) => client.getQueryCache().findAll({ queryKey })))];
 }
 
 /**
- * Removes one VOC's row from every cached list query in `families` (both paged `pages[].items` and plain `{ items }` shapes),
- * ends any running read of those lists without reverting the stripped state, and asks each visible non-public list once more
- * inside a single `notifyManager.batch`. Hidden lists and public lists are marked stale without fetching now so their next mount
- * asks the server. Does nothing when no list in `families` holds the row or has a running read.
+ * Takes the row out now, and once more when a read that is already running ends, because that answer may be older than the removal. The read
+ * itself goes on: a first page or a «더 불러오기» press that somebody waits for still arrives. `afterRead` runs in the same microtask as the
+ * second removal, before a list is drawn: with `true` when the list holds the answer of that read, with `false` when the read failed or was
+ * cancelled, which can bring back the rows from before it. A read that began after the removal is left alone.
+ */
+function stripNowAndAfterRead(client: QueryClient, query: Query, normalizedId: string, afterRead?: (answered: boolean) => void): boolean {
+  stripVocFromQuery(query, normalizedId);
+  const running = query.state.fetchStatus !== 'idle' ? query.promise : undefined;
+  if (running === undefined) return false;
+  const isCached = () => client.getQueryCache().get(query.queryHash) === query;
+  void running.then(
+    () => {
+      if (query.promise !== running || !isCached()) return;
+      stripVocFromQuery(query, normalizedId);
+      afterRead?.(true);
+    },
+    () => {
+      if (!isCached()) return;
+      stripVocFromQuery(query, normalizedId);
+      afterRead?.(false);
+    },
+  );
+  return true;
+}
+
+/**
+ * Removes one VOC's row from the cached lists in `families` without asking the server again.
+ * Used by the public-detail refusal path, which already enforces the public access rule directly.
+ */
+export function stripVocFromCachedLists(client: QueryClient, vocId: string, families: ReadonlyArray<QueryKey>): void {
+  for (const query of cachedLists(client, families)) stripNowAndAfterRead(client, query, vocId.toLowerCase());
+}
+
+/** The VOCs whose removal has already asked the lists again, by lower-case ID. */
+const askedFor = new WeakMap<QueryClient, Set<string>>();
+
+/** The detail of this VOC answered in full: a later removal of it asks the lists again. */
+export function markVocRead(client: QueryClient, vocId: string): void {
+  askedFor.get(client)?.delete(vocId.toLowerCase());
+}
+
+/** Whether a removal of this VOC may ask. A list that keeps naming a VOC whose detail is refused would otherwise be asked without end. */
+function mayAskFor(client: QueryClient, normalizedId: string): boolean {
+  const asked = askedFor.get(client) ?? new Set<string>();
+  askedFor.set(client, asked);
+  if (asked.has(normalizedId)) return false;
+  asked.add(normalizedId);
+  return true;
+}
+
+/**
+ * Removes one VOC's row from the cached lists in `families`, then asks the server once: a visible operator or `my` list is read again, after
+ * the read it may be running. A hidden list and a public list are marked stale and ask on their next mount. A list whose running read fails
+ * is not asked again; it shows that failure and its own retry. A further removal of the same VOC, with no full detail in between, only takes
+ * the row out and marks the lists stale.
  */
 export function removeVocFromLists(
   client: QueryClient,
@@ -189,55 +213,34 @@ export function removeVocFromLists(
   families: ReadonlyArray<QueryKey> = ALL_VOC_LIST_FAMILIES,
 ): void {
   const normalizedId = vocId.toLowerCase();
-  const cache = client.getQueryCache();
-  const seen = new Set<Query>();
-  const affected: Query[] = [];
+  const lists = cachedLists(client, families);
+  const affected = lists.filter((query) => hasVocInQuery(query, normalizedId) || query.state.fetchStatus !== 'idle');
 
-  for (const queryKey of families) {
-    for (const query of cache.findAll({ queryKey })) {
-      if (seen.has(query)) continue;
-      seen.add(query);
-      if (hasVocInQuery(query, normalizedId) || query.state.fetchStatus !== 'idle') {
-        affected.push(query);
-      }
+  const mayAsk = affected.length > 0 && mayAskFor(client, normalizedId);
+  const askAgain = (query: Query) => {
+    query.invalidate();
+    if (mayAsk && !isPublicQuery(query) && query.getObserversCount() > 0 && !query.isDisabled()) {
+      void query.fetch().catch(() => undefined);
     }
-  }
-
-  if (affected.length === 0) return;
-
-  const affectedFamilies = new Set<VocListRevisionFamily>();
-  let hasNonPublicAffected = false;
+  };
 
   notifyManager.batch(() => {
     for (const query of affected) {
-      stripVocFromQuery(query, normalizedId);
-      if (query.state.fetchStatus !== 'idle') {
-        // Silent cancel aborts the in-flight read without reverting to `#revertState`, so the
-        // stripped row stays gone and the stale read cannot clear `isInvalidated` on settlement.
-        void query.cancel({ silent: true });
-        query.setState({ fetchStatus: 'idle' });
-      }
-      query.invalidate();
-
-      const publicList = isPublicQuery(query);
-      if (!publicList) {
-        hasNonPublicAffected = true;
-        const family = revisionFamilyOf(query);
-        if (family !== null) affectedFamilies.add(family);
-        if (query.getObserversCount() > 0 && !query.isDisabled()) {
-          void query.fetch().catch(() => undefined);
-        }
-      }
+      const reading = stripNowAndAfterRead(client, query, normalizedId, (answered) => {
+        if (answered) askAgain(query);
+        else if (query.state.data !== undefined) query.invalidate();
+      });
+      if (!reading) askAgain(query);
     }
 
-    // Every cached list has lost the row by now; only the ones out of reach keep an older mark.
-    for (const family of affectedFamilies) {
+    // Every cached list has lost the row by now. A list the cache has let go cannot be reached, whether or not another list holds the row,
+    // so its older mark is what keeps a retained page from drawing the row again.
+    for (const family of ['inbox', 'triage', 'my'] as const) {
+      if (!families.some((key) => key[1] === family)) continue;
       notifyVocListRemoval(client, family, () => {
-        for (const query of cache.findAll({ queryKey: ['vocs', family] })) markVocListAnswer(client, query);
+        for (const query of client.getQueryCache().findAll({ queryKey: ['vocs', family] })) markVocListAnswer(client, query);
       });
     }
-    if (hasNonPublicAffected) {
-      invalidateNavCounts(client);
-    }
+    if (mayAsk && affected.some((query) => !isPublicQuery(query))) invalidateNavCounts(client);
   });
 }
