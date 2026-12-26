@@ -28,6 +28,7 @@
   --color-chart-status-warn: rgb(var(--chart-status-warn));
   --color-chart-status-critical: rgb(var(--chart-status-critical));
   --color-chart-remainder: rgb(var(--chart-remainder));
+  --color-chart-selection-outline: rgb(var(--chart-selection-outline));
   --color-chart-grid: rgb(var(--chart-grid));
   --color-icon-blue-soft: rgb(var(--icon-blue-soft));
   --color-icon-teal-soft: rgb(var(--icon-teal-soft));

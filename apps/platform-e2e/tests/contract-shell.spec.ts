@@ -24,6 +24,14 @@ async function expectContextBounds(page: Page) {
     expect(box!.x + box!.width).toBeLessThanOrEqual(row!.x + row!.width);
   }
 }
+/** Opens the personal settings window from the user menu and waits for its items. */
+async function openPersonalSettings(page: Page) {
+  await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click();
+  await page.getByRole('menuitem', { name: '개인 설정' }).click();
+  const settings = page.getByRole('dialog', { name: '개인 설정' });
+  await expect(settings.getByRole('radiogroup', { name: '언어' })).toBeVisible();
+  return settings;
+}
 async function overflowCount(page: Page) {
   const trigger = contextBar(page).getByRole('button', { name: /^조건 \d+개 더 보기$/ });
   return await trigger.count() ? Number((await trigger.innerText()).slice(1)) : 0;
@@ -1066,27 +1074,39 @@ test.describe('전역 기능 자리 (ADR-0070, 06 §9.1·§10)', () => {
     await expect.poll(() => new URL(page.url()).pathname).toBe('/permission-requests');
   });
 
-  test('사용자 메뉴의 언어 항목이 화면 언어를 바꾼다', async ({ page }) => {
+  test('사용자 메뉴의 개인 설정 창에서 화면 언어를 바꾼다', async ({ page }) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
-    const rail = page.getByRole('navigation', { name: '시스템 레일' });
-    await rail.getByRole('button', { name: '사용자 메뉴' }).click();
-    await page.getByRole('menuitem', { name: /^언어/ }).click();
+    const korean = await openPersonalSettings(page);
+    await korean.getByRole('radiogroup', { name: '언어' }).getByRole('radio', { name: 'English' }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
-    await page.getByRole('menuitem', { name: /^Language/ }).click();
+    const english = page.getByRole('dialog', { name: 'Personal settings' });
+    await english.getByRole('radiogroup', { name: 'Language' }).getByRole('radio', { name: '한국어' }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
   });
 
-  test('움직임 하위 메뉴는 화면 아래 가장자리에서 12px 띄워 연다', async ({ page }, testInfo) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+  test('개인 설정 창에서 움직임을 바꾸고, 뒤로 가기로 닫으면 아래 화면이 그대로다', async ({ page }, testInfo) => {
     await signInAs(page, 'viewer');
     await page.goto('/home');
-    await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click();
-    await page.getByRole('menuitem', { name: /^움직임/ }).click();
-    const submenu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') });
-    await expect(submenu).toBeVisible();
-    await expect.poll(async () => { const box = await settledBox(submenu); return box && Math.round(box.y + box.height); }).toBeLessThanOrEqual(888);
-    await evidence(page, testInfo, 'motion-submenu-1440');
+    await expect(mainHeading(page)).toBeVisible();
+    const address = page.url();
+    // A mark on the element itself: a screen that was mounted again does not have it.
+    const main = page.locator('#platform-main');
+    await main.evaluate(element => { element.setAttribute('data-e2e-kept', ''); });
+    const settings = await openPersonalSettings(page);
+    const motion = settings.getByRole('radiogroup', { name: '움직임' });
+    await expect(motion.getByRole('radio', { name: '컴퓨터 설정 따르기' })).toBeChecked();
+    await motion.getByRole('radio', { name: '움직임 줄이기' }).click();
+    await expect(motion.getByRole('radio', { name: '움직임 줄이기' })).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
+    await evidence(page, testInfo, 'personal-settings');
+    await page.goBack();
+    await expect(settings).toHaveCount(0);
+    await expect(page).toHaveURL(address);
+    await expect(main).toHaveAttribute('data-e2e-kept', '');
+    await expect(mainHeading(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: '사용자 메뉴' })).toBeFocused();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduce');
   });
 
   for (const width of [1440, 1024]) {

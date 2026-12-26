@@ -14,6 +14,8 @@ import { carrySetId, groupId, menuPermission, spaceId, type ApiResponse, type Gr
 import { startTransition, Suspense, use, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
+vi.mock('../../settings/Preview', () => ({ Preview: () => <p>preview</p> }));
+
 function menu(id: string, group: GroupId, path: string, permission: Permission) {
   return { id, group, path, permission, primary: true, label: { ko: '운영 홈', en: 'Operations home' }, description: { ko: '', en: '' }, icon: House, requiresScope: false, context: noContext, pageType: 'overview' as const, features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] };
 }
@@ -87,6 +89,16 @@ function openSwitcher() {
 async function openUserMenu() {
   await userEvent.setup().click(within(screen.getByRole('navigation', { name: '시스템 레일' })).getByRole('button', { name: '사용자 메뉴' }));
   return screen.getByRole('menu');
+}
+
+/** The settings window, opened from the user menu, with its contents loaded. */
+async function openSettings() {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  const user = userEvent.setup();
+  await user.click(within(await openUserMenu()).getByRole('menuitem', { name: '개인 설정' }));
+  const settings = await screen.findByRole('dialog', { name: '개인 설정' });
+  await within(settings).findByRole('radiogroup', { name: '움직임' });
+  return { user, settings };
 }
 
 describe('rail space navigation', () => {
@@ -296,91 +308,85 @@ describe('shell accessibility (#194 FIX2)', () => {
     expect(within(screen.getByRole('region', { name: '최근 방문' })).getByText('최근 방문한 화면이 없습니다.')).toHaveClass('break-keep');
   });
 
-  it('moves the language toggle into the user menu, which stays open after switching', async () => {
+  it('keeps the language choice in the settings window of the user menu, which stays open after switching', async () => {
     mount();
     expect(within(screen.getByRole('navigation', { name: '시스템 레일' })).queryByRole('button', { name: /언어|Language/ })).toBeNull();
-    const menu = await openUserMenu();
-    const user = userEvent.setup();
-    await user.click(within(menu).getByRole('menuitem', { name: /^언어/ }));
-    expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Language/ })).toBeTruthy();
+    const { user, settings } = await openSettings();
+    await user.click(within(settings).getByRole('radio', { name: 'English' }));
+    expect(settings).toBeInTheDocument();
+    expect(within(settings).getByRole('radiogroup', { name: 'Language' })).toBeInTheDocument();
     expect(document.documentElement.lang).toBe('en');
   });
 
   it.each([
-    ['follow', '움직임 컴퓨터 설정', 'Motion Computer setting', '컴퓨터 설정', 'Computer setting'],
-    ['on', '움직임 켜기', 'Motion On', '켜기', 'On'],
-    ['reduce', '움직임 줄이기', 'Motion Reduced', '줄이기', 'Reduced'],
-  ])('shows the short %s motion choice muted at the right in both languages', async (choice, koreanName, englishName, koreanValue, englishValue) => {
+    ['follow', '컴퓨터 설정 따르기', 'Follow computer setting'],
+    ['on', '움직임 켜기', 'Turn on motion'],
+    ['reduce', '움직임 줄이기', 'Reduce motion'],
+  ])('marks the stored %s motion choice in both languages', async (choice, koreanName, englishName) => {
     localStorage.setItem('platform:motion', choice);
     mount();
-    const menu = await openUserMenu();
-    const koreanRow = within(menu).getByRole('menuitem', { name: koreanName });
-    expect(koreanRow).toHaveAttribute('aria-expanded', 'false');
-    expect(within(koreanRow).getByText('움직임')).toHaveClass('whitespace-nowrap');
-    expect(within(koreanRow).getByText(koreanValue)).toHaveClass('ml-auto', 'text-caption', 'text-text-muted', 'whitespace-nowrap');
-    expect(within(menu).queryByRole('menuitemradio')).not.toBeInTheDocument();
-    await userEvent.setup().click(within(menu).getByRole('menuitem', { name: /^언어/ }));
-    const englishRow = within(menu).getByRole('menuitem', { name: englishName });
-    expect(englishRow).toHaveAttribute('aria-expanded', 'false');
-    expect(within(englishRow).getByText('Motion')).toHaveClass('whitespace-nowrap');
-    expect(within(englishRow).getByText(englishValue)).toHaveClass('ml-auto', 'text-caption', 'text-text-muted', 'whitespace-nowrap');
+    const { user, settings } = await openSettings();
+    const chosen = (group: string) => within(within(settings).getByRole('radiogroup', { name: group })).getByRole('radio', { checked: true });
+    expect(chosen('움직임')).toHaveAccessibleName(koreanName);
+    await user.click(within(settings).getByRole('radio', { name: 'English' }));
+    expect(chosen('Motion')).toHaveAccessibleName(englishName);
   });
 
-  it('gives the motion row a hidden leading Waves icon sized and spaced like the language icon', async () => {
+  it('gives the settings row a hidden leading icon sized and spaced like the sign-out icon', async () => {
     mount();
     const menu = await openUserMenu();
-    const motionRow = within(menu).getByRole('menuitem', { name: /^움직임 / });
-    expect(motionRow.firstElementChild).toHaveClass('lucide-waves', 'mr-2', 'size-3.5');
-    expect(motionRow.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+    const icons = [/^개인 설정/, /^로그아웃/].map(name => within(menu).getByRole('menuitem', { name }).firstElementChild);
+    for (const icon of icons) {
+      expect(icon).toHaveClass('mr-2', 'size-3.5');
+      expect(icon).toHaveAttribute('aria-hidden', 'true');
+    }
   });
 
-  it('updates the motion row when the account preference arrives', async () => {
+  it('updates the marked motion choice when the account preference arrives', async () => {
     let resolveAccount!: (response: ApiResponse<PreferencesSnapshot>) => void;
     const read = new Promise<ApiResponse<PreferencesSnapshot>>(resolve => { resolveAccount = resolve; });
     const adapter = testAdapter({ readPreferences: () => read });
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} serverPreferences>
       <AppShell><input aria-label="editor" /></AppShell>
     </PlatformProvider></I18nProvider>);
-    const menu = await openUserMenu();
-    expect(within(menu).getByRole('menuitem', { name: '움직임 컴퓨터 설정' })).toBeInTheDocument();
+    const { settings } = await openSettings();
+    expect(within(settings).getByRole('radio', { name: '컴퓨터 설정 따르기' })).toBeChecked();
     resolveAccount({ outcome: 'ok', data: { values: { motion: 'reduce' }, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'fixture' });
-    expect(await within(menu).findByRole('menuitem', { name: '움직임 줄이기' })).toHaveAttribute('aria-expanded', 'false');
+    await waitFor(() => expect(within(settings).getByRole('radio', { name: '움직임 줄이기' })).toBeChecked());
   });
 
-  it('opens and closes the motion submenu with arrows and dismisses the user menu with Escape', async () => {
+  it('opens the settings from the user menu with the keyboard, moves between motion choices with arrows, and closes with Escape', async () => {
     mount();
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const user = userEvent.setup();
     const profile = screen.getByRole('button', { name: '사용자 메뉴' });
     await act(() => profile.focus());
-    await user.keyboard('{Enter}{Home}{ArrowDown}');
-    const row = screen.getByRole('menuitem', { name: '움직임 컴퓨터 설정' });
-    expect(row).toHaveFocus();
-    await user.keyboard('{ArrowRight}');
-    expect(screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' })).toHaveFocus();
-    await user.keyboard('{ArrowLeft}');
-    expect(row).toHaveFocus();
-    expect(row).toHaveAttribute('aria-expanded', 'false');
-    await user.keyboard('{ArrowRight}{Escape}');
+    await user.keyboard('{Enter}{Home}');
+    expect(screen.getByRole('menuitem', { name: '개인 설정' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    const follow = await screen.findByRole('radio', { name: '컴퓨터 설정 따르기' });
+    await act(() => follow.focus());
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('radio', { name: '움직임 켜기' })).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(follow).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '개인 설정' })).not.toBeInTheDocument());
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     expect(profile).toHaveFocus();
   });
 
-  it('keeps the motion submenu open and exposes the new choice as checked after selection', async () => {
+  it('keeps the settings open and marks the new motion choice after selection', async () => {
     mount();
-    const user = userEvent.setup();
-    const menu = await openUserMenu();
-    const row = within(menu).getByRole('menuitem', { name: '움직임 컴퓨터 설정' });
-    await act(() => row.focus());
-    await user.keyboard('{ArrowRight}');
-    const follow = screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' });
-    const reduce = screen.getByRole('menuitemradio', { name: '움직임 줄이기' });
+    const { user, settings } = await openSettings();
+    const follow = within(settings).getByRole('radio', { name: '컴퓨터 설정 따르기' });
+    const reduce = within(settings).getByRole('radio', { name: '움직임 줄이기' });
     expect(follow).toBeChecked();
-    await user.keyboard('{End}[Space]');
-    expect(menu).toBeInTheDocument();
+    await user.click(reduce);
+    expect(settings).toBeInTheDocument();
     expect(reduce).toBeInTheDocument();
     expect(reduce).toBeChecked();
     expect(follow).not.toBeChecked();
-    expect(within(menu).getByRole('menuitem', { name: '움직임 줄이기' })).toHaveAttribute('aria-expanded', 'true');
     expect(localStorage.getItem('platform:motion')).toBe('reduce');
   });
 

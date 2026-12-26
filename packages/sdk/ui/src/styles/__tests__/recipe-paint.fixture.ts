@@ -51,7 +51,7 @@ export async function recipePaint(imports: string[]) {
 
   // The values on the page root as compiled: the tokens this recipe loads and the theme aliases.
   const props = new Map<string, string>();
-  css.walkDecls(/^--/, decl => { if (/^:root(?:, :host)?$/.test(place(decl)) && decl.value !== 'initial') props.set(decl.prop, decl.value); });
+  css.walkDecls(/^--/, decl => { if (/^:root(?:, (?::host|\[data-theme-scope\]))?$/.test(place(decl)) && decl.value !== 'initial') props.set(decl.prop, decl.value); });
 
   /** Set at the place of use: by another Tailwind class (`--tw-*`), or by the one file that has both the class `…-(--name)` and the style key `'--name':`. */
   const setAtUse = (name: string) => name.startsWith('--tw-') || files.some(text => text.includes(`-(${name})`) && text.includes(`'${name}':`));

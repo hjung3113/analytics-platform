@@ -1,9 +1,10 @@
 import { memo, useContext } from 'react';
-import { CircleHelp, House, LayoutGrid, Languages, LogOut, MessageSquarePlus, Search } from 'lucide-react';
+import { CircleHelp, House, LayoutGrid, LogOut, MessageSquarePlus, Search } from 'lucide-react';
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
 import { isImplementedMenu, placeableMenus, useHostPlatformSelector, useReadHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
-import { MotionPreferenceMenu } from './MotionPreference';
+import { SettingsMenuItem } from '../settings/SettingsMenuItem';
+import { SettingsWindowFallback } from '../settings/SettingsWindowHost';
 import { SystemSwitcher } from './SystemSwitcher';
 import { undeclaredOnlySections, UndeclaredBoundary } from './undeclared';
 import { useBoardPresentation } from '../board/boardPresentation';
@@ -24,7 +25,7 @@ export type RailSidebar = { collapsed: boolean; setCollapsed: (collapsed: boolea
 
 /** System switcher, the current system's section buttons and global tools; the app keeps ownership of topBarTools. */
 export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
-  return <AppRailBody sidebar={sidebar} />;
+  return <SettingsWindowFallback><AppRailBody sidebar={sidebar} /></SettingsWindowFallback>;
 }
 
 const AppRailBody = memo(function AppRailBody({ sidebar }: { sidebar?: RailSidebar }) {
@@ -94,7 +95,7 @@ const RailTools = memo(function RailTools() {
   const voc = useContext(VocDrawerContext);
   const { setRailHost } = useMenuPick();
   const { slots, user, setPaletteOpen, canOpen, registry } = useHostPlatformSelector(({ slots, user, setPaletteOpen, canOpen, registry }) => ({ slots, user, setPaletteOpen, canOpen, registry }), 'shallow');
-  const { t, tx, lang, setLang } = useI18n();
+  const { t, tx, lang } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   // The board is offered only where something can be placed on it: the same menus the empty pane lists (docs/16 §4).
   const showBoard = placeableMenus(registry, canOpen).length > 0;
@@ -143,17 +144,14 @@ const RailTools = memo(function RailTools() {
 
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <button type="button" aria-label={t('profile')} title={user.name} className="grid size-8 place-items-center rounded-pill hover:bg-surface-row-hover">
+      <button type="button" data-settings-opener aria-label={t('profile')} title={user.name} className="grid size-8 place-items-center rounded-pill hover:bg-surface-row-hover">
         <span aria-hidden className="grid size-8 place-items-center rounded-pill bg-accent-primary-soft text-xs font-semibold text-accent-primary">{user.name.split(' ').map(w => w[0]).join('')}</span>
 
       </button>
     </DropdownMenuTrigger>
     <DropdownMenuContent side="right" align="end" className="w-64">
       <DropdownMenuLabel>{user.name} · {tx(user.title)}</DropdownMenuLabel>
-      <DropdownMenuItem onSelect={event => { event.preventDefault(); setLang(lang === 'ko' ? 'en' : 'ko'); }}>
-        <Languages className="mr-2 size-3.5" aria-hidden />{t('language')} <span className="ml-auto text-caption text-text-muted">{m('languageSwitchLabel')}</span>
-      </DropdownMenuItem>
-      <MotionPreferenceMenu />
+      <SettingsMenuItem />
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled><LogOut className="mr-2 size-3.5" aria-hidden />{t('signOut')} <span className="ml-auto text-caption">{t('signOutUnavailable')}</span></DropdownMenuItem>
     </DropdownMenuContent>

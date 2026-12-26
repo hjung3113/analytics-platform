@@ -148,7 +148,7 @@ shell structure and behavior remain owned by the platform UI contract.
 
 v3 표면·선·그림자 역할과 값은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[compat.css](packages/sdk/ui/src/styles/compat.css)에 있다. [#2722 적용 당시 값과 대비](docs/design/design-system-history.md#표면선그림자-v3--decided-2722)
 
-**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`이나 `"green"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. 사람이 고른 테마는 `applyTheme`(`@ap/ui/theme`)만 루트에 쓴다. 직접 만든 강조색은 변수를 먼저 쓰고 `data-theme`을 마지막에 써서 한 번만 다시 그린다. 직접 만든 강조색은 저장하기 전에 `checkTheme`으로 대비와 상태 색과의 거리를 검사한다. 선택 행 위의 본문 글자, 그리고 옅은 강조색 배경·선택 행·옅게 물든 모든 표면 위의 강조색 글자(label)도 검사한다. hover·soft·label, `text-link`, 선택 행·선택 경계·focus·`scrim-palette`도 강조색 테마를 따른다. 표면·상태·정보 배경(`accent-info-soft`)과 차트 색은 그대로이고, 차트의 선택선 `chart-selection-outline`도 어느 테마에서나 같은 파랑이다(#4639). 강조색으로 채운 면 위의 글자는 흰색을 직접 쓰지 않고 `text-on-accent`를 쓴다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
+**강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`이나 `"green"`을 달면 [`themes.css`](packages/sdk/ui/src/styles/themes.css)가 정한 `accent-primary`를 쓴다. 사람이 고른 테마는 `applyTheme`(`@ap/ui/theme`)만 루트에 쓴다. 직접 만든 강조색은 변수를 먼저 쓰고 `data-theme`을 마지막에 써서 한 번만 다시 그린다. 직접 만든 강조색은 저장하기 전에 `checkTheme`으로 대비와 상태 색과의 거리를 검사한다. 선택 행 위의 본문 글자, 그리고 옅은 강조색 배경·선택 행·옅게 물든 모든 표면 위의 강조색 글자(label)도 검사한다. hover·soft·label, `text-link`, 선택 행·선택 경계·focus·`scrim-palette`도 강조색 테마를 따른다. 표면·상태·정보 배경(`accent-info-soft`)과 차트 색은 그대로이고, 차트의 선택선 `chart-selection-outline`도 어느 테마에서나 같은 파랑이다(#4639). 강조색으로 채운 면 위의 글자는 흰색을 직접 쓰지 않고 `text-on-accent`를 쓴다. 화면 한 부분에만 다른 테마를 보일 때는 그 요소에 `data-theme-scope`를 달고, 직접 만든 강조색이면 `themeVariables`(`@ap/ui/theme`)의 변수를 함께 쓴다(#4648). 옅은 강조색 면 위의 강조색 글자는 `text-accent-primary-label`이다. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
 
 ## Status & Badges
 
@@ -166,7 +166,7 @@ outline family는 Lucide 결정이며 icon-only 동작에 이름을 붙이고 �
 
 ## Shared interaction and data states
 
-탭은 바로 바뀌고, 팝오버·선택기·대화상자는 위치를 유지하며 나타난다. 상세 서랍은 열릴 때 10px 이동하고 닫으면 바로 사라진다. 범위 손잡이는 놓을 때 가까운 날짜에 짧게 맞추며, 직접 구간을 끌어 순서가 바뀐 표 행은 현재 위치에서 다시 움직인다. 숫자는 바로 최종 값을 표시한다. 공유 효과는 [움직임 설정](docs/contract/platform-ui-contract/26-accessibility-baseline.md)을 따른다. 사용자 메뉴의 **움직임** 한 줄에서 현재 설정을 확인하고 하위 메뉴에서 바꿀 수 있다.
+탭은 바로 바뀌고, 팝오버·선택기·대화상자는 위치를 유지하며 나타난다. 상세 서랍은 열릴 때 10px 이동하고 닫으면 바로 사라진다. 범위 손잡이는 놓을 때 가까운 날짜에 짧게 맞추며, 직접 구간을 끌어 순서가 바뀐 표 행은 현재 위치에서 다시 움직인다. 숫자는 바로 최종 값을 표시한다. 공유 효과는 [움직임 설정](docs/contract/platform-ui-contract/26-accessibility-baseline.md)을 따른다. 사용자 메뉴로 여는 «개인 설정» 창의 **움직임** 항목에서 현재 설정을 확인하고 바꿀 수 있다.
 모션 시간은 [tokens.css](packages/sdk/ui/src/styles/tokens.css)의 motion token을 따른다.
 
 primitive 상태·keyboard 동작의 원본은 `@ap/ui`(ADR-0046)이고, [공유 UI 계약](packages/feature/screens/docs/ui-design-system.md)은 이전 시점의 참고 문서다. 플랫폼 조합에서는 아래 역할을 연결한다.

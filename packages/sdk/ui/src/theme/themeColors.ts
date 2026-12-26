@@ -8,6 +8,7 @@ export const tokenValue = (rgb: Rgb): string => rgb.join(' ');
 
 const toLinear = (channel: number) => { const c = channel / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
 const toChannel = (c: number) => Math.round(255 * Math.min(1, Math.max(0, c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055)));
+export const hexOf = (rgb: Rgb): string => `#${rgb.map(channel => channel.toString(16).padStart(2, '0')).join('')}`;
 
 export function contrast(a: Rgb, b: Rgb): number {
   const luminance = ([r, g, blue]: Rgb) => 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(blue);
@@ -16,7 +17,7 @@ export function contrast(a: Rgb, b: Rgb): number {
 }
 
 /** Lightness, green–red and blue–yellow (Björn Ottosson, OKLab). */
-function oklab(rgb: Rgb): Rgb {
+export function oklab(rgb: Rgb): Rgb {
   const [r, g, b] = channels(i => toLinear(rgb[i] ?? 0));
   const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
   const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
@@ -27,15 +28,20 @@ function oklab(rgb: Rgb): Rgb {
     0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
   ];
 }
-function fromOklab([L, a, b]: Rgb): Rgb {
+/** Linear channels, not limited: one outside 0-1 is a colour a screen cannot show. */
+export function linearOf([L, a, b]: Rgb): Rgb {
   const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
   const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
   const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
   return [
-    toChannel(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    toChannel(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    toChannel(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
   ];
+}
+export function fromOklab(lab: Rgb): Rgb {
+  const linear = linearOf(lab);
+  return channels(i => toChannel(linear[i] ?? 0));
 }
 /** How different two colours look; the closest two of the chart series are 0.10 apart. */
 export function colorDistance(a: Rgb, b: Rgb): number {

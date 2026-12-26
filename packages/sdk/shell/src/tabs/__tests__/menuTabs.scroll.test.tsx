@@ -135,6 +135,18 @@ describe('another tab (#4523)', () => {
 });
 
 describe('the same tab', () => {
+  it('stands where it was under the settings window, and keeps that place for later (#4648)', async () => {
+    await twoTabs();
+    await act(async () => { host.setSettingsOpen(true); });
+    expect([host.settingsOpen, cards().length, top()]).toEqual([true, 2, 300]);
+    await go(() => { host.setSettingsOpen(false); });
+    expect([host.settingsOpen, cards().length, top()]).toEqual([false, 2, 300]);
+    await click(card('메뉴 a'));
+    frames();
+    await click(card('메뉴 b'));
+    expect([title(), top()]).toEqual(['메뉴 b', 300]);
+  });
+
   it.each<[string, () => Promise<unknown>, number]>([
     ['its card', () => click(card('메뉴 b')), 300],
     ['its menu', () => search('b'), 300],

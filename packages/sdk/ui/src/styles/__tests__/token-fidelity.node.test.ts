@@ -24,7 +24,7 @@ function parseCustomProps(cssPath: string): Map<string, string> {
   const props = new Map<string, string>();
 
   root.walkRules((rule) => {
-    if (rule.selector.trim() === ':root') {
+    if (rule.selectors.includes(':root')) {
       rule.walkDecls(/^--/, (decl) => {
         props.set(decl.prop, decl.value.trim());
       });

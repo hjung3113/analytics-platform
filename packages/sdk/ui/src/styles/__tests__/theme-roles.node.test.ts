@@ -13,7 +13,7 @@ const SDK = fileURLToPath(new URL('../../../../', import.meta.url));
 function declarations(file: string, selector = ':root'): Map<string, string> {
   const values = new Map<string, string>();
   postcss.parse(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8')).walkRules(rule => {
-    if (rule.selector === selector) rule.walkDecls(/^--/, decl => { values.set(decl.prop, decl.value.trim()); });
+    if (rule.selectors.includes(selector)) rule.walkDecls(/^--/, decl => { values.set(decl.prop, decl.value.trim()); });
   });
   return values;
 }
@@ -169,9 +169,8 @@ describe('accent text on an accent tint', () => {
   it('uses the label role at every SDK place, except the listed ones', () => {
     const tint = /(?<![\w:-])bg-accent-primary(?:-soft(?!\/)|\/\d+)(?![\w-])/;
     const plainLabel = /(?<![\w:-])text-accent-primary(?![\w/-])/;
-    // Not changed by #4639: the shell frame and the workspace picker belong to other work, and the matrix tone is undecided.
+    // Not changed by #4639: the shell frame and the workspace picker belong to other work.
     expect(filesMatching(line => tint.test(line) && plainLabel.test(line))).toEqual([
-      'components/src/matrix/tones.ts',
       'components/src/workspace/PanelPicker.tsx',
       'shell/src/frame/AppRail.tsx',
       'shell/src/frame/SystemSwitcher.tsx',

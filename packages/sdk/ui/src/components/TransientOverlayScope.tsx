@@ -1,6 +1,6 @@
 import type * as React from 'react';
 import { createElement } from 'react';
-import { createContext, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 type OverlayKind = 'transient' | 'modal' | 'tooltip';
 type ScopeEntry = {
@@ -12,6 +12,7 @@ type ScopeEntry = {
 };
 
 const OverlayVisibility = createContext<ScopeEntry | null>(null);
+const TooltipDroppedClose = createContext<(() => void) | null>(null);
 
 /** Hiding retained content dismisses its transient portals without unmounting ordinary state or docked content. */
 export function TransientOverlayScope({
@@ -52,22 +53,52 @@ export function withScopedOverlay<P extends OpenProps>(Root: React.ComponentType
   };
 }
 function ScopedOverlayRoot<P extends OpenProps>({ Root, props, kind }: { Root: React.ComponentType<P>; props: P; kind: OverlayKind }) {
-  const scoped = useScopedOverlay(props, kind);
-  return createElement(Root, { ...props, ...scoped });
+  const { scoped, flushDroppedClose } = useScopedOverlay(props, kind);
+  const root = createElement(Root, { ...props, ...scoped });
+  return kind === 'tooltip' ? createElement(TooltipDroppedClose.Provider, { value: flushDroppedClose }, root) : root;
 }
-function useScopedOverlay(props: OpenProps, kind: OverlayKind): OpenProps {
+function useScopedOverlay(props: OpenProps, kind: OverlayKind): { scoped: OpenProps; flushDroppedClose: () => void } {
   const active = useOverlayVisible(kind);
   const [local, setLocal] = useState(props.defaultOpen ?? false);
   const open = props.open ?? local;
+  const effectiveOpen = active && open;
   const onOpenChange = props.onOpenChange;
   // One close request per hide: a new callback identity (an inline handler) must not repeat it while the caller keeps `open`.
   // A ref, not useEffectEvent (React 19.2+), keeps the `react ^19.0.0` peer range.
   const latestOnOpenChange = useRef(onOpenChange);
-  useInsertionEffect(() => { latestOnOpenChange.current = onOpenChange; });
+  const renderedOpen = useRef(effectiveOpen);
+  const lastRequest = useRef(effectiveOpen);
+  useInsertionEffect(() => {
+    latestOnOpenChange.current = onOpenChange;
+    renderedOpen.current = effectiveOpen;
+    lastRequest.current = effectiveOpen;
+  });
   useLayoutEffect(() => {
     if (!active && open) { setLocal(false); latestOnOpenChange.current?.(false); }
   }, [active, open]);
-  return { open: active && open, onOpenChange: next => { setLocal(next); onOpenChange?.(next); } };
+  // Controlled Radix drops a close requested before the matching open commits (`false === renderedOpen`); take that close on blur or pointer leave.
+  // Radix's provider does not hear a recovered close, so one following hover may open without its delay.
+  const flushDroppedClose = useCallback(() => {
+    if (!renderedOpen.current && lastRequest.current) {
+      lastRequest.current = false;
+      setLocal(false);
+      latestOnOpenChange.current?.(false);
+    }
+  }, []);
+  return {
+    scoped: {
+      open: effectiveOpen,
+      onOpenChange: next => {
+        lastRequest.current = next;
+        setLocal(next);
+        onOpenChange?.(next);
+      },
+    },
+    flushDroppedClose,
+  };
+}
+export function useTooltipDroppedClose() {
+  return useContext(TooltipDroppedClose);
 }
 
 /** Read the live flag: Radix dispatches close autofocus after unmount, possibly after an identity change. */

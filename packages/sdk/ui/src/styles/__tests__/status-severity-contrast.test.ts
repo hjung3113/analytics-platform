@@ -24,7 +24,7 @@ function parseCustomProps(cssPath: string, selector = ':root'): Map<string, stri
   const root = postcss.parse(source);
   const props = new Map<string, string>();
   root.walkRules((rule) => {
-    if (rule.selector.trim() === selector) {
+    if (rule.selectors.includes(selector)) {
       rule.walkDecls(/^--/, (decl) => {
         props.set(decl.prop, decl.value.trim());
       });
