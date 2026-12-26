@@ -136,14 +136,12 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
       });
     }
   });
-  it('C9: never shows less in a higher panel across generated hints, quiet, side, and axes combinations (room 60..600)', () => {
-    const hintSets: readonly (readonly number[])[] = [[], [20], [20, 20]];
-    const quiets = [0, 20] as const;
+  it.each([[], [20], [20, 20]].flatMap(hints => [0, 20].map(quiet => ({ hints, quiet }))))('C9: never shows less in a higher panel across generated side and axes combinations (room 60..600): hints $hints, quiet $quiet', ({ hints, quiet }) => {
     const sides = [undefined, 80, 100, 150, 220] as const;
     const axesList = [0, 48] as const;
     const kepts = [0, 24] as const;
     const extras = [0, 20] as const;
-    for (const hints of hintSets) for (const quiet of quiets) for (const extra of extras) for (const side of sides) for (const axes of axesList) for (const kept of kepts) {
+    for (const extra of extras) for (const side of sides) for (const axes of axesList) for (const kept of kepts) {
       const base: Omit<PanelParts, 'room'> = { kept, hints, quiet, extra, axes, legend: { lines: side === undefined ? [24, 46] : [], most: 80 }, ...(side !== undefined && { side }) };
       let prev = panelFit({ ...base, room: 60 });
       for (let room = 61; room <= 600; room += 1) {
