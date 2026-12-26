@@ -25,7 +25,8 @@ export type AttemptRecords<Request> = ReadonlyMap<string, BatchAttempt<Request>>
 type Confirmation<Request> = Extract<FailedAttempt<Request>, { state: 'sent-unknown' }>;
 export type ConfirmationLedger<Request> = ReadonlyMap<string, ReadonlyMap<string, Confirmation<Request>>>;
 export type Selection = ReadonlyMap<string, string | undefined>;
-export type RunMode = 'new' | 'retry';
+export type RunMode = 'new' | 'retry' | 'retry-failed' | 'confirm-unknown';
+export type RetryScope = 'all' | 'failed' | 'unknown';
 
 export function settledAttempts<Request>(records: AttemptRecords<Request>): SettledAttempt<Request>[] {
   return Array.from(records.values()).flatMap(attempt => {
@@ -48,13 +49,15 @@ export function rememberConfirmations<Request>(
   return next;
 }
 
-function canRetry<Request>(attempt: SettledAttempt<Request>, selection: Selection): attempt is FailedAttempt<Request> {
+function canRetry<Request>(attempt: SettledAttempt<Request>, selection: Selection, scope: RetryScope = 'all'): attempt is FailedAttempt<Request> {
   if (!selection.has(attempt.rowId)) return false;
+  if (scope === 'failed') return attempt.state === 'settled-failed' && selection.get(attempt.rowId) !== undefined;
+  if (scope === 'unknown') return attempt.state === 'sent-unknown';
   return attempt.state === 'sent-unknown' || (attempt.state === 'settled-failed' && selection.get(attempt.rowId) !== undefined);
 }
 
-export function hasRetryableRows<Request>(records: AttemptRecords<Request>, selection: Selection): boolean {
-  return settledAttempts(records).some(attempt => canRetry(attempt, selection));
+export function hasRetryableRows<Request>(records: AttemptRecords<Request>, selection: Selection, scope: RetryScope = 'all'): boolean {
+  return settledAttempts(records).some(attempt => canRetry(attempt, selection, scope));
 }
 
 function queue<Request>(attempt: FailedAttempt<Request>): WaitingAttempt<Request> {
@@ -68,11 +71,12 @@ export function planRun<Request>(
 ): Map<string, BatchAttempt<Request>> {
   const plan = new Map<string, BatchAttempt<Request>>();
   const settled = settledAttempts(records);
-  if (mode === 'retry') {
+  if (mode !== 'new') {
+    const scope: RetryScope = mode === 'retry-failed' ? 'failed' : mode === 'confirm-unknown' ? 'unknown' : 'all';
     for (const attempt of settled) {
       if (attempt.state === 'dropped-before-send') continue;
-      if (attempt.state === 'sent-unknown' && !selection.has(attempt.rowId)) continue;
-      plan.set(attempt.rowId, canRetry(attempt, selection) ? queue(attempt) : attempt);
+      if (scope !== 'failed' && attempt.state === 'sent-unknown' && !selection.has(attempt.rowId)) continue;
+      plan.set(attempt.rowId, canRetry(attempt, selection, scope) ? queue(attempt) : attempt);
     }
     return plan;
   }

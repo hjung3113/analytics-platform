@@ -117,6 +117,19 @@ describe('locked rows', () => {
     act(() => { result.current.setDisplayedRange('r1', 'r3', { selected: true }); });
     expect(result.current.selectedIds).toEqual(['r1', 'r3']);
   });
+
+  it('ignores selectAll() while isRowLocked is given on the public hook', () => {
+    const getRowId = (row: Row) => row.id;
+    const setAll = vi.fn();
+    const { result } = renderHook(() => {
+      const [ids, setIds] = useState<Record<string, boolean>>({});
+      return useTableSelection({ enabled: true, selectAllResults: false, rows: withLock('r2'), getRowId, total: 10, resultOk: true, isRowLocked: row => !!row.locked },
+        { ids, setIds, all: null, setAll });
+    });
+    act(() => { result.current.selectAll(); });
+    expect(setAll).not.toHaveBeenCalled();
+    expect(result.current.all).toBeNull();
+  });
 });
 
 it('names the row checkbox and lock by the label the page gives', async () => {
@@ -267,6 +280,36 @@ describe('selected-rows bar below the rows', () => {
     expect(mounted).toHaveBeenCalledOnce();
   });
 
+  it('clears owned selection in the first render and resets the bar when the adapter is replaced with the same user and revision', async () => {
+    const onChange = vi.fn();
+    const mounted = vi.fn();
+    const seen: string[][] = [];
+    function Content() { useState(mounted); return <span>bar-instance</span>; }
+    const content = (ids: string[]) => { seen.push(ids); return <Content />; };
+    const firstSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const secondSession = testSession(['platform:view'], { user: { id: 'user-a' } });
+    const firstAdapter = testAdapter({ session: () => firstSession });
+    const secondAdapter = testAdapter({ session: () => secondSession });
+    const tree = (currentAdapter: typeof firstAdapter, currentRows = rows) => (
+      <I18nProvider><PlatformProvider adapter={currentAdapter} registry={registry}>
+        <Owned rows={currentRows} initial={['r1']} onChange={onChange} bar={content} />
+      </PlatformProvider></I18nProvider>
+    );
+    const view = render(tree(firstAdapter));
+    await screen.findByRole('checkbox', { name: '선택 r1' });
+    // An ordinary re-read with a new rows array keeps the selection and bar instance.
+    view.rerender(tree(firstAdapter, [...rows]));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(mounted).toHaveBeenCalledOnce();
+    seen.length = 0;
+    // Replacing the adapter with the same user id and revision (0) must clear on the very first render and remount the bar.
+    view.rerender(tree(secondAdapter));
+    expect(onChange.mock.calls).toEqual([[[]]]);
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.flat()).toEqual([]);
+    expect(mounted).toHaveBeenCalledTimes(2);
+  });
+
   it('lends its count and clear to a BatchActionBar inside it', async () => {
     const send = vi.fn().mockResolvedValue({ kind: 'done' });
     function Page() {
@@ -367,6 +410,82 @@ describe('result block above the actions row', () => {
     fireEvent.click(button('Apply'));
     expectOrder(await inBar().findByText('Alpha · 대기 중'), inBar().getByTestId('selected-count'));
   });
+
+  it('counts done, failed and unknown apart, retries only failed rows, confirms unknown with the original key, and moves focus after each', async () => {
+    const prepare = vi.fn((row: Row) => ({ row, token: Symbol(row.id) }));
+    const send = vi.fn<BatchAction<Row, { row: Row; token: symbol }>['send']>()
+      .mockResolvedValueOnce({ kind: 'done' })
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy' })
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'No answer' })
+      // Retry failed: only r2 is sent and succeeds
+      .mockResolvedValueOnce({ kind: 'done' })
+      // Confirm unknown: only r3 is sent with original token and succeeds
+      .mockResolvedValueOnce({ kind: 'done' });
+    function SeparatePage() {
+      const [selectedIds, setSelectedIds] = useState<readonly string[]>(['r1', 'r2', 'r3']);
+      return <PlatformDataTable<Row> {...base} rows={rows} getRowLabel={row => row.name} rowSelection={{
+        selectedIds, onChange: setSelectedIds,
+        bar: ids => <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+          actions={[{ id: 'apply', label: 'Apply', reason: 'forbidden', canSend: () => null, prepare, send, undo }]}
+          onRowsSucceeded={done => setSelectedIds(current => current.filter(id => !done.includes(id)))} />,
+      }} />;
+    }
+    await start(<SeparatePage />);
+    await waitFor(() => expect(button('실패한 행만 다시 시도')).toHaveFocus());
+    expect(inBar().getByRole('status')).toHaveTextContent('1개 완료 · 1개 실패 · 1개 미확정');
+    expect(inBar().getByText('완료: Alpha')).toBeInTheDocument();
+    expect(inBar().getByText('Busy', { exact: false })).toBeInTheDocument();
+    expect(inBar().getByRole('list', { name: '미확정 결과' })).toHaveTextContent('Gamma · No answer');
+    expect(button('Apply 결과 확인')).toBeEnabled();
+
+    // Retry failed sends only r2 (with a newly prepared request) and leaves r3 unconfirmed.
+    fireEvent.click(button('실패한 행만 다시 시도'));
+    await waitFor(() => expect(button('Apply 결과 확인')).toHaveFocus());
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(send.mock.calls[3]?.[0].row.id).toBe('r2');
+    expect(send.mock.calls[3]?.[1].attempt).toBe('first');
+    expect(inBar().getByRole('status')).toHaveTextContent('2개 완료 · 0개 실패 · 1개 미확정');
+    expect(inBar().queryByRole('button', { name: '실패한 행만 다시 시도' })).toBeNull();
+
+    // Confirm unknown sends only r3 with its original prepared token and attempt: 'after-unknown'.
+    const originalR3Request = prepare.mock.results[2]?.value;
+    fireEvent.click(button('Apply 결과 확인'));
+    await waitFor(() => expect(button('일괄 변경 되돌리기')).toHaveFocus());
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(send.mock.calls[4]?.[0]).toBe(originalR3Request);
+    expect(send.mock.calls[4]?.[1].attempt).toBe('after-unknown');
+    expect(inBar().getByRole('status')).toHaveTextContent('3개 완료 · 0개 실패');
+    expect(inBar().queryByRole('button', { name: 'Apply 결과 확인' })).toBeNull();
+  });
+
+  it('reports failures and unknowns separately on unmount during a wait in the table bar', async () => {
+    const onLeaveDuringWait = vi.fn();
+    const send = vi.fn<Action['send']>()
+      .mockResolvedValueOnce({ kind: 'done' })
+      .mockResolvedValueOnce({ kind: 'refused', message: 'Busy' })
+      .mockResolvedValueOnce({ kind: 'unknown', message: 'Lost' })
+      .mockResolvedValueOnce({ kind: 'retry-after', seconds: 60, message: 'Slow down' });
+    function LeavePage() {
+      const [selectedIds, setSelectedIds] = useState<readonly string[]>(['r1', 'r2', 'r3', 'r4']);
+      return <PlatformDataTable<Row> {...base} rows={rows} getRowLabel={row => row.name} rowSelection={{
+        selectedIds, onChange: setSelectedIds,
+        bar: ids => <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+          actions={[{ id: 'apply', label: 'Apply', reason: 'forbidden', canSend: () => null, prepare: row => row, send }]}
+          onRowsSucceeded={done => setSelectedIds(current => current.filter(id => !done.includes(id)))}
+          onLeaveDuringWait={onLeaveDuringWait} />,
+      }} />;
+    }
+    const view = render(frame(<LeavePage />));
+    await screen.findAllByRole('checkbox', { name: /^선택 / });
+    fireEvent.click(button('Apply'));
+    await inBar().findByText('Delta · 대기 중');
+    view.unmount();
+    expect(onLeaveDuringWait).toHaveBeenCalledExactlyOnceWith(
+      1,
+      [{ rowId: 'r2', label: 'Beta', reason: 'Busy' }],
+      [{ rowId: 'r3', label: 'Gamma', reason: 'Lost' }],
+    );
+  });
 });
 
 it('centres the header checkbox like the row checkboxes: a flex item of its cell, not text in a line', async () => {
@@ -453,4 +572,10 @@ it('forbids combinations the table cannot make safe', () => {
   accept({ ...base, rows, rowSelection, bulkActions: () => null });
   // @ts-expect-error a click selects a cell or opens the row
   accept({ ...base, rows, onRowOpen: () => {}, onSelectCell: () => {} });
+
+  const acceptSelection = (input: Parameters<typeof useTableSelection<Row>>[0]) => input;
+  acceptSelection({ enabled: true, selectAllResults: true, rows, getRowId: row => row.id, total: 4, resultOk: true });
+  acceptSelection({ enabled: true, selectAllResults: false, rows, getRowId: row => row.id, total: 4, resultOk: true, isRowLocked: row => !!row.locked });
+  // @ts-expect-error locked rows cannot be combined with selectAllResults in useTableSelection
+  acceptSelection({ enabled: true, selectAllResults: true, rows, getRowId: row => row.id, total: 4, resultOk: true, isRowLocked: row => !!row.locked });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { serializeGlobal, type ColumnFilter } from '@ap/contracts';
 import { useQueryContext } from '@ap/kernel';
-import { useHostPlatformSelector } from '@ap/kernel/host';
+import { useScreenSessionGeneration } from '@ap/kernel/host';
 import type { RowSelectionState, Updater } from '@tanstack/react-table';
 import type { TableCell, TableRowSelection } from './PlatformDataTable';
 
@@ -16,10 +16,10 @@ function scopeChange(previous: Scope, current: Scope) {
 }
 
 export function useTableContextKey(filterKey: string) {
-  const { user, revision } = useHostPlatformSelector(({ user, revision }) => ({ user, revision }), 'shallow');
+  const sessionGeneration = useScreenSessionGeneration();
   const global = useQueryContext();
-  // §15: use the Context narrowed to the applied Condition preset.
-  return [serializeGlobal(global), user.id, filterKey, revision] as const;
+  // §15: use the Context narrowed to the applied Condition preset, scoped to one Kernel session generation.
+  return [serializeGlobal(global), sessionGeneration, filterKey] as const;
 }
 
 const NO_ROWS_SELECTED: RowSelectionState = {};

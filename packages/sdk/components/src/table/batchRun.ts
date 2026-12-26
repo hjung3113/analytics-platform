@@ -7,6 +7,12 @@ type LiveBatch<Row, Request> = {
   actions: readonly BatchAction<Row, Request>[];
 };
 
+export type ConfirmedSnapshot = {
+  actionKey: string | undefined;
+  rowKeys: ReadonlyMap<string, string | undefined>;
+  changedMessage: string;
+};
+
 type BatchRunOptions<Row, Request> = {
   actionId: string;
   records: Map<string, BatchAttempt<Request>>;
@@ -16,6 +22,7 @@ type BatchRunOptions<Row, Request> = {
   onResume(): void;
   onRowsSucceeded(ids: readonly string[]): void;
   unexpected: string;
+  confirmed?: ConfirmedSnapshot;
 };
 
 const MAX_TIMER_SECONDS = 2_147_483;
@@ -33,7 +40,7 @@ function waitForRetry(seconds: number, signal: AbortSignal): Promise<void> {
 }
 
 export async function runBatch<Row, Request>({
-  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected,
+  actionId, records, signal, getLive, onWait, onResume, onRowsSucceeded, unexpected, confirmed,
 }: BatchRunOptions<Row, Request>): Promise<AttemptRecords<Request> | undefined> {
   for (const [id, planned] of records) {
     if (signal.aborted) return;
@@ -64,6 +71,13 @@ export async function runBatch<Row, Request>({
           if (refusal !== null) {
             records.set(id, settleRefusal(attempt, { kind: 'refused', message: refusal }));
             break;
+          }
+          if (queued.attempt === 'first' && confirmed) {
+            const currentRowKey = action.rowConfirmKey?.(row);
+            if (action.confirmKey !== confirmed.actionKey || currentRowKey !== confirmed.rowKeys.get(id)) {
+              records.set(id, settleRefusal(attempt, { kind: 'refused', message: confirmed.changedMessage }));
+              break;
+            }
           }
           request = queued.attempt === 'first' ? action.prepare(row, attempt.reason) : queued.request;
         }

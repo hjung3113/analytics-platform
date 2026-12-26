@@ -8,8 +8,8 @@ import { BatchActionBar, type BatchAction, type BatchRowOutcome } from '../Batch
 
 afterEach(cleanup);
 
-type Row = { id: string; name: string };
-const rows: Row[] = [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }, { id: 'c', name: 'Gamma' }];
+type Row = { id: string; name: string; version?: number };
+const rows: Row[] = [{ id: 'a', name: 'Alpha', version: 1 }, { id: 'b', name: 'Beta', version: 1 }, { id: 'c', name: 'Gamma', version: 1 }];
 const done: BatchRowOutcome = { kind: 'done' };
 
 function deferred<T>() {
@@ -25,18 +25,30 @@ function setup({ selected = ['a', 'b'], onRunChange, ...over }: Options) {
   const prepare = vi.fn((row: Row) => row);
   let select!: (ids: string[]) => void;
   let allow!: (canSend: BatchAction<Row, Row>['canSend'] | null) => void;
+  let setList!: (next: Row[]) => void;
+  let setActionKey!: (next: string | undefined) => void;
   function Harness() {
     const [ids, setIds] = useState(selected);
+    const [list, updateList] = useState(rows);
+    const [confirmKey, updateActionKey] = useState<string | undefined>(over.confirmKey);
     const [canSend, setCanSend] = useState<{ of: BatchAction<Row, Row>['canSend'] } | null>({ of: () => null });
     select = setIds;
     allow = of => setCanSend(of && { of });
-    const action = canSend && { id: 'apply', label: 'Apply', reason: 'optional' as const, ...over, canSend: canSend.of, prepare, send };
-    return <BatchActionBar rows={rows} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
+    setList = updateList;
+    setActionKey = updateActionKey;
+    const action = canSend && { id: 'apply', label: 'Apply', reason: 'optional' as const, ...over, confirmKey, canSend: canSend.of, prepare, send };
+    return <BatchActionBar rows={list} selectedIds={ids} getRowId={row => row.id} getRowLabel={row => row.name}
       actions={action ? [action] : []} onRunChange={onRunChange} onClear={() => setIds([])}
       onRowsSucceeded={ok => setIds(current => current.filter(id => !ok.includes(id)))} />;
   }
   const view = render(<Harness />, { wrapper: I18nProvider });
-  return { view, send, prepare, select: (ids: string[]) => act(() => select(ids)), allow: (of: BatchAction<Row, Row>['canSend'] | null) => act(() => allow(of)) };
+  return {
+    view, send, prepare,
+    select: (ids: string[]) => act(() => select(ids)),
+    allow: (of: BatchAction<Row, Row>['canSend'] | null) => act(() => allow(of)),
+    setRows: (next: Row[]) => act(() => setList(next)),
+    setConfirmKey: (next: string | undefined) => act(() => setActionKey(next)),
+  };
 }
 const apply = () => screen.getByRole('button', { name: 'Apply' });
 const press = () => { apply().focus(); fireEvent.click(apply()); };
@@ -117,6 +129,61 @@ describe('confirm', () => {
     fireEvent.click(await screen.findByRole('button', { name: '실패한 행만 다시 시도' }));
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('sends nothing when a row confirm key changes while asking', async () => {
+    const answer = deferred<boolean>();
+    const harness = setup({
+      confirm: () => answer.promise,
+      rowConfirmKey: row => `${row.name}:${row.version}`,
+    });
+    press();
+    harness.setRows(rows.map(row => row.id === 'b' ? { ...row, version: 2 } : row));
+    await act(async () => answer.resolve(true));
+    expect(harness.prepare).not.toHaveBeenCalled();
+    expect(harness.send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it('sends nothing when the action confirm key changes while asking', async () => {
+    const answer = deferred<boolean>();
+    const harness = setup({
+      confirm: () => answer.promise,
+      confirmKey: 'mode:open',
+    });
+    press();
+    harness.setConfirmKey('mode:restricted');
+    await act(async () => answer.resolve(true));
+    expect(harness.prepare).not.toHaveBeenCalled();
+    expect(harness.send).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(CHANGED);
+  });
+
+  it('does not send a later row whose confirm key changed before its first send', async () => {
+    const first = deferred<BatchRowOutcome>();
+    const harness = setup({
+      confirm: async () => true,
+      rowConfirmKey: row => `${row.name}:${row.version}`,
+      send: async row => row.id === 'a' ? first.promise : done,
+    });
+    press();
+    await waitFor(() => expect(harness.send).toHaveBeenCalledTimes(1));
+    harness.setRows(rows.map(row => row.id === 'b' ? { ...row, version: 2 } : row));
+    await act(async () => first.resolve(done));
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 1개 실패'));
+    expect(harness.send.mock.calls.map(([row]) => row.id)).toEqual(['a']);
+    expect(screen.getByRole('listitem')).toHaveTextContent(`Beta · ${CHANGED}`);
+  });
+
+  it('sends only the row ids approved by confirm when it returns a subset', async () => {
+    const harness = setup({
+      selected: ['a', 'b'],
+      confirm: async () => ['b'],
+    });
+    press();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('1개 완료 · 0개 실패'));
+    expect(harness.prepare.mock.calls.map(([row]) => row.id)).toEqual(['b']);
+    expect(harness.send.mock.calls.map(([row]) => row.id)).toEqual(['b']);
   });
 });
 

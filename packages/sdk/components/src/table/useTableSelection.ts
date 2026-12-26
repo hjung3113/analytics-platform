@@ -60,16 +60,24 @@ type Input<T> = {
   enabled: boolean;
   /** Clear the rendered selection on the first withheld commit. */
   withholding?: boolean;
-  /** `selectAllResults` opt-in. */
-  selectAllResults: boolean;
   rows: readonly T[];
   getRowId: (row: T) => string;
   /** Total of the shown result; only meaningful when `resultOk`. */
   total: number;
   resultOk: boolean;
-  /** Rows a range selection skips. The rows of a whole result are unknown here, so it also withdraws the `selectAllResults` offer. */
-  isRowLocked?: (row: T) => boolean;
-};
+} & (
+  | {
+    /** `selectAllResults` opt-in. */
+    selectAllResults: boolean;
+    isRowLocked?: never;
+  }
+  | {
+    /** `selectAllResults` opt-in. Cannot be enabled together with `isRowLocked`. */
+    selectAllResults: false;
+    /** Rows a range selection skips. The rows of a whole result are unknown here, so it cannot be combined with `selectAllResults: true`. */
+    isRowLocked?: (row: T) => boolean;
+  }
+);
 
 type SelectionState = ReturnType<typeof useTableContextState>['selection'];
 
@@ -149,7 +157,10 @@ export function useTableSelection<T>(
   const pageFullySelected = rows.length > 0 && rows.every(row => !!rowSelection[getRowId(row)]);
   /** Gmail pattern: offered only for a fully selected page with more results behind it. */
   const offerAll = active && selectAllResults && !isRowLocked && !all && resultOk && pageFullySelected && total > rows.length;
-  const selectAll = useCallback(() => setAll({ excluded: new Set(), total }), [total, setAll]);
+  const selectAll = useCallback(() => {
+    if (isRowLocked) return;
+    setAll({ excluded: new Set(), total });
+  }, [isRowLocked, total, setAll]);
 
   const excludedIds = useMemo(() => all ? [...all.excluded] : [], [all]);
   const selection = useMemo<TableSelection | null>(() => all
