@@ -717,12 +717,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !hasKeys));
   const kindUnitParts = unitRow ? [] : unitParts;
   const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className="flex flex-col gap-1 px-4 py-2 text-xs text-text-secondary">
-        <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
+        {(kindUnitParts.length > 0 || (categorical ? !!spec.categories?.length : (scale?.type === 'threshold' && validThreshold) || !!rampLegend)) && <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
         {categorical && <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{categoryLegend}</div>}
         {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className={cn(CHART_LEGEND_ROW, 'min-w-0 flex-1')}>{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
           return <span key={i} className={CHART_LEGEND_ITEM}><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
-        })}</div> : rampLegend)}</div>
+        })}</div> : rampLegend)}</div>}
         {absent.length > 0 && <div className={CHART_LEGEND_ROW}>
           {absent.includes('null') && <span className={CHART_LEGEND_ITEM}><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>}
           <AbsentKey states={absent.filter(state => state === 'none')} compact={compact} />

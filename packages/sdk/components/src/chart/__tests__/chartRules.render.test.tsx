@@ -431,6 +431,12 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
     await mount(chart, SIZE);
     expectOneSpacing();
   });
+  it('a full heatmap with nothing but the key of a missing value has one legend line, and no gap above it', async () => {
+    await mount(kind('', { kind: 'heatmap', categories: [], xLabels: ['A'], yLabels: ['Row'], cells: [{ x: 'A', y: 'Row', value: null }] } as Spec, { chrome: 'full' }), SIZE);
+    const row = rowOf(document.querySelector('[data-legend-sample]')!.parentElement!);
+    expect(row).toHaveTextContent('미측정');
+    expect(row.parentElement!.children).toHaveLength(1);
+  });
   it.each([2, 5])('two periods of %d series keep the same spacing', async count => {
     const many = Array.from({ length: count }, (_, i) => over(TIMES, [1, 2, 3, 4], { id: `s${i}`, name: `S${i}` }));
     // The comparison needs a host, so the legend is mounted with what the Frame gives it.
