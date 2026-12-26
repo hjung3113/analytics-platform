@@ -37,8 +37,9 @@ function SelectionStats({ label, extra = false, hidden = false, children }: { la
 // `w-max` keeps an item's full line as the column's min-content, so the actions move down before the text wraps; `max-w-full` then wraps it.
 const SUMMARY_TEXT = 'w-max max-w-full wrap-break-word tabular';
 
-function AnnotationList({ listRef, inPopover, compactChrome, hasSelection, editor, xType, priorResult, t, m }: {
-  listRef?: Ref<HTMLUListElement>;
+/** `measured`: the list is in its popover; this copy is not displayed and only gives the panel fit the height the list would take under the plot. */
+function AnnotationList({ measured = false, inPopover, compactChrome, hasSelection, editor, xType, priorResult, t, m }: {
+  measured?: boolean;
   inPopover: boolean;
   compactChrome: boolean;
   hasSelection: boolean;
@@ -48,9 +49,9 @@ function AnnotationList({ listRef, inPopover, compactChrome, hasSelection, edito
   t: ReturnType<typeof useI18n>['t'];
   m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
 }) {
-  return <ul ref={listRef} {...(!inPopover && editor.pendingDelete === null && fillPart('extra'))} className={cn(inPopover ? 'space-y-1 text-tiny text-text-secondary' : 'mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', !inPopover && compactChrome && hasSelection && editor.note === null && 'max-h-16 overflow-y-auto')}>
+  return <ul hidden={measured} {...(!inPopover && (measured || editor.pendingDelete === null) && fillPart('extra'))} className={cn(inPopover ? 'space-y-1 text-tiny text-text-secondary' : 'mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', !inPopover && compactChrome && hasSelection && editor.note === null && 'max-h-16 overflow-y-auto')}>
     {editor.annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
-      {!priorResult && a.mine && (editor.pendingDelete === a.id
+      {!priorResult && a.mine && (!measured && editor.pendingDelete === a.id
         ? <div role="group" aria-label={m('chartAnnotationDeleteConfirmGroup', { text: a.text })} className="ml-2 inline-flex items-center gap-1" onFocus={() => { editor.focusOnConfirm.current = true; }} onBlur={e => {
           if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
           // Removing the focused button also fires focusout (relatedTarget null, activeElement body) while the row is still attached; judge after the commit: a row that is gone keeps ownership.
@@ -61,7 +62,7 @@ function AnnotationList({ listRef, inPopover, compactChrome, hasSelection, edito
           <Button size="toolbar" variant="destructive" autoFocus aria-disabled={editor.deleting} onClick={() => void editor.deleteNote(a.id)}>{m('chartAnnotationDeleteConfirm')}</Button>
           <Button size="toolbar" variant="ghost" aria-disabled={editor.deleting} onClick={() => editor.cancelConfirm(a.id)}>{t('cancel')}</Button>
         </div>
-        : <Button ref={el => { if (el) editor.deleteButtons.current.set(a.id, el); else editor.deleteButtons.current.delete(a.id); }} size="toolbar" variant="ghost" className="ml-2" aria-label={m('chartAnnotationDeleteLabel', { text: a.text })} onClick={() => editor.startDelete(a.id)}>{m('chartDelete')}</Button>)}
+        : <Button ref={measured ? undefined : el => { if (el) editor.deleteButtons.current.set(a.id, el); else editor.deleteButtons.current.delete(a.id); }} size="toolbar" variant="ghost" className="ml-2" aria-label={m('chartAnnotationDeleteLabel', { text: a.text })} onClick={() => editor.startDelete(a.id)}>{m('chartDelete')}</Button>)}
     </li>)}
   </ul>;
 }
@@ -127,8 +128,6 @@ export function FrameSummary({
 }) {
   const { note, closeEditor, annotations } = editor;
   const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);
-  const notesListRef = useRef<HTMLUListElement>(null);
-  const [measuredNotesHeight, setMeasuredNotesHeight] = useState(0);
   const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
   const nothingChosen = !pointChosen && !selection && drawnActive === null;
   const workInHand = !!preview || (canAnnotate && note !== null && !!selection) || !!clipNotice || annotationAlert || editor.pendingDelete !== null;
@@ -137,18 +136,11 @@ export function FrameSummary({
   const dropExtra = fit?.extra === false;
   const inlineConfirm = editor.pendingDelete !== null && !notesPopoverOpen;
   const notesInPopover = annotations.length > 0 && dropExtra && !inlineConfirm;
-  useLayoutEffect(() => {
-    if (notesInPopover || annotations.length === 0) return;
-    const el = notesListRef.current;
-    if (!el) return;
-    const style = getComputedStyle(el);
-    const h = el.getBoundingClientRect().height + (Number.parseFloat(style.marginTop) || 0) + (Number.parseFloat(style.marginBottom) || 0);
-    if (h > 0 && Math.abs(h - measuredNotesHeight) > 0.5) setMeasuredNotesHeight(h);
-  }, [notesInPopover, annotations.length, measuredNotesHeight]);
-  const reservedNotesHeight = measuredNotesHeight || Math.min(64, annotations.length * 20 + 14);
+  // Its button is gone: a later one starts closed, so it never opens by itself and takes the focus.
+  if (!notesInPopover && notesPopoverOpen) setNotesPopoverOpen(false);
   const notesLabel = m('chartAnnotationsCount', { count: annotations.length });
   const notesButton = notesInPopover ? <ChartOverflowPopover open={notesPopoverOpen} onOpenChange={setNotesPopoverOpen} label={notesLabel} trigger={
-    <Button ref={notesButtonRef} size="toolbar" variant="ghost" data-fill-popover-trigger="" data-fill-extra-reserve={selection ? reservedNotesHeight : Math.max(1, reservedNotesHeight - 24)}>{notesLabel}</Button>
+    <Button ref={notesButtonRef} size="toolbar" variant="ghost" data-fill-popover-trigger={selection ? 'beside' : 'line'}>{notesLabel}</Button>
   }>
     <AnnotationList inPopover compactChrome={compactChrome} hasSelection={!!selection} editor={editor} xType={xType} priorResult={priorResult} t={t} m={m} />
   </ChartOverflowPopover> : null;
@@ -203,6 +195,6 @@ export function FrameSummary({
       <Button size="toolbar" variant="ghost" onClick={editor.refetch}>{t('retry')}</Button>
     </p>}
     {omittedAnnotations > 0 && <p {...fillPart('extra')} hidden={dropExtra} className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
-    {annotations.length > 0 && !notesInPopover && <AnnotationList listRef={notesListRef} inPopover={false} compactChrome={compactChrome} hasSelection={!!selection && !preview} editor={editor} xType={xType} priorResult={priorResult} t={t} m={m} />}
+    {annotations.length > 0 && <AnnotationList measured={notesInPopover} inPopover={false} compactChrome={compactChrome} hasSelection={!!selection && !preview} editor={editor} xType={xType} priorResult={priorResult} t={t} m={m} />}
   </section>;
 }

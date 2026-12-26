@@ -182,9 +182,9 @@ function readNatural(section: HTMLElement): Natural | null {
       }
     };
     walk(section);
-    for (const el of section.querySelectorAll<HTMLElement>('[data-fill-extra-reserve]')) {
-      const reserve = Number.parseFloat(el.dataset.fillExtraReserve ?? '');
-      if (reserve > 0) read.extra = (read.extra ?? 0) + reserve;
+    // The button of the notes goes when their list comes back: a line of its own is not needed beside the list.
+    for (const button of section.querySelectorAll<HTMLElement>('[data-fill-popover-trigger="line"]')) {
+      read.extra = Math.max(0, (read.extra ?? 0) - outerHeight(button, getComputedStyle(button)));
     }
     if (slack > 0) hints.push(slack);
     return read;

@@ -432,16 +432,19 @@ describe('FIX6-4: focusChartPlot and C18 note-form fallback when table replaces 
 });
 
 describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
-  it('F1: moves saved notes behind a single «주석 N» button (never into the info tip), sharing the list and delete confirmation', async () => {
+  /** A Frame with a chosen range and the person's own notes; the store keeps what is saved and deleted. */
+  async function mountNotes(texts: string[], height = 170) {
     const session = testSession(['platform:view', 'analytics:view']);
-    let items = [
-      { id: 'n1', chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text: '첫 번째 메모', author: '나', at: '2026-01-01T00:00:00Z', mine: true },
-      { id: 'n2', chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text: '두 번째 메모', author: '나', at: '2026-01-02T00:00:00Z', mine: true },
-    ];
+    let items = texts.map((text, i) => ({ id: `n${i + 1}`, chartId: 'f-notes', scopeId: 'MEM', from: '갑', to: '을', text, author: '나', at: `2026-01-0${i + 1}T00:00:00Z`, mine: true }));
     const okRes = <T,>(data: T) => ({ outcome: 'ok' as const, data, assessments: [], trust: { updatedAt: '2026-01-01T00:00:00Z', dataThrough: '2026-01-01T00:00:00Z', coverage: 1, provisional: false, source: 'test' }, correlationId: 'c1' });
     const adapter = testAdapter({
       session: () => session,
       listAnnotations: async () => okRes({ items }),
+      saveAnnotation: async input => {
+        const made = { ...input, id: `s${items.length + 1}`, scopeId: 'MEM', author: '나', at: '2026-02-01T00:00:00Z', mine: true };
+        items = [...items, made];
+        return okRes(made);
+      },
       deleteAnnotation: async ({ id }) => {
         items = items.filter(a => a.id !== id);
         return okRes({ id });
@@ -454,7 +457,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
     });
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     panel.width = 550;
-    panel.height = 170;
+    panel.height = height;
     render(
       <I18nProvider>
         <PlatformProvider adapter={adapter} registry={registry}>
@@ -466,6 +469,10 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
     act(() => {
       (plot!.onEvents!.brushEnd as (e: object, i: object) => void)({ areas: [{ coordRange: [0, 1] }] }, { dispatchAction: () => {} });
     });
+  }
+
+  it('F1: moves saved notes behind a single «주석 N» button (never into the info tip), sharing the list and delete confirmation', async () => {
+    await mountNotes(['첫 번째 메모', '두 번째 메모']);
     const notesBtn = await screen.findByRole('button', { name: '주석 2' });
     // Notes never go into the info tip description.
     const tip = screen.getByRole('button', { name: '차트 설명' });
@@ -495,6 +502,50 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
     resize(420);
     expect(screen.queryByRole('button', { name: /^주석 \d+$/ })).not.toBeInTheDocument();
     expect(screen.getByText(/두 번째 메모/)).toBeVisible();
+  });
+
+  const button = (count: number) => screen.queryByRole('button', { name: `주석 ${count}` });
+  async function deleteNote(text: string) {
+    fireEvent.click(within(await screen.findByRole('dialog', { name: /^주석/ })).getByRole('button', { name: `삭제: ${text}` }));
+    fireEvent.click(screen.getByRole('button', { name: '삭제 확정' }));
+    await waitFor(() => expect(within(document.body).queryByRole('button', { name: `삭제: ${text}` })).toBeNull());
+  }
+  const leave = () => { act(() => { (document.activeElement as HTMLElement | null)?.blur(); }); };
+
+  it('notes button: gone with the last note, it comes back closed and leaves the focus alone', async () => {
+    await mountNotes(['하나뿐인 메모']);
+    fireEvent.click(await screen.findByRole('button', { name: '주석 1' }));
+    await deleteNote('하나뿐인 메모');
+    expect(button(1)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '주석 남기기' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '새 메모' } });
+    fireEvent.submit(screen.getByRole('textbox').closest('form')!);
+    expect(await screen.findByRole('button', { name: '주석 1' })).toBeVisible();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('notes button: the list comes back at the height that the notes of now need, not those of before', async () => {
+    const least = async (texts: string[], before: () => Promise<void> = async () => {}) => {
+      // The list has stood under the plot once, with all of its notes.
+      await mountNotes(texts, 600);
+      await screen.findByText(new RegExp(texts[0]!));
+      resize(170);
+      await screen.findByRole('button', { name: `주석 ${texts.length}` });
+      await before();
+      leave();
+      let height = 170;
+      while (screen.queryByRole('button', { name: /^주석 \d+$/ }) && height < 600) { height += 5; resize(height); }
+      cleanup();
+      return height;
+    };
+    const one = await least(['남는 메모']);
+    const many = await least(['남는 메모', '지울 메모 가', '지울 메모 나', '지울 메모 다']);
+    expect(many).toBeGreaterThan(one);
+    expect(await least(['남는 메모', '지울 메모 가', '지울 메모 나', '지울 메모 다'], async () => {
+      fireEvent.click(screen.getByRole('button', { name: '주석 4' }));
+      for (const text of ['지울 메모 가', '지울 메모 나', '지울 메모 다']) await deleteNote(text);
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    })).toBe(one);
   });
 
   it('16-03 step 2: category chart keeps «선택 없음» in sr-only (not hidden) when dropped in a low panel', async () => {
