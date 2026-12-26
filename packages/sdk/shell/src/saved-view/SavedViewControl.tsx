@@ -650,7 +650,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     if (newerCopy.changedPanels.length > 0) parts.push(m('savedViewNewerCopyPanels', { panels: formatPanelList(newerCopy.changedPanels) }));
     if (newerCopy.panelOrder) parts.push(m('savedViewNewerCopyPanelOrder'));
     return [
-      m('savedViewNewerCopyLead', { name: newerCopy.name }),
+      m(newerCopy.changed ? 'savedViewNewerCopyLead' : 'savedViewOverwritePanelsLead', { name: newerCopy.name }),
       parts.length > 0 ? m('savedViewNewerCopyReplaced', { parts: parts.join(', ') }) : '',
       newerCopy.removedPanels.length > 0 ? m('savedViewNewerCopyRemovedPanels', { panels: formatPanelList(newerCopy.removedPanels) }) : '',
     ].filter(Boolean).join(' ');
@@ -673,7 +673,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     unreadableLoss ? m('savedViewUnreadablePanelsReplaced') : '',
     unreadableLoss && !cross ? m('savedViewUnreadablePanelsKeep') : '',
   ].filter(Boolean).join(' ');
-  const overwriteTitle = m(cross ? 'savedViewCrossScopeTitle' : unreadableLoss ? 'savedViewUnreadablePanelsTitle' : 'savedViewNewerCopyTitle');
+  const overwriteTitle = m(cross ? 'savedViewCrossScopeTitle' : unreadableLoss ? 'savedViewUnreadablePanelsTitle' : newerCopy?.changed === false ? 'savedViewOverwriteTitle' : 'savedViewNewerCopyTitle');
   const overwriteConfirm = m(cross ? 'savedViewCrossScopeConfirm' : unreadableLoss ? 'savedViewUnreadablePanelsConfirm' : 'savedViewNewerCopyConfirm');
   const picker = external ? { open: external.active === 'view', onOpenChange: (open: boolean) => { if (!open) external.close(); }, anchorRef: external.anchorRef, note: noteText } : undefined;
 
