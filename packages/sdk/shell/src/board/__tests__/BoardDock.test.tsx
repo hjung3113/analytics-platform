@@ -12,6 +12,7 @@ import { AnalysisChartFrame, PlatformPage } from '@ap/components';
 import { DetailPanelFullscreenContext } from '@ap/ui';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 import { BoardSurface } from '../BoardSurface';
+import { resetBoardPresentationForTests } from '../boardPresentation';
 import { addPane, freshBoard, parseBoardV2, setPane, setTree, type Board, type LayoutNode } from '../boardModel';
 import { groupsOf, toDockTree } from '../boardDockTree';
 import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
@@ -1947,76 +1948,128 @@ describe('dock renderer: pending focus hand-offs respect user focus moves (#4834
     expect(document.activeElement).toBe(tabOf('칸 2 · 베타'));
   });
 
-  it('layout move from dropdown still focuses the moved tab when the menu closes after the waiting request gives up', async () => {
+  it('C5: superseded dropdown move does not steal focus from a later 칸 닫기 command', async () => {
+    seed(boardOf([sheet('a', { layout: '2x2', panes: [alpha(w1), beta(w1), null, beta(w2)] })]));
+    mount('/board?sheet=a');
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(3); });
+
+    openMenu(paneMenu(3));
+    const closeItem = await screen.findByRole('menuitem', { name: '칸 3 닫기' });
+    timers.startCapturing();
+    fireEvent.click(closeItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(tabLabels()).toEqual(['칸 2 · 베타', '칸 1 · 알파', '칸 3 · 베타']); });
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).toBe(tabOf('칸 3 · 베타'));
+  });
+
+  it('C5: dropdown move cancelled by expanded detail does not revive after uncover', async () => {
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
+    const surface = mountSurface('a', { visible: true, expanded: false });
+    await ready(false);
+
+    openMenu(paneMenu(1));
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
+
+    fireEvent.click(moveItem);
+    timers.stopCapturing();
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
+
+    surface.rerender({ visible: true, expanded: true });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).toHaveAttribute('inert'); });
+
+    surface.rerender({ visible: true, expanded: false });
+    await waitFor(() => { expect(document.querySelector('[data-board-body]')).not.toHaveAttribute('inert'); });
+
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
+
+    expect(document.activeElement).not.toBe(tabOf('칸 1 · 알파'));
+  });
+
+  it('C5: dropdown move interrupted by a person destination that then disappears does not take focus', async () => {
     seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
     mount('/board?sheet=a');
     await ready(false);
 
     openMenu(paneMenu(1));
     const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
-    const focusListeners = trackFocusInListeners();
     const timers = holdTimers([0, 30]);
-    onTestFinished(() => { timers.restore(); focusListeners.restore(); });
+    onTestFinished(() => timers.restore());
 
     fireEvent.click(moveItem);
     timers.stopCapturing();
     await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
-    expect(timers.count(0)).toBeGreaterThanOrEqual(2);
-    expect(focusListeners.count()).toBeGreaterThan(0);
 
-    // Let focusAfterMenu's waiting request exhaust its 10 retries (gave-up) before Radix's close callback runs.
+    const destination = document.createElement('button');
+    destination.type = 'button';
+    destination.textContent = 'destination';
+    document.body.appendChild(destination);
+    onTestFinished(() => destination.remove());
+
+    act(() => { destination.focus(); });
+    expect(document.activeElement).toBe(destination);
+    act(() => { destination.remove(); });
+    expect(document.activeElement).toBe(document.body);
+
     timers.startCapturing();
-    expect(timers.flushFirst(0)).toBe(true);
-    for (let i = 0; i < 12 && timers.count(30) > 0; i++) timers.flush(30);
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
     timers.stopCapturing();
-    expect(focusListeners.count()).toBe(0);
-    expect(timers.count(0)).toBeGreaterThan(0);
 
-    timers.flush(0);
-    await settle();
-    expect(document.activeElement).toBe(tabOf('칸 1 · 알파'));
+    expect(document.activeElement).not.toBe(tabOf('칸 1 · 알파'));
   });
 
-  it('원래 크기로 from dropdown still focuses the maximize toggle when focus lands on a closing menu item before the menu unmounts', async () => {
+  it('C6: dropdown move does not steal focus from an item of another real open menu', async () => {
+    const widthSpy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 1200 : 0;
+    });
+    const heightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-board-window-area') ? 900 : 0;
+    });
+    onTestFinished(() => { widthSpy.mockRestore(); heightSpy.mockRestore(); resetBoardPresentationForTests(); });
+
     seed(boardOf([sheet('a', { layout: '1x2', panes: [alpha(w1), beta(w2)] })]));
     mount('/board?sheet=a');
     await ready(false);
 
-    fireEvent.click(screen.getByRole('button', { name: '칸 1 최대화' }));
-    await waitFor(() => { expect(screen.getByRole('button', { name: '원래 크기로' })).toBeInTheDocument(); });
-    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).not.toBeNull(); });
+    fireEvent.click(screen.getByRole('button', { name: '창으로 보기' }));
+    const windowMenuButton = await screen.findByRole('button', { name: '창 메뉴' });
+    await ready(false);
 
     openMenu(paneMenu(1));
-    const restoreItem = await screen.findByRole('menuitem', { name: '원래 크기로' });
-    const focusListeners = trackFocusInListeners();
-    const timers = holdTimers([0]);
-    onTestFinished(() => { timers.restore(); focusListeners.restore(); });
+    const moveItem = await screen.findByRole('menuitem', { name: '칸 2 묶음으로 옮기기' });
+    const timers = holdTimers([0, 30]);
+    onTestFinished(() => timers.restore());
 
-    fireEvent.click(restoreItem);
+    fireEvent.click(moveItem);
     timers.stopCapturing();
-    await waitFor(() => { expect(paneRoot(2).closest('[inert]')).toBeNull(); });
-    expect(focusListeners.count()).toBe(1);
+    await waitFor(() => { expect(document.querySelectorAll('.dv-groupview')).toHaveLength(1); });
 
-    // jsdom has no CSS exit animation so Radix unmounts the menu on the same commit as onMaximizedChange(null);
-    // simulate focus landing on an item of the still-closing menu while focusRestore waits, then unmount it.
-    const closingMenu = document.createElement('div');
-    closingMenu.setAttribute('role', 'menu');
-    const closingItem = document.createElement('div');
-    closingItem.setAttribute('role', 'menuitem');
-    closingItem.tabIndex = -1;
-    closingMenu.appendChild(closingItem);
-    document.body.appendChild(closingMenu);
-    onTestFinished(() => closingMenu.remove());
+    openMenu(windowMenuButton);
+    const otherItem = await screen.findByRole('menuitem', { name: '왼쪽 위' });
+    act(() => { otherItem.focus(); });
+    expect(document.activeElement).toBe(otherItem);
 
-    act(() => { closingItem.focus(); });
-    expect(document.activeElement).toBe(closingItem);
-    expect(focusListeners.count()).toBe(1);
+    timers.startCapturing();
+    for (let i = 0; i < 12 && timers.count() > 0; i++) timers.flush();
+    timers.stopCapturing();
 
-    act(() => { closingMenu.remove(); });
-    expect(document.activeElement).toBe(document.body);
-
-    timers.flush(0);
-    await settle();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '칸 1 최대화' }));
+    expect(document.activeElement).toBe(otherItem);
   });
 });

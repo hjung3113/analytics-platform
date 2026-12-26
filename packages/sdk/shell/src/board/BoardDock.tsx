@@ -19,16 +19,6 @@ const MIN_PANEL_SIZE = { width: PANE_MIN_WIDTH, height: PANE_HEADER_HEIGHT + PAN
 
 const GROUP_ADD_OFF = 'board-group-add-off';
 
-const inClosingMenu = (target: EventTarget | null) =>
-  target instanceof Element && !!target.closest('[role="menu"], [data-slot="popover-content"]');
-
-const focusNowhere = () => {
-  const current = document.activeElement;
-  if (!current || current === document.body || !current.isConnected) return true;
-  if (inClosingMenu(current) || current.closest('[inert], [hidden]')) return true;
-  return typeof current.checkVisibility === 'function' && !current.checkVisibility({ visibilityProperty: true });
-};
-
 /** What `BoardScreen` wires for every pane in both renderers; the dock adds its own frame, head slot and close. */
 export type DockPaneProps = Omit<BoardPaneProps, 'dock' | 'dockHead' | 'onClosePane' | 'placement' | 'hidden' | 'collapsed' | 'maximized' | 'sizing' | 'canMaximize' | 'collapseOff' | 'onCollapse' | 'onMaximize'>;
 
@@ -111,24 +101,18 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
     if (blocked) cancelPending();
   }, [blocked, cancelPending]);
   useEffect(() => cancelPending, [cancelPending]);
-  const focusLater = (
-    find: () => HTMLElement | null | undefined,
-    fallback?: () => void,
-    ignoreFocus?: (target: EventTarget | null) => boolean,
-    onDone?: () => void,
-  ) => {
+  const focusLater = (find: () => HTMLElement | null | undefined, fallback?: () => void) => {
     cancelPending();
     if (blockedRef.current) return;
     let finished = false;
     let cancel: (() => void) | undefined;
     cancel = focusSoon(
       find,
-      ignoreFocus,
+      undefined,
       () => !blockedRef.current && wrap.current?.isConnected === true,
       outcome => {
         finished = true;
         if (pending.current === cancel) pending.current = null;
-        onDone?.();
         if (outcome === 'gave-up') fallback?.();
       },
       { preventScroll: true },
@@ -141,15 +125,7 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
       if (blockedRef.current) return;
       const pane = Array.from(wrap.current?.querySelectorAll<HTMLElement>('[data-pane-id]') ?? []).find(item => item.dataset.paneIndex === String(numberOf(paneId) - 1));
       if (usable(pane)) pane.focus({ preventScroll: true }); else heading.current?.focus({ preventScroll: true });
-    }, inClosingMenu);
-  };
-  const focusAfterMenu = (afterMenuClose: RefObject<(() => void) | null>, run: () => void) => {
-    if (blockedRef.current) { cancelPending(); afterMenuClose.current = () => {}; return; }
-    let active = true;
-    focusLater(() => null, undefined, inClosingMenu, () => { active = false; });
-    afterMenuClose.current = () => {
-      if (!blockedRef.current && (active || focusNowhere())) run();
-    };
+    });
   };
 
   // The heads of the panes that are their group's active tab, by pane: the slot each draws into and the strip it is fitted against.
@@ -208,9 +184,9 @@ export function BoardDock({ sheet, update, paneProps, onSelect, onClear, onClose
     // Move targets are numbered by the lowest pane number of the group (a dock tree does not carry it), so the board hands the helper that order.
     const menu = dockLayoutMenu(toDockTree(tree), paneId, { maximized: maximizedHere(paneId), orderOf: group => Math.min(...group.panels.map(numberOf)) });
     if (menu.maximized) {
-      return <DockMenuItem onSelect={() => { focusAfterMenu(afterMenuClose, () => { focusRestore(paneId); }); onMaximizedChange(null); }}>{text.restoreSize}</DockMenuItem>;
+      return <DockMenuItem onSelect={() => { afterMenuClose.current = () => {}; focusRestore(paneId); onMaximizedChange(null); }}>{text.restoreSize}</DockMenuItem>;
     }
-    const move = (build: Parameters<typeof command>[0]) => { focusAfterMenu(afterMenuClose, () => { focusTabSoon(paneId); }); command(build); };
+    const move = (build: Parameters<typeof command>[0]) => { afterMenuClose.current = () => {}; focusTabSoon(paneId); command(build); };
     const split = menu.split;
     return <>
       <DockMenuItem onSelect={() => onMaximizedChange(paneId)}>{text.maximizePane(n)}</DockMenuItem>
