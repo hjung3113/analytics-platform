@@ -52,8 +52,7 @@ case "$1 $2" in
   "inspect --format")
     case "$*" in
       *.State.Health*) echo running healthy ;;
-      *.State.StartedAt*) echo 'running 2026-01-01T00:00:00Z' ;;
-      *.Mounts*|*Config.Volumes*) ;;
+      *'{{json .Mounts}}'*) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[],"hostMounts":null}' ;;
       *) echo sha256:fixture ;;
     esac ;;
   "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
@@ -66,7 +65,7 @@ case "$1 $2" in
     ;;
   run\\ *)
     case "$*" in
-      *"--entrypoint node"*) cat >/dev/null ;;
+      *"--entrypoint node"*) cat >/dev/null; printf 'S\\037postgres\\037A\\0371\\037\\037_\\nS\\037minio\\037A\\0371\\037\\037_\\n' ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac

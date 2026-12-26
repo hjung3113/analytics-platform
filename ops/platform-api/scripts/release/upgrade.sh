@@ -15,15 +15,18 @@
 # Docker Compose 2.24.4 or later is required; an older one is refused before the first step.
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
-#   0. the immutable ids of the three target images are read once; the check, the :local tags and the pins below all use them.
-#      A one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh bk_menu_check;
-#      it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that cannot run, or a
-#      compose file that starts another backend image than :local (without a restore pin file) stops here.
-#      Then a read-only check reads what Compose resolved for postgres and minio and mounts each volume or folder read-only
-#      without creating or starting any service container or volume (lib.sh bk_check_data_volumes): it refuses several
-#      containers, any target where the installed container has data that would now be empty (or a default data directory
-#      that lost its mount without Config.Volumes), a missing or never-started container with no non-empty target, or a
-#      check that cannot run, before anything is stopped or started
+#   0. the immutable ids of the three target images are read once; the checks, the :local tags and the pins below all use them.
+#      First, a read-only check reads what Compose resolved for postgres and minio together with the installed containers'
+#      mounts and mounts each selected volume or folder read-only without creating or starting any service container, volume,
+#      or folder (lib.sh bk_check_data_volumes): it refuses several containers, any configured target (or the default data
+#      directory /var/lib/postgresql/data, /data) where the installed started container has data that would now be empty or
+#      masked (unless nothing is configured at the default directory and the target service image's Config.Volumes preserves
+#      it), a missing or never-started container where none of the configured writable targets (or an inherited default data
+#      directory declared by the target image) has data, or any target or check that cannot run, before anything is stopped,
+#      started, or created (including backend bind folders in the menu check).
+#      Then a one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh
+#      bk_menu_check; it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that
+#      cannot run, or a compose file that starts another backend image than :local (without a restore pin file) stops here.
 #   1. data services started when they are down (an existing container as it is), supported identity (platform, v0.24.0 or later), current journal vs the target migrate image's
 #      journal (read-only compare of applied migration hashes with the hashes of the image's migrations; refuses on divergence);
 #      the job queue schema version of the database must be the one the installed backend image needs (refuses, naming the way out);
@@ -397,7 +400,7 @@ on_exit() {
     bk_log "Only when nothing is running any more, clear the lock: rm -rf '$(bk_lock_path)'"
     [ "$rc" -ne 0 ] || rc=1
   fi
-  bk_volcheck_cleanup # last: a docker that does not answer must not keep the lock
+  bk_volcheck_cleanup "$rc" # last: a docker that does not answer must not keep the lock
   exit "$rc"
 }
 # The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier
@@ -491,6 +494,9 @@ for img in "$NEW_BACKEND" "$NEW_MIGRATE" "$NEW_WEB"; do
   IMAGE_IDS+=("$img_id")
 done
 
+# Check data volumes before bk_menu_check: compose run for backend can create missing host folders of short binds.
+bk_check_data_volumes "${IMAGE_IDS[0]}" "$tmp"
+
 # Judge the selected menu bundle and snapshot while the old backend is still serving.
 bk_menu_check "${IMAGE_IDS[0]}" "$tmp" || bk_die 'menu bundle and snapshot check failed; nothing was stopped'
 if [ "$HAS_PINS" -eq 0 ]; then
@@ -504,7 +510,6 @@ if [ "$HAS_PINS" -eq 0 ]; then
   [ "$images" = "$expected_images" ] \
     || bk_die "the compose configuration does not start $BACKEND_REPO:local, the image this upgrade checks and tags; nothing was stopped. Name $BACKEND_REPO:local for the backend in $COMPOSE_FILE${BK_COMPOSE_OVERRIDE:+ and $BK_COMPOSE_OVERRIDE}, then run this again."
 fi
-bk_check_data_volumes "${IMAGE_IDS[0]}" "$tmp"
 
 # 1. Compare journals without changing anything.
 bk_log "project $PROJECT: starting postgres and minio if needed"
