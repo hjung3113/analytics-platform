@@ -112,6 +112,7 @@ export function RereadFailedNotice({
   return (
     <div
       role="alert"
+      data-voc-reread-notice={framed ? undefined : ''}
       className={
         framed
           ? undefined

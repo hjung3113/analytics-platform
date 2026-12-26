@@ -24,6 +24,7 @@ import { apiRequest } from '../../../../../lib/api/client';
 import { ConversationTimeline } from '../ConversationTimeline';
 import { InternalTimeline } from '../InternalTimeline';
 import { PublicTimeline } from '../PublicTimeline';
+import { RereadFailedNotice } from '../RereadFailedNotice';
 import { DETAIL_ENVELOPE } from './_fixtures';
 
 const VOC_ID = DETAIL_ENVELOPE.id;
@@ -538,5 +539,173 @@ describe('conversation from the newest staff answer', () => {
     await next2.release(page([reply(3)], 'p4'));
     await waitFor(() => expect(shown()).toEqual([3, 5, 6]));
     expect(composer).toHaveFocus();
+  });
+
+  // C7: visible band excludes the page's sticky offset and an overlapping sticky re-read notice; tall entries align at
+  // the nearer edge; already-visible entries keep the reader's position untouched.
+  it('reveals a focused entry hidden behind the page sticky offset (--page-sticky-offset)', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    answers = { '': page(inline) };
+    render(
+      withClient(
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <div data-platform-page="" style={{ '--page-sticky-offset': '50px' } as React.CSSProperties}>
+            <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order="answer-first" />
+          </div>
+        </div>,
+      ),
+    );
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    scroller.scrollTop = 100;
+    // Container top 0, offset 50 -> visible band [50, 400]. After anchor restore (scrollTop=160), entry 4 is at [-35, 25].
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 400, height: 400 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 60 + 125 - scroller.scrollTop;
+      return { top, bottom: top + 60, height: 60 } as DOMRect;
+    });
+    try {
+      press();
+      expect(shown()).toEqual([4, 5, 6]);
+      expectFocusOnEntry(4);
+      // [-35, 25] is fully behind [0, 50]; nearest reveal moves up 85px so entry 4 sits at [50, 110].
+      expect(scroller.scrollTop).toBe(75);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('reveals a focused entry hidden behind a sticky failed-re-read notice in a reading pane', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    answers = { '': page(inline) };
+    const detailRef = { current: null };
+    render(
+      withClient(
+        <div data-testid="scroller" style={{ overflowY: 'auto', '--page-sticky-offset': '0px' } as React.CSSProperties}>
+          <RereadFailedNotice failure={{ count: 1, retrying: false, onRetry: vi.fn() }} detailRef={detailRef} />
+          <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order="answer-first" />
+        </div>,
+      ),
+    );
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    const notice = screen.getByRole('alert');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 350 } });
+    scroller.scrollTop = 100;
+    // Pane top 50, notice [50, 100] -> visible band [100, 400]. After anchor restore (scrollTop=160), entry 4 is at [35, 95].
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 50, bottom: 400, height: 350 } as DOMRect;
+      if (this === notice) return { top: 50, bottom: 100, height: 50 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 60 + 195 - scroller.scrollTop;
+      return { top, bottom: top + 60, height: 60 } as DOMRect;
+    });
+    try {
+      press();
+      expect(shown()).toEqual([4, 5, 6]);
+      expectFocusOnEntry(4);
+      // [35, 95] is fully behind the notice [50, 100]; nearest reveal moves up 65px so entry 4 sits at [100, 160].
+      expect(scroller.scrollTop).toBe(95);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('aligns an entry taller than the visible band at the nearer edge (moves 200, not 420)', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    answers = { '': page(inline) };
+    mount(inline, false);
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = 100;
+    // Band [0, 200]. After anchor restore (scrollTop=520), entry 4 is at [-420, 0].
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 420 + 100 - scroller.scrollTop;
+      return { top, bottom: top + 420, height: 420 } as DOMRect;
+    });
+    try {
+      press();
+      expect(shown()).toEqual([4, 5, 6]);
+      expectFocusOnEntry(4);
+      // Nearest edge aligns the bottom of entry 4 with the band bottom: moves up 200px (520 -> 320), not 420px.
+      expect(scroller.scrollTop).toBe(320);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('reveals a barely peeking entry (<24px visible) under sticky chrome', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    answers = { '': page(inline) };
+    render(
+      withClient(
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <div data-platform-page="" style={{ '--page-sticky-offset': '50px' } as React.CSSProperties}>
+            <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order="answer-first" />
+          </div>
+        </div>,
+      ),
+    );
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    scroller.scrollTop = 100;
+    // Band [50, 400]. After anchor restore (scrollTop=160), entry 4 is at [0, 60]: only 10px (<24px) peeks below 50.
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 400, height: 400 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 60 + 160 - scroller.scrollTop;
+      return { top, bottom: top + 60, height: 60 } as DOMRect;
+    });
+    try {
+      press();
+      expectFocusOnEntry(4);
+      // Moves up 50px (160 -> 110) so entry 4 is shown whole at [50, 110].
+      expect(scroller.scrollTop).toBe(110);
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  it('does not move when a usable part of the focused entry is already in the visible band', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    answers = { '': page(inline) };
+    const detailRef = { current: null };
+    render(
+      withClient(
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <div data-platform-page="" style={{ '--page-sticky-offset': '50px' } as React.CSSProperties}>
+            <RereadFailedNotice failure={{ count: 1, retrying: false, onRetry: vi.fn() }} detailRef={detailRef} />
+            <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={false} order="answer-first" />
+          </div>
+        </div>,
+      ),
+    );
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    const notice = screen.getByRole('alert');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 400 } });
+    scroller.scrollTop = 100;
+    // Notice is at [120, 170] (not overlapping visible top 50). After anchor restore (scrollTop=160), entry 4 is at [40, 100]: 50px visible >= 24px.
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 400, height: 400 } as DOMRect;
+      if (this === notice) return { top: 120, bottom: 170, height: 50 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 60 + 200 - scroller.scrollTop;
+      return { top, bottom: top + 60, height: 60 } as DOMRect;
+    });
+    try {
+      press();
+      expectFocusOnEntry(4);
+      // Anchor restore moved scrollTop 100 -> 160; revealIfHidden must not move it further.
+      expect(scroller.scrollTop).toBe(160);
+    } finally {
+      rect.mockRestore();
+    }
   });
 });

@@ -121,25 +121,69 @@ function scrollerOf(element: Element): Element | null {
   return element.ownerDocument.scrollingElement;
 }
 
-// If no part of `target` is inside `scroller`'s visible box, scroll the least amount that shows it.
+const STICKY_NOTICE_SELECTOR = '[data-voc-reread-notice]';
+// Minimum visible slice (px) for a focused entry's focus ring and text to stay recognisable (WCAG 2.4.11).
+const MIN_USABLE_VISIBLE_PX = 24;
+
+function stickyOffsetOf(target: HTMLElement, scroller: Element): number {
+  const page = target.closest('[data-platform-page]');
+  // A scroll pane inside `[data-platform-page]` sits below the page head, so the page's offset does not cover it.
+  if (page && !scroller.contains(page)) return 0;
+  for (let node: HTMLElement | null = target; node; node = node.parentElement) {
+    const raw = getComputedStyle(node).getPropertyValue('--page-sticky-offset').trim();
+    if (raw) {
+      const parsed = Number.parseFloat(raw);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    }
+    if (node === scroller) break;
+  }
+  return 0;
+}
+
+// Same `nearest` semantics as `@ap/components` `visibleArea.ts` (`nearestRevealDelta`): least movement to show `rect`
+// within `band`, aligning a taller-than-band entry at the nearer edge.
+function nearestRevealDelta(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): number {
+  if (band.top >= band.bottom) return 0;
+  const above = rect.top - band.top;
+  const below = rect.bottom - band.bottom;
+  if (above < 0 && below < 0) return Math.max(above, below);
+  if (below > 0 && above > 0) return Math.min(above, below);
+  return 0;
+}
+
+// If no usable part of `target` is inside `scroller`'s visible band (below the page's sticky offset and any sticky
+// re-read notice overlapping the visible top), scroll the least amount that shows it.
 function revealIfHidden(target: HTMLElement, scroller: Element): void {
   const isDocScroller = scroller === target.ownerDocument.scrollingElement;
-  const viewHeight = isDocScroller
+  const scrollerHeight = isDocScroller
     ? target.ownerDocument.defaultView?.innerHeight || scroller.clientHeight
     : scroller.clientHeight;
+  if (scrollerHeight <= 0) return;
+  const clientTop = !isDocScroller && scroller instanceof HTMLElement ? scroller.clientTop : 0;
+  const scrollerTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top + clientTop;
+  const viewBottom = scrollerTop + scrollerHeight;
+  let viewTop = scrollerTop + stickyOffsetOf(target, scroller);
+  for (const notice of scroller.querySelectorAll(STICKY_NOTICE_SELECTOR)) {
+    if (notice.contains(target)) continue;
+    const noticeRect = notice.getBoundingClientRect();
+    const noticeTop = noticeRect.top;
+    const noticeBottom = noticeRect.bottom ?? noticeTop + (noticeRect.height ?? 0);
+    if (noticeTop <= viewTop + 1 && noticeBottom > viewTop) viewTop = noticeBottom;
+  }
+  const viewHeight = viewBottom - viewTop;
   if (viewHeight <= 0) return;
-  const viewTop = isDocScroller ? 0 : scroller.getBoundingClientRect().top;
-  const viewBottom = viewTop + viewHeight;
   const rect = target.getBoundingClientRect();
   const top = rect.top;
   const bottom = rect.bottom ?? top + (rect.height ?? 0);
-  if (bottom > viewTop && top < viewBottom) return;
-  if (bottom <= viewTop) {
-    scroller.scrollTop += top - viewTop;
+  const height = bottom - top;
+  if (height <= 0) {
+    if (bottom > viewTop && top < viewBottom) return;
   } else {
-    const height = bottom - top;
-    scroller.scrollTop += height <= viewHeight ? bottom - viewBottom : top - viewTop;
+    const visible = Math.min(bottom, viewBottom) - Math.max(top, viewTop);
+    if (visible >= Math.min(MIN_USABLE_VISIBLE_PX, height, viewHeight)) return;
   }
+  const delta = nearestRevealDelta({ top, bottom }, { top: viewTop, bottom: viewBottom });
+  if (delta !== 0) scroller.scrollTop += delta;
 }
 
 const BUSY_BUTTON_CLASS = 'aria-disabled:cursor-not-allowed aria-disabled:opacity-50';
