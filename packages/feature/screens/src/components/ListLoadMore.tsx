@@ -1,3 +1,4 @@
+import type * as React from 'react';
 import { HOME_INBOX_COPY } from '../lib/copy/home';
 import { Button } from '@ap/ui';
 
@@ -7,16 +8,18 @@ export function ListLoadMore({
   loadingMore,
   failed,
   onLoadMore,
+  buttonRef,
 }: {
   hasMore: boolean;
   loadingMore: boolean;
   failed: boolean;
   onLoadMore: () => void;
+  buttonRef?: React.Ref<HTMLButtonElement>;
 }) {
   if (!hasMore) return null;
   return (
     <div className="flex justify-center border-t border-border-subtle py-2">
-      <Button variant="ghost" size="sm" onClick={onLoadMore} disabled={loadingMore}>
+      <Button ref={buttonRef} variant="ghost" size="sm" onClick={onLoadMore} disabled={loadingMore}>
         {loadingMore
           ? HOME_INBOX_COPY.loadingMore
           : failed

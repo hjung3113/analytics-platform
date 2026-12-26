@@ -4,10 +4,11 @@
 // reporter or operator route is requested for it. While the answer is pending, or when it is a denial, the reporter detail is never mounted.
 
 import { ApiError } from '../../../../lib/api/types';
-import { withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { PublicVocView } from '@ap/feature-shared';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type * as React from 'react';
+import { removePublicVocFromPages } from '../../hooks/publicVocRefusal';
 import { ReaderVocFailed, ReaderVocLoading, ReaderVocNotFound, type ReaderVocVariant } from '../detail/ReaderVocLayout';
 import { rereadFailure, useReadAgain } from '../detail/RereadFailedNotice';
 import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
@@ -24,12 +25,16 @@ export interface VocReadingPaneProps {
 }
 
 export function VocReadingPane({ vocId, variant = 'page', actions, unavailableActions = actions }: VocReadingPaneProps): React.ReactElement {
+  const client = useQueryClient();
   const query = useQuery<PublicVocView>({
     queryKey: ['voc-public', vocId] as const,
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
     staleTime: 30_000,
-    retry: (count, err) => !(err instanceof ApiError && err.status < 500) && count < 1,
-    behavior: withdrawOnRefusal<PublicVocView>(),
+    retry: (count, err) => !isFinalAnswer(err) && count < 1,
+    behavior: withdrawOnRefusal<PublicVocView>(() => {
+      removePublicVocFromPages(client, vocId);
+      return [];
+    }),
   });
   const { data, isLoading, error } = query;
   const readAgain = useReadAgain(vocId, query);
