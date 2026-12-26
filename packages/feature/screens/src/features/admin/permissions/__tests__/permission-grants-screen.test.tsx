@@ -1399,6 +1399,12 @@ describe('/admin/permissions/grants screen', () => {
     );
 
     await chooseSelectOption('대상자', /^Actor One/);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole(
+        'button',
+        { name: '버리기' },
+      ),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Actor One'),
     );

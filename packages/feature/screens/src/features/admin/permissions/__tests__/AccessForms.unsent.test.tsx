@@ -570,6 +570,200 @@ describe('6. PermissionDirectGrantForm unsent text (#4801)', () => {
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(navigate).toHaveBeenCalledWith('/admin/permissions/grants?tab=denies');
   });
+
+  const OTHER_ACTOR = '10000000-0000-4000-8000-000000000004';
+  const mockRecipientFetch = () => {
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/actors')) {
+        return json({
+          actors: [
+            { id: UUID2, display_name: '대상 사용자', email: 'u2@example.test', actor_type: 'internal_member' },
+            { id: OTHER_ACTOR, display_name: '다른 대상', email: 'u4@example.test', actor_type: 'internal_member' },
+            { id: SYS_ACTOR, display_name: '시스템 봇', email: '', actor_type: 'system' },
+          ],
+        });
+      }
+      if (url.includes('/permissions/grant-options')) {
+        const requested = new URL(url, 'http://localhost').searchParams.get('actor_id') ?? UUID2;
+        const name = requested === SYS_ACTOR ? '시스템 봇' : requested === OTHER_ACTOR ? '다른 대상' : '대상 사용자';
+        return json({
+          ...grantOptionsFor(requested),
+          recipient: { id: requested, display_name: name, role_level: 'developer' },
+        });
+      }
+      if (url.includes('/permission-groups')) return json({ items: [] });
+      return prevFetch(input, init);
+    }) as typeof globalThis.fetch;
+  };
+
+  it('asks before switching recipient when fields are dirty, keeps on 계속 작성, discards to new recipient on 버리기, and Cancel still asks', async () => {
+    mockRecipientFetch();
+    const onOpenChange = vi.fn();
+    wrap(
+      <PermissionDirectGrantForm
+        open
+        selectionContext="grants:"
+        managedSystemNames={{ [SYSTEM]: 'MARS' }}
+        activeGrants={[]}
+        cacheReturnedGrant={vi.fn()}
+        onOpenChange={onOpenChange}
+        onCreated={vi.fn()}
+      />,
+    );
+
+    const actorSelect = screen.getByRole('combobox', { name: '대상자' });
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /대상 사용자/ }));
+    const reason = await screen.findByRole('textbox', { name: /사유/ });
+    fireEvent.change(reason, { target: { value: '직접 부여 사유' } });
+
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /다른 대상/ }));
+    expect(asking()).toBeVisible();
+
+    answer('계속 작성');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(actorSelect).toHaveTextContent('대상 사용자');
+    expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue('직접 부여 사유');
+
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /다른 대상/ }));
+    expect(asking()).toBeVisible();
+
+    answer('버리기');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(actorSelect).toHaveTextContent('다른 대상');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue(''));
+
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeVisible();
+  });
+
+  it('asks before changing recipient kind when it clears a dirty recipient, keeps on 계속 작성, clears on 버리기, and Cancel still asks', async () => {
+    mockRecipientFetch();
+    const onOpenChange = vi.fn();
+    wrap(
+      <PermissionDirectGrantForm
+        open
+        selectionContext="grants:"
+        managedSystemNames={{ [SYSTEM]: 'MARS' }}
+        activeGrants={[]}
+        cacheReturnedGrant={vi.fn()}
+        onOpenChange={onOpenChange}
+        onCreated={vi.fn()}
+      />,
+    );
+
+    const kindSelect = screen.getByRole('combobox', { name: '대상자 유형' });
+    const actorSelect = screen.getByRole('combobox', { name: '대상자' });
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /대상 사용자/ }));
+    const reason = await screen.findByRole('textbox', { name: /사유/ });
+    fireEvent.change(reason, { target: { value: '직접 부여 사유' } });
+
+    fireEvent.click(kindSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '시스템 Actor' }));
+    expect(asking()).toBeVisible();
+
+    answer('계속 작성');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(kindSelect).toHaveTextContent('사람');
+    expect(actorSelect).toHaveTextContent('대상 사용자');
+    expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue('직접 부여 사유');
+
+    fireEvent.click(kindSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '시스템 Actor' }));
+    expect(asking()).toBeVisible();
+
+    answer('버리기');
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(kindSelect).toHaveTextContent('시스템 Actor');
+    expect(actorSelect).not.toHaveTextContent('대상 사용자');
+    expect(screen.queryByRole('textbox', { name: /사유/ })).toBeNull();
+
+    fireEvent.click(cancelButton());
+    expect(asking()).toBeVisible();
+  });
+
+  it('does not ask when switching recipient or kind with untouched fields or an unchanged prefilled draft', async () => {
+    mockRecipientFetch();
+    const { unmount } = wrap(
+      <PermissionDirectGrantForm
+        open
+        selectionContext="grants:"
+        managedSystemNames={{ [SYSTEM]: 'MARS' }}
+        activeGrants={[]}
+        cacheReturnedGrant={vi.fn()}
+        onOpenChange={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+    );
+
+    const kindSelect = screen.getByRole('combobox', { name: '대상자 유형' });
+    const actorSelect = screen.getByRole('combobox', { name: '대상자' });
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /대상 사용자/ }));
+    await screen.findByRole('textbox', { name: /사유/ });
+
+    // Switching recipient with untouched fields does not ask.
+    fireEvent.click(actorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /다른 대상/ }));
+    expect(asking()).toBeNull();
+    expect(actorSelect).toHaveTextContent('다른 대상');
+
+    // Switching kind with untouched fields does not ask.
+    fireEvent.click(kindSelect);
+    fireEvent.click(await screen.findByRole('option', { name: '시스템 Actor' }));
+    expect(asking()).toBeNull();
+    expect(kindSelect).toHaveTextContent('시스템 Actor');
+    expect(screen.queryByRole('textbox', { name: /사유/ })).toBeNull();
+    unmount();
+
+    // Prefilled draft whose fields were not changed does not ask on recipient switch.
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    client.setQueryData(permissionCheckQueryOptions({ capability: 'workspace.admin' }).queryKey, { state: 'approved' });
+    const formProps = {
+      draft: {
+        actorId: UUID2,
+        capability: 'voc.triage',
+        managedSystemId: SYSTEM,
+        reason: '사전 입력 사유',
+        expirationDate: '',
+      },
+      selectionContext: 'grants:',
+      managedSystemNames: { [SYSTEM]: 'MARS' },
+      activeGrants: [],
+      cacheReturnedGrant: vi.fn(),
+      onOpenChange: vi.fn(),
+      onCreated: vi.fn(),
+    };
+    const view = render(
+      <HostSeamProvider value={seam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open={false} />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+    view.rerender(
+      <HostSeamProvider value={seam}>
+        <QueryClientProvider client={client}>
+          <PermissionDirectGrantForm {...formProps} open />
+        </QueryClientProvider>
+      </HostSeamProvider>,
+    );
+
+    expect(await screen.findByRole('textbox', { name: /사유/ })).toHaveValue('사전 입력 사유');
+    const draftActorSelect = screen.getByRole('combobox', { name: '대상자' });
+    fireEvent.click(draftActorSelect);
+    fireEvent.click(await screen.findByRole('option', { name: /다른 대상/ }));
+    expect(asking()).toBeNull();
+    expect(draftActorSelect).toHaveTextContent('다른 대상');
+    await waitFor(() => expect(screen.getByRole('textbox', { name: /사유/ })).toHaveValue(''));
+  });
 });
 
 describe('4. GroupEditorDialog & SharePermissionGroupDialog unsent text (#4801)', () => {

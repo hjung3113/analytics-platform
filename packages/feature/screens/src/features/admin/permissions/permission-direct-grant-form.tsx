@@ -362,15 +362,17 @@ export function PermissionDirectGrantForm({
 
   function handleActorChange(nextActorId: string) {
     if (busy || nextActorId === actorId) return;
-    setFieldsDirty(false);
-    setActorId(nextActorId);
+    const proceed = () => {
+      setFieldsDirty(false);
+      setActorId(nextActorId);
+    };
+    if (fieldsDirty) surface.requestExit(proceed);
+    else proceed();
   }
   function handleRecipientKindChange(kind: string) {
     if (busy) return;
     const nextKind = kind === 'system' ? 'system' : 'person';
     if (nextKind === recipientKind) return;
-    setRecipientKindEdited(true);
-    setRecipientKind(nextKind);
     const stillSelectable = (actors.actors ?? []).some(
       (actor) =>
         actor.id === actorId &&
@@ -378,10 +380,16 @@ export function PermissionDirectGrantForm({
           ? actor.actor_type === 'system'
           : actor.actor_type !== 'system'),
     );
-    if (!stillSelectable) {
-      setFieldsDirty(false);
-      setActorId('');
-    }
+    const proceed = () => {
+      setRecipientKindEdited(true);
+      setRecipientKind(nextKind);
+      if (!stillSelectable) {
+        setFieldsDirty(false);
+        setActorId('');
+      }
+    };
+    if (fieldsDirty && !stillSelectable) surface.requestExit(proceed);
+    else proceed();
   }
 
   function handleCreated(
