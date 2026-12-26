@@ -14,7 +14,7 @@ export function Table<T extends { id: string }>(p: TableParts<T>) {
       <thead><tr>{p.columns.map(c => <th key={c.id}>{c.header}</th>)}</tr></thead>
       <tbody>{p.rows.map(r => <tr key={r.id}>{p.columns.map(c => <td key={c.id}>{c.cell(r)}</td>)}{p.rowAction && <td>{p.rowAction(r)}</td>}</tr>)}</tbody>
     </table>
-    {p.rows.length === 0 ? <>{p.emptyText ? <p>{p.emptyText}</p> : null}{p.emptyAction}</> : null}
+    {p.rows.length === 0 ? p.emptyAction : null}
     {p.pagination}
   </>;
 }

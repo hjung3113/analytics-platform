@@ -294,8 +294,8 @@ export function LinksScreen() {
     commit: commitSearch,
   } = useCommittedSearchDraft({ committed: search.q ?? '', write: writeSearch });
 
-  const searchRef = React.useRef<HTMLDivElement>(null);
-  const resetFocusTarget = () => searchRef.current?.querySelector<HTMLElement>('input') ?? null;
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
+  const resetFocusTarget = () => searchInputRef.current;
 
   const list = (
     <>
@@ -305,14 +305,13 @@ export function LinksScreen() {
         onTabChange={handleStatusChange}
         action={
           <div className="flex items-center gap-2">
-            <div ref={searchRef}>
-              <SearchInput
-                placeholder={`${GLOSSARY.entityLinks} 검색…`}
-                value={searchDraft}
-                onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
-                onCommit={commitSearch}
-              />
-            </div>
+            <SearchInput
+              inputRef={searchInputRef}
+              placeholder={`${GLOSSARY.entityLinks} 검색…`}
+              value={searchDraft}
+              onValueChange={(value) => setSearchDraft(value.slice(0, INTEGRATION_LINKS_SEARCH_MAX))}
+              onCommit={commitSearch}
+            />
             <ListFilterButton
               categories={FILTER_CATEGORIES}
               values={currentFilters}

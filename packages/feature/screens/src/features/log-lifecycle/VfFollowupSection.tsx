@@ -3,6 +3,7 @@ import { AlertTriangle, Check, Clock3, Minus, X } from 'lucide-react';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
   AlertDialogTitle, Button, Callout, DecisionReasonField, FieldList, FieldRow, StatusBadge, type Tone, useFormSurface,
+  useDetachFocusFallback,
 } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
@@ -451,8 +452,12 @@ export function VfFollowupSection({ api, useReading, target, review, roundOpen, 
   }
 
   const totalExcluded = confirm?.kind === 'apply' ? confirm.apply.excluded.length + confirm.apply.missingCount : 0;
+  const followupRegionRef = useRef<HTMLElement>(null);
+  const watchFollowupRegion = useDetachFocusFallback(() => {
+    followupRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
 
-  return <section id="vf-followup-anchor" tabIndex={-1} className="grid min-w-0 gap-2 border-t border-border-subtle pt-3 break-keep" aria-label={tx(vfText.followup)} data-testid="vf-followups">
+  return <section ref={node => { followupRegionRef.current = node; watchFollowupRegion(node); }} id="vf-followup-anchor" tabIndex={-1} className="grid min-w-0 gap-2 border-t border-border-subtle pt-3 break-keep outline-none" aria-label={tx(vfText.followup)} data-testid="vf-followups">
     <h3 className="text-sm font-semibold">{tx(vfText.followup)}</h3>
     <FollowupStatusRow open={open} lastApply={lastApply} updateNeeded={updateNeeded} canRequestFollowup={canRequestFollowup} locked={writes.followupLocked} resolveVfReport={resolveVfReport} onCancel={openCancel} />
     <p className="text-xs text-text-secondary">{tx(vfText.followupInfo)}</p>

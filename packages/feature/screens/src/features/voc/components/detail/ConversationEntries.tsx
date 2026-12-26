@@ -12,7 +12,9 @@
 import type { ConversationEntry } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import * as React from 'react';
+import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
@@ -44,6 +46,8 @@ export interface TimelineProps {
 }
 
 interface EntryListProps<E extends Entry> {
+  /** Identifies the VOC this list belongs to so a focus snapshot never crosses VOCs. */
+  subjectKey?: string;
   inline: E[];
   /** Entries of the loaded pages that belong to this list; `inline` comes filtered from the caller. */
   pageEntries?: E[];
@@ -245,9 +249,14 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     }
 
     if (control === undefined) return;
+    if (previousProps.subjectKey !== this.props.subjectKey) return;
 
     if (fromFirstReadRetry) {
       if (!controlLeft) return;
+      if (this.props.query?.isError && withdrawsRecord(this.props.query.error)) {
+        this.root.current?.focus({ preventScroll: true });
+        return;
+      }
       const shownBefore = new Set(
         visibleNewestFirst(previousProps, previousState.startId).visible.map((entry) => entry.id),
       );
@@ -389,6 +398,16 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
 
   override render(): React.ReactElement {
     const { query } = this.props;
+    const refused = query !== undefined && query.isError && withdrawsRecord(query.error);
+    if (refused) {
+      return (
+        <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
+          <div role="alert" className="py-2 text-center text-sm text-text-muted">
+            {mapUnknownError(query.error).message}
+          </div>
+        </div>
+      );
+    }
     const { answerFirst } = this;
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     const entries = answerFirst ? [...visible].reverse() : visible;
@@ -434,7 +453,7 @@ export function ConversationEntries({
   meActor,
   ...list
 }: Omit<TimelineProps, 'vocId'> &
-  Required<Pick<EntryListProps<ConversationEntry>, 'query' | 'pageEntries'>>): React.ReactElement {
+  Required<Pick<EntryListProps<ConversationEntry>, 'query' | 'pageEntries'>> & { subjectKey?: string }): React.ReactElement {
   return (
     <EntryList
       {...list}

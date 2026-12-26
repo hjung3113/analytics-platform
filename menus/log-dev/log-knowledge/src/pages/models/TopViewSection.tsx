@@ -2,7 +2,7 @@ import { shortId, type FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, useDetachFocusFallback } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -160,35 +160,52 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
 
 /** The model profile's Top View section (#1656): the pointer that applies to a chosen SW version, the read-only drawing from the app-injected slot, the Studio link, and for catalog managers the link list. */
 export function TopViewSection({ modelId, canEdit }: { modelId: string; canEdit: boolean }) {
-  const [selection, setSelection] = useState<{ modelId: string; softwareId: string }>({ modelId, softwareId: '' });
-  const softwareId = selection.modelId === modelId ? selection.softwareId : '';
-  if (selection.modelId !== modelId) setSelection({ modelId, softwareId: '' });
+  const { revision, scope: { scopeId }, user } = usePlatform();
+  const ownerKey = `${revision}:${user.id}:${scopeId ?? ''}:${modelId}`;
+  const [selection, setSelection] = useState<{ ownerKey: string; softwareId: string }>({ ownerKey, softwareId: '' });
+  const softwareId = selection.ownerKey === ownerKey ? selection.softwareId : '';
+  if (selection.ownerKey !== ownerKey) setSelection({ ownerKey, softwareId: '' });
   const { tx, lang } = useI18n();
   const query = useMenuQuery(modelTopViewEndpoint, softwareId ? { modelId, softwareId } : { modelId });
   const answer = query.response?.outcome === 'ok' ? query.response.data : null;
-  const [known, setKnown] = useState<{ modelId: string; software: Software; targetId: string }>({ modelId, software: [], targetId: '' });
-  const currentKnown = known.modelId === modelId ? known : { modelId, software: [], targetId: '' };
+  const gateClosed = query.status === 'idle' || query.missing.length > 0 || query.cancelled === true;
+  const terminalNonAnswer = query.status === 'done' && !answer;
+  const shouldDropRemembered = gateClosed || terminalNonAnswer;
+  const [known, setKnown] = useState<{ ownerKey: string; software: Software; targetId: string }>({ ownerKey, software: [], targetId: '' });
+  const currentKnown = known.ownerKey === ownerKey ? known : { ownerKey, software: [], targetId: '' };
   if (currentKnown !== known) setKnown(currentKnown);
   const answerSoftware = answer ? newestFirst(answer.softwareOptions) : null;
   const answerTargetId = answer?.target?.softwareId ?? '';
-  if (answer && answerSoftware && (
+  if (shouldDropRemembered) {
+    if (currentKnown.software.length > 0 || currentKnown.targetId !== '') {
+      setKnown({ ownerKey, software: [], targetId: '' });
+    }
+    if (softwareId !== '') {
+      setSelection({ ownerKey, softwareId: '' });
+    }
+  } else if (answer && answerSoftware && (
     currentKnown.targetId !== answerTargetId
     || currentKnown.software.length !== answerSoftware.length
     || currentKnown.software.some((entry, index) => entry.softwareId !== answerSoftware[index]?.softwareId || entry.version !== answerSoftware[index]?.version)
   )) {
-    setKnown({ modelId, software: answerSoftware, targetId: answerTargetId });
+    setKnown({ ownerKey, software: answerSoftware, targetId: answerTargetId });
   }
-  const software = answerSoftware ?? currentKnown.software;
-  const shown = softwareId || (answer ? answerTargetId : currentKnown.targetId);
+  const readingPick = !shouldDropRemembered && softwareId !== '' && (query.status === 'loading' || query.status === 'refreshing');
+  const software = answerSoftware ?? (readingPick ? currentKnown.software : []);
+  const shown = answer ? (softwareId || answerTargetId) : (readingPick ? softwareId : '');
   const resolved = answer?.resolved ?? null;
   const hasHeader = !!resolved || software.length > 0;
-  return <div className="grid gap-3">
+  const regionRef = useRef<HTMLDivElement>(null);
+  const watchRegion = useDetachFocusFallback(() => {
+    regionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
+  return <div ref={node => { regionRef.current = node; watchRegion(node); }} aria-label="Top View" tabIndex={-1} className="grid gap-3 outline-none">
     {hasHeader && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       {resolved && <p className="min-w-0 break-keep text-sm text-text-primary">{`${tx(m.applied)}${startLabel(resolved.fromSoftwareVersion, lang)} · Layout `}<span className="t-mono break-all" title={resolved.layoutId}>{shortId(resolved.layoutId)}</span>{' · Revision '}<span className="t-mono" title={resolved.revision}>{shortRevision(resolved.revision)}</span></p>}
       <div className="flex shrink-0 items-center gap-2">
         {/* The SW choice stays in every state (linked, unlinked, Revision unavailable): it is the way back to another SW. */}
         {software.length > 0 && <div className="flex items-center gap-1.5"><span id="topview-base-sw" className="whitespace-nowrap break-keep text-xs text-text-secondary">{tx(m.baseSw)}</span>
-          <Select value={shown} onValueChange={next => setSelection({ modelId, softwareId: next })}><SelectTrigger density="compact" className="w-auto min-w-20" aria-labelledby="topview-base-sw"><SelectValue /></SelectTrigger>
+          <Select value={shown} onValueChange={next => setSelection({ ownerKey, softwareId: next })}><SelectTrigger density="compact" className="w-auto min-w-20" aria-labelledby="topview-base-sw"><SelectValue /></SelectTrigger>
             <SelectContent>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select></div>}
         {resolved && <StudioLink layoutId={resolved.layoutId} revision={resolved.revision} />}
       </div>

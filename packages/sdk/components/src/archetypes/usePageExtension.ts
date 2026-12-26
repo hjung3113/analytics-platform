@@ -1,6 +1,6 @@
 import { useMovableHost } from '@ap/ui';
 import { useRef, useState } from 'react';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { useDetachFocusFallback } from '@ap/ui';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';

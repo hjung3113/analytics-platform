@@ -1,7 +1,7 @@
 import { shortId } from '@ap/contracts';
 import { ActorName, LoadingBlock, StateMessage, useDetailReading } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
-import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRow } from '@ap/ui';
+import { Button, Callout, copyText, DetailPanelHeaderActions, FieldList, FieldRow, useDetachFocusFallback } from '@ap/ui';
 import { CircleAlert } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -200,6 +200,10 @@ function VfItemContent({
   const draft = writes.draft(itemId);
   const write = writes.write(itemId);
   const unconfirmed = writes.unconfirmed(itemId);
+  const drawerRegionRef = useRef<HTMLDivElement>(null);
+  const watchDrawerRegion = useDetachFocusFallback(() => {
+    drawerRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
   const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
   if (selected && !authorized) setAuthorized(true);
   if (blocked) return null;
@@ -229,7 +233,7 @@ function VfItemContent({
   let regions;
   if (selected) {
     regions = {
-      body: <div className="grid min-w-0 gap-4 break-keep" data-testid="vf-review-drawer" data-vf-item={itemId}>
+      body: <div ref={node => { drawerRegionRef.current = node; watchDrawerRegion(node); }} role="region" aria-label={tx(vfText.title)} tabIndex={-1} className="grid min-w-0 gap-4 break-keep outline-none" data-testid="vf-review-drawer" data-vf-item={itemId}>
         {above}
         <VfItemBody item={selected} ruleLabels={ruleLabels} onOpenRule={onOpenRule} />
         <VfDecide item={selected} canDecide={query.data?.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null}

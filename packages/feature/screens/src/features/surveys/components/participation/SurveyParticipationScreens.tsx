@@ -19,7 +19,7 @@ import {
   type SurveyResponseSubmission,
   surveyResponseSubmissionSchema,
 } from '@ap/feature-shared';
-import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useFormSurface } from '@ap/ui';
+import { Button, EmptyState, PageShell, Skeleton, SkeletonRows, useDetachFocusFallback, useFormSurface } from '@ap/ui';
 import * as React from 'react';
 import {
   useAnswerableSurveys,
@@ -392,8 +392,10 @@ export function RespondSurveyScreen({
   const payloadToken = JSON.stringify(builtSubmission.body);
   const { key: idempotencyKey } = useIdempotencyKey(payloadToken);
   const pageRef = React.useRef<HTMLElement>(null);
-  const [formSurveyId, setFormSurveyId] = React.useState<string | null>(null);
-  if (form.data !== undefined && formSurveyId !== surveyId) setFormSurveyId(surveyId);
+  const pageRegionRef = React.useRef<HTMLDivElement>(null);
+  const watchPageRegion = useDetachFocusFallback(() => {
+    pageRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
 
   // A refused read takes the form out of the cache: the written answers and the errors told about them go with it.
   if (form.isError && !form.data) {
@@ -440,16 +442,31 @@ export function RespondSurveyScreen({
     onSubmit: send,
   });
 
+  const wrapPage = (content: React.ReactNode) => (
+    <div
+      ref={node => {
+        pageRegionRef.current = node;
+        watchPageRegion(node);
+      }}
+      role="region"
+      aria-label="설문 참여"
+      tabIndex={-1}
+      className="outline-none"
+    >
+      {content}
+    </div>
+  );
+
   // A submitted response outlives the form query: a later refetch answers 409 already-submitted.
   if (submit.isSuccess) {
-    return (
+    return wrapPage(
       <Frame variant={variant} layout="centered">
         <SubmitSuccess Heading={Heading} />
-      </Frame>
+      </Frame>,
     );
   }
   if (form.isPending && !unread) {
-    return (
+    return wrapPage(
       <Frame variant={variant} layout="centered">
         <section
           aria-label={SURVEY_PARTICIPATION_COPY.loading}
@@ -460,7 +477,7 @@ export function RespondSurveyScreen({
           <Skeleton className="h-8 w-2/3" />
           <Skeleton className="mt-6 h-28 w-full" />
         </section>
-      </Frame>
+      </Frame>,
     );
   }
   if (!form.data) {
@@ -470,16 +487,15 @@ export function RespondSurveyScreen({
       (form.error.code === 'conflict.survey_not_open' ||
         form.error.code === 'conflict.survey_response_already_submitted')
     ) {
-      return (
+      return wrapPage(
         <RespondentPageMessage
           variant={variant}
           message={errorMapper(form.error.envelope).message}
-          focusOnMount={formSurveyId === surveyId}
-        />
+        />,
       );
     }
     if (form.error instanceof ApiError && form.error.status === 404) {
-      return (
+      return wrapPage(
         <Frame variant={variant} layout="centered">
           <div className="w-full max-w-xl pt-10">
             <EmptyState
@@ -487,10 +503,10 @@ export function RespondSurveyScreen({
               body={SURVEY_PARTICIPATION_COPY.notFoundBody}
             />
           </div>
-        </Frame>
+        </Frame>,
       );
     }
-    return (
+    return wrapPage(
       <Frame variant={variant} layout="centered">
         <div className="w-full max-w-xl pt-10">
           {withdrawsRecord(form.error) ? (
@@ -509,7 +525,7 @@ export function RespondSurveyScreen({
             />
           )}
         </div>
-      </Frame>
+      </Frame>,
     );
   }
 
@@ -522,7 +538,7 @@ export function RespondSurveyScreen({
   const showSummary = submitError ?? validationSummary;
   const failure = rereadFailure(form);
 
-  return (
+  return wrapPage(
     <Frame variant={variant} layout="centered">
       <Landmark
         variant={variant}
@@ -618,29 +634,20 @@ export function RespondSurveyScreen({
         </section>
       </Landmark>
       {surface.confirmation}
-    </Frame>
+    </Frame>,
   );
 }
 
 function RespondentPageMessage({
   message,
   variant,
-  focusOnMount = false,
 }: {
   message: string;
   variant: Variant;
-  focusOnMount?: boolean;
 }) {
-  const sectionRef = React.useRef<HTMLElement>(null);
-  React.useLayoutEffect(() => {
-    if (focusOnMount && document.activeElement === document.body) {
-      sectionRef.current?.focus({ preventScroll: true });
-    }
-  }, [focusOnMount]);
   return (
     <Frame variant={variant} layout="centered">
       <section
-        ref={sectionRef}
         tabIndex={-1}
         className="w-full max-w-xl pt-16 text-center outline-none"
         role="alert"

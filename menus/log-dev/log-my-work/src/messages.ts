@@ -21,7 +21,6 @@ export const messages = {
   cursorReset: { ko: '목록 기준이 바뀌어 첫 페이지부터 다시 불러왔습니다.', en: 'List criteria changed; reloaded from the first page.' },
   emptyTitle: { ko: '결정할 로그 검증 항목이 없습니다.', en: 'No log validation items to decide.' },
   emptyBody: { ko: '보류 중인 항목은 결정할 수 없어 여기 나오지 않습니다.', en: 'Items on hold cannot be decided and are not shown here.' },
-  loadFailedEmpty: { ko: '목록을 불러오지 못해 표시할 행이 없습니다.', en: 'No rows to show because the list could not be read.' },
   round: { ko: '모델 · 차수', en: 'Model · Round' },
   roundNumber: { ko: '{seq}차', en: 'Round {seq}' },
   roundCount: { ko: '{count}건', en: '{count} items' },

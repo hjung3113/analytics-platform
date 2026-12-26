@@ -9,7 +9,7 @@ import {
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { useDetachFocusFallback } from '@ap/ui';
 import { StateMessage } from '../StateView';
 import { WorkspaceEdgeSlotContext, useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
 

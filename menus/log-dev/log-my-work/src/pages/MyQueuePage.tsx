@@ -1,5 +1,5 @@
 import { shortId } from '@ap/contracts';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
 import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
@@ -22,6 +22,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useDetachFocusFallback,
 } from '@ap/ui';
 import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
@@ -212,8 +213,16 @@ export default function MyQueuePage(_props: PageProps) {
     [m],
   );
 
+  const regionRef = useRef<HTMLDivElement>(null);
+  const watchRegion = useDetachFocusFallback(() => {
+    regionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
+
   function renderContent() {
     if (list.status === 'idle') return null;
+    if (list.status === 'error') {
+      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
+    }
     const data = list.status === 'answered' ? list.data : null;
     if (data && data.total === 0) {
       return (
@@ -232,24 +241,19 @@ export default function MyQueuePage(_props: PageProps) {
     );
 
     return (
-      <>
-        {list.status === 'error' ? (
-          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-        ) : null}
-        <div className="grid min-w-0 grid-cols-1" data-testid="vf-my-queue-table">
-          <PlatformDataTable
-            title={title}
-            hideTitle
-            ariaLabel={title}
-            getRowId={rowId}
-            activeRowId={vfItem.activeRowId('queue')}
-            rows={data?.rows ?? []}
-            rowsLoading={list.status === 'loading'}
-            withholdRowsWhileLoading
-            columns={columns}
-            pageControls={controls}
-            emptyText={list.status === 'error' ? m('loadFailedEmpty') : undefined}
-            filterKey={JSON.stringify([order, cursor ?? null])}
+      <div className="grid min-w-0 grid-cols-1" data-testid="vf-my-queue-table">
+        <PlatformDataTable
+          title={title}
+          hideTitle
+          ariaLabel={title}
+          getRowId={rowId}
+          activeRowId={vfItem.activeRowId('queue')}
+          rows={data?.rows ?? []}
+          rowsLoading={list.status === 'loading'}
+          withholdRowsWhileLoading
+          columns={columns}
+          pageControls={controls}
+          filterKey={JSON.stringify([order, cursor ?? null])}
             preferenceKey="log-my-queue"
             externalPagination={data ? {
               summary: m('pageSummary', { total: data.total, page: list.page.queue }),
@@ -277,21 +281,22 @@ export default function MyQueuePage(_props: PageProps) {
               ),
             } : undefined}
           />
-        </div>
-      </>
+      </div>
     );
   }
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <DeniedNotice />
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div ref={node => { regionRef.current = node; watchRegion(node); }} role="region" aria-label={title} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-none">
+        {list.status === 'denied' ? (
+          <DeniedNotice />
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );

@@ -72,7 +72,6 @@ export type EvidenceScreenProps = {
 export function EvidenceScreen({ capability = 'finding.read', renderDetail }: EvidenceScreenProps) {
   const { search, write } = useHostSearchWriter('/integration/evidence', validateEvidenceSearch);
   const me = useMeBridge();
-  const restoreSearchFocusRef = useRef(false);
   const context = JSON.stringify([search.managedSystem, search.source, search.q]);
   if (!me.isSuccess || me.isError)
     return (
@@ -95,7 +94,6 @@ export function EvidenceScreen({ capability = 'finding.read', renderDetail }: Ev
       viewer={viewer}
       capability={capability}
       renderDetail={renderDetail}
-      restoreSearchFocusRef={restoreSearchFocusRef}
     />
   );
 }
@@ -106,14 +104,12 @@ function EvidenceSession({
   viewer,
   capability,
   renderDetail,
-  restoreSearchFocusRef,
 }: {
   search: Search;
   write: (update: (previous: Search) => Search, options?: { replace?: boolean }) => void;
   viewer: string;
   capability: string;
   renderDetail: EvidenceScreenProps['renderDetail'];
-  restoreSearchFocusRef: React.MutableRefObject<boolean>;
 }) {
   const [draft, setDraft] = useState(search.q ?? '');
   const [refresh, setRefresh] = useState(0);
@@ -133,11 +129,6 @@ function EvidenceSession({
   const origin = useRef<string | null>(null);
   const pendingCloseFocus = useRef(false);
   const searchRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (!restoreSearchFocusRef.current) return;
-    restoreSearchFocusRef.current = false;
-    searchRef.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
-  }, [restoreSearchFocusRef]);
   const list = useQuery({
     queryKey: [
       ...evidenceInventoryQueryKey(),
@@ -432,11 +423,7 @@ function EvidenceSession({
                       <Button
                         type="button"
                         size="sm"
-                        onClick={() => {
-                          restoreSearchFocusRef.current = true;
-                          searchRef.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
-                          changeFilter({ ...search, source: undefined });
-                        }}
+                        onClick={() => changeFilter({ ...search, source: undefined })}
                       >
                         {COPY.searchAll}
                       </Button>
@@ -444,14 +431,12 @@ function EvidenceSession({
                         type="button"
                         variant="subtle"
                         size="sm"
-                        onClick={() => {
-                          restoreSearchFocusRef.current = true;
-                          searchRef.current?.querySelector<HTMLElement>('input')?.focus({ preventScroll: true });
+                        onClick={() =>
                           changeFilter({
                             managedSystem: search.managedSystem,
                             selected: search.selected,
-                          });
-                        }}
+                          })
+                        }
                       >
                         {COPY.clear}
                       </Button>
@@ -466,10 +451,6 @@ function EvidenceSession({
                     ? {
                         action: {
                           label: COPY.clear,
-                          focusTarget: () => {
-                            restoreSearchFocusRef.current = true;
-                            return searchRef.current?.querySelector<HTMLElement>('input') ?? null;
-                          },
                           onClick: () =>
                             changeFilter({
                               managedSystem: search.managedSystem,

@@ -10,7 +10,7 @@ import {
 import { COMPONENTS_MESSAGES } from '../messages';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { useDetachFocusFallback } from '@ap/ui';
 import { itemAt } from '../itemAt';
 
 /** A blocked save stays focusable (`aria-disabled`, not `disabled`), so the label takes the menu's `data-disabled` look (`opacity-50`) itself. */

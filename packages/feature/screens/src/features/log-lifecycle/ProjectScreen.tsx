@@ -1,5 +1,5 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel, useDetachFocusFallback } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
@@ -63,8 +63,12 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const eventsPagerShown = usePagerShown(
     JSON.stringify([props.sessionGeneration ?? props.actorId, projectId, props.workspaceId]),
     answeredEventsTotal !== null,
-    events.status === 'done' || !!events.denied,
+    events.status !== 'loading' || !!events.denied,
   );
+  const historyRegionRef = useRef<HTMLDivElement>(null);
+  const watchHistoryRegion = useDetachFocusFallback(() => {
+    historyRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
   const navigate = useLifecycleNavigate();
   const [manage, setManage] = useState(false);
   const returnFocus = useRef<HTMLButtonElement>(null);
@@ -169,12 +173,12 @@ function ProjectWorkspace(props: WorkspaceProps) {
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
-          {history && <Section title={tx(projectText.historyTitle)}>
+          {history && <div ref={node => { historyRegionRef.current = node; watchHistoryRegion(node); }} role="region" aria-label={tx(projectText.historyTitle)} tabIndex={-1} className="outline-none"><Section title={tx(projectText.historyTitle)}>
             {data ? <>
               <ReadView query={events}>{result => ui.timeline(result.rows, projectId, data.rounds)}</ReadView>
               {eventsPagerShown && <Pager page={page} total={answeredEventsTotal} busy={events.status === 'loading'} onChange={setPage} />}
             </> : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
-          </Section>}
+          </Section></div>}
         </TabsContent>
       </Tabs>}
       {keepManagement && <ProjectManagement {...props} query={{ ...projectDetail, data: managementRead.value }}

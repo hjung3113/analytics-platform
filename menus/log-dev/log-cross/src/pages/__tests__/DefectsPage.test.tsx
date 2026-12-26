@@ -229,7 +229,7 @@ function mount(
     </I18nProvider>,
   ));
   // A fresh session of the same user, as the server issues after a granted right.
-  const renewSession = () => act(() => { session = testSession(permissions, { user: { id: ACTOR_1 } }); listeners.forEach(l => l()); });
+  const renewSession = (nextPermissions: Permission[] = permissions) => act(() => { session = testSession(nextPermissions, { user: { id: ACTOR_1 } }); listeners.forEach(l => l()); });
   return { queries, registry, triggerRefresh: () => triggerRefresh(), renewSession };
 }
 
@@ -1039,7 +1039,8 @@ describe('focus continuity across reads (#4819)', () => {
     mode = 'error';
     await selectOption('확인 기간', '최근 30일');
     await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
-    expect(document.activeElement).toBe(trigger);
+    expect(document.querySelector('[data-testid="vf-defects-table"]')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[role="region"][tabindex="-1"]')));
   });
 
   it('does not steal focus moved elsewhere while a filter read is in flight', async () => {
@@ -1083,18 +1084,70 @@ describe('focus continuity across reads (#4819)', () => {
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
   });
 
-  it('shows truthful emptyText in the table when the list read fails', async () => {
+  it('draws no table on list read failure and focuses the defects region (#4819)', async () => {
     let fail = false;
     mount(() => (fail ? errorResponse('client_timeout', 'timeout') : ok(makeResponse())));
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
 
     fail = true;
+    const sort = element('[role="combobox"][aria-label="정렬"]');
+    act(() => sort.focus());
     await selectOption('정렬', '확인 시각 오래된 순');
     await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
-    const table = element('[data-testid="vf-defects-table"]');
-    expect(table.textContent).toContain('목록을 불러오지 못해 표시할 행이 없습니다.');
-    expect(table.textContent).not.toContain('표시할 데이터가 없습니다');
-    expect(table.textContent).not.toContain('확인된 결함이 없습니다.');
+    expect(document.querySelector('[data-testid="vf-defects-table"]')).toBeNull();
+    expect(document.body.textContent).not.toContain('표시할 데이터가 없습니다');
+    expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
+    expect(document.body.textContent).not.toContain('VF-001');
+    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[role="region"][tabindex="-1"]')));
+  });
+
+  it('removes former defect text on failure, refusal, and permission change and focuses region on unfiltered empty (#4819-R)', async () => {
+    let mode: 'ok' | 'error' | 'forbidden' | 'empty' = 'ok';
+    const harness = mount(() => {
+      if (mode === 'error') return errorResponse('timeout', 'timeout');
+      if (mode === 'forbidden') return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' } as unknown as ApiResponse<never>;
+      if (mode === 'empty') return ok(makeResponse({ rows: [], total: 0 }));
+      return ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-SECRET-99' })], total: 1 }));
+    });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-SECRET-99'));
+    const region = element('[role="region"][tabindex="-1"]');
+
+    // 1. Failure: removes former text and draws no table.
+    mode = 'error';
+    await selectOption('정렬', '확인 시각 오래된 순');
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
+    expect(document.body.textContent).not.toContain('VF-SECRET-99');
+    expect(document.querySelector('[data-testid="vf-defects-table"]')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(region));
+
+    // Recover, then refusal (forbidden): removes former text.
+    mode = 'ok';
+    act(() => { element('button', region).click(); });
+    await waitFor(() => expect(document.body.textContent).toContain('VF-SECRET-99'));
+    mode = 'forbidden';
+    await selectOption('정렬', '확인 시각 최신순');
+    await waitFor(() => expect(document.body.textContent).not.toContain('VF-SECRET-99'));
+    expect(document.querySelector('[data-testid="vf-defects-table"]')).toBeNull();
+
+    // Recover, then unfiltered empty after sort/period change -> focuses region.
+    mode = 'ok';
+    harness.renewSession();
+    await waitFor(() => expect(document.body.textContent).toContain('VF-SECRET-99'));
+    mode = 'empty';
+    const sort = element('[role="combobox"][aria-label="정렬"]');
+    act(() => sort.focus());
+    await selectOption('정렬', '확인 시각 오래된 순');
+    await waitFor(() => expect(document.body.textContent).toContain('확인된 결함이 없습니다.'));
+    expect(document.body.textContent).not.toContain('VF-SECRET-99');
+    await waitFor(() => expect(document.activeElement).toBe(region));
+
+    // Permission change (session loses permission): removes former text.
+    mode = 'ok';
+    harness.renewSession();
+    await waitFor(() => expect(document.body.textContent).toContain('VF-SECRET-99'));
+    mode = 'forbidden';
+    harness.renewSession([]);
+    await waitFor(() => expect(document.body.textContent).not.toContain('VF-SECRET-99'));
   });
 
   it('keeps focus on the sort select when picking a sort while offline', async () => {

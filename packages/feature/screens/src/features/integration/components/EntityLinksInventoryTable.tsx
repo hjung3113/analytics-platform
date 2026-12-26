@@ -6,7 +6,7 @@ import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { shortId } from '../../../lib/identity';
 import type { EntityLinkDto } from '@ap/feature-shared';
 import { ManagedSystemPill } from '../../../ui/index';
-import { Button, PermissionBlockedPanel, cn, personFallbackLabel } from '@ap/ui';
+import { Button, PermissionBlockedPanel, cn, personFallbackLabel, useDetachFocusFallback } from '@ap/ui';
 import { EntityRelationRow } from './EntityRelationRow';
 import { LinkStatusBadge } from './LinkStatusBadge';
 
@@ -57,32 +57,44 @@ export function EntityLinksInventoryTable({
   onLoadMore,
 }: EntityLinksInventoryTableProps) {
   const rowRefs = useRef(new Map<string, HTMLLIElement>());
-  const loadMoreFocusedRef = useRef(false);
-  const prevHasLoadMoreRef = useRef(false);
+  const regionRef = useRef<HTMLDivElement>(null);
   const prevIdsRef = useRef<Set<string>>(new Set());
-  const hasLoadMoreControl = loading !== true && error == null && hasMore === true && onLoadMore !== undefined;
+  const watchRegion = useDetachFocusFallback(() => {
+    regionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
+  const watchLoadMore = useDetachFocusFallback(() => {
+    const firstAdded = items.find((item) => !prevIdsRef.current.has(item.id));
+    const row = firstAdded !== undefined ? rowRefs.current.get(firstAdded.id) : undefined;
+    if (row) row.focus({ preventScroll: true });
+    else regionRef.current?.focus({ preventScroll: true });
+  });
 
   useLayoutEffect(() => {
-    if (prevHasLoadMoreRef.current && !hasLoadMoreControl) {
-      if (loadMoreFocusedRef.current && document.activeElement === document.body) {
-        const firstAdded = items.find((item) => !prevIdsRef.current.has(item.id));
-        if (firstAdded !== undefined) {
-          rowRefs.current.get(firstAdded.id)?.focus();
-        }
-      }
-      loadMoreFocusedRef.current = false;
-    }
-    prevHasLoadMoreRef.current = hasLoadMoreControl;
     prevIdsRef.current = new Set(items.map((item) => item.id));
-  }, [hasLoadMoreControl, items]);
+  }, [items]);
+
+  const wrapRegion = (content: React.ReactNode) => (
+    <div
+      ref={(node) => {
+        regionRef.current = node;
+        watchRegion(node);
+      }}
+      role="region"
+      aria-label="연결 관계"
+      tabIndex={-1}
+      className="outline-none"
+    >
+      {content}
+    </div>
+  );
 
   if (loading === true) {
-    return <div className="p-6 text-sm text-text-muted">연결 관계를 불러오는 중…</div>;
+    return wrapRegion(<div className="p-6 text-sm text-text-muted">연결 관계를 불러오는 중…</div>);
   }
 
   if (error != null) {
     if (isPermissionDenied(error)) {
-      return (
+      return wrapRegion(
         <PermissionBlockedPanel
           state="denied"
           category="연결 관계"
@@ -97,11 +109,11 @@ export function EntityLinksInventoryTable({
                 ),
               }
             : {})}
-        />
+        />,
       );
     }
 
-    return (
+    return wrapRegion(
       <div className="p-4">
         <ListStateMessage
           variant="error"
@@ -109,23 +121,18 @@ export function EntityLinksInventoryTable({
           body="잠시 후 다시 시도하세요."
           {...(onRetry !== undefined ? { action: { label: '다시 시도', onClick: onRetry } } : {})}
         />
-      </div>
+      </div>,
     );
   }
 
   const loadMoreControl = hasMore === true && onLoadMore !== undefined && (
     <div className="flex justify-center border-t border-border-subtle py-2">
       <Button
+        ref={watchLoadMore}
         variant="ghost"
         size="sm"
         aria-disabled={loadingMore === true ? 'true' : undefined}
         className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
-        onFocus={() => {
-          loadMoreFocusedRef.current = true;
-        }}
-        onBlur={() => {
-          loadMoreFocusedRef.current = false;
-        }}
         onClick={() => {
           if (loadingMore !== true) onLoadMore();
         }}
@@ -136,9 +143,9 @@ export function EntityLinksInventoryTable({
   );
 
   if (items.length === 0) {
-    if (hasMore === true) return <div>{loadMoreControl}</div>;
+    if (hasMore === true) return wrapRegion(<div>{loadMoreControl}</div>);
     if (filterDescription !== undefined && unfilteredItemsCount > 0) {
-      return (
+      return wrapRegion(
         <div className="p-4">
           <ListStateMessage
             variant="filtered"
@@ -154,22 +161,22 @@ export function EntityLinksInventoryTable({
                 }
               : {})}
           />
-        </div>
+        </div>,
       );
     }
 
-    return (
+    return wrapRegion(
       <div className="p-4">
         <ListStateMessage
           variant="empty"
           title="연결 관계가 없습니다."
           body="시스템 간 연결이 생성되면 이 목록에 표시됩니다."
         />
-      </div>
+      </div>,
     );
   }
 
-  return (
+  return wrapRegion(
     <>
       <ul aria-label="연결 관계 목록" className="m-0 min-w-full list-none p-0">
         {items.map((link) => {
@@ -234,7 +241,7 @@ export function EntityLinksInventoryTable({
         })}
       </ul>
       {loadMoreControl}
-    </>
+    </>,
   );
 }
 

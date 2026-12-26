@@ -495,32 +495,48 @@ it('does not steal focus moved elsewhere while the next issue page is loading (#
   expect(document.activeElement).toBe(jump);
 });
 
-it('keeps issue pager mounted with usable 이전 and failure emptyText when next page fails (#4819)', async () => {
-  let page2: Read = state({ status: 'error', data: null });
-  const { refresh } = setup({ reads: {
+it('removes issue table on failed next page, announces error once, and moves focus to the issues region (#4819)', async () => {
+  const page2: Read = state({ status: 'error', data: null });
+  setup({ reads: {
     validationIssues: params => params.cursor ? page2 : page([issueRow], 'next'),
   } });
   const user = userEvent.setup();
-  const issues = () => within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  const issues = () => within(region);
 
   const next = issues().getByRole('button', { name: '다음' });
   next.focus();
   await user.keyboard('{Enter}');
 
-  expect(document.activeElement).toBe(next);
-  expect(next).toHaveAttribute('aria-disabled', 'true');
-  expect(next).not.toBeDisabled();
-  const prev = issues().getByRole('button', { name: '이전' });
-  expect(prev).not.toHaveAttribute('aria-disabled', 'true');
+  expect(issues().queryByRole('table')).toBeNull();
+  expect(issues().queryByRole('button', { name: '다음' })).toBeNull();
   expect(issues().getByRole('button', { name: '처음부터 다시 보기' })).toBeVisible();
+  expect(issues().getAllByText(/다음 페이지를 읽지 못했습니다\./)).toHaveLength(1);
   expect(issues().getByRole('alert')).toHaveTextContent('다음 페이지를 읽지 못했습니다.');
+  expect(document.activeElement).toBe(region);
 
-  await user.click(prev);
+  const restart = issues().getByRole('button', { name: '처음부터 다시 보기' });
+  restart.focus();
+  await user.keyboard('{Enter}');
   expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+  expect(document.activeElement).toBe(region);
+});
 
-  // Recovery works and does not leave error state behind.
-  page2 = page([{ ...issueRow, id: 'issue-2', title: '둘째 항목' }]);
+it('removes former issue text on failure, refusal, and permission change (#4819-R)', () => {
+  let issueState: Read = page([issueRow], 'next');
+  const { refresh } = setup({ reads: { validationIssues: () => issueState } });
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  expect(within(region).getByText('합성 관찰 항목')).toBeVisible();
+
+  issueState = state({ status: 'error', data: null });
   refresh();
+  expect(within(region).queryByText('합성 관찰 항목')).toBeNull();
+  expect(within(region).queryByRole('table')).toBeNull();
+
+  issueState = state({ status: 'error', denied: true, data: null });
+  refresh();
+  expect(within(region).queryByText('합성 관찰 항목')).toBeNull();
+  expect(within(region).queryByRole('table')).toBeNull();
 });
 
 it('keeps WriteError retry mounted with aria-disabled while pending and moves focus to submit on success in CommentComposer (#4819)', async () => {
@@ -563,8 +579,33 @@ it('keeps WriteError retry mounted with aria-disabled while pending and moves fo
 
   resolveRetry(ok({ id: 'comment-1' }));
   await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
-  const submitButton = within(form).getByRole('button', { name: '댓글 남기기' });
-  expect(document.activeElement).toBe(submitButton);
+  expect(document.activeElement).toBe(form);
+});
+
+it('focuses CommentComposer form region on retry success even when submit is disabled (#4819-R)', async () => {
+  let resolveRetry!: (result: WriteResult) => void;
+  const retry = vi.fn(() => new Promise<WriteResult>(resolve => { resolveRetry = resolve; }));
+  const view = setup({
+    canContribute: true,
+    answers: {
+      roundDiscussionComment: async () => ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '잠긴 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+
+  const retryButton = await within(form).findByRole('button', { name: '같은 요청 다시 확인' });
+  retryButton.focus();
+  await user.keyboard('{Enter}');
+
+  // While retry settles, keep submit disabled (e.g. awaiting refresh / locked) -> focus still lands on form region.
+  resolveRetry(ok({ id: 'comment-2' }));
+  await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
+  expect(document.activeElement).toBe(form);
+  view.unmount();
 });
 
 it('does not steal focus when the user moves away while WriteError retry is pending in CommentComposer (#4819)', async () => {

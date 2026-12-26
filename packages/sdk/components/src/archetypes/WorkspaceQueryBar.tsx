@@ -9,7 +9,7 @@ import type { PageFilterAppliedChip, PageFilterSummaryItem } from '../filters/Pa
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
+import { useDetachFocusFallback } from '@ap/ui';
 import { itemAt } from '../itemAt';
 import { lineFoldOrder, useLineFold } from './lineFold';
 

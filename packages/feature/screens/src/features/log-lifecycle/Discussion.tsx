@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, personFallbackLabel, useDetachFocusFallback, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS, type EvidenceRef } from '@ap/feature-shared';
 import { ISSUE_READ_FOLLOWS, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
@@ -356,14 +356,14 @@ function TextField({ id, label, value, limit, multiline = true, required = false
 const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? 'tooLong' : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
-function WriteFeedback({ controller, slotKey, onRetry, successFocusRef }: { controller: DiscussionController; slotKey: string; onRetry?(): void; successFocusRef?: RefObject<HTMLElement | null> }) {
+function WriteFeedback({ controller, slotKey, onRetry }: { controller: DiscussionController; slotKey: string; onRetry?(): void }) {
   const { tx } = useHostText();
   const { result } = controller.slot(slotKey);
   const busy = controller.busy(slotKey);
   const retryDisabled = busy || !controller.canRetry(slotKey);
   const showing = !!result && result.outcome !== 'ok';
   return <div className={showing ? 'grid gap-2' : 'contents'}>
-    <WriteError result={result} retryDisabled={retryDisabled} onRetry={onRetry ?? (() => controller.retry(slotKey))} {...(successFocusRef ? { successFocusRef } : {})} />
+    <WriteError result={result} retryDisabled={retryDisabled} onRetry={onRetry ?? (() => controller.retry(slotKey))} />
     {showing && result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}
   </div>;
 }
@@ -371,7 +371,10 @@ function WriteFeedback({ controller, slotKey, onRetry, successFocusRef }: { cont
 export function CommentComposer({ controller, slotKey, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; input: Params; label: string; disabled?: boolean }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
-  const submitRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const watchFormRegion = useDetachFocusFallback(() => {
+    formRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
   const { draft, result } = controller.slot(slotKey);
   const action = 'roundDiscussionComment';
   const pending = controller.pending(action);
@@ -383,10 +386,10 @@ export function CommentComposer({ controller, slotKey, input, label, disabled = 
     onValid: values => { void controller.submit(slotKey, action, { ...input, body: values.body }); },
   });
   const submit = handleSubmit({ body });
-  return <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
+  return <form ref={node => { formRef.current = node; watchFormRegion(node); }} tabIndex={-1} onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-2 outline-none" aria-label={label} onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
     <TextField id={id} label={label} value={body} limit={COMMENT_BODY_MAX} required disabled={locked} error={errors.body} onChange={value => { controller.edit(slotKey, 'body', value); clearError('body'); }}
-      footerAction={<Button ref={submitRef} type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
-    <WriteFeedback controller={controller} slotKey={slotKey} successFocusRef={submitRef} />
+      footerAction={<Button type="submit" variant="primary" size="toolbar" className="ml-auto" disabled={locked}>{pending ? tx(formText.saving) : tx(discussionText.postComment)}</Button>} />
+    <WriteFeedback controller={controller} slotKey={slotKey} />
     {result?.outcome === 'ok' ? <p role="status" className="text-xs text-text-secondary">{tx(discussionText.commentPosted)}</p> : null}
   </form>;
 }
@@ -445,15 +448,14 @@ export function useIssueTableRead(api: LifecycleApi, roundId: string, cursor: st
 /** One page of the Round's issue table. Its owner remains mounted when the Results view is concealed. */
 export function IssueTablePage({ query, cursor, onRefresh, pageControls, description, children }: {
   query: ReadState<CursorPage<ValidationIssueRow>>; cursor: string | undefined; onRefresh(): void;
-  pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow> | null, state: { loading: boolean; error?: boolean; emptyText?: string; outcome?: ReactNode }): ReactNode;
+  pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow> | null, state: { loading: boolean; outcome?: ReactNode }): ReactNode;
 }) {
   const { tx } = useHostText();
   const data = query.data;
   const [tableMounted, setTableMounted] = useState(false);
   const showTable = query.status === 'done' && !!data && (data.rows.length > 0 || !!cursor || !!data.nextCursor);
-  const keepOnError = query.status === 'error' && !query.denied;
   if (showTable && !tableMounted) setTableMounted(true);
-  else if (!showTable && query.status !== 'loading' && !keepOnError && tableMounted) setTableMounted(false);
+  else if (!showTable && query.status !== 'loading' && tableMounted) setTableMounted(false);
 
   const readOutcome = <ReadView query={query}>{() => <p role="status" className="text-xs text-text-secondary">{tx(roundText.noIssues)}</p>}</ReadView>;
   const outcome = cursor && query.status !== 'done' ? <div className="grid gap-2">
@@ -461,9 +463,8 @@ export function IssueTablePage({ query, cursor, onRefresh, pageControls, descrip
     <Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRefresh}>{tx(discussionText.restartFirstPage)}</Button>
   </div> : readOutcome;
   if (showTable) return children(data, { loading: false });
-  if (tableMounted && (query.status === 'loading' || keepOnError)) {
-    const emptyText = keepOnError ? tx(cursor ? discussionText.nextPageError : sharedText.loadError) : undefined;
-    return children(null, { loading: query.status === 'loading', error: keepOnError, ...(emptyText ? { emptyText } : {}), outcome });
+  if (tableMounted && query.status === 'loading') {
+    return children(null, { loading: true, outcome });
   }
   return <Card className="min-w-0">
     <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 px-2 py-1.5">
@@ -562,6 +563,10 @@ export function DiscardedIssueLink({ ruleId, controller, onOpenIssue }: { ruleId
 export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue }: { api: LifecycleApi; round: RoundDetail; attemptId: string; rule: RuleResult; controller: DiscussionController; onOpenIssue(issueId: string): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
+  const linkRegionRef = useRef<HTMLDivElement>(null);
+  const watchLinkRegion = useDetachFocusFallback(() => {
+    linkRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
   const key = `link:${rule.id}`;
   const evidenceKey = `${key}:evidence`;
   const { draft, result, linked: slotLinked } = controller.slot(key);
@@ -576,7 +581,7 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const link = () => { if (!locked && controller.canLink && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
   if (controller.awaitingLinkProof) return <WriteError result={controller.linkRefusal} />;
-  return <Section title={tx(discussionText.linkSectionTitle)}>
+  return <div ref={node => { linkRegionRef.current = node; watchLinkRegion(node); }} role="region" aria-label={tx(discussionText.linkSectionTitle)} tabIndex={-1} className="outline-none"><Section title={tx(discussionText.linkSectionTitle)}>
     {controller.linkRefusal ? <WriteError result={controller.linkRefusal} /> : discarded?.reason ? <p role="alert" className="text-sm text-text-danger-label">{tx(discardReasonText(discarded.reason))}</p> : null}
     <CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
@@ -587,5 +592,5 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
     <WriteFeedback controller={controller} slotKey={key} />
     <WriteFeedback controller={controller} slotKey={evidenceKey} />
     {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}{linked.count !== null ? tx(discussionText.linkedEvidenceCount(linked.count)) : discarded?.reason ? tx(discussionText.linkedEvidenceSkipped) : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button></div> : null}
-  </form></Section>;
+  </form></Section></div>;
 }

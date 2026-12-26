@@ -86,4 +86,26 @@ describe('WriteError retry focus through LifecycleForm (#4819)', () => {
     resolveRetry({ outcome: 'ok', data: null, version: '2', fieldErrors: [] });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it('blocks retry on mouse click, Enter, and Space while retryDisabled is true (#4819-R)', async () => {
+    const onRetry = vi.fn();
+    render(
+      <MenuQueryHost lang="ko">
+        <WriteError
+          result={{ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: vi.fn() }}
+          retryDisabled
+          onRetry={onRetry}
+        />
+      </MenuQueryHost>,
+    );
+    const user = userEvent.setup();
+    const button = screen.getByRole('button', { name: '같은 요청 다시 확인' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    button.focus();
+    await user.click(button);
+    await user.keyboard('{Enter}');
+    await user.keyboard(' ');
+    expect(onRetry).not.toHaveBeenCalled();
+  });
 });

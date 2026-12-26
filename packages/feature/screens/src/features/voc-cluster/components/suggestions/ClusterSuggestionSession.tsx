@@ -162,6 +162,15 @@ export function ClusterSuggestionSession({
   }, [undos]);
   useEffect(() => {
     if (!focus) return;
+    const canClaim = () => {
+      const active = document.activeElement;
+      return (
+        active === null
+        || active === document.body
+        || active === listNode.current
+        || (focus.kind === 'row' && undoNodes.current.get(focus.id) === active)
+      );
+    };
     const target =
       focus.kind === 'row'
         ? rowNodes.current.get(focus.id)
@@ -169,12 +178,12 @@ export function ClusterSuggestionSession({
           ? undoNodes.current.get(focus.id)
           : listNode.current;
     if (target) {
-      target.focus();
+      if (canClaim()) target.focus();
       setFocus(null);
       return;
     }
     const fallback = setTimeout(() => {
-      listNode.current?.focus();
+      if (canClaim()) listNode.current?.focus();
       setFocus(null);
     }, 1000);
     return () => clearTimeout(fallback);
@@ -274,13 +283,14 @@ export function ClusterSuggestionSession({
             body: reviewedBody(captured, undo?.result.revision ?? captured.revision),
           });
           if (!alive.current) return;
+          const undoHadFocus = undoNodes.current.get(captured.id) === document.activeElement;
           setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
           setRemoved((current) => {
             const next = new Set(current);
             next.delete(captured.id);
             return next;
           });
-          setFocus({ kind: 'row', id: captured.id });
+          if (undoHadFocus) setFocus({ kind: 'row', id: captured.id });
         }
         intents.current.delete(captured.id);
       } catch (error) {

@@ -835,14 +835,51 @@ describe('respondent form', () => {
     await user.click(submitButton);
     expect(postCount).toBe(1);
 
-    // Refused re-read replaces the form with RespondentPageMessage -> focus goes to the message.
+    // Refused re-read replaces the form with RespondentPageMessage -> focus goes to the survey page region.
     form409 = true;
     await act(async () => {
       await client.invalidateQueries();
     });
     await waitFor(() => expect(screen.queryByRole('button', { name: '제출' })).toBeNull());
-    const messageSection = screen.getByRole('alert');
-    expect(document.activeElement).toBe(messageSection);
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '설문 참여' }));
+  });
+
+  it('does not steal focus on 409 replacement when focus left the form via deliberate blur or moved elsewhere (#4819-R)', async () => {
+    let form409 = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost');
+        if (url.pathname === `/surveys/${surveyId}/form`) {
+          if (form409) {
+            return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
+          }
+          return jsonResponse(formDto);
+        }
+        return jsonResponse({ items: [], page: { has_more: false } });
+      }),
+    );
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    renderWithQuery(<RespondSurveyPage surveyId={surveyId} />, client);
+    await screen.findByText('사용하기 쉬웠나요?');
+
+    // Deliberately blur out of the form before 409 replaces it -> focus stays on body.
+    const submitButton = screen.getByRole('button', { name: '제출' });
+    submitButton.focus();
+    submitButton.blur();
+    expect(document.activeElement).toBe(document.body);
+
+    form409 = true;
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() => expect(screen.queryByRole('button', { name: '제출' })).toBeNull());
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(document.activeElement).toBe(document.body);
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

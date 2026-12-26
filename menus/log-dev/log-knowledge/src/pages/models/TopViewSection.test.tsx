@@ -527,4 +527,85 @@ describe('focus continuity across 기준 SW reads (#4819)', () => {
     const nextTrigger = await screen.findByRole('combobox', { name: '기준 SW' }, slow);
     expect(nextTrigger.textContent).toContain('v9.0');
   });
+
+  it('drops former SW options and selection on failure, refusal, missing model, and closed gate (#4819-R)', async () => {
+    let mode: 'ok' | 'error' | 'forbidden' | 'missing' = 'ok';
+    let currentSession = testSession(['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view'] as Parameters<typeof testSession>[0], { user: { id: 'u', name: 'u', title: { ko: '사용자', en: 'User' } } });
+    const listeners = new Set<() => void>();
+    const adapter = testAdapter({
+      session: () => currentSession,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      menuQuery: async (req: MenuQuery) => {
+        if (req.endpoint === 'logKnowledge.modelTopView') {
+          if (mode === 'error') return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'tv' } as unknown as ReturnType<typeof ok>;
+          if (mode === 'forbidden') return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'tv' } as unknown as ReturnType<typeof ok>;
+          if (mode === 'missing') return ok(null);
+          return ok(linked());
+        }
+        return ok({ rows: [], total: 0 });
+      },
+      menuAction: async () => ({ correlationId: 'tv', ...actionResult } as unknown as ActionResponse<never>),
+    });
+    const registry = registryWith(true);
+    window.history.replaceState(null, '', `/logDev/log-knowledge-model/${MODEL}?v=1`);
+    render(
+      <I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+        <TopViewSection modelId={MODEL} canEdit />
+      </PlatformProvider></I18nProvider>,
+    );
+    const region = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[aria-label="Top View"][tabindex="-1"]');
+      if (!el) throw new Error('Missing Top View region');
+      return el;
+    }, slow);
+    const trigger = await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+    expect(trigger.textContent).toContain('v2.0');
+
+    // 1. Failure after pick: drops options & selection, focuses Top View region.
+    mode = 'error';
+    trigger.focus();
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole('option', { name: 'v1.0' }, slow));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    expect(region.textContent).not.toContain('v1.0');
+    expect(region.textContent).not.toContain('v2.0');
+    await waitFor(() => expect(document.activeElement).toBe(region), slow);
+
+    // Recover to ok.
+    mode = 'ok';
+    currentSession = testSession(['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view'] as Parameters<typeof testSession>[0], { user: { id: 'u1', name: 'u1', title: { ko: '사용자1', en: 'User1' } } });
+    listeners.forEach(l => l());
+    const trigger2 = await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+    expect(trigger2.textContent).toContain('v2.0');
+
+    // 2. Refusal (403) after pick: drops options & selection.
+    mode = 'forbidden';
+    fireEvent.click(trigger2);
+    fireEvent.click(await screen.findByRole('option', { name: 'v1.0' }, slow));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    expect(region.textContent).not.toContain('v1.0');
+    expect(region.textContent).not.toContain('v2.0');
+
+    // 3. Missing model (ok: null) after session refresh.
+    mode = 'ok';
+    currentSession = testSession(['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view'] as Parameters<typeof testSession>[0], { user: { id: 'u2', name: 'u2', title: { ko: '사용자2', en: 'User2' } } });
+    listeners.forEach(l => l());
+    const trigger3 = await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+    mode = 'missing';
+    fireEvent.click(trigger3);
+    fireEvent.click(await screen.findByRole('option', { name: 'v1.0' }, slow));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    expect(region.textContent).not.toContain('v1.0');
+    expect(region.textContent).not.toContain('v2.0');
+
+    // 4. Permission change (lost platform:view): drops options & selection.
+    mode = 'ok';
+    currentSession = testSession(['platform:view', 'knowledge:catalog-manage', 'eqv-studio:view'] as Parameters<typeof testSession>[0], { user: { id: 'u3', name: 'u3', title: { ko: '사용자3', en: 'User3' } } });
+    listeners.forEach(l => l());
+    await screen.findByRole('combobox', { name: '기준 SW' }, slow);
+    currentSession = testSession([], { user: { id: 'u4', name: 'u4', title: { ko: '사용자4', en: 'User4' } } });
+    listeners.forEach(l => l());
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    expect(region.textContent).not.toContain('v2.0');
+  });
 });

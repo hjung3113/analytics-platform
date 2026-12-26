@@ -182,7 +182,7 @@ describe('LifecyclePage real MetadataTable pager focus (#4819)', () => {
     expect(document.activeElement).toBe(nextButton);
   });
 
-  it('keeps the issue pager mounted with truthful emptyText and usable 이전 when the next page fails', async () => {
+  it('removes the issue table on failed next page, announces error once, and focuses the issues region (#4819)', async () => {
     mountRound(q => {
       if (q.params.cursor === 'page-2') return serverError();
       return ok({ rows: [issueRow('issue-1', '첫째 항목')], nextCursor: 'page-2' });
@@ -201,20 +201,80 @@ describe('LifecyclePage real MetadataTable pager focus (#4819)', () => {
     await user.keyboard('{Enter}');
 
     await waitFor(() => expect(issuesRegion().textContent).toContain('다음 페이지를 읽지 못했습니다.'));
-    expect(nextButton).toBeInTheDocument();
-    expect(document.activeElement).toBe(nextButton);
-    expect(nextButton).toHaveAttribute('aria-disabled', 'true');
+    expect(within(issuesRegion()).queryByRole('table')).toBeNull();
+    expect(within(issuesRegion()).getAllByText(/다음 페이지를 읽지 못했습니다\./)).toHaveLength(1);
     expect(issuesRegion().textContent).not.toContain('표시할 데이터가 없습니다');
+    expect(issuesRegion().textContent).not.toContain('첫째 항목');
+    await waitFor(() => expect(document.activeElement).toBe(issuesRegion()));
 
-    const prevButton = within(issuesRegion()).getByRole('button', { name: '이전' });
-    expect(prevButton).not.toHaveAttribute('aria-disabled', 'true');
-    expect(within(issuesRegion()).getByRole('button', { name: '처음부터 다시 보기' })).toBeInTheDocument();
-
-    await user.click(prevButton);
+    // Activating «처음부터 다시 보기» removes the restart button and lands focus on the issues region.
+    const restart = within(issuesRegion()).getByRole('button', { name: '처음부터 다시 보기' });
+    act(() => restart.focus());
+    await user.keyboard('{Enter}');
     await waitFor(() => expect(issuesRegion().textContent).toContain('첫째 항목'));
+    await waitFor(() => expect(document.activeElement).toBe(issuesRegion()));
   });
 
-  it('shows no row count in MetadataTable when a diagnostic page read fails (#4819)', async () => {
+  it('focuses the issues region when returning from page two to page one without a pager (#4819-R)', async () => {
+    let page1Calls = 0;
+    mountRound(q => {
+      if (q.params.cursor === 'page-2') return ok({ rows: [issueRow('issue-2', '둘째 항목')], nextCursor: null });
+      page1Calls += 1;
+      // First load has page 2; returning to page 1 settles with no nextCursor so the pager disappears.
+      return ok({ rows: [issueRow('issue-1', '첫째 항목')], nextCursor: page1Calls === 1 ? 'page-2' : null });
+    });
+
+    const issuesRegion = () => {
+      const region = container.querySelector<HTMLElement>('[role="region"][aria-label="사람 등록 항목"]');
+      if (!region) throw new Error('Missing issues region');
+      return region;
+    };
+    await waitFor(() => expect(issuesRegion().textContent).toContain('첫째 항목'));
+
+    const user = userEvent.setup();
+    await user.click(within(issuesRegion()).getByRole('button', { name: '다음' }));
+    await waitFor(() => expect(issuesRegion().textContent).toContain('둘째 항목'));
+
+    const prevButton = within(issuesRegion()).getByRole('button', { name: '이전' });
+    act(() => prevButton.focus());
+    await user.keyboard('{Enter}');
+
+    await waitFor(() => expect(within(issuesRegion()).queryByRole('button', { name: '이전' })).toBeNull());
+    expect(issuesRegion().textContent).toContain('첫째 항목');
+    await waitFor(() => expect(document.activeElement).toBe(issuesRegion()));
+  });
+
+  it('focuses the issues region when a write invalidation reloads page one and removes the pager (#4819-R)', async () => {
+    let invalidated = false;
+    mountRound(q => {
+      if (!invalidated && q.params.cursor === 'page-2') return ok({ rows: [issueRow('issue-2', '둘째 항목')], nextCursor: null });
+      if (!invalidated) return ok({ rows: [issueRow('issue-1', '첫째 항목')], nextCursor: 'page-2' });
+      return ok({ rows: [issueRow('issue-1', '첫째 항목')], nextCursor: null });
+    });
+
+    const issuesRegion = () => {
+      const region = container.querySelector<HTMLElement>('[role="region"][aria-label="사람 등록 항목"]');
+      if (!region) throw new Error('Missing issues region');
+      return region;
+    };
+    await waitFor(() => expect(issuesRegion().textContent).toContain('첫째 항목'));
+
+    const user = userEvent.setup();
+    await user.click(within(issuesRegion()).getByRole('button', { name: '다음' }));
+    await waitFor(() => expect(issuesRegion().textContent).toContain('둘째 항목'));
+
+    const prevButton = within(issuesRegion()).getByRole('button', { name: '이전' });
+    act(() => prevButton.focus());
+    expect(document.activeElement).toBe(prevButton);
+
+    // Simulate a write completing that invalidates validationIssues and drops page 2.
+    invalidated = true;
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(issuesRegion()).queryByRole('button', { name: '이전' })).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(issuesRegion()));
+  });
+
+  it('draws no table and focuses the diagnostic list region when a diagnostic page read fails (#4819)', async () => {
     const diagRow = {
       producer: 'synthetic-validator',
       itemKey: 'synthetic-timing',
@@ -255,16 +315,21 @@ describe('LifecyclePage real MetadataTable pager focus (#4819)', () => {
       },
     );
 
-    const listFrame = () => {
-      const el = container.querySelector<HTMLElement>('[data-testid="diagnostic-list-frame"]');
-      if (!el) throw new Error('Missing diagnostic-list-frame');
+    const listRegion = () => {
+      const el = container.querySelector<HTMLElement>('[role="region"][aria-label="진단 목록"]');
+      if (!el) throw new Error('Missing diagnostic list region');
       return el;
     };
-    await waitFor(() => expect(listFrame().textContent).toContain('이벤트 간격 차이'));
+    await waitFor(() => expect(listRegion().textContent).toContain('이벤트 간격 차이'));
 
     const user = userEvent.setup();
-    await user.click(within(listFrame()).getByRole('button', { name: '다음' }));
-    await waitFor(() => expect(listFrame().textContent).toContain('데이터를 불러오지 못했습니다.'));
-    expect(listFrame().textContent).not.toContain('0건');
+    const nextButton = within(listRegion()).getByRole('button', { name: '다음' });
+    act(() => nextButton.focus());
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(listRegion().textContent).toContain('데이터를 불러오지 못했습니다'));
+    expect(within(listRegion()).queryByRole('table')).toBeNull();
+    expect(listRegion().textContent).not.toContain('0건');
+    expect(listRegion().textContent).not.toContain('이벤트 간격 차이');
+    await waitFor(() => expect(document.activeElement).toBe(listRegion()));
   });
 });

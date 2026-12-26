@@ -2,7 +2,7 @@ import { FileLink } from '@ap/components';
 import { assertSubject, evaluateSubject, sharedText, useSubject, WriteError, type SubjectHandle, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useDetachFocusFallback, useFormSurface } from '@ap/ui';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -157,7 +157,12 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
     </div>
   ) : null;
 
-  return <>
+  const attachRegionRef = useRef<HTMLDivElement>(null);
+  const watchAttachRegion = useDetachFocusFallback(() => {
+    attachRegionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
+
+  return <div ref={node => { attachRegionRef.current = node; watchAttachRegion(node); }} role="region" aria-label={tx(text.materialDrop)} tabIndex={-1} className="outline-none">
     {canManage && <MaterialAttachSlot key={grantGeneration} onAction={onAttachAction} />}
     <WorkspaceUpload generation={grantGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
       hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy || decision !== 'send'}
@@ -177,7 +182,7 @@ export function WorkspaceMaterialUpload({ projectId, subject }: { projectId: str
           setDiscardNotice(live.current.canManage ? 'access' : 'permission');
         }
       }} />
-  </>;
+  </div>;
 }
 
 type MaterialSelection = { projectId: string; fileId: string };

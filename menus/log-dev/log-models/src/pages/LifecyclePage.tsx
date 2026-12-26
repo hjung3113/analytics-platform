@@ -26,9 +26,9 @@ import { adapterEpoch, lifecycleIds, protectedLifecycleApi } from './lifecycleAp
 
 import { LifecycleDetailDrawer } from './LifecycleDetailDrawer';
 
-function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyText, emptyAction, filterKey, loading, withholdRows }: TableParts<T>) {
+function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading, withholdRows }: TableParts<T>) {
   const { lang } = useI18n();
-  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyText={emptyText} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} withholdRowsWhileLoading={withholdRows} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: withholdRows && loading ? null : summary !== undefined ? summary : formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
+  const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} withholdRowsWhileLoading={withholdRows} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: withholdRows && loading ? null : summary !== undefined ? summary : formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
   return embedded ? <EmbeddedPane>{table}</EmbeddedPane> : table;
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */

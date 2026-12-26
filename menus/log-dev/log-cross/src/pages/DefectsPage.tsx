@@ -1,5 +1,5 @@
 import { disambiguateLabels, labelComparisonKey, personFallbackLabel, shortId, shortestUniqueIdSuffix } from '@ap/contracts';
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useDetachFocusFallback,
 } from '@ap/ui';
 import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../messages';
 import {
@@ -389,8 +390,16 @@ export default function DefectsPage(_props: PageProps) {
     [m],
   );
 
+  const regionRef = useRef<HTMLDivElement>(null);
+  const watchRegion = useDetachFocusFallback(() => {
+    regionRef.current?.focus({ preventScroll: true });
+  }, { mode: 'region' });
+
   function renderContent() {
     if (list.status === 'idle') return null;
+    if (list.status === 'error') {
+      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
+    }
     const data = list.status === 'answered' ? list.data : null;
     if (data && data.total === 0 && data.reconfirm.total === 0 && !filtered) {
       return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
@@ -440,9 +449,6 @@ export default function DefectsPage(_props: PageProps) {
 
     return (
       <>
-        {list.status === 'error' ? (
-          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-        ) : null}
         <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
           <PlatformDataTable
             title={title}
@@ -455,7 +461,7 @@ export default function DefectsPage(_props: PageProps) {
             withholdRowsWhileLoading
             columns={defectColumns}
             pageControls={controls}
-            emptyText={list.status === 'error' ? m('loadFailedEmpty') : data && data.total === 0 ? m('emptyDefects') : undefined}
+            emptyText={data && data.total === 0 ? m('emptyDefects') : undefined}
             emptyAction={data && data.total === 0 && filtered ? (
               <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
                 {m('resetFilters')}
@@ -553,14 +559,16 @@ export default function DefectsPage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div ref={node => { regionRef.current = node; watchRegion(node); }} role="region" aria-label={title} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-none">
+        {list.status === 'denied' ? (
+          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );

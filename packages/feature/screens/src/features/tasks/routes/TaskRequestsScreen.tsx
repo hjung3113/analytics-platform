@@ -234,7 +234,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
   // and an open decision dialog holds the drawer until the user closes it.
   const canJudgeMembership = selectedInQueue || !queue.hasMore || excludedByFilter;
   const reviewerFilterRef = useRef<HTMLButtonElement>(null);
-  const toolbarRef = useRef<HTMLDivElement>(null);
   const isInList =
     !retainedPanel &&
     !recentlyApproved &&
@@ -395,17 +394,22 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
     return detail ?? <p className="p-4 text-sm text-text-muted">Task 요청을 불러오는 중…</p>;
   }
 
-  const resetFocusTarget = () =>
-    reviewerFilterRef.current ??
-    toolbarRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], [role="tab"]') ??
-    null;
+  const resetFocusTarget = () => {
+    if (reviewerFilterRef.current) return reviewerFilterRef.current;
+    const container = listRef.current?.parentElement;
+    return (
+      container?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      container?.querySelector<HTMLElement>('[role="tab"]') ??
+      null
+    );
+  };
 
   return (
     <>
       <ListShell
         list={
           <>
-            {!queue.permissionDeniedError && <div ref={toolbarRef}><ListToolbar
+            {!queue.permissionDeniedError && <ListToolbar
               tabs={queue.tabs}
               activeTab={queue.activeTab}
               onTabChange={(next) => {
@@ -461,7 +465,7 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
                   </Select>
                 ) : undefined
               }
-            /></div>}
+            />}
             <div ref={listRef} role={queueLabel ? 'group' : undefined} aria-label={queueLabel}
               tabIndex={queueLabel ? -1 : undefined} className="flex min-h-0 flex-1 flex-col focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
               {queue.isLoading ? (

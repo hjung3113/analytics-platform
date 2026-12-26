@@ -21,6 +21,7 @@ vi.mock('@ap/ui', async (importOriginal) => ({
 }));
 
 import { apiRequest } from '../../../../../lib/api/client';
+import { ApiError } from '../../../../../lib/api/types';
 import { ConversationTimeline } from '../ConversationTimeline';
 import { InternalTimeline } from '../InternalTimeline';
 import { PublicTimeline } from '../PublicTimeline';
@@ -966,5 +967,57 @@ describe('first-read retry focus (#4819)', () => {
       </QueryClientProvider>,
     );
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each([403, 404] as const)(
+    'withdraws former pages and offers no retry or empty copy on refused read %i (#4819-R)',
+    async (status) => {
+      answers = { '': page(pubEntries(6, 5), 'p2') };
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(shown()).toEqual([6, 5]));
+
+      answers['p2'] = new ApiError(status, { code: status === 403 ? 'permission.denied' : 'not_found.record', message: 'refused' });
+      const more = screen.getByRole('button', { name: LOAD_MORE });
+      more.focus();
+      fireEvent.click(more);
+
+      await waitFor(() => expect(screen.getByRole('alert')).toBeVisible());
+      expect(screen.queryByRole('button', { name: RETRY })).toBeNull();
+      expect(screen.queryByText('아직 대화가 없습니다.')).toBeNull();
+      expect(shown()).toEqual([]);
+    },
+  );
+
+  it('does not cross VOCs with a focus snapshot when switching from a focused retry to a cached VOC (#4819-R)', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const otherVocId = '00000000-0000-4000-8000-000000000999';
+    // Pre-populate cache for otherVocId.
+    client.setQueryData(['voc-conversation', otherVocId, undefined], {
+      pages: [page(pubEntries(2, 1))],
+      pageParams: [''],
+    });
+    answers = { '': new Error('first fail') };
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />
+      </QueryClientProvider>,
+    );
+    const retry = await screen.findByRole('button', { name: RETRY });
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <PublicTimeline vocId={otherVocId} inline={[]} hasMore={false} />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(shown()).toEqual([2, 1]));
+    // Focus snapshot belonged to VOC_ID; switching to otherVocId must not hand focus into otherVocId's entries.
+    expect(document.activeElement).not.toHaveAttribute('data-entry-id');
   });
 });

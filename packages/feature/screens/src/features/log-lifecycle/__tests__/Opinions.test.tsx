@@ -265,7 +265,7 @@ it('hides former total in Pager while loading and drops pager on subject change 
   expect(within(nextUnlinkedSection).queryByRole('button', { name: '다음' })).toBeNull();
 });
 
-it('keeps OpinionHistory and UnlinkedOpinions pagers mounted with usable 이전 on failed page read (#4819)', async () => {
+it('removes table and pager on failed OpinionHistory and UnlinkedOpinions reads and focuses their region (#4819)', async () => {
   let failPage1 = true;
   const api: LifecycleApi = {
     useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
@@ -292,26 +292,53 @@ it('keeps OpinionHistory and UnlinkedOpinions pagers mounted with usable 이전 
   const unlinkedNext = within(unlinkedSection).getByRole('button', { name: '다음' });
   unlinkedNext.focus();
   await user.keyboard('{Enter}');
-  expect(document.activeElement).toBe(unlinkedNext);
-  expect(unlinkedNext).toHaveAttribute('aria-disabled', 'true');
-  const unlinkedPrev = within(unlinkedSection).getByRole('button', { name: '이전' });
-  expect(unlinkedPrev).not.toHaveAttribute('aria-disabled', 'true');
+  expect(within(unlinkedSection).queryByRole('table')).toBeNull();
+  expect(within(unlinkedSection).queryByRole('button', { name: '다음' })).toBeNull();
   expect(unlinkedSection.textContent).toContain('데이터를 불러오지 못했습니다.');
   expect(within(unlinkedSection).getByRole('button', { name: '다시 시도' })).toBeVisible();
-  await user.click(unlinkedPrev);
-  expect(within(unlinkedSection).getByText('extra-1')).toBeVisible();
+  expect(document.activeElement).toBe(unlinkedSection);
 
   await user.click(screen.getByRole('button', { name: 'R-FAIL 의견 이력' }));
   const drawer = screen.getByRole('dialog', { name: '의견 이력' });
+  const historyRegion = within(drawer).getByRole('region', { name: '의견 이력' });
   const historyNext = within(drawer).getByRole('button', { name: '다음' });
   historyNext.focus();
   await user.keyboard('{Enter}');
-  expect(document.activeElement).toBe(historyNext);
-  expect(historyNext).toHaveAttribute('aria-disabled', 'true');
-  const historyPrev = within(drawer).getByRole('button', { name: '이전' });
-  expect(historyPrev).not.toHaveAttribute('aria-disabled', 'true');
+  expect(within(drawer).queryByRole('button', { name: '다음' })).toBeNull();
   expect(within(drawer).getByRole('button', { name: '다시 시도' })).toBeVisible();
-  await user.click(historyPrev);
-  expect(within(drawer).getByText('작성자 2')).toBeVisible();
+  expect(document.activeElement).toBe(historyRegion);
   failPage1 = false;
+});
+
+it('removes former opinion text on failure, refusal, and permission change (#4819-R)', () => {
+  let state: 'done' | 'error' | 'denied' = 'done';
+  const api: LifecycleApi = {
+    useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
+      if (!enabled) return { status: 'done', data: null, retry: vi.fn() };
+      if (name === 'roundDetail') return { status: 'done', data: round as T, retry: vi.fn() };
+      if (name === 'requests') return { status: 'done', data: { rows: [{ id: 'request' }], total: 1 } as T, retry: vi.fn() };
+      if (name === 'requestDetail') return { status: 'done', data: { id: String(params.requestId), roundId: round.id, projectId: round.projectId, attempts: [attempt] } as T, retry: vi.fn() };
+      if (name === 'opinionScale') return { status: 'done', data: { grades: [{ key: 'g2', label: '등급 2' }], marks: [] } as T, retry: vi.fn() };
+      if (name === 'ruleResults') return { status: 'done', data: { rows: rules, total: rules.length } as T, retry: vi.fn() };
+      if (name === 'opinions') {
+        if (state === 'error') return { status: 'error', data: null, retry: vi.fn() };
+        if (state === 'denied') return { status: 'error', denied: true, data: null, retry: vi.fn() };
+        return { status: 'done', data: { rows: [{ itemKey: 'extra-secret-opinion', ...summary }], total: 30 } as T, retry: vi.fn() };
+      }
+      return { status: 'done', data: null, retry: vi.fn() };
+    },
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  const view = render(<RoundScreen api={api} ui={ui} roundId="round" project={project} actorId="actor" canRound={false} canProject={false} setSelection={vi.fn()} />);
+  expect(screen.getByText('extra-secret-opinion')).toBeVisible();
+
+  state = 'error';
+  view.rerender(<RoundScreen api={api} ui={ui} roundId="round" project={project} actorId="actor" canRound={false} canProject={false} setSelection={vi.fn()} />);
+  expect(screen.queryByText('extra-secret-opinion')).toBeNull();
+  expect(screen.queryByRole('table', { name: '규칙 결과에 연결되지 않은 의견' })).toBeNull();
+
+  state = 'denied';
+  view.rerender(<RoundScreen api={api} ui={ui} roundId="round" project={project} actorId="actor" canRound={false} canProject={false} setSelection={vi.fn()} />);
+  expect(screen.queryByText('extra-secret-opinion')).toBeNull();
+  expect(screen.queryByRole('table', { name: '규칙 결과에 연결되지 않은 의견' })).toBeNull();
 });
