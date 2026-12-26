@@ -1,6 +1,13 @@
-import { builtInOf, parseThemePreference, PREFERENCE_VALUE_MAX_BYTES, type OwnTheme, type Text, type ThemePreference } from '@ap/contracts';
+import { builtInOf, parseThemePreference, PREFERENCE_VALUE_MAX_BYTES, selectedThemeCard, type OwnTheme, type Text, type ThemePreference } from '@ap/contracts';
 import { checkTheme } from '@ap/ui/theme';
-import { FILE_TOO_LARGE, FILE_UNREADABLE, PROBLEMS } from './text';
+import { FILE_TOO_LARGE, FILE_UNREADABLE, PROBLEMS, T } from './text';
+
+/** The name shown in the import preview and in save-failure notices: an explicit file name first, else the card's name. */
+export function themeName(theme: ThemePreference): string | Text {
+  if (typeof theme === 'object' && theme.name !== undefined) return theme.name;
+  const card = selectedThemeCard(theme);
+  return T[card === 'own' ? 'ownName' : card];
+}
 
 /** The chart colours of a theme; an empty part holds none. */
 export const chartOf = (theme: unknown): OwnTheme['chart'] => {

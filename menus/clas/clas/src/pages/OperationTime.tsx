@@ -8,7 +8,7 @@ import { operationTimeEndpoint, readOperationDays, type OperationKind, type Oper
 import { CLAS_MESSAGES } from '../messages';
 import { operationTimePanel } from '../panels';
 
-const KIND_COLOR = { process: 'chart-series-1', transfer: 'chart-series-2', wait: 'chart-series-3' } as const;
+const KIND_COLOR = { process: 'chart-series-1', transfer: 'chart-series-3', wait: 'chart-series-2' } as const;
 const KIND_LABEL: Record<OperationKind, { ko: string; en: string }> = {
   process: { ko: '공정', en: 'Process' }, transfer: { ko: '이송', en: 'Transfer' }, wait: { ko: '대기', en: 'Wait' },
 };

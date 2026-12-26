@@ -6,6 +6,7 @@
 // Gate: DATABASE_URL + WORKSPACE_ID. Without these the suite is skipped
 // with an informative message.
 
+import { vocDetailEnvelopeSchema, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -107,6 +108,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocDetailEnvelopeSchema.parse(body);
     expect(body.id).toBe(voc.id);
     expect(body.display_id).toBeDefined();
     expect(body.title).toBe('Full Envelope VOC');
@@ -652,6 +654,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocSummaryEnvelopeSchema.parse(body);
 
     // SUMMARY envelope: has id, display_id, primary_managed_system_id, reporter_facing_status, created_at, permission_decisions
     expect(body.id).toBe(voc.id);
@@ -873,6 +876,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocSummaryEnvelopeSchema.parse(body);
 
     // Must have
     expect(body.id).toBeDefined();
@@ -932,6 +936,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
 
       expect(res.statusCode).toBe(200);
       const body = res.json<{ permission_decisions: Record<string, unknown> }>();
+      vocSummaryEnvelopeSchema.parse(body);
       expect(body.permission_decisions._self).toMatchObject({
         state: 'request_access',
         requestable_permission: {
@@ -963,6 +968,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<{ permission_decisions: Record<string, unknown> }>();
+    vocSummaryEnvelopeSchema.parse(body);
     const selfDecision = body.permission_decisions._self as Record<string, unknown>;
     expect(selfDecision.state).toBe('blocked_not_requestable');
     expect(selfDecision.reason).toBe('explicit_deny');

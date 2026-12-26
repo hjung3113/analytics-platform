@@ -321,6 +321,23 @@ describe('VocSourcePicker', () => {
     expect(screen.queryByRole('option')).not.toBeInTheDocument();
   });
 
+  it('adds nothing when the exact lookup detail returns another VOC id in the same 시스템', async () => {
+    const fetchMock = installFetch(() => [], false, {
+      resolve: () => jsonResponse(resolveBody('voc', EXACT_VOC_ID, 'VOC-1')),
+      vocDetail: () => jsonResponse(makeVoc(VOC_12_ID, 'VOC-12', '다른 VOC', MANAGED_SYSTEM_ID)),
+    });
+    renderPicker();
+    fireEvent.click(await screen.findByRole('combobox', { name: 'VOC 선택' }));
+    fireEvent.change(await screen.findByPlaceholderText('VOC ID 또는 제목 검색'), {
+      target: { value: 'VOC-1' },
+    });
+
+    await waitFor(() => {
+      expect(detailFetchUrls(fetchMock.mock.calls)).toHaveLength(1);
+    });
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+  });
+
   it('still offers the exact VOC when the searched page returns 100 other VOC-1… rows', async () => {
     const many = Array.from({ length: 100 }, (_, index) =>
       makeVoc(
