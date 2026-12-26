@@ -74,31 +74,6 @@ type LinePlacement = {
   axisSide?: 'left' | 'right';
 };
 
-/** True when a tick of the carrying axis already writes this exact value (within 1/1000 of the axis step) and label text (#4560 AC4). */
-export function referenceLabelMatchesTick(
-  label: string,
-  value: number,
-  ticks: readonly { formattedLabel: string; tick: { value: number } }[],
-  axisStep?: number,
-): boolean {
-  const trimmed = label.trim();
-  if (!trimmed || !Number.isFinite(value)) return false;
-  let step = axisStep !== undefined && Number.isFinite(axisStep) && axisStep > 0 ? axisStep : 0;
-  if (!(step > 0)) {
-    const vals = [...new Set(ticks.map(t => t.tick.value).filter(Number.isFinite))].sort((a, b) => a - b);
-    let minGap = Infinity;
-    for (let i = 1; i < vals.length; i++) {
-      const gap = (vals[i] ?? 0) - (vals[i - 1] ?? 0);
-      if (gap > 0 && gap < minGap) minGap = gap;
-    }
-    if (Number.isFinite(minGap)) step = minGap;
-  }
-  const tol = step > 0 ? step / 1000 : 0;
-  return ticks.some(({ formattedLabel, tick }) =>
-    formattedLabel.trim() === trimmed && (tol > 0 ? Math.abs(tick.value - value) < tol : tick.value === value),
-  );
-}
-
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
   const histogram = placement.histogramMidpoint !== undefined;

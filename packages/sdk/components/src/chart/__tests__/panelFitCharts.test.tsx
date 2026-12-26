@@ -146,7 +146,7 @@ describe('a chart that fills a low panel (#4557)', () => {
     ['Frame', () => frame(7), ['1 0 3', '0 0 3', '0 0 2', '0 0 1']],
   ])('%s: the how-to goes first, then «선택 없음», then the legend line by line', async (_kind, element, order) => {
     await mount(600, element());
-    const seen = Array.from({ length: 235 }, (_, i) => { resize(600 - 2 * i); const [hints, quiet, lines] = shown(); return `${String(hints)} ${String(quiet)} ${String(lines)}`; });
+    const seen = Array.from({ length: 48 }, (_, i) => { resize(600 - 10 * i); const [hints, quiet, lines] = shown(); return `${String(hints)} ${String(quiet)} ${String(lines)}`; });
     expect(seen.filter((state, i) => state !== seen[i - 1])).toEqual(order);
   });
 

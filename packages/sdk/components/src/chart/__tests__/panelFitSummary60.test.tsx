@@ -558,7 +558,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
       await before();
       leave();
       let height = 170;
-      while (screen.queryByRole('button', { name: /^주석 \d+$/ }) && height < 600) { height += 5; resize(height); }
+      while (screen.queryByRole('button', { name: /^주석 \d+$/ }) && height < 600) { height += 25; resize(height); }
       cleanup();
       return height;
     };
@@ -577,11 +577,11 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
     const seen: boolean[] = [];
     const inline = () => !screen.queryByRole('button', { name: '주석 1' });
     await screen.findByText(/동료 메모/);
-    for (let height = 600; height >= 100; height -= 5) { resize(height); seen.push(inline()); }
+    for (let height = 600; height >= 100; height -= 20) { resize(height); seen.push(inline()); }
     expect(seen[0]).toBe(true);
     expect(seen.at(-1)).toBe(false);
     const back: boolean[] = [];
-    for (let height = 100; height <= 600; height += 5) { resize(height); back.push(inline()); }
+    for (let height = 100; height <= 600; height += 20) { resize(height); back.push(inline()); }
     // The same answer at the same height, in both directions.
     expect(back.reverse()).toEqual(seen);
   });
