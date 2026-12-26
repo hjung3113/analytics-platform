@@ -3887,16 +3887,16 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     const calls = store.calls.length;
     const press = overwriteBy(user, 'menu');
     await press();
-    const ask = await screen.findByRole('alertdialog', { name: '저장된 패널이 열려 있지 않습니다' });
+    const ask = await screen.findByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' });
     expect([store.calls.length, store.rows.get(L1.id)]).toEqual([calls, L1]);
     await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 1, panels: edited }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '저장된 패널이 열려 있지 않습니다' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' })).toBeNull());
     // Next direct save asks nothing and writes the next version.
     act(() => { platform.setGlobal({ from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }); });
     await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'));
     await press();
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 2, panels: edited }));
-    expect(screen.queryByRole('alertdialog', { name: '저장된 패널이 열려 있지 않습니다' })).toBeNull();
+    expect(screen.queryByRole('alertdialog', { name: '이 뷰를 덮어쓸까요?' })).toBeNull();
   }, 15_000);
 });

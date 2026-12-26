@@ -44,7 +44,7 @@ export type SaveInput = {
 type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SCHEMA | typeof NOT_REOPENED | typeof SAVING | typeof LIST_UNREAD | typeof NEWER_COPY;
 /** What differs between the newest known stored copy and what this save would write (#4745). */
 type OverwriteNewerCopy = {
-  /** Whether the stored copy is newer than the one the screen opened. False where it is the same one and the screen has not opened its panels (#4857). */
+  /** Whether the stored copy is newer than the one the screen opened. False where only a hand-over of its panels that had not ended makes the save ask (#4857). */
   readonly changed: boolean;
   readonly name: string;
   readonly version: number;
