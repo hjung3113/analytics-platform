@@ -76,6 +76,7 @@ import { useHostSeam } from '../../../../lib/host/host-seam';
 import {
   type ReporterFacingStatusEnum,
   type VocDetailEnvelope,
+  type VocSummaryEnvelope,
   isTipTapDocBlank,
 } from '@ap/feature-shared';
 import { Button, Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
@@ -139,6 +140,18 @@ function getComposerErrorTone(code: string): 'red' | 'amber' | null {
   return null;
 }
 
+function isDetailLaterThanAnswer(
+  detailUpdatedAt: string,
+  answerVoc: VocDetailEnvelope | VocSummaryEnvelope,
+): boolean {
+  if (!('updated_at' in answerVoc) || typeof answerVoc.updated_at !== 'string') {
+    return false;
+  }
+  const detailMs = Date.parse(detailUpdatedAt);
+  const answerMs = Date.parse(answerVoc.updated_at);
+  return Number.isFinite(detailMs) && Number.isFinite(answerMs) && detailMs > answerMs;
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function PublicUpdateComposer({
@@ -188,11 +201,7 @@ export function PublicUpdateComposer({
     status: voc.reporter_facing_status,
     updatedAt: voc.updated_at,
   });
-  const sentVocRef = useRef<{
-    id: string;
-    status: ReporterFacingStatusEnum;
-    updatedAt: string;
-  } | null>(null);
+  const sentVocIdRef = useRef<string | null>(null);
   useLayoutEffect(() => {
     latestVocRef.current = {
       id: voc.id,
@@ -214,12 +223,6 @@ export function PublicUpdateComposer({
   // #4801: bumped on confirmed discard so the dropzone aborts running uploads
   // and drops all rows (kept separate from send-success resetToken).
   const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
-  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`, {
-    body: draftDoc,
-    status: pickedStatus ?? undefined,
-    attachmentIds,
-    uploading: attachmentsUploading,
-  });
   const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
   if (seenDiscardGeneration !== discardGeneration) {
     setSeenDiscardGeneration(discardGeneration);
@@ -256,6 +259,12 @@ export function PublicUpdateComposer({
   }
 
   const nextStatus = pickedStatus ?? stagedStatus;
+  const draftRevision = useDraftSendRevision(`${voc.id}:${discardGeneration}`, {
+    body: draftDoc,
+    status: nextStatus,
+    attachmentIds,
+    uploading: attachmentsUploading,
+  });
 
   // Gate check: Publish is disabled when reporter_status_gate.blocking_for includes nextStatus.
   const isGateBlocked = voc.reporter_status_gate?.blocking_for.includes(nextStatus) ?? false;
@@ -338,15 +347,14 @@ export function PublicUpdateComposer({
     onSuccess: (data) => {
       submitInFlightRef.current = false;
       const sameGeneration = draftRevision.isSentGenerationCurrent();
-      const sentVoc = sentVocRef.current;
+      const sentVocId = sentVocIdRef.current;
       const latestVoc = latestVocRef.current;
-      const sameVoc = sentVoc !== null && sentVoc.id === latestVoc.id;
+      const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
       const publishedStatus = data.voc.reporter_facing_status;
-      const rereadAlreadyArrived =
-        sentVoc !== null &&
-        (latestVoc.status !== sentVoc.status || latestVoc.updatedAt !== sentVoc.updatedAt);
+      const detailLaterThanAnswer =
+        sameVoc && isDetailLaterThanAnswer(latestVoc.updatedAt, data.voc);
       if (sameVoc) {
-        setStagedStatus(rereadAlreadyArrived ? latestVoc.status : publishedStatus);
+        setStagedStatus(detailLaterThanAnswer ? latestVoc.status : publishedStatus);
       }
       const linkedIds = sentAttachmentIdsRef.current;
       if (sameGeneration && linkedIds.length > 0) {
@@ -357,7 +365,7 @@ export function PublicUpdateComposer({
       const draftCleared = sameGeneration && draftRevision.isSentCurrent();
       if (sameGeneration) {
         setSavedStatus(
-          !rereadAlreadyArrived && publishedStatus !== latestVoc.status ? publishedStatus : null,
+          !detailLaterThanAnswer && publishedStatus !== latestVoc.status ? publishedStatus : null,
         );
         setPickedStatus((prev) => (prev === publishedStatus ? null : prev));
         if (draftCleared) {
@@ -398,14 +406,10 @@ export function PublicUpdateComposer({
     submitInFlightRef.current = true;
     setHasStartedSend(true);
     onSendingChange?.(true);
-    sentVocRef.current = {
-      id: voc.id,
-      status: voc.reporter_facing_status,
-      updatedAt: voc.updated_at,
-    };
+    sentVocIdRef.current = voc.id;
     draftRevision.markSending({
       body: draftDoc,
-      status: pickedStatus ?? undefined,
+      status: nextStatus,
       attachmentIds,
     });
     sentAttachmentIdsRef.current = attachmentIds;
