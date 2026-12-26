@@ -10,6 +10,7 @@ import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { type UpdateManagedSystemBody, updateManagedSystem } from '../../../lib/api/registry-writes';
 import { ApiError } from '../../../lib/api/types';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
+import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { envelopeMessage } from '../lib/envelopeMessage';
 import { useDirectPermissionGrant } from '../permissions/useDirectPermissionGrant';
 import { permissionGrantsListKey, permissionGrantsListQuery, useRevokePermission } from '../permissions/useRevokePermission';
@@ -38,6 +39,14 @@ const applyPeopleDelta = (basePeople: string[], added: string[], removed: string
   ...basePeople.filter(p => !removed.includes(p)),
   ...added.filter(p => !basePeople.includes(p)),
 ];
+
+const activeScopedGrants = (items: PermissionGrantAdminItem[], id: string) =>
+  items.filter(
+    g =>
+      g.capability === 'voc.create' &&
+      g.managed_system_id === id &&
+      (g.expires_at === null || Date.parse(g.expires_at) > Date.now()),
+  );
 
 export function useVocPermissions() {
   const client = useQueryClient();
@@ -82,8 +91,52 @@ export function useVocPermissions() {
   const ready = admin.allowed && systems.isSuccess && grants.isSuccess;
   const clearDraft = (id: string) => {
     baselines.current.delete(id);
+    for (const intent of [...intents.current.keys()]) {
+      if (
+        intent.startsWith(`add:${id}:`) ||
+        intent.startsWith(`remove:${id}:`) ||
+        intent.startsWith(`mode:${id}:`)
+      ) {
+        intents.current.delete(intent);
+      }
+    }
     setDraftDeltas(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
     setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)));
+  };
+  // One rule for finishing a person change: once a success answer or a successful grants re-read shows it
+  // (added person present, removed person absent with no matching grant left), drop it from the draft delta and its request key.
+  const settlePeopleFromGrants = (
+    id: string,
+    currentGrants: PermissionGrantAdminItem[],
+    delta: DraftDelta,
+  ): { nextDelta: DraftDelta; toAdd: string[]; toRemove: PermissionGrantAdminItem[] } => {
+    const toAdd = delta.added.filter(actorId => !currentGrants.some(g => g.actor_id === actorId));
+    const remainingRemoved = delta.removed.filter(actorId => currentGrants.some(g => g.actor_id === actorId));
+    const toRemove = currentGrants.filter(g => remainingRemoved.includes(g.actor_id));
+    for (const intent of [...intents.current.keys()]) {
+      if (intent.startsWith(`add:${id}:`) && !toAdd.includes(intent.slice(`add:${id}:`.length))) {
+        intents.current.delete(intent);
+      }
+      if (intent.startsWith(`remove:${id}:`) && !toRemove.some(g => `remove:${id}:${g.id}` === intent)) {
+        intents.current.delete(intent);
+      }
+    }
+    const nextDelta: DraftDelta = { ...delta, added: toAdd, removed: remainingRemoved };
+    if (toAdd.length !== delta.added.length || remainingRemoved.length !== delta.removed.length) {
+      setDraftDeltas(current => {
+        const entry = current[id];
+        if (!entry) return current;
+        return {
+          ...current,
+          [id]: {
+            ...entry,
+            added: entry.added.filter(actorId => !currentGrants.some(g => g.actor_id === actorId)),
+            removed: entry.removed.filter(actorId => currentGrants.some(g => g.actor_id === actorId)),
+          },
+        };
+      });
+    }
+    return { nextDelta, toAdd, toRemove };
   };
   const change = (id: string, setting: VocSetting) => {
     if (running.current) return;
@@ -115,8 +168,8 @@ export function useVocPermissions() {
     });
   };
   const refresh = async () => {
-    const [, freshSystems] = await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]);
-    return freshSystems;
+    const [, freshSystems, freshGrants] = await Promise.all([admin.refetch(), systems.refetch(), grants.refetch()]);
+    return { systems: freshSystems, grants: freshGrants };
   };
   async function patchMode(id: string, mode: VocMode, expectedUpdatedAt?: string) {
     const intent = `mode:${id}:${mode}:${expectedUpdatedAt ?? ''}`;
@@ -150,6 +203,7 @@ export function useVocPermissions() {
     running.current = true; setBusy(true); setNotice('');
     const completed: string[] = [];
     let step = '시스템 상태 확인';
+    let liveDelta = delta;
     try {
       const latestBefore = await systems.refetch();
       const serverBefore = latestBefore.data?.find(s => s.id === id);
@@ -161,33 +215,25 @@ export function useVocPermissions() {
       // Refresh before applying the admin's own people delta. A retry never repeats a confirmed add/revoke.
       const fresh = await grants.refetch();
       if (fresh.isError || !fresh.data || !canReadAdminLists(client)) throw fresh.error ?? new Error('저장된 사람을 확인하지 못했습니다');
-      const current = fresh.data.filter(g => g.capability === 'voc.create' && g.managed_system_id === id && (g.expires_at === null || Date.parse(g.expires_at) > Date.now()));
-      const toAdd = delta.added.filter(actorId => !current.some(g => g.actor_id === actorId));
-      const toRemove = current.filter(g => delta.removed.includes(g.actor_id));
-      // An add/remove the refetch shows as done, or that the draft no longer wants, is over: its key must not outlive it (a later re-add is a new request).
-      for (const intent of [...intents.current.keys()]) {
-        if (intent.startsWith(`add:${id}:`) && !toAdd.includes(intent.slice(`add:${id}:`.length))) intents.current.delete(intent);
-        if (intent.startsWith(`remove:${id}:`) && !toRemove.some(g => `remove:${id}:${g.id}` === intent)) intents.current.delete(intent);
-      }
+      let current = activeScopedGrants(fresh.data, id);
+      const settled = settlePeopleFromGrants(id, current, liveDelta);
+      liveDelta = settled.nextDelta;
+      const { toAdd, toRemove } = settled;
       for (const actorId of toAdd) {
         step = '사람 추가';
         const intent = `add:${id}:${actorId}`;
-        await add.mutateAsync({ body: { actor_id: actorId, capability: 'voc.create', managed_system_id: id, reason: '시스템 VOC 등록 권한 설정' }, idempotencyKey: keyFor(intent) });
-        intents.current.delete(intent); completed.push('사람 추가 1건');
-        setDraftDeltas(curr => {
-          const entry = curr[id];
-          return entry ? { ...curr, [id]: { ...entry, added: entry.added.filter(a => a !== actorId) } } : curr;
-        });
+        const created = await add.mutateAsync({ body: { actor_id: actorId, capability: 'voc.create', managed_system_id: id, reason: '시스템 VOC 등록 권한 설정' }, idempotencyKey: keyFor(intent) });
+        completed.push('사람 추가 1건');
+        current = [...current.filter(g => g.id !== created.id), created];
+        liveDelta = settlePeopleFromGrants(id, current, liveDelta).nextDelta;
       }
       for (const grant of toRemove) {
         step = '사람 제거';
         const intent = `remove:${id}:${grant.id}`;
         await remove.mutateAsync({ kind: 'grants', id: grant.id, reason: '시스템 VOC 등록 권한 설정에서 제거', idempotencyKey: keyFor(intent) });
-        intents.current.delete(intent); completed.push('사람 제거 1건');
-        setDraftDeltas(curr => {
-          const entry = curr[id];
-          return entry ? { ...curr, [id]: { ...entry, removed: entry.removed.filter(a => a !== grant.actor_id) } } : curr;
-        });
+        completed.push('사람 제거 1건');
+        current = current.filter(g => g.id !== grant.id);
+        liveDelta = settlePeopleFromGrants(id, current, liveDelta).nextDelta;
       }
       step = '등록 모드 저장';
       // Compare with the latest server mode, never the cached one; write it only when the admin changed it from where the draft started.
@@ -211,8 +257,17 @@ export function useVocPermissions() {
       setUndo(current => current?.[id] !== undefined ? null : current);
       setNotice(kept ? `사람 변경을 저장했습니다. 다른 관리자가 등록 모드를 바꿔 서버 값을 유지했습니다(${server.voc_create_mode === 'open' ? '모두' : '지정한 사람만'}).` : 'VOC 등록 권한을 저장했습니다.');
     } catch (error) {
-      setErrors(current => ({ ...current, [id]: `${step} 실패: ${envelopeMessage(error)} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다. 저장을 눌러 다시 시도하세요.` }));
-      const freshSystems = await refresh();
+      const isArchived = error instanceof ApiError && error.code === 'conflict.record_archived';
+      const reason =
+        error instanceof ApiError && error.code === 'conflict.stale_write'
+          ? MANAGED_SYSTEM_COPY.staleWriteConflict
+          : envelopeMessage(error);
+      const retryGuidance = isArchived ? '' : ' 저장을 눌러 다시 시도하세요.';
+      setErrors(current => ({ ...current, [id]: `${step} 실패: ${reason} 완료: ${completed.join(', ') || '없음'}. 일부 변경이 반영되었을 수 있습니다. 초안을 유지했습니다.${retryGuidance}` }));
+      const { systems: freshSystems, grants: freshGrants } = await refresh();
+      if (!freshGrants.isError && freshGrants.data && canReadAdminLists(client)) {
+        liveDelta = settlePeopleFromGrants(id, activeScopedGrants(freshGrants.data, id), liveDelta).nextDelta;
+      }
       if (error instanceof ApiError && error.code === 'conflict.stale_write') {
         for (const intent of [...intents.current.keys()]) {
           if (intent.startsWith(`mode:${id}:`)) intents.current.delete(intent);

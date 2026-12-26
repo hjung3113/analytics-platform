@@ -505,4 +505,315 @@ describe('VocPermissions stale write (#4821)', () => {
     expect(patches).toHaveLength(2);
     expect(patches[1]?.body).toEqual({ voc_create_mode: 'open', expected_updated_at: T2 });
   });
+
+  it('add applied with lost answer, seen on next save, mode 409, revoked elsewhere, mode retry does not re-add', async () => {
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const adds: { actorId: string; key: string }[] = [];
+    let loseAddAnswerOnce = true;
+    let failGrantsReadOnce = false;
+    let staleOnce = true;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          const body = JSON.parse(String(init?.body)) as { actor_id: string };
+          const key = String((init?.headers as Record<string, string>)['Idempotency-Key']);
+          adds.push({ actorId: body.actor_id, key });
+          const created: PermissionGrantAdminItem = {
+            id: '00000000-0000-4000-8000-000000000010',
+            actor_id: body.actor_id,
+            capability: 'voc.create',
+            managed_system_id: A,
+            granted_by_actor_id: V,
+            granted_at: T2,
+            expires_at: null,
+          };
+          currentGrants = [...currentGrants, created];
+          if (loseAddAnswerOnce) {
+            loseAddAnswerOnce = false;
+            failGrantsReadOnce = true;
+            throw new TypeError('network lost');
+          }
+          return json(created, 201);
+        }
+        if (method === 'GET' && path.includes('/permissions/grants')) {
+          if (failGrantsReadOnce) {
+            failGrantsReadOnce = false;
+            return json({ code: 'internal.error', message: 'temporary failure' }, 500);
+          }
+          return json({ items: currentGrants });
+        }
+        if (method === 'PATCH' && staleOnce) {
+          staleOnce = false;
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          patches.push({ body, key: String((init?.headers as Record<string, string>)['Idempotency-Key']) });
+          updatedAtA = T2;
+          return json(
+            { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: T2 } },
+            409,
+          );
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '모두' }));
+
+    // Save 1: add applies on server, answer is lost, catch re-read of grants fails.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await within(dialog).findByRole('alert');
+    expect(adds).toHaveLength(1);
+    expect(patches).toHaveLength(0);
+
+    // Save 2: start re-read sees V is already granted (skips add), then mode PATCH returns 409.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(adds).toHaveLength(1);
+
+    // Another admin revokes V before mode is saved again.
+    currentGrants = [grant()];
+
+    // Save 3: mode PATCH succeeds with T2; V must NOT be re-added.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
+    expect(adds).toHaveLength(1);
+    expect(patches).toHaveLength(2);
+    expect(patches[1]?.body).toEqual({ voc_create_mode: 'open', expected_updated_at: T2 });
+  });
+
+  it('remove already applied elsewhere, mode 409, re-granted elsewhere, mode retry does not revoke the new grant', async () => {
+    const G_NEW = '00000000-0000-4000-8000-000000000019';
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const revokes: string[] = [];
+    let staleOnce = true;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/revoke')) {
+          revokes.push(path);
+          return json({ id: G_NEW, revoked_at: T3 });
+        }
+        if (method === 'GET' && path.includes('/permissions/grants')) {
+          return json({ items: currentGrants });
+        }
+        if (method === 'PATCH' && staleOnce) {
+          staleOnce = false;
+          const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+          patches.push({ body, key: String((init?.headers as Record<string, string>)['Idempotency-Key']) });
+          updatedAtA = T2;
+          return json(
+            { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: T2 } },
+            409,
+          );
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '김민서 제거' }));
+    fireEvent.click(within(dialog).getByRole('radio', { name: '모두' }));
+
+    // Another admin revokes 김민서 first.
+    currentGrants = [];
+
+    // Save 1: start re-read sees 김민서 absent (skips revoke), mode PATCH returns 409.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(revokes).toEqual([]);
+
+    // Another admin creates a brand-new grant for 김민서.
+    currentGrants = [
+      { id: G_NEW, actor_id: U, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T2, expires_at: null },
+    ];
+
+    // Save 2: mode PATCH succeeds with T2; the new grant G_NEW must NOT be revoked.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 모두')).toBeInTheDocument());
+    expect(revokes).toEqual([]);
+    expect(patches).toHaveLength(2);
+    expect(patches[1]?.body).toEqual({ voc_create_mode: 'open', expected_updated_at: T2 });
+  });
+
+  it('lost answer then discard draft, revoked elsewhere, re-added in a new draft sends a new Idempotency-Key', async () => {
+    let currentGrants: PermissionGrantAdminItem[] = [grant()];
+    const addKeys: string[] = [];
+    let loseAddAnswerOnce = true;
+    let blockGrantsRead = false;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/permissions/grants')) {
+          const body = JSON.parse(String(init?.body)) as { actor_id: string };
+          const key = String((init?.headers as Record<string, string>)['Idempotency-Key']);
+          addKeys.push(key);
+          const created: PermissionGrantAdminItem = {
+            id: `00000000-0000-4000-8000-00000000001${addKeys.length}`,
+            actor_id: body.actor_id,
+            capability: 'voc.create',
+            managed_system_id: A,
+            granted_by_actor_id: V,
+            granted_at: T2,
+            expires_at: null,
+          };
+          currentGrants = [...currentGrants, created];
+          if (loseAddAnswerOnce) {
+            loseAddAnswerOnce = false;
+            blockGrantsRead = true;
+            throw new TypeError('network lost');
+          }
+          return json(created, 201);
+        }
+        if (method === 'GET' && path.includes('/permissions/grants')) {
+          if (blockGrantsRead) {
+            return json({ code: 'internal.error', message: 'temporary failure' }, 500);
+          }
+          return json({ items: currentGrants });
+        }
+        return original(input, init);
+      }),
+    );
+
+    const qc = mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+
+    // Save 1: add applies on server, answer is lost, grants reads stay unavailable so draft keeps V.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await within(dialog).findByText(/사람 추가 실패:/);
+    expect(addKeys).toHaveLength(1);
+
+    // Discard draft: must also drop request keys of this system.
+    fireEvent.click(within(dialog).getByRole('button', { name: '초안 버리기' }));
+
+    // Grant revoked elsewhere; grants read recovers and shows only 김민서.
+    currentGrants = [grant()];
+    blockGrantsRead = false;
+    await qc.refetchQueries({ queryKey: ['permission-grants', 'admin'] });
+
+    // New draft: add 이지훈 again and save -> must send a new Idempotency-Key.
+    fireEvent.click(await within(dialog).findByRole('button', { name: '이지훈 추가' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 지정 2명')).toBeInTheDocument());
+    expect(addKeys).toHaveLength(2);
+    expect(addKeys[1]).not.toBe(addKeys[0]);
+  });
+
+  it('removal stays in draft until all matching grants for the person are revoked, and retries unfinished grant with same key', async () => {
+    const G2 = '00000000-0000-4000-8000-000000000026';
+    let currentGrants: PermissionGrantAdminItem[] = [
+      grant(),
+      { id: G2, actor_id: U, capability: 'voc.create', managed_system_id: A, granted_by_actor_id: V, granted_at: T2, expires_at: null },
+    ];
+    const revokes: { id: string; key: string }[] = [];
+    let failSecondGrantOnce = true;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        const method = init?.method ?? 'GET';
+        if (method === 'POST' && path.endsWith('/revoke')) {
+          const match = /\/grants\/([^/]+)\/revoke$/.exec(path);
+          const grantId = match?.[1] ?? '';
+          const key = String((init?.headers as Record<string, string>)['Idempotency-Key']);
+          revokes.push({ id: grantId, key });
+          if (grantId === G2 && failSecondGrantOnce) {
+            failSecondGrantOnce = false;
+            return json({ code: 'internal.error', message: 'temporary failure' }, 500);
+          }
+          currentGrants = currentGrants.filter(g => g.id !== grantId);
+          return json({ id: grantId, revoked_at: T3 });
+        }
+        if (method === 'GET' && path.includes('/permissions/grants')) {
+          return json({ items: currentGrants });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: '김민서 제거' }));
+
+    // Save 1: G succeeds, G2 fails -> 김민서 must stay in draft delta as removed.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await within(dialog).findByRole('alert');
+    expect(revokes.map(r => r.id)).toEqual([G, G2]);
+    expect(within(dialog).getByText('미저장 · 지정 0명')).toBeInTheDocument();
+
+    // Save 2: retries G2 with the same Idempotency-Key and completes removal.
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(within(dialog).getByText('저장됨 · 지정 0명')).toBeInTheDocument());
+    expect(revokes.map(r => r.id)).toEqual([G, G2, G2]);
+    expect(revokes[2]?.key).toBe(revokes[1]?.key);
+  });
+
+  it('conflict.stale_write shows only the statement without the question', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('radio', { name: '모두' }));
+
+    failStaleOnce = true;
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('다른 사용자가 먼저 변경했습니다.');
+    expect(alert).not.toHaveTextContent('최신 내용을 불러올까요?');
+  });
+
+  it('archived system error keeps what failed, what completed, and draft-kept notice without save-to-retry guidance', async () => {
+    let archivedAtA: string | null = null;
+    const original = fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = String(input);
+        if (path.includes('/managed-systems?')) {
+          return json({
+            items: [
+              { id: P, name: '플랫폼', voc_create_mode: 'open', archived_at: null, updated_at: T1 },
+              { id: A, name: '생산 분석', voc_create_mode: modeA, archived_at: archivedAtA, updated_at: updatedAtA },
+            ],
+            total: 2,
+          });
+        }
+        return original(input, init);
+      }),
+    );
+
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: /^생산 분석 VOC 등록 설정,/ }));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('radio', { name: '모두' }));
+
+    archivedAtA = T2;
+    updatedAtA = T2;
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert).toHaveTextContent('실패:');
+    expect(alert).toHaveTextContent('보관되어');
+    expect(alert).toHaveTextContent('완료: 없음.');
+    expect(alert).toHaveTextContent('초안을 유지했습니다.');
+    expect(alert).not.toHaveTextContent('저장을 눌러 다시 시도하세요');
+  });
 });

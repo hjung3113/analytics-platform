@@ -1398,6 +1398,7 @@ describe.skipIf(!runIntegration)('Managed Systems write path', () => {
     let reqB: PromiseLike<Awaited<ReturnType<typeof app.inject>>> | undefined;
     let resA: Awaited<ReturnType<typeof app.inject>>;
     let resB: Awaited<ReturnType<typeof app.inject>>;
+    let released = false;
     try {
       await blocker.query('begin');
       const pid = (await blocker.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid;
@@ -1440,10 +1441,12 @@ describe.skipIf(!runIntegration)('Managed Systems write path', () => {
       expect(waitingCount).toBe(2);
 
       await blocker.query('rollback');
+      released = true;
       [resA, resB] = await Promise.all([reqA, reqB]);
     } finally {
-      await blocker.query('rollback').catch(() => {});
+      if (!released) await blocker.query('rollback').catch(() => {});
       blocker.release();
+      await Promise.allSettled([reqA, reqB].filter(Boolean));
     }
 
     const sorted = [resA, resB].sort((a, b) => a.statusCode - b.statusCode);

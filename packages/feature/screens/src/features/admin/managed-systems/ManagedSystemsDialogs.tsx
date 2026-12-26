@@ -532,7 +532,11 @@ function EditForm({
         err instanceof ApiError &&
         (err.code === 'conflict.stale_write' || err.code === 'conflict.record_archived')
       ) {
-        setError(envelopeMessage(err));
+        setError(
+          err.code === 'conflict.stale_write'
+            ? MANAGED_SYSTEM_COPY.staleWriteConflict
+            : envelopeMessage(err),
+        );
         reloadStale(base);
         return;
       }
