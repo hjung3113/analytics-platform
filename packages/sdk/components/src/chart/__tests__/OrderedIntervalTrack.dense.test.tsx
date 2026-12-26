@@ -570,6 +570,32 @@ describe('OrderedIntervalTrack dense bins (#4560)', () => {
   });
 
   // C2 (G6): Seed items with partialGaps through first pending, first rejected, then answered; and partialGaps without a loader.
+  it.each(['pending', 'rejected'] as const)('keeps the extent of the seed items when the domain changes before the first answer: %s (C2)', async (request) => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const loader = vi.fn(() => request === 'pending' ? new Promise<OrderedTrackItem[]>(() => {}) : Promise.reject(new Error('network')));
+    const track = (domain: [number, number]) => (
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={[{ laneKey: 'dense', label: 'Dense Lane' }]} states={states} domain={domain} initialView={[0, 160]} onRangeRequest={loader}
+          items={[{ id: 'seed', laneKey: 'dense', orderStart: 157, orderEnd: 159, state: 'active', label: 'Seed' }]} />
+      </I18nProvider>
+    );
+    const { rerender } = render(track([0, 400]));
+    Object.defineProperty(document.querySelector('[data-ordered-scroll]'), 'clientWidth', { configurable: true, value: 272 }); // plotWidth = 160
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    // The view moves to [44, 204], one px per unit; the items were still given for [0, 160].
+    rerender(track([44, 400]));
+    if (request === 'rejected') await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument());
+    fireEvent.pointerMove(screen.getByRole('img', { name: 'Track' }), { clientX: 112 + 158 - 44, clientY: 12 });
+    const tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('Dense Lane · 156–160');
+    expect(tip).toContain('활성 50% · 구간 없음 50%');
+  });
+
   it('excludes partialGaps from uncovered shares on seed items through first pending, rejected and answered, and without a loader (C2)', async () => {
     let resizeCb: ResizeObserverCallback | undefined;
     vi.stubGlobal('ResizeObserver', class {

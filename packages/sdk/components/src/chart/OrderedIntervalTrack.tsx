@@ -273,7 +273,8 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   }, [hover]);
   const knownRange = useMemo<[number, number]>(() => {
     if (!hasRangeLoader) return domain;
-    const accepted = loaded !== null ? loaded.range : clampOrderView(initialView, domain);
+    // The range the items came with: it does not move with a new domain.
+    const accepted = loaded !== null ? loaded.range : initialView;
     return [Math.max(accepted[0], view[0]), Math.min(accepted[1], view[1])];
   }, [hasRangeLoader, loaded, initialView, view, domain]);
   const clearBinHover = useCallback(() => {
