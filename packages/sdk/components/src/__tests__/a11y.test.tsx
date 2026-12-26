@@ -71,6 +71,16 @@ describe('SegmentedRadio', () => {
     expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'C' }));
   });
 
+  it('reports the same option again when the owner kept the old value (#4801)', () => {
+    const onChange = vi.fn();
+    render(<SegmentedRadio label="Grain" value="a" onChange={onChange} options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }]} />);
+    const b = screen.getByRole('radio', { name: 'B' });
+    fireEvent.click(b);
+    fireEvent.click(b);
+    expect(onChange.mock.calls).toEqual([['b'], ['b']]);
+    expect(screen.getByRole('radio', { name: 'A' })).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('is a horizontal radiogroup and activates the already selected option without a change', () => {
     const onChange = vi.fn();
     const onActivate = vi.fn();

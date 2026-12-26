@@ -3,21 +3,22 @@ import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBar } from './QueryBar';
 import { CalendarDays, ChevronDown, Ellipsis, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ContextBarLayout, useContextEditorState, useContextEditorFocusRecovery } from './ContextBarLayout';
 import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessages, useConditionPreset } from '@ap/kernel';
-import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector, useScreenPlace } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { ShareControl, ShareControlSession, ShareFallback, ShareIssuingIcon, useShareIssuing } from './ShareControl';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
 import { useSessionKey } from '../frame/sessionKey';
-import { WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type QuerySummaryItem } from '@ap/components';
+import { PlatformPageHeadInLine, WorkspaceQueryBarRow, querySummaryItems, presetOutsideAxes, summaryPreset, useRegisterContextEditorFocus, type PageFilterAppliedChip, type QuerySummaryItem } from '@ap/components';
+import { useCarriedPeriodChip } from './carriedPeriod';
 import { CONDITION_CHIP } from './contextChip';
 import { CONTEXT_KEYS, contextBarVisible } from './contextBarVisible';
 import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { useCustomGroupOptions } from './customGroupOptions';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 const EMPTY_GROUP_IDS: readonly string[] = [];
 
@@ -35,10 +36,11 @@ export function GlobalContextBar({ label, whenEmpty = null }: {
   whenEmpty?: ReactNode;
 } = {}) {
   const { route, screenMode } = useHostPlatformSelector(({ route, screenMode }) => ({ route, screenMode }), 'shallow');
+  const place = useScreenPlace();
   const hideViewSlot = screenMode === 'pane' && route?.menu.query?.mode === 'apply' && route.menu.query.autoApplyDefault === true;
   return route?.menu.query?.mode === 'apply' ? <QueryBar label={label} historySlot={<QueryHistoryControl />} viewSlot={hideViewSlot ? null : <SavedViewControl />} /> : <ShareControlSession>
     <WorkspaceQueryBarRow render={(_active, _pinText, live) =>
-      <LiveContextBar label={label} whenEmpty={whenEmpty} line={screenMode === 'main' ? live : undefined} />} />
+      <LiveContextBar label={label} whenEmpty={whenEmpty} line={place !== 'pane' ? live : undefined} />} />
   </ShareControlSession>;
 }
 
@@ -47,7 +49,7 @@ function LiveContextBar({ label, whenEmpty, line }: {
 }) {
   const { route, global, setGlobal, resetContext, revision } = useHostPlatformSelector(({ route, global, setGlobal, resetContext, revision }) => ({ route, global, setGlobal, resetContext, revision }), 'shallow');
   const { t, lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const axes = useEquipmentAxes();
   const basisText = global.membershipBasis === 'asOf' ? ` · ${t('membershipAsOf')}` : '';
   const preset = useConditionPreset();
@@ -55,6 +57,7 @@ function LiveContextBar({ label, whenEmpty, line }: {
   const selectedGroupIds = global.condition?.[CUSTOM_GROUP_AXIS] ?? EMPTY_GROUP_IDS;
   const resolveGroups = Boolean(line && route?.menu.context.condition === 'apply');
   const groups = useCustomGroupOptions({ scopeId: global.scopeId, selectedGroupIds, canEditCondition: resolveGroups });
+  const carriedChip = useCarriedPeriodChip();
   if (!route) return whenEmpty;
   const cap = route.menu.context;
   const has = contextHasValue(global);
@@ -79,7 +82,7 @@ function LiveContextBar({ label, whenEmpty, line }: {
   const appliedPreset = summaryPreset(preset, 'applied');
   const presetName = appliedPreset?.presets.find(item => item.id === appliedPreset.id)?.label[lang];
   const outside = new Set(appliedPreset ? presetOutsideAxes(global, appliedPreset).map(axis => `condition:${axis}`) : []);
-  const chips = line ? querySummaryItems(global, { lang, axes, context: cap }).map(item => {
+  const chips = line ? querySummaryItems(global, { lang, axes, context: cap }).map(carriedChip).map(item => {
     let value = item.value;
     if (item.key === `condition:${CUSTOM_GROUP_AXIS}` && selectedGroupIds.length) {
       value = selectedGroupIds.map(id => {
@@ -118,14 +121,14 @@ function LiveContextBar({ label, whenEmpty, line }: {
 }
 
 function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: {
-  chips: readonly QuerySummaryItem[];
+  chips: readonly (QuerySummaryItem & PageFilterAppliedChip)[];
   controls: readonly { key: string; node: ReactNode }[];
   pinnedTarget: HTMLDivElement | null;
   reset: ReactNode;
   recoveryKey?: 'target' | 'time';
 }) {
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const handle = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLButtonElement>(null);
   const editorControls = useRef<HTMLDivElement>(null);
@@ -138,6 +141,7 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
   const label = t('globalContext');
   const actionsLabel = m('queryActionsLabel');
   const issuing = useShareIssuing();
+  const headInLine = useContext(PlatformPageHeadInLine);
   return <section role="region" aria-label={label} data-live-context-line data-canvas-band className="min-w-0 bg-surface-band">
     {recoveryKey && <LiveRecoveryRegistration open={() => {
       if (handle.current?.getAttribute('aria-expanded') === 'false') handle.current.click();
@@ -154,7 +158,7 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
       actions: <ShareFallback anchorRef={actions}><Popover>
         <PopoverTrigger asChild>
           <Button ref={actions} type="button" variant="ghost" size="toolbar" className="shrink-0" title={actionsLabel} aria-label={actionsLabel} aria-busy={issuing || undefined}>
-            <ShareIssuingIcon><Ellipsis className="size-4" aria-hidden /></ShareIssuingIcon>
+            <ShareIssuingIcon><Ellipsis className="size-4" aria-hidden /></ShareIssuingIcon>{headInLine && actionsLabel}
           </Button>
         </PopoverTrigger>
         <PopoverContent align="end" aria-label={actionsLabel} className="w-max"
@@ -199,7 +203,7 @@ function CapTag({ cap }: { cap: Capability }) {
 /** Preserved context the current page does not edit: never silently dropped (§6); removable explicitly. */
 function CarriedChip({ k, cap, value, onRemove }: { k: ContextKey; cap: Capability; value: string; onRemove: () => void }) {
   const { tx, t, lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const global = useHostPlatformSelector(platform => platform.global);
   const fullValue = k === 'time' ? (global.from ? formatPeriod(global.from, global.to, lang) : t('selectPeriod')) : value;
   return <span role={k === 'time' ? 'group' : undefined} aria-label={k === 'time' ? `${tx(CONTEXT_LABELS[k])}: ${fullValue}${capStatus(cap, t)}` : undefined} className={cn('inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border pl-2.5 pr-1 whitespace-nowrap text-xs',
@@ -240,7 +244,7 @@ function CustomRange({ onDone }: { onDone(): void }) {
   const { global, setGlobal, paneId, url } = useHostPlatformSelector(({ global, setGlobal, paneId, url }) => ({ global, setGlobal, paneId, url }), 'shallow');
   const source = JSON.stringify([useSessionKey(), paneId, global.scopeId, url]);
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const [edit, setEdit] = useContextEditorState<{ source: string; dates: PeriodDates } | null>('periodDates', null);
   const activeEdit = edit?.source === source ? edit : null;

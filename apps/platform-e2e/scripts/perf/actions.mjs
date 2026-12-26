@@ -238,6 +238,38 @@ add({ id: 'context.target.change', area: 'shell', start: EQUIPMENT, setup: async
 add({ id: 'context.bar.expand', area: 'shell', start: EQUIPMENT, input: click(page => page.getByRole('button', { name: '조회 조건 펼치기', exact: true })), done: { role: 'button', name: '조회 조건 접기' } });
 add({ id: 'context.bar.collapse', area: 'shell', start: EQUIPMENT, setup: click(page => page.getByRole('button', { name: '조회 조건 펼치기', exact: true })), input: click(page => page.getByRole('button', { name: '조회 조건 접기', exact: true })), done: { role: 'button', name: '조회 조건 펼치기' } });
 
+// In-app tabs (#4523): coming back to a menu that was just left, by its menu entry and by its tab. Both start from the same place: the
+// menu was open, another menu was opened over it, and that one has its data. The menu entry also exists in builds from before the tabs, so
+// `tabs.menu.*` compares the two builds and `tabs.strip.*` the two gestures of one build. Read `seen`, when the menu's
+// data is drawn: `done` also waits for the arrival tab to lose its mark (`FLASH_MS` in the strip) when that falls within the quiet time.
+const railEntry = name => page => page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name, exact: true });
+const sidebarEntry = name => page => page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link', { name, exact: true });
+const stripTab = name => page => page.getByRole('tablist', { name: '열린 탭', exact: true }).getByRole('tab', { name: new RegExp(`^${name}`) });
+const drawn = (menu, css) => ({ pathStart: `/mars/${menu}`, css });
+const HW_FIRST = mars('hw-time', '&roomNames=PHOTO');
+const TAB_MENUS = {
+  'equipment-master': { heading: '설비 마스터', start: EQUIPMENT, entry: railEntry('설비관리'), over: 'hw-time', shows: drawn('equipment-master', equipmentRead) },
+  'cycle-time': { heading: '사이클타임 상세', start: CYCLE, entry: sidebarEntry('사이클타임 상세'), over: 'productivity-overview',
+    shows: drawn('cycle-time', `main${['trend', 'summary', 'distribution'].map(id => `:has([data-dock-panel="${id}"] [aria-busy="false"])`).join('')} [aria-label="느린 실행 목록"][aria-busy="false"]`) },
+  'productivity-overview': { heading: '생산성 개요', start: OVERVIEW, entry: sidebarEntry('생산성 개요'), over: 'cycle-time',
+    shows: { ...drawn('productivity-overview', 'main:not(:has([aria-busy="true"])) canvas'), min: 2 } },
+  'hw-time': { heading: 'HW Time', start: HW_FIRST, entry: railEntry('동작시간분석'), over: 'equipment-master', shows: drawn('hw-time', '[data-dock-panel="current"] [aria-busy="false"] canvas') },
+};
+const openOver = over => async page => {
+  const { entry, shows } = TAB_MENUS[over];
+  await entry(page).click();
+  await page.waitForURL(url => url.pathname.startsWith(shows.pathStart));
+  await page.locator(shows.css).nth((shows.min ?? 1) - 1).waitFor();
+};
+for (const [id, { heading, start, entry, over, shows }] of Object.entries(TAB_MENUS)) {
+  const back = { area: 'tabs', start, setup: openOver(over), first: H(heading), done: shows, anywhere: true };
+  add({ ...back, id: `tabs.menu.${id}`, input: click(entry), note: `menu entry, coming back from ${over}` });
+  add({ ...back, id: `tabs.strip.${id}`, input: click(stripTab(heading)), note: `its tab, coming back from ${over}; needs a build with the tab strip` });
+}
+// The tab brings the drill step back too; a menu entry of a build without tabs opens the first step, so this one has no counterpart there.
+add({ id: 'tabs.strip.hw-time-drilled', area: 'tabs', start: HW, setup: openOver('equipment-master'), input: click(stripTab('HW Time')), first: H('HW Time'), anywhere: true,
+  done: drawn('hw-time', 'main:not(:has([aria-busy="true"])) [data-dock-panel="default-trend"] canvas'), note: 'its tab at the Module step; needs a build with the tab strip' });
+
 // 3. Analysis screens.
 const panel = (page, id) => page.locator(`[data-dock-panel="${id}"]`);
 const trendCanvas = page => panel(page, 'default-trend').locator('canvas').first();

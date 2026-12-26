@@ -92,7 +92,8 @@ export function comparableApplied(view: SavedView, applied: SavedState): SavedSt
 
 /**
  * Applies a view to the current address: supported keys are replaced by the view, unsupported ones are listed and left out, other page
- * keys and `extras` stay as they are except declared transient keys on a Context or drill change. A condition-set pick also follows the
+ * keys and `extras` stay as they are except declared transient keys on a Context or drill change, and `drill.viewKeys`, which end with every
+ * menu view that does not hold them: the view was saved without that table on screen. A condition-set pick also follows the
  * menu's Context reset rule. A `default` source applies only to a bare route. Pure: the caller writes `href` with one `replace` (default)
  * or a push (picked).
  */
@@ -114,7 +115,7 @@ export function restoreSavedView(input: { view: SavedView; support: SavedViewSup
   const saved = savedStateOf(view, support, input.anchor, current.global.scopeId);
   let page = current.page;
   if (view.kind === 'menu-view') {
-    page = [...current.page.filter(([key]) => !support.pageKeys.includes(key)), ...saved.page];
+    page = [...current.page.filter(([key]) => !support.pageKeys.includes(key) && !menu?.drill?.viewKeys?.includes(key)), ...saved.page];
   } else if (input.source === 'selected') {
     page = dropResetKeys(menu, page, current.global, global);
   }

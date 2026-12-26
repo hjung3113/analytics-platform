@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from 'react';
 import { clientCorrelationId, type ActionResponse, type ApiResponse, type MenuView, type SavedView, type SavedViewSupport } from '@ap/contracts';
 import { createPageNavigation } from '../context/pageNavigation';
-import { AppContext, type ScreenSource } from '../platform/contexts';
+import { AppContext, MainTabContext, type ScreenSource } from '../platform/contexts';
 import { PlatformSubscriptionSource, useMainBound, usePanePresent } from '../platform/subscriptions';
 import { createNavigationGuard } from '../platform/navigationGuard';
 import { createSessionDraftStore } from '../platform/sessionDraft';
@@ -10,7 +10,7 @@ import { useControlledScreen } from '../platform/useScreenState';
 import { useControlledEntry, type AddressEntry } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
 import { restoreSavedView, type RestoreFailure } from './restore';
-import { createViewSlotStore } from './table-slots';
+import { createViewSlotStore, slotScreenKey } from './table-slots';
 import { createSupportRegistry } from './useSavedViewSupport';
 import { PANELS_SLOT } from './useSavedViewPanels';
 import { savedPanelsSlot } from './useSavedViews';
@@ -107,7 +107,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     patchPreferences: refuseWrite, importPreferences: refuseWrite,
   } : adapter, [adapter, readOnly]);
   const readOnlyPreferences = useMemo(() => preferences && {
-    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, tableKey: preferences.tableKey,
+    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
     set: ignore, remove: ignore, setTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
   const preview = useMemo(() => ({
@@ -131,8 +131,9 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const { screen, subscription } = useControlledScreen(preview, source, main, onCommit);
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
-    slots.screen(JSON.stringify([view.menuId, scopeId])).apply(view.id, { tables: view.tables });
-    slots.screen(JSON.stringify([view.menuId, scopeId, PANELS_SLOT])).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
+    // A preview stands outside the live tabs (`MainTabContext` below), so its slots name none.
+    slots.screen(slotScreenKey(view.menuId, scopeId, '')).apply(view.id, { tables: view.tables });
+    slots.screen(slotScreenKey(view.menuId, scopeId, '', PANELS_SLOT)).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
   }, [slots, scopeId, view]);
   const content = readOnly ? <PreferenceContext.Provider value={readOnlyPreferences}><PreviewInteractions.Provider value={interactions}>
     <fieldset disabled style={{ height: '100%', minWidth: 0, margin: 0, padding: 0, border: 0 }}
@@ -154,7 +155,8 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
       {children}
     </fieldset>
   </PreviewInteractions.Provider></PreferenceContext.Provider> : children;
-  return <AppContext.Provider value={preview}>
+  // A preview has no first screen of its own to open another beside.
+  return <AppContext.Provider value={preview}><MainTabContext.Provider value={null}>
     <PlatformSubscriptionSource mode={inPane ? 'pane' : 'main'} source={subscription} repeatedKeys={inPane ? screen.route?.menu.repeatedPageKeys : undefined}>{content}</PlatformSubscriptionSource>
-  </AppContext.Provider>;
+  </MainTabContext.Provider></AppContext.Provider>;
 }

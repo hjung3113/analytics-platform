@@ -3,8 +3,9 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { histogramBinKey, writtenOnce, type KindProjection } from './analysisChartShared';
-import { boundaryPrecision, sharePrecision, sharesRound, shareText, valueText, valueWriter, WHOLE } from './chartNumbers';
+import { boundaryPrecision, shareNumber, sharePrecision, sharesRound, shareText, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { buildHistogramOption } from './histogramOption';
+import { centredUnitAxis, valueWithUnit, withUnit } from './chartUnit';
 import { distinctStatuses, statusGlyph, statusText } from './chartStatus';
 
 import { itemAt } from '../itemAt';
@@ -102,14 +103,14 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   const hasStatuses = statuses.length > 0;
   const text = (key: keyof typeof COMPONENTS_MESSAGES) => formatText(COMPONENTS_MESSAGES[key], lang);
   const count = text('chartHistogramCount');
-  const headers = [`${text('chartHistogramStart')} (${spec.xUnit})`, `${text('chartHistogramEnd')} (${spec.xUnit})`, count, text('chartHistogramShare')];
+  const headers = [withUnit(text('chartHistogramStart'), spec.xUnit), withUnit(text('chartHistogramEnd'), spec.xUnit), count, withUnit(text('chartHistogramShare'), '%')];
   const tableValues = writtenOnce(() => bins.map((bin, i) => {
     const { share, status } = itemAt(rows, i);
-    return [`${edgeText(bin.start)} ${spec.xUnit}`, `${edgeText(bin.end)} ${spec.xUnit}`, countText(bin.count), shareText(share, precision, lang), ...(hasStatuses ? [statusText(status)] : [])];
+    return [edgeText(bin.start), edgeText(bin.end), countText(bin.count), shareNumber(share, precision, lang), ...(hasStatuses ? [statusText(status)] : [])];
   }));
   return {
     rows, total, empty: !bins.length, tableRounds: sharesRound(shares, precision),
-    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: spec.xLabel, xUnit: spec.xUnit }),
+    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: withUnit(spec.xLabel, spec.xUnit) }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
     get tableValues() { return tableValues(); },
     wrapColumns: hasStatuses ? [headers.length] : undefined,
@@ -121,9 +122,10 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
     }),
     legend: [{ label: count, color: 'chart-series-1', symbol: 'rect' }, ...statuses.map(status => ({ label: status.label, color: 'chart-series-1' as const, symbol: 'rect', status }))],
     seriesKeys: [spec.selectedBin === undefined ? [] : rows.map(row => row.key), []],
-    option: active => buildHistogramOption({ spec, bins, rows, countLabel: count, selectedKey: active[0], tooltipLines: index => {
+    unitAxes: () => [centredUnitAxis(spec.xLabel, spec.xUnit)],
+    option: (active, _split, [xName] = []) => buildHistogramOption({ spec, bins, rows, countLabel: count, xName, selectedKey: active[0], tooltipLines: index => {
       const row = rows[index];
-      return row && [`${row.label} ${spec.xUnit}`, `${count}: ${countText(row.value)}`, shareText(row.share, precision, lang), row.status ? statusText(row.status) : undefined];
+      return row && [valueWithUnit(row.label, spec.xUnit), `${count}: ${countText(row.value)}`, shareText(row.share, precision, lang), row.status ? statusText(row.status) : undefined];
     } }),
   };
 }

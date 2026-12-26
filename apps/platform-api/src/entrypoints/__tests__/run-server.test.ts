@@ -2,7 +2,7 @@
 // controlled resource factories and signal delivery — no registrar list and no
 // shutdown sequence are supplied by this test.
 
-import { generateKeyPairSync } from 'node:crypto';
+import { generateKeyPairSync, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,7 @@ import type { JobLog } from '../../lib/job-log.js';
 import type { StorageBackend } from '../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { denyAllSourceOwners } from '../../modules/log-explorer/deps.js';
+import { MenuDispatchRegistrationError } from '../../modules/menu-dispatch/registry.js';
 import { undeclaredMenuPermissions } from '../../modules/menu-dispatch/undeclared-menu-permissions.js';
 import { buildServer as realBuildServer, type BuildServerOptions } from '../../server.js';
 import { defined } from '../../test-support/defined.js';
@@ -543,6 +544,44 @@ function createHarness(over: {
 
 const cleanups: Array<() => Promise<void> | void> = [];
 
+/** A string-owner bundle serving `syn.rows`, and a snapshot declaring it plus `snapshotOnly` (#4459). */
+async function writeMenuFiles(snapshotOnly: readonly string[], bundleOver: Record<string, unknown> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'syn-runner-boot-'));
+  cleanups.push(async () => rm(dir, { recursive: true, force: true }));
+  const [keyFile, bundleFile, snapshotFile] = ['identity.key', 'bundle.json', 'snapshot.json'].map((name) => join(dir, name)) as [string, string, string];
+  const row = (id: string) => ({
+    id, menuId: 'syn', paramKeys: ['q'], permission: 'syn:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+  });
+  const snapshot = menuSnapshot({
+    menus: [{ id: 'syn', space: '', permission: 'syn:view', requiresScope: false, context: {} }],
+    permissions: ['syn:view'],
+    endpoints: ['syn.rows', ...snapshotOnly].map(row),
+    actions: [],
+  });
+  await Promise.all([
+    writeFile(keyFile, generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' })),
+    writeFile(snapshotFile, JSON.stringify(snapshot)),
+    writeFile(bundleFile, JSON.stringify({
+      endpoints: [{ id: 'syn.rows' }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      endpointOwners: { 'syn.rows': '/upstream/syn/rows' },
+      ...bundleOver,
+    })),
+  ]);
+  return {
+    snapshot,
+    config: {
+      JOBS_DISABLED: true,
+      MENU_DECLARATIONS_FILE: bundleFile,
+      MENU_DECLARATIONS_SNAPSHOT_FILE: snapshotFile,
+      MENU_UPSTREAM_BASE_URL: 'https://upstream.invalid',
+      MENU_IDENTITY_KEY_FILE: keyFile,
+      MENU_IDENTITY_KEY_ID: 'k-syn-1',
+    } satisfies Partial<AppConfig>,
+  };
+}
+
 afterEach(async () => {
   while (cleanups.length) {
     await cleanups.pop()?.();
@@ -989,5 +1028,74 @@ describe('runServer production runner (#4466 slice 1)', () => {
     });
     expect(fetchedCalls).toHaveLength(1);
     expect(extraRes.json().outcome).toBe('error');
+  });
+
+  it('refuses the boot when the snapshot file holds an endpoint nobody serves, and accepts one a server module serves (#4459)', async () => {
+    const missing = createHarness({ config: (await writeMenuFiles(['home.notices', 'sample.demo.x', 'sample.demo.y'])).config });
+    const error = await runServer(missing.deps).then(() => undefined, (reason: unknown) => reason);
+    expect(error).toBeInstanceOf(MenuDispatchRegistrationError);
+    const { problems } = error as MenuDispatchRegistrationError;
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toContain('["sample.demo.x","sample.demo.y"]');
+    expect(missing.events.some((e) => e.startsWith('app.listen'))).toBe(false);
+
+    const served = createHarness({ config: (await writeMenuFiles(['home.notices'])).config });
+    expect(await runWithCleanup(served)).toBeDefined();
+  });
+
+  it('boots with a deliberately absent endpoint the bundle lists and answers endpoint_not_implemented; refuses a listed id a module serves (#4459)', async () => {
+    const listed = createHarness({ config: (await writeMenuFiles(['sample.demo.x'], { unimplementedEndpoints: ['sample.demo.x'] })).config });
+    const running = defined(await runWithCleanup(listed), 'running server');
+    const answer = await running.app.inject({
+      method: 'POST',
+      url: '/api/v1/menu-query',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}` },
+      payload: { endpoint: 'sample.demo.x', params: {}, context: {} },
+    });
+    expect(answer.json()).toMatchObject({ outcome: 'error', message: 'endpoint_not_implemented' });
+
+    const served = createHarness({ config: (await writeMenuFiles(['home.notices'], { unimplementedEndpoints: ['home.notices'] })).config });
+    await expect(runServer(served.deps)).rejects.toThrow(/home\.notices: .*this server implements it/);
+  });
+
+  it('starts when the list the refusal shows is pasted as unimplementedEndpoints of the same bundle (#4459)', async () => {
+    const snapshotOnly = ['home.notices', 'sample.demo.x', 'sample.demo.y'];
+    const refusedBoot = createHarness({ config: (await writeMenuFiles(snapshotOnly)).config });
+    const error = await runServer(refusedBoot.deps).then(() => undefined, (reason: unknown) => reason);
+    const list = defined(/\[.*\]$/m.exec((error as Error).message)?.[0], 'list in the refusal');
+    const unimplementedEndpoints: unknown = JSON.parse(list);
+    expect(unimplementedEndpoints).toEqual(['sample.demo.x', 'sample.demo.y']);
+    const pasted = createHarness({ config: (await writeMenuFiles(snapshotOnly, { unimplementedEndpoints })).config });
+    expect(await runWithCleanup(pasted)).toBeDefined();
+  });
+
+  it('answers declarations_stale on both menu ports with the digest of the snapshot file (#4459)', async () => {
+    const { config, snapshot } = await writeMenuFiles([]);
+    const harness = createHarness({ config });
+    const running = defined(await runWithCleanup(harness), 'running server');
+    const web = `sha256:${'b'.repeat(64)}`;
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}`, 'x-platform-declarations': web };
+    const message = `declarations_stale: web ${web}, server ${snapshot.digest}`;
+    const query = await running.app.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint: 'sample.demo.x', params: {}, context: {} } });
+    expect(query.json()).toMatchObject({ outcome: 'error', message });
+    // The fake database holds no session row, so the CSRF read gets one here.
+    const { db } = defined(harness.buildServerCalls[0], 'buildServer call').dbHandle;
+    const rows = { where: () => ({ limit: async () => [{ csrfToken: 'syn-csrf-token' }] }) };
+    vi.spyOn(db, 'select').mockReturnValue({ from: () => rows } as never);
+    const action = await running.app.inject({
+      method: 'POST', url: '/api/v1/menu-action', headers: { ...headers, 'x-csrf-token': 'syn-csrf-token' }, payload: { action: 'sample.demo.x', context: {}, input: {}, idempotencyKey: randomUUID() },
+    });
+    expect(action.json(), action.body).toMatchObject({ outcome: 'error', message });
+  });
+
+  it('records a differing web digest once in the server log (#4459)', async () => {
+    const { config, snapshot } = await writeMenuFiles([]);
+    const harness = createHarness({ config });
+    const running = defined(await runWithCleanup(harness), 'running server');
+    const web = `sha256:${'b'.repeat(64)}`;
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${SESSION_COOKIE}`, 'x-platform-declarations': web };
+    for (let sent = 0; sent < 2; sent += 1) await running.app.inject({ method: 'POST', url: '/api/v1/menu-query', headers, payload: { endpoint: 'sample.demo.x', params: {}, context: {} } });
+    const recorded = harness.logs.filter((entry) => JSON.stringify(entry).includes(web));
+    expect(recorded).toEqual([{ level: 'warn', args: [{ web, server: snapshot.digest }, expect.any(String)] }]);
   });
 });

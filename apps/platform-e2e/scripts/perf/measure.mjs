@@ -252,6 +252,7 @@ export async function finish({
   records,
   options,
   sites = [],
+  browser = null,
   rounds,
   repeat,
   profileN,
@@ -266,7 +267,7 @@ export async function finish({
   onStage?.('verdict');
   const origin = ledger.verdict();
   const summary = summarize(records, { repeat });
-  const conditions = runConditions({ ...options, sites });
+  const conditions = runConditions({ ...options, sites, browser });
   const report = markdown(summary, records, {
     rounds,
     repeat,
@@ -398,6 +399,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const ledger = new OriginLedger();
   const records = [];
   let openedSites = sites;
+  let browser = null;
   let segmentSeq = 0;
   let deadSegments = 0;
   let activeSegment = null;
@@ -530,6 +532,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         throw new Error(reason);
       }
     }
+    browser = openRes.reply.browser ?? null;
     openedSites = openRes.reply.sites.map(opened => ({ ...sites.find(site => site.name === opened.name), ...opened }));
     return seg;
   };
@@ -668,6 +671,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
           records,
           options,
           sites: openedSites,
+          browser,
           rounds,
           repeat,
           profileN,

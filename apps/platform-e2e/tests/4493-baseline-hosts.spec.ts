@@ -15,6 +15,16 @@ const groupBox = (page: Page, id: string) => groupOf(page, id).evaluate(node => 
   const { x, y, width, height } = node.getBoundingClientRect();
   return { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) };
 });
+/**
+ * The conditions, the matrix, the panel of HW Time and what is in it: each is asked for only when the one before is drawn. On a CI runner all of it
+ * takes about as long as one wait allows, most of it drawing, so each step has a wait of its own.
+ */
+const openConfiguration = async (page: Page) => {
+  await page.goto(CONFIGURATION);
+  await expect(page.getByRole('button', { name: '배치', exact: true })).toBeVisible();
+  await expect(page.getByRole('treegrid', { name: 'Configuration', exact: true })).toHaveAttribute('aria-busy', 'false');
+  await expect(panel(page, 'hw-time-trend')).toBeVisible();
+};
 const openLayoutMenu = (page: Page) => page.getByRole('button', { name: '배치', exact: true }).click();
 const choose = async (page: Page, name: string) => {
   await openLayoutMenu(page);
@@ -154,12 +164,11 @@ test.describe('4493 baseline hosts', () => {
   });
 
   test('G01 Configuration: the trends share one row; the held copy takes a full-width row at 460; a narrow workspace does not compact', async ({ page }, testInfo) => {
-    await page.goto(CONFIGURATION);
-    await expect(panel(page, 'hw-time-trend')).toBeVisible();
+    await openConfiguration(page);
     await expect(workspace(page)).toHaveAttribute('data-workspace-mode', 'stack');
     await expect(panel(page, 'matrix')).toHaveAttribute('data-workspace-primary');
-    // Two rows split the viewport until a third one overflows it.
-    await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height]).toEqual([388, 387, 387]);
+    // Two rows split the viewport, less the 8 px gap between them, until a third one overflows it.
+    await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height]).toEqual([387, 386, 386]);
     const g01Matrix = await groupBox(page, 'matrix');
     const g01Trend = await groupBox(page, 'trend');
     const g01Live = await groupBox(page, 'hw-time-trend');
@@ -168,7 +177,7 @@ test.describe('4493 baseline hosts', () => {
     expect(g01Trend.x + g01Trend.width).toBeLessThanOrEqual(g01Live.x + 1);
 
     await page.getByRole('button', { name: '새 패널', exact: true }).dispatchEvent('keydown', { key: 'ArrowDown' });
-    await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
+    await page.getByRole('menuitem', { name: 'HW Time · 선택 유지' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect.poll(async () => [(await groupBox(page, 'matrix')).height, (await groupBox(page, 'trend')).height, (await groupBox(page, 'hw-time-trend')).height, (await groupBox(page, 'hw-time-trend-comparison')).height]).toEqual([360, 460, 460, 460]);
     const g01MatrixAfter = await groupBox(page, 'matrix');
@@ -214,7 +223,7 @@ test.describe('4493 baseline hosts', () => {
   });
 
   test('G12 Configuration: hovering the HW Time days chip outlines the original trend only, never the held copy', async ({ page }, testInfo) => {
-    await page.goto(CONFIGURATION);
+    await openConfiguration(page);
     await expect(panel(page, 'hw-time-trend').getByRole('link', { name: 'HW Time에서 열기', exact: true })).toHaveAttribute('href', /\/mars\/hw-time/);
     // The group toolbar overlaps the range button for a pointer, so the keyboard opens the range popover.
     await groupOf(page, 'hw-time-trend').getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
@@ -222,7 +231,7 @@ test.describe('4493 baseline hosts', () => {
     await expect(page).toHaveURL(/hwDays=/);
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '새 패널', exact: true }).dispatchEvent('keydown', { key: 'ArrowDown' });
-    await page.getByRole('menuitem', { name: 'HW Time · 붙잡기' }).click();
+    await page.getByRole('menuitem', { name: 'HW Time · 선택 유지' }).click();
     await expect(panel(page, 'hw-time-trend-comparison')).toBeVisible();
     await expect(page.locator('[data-analysis-source-highlighted]')).toHaveCount(0);
     await page.locator('[data-analysis-chip-edit="hwDays"]').hover();

@@ -8,7 +8,7 @@ import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
-import { focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
+import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import { RESIZE_END } from '../dock/panelGeometry';
@@ -34,9 +34,10 @@ import { standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorage
 import { applyCommand } from './state/commands';
 import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay } from './state/rows';
-import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
+import { applyWorkspaceCommands, reconcileWorkspaceDeclaration, settleOpeningRows } from './state/scope';
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
+import { enterScope, type LayoutHandover } from './layoutHandover';
 import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec, WorkspaceState } from './state/types';
@@ -259,6 +260,11 @@ export type PanelWorkspaceProps = {
    */
   persistenceScope?: string;
   /**
+   * With `persistenceScope`: hands the arrangement at a confirmed new save to the view it made, once (#4680). Pass on what `useWorkspacePanels`
+   * gives with `layoutPerView`; a menu does not make one. Left out, every scope change opens the arrangement of the new scope.
+   */
+  persistenceHandover?: LayoutHandover;
+  /**
    * Opt-in (#2416): the menu's own workspace actions, e.g. `PanelAddMenu`. Drawn at the end of the workspace toolbar, right-aligned before the
    * height-mode `⋯`; inside a command host (the board), where the toolbar is not drawn, they get a right-aligned row above the panels.
    * Absent = output unchanged.
@@ -377,7 +383,7 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -409,7 +415,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     return [[id, value] as const];
   }));
   const panelIds = panels.map(panel => panel.id);
-  const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
+  // An empty list still says that this workspace has steps.
+  const away = awayPanels && new Set(awayPanels.filter(id => !panelIds.includes(id)));
   const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, presetIds, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred, preserveStackRowHeight };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
@@ -428,19 +435,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const removedSeq = validRemovedSeq(removedPanels);
-  const [view, setView] = useState<PaneView>(() => {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    return {
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    };
-  });
+  const handover = persistenceScope === undefined ? undefined : persistenceHandover;
+  const captured = handover?.captured;
+  const enter = (shown: PaneView | null) => enterScope({ keys, storage, scope: scopeKey, captured }, shown, ctx, { declaration, removedSeq });
+  const [view, setView] = useState<PaneView>(() => enter(null).view);
   const { opening, state: storedState, edit, caps } = view;
   const seenPanels = view.declaration;
   const seenRemovedSeq = view.removedSeq;
@@ -484,18 +482,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const scopeChanged = opening.scope !== scopeKey;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
-    const record = read();
-    const opened = openScope(ctx, record.input);
-    setView({
-      rev: 0,
-      opening: { scope: scopeKey, opened, at: record.at },
-      state: opened.state,
-      caps: null,
-      edit: null,
-      declaration,
-      removedSeq,
-    });
-    setCompactEdit(null);
+    const { view: entered, carried } = enter(view);
+    setView(entered);
+    if (!carried) setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {
@@ -563,10 +552,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const state = compact ? (compactState ?? derived) : stored;
   const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
   const shown = panelOrder(docked);
-  const hiddenIds = spec.panelIds.filter(id => {
-    const intent = state.panels?.[id];
-    return intent !== undefined && intent.place.at !== 'free';
-  });
+  // The main result is always docked. What the user chose for it as an ordinary panel waits until it is one again.
+  const intentFor = (id: string) => id === spec.primaryId ? undefined : state.panels?.[id];
+  const hiddenIds = spec.panelIds.filter(id => (intentFor(id)?.place.at ?? 'free') !== 'free');
 
   const [maximizeChrome, setMaximizeChrome] = useState<number | null>(null);
   const maximizedId = !scopeChanged && maximized !== null && shown.includes(maximized) ? maximized : null;
@@ -593,8 +581,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       setPeek(null);
     }
   }, []);
-  const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, state, ctx, docked }; });
+  const live = useRef({ arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
+  useLayoutEffect(() => { live.current = { arrangement, narrow, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -602,6 +590,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     env: { spec, viewport, keys, writable },
     onView,
   });
+  const attach = handover?.attach;
+  useLayoutEffect(() => attach?.(() => handleRef.current?.newest() ?? null), [attach, handleRef]);
+  // Only a committed opening uses it up.
+  useEffect(() => { if (captured) handover?.onTaken(captured); }, [captured, handover]);
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -734,7 +726,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       return;
     }
     const addedWithReveal = !previouslyCommittedPanels.current.includes(revealId);
-    const hidden = state.panels?.[revealId]?.place.at === 'hidden';
+    const hidden = revealId !== primaryId && state.panels?.[revealId]?.place.at === 'hidden';
     const restoring = restoreHidden === true && hidden;
     const targetGroup = locate(docked, revealId)?.group;
     if (!restoring && !targetGroup) return;
@@ -745,7 +737,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       shouldExitMaximize = restoring || explicitlyRevealing || !targetGroup?.panels.includes(maximizedId);
     }
     revealPanel(revealId, { show: restoring, exitMaximize: shouldExitMaximize, focus: revealFocus === true, seq: revealSeq });
-  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, onRevealHandled, knownIds, maximizedId, state, docked, revealPanel]);
+  }, [revealSeq, revealId, restoreHidden, exitMaximize, revealFocus, onRevealHandled, knownIds, primaryId, maximizedId, state, docked, revealPanel]);
   useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
@@ -806,10 +798,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     };
   }, [narrow, visible, readViewport]);
 
-  const isFloating = (id: string) => state.panels?.[id]?.place.at === 'float'
+  const isFloating = (id: string) => intentFor(id)?.place.at === 'float'
     && panels.some(panel => panel.id === id && panel.float !== false);
   const rememberedEdge = (id: string) => {
-    const edge = state.panels?.[id]?.edge;
+    const edge = intentFor(id)?.edge;
     return edge === 'left' || edge === 'top' ? edge : null;
   };
   // A remembered edge that `edges` currently disables is a projection only: the saved edge stays, and the panel joins the hidden list (#3594).
@@ -865,13 +857,40 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (node) edgeButtons.current.set(id, node);
     else edgeButtons.current.delete(id);
   }, []);
-  const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
+  const focusEdge = useCallback((id: string, pressed?: EventTarget | null) => {
+    const alive = () => root.current?.isConnected === true;
+    if (!(pressed instanceof Node)) {
+      focusSoon(() => edgeButtons.current.get(id), undefined, alive);
+      return;
+    }
+    let exempt = true;
+    const expire = () => {
+      if (!exempt) return;
+      exempt = false;
+      document.removeEventListener('pointercancel', expire, true);
+      document.removeEventListener('pointerdown', expire, true);
+      document.removeEventListener('keydown', expire, true);
+    };
+    document.addEventListener('pointercancel', expire, true);
+    document.addEventListener('pointerdown', expire, true);
+    document.addEventListener('keydown', expire, true);
+    focusSoon(
+      () => edgeButtons.current.get(id),
+      target => {
+        if (!exempt || !(target instanceof Node) || !target.contains(pressed)) return false;
+        expire();
+        return true;
+      },
+      alive,
+      expire,
+    );
+  }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
   const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
   const activePeek = !scopeChanged && peek && state.panels?.[peek.panelId]?.place.at === 'edge' && edgeOf(peek.panelId) !== null ? peek : null;
-  const dismissPeek = useCallback(() => {
+  const dismissPeek = useCallback((pressed?: EventTarget | null) => {
     setPeek(null);
-    if (peek) focusEdge(peek.panelId);
+    if (peek) focusEdge(peek.panelId, pressed);
   }, [peek, focusEdge]);
   const rememberEdgeTooltipEscape = (event: globalThis.KeyboardEvent) => {
     // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
@@ -890,6 +909,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const isOutsidePeek = useCallback((event: PointerEvent) => {
     if (!activePeek || !(event.target instanceof Element) || selectionDragPresses.has(event)) return false;
     if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return false;
+    // Scrolling this workspace's chip row with its buttons keeps the peek, as scrolling it with a wheel does. The row can be in a portal.
+    const scrolled = event.target.closest('[data-workspace-edge-scroll]')?.closest('[data-workspace-edge-row]');
+    if (scrolled && Array.from(edgeButtons.current.values()).some(chip => scrolled.contains(chip))) return false;
     const group = event.target.closest<HTMLElement>('[data-dock-floating]');
     if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return false;
     // The engine renders the floating body beside the group. Nested workspaces can reuse its panel id.
@@ -908,7 +930,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, [edges, edgesNarrow, peek, state.panels]);
   useEffect(() => {
     if (!activePeek) return;
-    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(); };
+    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(event.target); };
     const escape = (event: globalThis.KeyboardEvent) => {
       if (!dismissPeekOnEscape(event)) return;
       event.preventDefault();
@@ -1105,12 +1127,10 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
         onSelect: () => { closeFocus.current = () => { focusTab(id); }; moveAdded(id, { panelId: target, position }); },
       }));
     }) : [];
+    /** Runs before the panel is hidden or deleted; the result moves focus once it is gone. */
     const prepareToLeave = () => {
       setMaximized(null);
-      const peer = locate(docked, id)?.group.panels.find(panelId => panelId !== id);
-      const next = applyCommand(state, { type: 'hide', panelId: id }, ctx);
-      const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
-      closeFocus.current = () => { focusTab(active || primaryId); };
+      return focusGroupAfterLeave(() => root.current, id, () => live.current.primaryId);
     };
     const openRecipe = panelRecipe?.(panel?.declarationId ?? id, id);
     return <WorkspaceGroupActions key={id} panelId={id} title={titleOf(id)} titleOf={titleOf} menu={menu} closeFocus={closeFocus} pin={pin}
@@ -1126,7 +1146,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           pin: pinOpen,
           closeLabel: hidesOnClose ? 'workspaceHide' : 'workspaceCollapse',
           closeBlocked: hidesOnClose ? hideBlocked : undefined,
-          close: isPeek ? dismissPeek : () => {
+          close: isPeek ? () => { dismissPeek(); } : () => {
             if (closeEdge && !hidesOnClose) { collapse(closeEdge, { fromMenu: false }); return; }
             setPeek(null); setMaximized(null);
             dispatch(closeEdge ? { type: 'collapse', panelId: id, edge: closeEdge } : { type: 'hide', panelId: id });
@@ -1148,27 +1168,29 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       hideBlocked={hideBlocked}
       onRemove={id !== primaryId && (panel?.onRemoveRequest || panel?.onRemove) ? () => {
         if (panel.onRemoveRequest) {
-          let calling = true;
+          // The guard may accept before or after the menu has closed; focus moves once both have happened.
+          let menuClosed = false;
+          let focusLeft: (() => void) | null = null;
+          closeFocus.current = opener => {
+            menuClosed = true;
+            if (focusLeft) focusLeft();
+            else opener?.focus();
+          };
           panel.onRemoveRequest(onRemoved => {
-            const { panels: livePanels, primaryId: livePrimary, docked: liveDocked, state: liveState, ctx: liveCtx } = live.current;
+            const { panels: livePanels, primaryId: livePrimary } = live.current;
             const livePanel = livePanels.find(candidate => candidate.id === id);
             if (id === livePrimary || !livePanel || livePanel.keep) return;
-            setMaximized(null);
-            const peer = locate(liveDocked, id)?.group.panels.find(panelId => panelId !== id);
-            const next = applyCommand(liveState, { type: 'hide', panelId: id }, liveCtx);
-            const active = peer && locate(dockRoot(next.layout), peer)?.group.active;
-            if (calling) closeFocus.current = () => { focusTab(active || livePrimary); };
-            else focusTab(active || livePrimary);
+            focusLeft = prepareToLeave();
+            if (menuClosed) focusLeft();
             removePanel(id, onRemoved);
           });
-          calling = false;
           return;
         }
-        prepareToLeave();
+        closeFocus.current = prepareToLeave();
         removePanel(id);
       } : undefined}
       onHide={id === primaryId ? undefined : () => {
-        prepareToLeave();
+        closeFocus.current = prepareToLeave();
         dispatch({ type: 'hide', panelId: id });
       }}
       />;
@@ -1251,7 +1273,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><TooltipProvider><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
               layoutScope={persistenceScope} gestureScope={moveScope}
-              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
+              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: () => { dismissPeek(); },
                 onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope, stored } : undefined}
               onEdit={edit => {

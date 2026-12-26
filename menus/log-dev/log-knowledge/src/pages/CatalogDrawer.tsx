@@ -311,8 +311,8 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, onCrea
   // The SW 버전 tab unmounts the 정보 form, so switching away from it asks like closing (#1542).
   const changeTab = (next: string) => {
     if (tab !== 'info' || next === 'info') { setTab(next); return; }
-    // Tabs activate on focus, and the question returns focus to whatever held it when it opened: hand focus back to the selected 정보 tab
-    // first, or 계속 작성 would refocus SW 버전 and ask again.
+    // The question gives focus back to whatever held it when it opened: move focus to the selected 정보 tab first, so 계속 작성 does not
+    // leave it on SW 버전, a tab that was not chosen.
     const focused = document.activeElement;
     if (focused instanceof HTMLElement && focused.getAttribute('role') === 'tab') focused.closest('[role="tablist"]')?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     guard.leave({ run: () => setTab(next), title: tx(c.switchTabTitle), message: tx(c.switchTabMessage), confirmLabel: tx(c.switchTabConfirm) });

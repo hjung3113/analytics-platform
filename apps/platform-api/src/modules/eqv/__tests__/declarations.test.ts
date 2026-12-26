@@ -38,7 +38,7 @@ describe('eqv declarations (#1645)', () => {
     for (const endpoint of ['eqv.topview-context', 'eqv.topview-events']) {
       expect(judgeQueryShape({ endpoint, context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'endpoint_not_implemented' });
     }
-    expect(judgeQueryShape({ endpoint: 'eqv.topview-typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint' });
+    expect(judgeQueryShape({ endpoint: 'eqv.topview-typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint', undeclared: true });
   });
 
   it('puts every read except the equipment options, and every action, on the studio menu', () => {

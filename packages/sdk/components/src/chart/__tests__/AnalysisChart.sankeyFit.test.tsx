@@ -67,7 +67,14 @@ const words = (label: string) => label.replace(/\{\w+\|([^}]*)\}/g, '$1');
 const labels = () => drawing().series[0].data.map(({ label }) => words(label.formatter));
 const plotBox = () => screen.getByRole('group', { name: /방향키/ });
 
-const chart = (next: SankeySpec = spec) => <AnalysisChart chartId="flow" title="흐름" unit="건" size="fill" chrome="standard" spec={next} />;
+/** The menu writes the unit in its own format, so each drawn value ends in it and is as wide as this file expects (#4605). One spec keeps one format. */
+const written = new WeakMap<SankeySpec, SankeySpec>();
+const inWords = (given: SankeySpec) => {
+  const known = written.get(given) ?? { ...given, valueFormat: (value: number) => `${given.valueFormat?.(value) ?? value.toLocaleString('en-US')} 건` };
+  written.set(given, known);
+  return known;
+};
+const chart = (next: SankeySpec = spec) => <AnalysisChart chartId="flow" title="흐름" unit="" size="fill" chrome="standard" spec={inWords(next)} />;
 async function mount(width: number, height: number, next?: SankeySpec, wrap: (chart: ReactNode) => ReactNode = node => node) {
   place(width, height);
   const view = (more: typeof wrap) => <I18nProvider>{more(chart(next))}</I18nProvider>;

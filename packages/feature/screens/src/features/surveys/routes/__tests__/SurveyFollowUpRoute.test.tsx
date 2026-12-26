@@ -348,6 +348,8 @@ describe('/surveys/:surveyId/follow-up route', () => {
     await user.click(within(dialogA).getByRole('button', { name: '후속 조치 없음' }));
     expect(resolveMark).toBeDefined();
     await user.keyboard('{Escape}');
+    // The typed reason is asked about first (#4801).
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
 
     await user.click(screen.getByTestId('follow-up-row-5'));
     await user.click(screen.getByRole('button', { name: '후속 조치 없음…' }));

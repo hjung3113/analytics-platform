@@ -1,13 +1,13 @@
 import { RequestAccessButton } from '../../../admin/public';
-import { FindingRequestTaskDraftHost } from '../../../findings/components/FindingDetail/FindingRequestTaskDraftHost';
-import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
+import { type LeaveDraft, leaveDraft } from '../../../cross-system/request-task/leave-draft';
+import { FindingRequestTaskDraftHost, useFindingDetail } from '../../../findings/public';
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
 import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
 import { FilePlus } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { StartSurveyWrite } from '../../hooks/useSurveyWritePending';
 import type { Survey } from '../../types';
 import {
@@ -25,6 +25,8 @@ export interface SurveyResultsSummaryProps {
   findingRead?: FindingRead;
   startWrite?: StartSurveyWrite | undefined;
   writePending?: boolean;
+  /** A re-read of the results failed in passing: their actions are not in `results` now, which says nothing against them. */
+  actionsWithheld?: boolean;
 }
 
 function SurveyResultsAccessRequest({
@@ -148,11 +150,13 @@ function SelectedFindingRequest({
   onClose,
   onLoadError,
   onReady,
+  leave,
 }: {
   findingId: string;
   onClose: () => void;
   onLoadError: (findingId: string) => void;
   onReady: (findingId: string) => void;
+  leave: LeaveDraft;
 }) {
   const finding = useFindingDetail(findingId);
   const loaded = finding.data?.id === findingId ? finding.data : undefined;
@@ -166,7 +170,7 @@ function SelectedFindingRequest({
   }, [finding.isError, finding.isFetching, findingId, loaded, onLoadError]);
 
   return (
-    <FindingRequestTaskDraftHost findingId={findingId} finding={loaded} open onClose={onClose} />
+    <FindingRequestTaskDraftHost findingId={findingId} finding={loaded} open onClose={onClose} leave={leave} />
   );
 }
 
@@ -176,16 +180,19 @@ function NextActions({
   findingRead,
   startWrite,
   writePending,
+  actionsWithheld,
 }: {
   results: SurveyResultDto | null;
   surveyId: string;
   findingRead: FindingRead;
   startWrite: StartSurveyWrite | undefined;
   writePending: boolean;
+  actionsWithheld: boolean;
 }) {
   const actions = results?.next_actions ?? [];
   const { notify } = useHostNotice();
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(null);
+  const leave = useRef<LeaveDraft['current']>(null);
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
   const groups = findingRead === 'confirmed' && results ? excerptsByResponse(results) : [];
@@ -205,16 +212,15 @@ function NextActions({
     if (reason === 'cancel') setWriteError(null);
   }, []);
 
-  const activeSelectedFindingId =
-    selectedFindingId !== null &&
-    actions.some(
-      (action) =>
-        action.id === 'request_task' &&
-        action.availability === 'allowed' &&
-        action.source_finding_id === selectedFindingId,
-    )
-      ? selectedFindingId
-      : null;
+  const selectionAllowed = actions.some(
+    (action) =>
+      action.id === 'request_task' &&
+      action.availability === 'allowed' &&
+      action.source_finding_id === selectedFindingId,
+  );
+  const activeSelectedFindingId = selectionAllowed || actionsWithheld ? selectedFindingId : null;
+  // The open request has the Finding from a read of its own, so it stays, with its text, while the action above it is withheld (#4791).
+  const heldFindingId = selectionAllowed ? null : activeSelectedFindingId;
 
   const handleReady = useCallback((findingId: string) => setReadyFindingId(findingId), []);
   const handleLoadError = useCallback((findingId: string) => {
@@ -247,9 +253,23 @@ function NextActions({
       surveyId={surveyId}
     />
   ) : null;
-  if (actions.length === 0 && !editor && !writeError) return null;
+  const selectedRequest = activeSelectedFindingId !== null && (
+    <SelectedFindingRequest
+      findingId={activeSelectedFindingId}
+      key={activeSelectedFindingId}
+      onClose={handleClose}
+      onLoadError={handleLoadError}
+      onReady={handleReady}
+      leave={leave}
+    />
+  );
+  if (actions.length === 0 && !editor && !writeError && !selectedRequest) return null;
   // The Finding slot is shared by the authorized action and the withheld editor.
-  const actionSlots = hasCreateFinding || !editor ? actions : [null, ...actions];
+  const actionSlots = [
+    ...(hasCreateFinding || !editor ? [] : (['editor'] as const)),
+    ...actions,
+    ...(heldFindingId === null ? [] : (['held-request'] as const)),
+  ];
 
   return (
     <aside
@@ -259,7 +279,9 @@ function NextActions({
       <h2 className="text-sm font-semibold uppercase tracking-wide text-text-muted">후속 조치</h2>
       <div className="mt-3 space-y-2">
         {actionSlots.map((action) => {
-          if (!action) return <div className="space-y-1" key="create_finding">{editor}</div>;
+          if (action === 'editor') return <div className="space-y-1" key="create_finding">{editor}</div>;
+          // The key of its action, so the request keeps its state when the action leaves and comes back.
+          if (action === 'held-request') return <div className="space-y-1" key={`request_task:${heldFindingId}`}>{selectedRequest}</div>;
           const label = action.id === 'create_finding' ? 'Finding 생성' : 'Task 요청';
           const actionKey =
             action.id === 'request_task'
@@ -333,11 +355,13 @@ function NextActions({
                     readyFindingId === action.source_finding_id)
                 }
                 loading={actionLoading}
-                onClick={() => {
-                  setLoadErrorFindingId(null);
-                  setReadyFindingId(null);
-                  setSelectedFindingId(action.source_finding_id);
-                }}
+                onClick={() =>
+                  leaveDraft(leave, () => {
+                    setLoadErrorFindingId(null);
+                    setReadyFindingId(null);
+                    setSelectedFindingId(action.source_finding_id);
+                  })
+                }
                 type="button"
                 variant="secondary"
               >
@@ -348,15 +372,7 @@ function NextActions({
                   Finding을 불러오지 못했습니다.
                 </p>
               )}
-              {activeSelectedFindingId === action.source_finding_id && (
-                <SelectedFindingRequest
-                  findingId={action.source_finding_id}
-                  key={action.source_finding_id}
-                  onClose={handleClose}
-                  onLoadError={handleLoadError}
-                  onReady={handleReady}
-                />
-              )}
+              {activeSelectedFindingId === action.source_finding_id && selectedRequest}
             </div>
           );
         })}
@@ -373,6 +389,7 @@ export function SurveyResultsSummary({
   findingRead = 'confirmed',
   startWrite,
   writePending = false,
+  actionsWithheld = false,
 }: SurveyResultsSummaryProps) {
   return (
     <main
@@ -389,6 +406,7 @@ export function SurveyResultsSummary({
             results={results}
             surveyId={survey.id}
             writePending={writePending}
+            actionsWithheld={actionsWithheld}
           />
         </div>
       </div>

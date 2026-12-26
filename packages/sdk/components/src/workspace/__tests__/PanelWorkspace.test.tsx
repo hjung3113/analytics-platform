@@ -185,7 +185,7 @@ const written = () => setItem.mock.calls.filter(([key]) => String(key).startsWit
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
-  // Polling under fake timers spends virtual time, so the first (cold) mount needs a wider virtual budget than the real 1000 ms.
+  // Polling under fake timers spends virtual time, so the first (cold) mount needs a wider virtual budget than the real one of `test-setup.ts`.
   configure({ asyncUtilTimeout: 10_000 });
   vi.stubGlobal('jest', { advanceTimersByTime: (ms: number) => { vi.advanceTimersByTime(ms); } });
   for (const key of Object.keys(mounts)) delete mounts[key];
@@ -198,7 +198,7 @@ beforeEach(() => {
   window.history.replaceState(null, '', PERIOD);
   observer.resize(1200, 600);
 });
-afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 3000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
   it('follows the new default on an untouched workspace without replacing retained panels', async () => {
@@ -1050,6 +1050,45 @@ describe('PanelWorkspace: height mode (#686)', () => {
       mountWorkspace(ROWS_PROPS);
       await ready();
       await waitFor(() => { expect(rowHeights()).toEqual(saved); });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // Through the host commands: the toolbar's own radio does not run a preset that is already checked.
+  it.each(['reset', 'preset:column'])('removes the opening height limit on the %s command even when the stored arrangement is already that one, and writes nothing', async id => {
+    let commands: readonly WorkspaceCommand[] = [];
+    function Reader() { commands = useWorkspaceCommands(); return null; }
+    const run = async (command: string) => { act(() => { commands.find(item => item.id === command)!.run(); }); await settle(); };
+    vi.stubGlobal('innerHeight', 1000);
+    try {
+      const props: Partial<PanelWorkspaceProps> = { ...ROWS_PROPS, initialMode: 'stack',
+        panels: PANELS.map(panel => panel.id === 'trend' ? { ...panel, preferredHeight: 760 } : panel) };
+      const mountHosted = () => render(shell(<WorkspaceCommandsHost><Reader /><PanelWorkspace {...BASE} {...props} /></WorkspaceCommandsHost>));
+      const view = mountHosted();
+      await ready();
+      await run('preset:focus');
+      await run('preset:column');
+      await sleep(400);
+      const full = rowHeights();
+      expect(full).toEqual([800, 360, 360]);
+      expect(lastStored().rows).toEqual(full);
+
+      view.unmount();
+      vi.stubGlobal('innerHeight', 600);
+      mountHosted();
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([600, ...full.slice(1)]));
+      vi.stubGlobal('innerHeight', 1000);
+      fireEvent(window, new Event('resize'));
+      await settle();
+      expect(rowHeights()[0]).toBe(600);
+      const writes = written().length;
+      await run(id);
+      expect(rowHeights()).toEqual(full);
+      await sleep(400);
+      fireEvent(window, new Event('pagehide'));
+      expect(written()).toHaveLength(writes);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -2359,6 +2398,20 @@ describe('PanelWorkspace: revealRequest (#690)', () => {
         }
       });
 
+      it('makes a panel dropped on the bottom band the last row when the row it leaves becomes two rows (#4700)', async () => {
+        const split: PanelWorkspaceProps['presets'][number] = {
+          id: 'split', label: { ko: '나눔', en: 'Split' },
+          layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [group(['selector']), { type: 'branch', dir: 'column', sizes: [1, 1], children: [group(['trend']), group(['detail'])] }] },
+        };
+        mountWorkspace({ panels: makePanels('none'), presets: [split], initialPreset: 'split', initialMode: 'stack' });
+        await ready();
+        expect(dockProps.current!.layout).toMatchObject({ dir: 'row', children: [{ panels: ['selector'] }, { dir: 'column' }] });
+        act(() => { dockProps.current!.onEdit({ kind: 'drop', panels: ['selector'], whole: false, target: { below: 1 } }); });
+        await waitFor(() => { expect(dockProps.current!.layout).toMatchObject({ dir: 'column' }); });
+        const rows = (dockProps.current!.layout as { children: { panels?: string[] }[] }).children;
+        expect(rows.map(row => row.panels)).toEqual([['trend'], ['detail'], ['selector']]);
+      });
+
       it.each(['scope', 'scrollport'] as const)('retires a row placement when the mounted workspace changes %s', async boundary => {
         const layoutCase = cases[0]!;
         const renderAt = (changed: boolean) => shell(
@@ -3102,7 +3155,7 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
     const view = mountFill(160, [primary, extra]);
     try {
       await ready();
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await advance(400);
       expect(storedPercent(storage, KEY())!).not.toHaveProperty('rows'); // O-1 owner decision
       view.panels([primary]);
@@ -3116,19 +3169,19 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
       await ready();
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       view.moveTo(280);
-      await waitFor(() => { expect(heights()).toEqual([307, 307]); });
+      await waitFor(() => { expect(heights()).toEqual([306, 306]); });
       // Half of what is left would fall under the 200px row minimum: each row keeps its own height and the page grows.
       view.moveTo(500);
       await waitFor(() => { expect(heights()).toEqual([400, 460]); });
       view.moveTo(160);
-      await waitFor(() => { expect(heights()).toEqual([367, 367]); });
+      await waitFor(() => { expect(heights()).toEqual([366, 366]); });
       view.panels([primary]);
       await waitFor(() => { expect(heights()).toEqual([740]); });
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await chooseFromMenu('선택기 동작', '숨기기');
       await waitFor(() => { expect(heights()).toEqual([740]); });
     } finally { view.restore(); }
@@ -3288,6 +3341,19 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(document.querySelector('[data-dock-narrow]')).toHaveAttribute('data-dock-narrow', String(expectedGroups === 1));
     expect(written()).toEqual([]);
   });
+  it('docks a floating tab dropped on the bottom band as the last row (#4700)', async () => {
+    mountWorkspace({ initialMode: 'stack' }); await ready();
+    await chooseFromMenu('선택기 동작', '띄우기');
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    const tab = floating('selector')!.querySelector('[data-tab-panel-id="selector"]')!;
+    fireEvent.dragStart(tab);
+    const strip = document.querySelector('[data-dock-drop-below]')!;
+    expect(fireEvent.dragOver(strip)).toBe(false);
+    fireEvent.drop(strip);
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    const rows = (dockProps.current!.layout as { children: { panels?: string[] }[] }).children;
+    expect(rows.at(-1)?.panels).toEqual(['selector']);
+  });
   it.each(['pin', 'close'] as const)('direct floating %s cannot steal focus from the next group menu', async action => {
     mountWorkspace(); await ready();
     await chooseFromMenu('선택기 동작', '띄우기');
@@ -3339,9 +3405,10 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(frame.className).toBe('flex min-w-0 flex-col min-h-0 flex-1');
     expect(row.className).toBe('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)] min-h-0 flex-1');
     // Without a DrillLayout the chips are a plain row of the workspace column: no border, card or painted surface.
-    expect(top.parentElement).toHaveAttribute('data-panel-workspace');
-    expect(top.nextElementSibling).toBe(frame);
-    expect(top.className).not.toMatch(/border|rounded|bg-surface/);
+    const topRow = top.parentElement!;
+    expect(topRow.parentElement).toHaveAttribute('data-panel-workspace');
+    expect(topRow.nextElementSibling).toBe(frame);
+    expect(`${topRow.className} ${top.className}`).not.toMatch(/border|rounded|bg-surface/);
     expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
     expect(left).toHaveClass('col-start-1');
     expect(row).toHaveStyle({ '--workspace-free-start': '36px' });
@@ -3809,7 +3876,7 @@ it.each(['위로 접기', '숨기기', '삭제'])('hands focus off when a second
 });
 
 it('describes and blocks keyboard deletion of a kept chart in the merged layout actions', async () => {
-  const reason = { ko: '다른 패널이 이 값을 붙잡고 있습니다', en: 'Another panel holds this value' };
+  const reason = { ko: '다른 패널이 이 값을 유지하고 있습니다', en: 'Another panel holds this value' };
   const { tab, user, layoutActions } = await openMergedChartActions({ reason });
   const command = within(layoutActions).getByRole('button', { name: '삭제' });
   expect(command).toHaveAttribute('aria-disabled', 'true');

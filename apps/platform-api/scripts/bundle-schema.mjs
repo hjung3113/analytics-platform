@@ -1,11 +1,10 @@
 // Pre-bundles the Drizzle schema (src/db/schema/index.ts) to a single CJS file
-// at .drizzle-schema/schema.cjs so drizzle-kit can load it. drizzle-kit 0.30.1
-// compiles TS in place via esbuild-register (CJS require) and cannot resolve the
-// `.js` specifiers NodeNext requires for cross-file `.ts` imports, so
-// `drizzle-kit generate` against the raw sources fails with
-// "Cannot find module './core.js'" (issue #422). esbuild bundles the import
-// graph itself, resolving `.js` -> `.ts` during bundling, and keeps bare
-// imports (drizzle-orm) external.
+// at .drizzle-schema/schema.cjs for drizzle-kit. It was added because older
+// versions could not resolve the `.js` specifiers NodeNext requires for
+// cross-file `.ts` imports (issue #422). drizzle-kit 0.31.11 loads the raw
+// sources too, but only after the workspace packages are built; the aliases
+// below read their constants from source, so generation works without a build.
+// Bare imports (drizzle-orm) stay external.
 //
 // esbuild is not a direct dependency of @ap/platform-api, but drizzle-kit depends
 // on it; resolve it through drizzle-kit's location so the versions stay pinned

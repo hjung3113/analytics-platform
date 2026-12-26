@@ -4,7 +4,7 @@ import { hiddenKeysOf } from '../context/hiddenState';
 import { menuAnalysisSelections } from '../registry/analysis-selections';
 import { classifyMetricInit, sameMetricInit } from '../registry/metric-init';
 import { sameItems } from '../stable';
-import { isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
+import { BOARD_PATH, BOARD_REPORT_ID, isBoardPath, isSharePath, pathFor, RegistryError, type MenuEntry } from '../registry/registry';
 import { useI18n, type Lang } from '../i18n';
 import { roundTrips } from './return-origin';
 import { readReturnHidden, rememberReturnHidden, type ReturnHiddenOwner } from '../context/returnHidden';
@@ -12,13 +12,14 @@ import { DETAIL_EXPAND_KEY, stripDetailExpansion, withDetailExpansion } from '..
 import { dropResetKeys } from '../context/paneContext';
 import { composePagePatch, drillLevelChanged, drillLevelKeys, drillBasisRejected, firstDrillProblem } from '../context/drillReset';
 import { drillValueLabel } from '../context/drillValueLabel';
+import { offeredScreens, recentScreenOf, recentScreenPatch, type RecentOwner, type ScreenRecent } from '../context/recentScreens';
 import { appliedQueryPolicy, createDraftStore, defaultQueryPeriod, deriveScreenDraft, useScreenDraftEffects } from '../query/draft-state';
 import { SITE_BOUND_FIELDS, withoutSiteBound } from '../context/siteBound';
 import { hasExplicitContext } from '../saved-view/restore';
 import { createEntryRunner } from '../saved-view/entry-runner';
 import { classifyArrival, entryKeyForStage, type ArrivalInput, type ArrivalState, type EntryCandidate, type EntryKey } from '../saved-view/entry-decision';
-import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
-import type { HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
+import { ADDRESS_STATE_KEY, buildQuery, clientCorrelationId, ContractError, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, LOGIN_ATTEMPT_KEY, type GlobalContext, type Pair, type ParsedQuery, parseQuery, RETURN_TO_KEY, sameGlobal, type SpaceDef } from '@ap/contracts';
+import type { FailurePlace, HostPlatform, LinkOptions, LinkResolution, ObjectLinkOptions, ReturnContextKey, ReturnOrigin, ScopeState, SelectionLinkResolution } from './types';
 import { type AppValue, type CommitOptions, type PageWriteOptions, type MainBound, type ScreenAddress, type ScreenSource, type ScreenState } from './contexts';
 import { resolveLink as resolveLinkPlan, type LinkCarry, type OpeningOutput } from './resolve-link';
 import { useUsageTracking } from './useUsageTracking';
@@ -325,7 +326,8 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     const menu = matchRoute(pathOf(address))?.menu.id;
     return menu === undefined ? null : { user: userId, deployment: app.pub.location.absoluteUrl('/'), menu };
   });
-  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next, options) => {
+  /** What a link that leaves this screen for `next` writes, and what is kept for the way back once it is written. */
+  const departBy = derive('departBy', [mode, visibleUrl, hidden, safeReturnTo, page, returnOwner, readAddress, addressStateMode], () => (next: string): { next: string; restoreHidden?: readonly Pair[]; onWritten?: () => void } => {
     let restoreHidden: readonly Pair[] | undefined;
     let onWritten: (() => void) | undefined;
     if (mode === 'main' && !addressStateMode) {
@@ -343,13 +345,27 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       if (origin !== null && origin === next) { const owner = returnOwner(origin); if (owner !== null) restoreHidden = readReturnHidden(origin, owner); }
     }
     if (next.split('?')[0] !== readAddress()?.url.split('?')[0]) next = stripDetailExpansion(next);
-    const goOptions = {
-      ...options,
-      ...(mode === 'main' ? { via: options?.via ?? null } : {}),
-      ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}),
-      ...(onWritten ? { onWritten } : {}),
+    return { next, ...(restoreHidden && restoreHidden.length > 0 ? { restoreHidden } : {}), ...(onWritten ? { onWritten } : {}) };
+  });
+  const { recentStore } = source;
+  // Only a screen of a menu takes the place: the full-screen board, or a share address on its way to a screen, leaves the record as it is.
+  const place = route && JSON.stringify([route.menu.id, Object.entries(route.params).sort(), global.scopeId]);
+  const recentOwner = derive<RecentOwner | null>('recentOwner', [session, place], () => (place === null ? null : { session, place }));
+  /** What a deliberate move adds to «최근 본 화면» once it is written: the screen it left, if the address that was accepted shows another step or view under the same conditions. A replace corrects the shown screen. */
+  const leaving = derive('leaving', [recentStore, recentOwner, routeMenu, routeContractError, readWriteBase], () => (options: { replace?: boolean } | undefined, onWritten: (() => void) | undefined) => {
+    if (!recentStore || !recentOwner || options?.replace || routeContractError) return onWritten;
+    const screenNow = () => { const now = readWriteBase(); return now && recentScreenOf(routeMenu, now.global, now.page); };
+    const left = screenNow();
+    if (!left) return onWritten;
+    return () => {
+      const now = screenNow();
+      if (now && now.step !== left.step && now.conditions === left.conditions) recentStore.leave(recentOwner, left);
+      onWritten?.();
     };
-    return go(next, goOptions);
+  });
+  const navigate = derive<HostPlatform['navigate']>('navigate', [go, mode, departBy, leaving], () => (href, options) => {
+    const { next, onWritten, ...departure } = departBy(href);
+    return go(next, { ...options, ...(mode === 'main' ? { via: options?.via ?? null } : {}), ...departure, onWritten: leaving(options, onWritten) });
   });
 
   // A deliberate global-Context change drops the manifest's contextResetKeys (e.g. the result-set page index)
@@ -357,13 +373,13 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   // exactly (06 §6.4). History traversal (popstate, navigate) and no-op setGlobal calls never drop anything.
   // Writers commit this screen's own address; they are not cross-menu navigation (a pane keeps writing to itself
   // even after its menu lost permission or board support).
-  const write = derive('write', [commitState], () => (next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection'>) => {
+  const write = derive('write', [commitState], () => (next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection' | 'keepsScroll'>) => {
     const canWrite = options?.canWrite;
     const innerRun = options?.run;
     const run = canWrite
       ? (address: Parameters<NonNullable<CommitOptions['run']>>[0]) => canWrite() && (innerRun ? innerRun(address) : true)
       : innerRun;
-    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, onWritten: options?.onWritten });
+    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, keepsScroll: options?.keepsScroll, onWritten: options?.onWritten });
   });
 
   const setGlobal = derive('setGlobal', [readWriteBase, pathname, write, toast, t, routeMenu, chartKeys], () => (patch: Partial<GlobalContext>, options?: { replace?: boolean; silent?: boolean }) => {
@@ -385,11 +401,12 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
 
   const selectionChannels = derive('selectionChannels', [route?.menu], () => menuAnalysisSelections(route?.menu ?? noSelectionChannels));
   // A patch that changes a drill level value also drops the menu's `drill.resetKeys` in the same write (one history entry, 06 §6.4).
-  const setPage = derive<ScreenState['setPage']>('setPage', [readWriteBase, readSameScreen, pathname, write, route, drill, can, revision, paneId, mode, selectionChannels, chartChannels, scopeId, isCurrentGeneration, readChartChannels, setBasisNotice], () => (input, options) => {
+  // `keeps`: the unread pairs of the address that stay in it, all of them unless a caller knows better.
+  const writePage = derive('writePage', [readWriteBase, readSameScreen, pathname, write, route, drill, can, revision, paneId, mode, selectionChannels, chartChannels, scopeId, isCurrentGeneration, readChartChannels, setBasisNotice, leaving], () => (input: Parameters<ScreenState['setPage']>[0], options: Parameters<ScreenState['setPage']>[1], keeps: (pair: Pair) => boolean = () => true) => {
     const current = readWriteBase();
     if (!current) return;
     const { global, page, extras } = current;
-    for (const key of [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY]) {
+    for (const key of [DETAIL_EXPAND_KEY, ADDRESS_STATE_KEY, LOGIN_ATTEMPT_KEY]) {
       if (Object.hasOwn(input, key)) throw new RangeError(`${key} is a reserved platform key`);
     }
     // One enumerable snapshot decides resets, the written pairs and Undo.
@@ -408,11 +425,40 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
       return;
     }
     const isSelection = (key: string) => selectionChannels.has(key) || chartChannels?.has(key);
-    const analysisSelection = mode === 'main' && keys.length > 0 && keys.every(isSelection)
-      && keys.some(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
+    const changed = keys.filter(key => !sameItems(page.filter(([k]) => k === key).map(([, v]) => v), added.filter(([k]) => k === key).map(([, v]) => v)));
+    const analysisSelection = mode === 'main' && changed.length > 0 && keys.every(isSelection);
     const preserveSelectionUndo = options?.preserveSelectionUndo && keys.every(key => !isSelection(key))
       && !drillLevelChanged(route?.menu, page, requested);
-    write(pathname + buildQuery(global, [...kept, ...added], extras), { ...options, analysisSelection, preserveSelectionUndo });
+    const keepsScroll = changed.length > 0 && changed.every(key => drill?.viewKeys?.includes(key));
+    write(pathname + buildQuery(global, [...kept, ...added], extras.filter(keeps)), { ...options, analysisSelection, preserveSelectionUndo, keepsScroll, onWritten: leaving(options, options?.onWritten) });
+  });
+  const setPage = derive<ScreenState['setPage']>('setPage', [writePage], () => (input, options) => { writePage(input, options); });
+  const recent = derive<ScreenRecent | null>('recent', [recentStore, recentOwner, routeMenu, routeContractError, global, page, can, readChartChannels, readWriteBase, writePage], () => {
+    if (!recentStore || !recentOwner) return null;
+    const reads = (key: string) => routeMenu?.pageKeys.includes(key) === true || readChartChannels()?.has(key) === true;
+    const refuses = (patch: ReturnType<typeof recentScreenPatch>) => {
+      const { kept, added } = composePagePatch(routeMenu ?? undefined, page, patch);
+      return firstDrillProblem(drill, [...kept, ...added], global, can)?.kind === 'basis';
+    };
+    /** The row `id` names now and the write that opens it, or null when there is nothing to open. */
+    const opening = (id: string) => {
+      const current = readWriteBase();
+      const here = current && recentScreenOf(routeMenu, current.global, current.page);
+      const screen = here && offeredScreens(here, recentStore.read(recentOwner)).find(row => row.id === id);
+      return current && screen && screen !== here && screen.conditions === here.conditions ? recentScreenPatch(screen, current.page, reads) : null;
+    };
+    return {
+      store: recentStore, owner: recentOwner, shown: routeContractError ? null : recentScreenOf(routeMenu, global, page),
+      basisRejected: screen => refuses(recentScreenPatch(screen, page, reads)),
+      open: (id, options) => {
+        const patch = opening(id);
+        if (!patch) return;
+        // The question about unsaved input can hold the write. It goes on only if the row would open by the same write now.
+        const same = () => { const now = opening(id); return now !== null && !refuses(now) && JSON.stringify(now) === JSON.stringify(patch); };
+        // A key this record had as the menu's and nothing reads any more is of a chart that is gone.
+        writePage(patch, { focus: 'drill', onWritten: options?.onWritten, canWrite: same }, ([key]) => !recentStore.hadKey(key));
+      },
+    };
   });
 
   // Reset clears analysis Context but keeps the requested Scope (a separate header control).
@@ -593,16 +639,17 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
   const returnOrigin = derive('returnOrigin', [resolveReturnOrigin], () => (): ReturnOrigin => resolveReturnOrigin());
 
   // One serialization for both reports; only the screen failure cancels the pending arrival (a shell region failing beside a healthy screen must not).
-  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown): string => {
+  // The board has no menu, so what it marks as its own goes out under its reserved id. The address never stands in for that mark; without a menu nothing is sent.
+  const sendClientError = derive('sendClientError', [adapter, registry, route], () => (error: unknown, place?: FailurePlace): string => {
     const correlationId = clientCorrelationId();
-    if (!route) return correlationId;
+    const failed = place === 'board' ? { menuId: BOARD_REPORT_ID, spaceId: null, path: BOARD_PATH }
+      : route ? { menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path } : null;
+    if (failed === null) return correlationId;
     try {
       // Only an identifier-shaped Error.name leaves the client; the message is free text and stays out (see ClientErrorReport).
       const rawName = error instanceof Error ? error.name : '';
       const name = typeof rawName === 'string' && /^[A-Za-z_$][\w$]{0,79}$/.test(rawName) ? rawName : 'Error';
-      void adapter.reportClientError({
-        correlationId, menuId: route.menu.id, spaceId: registry.spaceOf(route.menu)?.id ?? null, path: route.menu.path, name,
-      }).catch(() => { /* silent */ });
+      void adapter.reportClientError({ correlationId, ...failed, name }).catch(() => { /* silent */ });
     } catch { /* silent */ }
     return correlationId;
   });
@@ -616,11 +663,11 @@ export function deriveScreenState(app: AppValue, source: ScreenSource, runtime: 
     // The Kernel refuses a drill URL with a gap once (06 §6.4 «조회하지 않는다»), so no menu repeats the gate.
     drillGap: badDrillFormat,
     ready: rejectedLevel < 0 && (routeMenu?.query?.mode !== 'apply' || scopeReady), ...(autoApplyingDefault ? { autoApplyingDefault } : {}) }, sameQueryPolicy);
-  const screen = derive('screen', [visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin], (): ScreenState => ({ visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry,
-    detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
-    currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried,
+  const screen = derive('screen', [visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry, detailExpanded, setDetailExpanded, visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin, currentSpace, scopeView, scopeGeneration, scopeValidationId, retryScope, mode, paneId, paneLabel, analysisSelectionAvailability, origin, recent], (): ScreenState => ({ visit, queryDraft, queryHistory, queryPolicy, rejectedBasis, explicitSavedViewEntry,
+    detailExpanded, setDetailExpanded, url: visibleUrl, appliedUrl, pathname, route, platformScreen, arrivalNotice, pageNavigation, contractError: routeContractError, metricInit, global, page, extras, pageParam, pageParams, pageParamsNow, appliedNow: readWriteBase, navigate, setGlobal, setPage, resetContext, linkTo, resolveLink, objectLinks, resolveSelectionLink, objectSelectionLinks, reportError, reportShellError, returnTarget, returnOrigin,
+    currentSpace, scope: scopeView, scopeGeneration, scopeValidationId, retryScope, screenMode: mode, paneId, paneLabel, analysisSelectionAvailability, returnCarry: origin?.carried, recent,
   }));
-  return { cells: memo.cells, reducer, screen, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
+  return { cells: memo.cells, reducer, screen, departBy, sidebarSpace, resolveEntryLink, entry, entryKey, materializeDefault, draft,
     reconciliation: { setBasisNotice, source, commit, chartChannels, readChartChannels, readSameScreen, parsed, extras, rawPage,
       url, search, rejectedLevelKey, rejectedBasis, canAutoApply, write } };
 }
@@ -680,6 +727,9 @@ export function useScreenEffects(app: AppValue, runtime: ScreenRuntime, state: R
   }, [chartChannels, analysisSelectionAvailability, appliedUrl, source.countsUsage, readSameScreen, readChartChannels, parsed, extras, pathname, global, rawPage, write]);
 
   useScreenDraftEffects(draft, active);
+  const recentStore = screen.recent?.store;
+  const recentOwner = screen.recent?.owner;
+  useLayoutEffect(() => { if (recentOwner) recentStore?.own(recentOwner); }, [recentStore, recentOwner]);
 
   // Materialize the default period for time-applying menus (§6.3/§6.4: absolute from/to written into the address)
   // and the server-confirmed metric version in ONE replace computed from the same parsed snapshot. A pane's `onChange` is a

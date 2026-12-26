@@ -73,7 +73,7 @@ export function SelectionSummary({ equipment, link, query, date, changedTarget, 
     <div className="flex flex-wrap items-center gap-2 py-1 t-caption text-text-secondary">
       <span aria-live="polite" className="min-w-0 truncate" title={summary}>{summary}</span>
       <Button variant="secondary" size="toolbar" disabled={!link} aria-describedby={link ? undefined : reasonId} onClick={onOpen}>{m('open')}</Button>
-      {failure && link && <Button variant="secondary" size="toolbar" onClick={() => { link.store.setLocal(null); link.clearBrush(); }}>{rangeMessages('rangeClear')}</Button>}
+      {failure && link && <Button variant="secondary" size="toolbar" onClick={event => link.clearBrush(event.currentTarget)}>{rangeMessages('rangeClear')}</Button>}
       {!link && <span id={reasonId}>{m(targetExcluded ? 'targetExcluded' : 'needTarget')}</span>}
     </div>
     {showChangedTarget && <p role="status" className="t-caption text-text-secondary">{m('changedTarget')}</p>}

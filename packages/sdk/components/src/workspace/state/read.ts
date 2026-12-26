@@ -6,6 +6,7 @@ import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
 import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
 import { reconcileStage } from './stage';
+import { agreesWithLayout, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
@@ -40,21 +41,36 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 
+/**
+ * The whole layout of a stored state, when it still belongs to its `layout`. With steps, the undo record of an older hide is read as one: from
+ * then on the whole layout alone says where a hidden panel was.
+ */
+function withOwnWhole(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
+  const { wholeLayout, hiddenLayout, ...rest } = state;
+  const whole = wholeLayout ?? (spec.awayIds && hiddenLayout?.base);
+  const trusted = whole && agreesWithLayout(whole, state, spec) ? whole : undefined;
+  const undo = spec.awayIds ? undefined : hiddenLayout;
+  if (trusted === wholeLayout && undo === hiddenLayout) return state;
+  return { ...rest, ...(undo ? { hiddenLayout: undo } : {}), ...(trusted ? { wholeLayout: trusted } : {}) };
+}
+
 /** `seen` is the layout the user was reading, when the caller has already taken panels out of `state`. */
 export function normalizeWorkspace(
-  state: WorkspaceState,
+  input: WorkspaceState,
   ctx: Ctx,
   origin: RowHeightOrigin = 'live',
   seen?: Layout,
 ): WorkspaceState {
   const { spec } = ctx;
+  const state = withoutDroppedPutAway(origin === 'stored' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
   const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
     (known.has(id) || spec.awayIds?.has(id))
-      && id !== spec.primaryId
+      // With steps, the main result of one step is an ordinary panel at another, where it is put away again.
+      && (id !== spec.primaryId || spec.awayIds)
       && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
   const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
     : selected?.length ? Object.fromEntries(selected) : undefined;
@@ -65,11 +81,13 @@ export function normalizeWorkspace(
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const staged = reconcileStage(repaired, ctx, known, origin);
+  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, origin), spec);
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
-  const selectedTab = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  const promoted = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  // With steps, it comes to the front on this screen only.
+  const selectedTab = spec.awayIds && promoted.layout !== staged.layout ? withWhole(promoted, wholeOf(staged)) : promoted;
   const next = keepUnchangedHiddenLayout(state.layout, selectedTab, spec);
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;

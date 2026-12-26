@@ -23,7 +23,7 @@ it('keeps all 24 row labels readable in a scrolling heatmap with border-only sta
   expect(scroll).toHaveClass('overflow-y-auto');
   const option = plot.option as { yAxis: { axisLabel: { fitNames: { all: boolean } } }; series: { data: { label?: { formatter: () => string } }[] }[] };
   expect(option.yAxis.axisLabel).toMatchObject({ fitNames: { all: true } });
-  expect(itemAt(itemAt(option.series, 0)?.data, 0).label?.formatter()).toBe('2 s');
+  expect(itemAt(itemAt(option.series, 0)?.data, 0).label?.formatter()).toBe('2');
   expect(option.series.length).toBeGreaterThan(1);
   expect(screen.getByText('Over')).toBeTruthy();
 });

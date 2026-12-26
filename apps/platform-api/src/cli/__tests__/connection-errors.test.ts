@@ -19,7 +19,7 @@ const message = (type: string, body: string | Buffer = '') => {
 const ready = message('Z', 'I');
 const done = message('C', 'OK\0');
 const error = (severity: string, code: string) =>
-  message('E', `S${severity}\0V${severity}\0C${code}\0M${RAW}\0\0`);
+  message('E', `S${severity}\0V${severity}\0C${code}\0M${RAW}\0D${RAW}\0nsynthetic_uq\0\0`);
 
 /** A result of one row with one short text column. */
 const row = (column: string, value: string) =>
@@ -28,10 +28,11 @@ const row = (column: string, value: string) =>
     message('D', `\0\x01\0\0\0${String.fromCharCode(value.length)}${value}`),
   ]);
 const bossVersion = /version\(version\) VALUES \('(\d+)'\)/.exec(getConstructionPlans('pgboss'))?.[1] ?? '';
-/** What pg-boss checks when it starts: its schema is installed, in the version it expects. */
+/** What pg-boss checks when it starts: its schema is installed, in the version it expects, and the database name. */
 const bossStartup: [RegExp, Buffer][] = [
   [/to_regclass\('pgboss\.version'\)/, row('name', 'pgboss.version')],
   [/select version from pgboss\.version/i, row('version', bossVersion)],
+  [/select current_database\(\)/i, row('name', 'none')],
 ];
 
 const servers: Server[] = [];
@@ -179,6 +180,44 @@ describe('database commands on a failing connection', () => {
       stdout: '',
       stderr: 'jobs-replay failed: Error\n',
     });
+  }, 20_000);
+
+  // The first statement of each command is refused by the server with a message and a detail that must not be printed.
+  it.each([
+    { cli: '../seed/index', name: 'seed', args: [] },
+    { cli: 'set-actor-role', name: 'set-actor-role', args: ['--external-id', 'synthetic-value', '--role', 'user'] },
+    { cli: '../modules/log-knowledge/__tests__/search-eval/run-load', name: 'search:load', args: [], code: 2 },
+    { cli: '../modules/log-knowledge/__tests__/search-eval/run-eval', name: 'search:eval', args: [], code: 2 },
+  ])('$name prints the SQLSTATE and the constraint of a refused query, never its texts', async ({ cli, name, args, code = 1 }) => {
+    const url = await standIn('rejected');
+    const result = await run(cli, {
+      NODE_ENV: 'test',
+      DATABASE_URL: url,
+      DATABASE_URL_MIGRATE: url,
+      WORKSPACE_ID: '00000000-0000-4000-8000-000000000000',
+      WORKSPACE_NAME: 'synthetic-value',
+      SEED_MODE: 'core',
+    }, args);
+    expect(result).toEqual({
+      code,
+      stdout: '',
+      stderr: expect.stringMatching(new RegExp(`^${name} failed: [^\\n]*code=42501 constraint=synthetic_uq[^\\n]*\\n$`)),
+    });
+    expect(result.stderr).not.toMatch(/insert into|select |synthetic-value|synthetic server text/);
+  }, 20_000);
+
+  it('seed names a connection lost during its first query', async () => {
+    const url = await standIn('lost');
+    const result = await run('../seed/index', {
+      NODE_ENV: 'test', DATABASE_URL: url, WORKSPACE_ID: '00000000-0000-4000-8000-000000000000', WORKSPACE_NAME: 'synthetic-value', SEED_MODE: 'core',
+    });
+    expect(result).toEqual({ code: 1, stdout: '', stderr: expect.stringMatching(/^seed failed: \w+ kind=connection_lost \([^\n]+\)\n$/) });
+  }, 20_000);
+
+  it('seed keeps an error that is not from the database readable', async () => {
+    const result = await run('../seed/index', { NODE_ENV: 'test', DATABASE_URL: 'postgres://u:p@127.0.0.1:1/none', WORKSPACE_ID: '' });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain('WORKSPACE_ID');
   }, 20_000);
 
   it('set-actor-role prints one line when the connection is lost in its transaction', async () => {

@@ -5,6 +5,7 @@
 // answers `ok` with `data: null` for the detail and simply is not in the list. The reads write nothing.
 
 import { transactionOnPool } from '../../db/client.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { parseListParams } from '../../lib/list-params/list-params.js';
 import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { currentPlatformActor, holdsMenuPermission, holdsPlatformPermission } from '../platform-port/permissions.js';
@@ -15,7 +16,6 @@ import { DRAFT_FILTER_SPECS } from './domain/draft-filters.js';
 import type { Page } from './repositories/catalog-read.js';
 import { DRAFT_SORT_IDS, type DraftDetail, type DraftListRow, getDraftDetail, listDrafts } from './repositories/draft-read.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 const DRAFT_DEFAULT_SORT = { id: 'updatedAt', desc: true } as const;
 
@@ -35,7 +35,7 @@ const draftsJudge = (params: Record<string, unknown>) =>
   parseListParams(params, DRAFT_SORT_IDS, DRAFT_FILTER_SPECS, DRAFT_DEFAULT_SORT);
 
 const draftIdOf = (params: Record<string, unknown>): string | null =>
-  typeof params.draftId === 'string' && UUID.test(params.draftId) ? params.draftId.toLowerCase() : null;
+  isUuid(params.draftId) ? params.draftId.toLowerCase() : null;
 const detailJudge = (params: Record<string, unknown>): ParamsJudgment =>
   draftIdOf(params) === null ? { ok: false, message: 'draftId must be a uuid string' } : { ok: true };
 

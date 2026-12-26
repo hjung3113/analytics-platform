@@ -2032,6 +2032,32 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     expect(await mainScrolls(page)).toBe(false);
   });
 
+  test('겹친 두 팝업은 Esc 한 번에 맨 위 하나만 닫힌다 (#4835)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expandedBarsAtLoad(page);
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await collapseBars(page);
+    const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const query = page.getByRole('dialog', { name: '조회 조건', exact: true });
+    await trigger.click();
+    const choice = page.getByRole('radio', { name: '서버 오류 (error)' });
+    await choice.click();
+    // The switch rebuilds the screen, and the editor whose stored choice is open comes back above the scenario popover.
+    await expect(query).toBeVisible();
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(query).toHaveCount(0);
+    await nextFrames(page);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  });
+
   test('마우스로 끈 패널 경계 크기는 저장되고 새로고침 뒤에도 남는다 (#754)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(CYCLE);
@@ -2549,8 +2575,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   test('탭을 끌 때만 아래 띠가 나타나고, 놓으면 새 마지막 줄이 된다', async ({ page }, testInfo) => {
     await openStack(page);
     const before = await rowPx(page);
-    // The 300 ms layout save has flushed: the snapshot holds the stack state, not the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
+    // Nothing happens: `openStack` chose the preset and the mode already in use, which is no edit (#3660). Give a wrongly made 300 ms save time to land.
+    await page.waitForTimeout(600);
+    expect(await stored(page)).toEqual([]);
     const storedBefore = JSON.stringify(await stored(page));
     const total = await heightOf(root(page));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2585,6 +2612,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('엔진 끌기로 탭을 첫 줄 위쪽 가장자리에 놓으면 새 첫 줄이 패널 선호 높이이고 나머지 줄은 px를 지킨다', async ({ page }) => {
     await openStack(page);
+    // The default arrangement is not stored until an edit; an edited height also shows that the rows keep the user's px.
+    await resizeFirstRow(page);
     await page.locator('#platform-main').evaluate(element => { element.scrollTo(0, 0); });
     const before = await rowPx(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
@@ -2682,7 +2711,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('좁은 폭에서는 쌓기가 꺼지고(모드 라디오는 이유와 함께 비활성) 저장값은 그대로이며, 넓히면 돌아온다', async ({ page }) => {
     await openStack(page);
-    const rows = await rowPx(page);
+    // The default arrangement is not stored until an edit, and the narrow display must keep a stored value.
+    const rows = await resizeFirstRow(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
     const snapshot = JSON.stringify(await stored(page));
     await page.setViewportSize({ width: 800, height: 900 });

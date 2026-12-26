@@ -41,7 +41,7 @@ export function scopeRequestTarget(site: string, roomNames: IdSet, grantedRooms:
  * `kind="link"` is for a target with no in-place dialog (a menu's own permission, L-03 #3764): the action is only the app's form link,
  * busy while the read checks and absent when the read failed (retry stays), as the shell's menu denial card does; no dialog renders.
  * When the entry leaves while it, or its open dialog (portaled, so outside the entry's DOM), holds focus (the grant arrived and
- * the gate closed), focus goes to the main landmark (06 §26), after the dialog's own deferred close autofocus. When the dialog
+ * the gate closed), focus goes to the place of its screen, the main landmark or the side screen's card (06 §26), after the dialog's own deferred close autofocus. When the dialog
  * closes and the opener has been replaced by the pending state, focus goes to the surviving status action.
  */
 export function AccessRequestEntry({ slot, target, kind = 'dialog', size = 'action', label, emphasis, exactTarget, renderPendingAction, children }: {

@@ -1,7 +1,7 @@
 {
   "name": "@ap/menu-log-my-work",
   "private": true,
-  "version": "0.4.1",
+  "version": "0.4.2",
   "ap": {
     "sdk": ">=0.68.0 <0.69.0"
   },
@@ -21,7 +21,7 @@
   "dependencies": {
     "@ap/contracts": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.95.0",
     "@ap/components": "workspace:*",
     "@ap/ui": "workspace:*",
     "@ap/mock-server": "workspace:*"

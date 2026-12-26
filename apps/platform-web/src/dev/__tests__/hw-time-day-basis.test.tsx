@@ -8,6 +8,8 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { MOCK_ENDPOINTS } from '../mock-assembly';
 
+await vi.hoisted(async () => { (await import('../../__tests__/dev/test-support')).shareWorkspaceMock(); });
+
 vi.mock('@ap/components', async original => {
   const components = await original<typeof import('@ap/components')>();
   return { ...components, PanelWorkspace: ({ panels }: import('@ap/components').PanelWorkspaceProps) =>
@@ -30,7 +32,7 @@ function renderDayLink(checked: string) {
 // #3347: a partial Module selection keeps the day drill; the hierarchy-aware panel shows it unavailable and reads nothing.
 it('keeps the day drill with a partial Module selection and withholds the day read', async () => {
   const readDays = renderDayLink('PM1');
-  expect(await screen.findByText('PM2 · PM3 · PM4이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(await screen.findByText('계층에서 체크 해제함: PM2 · PM3 · PM4')).toBeTruthy();
   const params = new URLSearchParams(window.location.search);
   expect([params.get('drillMotion'), params.get('motionBasis')]).toEqual(['Pump', 'day']);
   expect(readDays()).toBe(false);

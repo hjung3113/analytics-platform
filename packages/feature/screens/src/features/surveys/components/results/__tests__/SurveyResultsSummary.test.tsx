@@ -1154,6 +1154,57 @@ describe('SurveyResultsSummary', () => {
     );
   });
 
+  it('asks before another Finding takes the place of a written request (#4801)', async () => {
+    const user = userEvent.setup();
+    apiRequest.mockImplementation((_method, path) =>
+      Promise.resolve({
+        data: path === `/findings/${ids.findingTwo}`
+          ? makeFinding(ids.findingTwo, 'Second Finding summary.')
+          : makeFinding(ids.finding, 'First Finding summary.'),
+      }),
+    );
+    renderWithClient(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{
+          ...results,
+          next_actions: [ids.finding, ids.findingTwo].map((source_finding_id) => ({
+            id: 'request_task' as const,
+            availability: 'allowed' as const,
+            intent: 'open_task_request_draft' as const,
+            source_finding_id,
+          })),
+        }}
+      />,
+    );
+    const [first, second] = screen.getAllByRole('button', { name: 'Task 요청' });
+    if (!first || !second) throw new Error('expected two Request Task buttons');
+    const summary = () => screen.getByTestId('request-task-evidence-summary-input');
+    const outcome = () => screen.getByTestId('request-task-requested-outcome-input');
+    const asking = () => screen.queryByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+
+    // Nothing written: the other Finding opens at once.
+    await user.click(first);
+    await screen.findByTestId('request-task-draft');
+    await user.click(second);
+    await waitFor(() => expect(summary()).toHaveValue('Second Finding summary.'));
+    expect(asking()).toBeNull();
+
+    await user.type(outcome(), '보내지 않은 글');
+    await user.click(first);
+    expect(asking()).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(summary()).toHaveValue('Second Finding summary.');
+    expect(outcome()).toHaveValue('보내지 않은 글');
+
+    await user.click(first);
+    await user.click(screen.getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(summary()).toHaveValue('First Finding summary.'));
+    expect(outcome()).toHaveValue('');
+    expect(asking()).toBeNull();
+  });
+
   it('opens only the latest Finding when overlapping detail requests resolve out of order', async () => {
     const user = userEvent.setup();
     const firstFinding = makeFinding(ids.finding, 'First Finding summary.');

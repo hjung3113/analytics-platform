@@ -509,4 +509,68 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
       expect(noSession.statusCode).toBe(401);
     });
   });
+
+  describe('a web built with other menu declarations (#4459)', () => {
+    const digest = `sha256:${'a'.repeat(64)}`;
+    const web = `sha256:${'b'.repeat(64)}`;
+    const stale = `declarations_stale: web ${web}, server ${digest}`;
+    const scopedId = `${PREFIX}.scoped-note`;
+    /** The Site the synthetic resolver grants; a request for another one is a Scope refusal. */
+    const SITE = 'SITE-A';
+    const keys = ['id', 'name'];
+    /** The same server before and after `memo` left the action's `inputKeys`. */
+    const servers = {} as Record<'before' | 'after', FastifyInstance>;
+
+    beforeAll(async () => {
+      for (const [name, inputKeys] of [['before', [...keys, 'memo']], ['after', keys]] as const) {
+        servers[name] = await buildServer({
+          config: loadConfig(), dbHandle,
+          scopeResolver: { resolve: async () => [{ site: SITE, rooms: ['ROOM-1'] }] },
+          menuDispatch: [{
+            endpoints: [endpoint],
+            actions: [
+              { ...noteAction, spec: { ...noteAction.spec, inputKeys } },
+              { ...noteAction, spec: { ...noteAction.spec, id: scopedId, inputKeys, requiresScope: true } },
+            ],
+            declarationSnapshot: { endpointIds: [endpointId], digest },
+          }],
+        });
+        await servers[name].ready();
+      }
+    });
+    afterAll(async () => { for (const server of Object.values(servers)) await server.close(); });
+
+    const send = async (server: FastifyInstance, body: Record<string, unknown>, key: string, header?: string) => (await server.inject({
+      method: 'POST',
+      url: '/api/v1/menu-action',
+      headers: { ...cookieHeader(writer.cookie), 'x-csrf-token': writer.csrf, ...(header === undefined ? {} : { 'x-platform-declarations': header }) },
+      payload: { context: {}, ...body, idempotencyKey: key },
+    })).json<Answer>();
+
+    it('replays a completed action with its stored result, though the declaration no longer takes its input', async () => {
+      const body = { action: noteId, input: { id: `${PREFIX}-stale-replay`, name: 'one', memo: 'm' } };
+      const key = randomUUID();
+      const first = await send(servers.before, body, key, digest);
+      expect(first).toMatchObject({ outcome: 'ok', replayed: false });
+      const before = written.length;
+      const again = await send(servers.after, body, key, web);
+      expect({ ...again, correlationId: '' }).toEqual({ ...first, replayed: true, correlationId: '' });
+
+      // The same input under a new key is a new write, which the declaration cannot judge.
+      const fresh = randomUUID();
+      expect(await send(servers.after, body, fresh, web)).toMatchObject({ outcome: 'error', data: null, message: stale });
+      expect(await storedRows(fresh, writer.id)).toHaveLength(0);
+      expect(written.length).toBe(before);
+    });
+
+    it('refuses the Scope before it answers stale', async () => {
+      const body = (scopeId: string) => ({ action: scopedId, context: { scopeId }, input: { id: `${PREFIX}-stale-scope`, name: 'one', memo: 'm' } });
+      const before = written.length;
+      const denied = await send(servers.after, body('SITE-B'), randomUUID(), web);
+      expect(denied).toMatchObject({ outcome: 'forbidden', data: null });
+      expect(denied.message).toBeUndefined();
+      expect(await send(servers.after, body(SITE), randomUUID(), web)).toMatchObject({ outcome: 'error', message: stale });
+      expect(written.length).toBe(before);
+    });
+  });
 });

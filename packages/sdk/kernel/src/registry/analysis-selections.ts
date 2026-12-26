@@ -114,7 +114,9 @@ export function selectionUses(channel: Channel, panelId: string, input?: PanelIn
 }
 
 /** Resolve the saved reference and check both the stored output and the live declaration against the receiving channel. */
-function instanceSelectionSource(channels: Channels, target: Channel, from: string, workspace?: AnalysisSelectionWorkspace) {
+function instanceSelectionSource(channels: Channels, target: Channel, { key: own, from }: PanelInstanceInput, workspace?: AnalysisSelectionWorkspace) {
+  // An output of no instance is the page value. No stored graph can name one.
+  if (from === panelOutputRef('', own)) return { key: own, node: undefined, writer: target.writers[0], page: true };
   const compatible = (selection: SelectionOutput) => selection?.dimension === target.dimension && selection.shape === target.shape;
   if (workspace) {
     const source = workspace.outputs.get(from);
@@ -142,7 +144,7 @@ export function analysisSelectionDependencies(channels: Channels, workspace?: An
   const inputSources = new Map<PanelInstanceInput, ReturnType<typeof instanceSelectionSource>>();
   const resolveSource = (input: PanelInstanceInput) => {
     const channel = channels.get(input.key);
-    return channel && instanceSelectionSource(channels, channel, input.from, workspace);
+    return channel && instanceSelectionSource(channels, channel, input, workspace);
   };
   const declaredParents = new Map<string, FilterDependency[]>();
   for (const [key, { readers }] of channels) {

@@ -607,7 +607,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
         <div className="absolute inset-0">
           <BoardDock key={dockKey} sheet={sheet} update={update} paneProps={paneProps} onSelect={select} onClear={clearPane} onClosePane={closeEmptyPane}
             maximizedPaneId={dockMaximized} onMaximizedChange={maximizeDock} newPane={newPane?.dock === dockKey ? newPane : null} onNewPaneHandled={() => { setNewPane(null); }} heading={heading}
-            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} />
+            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} covered={covered} />
         </div>
       </div> : <div ref={grid} onFocusCapture={event => { lastGridFocus.current = event.target; }}
         onBlurCapture={event => { if (event.relatedTarget) lastGridFocus.current = event.relatedTarget; }} data-board-grid data-columns={drawn} data-rows={rows} style={{ '--board-height': `${gridHeight}px` } as CSSProperties} className="relative h-(--board-height)">
@@ -616,11 +616,11 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
           sizing={paneScreens.length >= 2} canMaximize={!stacked} collapseOff={maximized !== null ? text.maximizedCollapseOff : !arrangement.collapsed.includes(index) && !canCollapse(layout, arrangement.collapsed, index) ? text.lastExpanded : null}
           onCollapse={() => collapse(index)} onMaximize={() => toggleMaximize(index)} />)}
         {!stacked && maximized === null && columns === 2 && <PaneSplitter key={`${identity}.columns`} label={text.columnSize} controls={`board-pane-${paneKey(0)}`}
-          value={tracks.widths[0] / (tracks.widths[0] + tracks.widths[1]) * 100} bounds={tracks.columnBounds} extent={tracks.widths[0] + tracks.widths[1]}
+          value={tracks.widths[0] / (tracks.widths[0] + tracks.widths[1]) * 100} kept={arrangement.columns} bounds={tracks.columnBounds} extent={tracks.widths[0] + tracks.widths[1]}
           placement={{ left: tracks.widths[0], top: 0, width: GRID_GAP, height: tracks.height }} onChange={(values, final) => saved({ columns: values }, final)} />}
         {!stacked && maximized === null && rows === 2 && Array.from({ length: columns }, (_, c) => !arrangement.collapsed.includes(c) && !arrangement.collapsed.includes(c + columns)
           ? <PaneSplitter key={`${identity}.rows.${c}`} horizontal label={text.rowSize(c + 1, c + columns + 1)} controls={`board-pane-${paneKey(c)}`}
-            value={tracks.heights[c][0] / (tracks.height - GRID_GAP) * 100} bounds={tracks.rowBounds[c]} extent={tracks.height - GRID_GAP}
+            value={tracks.heights[c][0] / (tracks.height - GRID_GAP) * 100} kept={arrangement.rows[c]} bounds={tracks.rowBounds[c]} extent={tracks.height - GRID_GAP}
             placement={{ left: c === 0 ? 0 : tracks.widths[0] + GRID_GAP, top: tracks.heights[c][0], width: tracks.widths[c], height: GRID_GAP }}
             onChange={(values, final) => saved({ rows: arrangement.rows.map((r, i) => i === c ? values : r) }, final)} /> : null)}
       </div>}

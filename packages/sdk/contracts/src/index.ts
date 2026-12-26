@@ -46,6 +46,11 @@ export * from './host/host.js';
 export * from './i18n.js';
 export * from './values/instant.js';
 export { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type MotionPreference } from './values/motion-preference.js';
+export {
+  BUILT_IN_THEMES, DEFAULT_THEME, THEME_ACCENT_KEYS, THEME_CHART_MAX_BYTES, THEME_NAME_MAX, THEME_PREFERENCE_STORAGE_KEY,
+  builtInOf, chooseBuiltInTheme, decodeThemePreference, isBuiltInTheme, isStorableTheme, parseThemePreference, selectedThemeCard, themeValueProblems,
+  type BuiltInTheme, type OwnTheme, type ThemeAccent, type ThemePreference, type ThemeValueProblem,
+} from './values/theme-preference.js';
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export * from './values/measure.js';
@@ -56,6 +61,7 @@ export * from './adapter/row-groups.js';
 export * from './values/period.js';
 export { formatWallClock, type CalendarPeriodPreset } from './values/period.js';
 export * from './adapter/response.js';
+export { isLostRead } from './adapter/response.js';
 export { readQueryRecovery } from './adapter/query-recovery.js';
 export { RETURN_TO_KEY, carriesReturnTo, withoutReturnTo } from './links/return-to.js';
 export * from './links/url.js';
@@ -70,6 +76,7 @@ export { APPROVAL_TRANSITIONS, canTransition, CUSTOM_GROUP_AXIS, CUSTOM_GROUP_FI
 export type { CustomGroupDraft, CustomGroupTarget, CustomGroupView } from './links/saved-view.js';
 export { RESULT_FAILURE_REASONS, type Result } from './links/result.js';
 export { addressStateId, isAddressStateHref, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS } from './links/address-state.js';
+export { LOGIN_ATTEMPT_KEY } from './links/login-attempt.js';
 export type { AddressMode, AddressStateOpened, AddressStateOpenResult, AddressStateStore } from './links/address-state.js';
 export { isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_HREF_MAX_BYTES, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS } from './links/share-snapshot.js';
 export type { ShareSnapshotInput, ShareSnapshotIssued, ShareSnapshotOpened, ShareSnapshotOpenFailure, ShareSnapshotOpenResult, ShareSnapshotStore } from './links/share-snapshot.js';
@@ -90,7 +97,7 @@ export { pageConditionKeys, isRepeatedPageCondition } from './menu/page-conditio
 export type { EndpointId, PageConditionCategory, PageConditions, PageConditionOption, PageConditionOptionSource, PageConditionOptionsResponse, PageConditionGroupedOptionsResponse, PageConditionTreeSource } from './menu/page-conditions.js';
 
 export type { AnalysisSelection, AnalysisSelectionShape, AnalysisSelectionUse, PanelBinding, PanelContextKey, PanelDeclaration, PanelInputBinding, PanelInputs, PanelOutputBinding } from './menu/panels.js';
-export { EQUIPMENT_SELECTION_DIMENSION } from './menu/panels.js';
+export { DATE_SELECTION_DIMENSION, EQUIPMENT_SELECTION_DIMENSION } from './menu/panels.js';
 export { CHART_PANEL_DECIMALS, CHART_PANEL_KINDS, CHART_PANEL_OUTPUT_KEY, assignMappingSlot, chartFieldMeta, chartPanelProblem, chartPanelTitle, createChartPanel, mappingSlotProblem, nextChartPanelId, readChartPanel, readChartPanelDraft, sameChartConfig } from './menu/chart-fields.js';
 export type { ChartBreakdownDeclaration, ChartMeasureDeclaration, ChartPanelDecimals, ChartPanelDraft, ChartPermissionCheck, ChartPanelKind, ChartPanelProblem, ChartPanelProblemCode, MappingChip, MappingSlot, MenuChartFields, ReadChartPanel } from './menu/chart-fields.js';
 export { MIN_GROUP_WIDTH, MAX_GROUP_LABEL_LENGTH, MAX_VIEW_TABLES, MAX_TABLE_KEY_LENGTH, MAX_GROUP_BASIS_LENGTH, MAX_COLUMN_GROUPS, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS, isStoredColumnGroupItem, isStoredColumnGroups, isTableViewStates } from './links/table-view-state.js';

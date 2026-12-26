@@ -7,10 +7,12 @@
 //         (isSdkPath: the nine release package dirs, tooling/sdk/, tooling/tsconfig/, patches/, .nvmrc, root package.json, lockfile,
 //         workspace yaml, the packed SDK READMEs and the kit browser checks in apps/platform-e2e; #2658, #4467); 'true' runs those checks on the PR, which main push always runs.
 //   server 'false' only for a PR that cannot affect the API integration suite.
+//   bundle 'false' only for a pull request whose every changed file is one the app's real bundle does not read (isBundleInput); 'true' builds
+//         that bundle on the PR and judges its start-up size, which main push always does (#4665).
 //   arch  'false' only for a pull request that changes nothing under ARCH_PATHS; the architecture gate's self-tests then skip (#4464).
 //   full  'true' for a manual run with full=true (weekly cold run), and whenever this script cannot decide: the consumers then run cold
 //         (turbo --force, no cache restore).
-// Fail-safe: any exception or git failure prints code=true site=true full=true sdk=true server=true arch=true and exits 0 (stderr says why). If the job itself fails the
+// Fail-safe: any exception or git failure prints code=true site=true full=true sdk=true server=true arch=true bundle=true and exits 0 (stderr says why). If the job itself fails the
 // workflow ignores its outputs and uses the full-run defaults.
 //
 //   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
@@ -60,6 +62,20 @@ export const isSdkPath = (file) => SDK_DIRS.some((dir) => file.startsWith(dir)) 
 export function sdkChanged({ event, files }) {
   if (event !== 'pull_request' || files === null) return 'true';
   return files.some((f) => isSdkPath(f) && !docsOnly(f)) ? 'true' : 'false';
+}
+
+// What cannot change the start-up script: Markdown, tests, stories, test and lint configuration, and these trees except the few files named
+// after them. Tailwind also reads class names in some of them, but the limit counts JavaScript only, not CSS. Any other path counts as an
+// input, so a new tree is built until it is ruled out here.
+const NOT_SHIPPED = /\.md$|(?:^|\/)__tests__\/|\.(?:test|spec|stories)\.[cm]?[jt]sx?$|(?:^|\/)(?:vitest|eslint)\.[\w.]+$/;
+const OUTSIDE_BUNDLE = /^(?:\.agents|\.planning|\.github|docs|ops|site|tooling|apps\/(?!platform-web\/)[^/]+)\//;
+const BUNDLE_STEP_FILES = /^(?:tooling\/tsconfig\/|\.github\/(?:workflows\/ci\.yml|scripts\/classify-changes\.mjs)$)/;
+export const isBundleInput = (file) => !NOT_SHIPPED.test(file) && (!OUTSIDE_BUNDLE.test(file) || BUNDLE_STEP_FILES.test(file));
+
+/** 'false' only for a pull request with a known, non-empty diff that changes no input of the real bundle; anything else builds it. */
+export function bundleChanged({ event, files }) {
+  if (event !== 'pull_request' || !files?.length) return 'true';
+  return files.some(isBundleInput) ? 'true' : 'false';
 }
 
 // The architecture gate, the menu generator its self-test runs, and the workflow that runs them; then, by exact path, what
@@ -265,16 +281,27 @@ function git(args, cwd) {
 }
 const lines = (text) => text.split('\n').filter(Boolean);
 
-/** Changed files for the event, or null when the base is unknown (new branch, force-push) or git fails. */
+// The one rule about unusual names, for this script and select-e2e.mjs: Git puts a name with a control character, a quote or a backslash in
+// quotes, and one such name makes the whole change undecidable, so everything runs. No path rule ever sees a quoted name.
+// `quotePath=false` leaves other letters as they are; otherwise a document with a Korean name would count as unusual.
+function changedNames(range, cwd) {
+  const names = lines(git(['-c', 'core.quotePath=false', 'diff', '--name-only', '--no-renames', ...range], cwd));
+  const quoted = names.filter((name) => name.startsWith('"'));
+  if (quoted.length === 0) return names;
+  process.stderr.write(`classify-changes: file name that Git quotes: ${quoted.join(' ')}\n`);
+  return null;
+}
+
+/** Changed files for the event, or null when the base is unknown (new branch, force-push), git fails or a name is quoted (changedNames). */
 export function changedFiles({ event, base, head, before, sha }, cwd) {
   try {
     if (event === 'pull_request') {
       if (!base || !head) return null;
-      return lines(git(['diff', '--name-only', '--no-renames', `${base}...${head}`], cwd));
+      return changedNames([`${base}...${head}`], cwd);
     }
     if (event === 'push') {
       if (!before || !sha || ZERO_SHA.test(before)) return null;
-      return lines(git(['diff', '--name-only', '--no-renames', before, sha], cwd));
+      return changedNames([before, sha], cwd);
     }
   } catch (error) {
     process.stderr.write(`classify-changes: git diff failed: ${String(error.message).split('\n')[0]}\n`);
@@ -288,7 +315,7 @@ export function run(env, cwd) {
   if (files === null && input.event !== 'workflow_dispatch') process.stderr.write(`classify-changes: changed files unknown for ${input.event} → code=true site=true full=true\n`);
   if (!['pull_request', 'push', 'workflow_dispatch'].includes(input.event)) process.stderr.write(`classify-changes: unsupported event "${input.event}" → everything\n`);
   const result = classify({ event: input.event, files, fullInput: env.FULL_INPUT });
-  return { result, files, sdk: sdkChanged({ event: input.event, files }), arch: archChanged({ event: input.event, files }) };
+  return { result, files, sdk: sdkChanged({ event: input.event, files }), arch: archChanged({ event: input.event, files }), bundle: bundleChanged({ event: input.event, files }) };
 }
 
 function main() {
@@ -297,17 +324,19 @@ function main() {
   let sdk = 'true';
   let server = 'true';
   let arch = 'true';
+  let bundle = 'true';
   try {
-    ({ result, files, sdk, arch } = run(process.env, process.cwd()));
+    ({ result, files, sdk, arch, bundle } = run(process.env, process.cwd()));
     server = serverChanged({ event: process.env.EVENT, files }, process.cwd());
   } catch (error) {
     process.stderr.write(`classify-changes: ${error.stack ?? error}\n`);
     result = { ...ALL };
     sdk = 'true';
     arch = 'true';
+    bundle = 'true';
   }
   if (files) process.stdout.write(`changed files:\n${files.join('\n')}\n`);
-  const text = `code=${result.code}\nsite=${result.site}\nfull=${result.full}\nsdk=${sdk}\nserver=${server}\narch=${arch}\n`;
+  const text = `code=${result.code}\nsite=${result.site}\nfull=${result.full}\nsdk=${sdk}\nserver=${server}\narch=${arch}\nbundle=${bundle}\n`;
   process.stdout.write(text);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, text);
 }
@@ -409,6 +438,18 @@ function selfTest() {
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);
   check('sdk: pr diff unknown → true', sdk('pull_request', null), T);
   check('sdk: push → true', sdk('push', ['docs/a.md']), T);
+  // #4665: the start-up size of the real bundle. The bundle reads menus/, platform/, packages/ and apps/platform-web/.
+  const bundle = (event, files) => bundleChanged({ event, files });
+  for (const f of ['menus/mars/hw-time/src/a.tsx', 'platform/home/src/a.ts', 'packages/sdk/kernel/src/a.ts', 'packages/feature/screens/src/a.css', 'apps/platform-web/index.html',
+    'apps/platform-web/scripts/start-graph.ts', 'apps/platform-web/vite.config.ts', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.nvmrc', 'patches/x.patch', 'tooling/tsconfig/base.json',
+    '.github/workflows/ci.yml', '.github/scripts/classify-changes.mjs', 'a-new-tree/x.ts']) check(`bundle: pr ${f} → true`, bundle('pull_request', [f]), T);
+  for (const f of ['docs/a.md', '.agents/skills/x/run.sh', 'menus/mars/hw-time/CHANGELOG.md', 'packages/sdk/ui/README.md', 'packages/sdk/kernel/src/__tests__/a.ts', 'platform/home/src/a.test.tsx',
+    'packages/sdk/ui/src/a.stories.tsx', 'menus/mars/hw-time/vitest.config.ts', 'packages/sdk/ui/vitest.setup.ts', 'menus/mars/hw-time/eslint.config.js', 'apps/platform-api/src/a.ts', 'apps/platform-e2e/tests/a.spec.ts', 'ops/platform-api/paths.mjs', 'site/index.html', 'tooling/storybook/src/a.ts',
+    'tooling/eslint/src/prefix.js', 'tooling/scripts/check-lazy-chunks.mjs', '.github/workflows/pages.yml', '.planning/a.json']) check(`bundle: pr ${f} → false`, bundle('pull_request', [f]), F);
+  check('bundle: pr one bundled file among others → true', bundle('pull_request', ['docs/a.md', 'platform/home/src/a.test.tsx', 'platform/home/src/a.ts']), T);
+  check('bundle: pr empty diff → true', bundle('pull_request', []), T);
+  check('bundle: pr diff unknown → true', bundle('pull_request', null), T);
+  check('bundle: push → true', bundle('push', ['docs/a.md']), T);
   const arch = (event, files) => archChanged({ event, files });
   for (const f of ['tooling/architecture/owners.json', 'tooling/gen-menu/src/generate.ts', 'ops/platform-api/paths.mjs', '.github/workflows/ci.yml']) {
     check(`arch: pr ${f} → true`, arch('pull_request', [f]), T);
@@ -546,6 +587,19 @@ function selfTest() {
     const base = commit('base', ['README.md', 'packages/kernel/src/a.ts']);
     const docs = commit('docs', ['docs/a.md', '.agents/x.sh']);
     const code = commit('code', ['packages/kernel/src/a.ts']);
+    // By default Git quotes a path with other letters (#4665).
+    const named = commit('localized docs', ['docs/사용법.md', 'docs/두 단어.md']);
+    check('repo: a path with other letters or a space is read as it is', changedFiles({ event: 'pull_request', base: code, head: named }, dir).sort(), ['docs/두 단어.md', 'docs/사용법.md']);
+    const namedRun = run({ EVENT: 'pull_request', BASE: code, HEAD: named }, dir);
+    check('repo: localized documents only → code=false bundle=false', [namedRun.result.code, namedRun.bundle], [F, F]);
+    // One name that Git quotes makes the whole change undecidable: every gate runs, and no part of a name starts a line of the job log.
+    let before = named;
+    for (const name of ['docs/a "b".md', 'docs/a\\b.md', 'docs/a\n::warning::b.md', 'apps/platform-e2e/tests-kit/kit "smoke".spec.ts']) {
+      const head = commit(`quoted ${JSON.stringify(name)}`, [name]);
+      const log = execFileSync(process.execPath, [fileURLToPath(import.meta.url)], { cwd: dir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, EVENT: 'pull_request', BASE: before, HEAD: head, GITHUB_OUTPUT: '' } });
+      check(`repo: ${JSON.stringify(name)} → every output true`, lines(log), ['code', 'site', 'full', 'sdk', 'server', 'arch', 'bundle'].map((key) => `${key}=true`));
+      before = head;
+    }
     const env = (extra) => ({ ...extra });
     check('git pr: docs-only range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: docs }), dir).result, out(F, F, F));
     check('git pr: code range', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), dir).result, out(T, T, F));

@@ -161,7 +161,7 @@ export function ManagedSystemScopePicker({
         title={scopeName}
         data-testid="scope-selector"
       >
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-primary/15 text-xs font-semibold text-accent-primary">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-accent-primary/15 text-xs font-semibold text-accent-primary-label">
           {selectedName ? selectedName.slice(0, 1) : isUnknown ? '?' : '∗'}
         </span>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -215,7 +215,7 @@ export function ManagedSystemScopePicker({
               onClick={() => select(undefined)}
               data-testid="scope-option-all"
             >
-              <span className="flex h-5 w-5 items-center justify-center rounded bg-accent-primary/15 text-xs text-accent-primary">
+              <span className="flex h-5 w-5 items-center justify-center rounded bg-accent-primary/15 text-xs text-accent-primary-label">
                 ∗
               </span>
               <span className="min-w-0 flex-1">
@@ -278,7 +278,7 @@ function ScopeBadge({
   return (
     <span
       className={cn(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-primary/10 px-1 py-0.5 text-micro font-medium text-accent-primary',
+        'inline-flex shrink-0 items-center gap-0.5 rounded-full bg-accent-primary/10 px-1 py-0.5 text-micro font-medium text-accent-primary-label',
         urgent && 'bg-accent-danger/15 text-accent-danger',
       )}
       data-testid={testId}

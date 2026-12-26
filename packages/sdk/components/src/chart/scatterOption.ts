@@ -12,8 +12,12 @@ import { scatterExtras } from './scatterCategories';
 import { QUIET_SCATTER } from './scatterDensity';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceBandData, referenceLineOption, referenceValues, scatterReferenceMarks } from './referenceMarks';
+import { centredAxisName, centredUnitAxis, columnHeader, labelledAxisName, LEAST_LABEL, valueWithUnit, withUnit, type UnitColumn } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
 
+const GRID_LEFT = 48;
+/** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
+const AXIS_NAME_ROOM = 2 * (GRID_LEFT + 8);
 const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 
 export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindProjection {
@@ -45,8 +49,8 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   const legend = groups.map((g, i) => ({ label: g.label, color: i > 3 ? 'chart-remainder' as const : g.color ?? itemAt(fills, i), symbol: spec.density === 'quiet' ? 'circle' : itemAt(shapes, i % 4) }));
   const xNumber = valueWriter(undefined, chartPrecision(points.map(({ point }) => point.x)), lang);
   const yNumber = valueWriter(spec.valueFormat, chartPrecision(points.map(({ point }) => point.y)), lang);
-  const xText = (v: number | null) => v === null ? unknown : `${xNumber(v)} ${spec.xUnit}`;
-  const yText = (v: number | null) => v === null ? unknown : `${yNumber(v)} ${unit}`;
+  const xText = (v: number | null) => v === null ? unknown : valueWithUnit(xNumber(v), spec.xUnit);
+  const yText = (v: number | null) => v === null ? unknown : valueWithUnit(yNumber(v), unit);
   const rows: ChartRow[] = points.map(({ point: p }) => ({
     key: rowKey('scatter', p.id),
     // Selection names must still identify a point when its display label is shared.
@@ -54,11 +58,15 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     value: p.y,
     drill: spec.onPointClick ? () => spec.onPointClick?.(p.id) : undefined,
   }));
-  const tableRow = (index: number) => {
+  const rowTexts = (index: number, as: 'cells' | 'reading') => {
     const { point: p, group } = itemAt(points, index);
-    return [p.id, p.label ?? p.id, group.label, xText(p.x), yText(p.y)];
+    const [x, y] = as === 'reading' ? [xText(p.x), yText(p.y)] : [p.x === null ? unknown : xNumber(p.x), p.y === null ? unknown : yNumber(p.y)];
+    return [p.id, p.label ?? p.id, group.label, x, y];
   };
-  const tableValues = writtenOnce(() => points.map((_, i) => tableRow(i)));
+  const tableValues = writtenOnce(() => points.map((_, i) => rowTexts(i, 'cells')));
+  const columns: UnitColumn[] = [{ name: 'ID' }, { name: formatText(COMPONENTS_MESSAGES.chartHeaderName, lang) }, { name: formatText(COMPONENTS_MESSAGES.chartGroup, lang) },
+    { name: spec.xLabel, unit: spec.xUnit }, { name: spec.yLabel, unit }];
+  const headers = columns.map(columnHeader);
   const plotted = groups.map(g => g.plotted);
   const marks = scatterReferenceMarks(spec);
   const bounds = (axis: 'x' | 'y', extent: { min: number; max: number }) => {
@@ -76,17 +84,15 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
       total: points.length,
       unknown: points.filter(({ point }) => point.x === null || point.y === null).length,
       legend: legend.map(g => g.label).join(', '),
-      xLabel: spec.xLabel,
-      xUnit: spec.xUnit,
-      yLabel: spec.yLabel,
-      unit,
+      xLabel: withUnit(spec.xLabel, spec.xUnit),
+      yLabel: withUnit(spec.yLabel, unit),
     }),
     csvValues: points.map(({ point: p, group }) => [p.id, p.label ?? p.id, group.label, p.x ?? unknown, p.y ?? unknown]),
-    csvHeaders: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`],
-    headers: ['ID', formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), formatText(COMPONENTS_MESSAGES.chartGroup, lang), `${spec.xLabel} (${spec.xUnit})`, `${spec.yLabel} (${unit})`], tableRow, legend,
+    csvHeaders: headers, headers, columns, rowTexts, legend,
     get tableValues() { return tableValues(); },
     seriesKeys,
-    option: active => {
+    unitAxes: () => [{ unit, label: spec.yLabel, room: AXIS_NAME_ROOM - LEAST_LABEL }, centredUnitAxis(spec.xLabel, spec.xUnit)],
+    option: (active, _split, [yName = spec.yLabel, xName] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
       const bands = referenceBandData(theme, marks);
@@ -95,9 +101,9 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
           const point = plotted[p.seriesIndex]?.[p.dataIndex];
           return point && [point.label ?? point.id, `${itemAt(groups, p.seriesIndex).label}: ${spec.xLabel} ${xText(point.x)}`, `${spec.yLabel} ${yText(point.y)}`];
         }),
-        grid: { top: 32, bottom: 56, left: 48, right: 40, containLabel: true },
-        xAxis: { type: 'value', ...axisRange('x'), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
-        yAxis: { type: 'value', ...axisRange('y'), name: `${spec.yLabel} (${unit})`, axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
+        grid: { top: 32, bottom: 56, left: GRID_LEFT, right: 40, containLabel: true },
+        xAxis: { type: 'value', ...axisRange('x'), ...centredAxisName(spec.xLabel, spec.xUnit, xName), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }, splitLine: theme.splitLine },
+        yAxis: { type: 'value', ...axisRange('y'), ...labelledAxisName(spec.yLabel, unit, yName), axisLine: theme.axisLine, axisLabel: valueAxisLabel({ ...theme.axisLabel, showMinLabel: false, showMaxLabel: false }), splitLine: theme.splitLine },
         ...brushOptions(),
         series: plotted.map((group, i) => ({ type: 'scatter', symbol: itemAt(legend, i).symbol, emphasis: { focus: 'none' },
           ...(spec.density === 'quiet' ? { symbolSize: QUIET_SCATTER.normalSize } : {}),

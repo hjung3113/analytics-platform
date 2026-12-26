@@ -547,8 +547,8 @@ export const ui = [
   BUILD_OUTPUT,
   layerConfig({ restriction: UI_RESTRICTION }),
   {
-    // Path-specific contracts bridge for DOM-free shared rules (motion vocabulary and person-label fallback) while keeping other primitives independent.
-    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts'],
+    // Path-specific contracts bridge for DOM-free shared rules (motion vocabulary, person-label fallback and the theme value) while keeping other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts', 'src/theme/themePreference.ts', 'src/theme/checkTheme.ts', 'src/theme/__tests__/themePreference.test.ts', 'src/theme/__tests__/checkTheme.test.ts'],
     rules: {
       'no-restricted-imports': importRestrictions(UI_CONTRACTS_RESTRICTION),
       'ap/restricted-import-source': ['error', importSourceOptions(UI_CONTRACTS_RESTRICTION)],

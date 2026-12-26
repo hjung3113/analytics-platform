@@ -1,6 +1,6 @@
 import { EQUIPMENT_SELECTION_DIMENSION, type PanelDeclaration } from '@ap/contracts';
 import { hwTime, hwTimeOverview, MOTION_EQUIPMENT_KEY } from './endpoints';
-import { HW_TIME_NEW_PANEL_LABELS as N, HW_TIME_OVERVIEW_LABELS as O, HW_TIME_STEPPED_LABELS as S } from './manifestLabels';
+import { HW_TIME_ANSWER_LABELS as A, HW_TIME_NEW_PANEL_LABELS as N, HW_TIME_OVERVIEW_LABELS as O, HW_TIME_STEPPED_LABELS as S } from './manifestLabels';
 
 /** HW Time adds two menu-only fields the SDK neither reads nor validates: `kind` (rendered form,
  * for the panel recipe) and `csvExport` (table CSV opt-in shared with the renderer).
@@ -20,6 +20,8 @@ const trendInputs = { ...runInputs, page: [
 ] };
 /** Run panels that read the same linked population as the scatter: drill plus verdict/date. */
 const linkedRunInputs = { ...runInputs, page: [...runInputs.page, { key: 'verdict' }, { key: 'date' }] } as const;
+/** The same runs, narrowed to the range picked on the trend. */
+const rangedRunInputs = { ...runInputs, page: [...linkedRunInputs.page, { key: TREND_RANGE_OUTPUT.key, selection: 'filter' }] } as const;
 const pointAvailability = { requires: [{ anyOf: ['drillModule', 'trend'] }, { anyOf: ['drillMotion', 'trend'] }], disabledReason: S.needsPoint } as const;
 
 /** Menu-owned declarations shared by the manifest and workspace. */
@@ -35,7 +37,7 @@ export const panelDeclarations = {
     pieces: ['SmallMultiplesGrid', 'SegmentedRadio', 'AnalysisChartFrame', 'AnalysisChart', 'FilterLine', 'QueryView'] },
   scatter: { id: 'scatter', kind: 'scatter', title: S.scatter, queryInputs: linkedRunInputs, displayInputs: { page: checks }, outputs: [],
     grain: 'run', endpoints: [hwTimeOverview.runs], availability: pointAvailability, pieces: ['AnalysisChart', 'FilterLine', 'QueryView'] },
-  distribution: { id: 'distribution', kind: 'histogram', title: S.distributionCatalog, queryInputs: linkedRunInputs, displayInputs: { page: checks }, outputs: [],
+  distribution: { id: 'distribution', kind: 'histogram', title: S.distributionCatalog, queryInputs: rangedRunInputs, displayInputs: { page: checks }, outputs: [],
     grain: 'run', endpoints: [hwTimeOverview.distribution, hwTimeOverview.motionDays], availability: pointAvailability, pieces: ['AnalysisChart', 'QueryView'] },
   motionTable: { id: 'motionTable', kind: 'table', csvExport: false, title: S.motionTable,
     queryInputs: { context: common, page: [{ key: 'moduleType' }, { key: 'drillModule', required: true }] }, displayInputs: { page: [{ key: 'motion' }] },
@@ -64,4 +66,15 @@ export const panelDeclarations = {
   boundHistory: { id: 'boundHistory', kind: 'audit', title: N.boundHistory,
     queryInputs: { context: common, page: [{ key: 'moduleType' }, { key: 'drillModule' }, { key: 'drillMotion' }] }, displayInputs: {},
     outputs: [], grain: 'auditEvent', endpoints: [hwTimeOverview.boundHistory], pieces: ['AuditTimeline', 'QueryView'] },
+} as const satisfies Readonly<Record<string, HwTimePanelDeclaration>>;
+
+const answer = { queryInputs: rangedRunInputs, displayInputs: { page: checks }, outputs: [], endpoints: [hwTimeOverview.motionDays], availability: pointAvailability } as const;
+/**
+ * The answers beside the linked trend. The manifest declares them, so the platform knows they read the range. They are drawn by the layout alone:
+ * «패널 추가», pins, slots and recipes list `panelDeclarations` only.
+ */
+export const answerDeclarations = {
+  'motion-breakdown': { ...answer, id: 'motion-breakdown', kind: 'bar-horizontal', title: A.breakdown, grain: 'run', pieces: ['AnalysisChartFrame'] },
+  'motion-distribution': { ...answer, id: 'motion-distribution', kind: 'histogram', title: A.linkedDistribution, grain: 'run', pieces: ['AnalysisChart'] },
+  'motion-equipment': { ...answer, id: 'motion-equipment', kind: 'table', title: A.equipmentList, grain: 'run', pieces: ['Table', 'RowAction'] },
 } as const satisfies Readonly<Record<string, HwTimePanelDeclaration>>;

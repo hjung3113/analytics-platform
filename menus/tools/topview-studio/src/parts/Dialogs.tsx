@@ -4,7 +4,7 @@ import type { RemovalImpact } from '@eqv/editor';
 import type { FieldError } from '@ap/contracts';
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, FieldLabel, FieldList, FieldRow, Input, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, useImeEnterGuard,
+  Button, Callout, FieldLabel, FieldList, FieldRow, Input, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, useFormSurface,
 } from '@ap/ui';
 import { TEMPLATE_ID_PATTERN } from '../endpoints';
 import { COLLECTIONS, type CollectionName } from '../model/layout-changes';
@@ -74,8 +74,6 @@ export function PromoteDialog({ layoutId, revision, source, submitting, fieldErr
 }) {
   const [templateId, setTemplateId] = useState('');
   const [name, setName] = useState('');
-  // The Enter that confirms a Korean composition (Safari: right after compositionend) does not submit (#2236).
-  const ime = useImeEnterGuard();
   const idInput = useRef<HTMLInputElement>(null);
   const idValid = TEMPLATE_ID_PATTERN.test(templateId);
   const nameValid = name.trim() !== '';
@@ -85,13 +83,18 @@ export function PromoteDialog({ layoutId, revision, source, submitting, fieldErr
   const idError = templateId !== '' && !idValid ? '소문자로 시작하고 소문자·숫자를 하이픈(-) 하나로 이어 씁니다.' : serverId ? fieldErrorCode(serverId.code) : null;
   const other = fieldErrors.filter(e => e.path[0] !== 'templateId' && e.path[0] !== 'name');
   const reason = !idValid || !nameValid ? '고유한 ID와 이름을 입력하세요.' : null;
-  return <AlertDialog open onOpenChange={open => { if (!open && !submitting) onCancel(); }}>
+  // Its form props also keep the Enter that confirms a Korean composition (Safari: right after compositionend) from submitting (#2236).
+  const surface = useFormSurface({
+    values: null, dirty: templateId.trim() !== '' || name.trim() !== '', modal: true, onClose: onCancel,
+    onSubmit: () => { if (idValid && nameValid && !submitting) onSubmit({ templateId, name: name.trim() }); },
+  });
+  return <><AlertDialog open onOpenChange={open => { if (!open && !submitting) surface.requestExit(); }}>
     <AlertDialogContent className="break-keep" onOpenAutoFocus={event => { event.preventDefault(); idInput.current?.focus(); }}>
       <AlertDialogHeader>
         <AlertDialogTitle>EV Template으로 승격할까요?</AlertDialogTitle>
         <AlertDialogDescription>게시된 Revision에서 EV Template을 만듭니다. 만든 EV Template은 삭제할 수 없습니다.</AlertDialogDescription>
       </AlertDialogHeader>
-      <form noValidate className="space-y-3" id="promote-form" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} onSubmit={event => { event.preventDefault(); if (idValid && nameValid && !submitting) onSubmit({ templateId, name: name.trim() }); }}>
+      <form {...surface.formProps} className="space-y-3" id="promote-form">
         <div className="space-y-1"><FieldLabel htmlFor="template-id" required>ID</FieldLabel>
           <Input ref={idInput} inputSize="toolbar" id="template-id" autoComplete="off" spellCheck={false} placeholder="sample-template" value={templateId} disabled={submitting} aria-invalid={idError ? true : undefined} aria-describedby={idError ? 'template-id-error' : 'template-id-hint'}
             onChange={e => setTemplateId(e.target.value)} />
@@ -108,11 +111,11 @@ export function PromoteDialog({ layoutId, revision, source, submitting, fieldErr
         {(message || other.length > 0) && <Callout tone="red" title="승격하지 못했습니다"><span role="alert">{message ?? other.map(e => `${e.path.join('.')}: ${fieldErrorCode(e.code)}`).join(' · ')}</span></Callout>}
       </form>
       <AlertDialogFooter>
-        <Button size="toolbar" variant="secondary" disabled={submitting} onClick={onCancel}>취소</Button>
+        <Button size="toolbar" variant="secondary" disabled={submitting} onClick={() => surface.requestExit()}>취소</Button>
         <Button size="toolbar" type="submit" form="promote-form" disabled={!!reason || submitting} aria-describedby={reason ? 'promotion-fields-reason' : undefined}>승격</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
-  </AlertDialog>;
+  </AlertDialog>{surface.confirmation}</>;
 }
 
 export function DeleteDialog({ component, impact, onConfirm, onCancel }: { component: Component; impact: RemovalImpact; onConfirm(): void; onCancel(): void }) {

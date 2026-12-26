@@ -81,7 +81,7 @@ describe('Frame stack and area options (#2737)', () => {
     expect(a?.data[0]).toBe(75);
     expect(b?.data[0]).toBe(25);
     expect(Number(a?.data[1]) + Number(b?.data[1])).toBeCloseTo(100);
-    fireEvent.click(screen.getByRole('checkbox', { name: 'M2 (%)' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'M2' }));
     expect(plottedSeries()[0]?.data.slice(0, 2)).toEqual([100, 100]);
   });
 
@@ -122,7 +122,7 @@ describe('Frame stack and area options (#2737)', () => {
     const announcement = liveStatus();
     expect(announcement).toBeInTheDocument();
     expect(announcement).toBeEmptyDOMElement();
-    screen.getByRole('checkbox', { name: 'M2 (%)' }).focus();
+    screen.getByRole('checkbox', { name: 'M2' }).focus();
     await user.keyboard(' ');
     expect(liveStatus()).toBe(announcement);
     expect(announcement).toHaveTextContent('음수 값이 있어 원래 값으로 쌓아 표시함');
@@ -142,7 +142,7 @@ describe('Frame stack and area options (#2737)', () => {
     };
     expect(option.xAxis).toMatchObject({ min: 0, max: 100, name: '%' });
     expect(option.tooltip.valueFormatter(75)).toBe('75.0 %');
-    expect(option.series[0]?.label.formatter({ value: 75 })).toBe('75.0%');
+    expect(option.series[0]?.label.formatter({ value: 75 })).toBe('75.0');
     expect(option.series.some(s => s.type === 'scatter')).toBe(false);
     expect(option.series.some(s => s.id?.startsWith('__spacer-') || s.markLine)).toBe(false);
     expect(within(table).getByRole('columnheader', { name: 'M1 (%)' })).toBeVisible();
@@ -188,10 +188,10 @@ describe('Frame stack and area options (#2737)', () => {
     expect(activate).toHaveBeenCalledWith({ x: late, seriesId: 'b', value: 5 });
     const table = await showTable();
     expect(table).toHaveTextContent('M1: ◆ 상한 초과');
-    expect(within(table).getByRole('columnheader', { name: 'M1 (원래 값)' })).toBeVisible();
+    expect(within(table).getByRole('columnheader', { name: 'M1 (원래 값) (s)' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(vi.mocked(downloadChartCsv).mock.lastCall?.slice(1)).toEqual([['x', 'M1 (원래 값)', 'M2 (원래 값)', '상태', '사유'], expect.arrayContaining([[late, 3, 5, 'M1: ◆ 상한 초과\nM2: ◆ 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분']])]);
+    expect(vi.mocked(downloadChartCsv).mock.lastCall?.slice(1)).toEqual([['x', 'M1 (원래 값) (s)', 'M2 (원래 값) (s)', '상태', '사유'], expect.arrayContaining([[late, 3, 5, 'M1: ◆ 상한 초과\nM2: ◆ 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분']])]);
   });
 });
 
@@ -206,11 +206,11 @@ describe('opt-in Frame reading aids (#2326)', () => {
     expect(activate).toHaveBeenCalledWith({ x: 'EQ1 · PM1', seriesId: 'a', value: 3 });
     expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('설비: EQ1 · PM1');
     const table = await showTable();
-    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['설비', '구간', 'M1', 'M2']);
+    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['설비', '구간', 'M1 (s)', 'M2 (s)']);
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('EQ1PM131');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['설비', 'x', 'M1', 'M2'], [['EQ1', 'PM1', 3, 1], ['EQ1', 'PM2', 5, 2], ['EQ2', 'PM1', '', 4]]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['설비', 'x', 'M1 (s)', 'M2 (s)'], [['EQ1', 'PM1', 3, 1], ['EQ1', 'PM2', 5, 2], ['EQ2', 'PM1', '', 4]]);
   });
   it('adds one deduplicated visible status legend and a status column, summary, and separate CSV label/reason columns', async () => {
     mount({ pointStatus: () => status });
@@ -223,7 +223,7 @@ describe('opt-in Frame reading aids (#2326)', () => {
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('M1: ◆ 상한 초과 · Recipe 미구분');
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1', 'M2', '상태', '사유'], expect.arrayContaining([['EQ1 · PM1', 3, 1, 'M1: 상한 초과\nM2: 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분']]));
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1 (s)', 'M2 (s)', '상태', '사유'], expect.arrayContaining([['EQ1 · PM1', 3, 1, 'M1: 상한 초과\nM2: 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분']]));
     act(() => plot.onEvents?.click?.({ seriesId: 'a', dataIndex: 2 }, {} as never));
     expect(screen.getByRole('region', { name: '선택 요약' })).not.toHaveTextContent('상한 초과');
   });
@@ -240,10 +240,10 @@ describe('opt-in Frame reading aids (#2326)', () => {
   it('keeps the default table and CSV unchanged', async () => {
     mount(); await screen.findByRole('img');
     const table = await showTable();
-    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'M1', 'M2']);
+    expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['구간', 'M1 (s)', 'M2 (s)']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1', 'M2'], [['EQ1 · PM1', 3, 1], ['EQ1 · PM2', 5, 2], ['EQ2 · PM1', '', 4]]);
+    expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1 (s)', 'M2 (s)'], [['EQ1 · PM1', 3, 1], ['EQ1 · PM2', 5, 2], ['EQ2 · PM1', '', 4]]);
   });
   it('ignores rowGroups on a time axis and warns once across rerenders', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -267,7 +267,7 @@ it('removes hidden series from the status legend, table, summary and CSV', async
   expect(table).not.toHaveTextContent('Recipe 미구분');
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-  expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1', '상태', '사유'], [['EQ1 · PM1', 3, '', ''], ['EQ1 · PM2', 5, '', ''], ['EQ2 · PM1', '', '', '']]);
+  expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'M1 (s)', '상태', '사유'], [['EQ1 · PM1', 3, '', ''], ['EQ1 · PM2', 5, '', ''], ['EQ2 · PM1', '', '', '']]);
 });
 it('names the selected grouped point without needing activeCategory and leaves unmapped groups empty', async () => {
   mount({ horizontal: { rowGroups: { header: rowGroups.header, byCategory: new Map([['EQ1 · PM1', { group: 'EQ1', label: 'PM1' }]]) } } });
@@ -275,7 +275,7 @@ it('names the selected grouped point without needing activeCategory and leaves u
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('설비: EQ1 · PM1');
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
-  expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['설비', 'x', 'M1', 'M2'], [['EQ1', 'PM1', 3, 1], ['', 'EQ1 · PM2', 5, 2], ['', 'EQ2 · PM1', '', 4]]);
+  expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['설비', 'x', 'M1 (s)', 'M2 (s)'], [['EQ1', 'PM1', 3, 1], ['', 'EQ1 · PM2', 5, 2], ['', 'EQ2 · PM1', '', 4]]);
 });
 
 it('deduplicates status legend entries by tone and label, independently of per-piece reason', async () => {
@@ -302,12 +302,12 @@ it.each([false, true])('keeps startAlign spacers out of status legends, tables a
   expect(within(legend).getAllByText('상한 초과')).toHaveLength(1);
   expect(legend).not.toHaveTextContent('__spacer');
   const table = await showTable();
-  expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['설비', '구간', 'M1', 'M2', '상태']);
+  expect(within(table).getAllByRole('columnheader').map(c => c.textContent)).toEqual(['설비', '구간', 'M1 (s)', 'M2 (s)', '상태']);
   const laneRows = within(table).getAllByRole('row').map(row => row.textContent);
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
   const laneCsv = vi.mocked(downloadChartCsv).mock.calls.at(-1)!;
-  expect(laneCsv[1]).toEqual(['설비', 'x', 'M1', 'M2', '상태', '사유']);
+  expect(laneCsv[1]).toEqual(['설비', 'x', 'M1 (s)', 'M2 (s)', '상태', '사유']);
   expect(laneCsv[2]).toEqual([
     ['EQ1', 'PM1', 3, 1, 'M1: 상한 초과\nM2: 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분'],
     ['EQ1', 'PM2', 5, 2, 'M1: 상한 초과\nM2: 상한 초과', 'M1: Recipe 미구분\nM2: Recipe 미구분'],
@@ -382,8 +382,8 @@ it('shows an outline on the keyboard-focused point picker in forced colors', asy
 it.each(['{Enter}', ' '])('hands focus to the empty plot notice after showing all series (%j)', async key => {
   const user = userEvent.setup();
   const view = mount({ allEmptyLabel, series: unmeasuredSeries });
-  await user.click(screen.getByRole('checkbox', { name: 'M1 (s)' }));
-  await user.click(screen.getByRole('checkbox', { name: 'M2 (s)' }));
+  await user.click(screen.getByRole('checkbox', { name: 'M1' }));
+  await user.click(screen.getByRole('checkbox', { name: 'M2' }));
   screen.getByRole('button', { name: '모두 보이기' }).focus();
   await user.keyboard(key);
   expect(screen.queryByRole('button', { name: '모두 보이기' })).toBeNull();

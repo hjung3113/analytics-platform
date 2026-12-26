@@ -23,6 +23,15 @@ export function baseRequest(harness: ServerConformanceHarness, c: ConformanceCas
   return { endpoint: c.spec.id, context: projectContext(c.spec, global), params: c.params };
 }
 
+/** The same JSON value: the order of object keys does not count (a storage such as PostgreSQL `jsonb` reorders them), the order of an array and every member do. */
+export function sameJson(a: unknown, b: unknown): boolean {
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every(key => Object.hasOwn(b, key) && sameJson((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
+}
+
 export function describeResponse(r: ApiResponse<unknown>): string {
   return `${r.outcome}${r.message ? ` (${r.message})` : ''}`;
 }

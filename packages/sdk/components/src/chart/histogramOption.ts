@@ -6,13 +6,16 @@ import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { statusColor, statusKey, statusMarker, type ChartStatus } from './chartStatus';
 import { selectionRing } from './chartMarks';
+import { axisName, centredAxisName } from './chartUnit';
 import { verticalLines, isFiniteReferenceMark, referenceBandData, referenceLineOption, referenceValues, type ChartReferenceMark } from './referenceMarks';
 import { axisEnds, valueAxisLabel } from './valueAxis';
 import { DEFAULT_TICKS } from './valueAxisTicks';
 
 /** Histogram numeric axis uses the same sparse tick budget as the frame. */
-export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey, tooltipLines }: {
+export function buildHistogramOption({ spec, bins, rows, countLabel, xName, selectedKey, tooltipLines }: {
   spec: HistogramSpec; bins: HistogramBin[]; rows: ChartRow[]; countLabel: string; selectedKey?: string;
+  /** What `placeUnits` left on the x axis; the name with its unit when omitted. */
+  xName?: string;
   /** The hovered bin's tooltip, in the texts its table row shows. */
   tooltipLines?: (index: number) => TooltipSegments | undefined;
 }): EChartsCoreOption {
@@ -60,12 +63,12 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
       if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
       return tooltipLines?.(p.dataIndex);
     }),
-    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
+    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), ...centredAxisName(spec.xLabel, spec.xUnit, xName),
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: yReferences.length ? ends.min : yMin,
             ...(fixedMax !== undefined || yReferences.length ? { max: fixedMax ?? ends.max } : {}),
       ...(continuity ? { animation: false } : {}),
-      minInterval: 1, name: countLabel,
+      minInterval: 1, ...(verticalLines(references).length > 1 ? { name: countLabel } : axisName(countLabel, { name: countLabel, unit: '' })),
       // The second label row uses the space above the axis, so the name moves into the empty margin beside it.
       ...(verticalLines(references).length > 1 ? { nameLocation: 'middle', nameGap: 32 } : {}), axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
     series: [

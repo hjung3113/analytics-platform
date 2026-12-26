@@ -30,6 +30,7 @@ import { PgBoss } from 'pg-boss';
 import { type DbHandle, createDb } from '../db/client.js';
 import { actors } from '../db/schema/core.js';
 import { permissionGrants } from '../db/schema/permission.js';
+import { databaseFailureLine } from '../lib/db-failure-line.js';
 import { CORE_AUDIT_EVENTS, createAuditService } from '../modules/core/audit/index.js';
 import {
   type NotificationNotifier,
@@ -282,7 +283,9 @@ async function main(): Promise<number> {
     console.info(JSON.stringify(r));
     return 0;
   } catch (err) {
-    console.error(`set-actor-role failed: ${err instanceof Error ? err.message : String(err)}`);
+    console.error(
+      databaseFailureLine('set-actor-role', err) ?? `set-actor-role failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
     return err instanceof SetActorRoleError ? err.exitCode : 1;
   } finally {
     await handle.close();

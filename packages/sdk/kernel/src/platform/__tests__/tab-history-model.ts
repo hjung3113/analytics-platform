@@ -17,9 +17,12 @@ type Entry = View & { owner: string | null; seenAs: Map<string, First>; fragment
 /** `watches`: any other address of its screen asks, not only another menu. */
 type Draft = { value: string; seq: number; watches: boolean };
 export type At = 'left' | 'right';
-/** `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
+/** `opens`: the host opens `side`, so what is typed in the side screen is left also for the same menu at another address (#4638). `linkedFrom`: the first screen the link to `first` was made on, which its way back names. A link never holds the default period. */
 export type Request = {
-  first?: Content; linkedFrom?: Content; side?: Side | null; tab?: string; how: 'push' | 'replace'; select?: boolean; preserve?: boolean; undo?: First;
+  first?: Content; linkedFrom?: Content; side?: Side | null; opens?: boolean; tab?: string; how: 'push' | 'replace';
+  /** The person arrives in the other tab, as by a link. */
+  arrives?: boolean;
+  select?: boolean; preserve?: boolean; undo?: First;
 };
 export type Attempt = {
   /** The screen the write belongs to is still shown; asked before the question. */
@@ -28,6 +31,8 @@ export type Attempt = {
   stands?: () => boolean;
   next: () => Request;
   guarded?: boolean;
+  /** A write in place that asks too: it closes the shown tab. */
+  closes?: boolean;
   /** A screen rewrites its own conditions: it does not land once the discard it asked for moved history. */
   amends?: boolean;
   /** The host's `run` or a page write's last check: what it does, and whether the write goes on. A history move of its own refuses it. */
@@ -68,7 +73,10 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   /** Nothing since `begin` moved the first screen. */
   let firstStayed = true;
 
-  const home = () => (!tabs ? '' : opening.owner === who ? opening.tab : homes[who] ?? '');
+  /** The tab each person saw last, where their next document starts; a document keeps the one it started in. */
+  const last = { ...homes };
+  let started: Record<string, string> = {};
+  const home = () => (!tabs ? '' : opening.owner === who ? opening.tab : started[who] ??= last[who] ?? '');
   /** What an entry shows the person now: someone else's is an ordinary link, always the same one. */
   function view(entry: Entry): View {
     if (!tabs || entry.owner === who) return entry;
@@ -94,12 +102,12 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   const addressOf = (first: First) => JSON.stringify([visible(first), first.menu !== 'timed' || first.settled]);
   const canUndo = (first: First) => first.undo?.epoch === epoch;
 
-  function blockers(to: View): At[] {
+  function blockers(to: View, opens = false): At[] {
     const from = shown();
     const otherTab = from.tab !== to.tab;
     const leaves = {
       left: otherTab || from.first.menu !== to.first.menu || (drafts.left?.watches === true && addressOf(from.first) !== addressOf(to.first)),
-      right: otherTab || from.side?.menu !== to.side?.menu || (drafts.right?.watches === true && !sameSide(from.side, to.side)),
+      right: otherTab || from.side?.menu !== to.side?.menu || ((opens || drafts.right?.watches === true) && !sameSide(from.side, to.side)),
     };
     return (['left', 'right'] as const).filter(at => drafts[at] && leaves[at]).sort((a, b) => (drafts[a]?.seq ?? 0) - (drafts[b]?.seq ?? 0));
   }
@@ -109,6 +117,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     const from = shown();
     change();
     const to = shown();
+    last[who] = to.tab;
     firstStayed &&= from.first === to.first;
     if (arrives && (from.first !== to.first || from.tab !== to.tab)) arrival = {};
     if (from.tab !== to.tab || from.first.menu !== to.first.menu) delete drafts.left;
@@ -144,7 +153,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
   }
 
   function land(request: Request): Outcome {
-    const { how, linkedFrom, select, preserve, undo, side: sideAsked } = request;
+    const { how, linkedFrom, select, preserve, undo, arrives, side: sideAsked } = request;
     const from = shown();
     const to = target(request);
     const sideOnly = !to.moved && to.tab === from.tab && (sideAsked !== undefined || !to.same);
@@ -162,7 +171,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
       if (select && picked(first) !== picked(from.first)) first.undo = { epoch, before: from.first };
       if (undo) first.undo = undo.undo;
       const recorded = from.first.menu === 'detail' ? from.first.origin === origins : how === 'push' && !entry().unread && linkedFrom !== undefined && visible(linkedFrom) === visible(from.first);
-      if (first.menu === 'detail' && to.tab === from.tab && recorded) first.origin = origins;
+      if (first.menu === 'detail' && (request.tab === undefined || arrives) && recorded) first.origin = origins;
       if (how === 'replace') {
         if (preserve && canUndo(from.first)) { first.undo = from.first.undo; forgetForward(); }
         else epoch++;
@@ -195,7 +204,7 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     if (!made.owns()) return 'refused';
     const request = made.next();
     if (target(request).same) return 'refused';
-    const asks = made.guarded && request.how === 'push' ? blockers(viewOf(request)) : [];
+    const asks = made.guarded && (request.how === 'push' || made.closes) ? blockers(viewOf(request), request.opens) : [];
     if (asks.length === 0) return finish(made, request);
     // A second write waits for nobody: the first question stays.
     const at = entry(), stands = made.stands ?? made.owns;
@@ -271,11 +280,13 @@ export function tabHistoryModel({ start, person, homes, tabs, hides, old }: {
     reload() {
       const now = entry();
       opening = { owner: now.owner, tab: now.tab };
+      started = {};
       now.unread = false;
       epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
     },
     become(next: string) {
       who = next;
+      last[who] = shown().tab;
       session = {};
       epoch++; origins++; visit = {}; mount = {}; drafts = {}; held = null;
     },

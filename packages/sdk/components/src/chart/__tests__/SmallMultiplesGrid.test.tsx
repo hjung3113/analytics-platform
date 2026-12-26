@@ -106,7 +106,7 @@ it.each(['regular', 'compact'] as const)('bounds the %s shared-axis empty notice
   const notice = within(button).getByText('결과 없음');
 
   expect(notice).toHaveClass('max-w-1/2', 'shrink-0', 'truncate');
-  expect(within(button).getByText(label)).toHaveClass('min-w-0', 'truncate');
+  expect(within(button).getByText(label).parentElement).toHaveClass('min-w-0', 'max-w-full');
   expect(button).toHaveAccessibleName(label);
   expect(button).toHaveAccessibleDescription('결과 없음');
 });
@@ -311,9 +311,9 @@ it('uses finite per-tile values and bounds for independent scales and labels onl
   expect(line(1)).toBe(line(0));
   expect(path(1)).toMatch(/^M5 70h0\.01\s+M95 30h0\.01$/);
   expect(path(2)).toBe('M5 50h0.01 L95 50');
-  expect(within(tile(0)).getByText(firstRange)).toBeInTheDocument();
-  expect(within(tile(1)).getByText(secondRange)).toBeInTheDocument();
-  expect(within(tile(2)).getByText('5–5 ms')).toBeInTheDocument();
+  expect(within(tile(0)).getByText('1,000–1,008')).toBeInTheDocument();
+  expect(within(tile(1)).getByText('2,000–2,016')).toBeInTheDocument();
+  expect(within(tile(2)).getByText('5–5')).toBeInTheDocument();
   expect(tile(0)).toHaveAccessibleDescription(firstRange);
   expect(screen.getByRole('button', { name: '칸마다 축 정보' })).toHaveAccessibleDescription(/칸마다 다른 눈금/);
 });
@@ -408,7 +408,7 @@ it('keeps a range row and a 24 px minimum plot in compact independent-axis tiles
   await userEvent.click(screen.getByRole('radio', { name: '칸마다 축' }));
 
   const plot = tile(0).querySelector(':scope > svg');
-  const range = within(tile(0)).getByText('0–1 ms');
+  const range = within(tile(0)).getByText('0–1');
   expect(plot).toHaveClass('min-h-6');
   expect(plot?.nextElementSibling).toBe(range);
   expect(range).toHaveClass('h-lh', 'shrink-0');

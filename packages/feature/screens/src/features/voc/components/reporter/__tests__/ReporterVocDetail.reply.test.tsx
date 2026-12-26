@@ -128,7 +128,7 @@ describe('<ReporterVocDetail> reporter reply', () => {
     const calls = stubFetch(ME);
     mount();
     fireEvent.click(await screen.findByRole('textbox'));
-    fireEvent.click(await screen.findByRole('button', { name: '답변 보내기' }));
+    fireEvent.click(await screen.findByRole('button', { name: '답글 보내기' }));
 
     await waitFor(() =>
       expect(calls).toContainEqual({ method: 'POST', path: `/vocs/${VOC_ID}/reporter-replies` }),

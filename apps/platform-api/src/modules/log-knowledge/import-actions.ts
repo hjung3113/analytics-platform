@@ -4,6 +4,7 @@
 // written here (apply is node b). A job of another workspace answers `not_found` (the engine's version read). The
 // answers carry counts and ids, never rows (replay cap 128 KiB).
 
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -43,7 +44,6 @@ import {
 } from './repositories/import-repo.js';
 
 export const IMPORT_CAPABILITY = 'knowledge.catalog.import';
-export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Read endpoints (same menu) that show a job; the engine invalidates only within the action's menu. */
 const INVALIDATES = ['logKnowledge.importDetail'] as const;
@@ -74,7 +74,7 @@ function resolveShapeErrors(value: unknown): FieldError[] {
     if (!(RESOLUTIONS as readonly unknown[]).includes(item.resolution)) {
       errors.push({ path: ['resolutions', String(i), 'resolution'], code: 'invalid' });
     } else if (item.resolution === 'map') {
-      if (typeof item.mapTargetId !== 'string' || !UUID_PATTERN.test(item.mapTargetId)) {
+      if (!isUuid(item.mapTargetId)) {
         errors.push({ path: ['resolutions', String(i), 'mapTargetId'], code: 'required' });
       }
     } else if (item.mapTargetId !== undefined && item.mapTargetId !== null) {
@@ -99,7 +99,7 @@ export function importAuthorizer(checkService: CheckService) {
 }
 
 const jobIdErrors = (input: Record<string, unknown>): FieldError[] =>
-  typeof input.jobId === 'string' && UUID_PATTERN.test(input.jobId) ? [] : [{ path: ['jobId'], code: 'required' }];
+  isUuid(input.jobId) ? [] : [{ path: ['jobId'], code: 'required' }];
 
 export function importActions(deps: ImportActionDeps) {
   const authorize = importAuthorizer(deps.checkService);

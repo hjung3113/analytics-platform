@@ -36,6 +36,18 @@
         "hex": "#00a9e0"
       }
     },
+    "accent-info-soft": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.8941,
+          0.9098,
+          0.9647
+        ],
+        "hex": "#e4e8f6"
+      }
+    },
     "accent-neutral": {
       "$type": "color",
       "$value": {
@@ -82,6 +94,18 @@
           0.502
         ],
         "hex": "#102080"
+      }
+    },
+    "accent-primary-label": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.0784,
+          0.1569,
+          0.6275
+        ],
+        "hex": "#1428a0"
       }
     },
     "accent-primary-soft": {
@@ -178,6 +202,18 @@
           0.5137
         ],
         "hex": "#667083"
+      }
+    },
+    "border-default-fallback": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.898,
+          0.9059,
+          0.9216
+        ],
+        "hex": "#e5e7eb"
       }
     },
     "border-row": {
@@ -1090,6 +1126,18 @@
           1
         ],
         "hex": "#ffffff"
+      }
+    },
+    "text-placeholder": {
+      "$type": "color",
+      "$value": {
+        "colorSpace": "srgb",
+        "components": [
+          0.6118,
+          0.6392,
+          0.6863
+        ],
+        "hex": "#9ca3af"
       }
     },
     "text-primary": {

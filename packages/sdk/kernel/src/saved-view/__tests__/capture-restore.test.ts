@@ -23,6 +23,28 @@ describe('hidden and repeated page pairs (ADR-0105)', () => {
   });
 });
 
+// #4381: a view of the shown step (`drill.viewKeys`) belongs to the screen the menu view was opened from, not to the view.
+describe('the views of a step on the address', () => {
+  const menu = { contextResetKeys: [], drill: { levels: [], viewKeys: ['source'] } };
+  const current = { global: { ...emptyGlobal, from: '2026-09-01T00:00:00', to: anchor }, page: [['filter', 'a'], ['source', 'runs'], ['other', 'y']] as [string, string][] };
+  const context = { from: '2026-09-01T00:00:00', to: anchor };
+  const page = (view: ReturnType<typeof viewOf>, over: Partial<SavedViewSupport> = {}) => {
+    const result = run({ view, current, menu, support: { ...support, ...over } });
+    return result.ok && result.applied ? result.next.page : null;
+  };
+  const menuView = (saved: [string, string][]) => viewOf({ id: 'v', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 2, context, page: saved });
+
+  it('end with a menu view that does not hold them, also at the same conditions and step', () => {
+    expect(page(menuView([['filter', 'a']]))).toEqual([['other', 'y'], ['filter', 'a']]);
+  });
+  it('come from a menu view that holds them', () => {
+    expect(page(menuView([['source', 'daily']]), { pageKeys: ['filter', 'source'] })).toEqual([['other', 'y'], ['source', 'daily']]);
+  });
+  it('stay with a condition set, which stores no page', () => {
+    expect(page(viewOf({ id: 'c', context }))).toEqual(current.page);
+  });
+});
+
 describe('repeated values keep their order (F6)', () => {
   const orderSupport = { ...support, pageKeys: ['filter'] };
   const order = (values: string[]) => ({ global: { ...emptyGlobal, from: '2026-09-01T00:00:00', to: anchor }, page: values.map((v): [string, string] => ['filter', v]) });

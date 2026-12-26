@@ -3,9 +3,9 @@ import { DropdownMenuItem } from '@ap/ui';
 
 export type PanelListRowDrag = { id: string; onPointerDown: PointerEventHandler<HTMLElement> };
 type Row = { id: string; label: string; reason?: string; status?: string; note?: string; description?: string; kindLabel?: string;
-  onSelect?: () => void; drag?: PanelListRowDrag };
+  onSelect?: () => void; /** Chosen in place of `onSelect` on a row with a `reason`. */ onShow?: () => void; drag?: PanelListRowDrag };
 
-function PanelListRow({ id: rowId, label, reason, status, note, onSelect, drag, presentation = 'menu', description: detail, kindLabel }: Row & {
+function PanelListRow({ id: rowId, label, reason, status, note, onSelect, onShow, drag, presentation = 'menu', description: detail, kindLabel }: Row & {
   presentation?: 'menu' | 'named-menu';
 }) {
   const id = useId();
@@ -14,7 +14,7 @@ function PanelListRow({ id: rowId, label, reason, status, note, onSelect, drag, 
   const visible = status ?? description;
   const extra = [status === undefined || status === description ? '' : description, kindLabel, detail].filter(Boolean).join(' · ');
   const named = presentation !== 'menu';
-  const attrs = { 'aria-label': named ? label : undefined, 'aria-disabled': reason !== undefined || undefined,
+  const attrs = { 'aria-label': named ? label : undefined, 'aria-disabled': (reason !== undefined && !onShow) || undefined,
     'aria-describedby': named && (visible || extra) ? id : undefined, 'data-panel-row': rowId,
     'data-panel-add-source': drag?.id, onPointerDown: drag?.onPointerDown };
   const dragClass = drag ? 'cursor-grab touch-none select-none' : undefined;
@@ -25,8 +25,9 @@ function PanelListRow({ id: rowId, label, reason, status, note, onSelect, drag, 
     </span>}
   </span>;
   return <DropdownMenuItem {...attrs} className={dragClass} onSelect={event => {
-    if (reason !== undefined) event.preventDefault();
-    else onSelect?.();
+    if (reason === undefined) onSelect?.();
+    else if (onShow) onShow();
+    else event.preventDefault();
   }}>{content}</DropdownMenuItem>;
 }
 

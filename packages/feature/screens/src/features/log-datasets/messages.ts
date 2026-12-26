@@ -82,7 +82,7 @@ export const datasetMessages = {
   approvalPeople: (author: string, reviewer: string | null): HostText => ({ ko: `작성자 ${author || '이름 확인 불가'} · 검토자 ${reviewer ?? '미정'} · 자기 승인 허용, 이력에 표시`, en: `Author ${author || 'Name unavailable'} · Reviewer ${reviewer ?? 'Not decided'} · Self-approval is allowed and recorded in the history` }),
   approvalReason: { ko: '승인 사유', en: 'Approval reason' },
   approveDraft: (seq: number): HostText => ({ ko: `초안 b${seq} 승인`, en: `Approve draft b${seq}` }),
-  approveKeepsPrevious: { ko: '승인하면 이전 승인 Baseline은 superseded로 남깁니다.', en: 'On approval, the previously approved Baseline remains as superseded.' },
+  approveKeepsPrevious: { ko: '승인하면 이전 승인 Baseline은 ‘이전 기준’ 상태로 남깁니다.', en: 'On approval, the previously approved Baseline remains with the ‘Superseded’ status.' },
   approver: (name: string | null | undefined): HostText => ({ ko: `승인자 ${name ?? '없음'} · `, en: `Approver ${name ?? 'None'} · ` }),
   selfApproved: { ko: ' · 자기 승인', en: ' · Self-approved' },
   baselineApproved: { ko: 'Baseline을 승인했습니다.', en: 'Baseline approved.' },
@@ -102,7 +102,7 @@ export const datasetMessages = {
   stale: { stale: { ko: '기준 낡음', en: 'Stale' }, unknown: { ko: '기준 확인 불가', en: 'Baseline state unknown' }, fresh: { ko: '기준 확인됨', en: 'Baseline verified' } },
   unknownPrefix: (items: string): HostText => ({ ko: `확인 불가: ${items}`, en: `Unknown: ${items}` }),
   reviewLabel: {
-    false_positive: { ko: 'false_positive · 오탐', en: 'false_positive · False positive' }, false_negative: { ko: 'false_negative · 미탐', en: 'false_negative · False negative' }, accepted_change: { ko: 'accepted_change · 변경 수용', en: 'accepted_change · Accepted change' }, needs_review: { ko: 'needs_review · 검토 필요', en: 'needs_review · Needs review' },
+    false_positive: { ko: '오탐', en: 'False positive' }, false_negative: { ko: '미탐', en: 'False negative' }, accepted_change: { ko: '변경 수용', en: 'Accepted change' }, needs_review: { ko: '검토 필요', en: 'Needs review' },
   } as const,
 
   read: {
@@ -202,7 +202,7 @@ export const datasetMessages = {
     expected: { ko: '기대: ', en: 'Expected: ' },
     reviewReason: { ko: '검토 사유', en: 'Review reason' },
     labelNote: { ko: '사람의 결과 검토 라벨은 스크립트 판정과 Baseline 기대를 바꾸지 않습니다.', en: 'A person’s review label does not change the script verdict or the Baseline expectation.' },
-    labelNoPermission: { ko: '결과 검토 라벨 권한이 없습니다. 관리자에게 dataset.manage 권한을 요청하세요.', en: 'You do not have permission to add a review label. Ask an administrator for dataset.manage.' },
+    labelNoPermission: { ko: '결과 검토 라벨 권한이 없습니다. 관리자에게 ‘로그 테스트 데이터셋 관리’ 권한을 요청하세요.', en: 'You do not have permission to add a review label. Ask an administrator for the ‘Manage log test datasets’ permission.' },
     latestLabel: { ko: '최근 결과 검토 라벨', en: 'Latest review label' },
     noLabel: { ko: '아직 결과 검토 라벨이 없습니다.', en: 'No review label yet.' },
     labelAdded: { ko: '결과 검토 라벨을 남겼습니다.', en: 'Review label added.' },

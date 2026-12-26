@@ -359,7 +359,7 @@ describe('catalog management in English mode (#3761)', () => {
     first.unmount();
     mount(`&tab=model&focus=${liveModel.id}`);
     const editing = await screen.findByRole('dialog', {}, { timeout: 8000 });
-    fireEvent.change(within(editing).getByRole('textbox', { name: 'Name' }), { target: { value: 'Typed' } });
+    fireEvent.change(await within(editing).findByRole('textbox', { name: 'Name' }), { target: { value: 'Typed' } });
     fireEvent.mouseDown(await within(editing).findByRole('tab', { name: 'SW version' }), { button: 0, ctrlKey: false });
     const tabAsk = await screen.findByRole('alertdialog');
     expect(within(tabAsk).getByText('Your unsaved input will be lost. Switch tabs?')).toBeTruthy();

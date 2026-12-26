@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fitAxisNames, fitName, fitParts, leastName, leastNameWidth, leastParts, nameGutter, nameIndex, nameStrip, placeValues, type ValueBar, type ValueObstacle } from '../chartTextFit';
+import { fitAxisNames, fitName, fitParts, fittedWidth, leastName, leastNameWidth, leastParts, nameGutter, nameIndex, nameStrip, placeValues, type ValueBar, type ValueObstacle } from '../chartTextFit';
 import { setChartTextMeasurer, type ChartTextFont } from '../chartTextMeasure';
 
 const font: ChartTextFont = { fontFamily: 'test', fontSize: 11, fontWeight: 400 };
@@ -74,6 +74,10 @@ describe('fitParts gives way in one order', () => {
     [5, '', ''],
   ])('at %spx', (width, name, value) => {
     expect(fitParts(parts, width, ['Inspection', 'Repair'], font)).toEqual({ name, value });
+  });
+  it('measures the gap a renderer draws beside a value without a name, and none where the caller has none', () => {
+    expect(fittedWidth({ name: '', value: '1,234' }, font)).toBe(fittedWidth({ name: 'ab', value: '1,234' }, font, ''));
+    expect(fittedWidth({ name: '', value: '1,234' }, font, '')).toBe(50);
   });
   it('drops the value for a name that would read as another beside it', () => {
     expect(fitParts({ name: 'Line one north', value: '1,234' }, 130, ['Line two north'], font)).toEqual({ name: 'Line one nor…', value: '' });
@@ -182,6 +186,68 @@ describe('fitAxisNames', () => {
     const held = fitAxisNames(three, { axis: 'column', width: 134, height: 12 }, font, { margin: [0, -17] });
     expect(free).toEqual(three);
     expect(held).toEqual([three[0], three[1], 'Third nam…']);
+  });
+  describe('of a date axis (#4747)', () => {
+    const days = Array.from({ length: 8 }, (_, i) => `2026-09-${19 + i}`);
+    const hourly = (join: string) => days.map(day => `${day}${join}09:00`);
+    const column = (names: readonly string[], width: number, height = 12, more: Parameters<typeof fitAxisNames>[3] = {}) => fitAxisNames(names, { axis: 'column', width, height }, font, more);
+    const written = (names: readonly string[], width: number, height = 12, more: Parameters<typeof fitAxisNames>[3] = {}) => column(names, width, height, more).filter(name => name && name !== '·');
+    it('writes fewer whole dates in less room, and all of them where they fit', () => {
+      for (const height of [12, 24]) expect([40, 60, 104].map(width => written(days, width, height)), `${height}px`)
+        .toEqual([[days[0], days[3], days[6]], [days[0], days[2], days[4], days[6]], days]);
+      for (const names of [days.map(day => day.slice(5)), days.map(day => day.slice(5).replace('-', '/')), ['2026-07', '2026-08', '2026-09'], ['09:00', '10:30', '23:59']]) {
+        expect(written(names, 45).every(name => names.includes(name)), names[0]).toBe(true);
+      }
+    });
+    it('writes each date whole and never fewer of them as the axis grows, at the edges of the canvas too', () => {
+      for (const names of [days, days.map(day => day.slice(5)), days.map((_, i) => `2026-0${i + 1}`), days.map((_, i) => `0${i}:30`), hourly(' '), hourly('T')]) for (const height of [12, 24]) {
+        const whole = new Set(names.flatMap(name => [name, name.replace(/[ T]/, '\n')]));
+        let before = 0;
+        for (let width = 1; width <= 200; width += 1) {
+          const now = written(names, width, height, { margin: [20, 10] });
+          expect(now.filter(name => !whole.has(name)), `${names[0]} ${width}px`).toEqual([]);
+          expect(now.length, `${names[0]} ${width}px`).toBeGreaterThanOrEqual(before);
+          before = now.length;
+        }
+        expect(before, names[0]).toBe(names.length);
+      }
+    });
+    it('keeps a dot 4px clear of a date, or leaves it out', () => {
+      const drawn = (width: number) => column(days, width).map((name, i) => name === days[i] ? 'date' : name);
+      // A date is 100px and a dot 10px wide, so their middles stand 59px apart.
+      expect(drawn(59)).toEqual(['date', '·', 'date', '·', 'date', '·', 'date', '·']);
+      expect(drawn(58)).toEqual(['date', '', '', 'date', '', '', 'date', '']);
+    });
+    it.each([' ', 'T'])('writes a time under its date where there is a second line, joined by «%s»', join => {
+      expect(written(hourly(join), 104, 24)).toEqual(days.map(day => `${day}\n09:00`));
+      expect(written(hourly(join), 104)).toEqual(hourly(join).filter((_, i) => i % 2 === 0));
+      expect(written(hourly(join), 164, 24)).toEqual(hourly(join));
+    });
+    it('stays one in a zoom window, and has room for the widest digit', () => {
+      const others = days.map(day => day.slice(5));
+      expect(written(others.slice(2, 5), 45, 12, { others })).toEqual([others[2], others[4]]);
+      setChartTextMeasurer(text => [...text].reduce((sum, letter) => sum + (letter === '4' ? 11 : 10), 0));
+      const mixed = ['2026-11-11', '2026-04-14', '2026-01-01', '2026-04-24', '2026-12-31'];
+      // 2 marks and 8 digits of at most 11px, and 4px between two dates.
+      expect([111, 112].map(width => written(mixed, width))).toEqual([mixed.filter((_, i) => i % 2 === 0), mixed]);
+    });
+    it('writes a date in a narrow gutter on two lines where the rows have the height, else not at all', () => {
+      const rows = (height: number) => fitAxisNames(days, { axis: 'row', width: 90, height }, font);
+      expect([rows(28), rows(16)]).toEqual([days.map(day => day.replace(/-(?=\d+$)/, '-\n')), days.map(() => '·')]);
+    });
+  });
+  describe('of a list that is no date axis (#4747)', () => {
+    // Recorded on main before the date rule: each list is fitted as any other names.
+    it.each([
+      ['the duration bins of a menu', ['0-30', '30-45', '45-60', '60-75', '75-90', '90+'], 44, 12, ['0-30', '30-…', '45-…', '60-…', '75-…', '90+']],
+      ['dates among names, at 43px', ['09-19', 'East', '09-20', 'West', '09-21', 'Main', '09-22', 'Side'], 43, 12, ['09-19', '·', '09-20', '·', '09-21', '·', '09-22', '·']],
+      ['dates among names, at 44px', ['09-19', 'East', '09-20', 'West', '09-21', 'Main', '09-22', 'Side'], 44, 12, ['09…9', 'East', '09…0', 'West', '09…1', 'Main', '09…2', 'Side']],
+      ['dates after an ordinary first name', ['Before', '2026-09-19', '2026-09-20', '2026-09-21'], 56, 12, ['Befo…', '20…19', '20…20', '20…21']],
+      ['dates of two forms', [...Array.from({ length: 7 }, (_, i) => `2026-09-${19 + i}`), '09-26'], 60, 12, ['20…19', '20…20', '20…21', '20…22', '20…23', '20…24', '20…25', '09-26']],
+      ['no months and days', ['2026-13-01', '2026-00-10', '2026-09-32', '24:00', '9/19'], 60, 12, ['20…01', '20…10', '20…32', '24:00', '9/19']],
+    ])('fits %s as before', (_, names, width, height, recorded) => {
+      expect(fitAxisNames(names, { axis: 'column', width, height }, font)).toEqual(recorded);
+    });
   });
   it('thins no row of a declared height', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 12 }, font, { all: true })).toEqual(ten);

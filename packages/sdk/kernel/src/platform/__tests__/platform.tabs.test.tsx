@@ -163,7 +163,7 @@ describe('the main screen tab in the address (#4523)', () => {
     mount('/mars/editor');
     const visit = platform.visit;
     const length = window.history.length;
-    act(() => { tabs.activate('a', '/mars/editor', side); });
+    act(() => { tabs.setSide(side[0]!); });
     expect(window.history.length).toBe(length + 1);
     expect(stamp()?.side).toEqual(side);
     expect(visit.isCurrent()).toBe(true);
@@ -207,7 +207,7 @@ describe('the main screen tab in the address (#4523)', () => {
 
   it('retires a pending leave question when Back removes a side screen', async () => {
     mount('/mars/editor?v=1');
-    act(() => { tabs.activate('a', '/mars/editor?v=1', side); });
+    act(() => { tabs.setSide(side[0]!); });
     act(() => setDirty(true));
     act(() => { platform.navigate('/mars/other'); });
     expect(leave).not.toBeNull();
@@ -536,7 +536,7 @@ describe('the main screen tab in the address (#4523)', () => {
   it('keeps the side screens that entered history while a new address mode was being read', () => {
     const logical = '/mars/editor?v=1&q=x';
     let opened = false;
-    turnShort(logical, createBrowserLocation(), before => { if (!opened) opened = before.tabs.activate('a', before.platform.url, side); });
+    turnShort(logical, createBrowserLocation(), before => { if (!opened) opened = before.tabs.setSide(side[0]!); });
     expect([opened, platform.url]).toEqual([true, logical]);
     act(() => { platform.navigate('/mars/other'); });
     expect(stamp()?.side).toEqual(side);
@@ -613,6 +613,7 @@ describe('the main screen tab in the address (#4523)', () => {
     act(() => { tabs.activate('b', '/mars/editor?v=1', side); });
     act(() => { tabs.activate('c', '/mars/editor?v=1', side); });
     first.unmount();
+    const start = sessionStorage.getItem(`platform:tab:${session.user.id}`);
     load(undefined, { provider: { location: movedLocation } });
     act(() => setDirty(true));
     for (const step of [-1, -1, 2]) {
@@ -620,7 +621,7 @@ describe('the main screen tab in the address (#4523)', () => {
       expect([leave, tabs.screenKey]).toEqual([null, '']);
     }
     act(() => { platform.setPage({ q: 'y' }, { replace: true }); });
-    expect(stamp()).toMatchObject({ owner: owner(session.user.id, elsewhere + '/'), tab: 'a', side: [] });
+    expect(stamp()).toMatchObject({ owner: owner(session.user.id, elsewhere + '/'), tab: start, side: [] });
   });
 
   it('leaves the browser entry to the earlier person until the next write', async () => {

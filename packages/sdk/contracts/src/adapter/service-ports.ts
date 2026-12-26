@@ -8,8 +8,8 @@ import type { JsonValue } from '../links/saved-view.js';
  * `@ap/contract-schemas`, which `equivalence.test.ts` proves equal to these types.
  */
 
-/** Preference key grammar (ADR-0098): `favorites`, `recents`, `lastScope`, `lang`, `motion`, or `columns:<preferenceKey>`. Never carries an account id. */
-export const PREFERENCE_KEY_PATTERN = /^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$/;
+/** Preference key grammar (ADR-0098): `favorites`, `recents`, `lastScope`, `lang`, `motion`, `theme`, or `columns:<preferenceKey>`. Never carries an account id. */
+export const PREFERENCE_KEY_PATTERN = /^(?:favorites|recents|lastScope|lang|motion|theme|columns:[A-Za-z0-9_.-]{1,100})$/;
 /** At most this many keys per patch/import request and per account. */
 export const PREFERENCE_KEYS_MAX = 200;
 /** Serialized JSON bytes (UTF-8) of one value / of a whole request body. */

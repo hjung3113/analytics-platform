@@ -24,6 +24,7 @@ export const SURVEY_BUILDER_COPY = {
   },
   launchSaveFailed: '저장하지 못해 시작하지 않았습니다.',
   launchOptionValidationFailed: '빈 옵션을 채운 후 다시 시작하세요.',
+  permissionCheckFailed: '설문 관리 권한을 확인하지 못했습니다.',
   optionDeleteLabel: (number: number) => `옵션 ${number} 삭제`,
   optionLabel: (number: number) => `옵션 ${number}`,
   promptPlaceholder: '질문을 입력하세요',

@@ -11,7 +11,7 @@ export type PanelInstanceInput = {
 } & (
   /** 따라가기: reads the current selection of `from` (`<instance id>.<output key>`). */
   | { key: string; from: string; mode: 'follow' }
-  /** 붙잡기: keeps the selection `from` had when it was held. The value is stored as is: a range is the absolute wall-clock
+  /** 선택 유지: keeps the selection `from` had when it was held. The value is stored as is: a range is the absolute wall-clock
    *  `from`/`to` pair of the selection, never a relative period (#2760, owner 2026-11-25). */
   | { key: string; from: string; mode: 'hold'; value: AnalysisSelection }
 );

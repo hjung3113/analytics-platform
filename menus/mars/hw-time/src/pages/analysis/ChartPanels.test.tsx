@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type ApiResponse, type MenuQuery, type PanelInstance } from '@ap/contracts';
-import { usePlatform } from '@ap/kernel';
+import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type ApiResponse, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
+import { useI18n, usePlatform, type Lang } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY } from '../../endpoints';
-import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests } from './test-support';
+import { answer, fixtureMatrix, openPanelPicker, renderOverview, requests, session } from './test-support';
 import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -22,11 +22,16 @@ const days = (request: MenuQuery) => request.endpoint !== 'hwTime.equipmentDays'
   { equipmentId: 'PHOTO0103', date: '2026-09-20', judgement: { value: 5, lower: null, upper: null, status: 'normal' } },
   { equipmentId: 'PHOTO0105', date: '2026-09-19', judgement: { value: 6, lower: null, upper: null, status: 'normal' } },
 ] } };
-const chart = (id: string) => JSON.parse(screen.getByTestId(`hw-${id}`).textContent!) as { series: { id: string; unit?: string; points: [string, number | null][] }[] };
+/** The id `MadeChartFrame` gives a chart of this menu; without a measure, whichever it draws now. */
+const made = (id: string, measure: string) => `made:hw-time:${id}:${measure}:equipment`;
+const madeOf = (id: string) => new RegExp(`^made:hw-time:${id}:`);
+const chart = (id: string) => JSON.parse(screen.getByTestId(madeOf(id)).textContent!) as { series: { id: string; unit?: string; points: [string, number | null][] }[] };
 const points = (id: string) => chart(id).series.map(series => [series.id, series.points]);
 
 let views: SavedViews;
+let setLang: (lang: Lang) => void;
 function Views() {
+  ({ setLang } = useI18n());
   const { setGlobal, setPage } = usePlatform();
   views = useSavedViews();
   return <>
@@ -35,15 +40,16 @@ function Views() {
   </>;
 }
 const step3 = step4.filter(([key]) => key !== 'drillModule');
-async function mount(instances: PanelInstance[] | null, { realChart, realWorkspace = true, page = step4, respond = days }: {
-  realChart?: string; realWorkspace?: boolean; page?: [string, string][]; respond?: (request: MenuQuery) => ApiResponse<unknown>;
+async function mount(instances: PanelInstance[] | null, { realChart, realWorkspace = true, page = step4, respond = days, subscribe, onStore }: {
+  realChart?: string; realWorkspace?: boolean; page?: [string, string][]; respond?: (request: MenuQuery) => ApiResponse<unknown>; subscribe?: PlatformAdapter['subscribe']; onStore?: (store: ReturnType<typeof createFakeSavedViewStore>) => void;
 } = {}) {
   const store = createFakeSavedViewStore([testSavedView({
     id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
     context, page, chartOptions: {}, layout: null, panels: instances && { version: 1, instances },
   })]);
+  onStore?.(store);
   const open = async (id: string) => {
-    await renderOverview('', respond, { savedViews: store, children: <Views />, realWorkspace, showDetail: true, realChart });
+    await renderOverview('', respond, { savedViews: store, children: <Views />, realWorkspace, showDetail: true, realChart, ...(subscribe && { sessionAdapter: { session: () => session, subscribe } }) });
     await waitFor(() => expect(views.status).toBe('ready'));
     await act(async () => { expect(await views.select(id)).toMatchObject({ ok: true }); });
   };
@@ -98,8 +104,8 @@ it.each([['moduleSeconds', 20], ['motionSeconds', 4]] as const)('keeps equipment
     const matrix = fixtureMatrix('PM');
     return { ...response, data: { ...matrix, cells: [matrix.cells[0]!] } };
   };
-  await mount([bar('chart-1', measure)], { respond, realChart: 'hw-chart-1', realWorkspace: false });
-  const chart = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  await mount([bar('chart-1', measure)], { respond, realChart: made('chart-1', measure), realWorkspace: false });
+  const chart = within(await screen.findByRole('region', { name: made('chart-1', measure) }));
   fireEvent.click(await chart.findByRole('button', { name: '표로 보기' }));
   const table = within(await chart.findByRole('table'));
   expect(table.getByRole('row', { name: /PHOTO0103/ }).textContent).toContain(String(measured));
@@ -125,19 +131,41 @@ it('draws a line over the days of the drilled Module and Motion', async () => {
 it('publishes a generated bar selection that a saved table input reads', async () => {
   const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
     inputs: [{ key: MOTION_EQUIPMENT_KEY, from: 'chart-1.selection', mode: 'follow' }] };
-  await mount([bar('chart-1', 'motionSeconds'), table], { realChart: 'hw-chart-1', realWorkspace: false });
-  const frame = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  await mount([bar('chart-1', 'motionSeconds'), table], { realChart: made('chart-1', 'motionSeconds'), realWorkspace: false });
+  const frame = within(await screen.findByRole('region', { name: made('chart-1', 'motionSeconds') }));
   fireEvent.click(await frame.findByRole('button', { name: '이 지점만 선택' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('chart-1.selection')).toEqual(['PHOTO0103']));
   await waitFor(() => expect(requests.some(request => ['hwTime.levelRows', 'hwTime.tableRows'].includes(request.endpoint)
     && (request.params as Record<string, unknown>)[MOTION_EQUIPMENT_KEY]?.toString() === 'PHOTO0103')).toBe(true));
 });
 
+it('publishes an equipment that was observed and never one that was not', async () => {
+  const respond = (request: MenuQuery) => {
+    if (request.endpoint !== 'hwTime.matrix') return answer(request);
+    const matrix = fixtureMatrix('PM');
+    return { ...answer(request), data: { ...matrix, cells: matrix.cells.filter(cell => cell.equipmentId !== 'PHOTO0103') } };
+  };
+  await mount([bar('chart-1', 'moduleSeconds')], { respond, realChart: made('chart-1', 'moduleSeconds'), realWorkspace: false });
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', null], ['PHOTO0105', 20]]]]);
+  const frame = within(await screen.findByRole('region', { name: made('chart-1', 'moduleSeconds') }));
+  // The first point that can be picked: the first bar is the one never observed.
+  fireEvent.click(await frame.findByRole('button', { name: '이 지점만 선택' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).getAll('chart-1.selection')).toEqual(['PHOTO0105']));
+});
+
+it.each([['bar', bar], ['line', line]] as const)('writes the unit of a made %s in the reader\'s language', async (_kind, createChart) => {
+  await mount([createChart('chart-1', 'moduleSeconds')]);
+  const units = () => [...new Set(chart('chart-1').series.map(({ unit }) => unit))];
+  await waitFor(() => expect(units()).toEqual(['초']));
+  act(() => setLang('en'));
+  await waitFor(() => expect(units()).toEqual(['s']));
+});
+
 it('shows the reason on a saved chart the menu can no longer make and draws the others', async () => {
   const retired = bar('chart-1', 'retiredSeconds');
   await mount([retired, line('chart-2', 'moduleSeconds')]);
   expect(await screen.findByText('이 메뉴에 없는 지표입니다')).toBeTruthy();
-  expect(screen.queryByTestId('hw-chart-1')).toBeNull();
+  expect(screen.queryByTestId(madeOf('chart-1'))).toBeNull();
   await waitFor(() => expect(points('chart-2').map(([id]) => id)).toEqual(['PHOTO0103', 'PHOTO0105']));
   expect((await saveAs('Kept')).panels?.instances).toEqual([retired, line('chart-2', 'moduleSeconds')]);
 });
@@ -167,7 +195,6 @@ it('keeps a chart added with «추가하면 고정» through a drill and a perio
   await create('막대', 'Module 평균 동작시간');
   await create('막대', 'Motion 평균 동작시간', { pin: false });
   await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
-  expect((await saveAs('Pins are not stored')).panels?.instances).toEqual([bar('chart-1', 'moduleSeconds'), bar('chart-2', 'motionSeconds')]);
 
   fireEvent.click(screen.getByRole('button', { name: 'Drill to PM1' }));
   await waitFor(() => expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]));
@@ -175,6 +202,64 @@ it('keeps a chart added with «추가하면 고정» through a drill and a perio
   fireEvent.click(screen.getByRole('button', { name: 'Change period' }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('from')).toBe('2026-09-20T09:00:00'));
   expect(await screen.findByRole('tab', { name: 'Module 평균 동작시간 · 설비' })).toBeTruthy();
+});
+
+const BOTH = [bar('chart-1', 'moduleSeconds'), bar('chart-2', 'motionSeconds')];
+const drillAndOverwrite = async () => {
+  fireEvent.click(screen.getByRole('button', { name: 'Drill to PM1' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('drillModule')).toBe('PM1'));
+  const written = await act(() => views.saveToSelected());
+  if (!written.ok || written.value.view.kind !== 'menu-view') throw new Error('Failed to save over the view');
+  return written.value.view;
+};
+
+it('keeps the charts of an opened view through a drill and in the save after it (#4733)', async () => {
+  await mount(BOTH, { page: step3 });
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
+  const view = await drillAndOverwrite();
+  expect(view.panels?.instances).toEqual(BOTH);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
+  expect(points('chart-2')).toEqual([['motionSeconds', [['PHOTO0103', 4], ['PHOTO0105', 4]]]]);
+});
+
+it('keeps a chart added without a pin once a view holds it (#4733)', async () => {
+  await mount(null, { page: step3 });
+  await create('막대', 'Module 평균 동작시간');
+  await create('막대', 'Motion 평균 동작시간', { pin: false });
+  expect((await saveAs('Pins are not stored')).panels?.instances).toEqual(BOTH);
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
+});
+
+it('opens the charts of the view again when the session is renewed, without one made since, and a save then keeps them (#4733)', async () => {
+  const listeners = new Set<() => void>();
+  await mount(BOTH, { page: step3, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  await create('막대', 'Module 평균 동작시간');
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(3));
+  await act(async () => { listeners.forEach(listener => listener()); });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await waitFor(() => expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(2));
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
+  expect(points('chart-1')).toEqual([['moduleSeconds', [['PHOTO0103', 20], ['PHOTO0105', 20]]]]);
+});
+
+it('keeps a chart made while the views are read again after a renewal, and stores nothing over the view until it is opened again (#4733)', async () => {
+  const listeners = new Set<() => void>();
+  let store!: ReturnType<typeof createFakeSavedViewStore>;
+  await mount(BOTH, { page: step3, onStore: made => { store = made; }, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  const { list } = store;
+  let answer = () => {};
+  const read = new Promise<void>(done => { answer = done; });
+  store.list = async key => { await read; return list(key); };
+  await act(async () => { listeners.forEach(listener => listener()); });
+  await screen.findByRole('button', { name: '패널 추가' });
+  await create('막대', 'Module 평균 동작시간');
+  await act(async () => answer());
+  await waitFor(() => expect(views.status).toBe('ready'));
+  expect(screen.getAllByText('Module 단계에서 그릴 수 있습니다.')).toHaveLength(1);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 1, panels: { instances: BOTH } });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  expect((await drillAndOverwrite()).panels?.instances).toEqual(BOTH);
 });
 
 it('refuses a generated chart past the saved panel limit', async () => {
@@ -189,12 +274,12 @@ it('refuses a generated chart past the saved panel limit', async () => {
 
 it.each([
   ['before the Module step', step3, 'Module 단계에서 그릴 수 있습니다.'],
-  ['when the Motion checks leave out part of the Module', [...step4, ['motion', 'PM/Chuck']] as [string, string][], 'Dechuck · Pump · Transfer · Vent이 표시 조건에서 빠져 있음'],
+  ['when the Motion checks leave out part of the Module', [...step4, ['motion', 'PM/Chuck']] as [string, string][], '계층에서 체크 해제함: Dechuck · Pump · Vent · Transfer'],
 ])('explains a chart it cannot query %s', async (_name, page, reason) => {
   await mount([bar('chart-1', 'moduleSeconds')], { page });
   const body = within(document.querySelector<HTMLElement>('[data-dock-panel="saved-instance-chart-1"]')!);
   expect(await body.findByText(reason)).toBeTruthy();
-  expect(screen.queryByTestId('hw-chart-1')).toBeNull();
+  expect(screen.queryByTestId(madeOf('chart-1'))).toBeNull();
 });
 
 it('names the field by its label when the received rows cannot be drawn', async () => {
@@ -233,10 +318,10 @@ it.each([['bar', bar], ['line', line]] as const)('recovers the filtered Motion f
     page: [...step4, ['motion', 'PM/Chuck']], realWorkspace: false,
   });
   const body = within(screen.getByRole('region', { name: /panel .*chart-1/ }));
-  expect(body.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
+  expect(body.getByText('계층에서 체크 해제함: Pump')).toBeTruthy();
   expect(requests.some(request => request.endpoint === 'hwTime.equipmentDays')).toBe(false);
-  const band = within(screen.getByRole('group', { name: '필터로 가려진 결과' }));
-  expect(band.getByText('Pump이 표시 조건에서 빠져 있음')).toBeTruthy();
-  fireEvent.click(band.getByRole('button', { name: '필터에서 다시 표시' }));
-  expect(await drawn(() => body.getByTestId('hw-chart-1'))).toBeTruthy();
+  const band = within(screen.getByRole('group', { name: '체크 해제로 가려진 결과' }));
+  expect(band.getByText('계층에서 체크 해제함: Pump')).toBeTruthy();
+  fireEvent.click(band.getByRole('button', { name: '다시 표시' }));
+  expect(await drawn(() => body.getByTestId(madeOf('chart-1')))).toBeTruthy();
 });

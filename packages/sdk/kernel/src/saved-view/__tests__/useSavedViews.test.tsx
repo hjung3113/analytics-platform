@@ -991,8 +991,8 @@ it.each([
   'applies and previews a saved view with a change to $change using the same transient reset', async ({ context, page, cleared }) => {
     const declared = createRegistry({
       spaces: drillRegistry.spaces, groups: drillRegistry.groups, menus: [{
-        ...menu('home', '/', true, true), drill: at(drillRegistry.menus, 0).drill,
-        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other'],
+        ...menu('home', '/', true, true), drill: { levels: [], ...at(drillRegistry.menus, 0).drill, viewKeys: ['rows'] },
+        contextResetKeys: drillPageKeys, pageKeys: [...drillPageKeys, 'mark', 'other', 'rows'],
         repeatedPageKeys: ['mark'], savedViewResetKeys: ['mark'],
       }],
     });
@@ -1005,7 +1005,7 @@ it.each([
       host = useHostPlatform();
       return null;
     }
-    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept';
+    const initial = query(['L1']) + '&level=PM&detail=Chuck&basis=day&mark=overlap&mark=second&other=kept&rows=source';
     window.history.replaceState(null, '', '/' + initial);
     render(<I18nProvider><PlatformProvider registry={declared} adapter={testAdapter({ session: () => session })}
       savedViews={createFakeStore([saved])}><ProbeDrill /></PlatformProvider></I18nProvider>);
@@ -1020,6 +1020,8 @@ it.each([
     expect(applied.searchParams.getAll('mark')).toEqual(cleared ? [] : ['overlap', 'second']);
     expect(applied.searchParams.get('other')).toBe('kept');
     expect(applied.searchParams.get('filter')).toBe('saved');
+    // #4381: the view holds no other view of the step, so neither opens one.
+    expect(applied.searchParams.has('rows')).toBe(false);
   },
 );
 
@@ -1546,13 +1548,15 @@ it('after a conflict the selection stays as 수정됨, and the second save sends
   expect(views.state.modified).toBe(true);
   expect(host.global.lineNames).toEqual(['L2']);
   let second: Awaited<ReturnType<SavedViews['saveToSelected']>> | undefined;
-  await act(async () => { second = await views.saveToSelected(); });
+  const over = views.startSave().overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(5);
+  await act(async () => { second = await over.save({ confirmedVersion: 5 }); });
   expect(second?.ok).toBe(true);
   expect(update).toHaveBeenLastCalledWith('l1', expect.anything(), { expectedVersion: 5 });
   expect(store.rows.get('l1')).toMatchObject({ version: 6, context: { lineNames: ['L2'] } });
   expect(views.selected?.view.id).toBe('l1');
 });
-it.each([['conflict', true], ['forbidden', false], ['unavailable', false], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
+it.each([['conflict', true], ['forbidden', false], ['unavailable', true], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
   const store = createFakeStore([L1]);
   mount(store, `/${query(['L1'])}`);
   await waitFor(() => expect(views.status).toBe('ready'));
@@ -2332,7 +2336,7 @@ const heldPanels: MenuViewPanels = { version: 1, instances: [
 ] };
 const followingPanels: MenuViewPanels = { ...heldPanels, instances: [heldPanels.instances[0]!, { ...heldPanels.instances[1]!, inputs: [{ key: 'room', from: 'src.room', mode: 'follow' }] }] };
 const menuView = (over: Parameters<typeof viewOf>[0]) => viewOf({ kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: period, page: [], chartOptions: {}, layout: null, savedScopeId: 'MEM', panels: heldPanels, ...over });
-const HELD_VIEW = menuView({ id: 'h1', name: '붙잡은 뷰' });
+const HELD_VIEW = menuView({ id: 'h1', name: '선택 유지 뷰' });
 let screenPanels: MenuViewPanels | null = null;
 let setScreen: (value: MenuViewPanels | null) => void = () => {};
 let holdsNow: (() => boolean) | undefined;

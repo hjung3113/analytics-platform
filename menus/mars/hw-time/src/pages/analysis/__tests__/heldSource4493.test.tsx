@@ -18,7 +18,7 @@ function Probe() { views = useSavedViews(); setPage = usePlatform().setPage; ret
 beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-const chart = 'PM1 · Motion별', table = '원본 표', heldTable = '원본 표 · 붙잡음';
+const chart = 'PM1 · Motion별', table = '원본 표', heldTable = '원본 표 · 선택 유지 중';
 const unreadable = '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.';
 async function openView(panels: MenuViewPanels | null, panelsUnreadable?: true) {
   const store = createFakeSavedViewStore([testSavedView({
@@ -50,7 +50,7 @@ async function refused() {
   fireEvent.keyDown(await screen.findByRole('tab', { name: chart }), { key: 'F10', shiftKey: true });
   const menu = within(await screen.findByRole('menu'));
   const items = ['삭제', '숨기기'].map(name => menu.getByRole('menuitem', { name }).getAttribute('aria-disabled') === 'true'
-    && menu.queryByRole('menuitem', { name, description: '이 차트에서 붙잡은 패널이 있습니다' }) !== null);
+    && menu.queryByRole('menuitem', { name, description: '이 차트의 선택을 유지 중인 패널이 있습니다' }) !== null);
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
   return items;
@@ -61,7 +61,7 @@ it('keeps the source protected when a save replaces panels that could not be rea
   await add(chart);
   await add(table);
   expect(await refused()).toEqual([false, false]);
-  await choose(table, '분석 선택 붙잡기 · 설비 PHOTO0105');
+  await choose(table, '분석 선택 유지 · 설비 PHOTO0105');
   expect(await screen.findByRole('tab', { name: heldTable })).toBeTruthy();
   expect(screen.getByText(unreadable)).toBeTruthy();
   expect(await refused()).toEqual([true, true]);
@@ -97,7 +97,7 @@ it('protects the source of a table held in its settings through the reserved sou
   ] });
   expect(await refused()).toEqual([false, false]);
   await choose(table, '패널 설정');
-  fireEvent.click(within(await screen.findByRole('dialog', { name: table })).getByRole('radio', { name: '붙잡기' }));
+  fireEvent.click(within(await screen.findByRole('dialog', { name: table })).getByRole('radio', { name: '선택 유지' }));
   expect(await screen.findByRole('tab', { name: heldTable })).toBeTruthy();
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());

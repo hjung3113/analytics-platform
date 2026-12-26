@@ -136,7 +136,7 @@ export function sankeyNames(graph: SankeyGraph, text: SankeyText) {
   const repeats = new Map([...visited].map(([name, own]) => [name, [...own]]));
 
   const wordsOf = (node: SankeyNode): NodeWords => {
-    const said = { note: visitsOf(node), value: oneLine(text.amount(node.value)), share: text.share(node.value) };
+    const said = { note: visitsOf(node), value: oneLine(text.number(node.value)), share: text.share(node.value) };
     if (!node.part) {
       const name = nameOf(node);
       return { node, parts: { ...said, name, repeats: repeats.get(name) }, keepEnd: false, others: (head, tail, own) => index(head, tail, other => other === own || forms.get(other) === name) };

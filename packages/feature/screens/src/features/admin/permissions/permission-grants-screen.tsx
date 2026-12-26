@@ -1,7 +1,7 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -398,8 +398,16 @@ export function PermissionGrantsScreen({
               </Callout>
             </div>
           )}
-          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
-          {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
+          <div className="p-4">
+            {/* Clip, not hidden: a hidden card scrolls by the 1px below when focus reaches the last row. */}
+            <Card className="overflow-clip">
+              <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
+              {/* The last row's line falls on the card's own border. */}
+              <div className="-mb-px">
+                {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
+              </div>
+            </Card>
+          </div>
         </section>
       }
       {...(renderDetail ? {} : { detailPanel: detail })}

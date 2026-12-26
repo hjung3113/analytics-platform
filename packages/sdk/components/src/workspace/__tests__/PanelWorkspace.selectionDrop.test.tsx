@@ -32,7 +32,7 @@ const session = testSession(['platform:view']);
 const adapter = testAdapter({ session: () => session });
 const onDrop = vi.fn();
 const rejected = label('This selection is unavailable here');
-const hold = '분석 선택 붙잡기';
+const hold = '분석 선택 유지';
 const hit = vi.fn();
 let observer: ReturnType<typeof installResizeObserver>;
 

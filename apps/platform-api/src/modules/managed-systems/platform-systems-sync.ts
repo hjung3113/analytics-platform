@@ -15,7 +15,6 @@
 import { readFile } from 'node:fs/promises';
 
 import { and, eq, isNull, notInArray, sql } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 import { type PlatformSystem, platformSystemsFileSchema } from '@ap/feature-shared/core';
 
@@ -24,8 +23,9 @@ import { actors, managedSystems, workspaces } from '../../db/schema/core.js';
 import { spaceLinks } from '../../db/schema/space-links.js';
 import type { Tx } from '../../db/tx.js';
 import type { JobLog } from '../../lib/job-log.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import type { AuditService } from '../core/audit/audit-service.js';
-import { MS_SLUG_REGEX } from './managed-system-service.js';
+import { MS_SLUG_REGEX, nextUpdatedAt } from './managed-system-service.js';
 import {
   PLATFORM_MANAGED_SYSTEM_EXTERNAL_KEY,
   SPACE_EXTERNAL_KEY_PREFIX,
@@ -118,7 +118,8 @@ async function findActiveByKey(tx: Tx, workspaceId: string, key: string) {
         isNull(managedSystems.archivedAt),
       ),
     )
-    .limit(1);
+    .limit(1)
+    .for('update');
   return rows[0];
 }
 
@@ -174,7 +175,7 @@ export function createPlatformSystemsSync(deps: PlatformSystemsSyncDeps) {
         return row;
       });
     } catch (err) {
-      if ((err as DatabaseError)?.code === '23505') return null;
+      if (isUniqueViolation(err)) return null;
       throw err;
     }
   }
@@ -190,7 +191,7 @@ export function createPlatformSystemsSync(deps: PlatformSystemsSyncDeps) {
       if (existing.name === spec.name) return existing;
       const [updated] = await tx
         .update(managedSystems)
-        .set({ name: spec.name, updatedAt: new Date() })
+        .set({ name: spec.name, updatedAt: nextUpdatedAt(existing.updatedAt) })
         .where(and(eq(managedSystems.workspaceId, workspaceId), eq(managedSystems.id, existing.id)))
         .returning();
       if (!updated) throw new Error('managed_systems update returned no row');

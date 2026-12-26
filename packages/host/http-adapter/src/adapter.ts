@@ -232,7 +232,7 @@ const logArchiveEntries = answer<LogArchiveEntry[]>(
   (v) => Array.isArray(v) && v.length <= LOG_ARCHIVE_MAX_ENTRIES && v.every(logArchiveEntry) && isLogArchiveEntries(v.map(logArchiveEntry.pick)),
   (v) => v.map(logArchiveEntry.pick),
 );
-// The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
+// Accepts what `uploadedFileSchemaByProfile` of the requested profile accepts, and drops the unknown keys that schema refuses (#3246); methods.test.ts compares the two.
 export const uploadedFile = (profile: UploadFileProfile) => shape<UploadedFile>({
   id: filled,
   name: filled,
