@@ -66,7 +66,7 @@
 - 산출물(`sdk-v*`): `schemas/*.json`, `endpoints.json`, `vocab.json`, 내부 토큰 스키마, 감사 어휘.
 - FastAPI는 datamodel-code-generator로 모델을 생성해 커밋하고 CI가 다시 생성해 차이가 나면 실패한다. 공개 계약 모델을 손으로 쓰지 않는다. 기동 시 "`endpoints.json` ∩ 소유자 표 = 자기 핸들러 집합"이 아니면 기동을 거부한다.
 - Fastify는 계약 스키마 패키지를 런타임에 import한다. 그러려면 경계 규칙 11(ADR-0073)의 FO 런타임 허용 목록을 고쳐야 한다 — 구현 이슈가 한다.
-- 선언 버전 헤더(계약 §8): `endpoints.json` 해시를 `X-Platform-Declarations`로 보낸다.
+- 선언 버전 헤더([계약 §8](../integration/http-adapter-contract.md#8-버전)): 웹이 빌드 때 낸 메뉴 선언 스냅샷([ADR-0156](0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md))의 digest를 `X-Platform-Declarations`로 보낸다.
 - 호환성 세 가지(FO zod 3.25.67의 `zod/v4` `toJSONSchema`, fastify-type-provider-zod, datamodel-code-generator의 Zod 4 출력 처리)는 실행해 보지 않았다. 구현 첫 단계의 PoC가 확인한다.
 
 ### 5. 신원 전파 — 구조만 정하고 claim은 남긴다

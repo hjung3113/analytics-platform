@@ -2,6 +2,7 @@
 // inputs of `ServerContributions`. The shipped server (`../server.ts`) supplies them.
 
 import {
+  type MenuContributionDeps,
   ROUTE_MOUNT_POINTS,
   type ProductServiceDeps,
   type RequestTimeAttachments,
@@ -178,6 +179,18 @@ const absentVocFollowUpReader: VocFollowUpReader = {
 
 async function refuseVocFollowUp(): Promise<never> {
   throw new Error('VOC follow-up read without the VOC product');
+}
+
+/** Every menu contribution of one server, in registration order. The upgrade check (`cli/menu-declarations-check.ts`) judges this same list. */
+export function serverMenuContributions(
+  { menuContributions, menuDispatch }: Pick<CoreServerOptions, 'menuContributions' | 'menuDispatch'>,
+  deps: MenuContributionDeps,
+): readonly MenuDispatchContribution[] {
+  return [
+    homeNoticesContribution({ db: deps.db, checkService: deps.checkService }),
+    ...(menuContributions?.(deps) ?? []),
+    ...(menuDispatch ?? []),
+  ];
 }
 
 export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyInstance> {
@@ -556,22 +569,18 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   });
   // The business menu ports (#1106 menu-query, #1193 menu-action): one declaration registry that
   // modules contribute to. Registration problems throw here and stop the boot.
-  const menuRegistry = createMenuDispatchRegistry([
-    homeNoticesContribution({ db: dbHandle.db, checkService }),
-    ...(opts.menuContributions?.({
-      db: dbHandle.db,
-      pool: dbHandle.pool,
-      checkService,
-      notify,
-      ...(scopeResolver ? { scopeResolver } : {}),
-      entityLinks: entityLinksService,
-      tokenIsActive: apiTokenService.isActive,
-      attachments: requestTimeAttachments,
-      log: toJobLog(app.log),
-      onClose: (close) => app.addHook('onClose', close),
-    }) ?? []),
-    ...(opts.menuDispatch ?? []),
-  ], {
+  const menuRegistry = createMenuDispatchRegistry(serverMenuContributions(opts, {
+    db: dbHandle.db,
+    pool: dbHandle.pool,
+    checkService,
+    notify,
+    ...(scopeResolver ? { scopeResolver } : {}),
+    entityLinks: entityLinksService,
+    tokenIsActive: apiTokenService.isActive,
+    attachments: requestTimeAttachments,
+    log: toJobLog(app.log),
+    onClose: (close) => app.addHook('onClose', close),
+  }), {
     ...(scopeResolver ? { scopeResolver } : {}),
     ...(opts.timeDomainAssertions ? { timeDomainAssertions: opts.timeDomainAssertions } : {}),
   });

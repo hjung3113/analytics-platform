@@ -202,6 +202,8 @@ const dict = {
   stateErrorFinalAction: { ko: '다시 시도해도 결과가 같습니다. 관리자에게 아래 추적 번호를 전달하세요.', en: 'Retrying will not help. Share the Trace ID below with your system administrator.' },
   contractViolationCause: { ko: '받은 데이터의 형식을 확인할 수 없습니다.', en: 'The format of the received data could not be verified.' },
   contractViolationAction: { ko: '조회 조건이 있으면 확인하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'If this query has conditions, check them. If the problem persists, share the Trace ID with your system administrator.' },
+  declarationsStaleCause: { ko: '화면과 서버의 버전이 다릅니다.', en: 'This page and the server are different versions.' },
+  declarationsStaleAction: { ko: '새로고침하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요.', en: 'Reload the page. If the problem persists, share the Trace ID with your system administrator.' },
   timeDomainUnverifiedCause: { ko: '시간 기준이 확인되지 않아 함께 집계할 수 없습니다.', en: 'The time reference is unconfirmed, so these cannot be aggregated together.' },
   timeDomainUnverifiedAction: { ko: '설비를 좁히거나 기간을 줄이세요.', en: 'Narrow the equipment or shorten the period.' },
   timeDomainMismatchCause: { ko: '시간 기준이 서로 달라 함께 집계할 수 없습니다.', en: 'The time references differ, so these cannot be aggregated together.' },
@@ -411,6 +413,8 @@ const GENERAL_ERROR_CAUSES = {
   contract_violation: UNVERIFIED_REPLY,
   invalid_response: UNVERIFIED_REPLY,
   invalid_envelope: UNVERIFIED_REPLY,
+  // The server holds another version of the menu declarations than this page was built with (`http-adapter-contract.md` §8).
+  declarations_stale: { cause: 'declarationsStaleCause', action: 'declarationsStaleAction' },
 } as const satisfies Record<string, { cause: Key; action: Key }>;
 
 function guidanceByCode(code: string) {

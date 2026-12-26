@@ -3,7 +3,7 @@ import type { Assessment } from '@ap/contracts';
 import type { ChartTrust } from '../state/trustFormat';
 import { useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type Ref, type ReactNode } from 'react';
 import { BrushIcon, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
-import { Button, InfoTip } from '@ap/ui';
+import { Button, cn, InfoTip } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -12,7 +12,7 @@ import { rowAxisFont } from './chartMarks';
 import { fitRowNames } from './chartTextFit';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { boundaryNotes, densityBins, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
-import { ChartLegendSample } from './ChartStatusLegend';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
@@ -97,10 +97,10 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const markUnavailable = useCallback(() => setUnavailable(true), []);
   const model = useMemo(() => prepareLanes(props.lanes, props.densityInstants ?? noInstants), [props.lanes, props.densityInstants]);
   /** The boundary marks that some interval of the data has. */
-  const boundaryKeys = useMemo(() => boundaryNotes({
-    startBoundary: model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? 'orphan' : undefined,
-    endBoundary: model.flat.some(({ segment }) => segment.endBoundary === 'open') ? 'open' : undefined,
-  }, lang), [model, lang]);
+  const boundaryKeys = useMemo(() => [
+    ...(model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? [{ sample: 'carryover', text: m('laneStartUnknown') } as const] : []),
+    ...(model.flat.some(({ segment }) => segment.endBoundary === 'open') ? [{ sample: 'open-end', text: m('laneEndUnknown') } as const] : []),
+  ], [model, m]);
   const hasDomainDensity = useMemo(() => !props.quiet && !unavailable && (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model, props.quiet, unavailable]);
   /** What the renderer last drew; it reports each change, so nothing here guesses it from the data. */
   const [stripVisible, setStripVisible] = useState(true);
@@ -228,12 +228,13 @@ export function LaneTimeline(props: LaneTimelineProps) {
         {exportGate.allowed && <ImageActionStatus text={exportGate.status} />}
       </>} />
     {(hasDomainDensity || boundaryKeys.length > 0) && (
-      <div className={props.quiet ? 'sr-only' : 'flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary'}>
-        {hasDomainDensity && <span className={stripVisible ? 'inline-flex items-center gap-1' : 'invisible inline-flex items-center gap-1'} aria-hidden={!stripVisible || undefined}>
+      <div className={props.quiet ? 'sr-only' : cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
+        {hasDomainDensity && <span className={cn(CHART_LEGEND_ITEM, !stripVisible && 'invisible')} aria-hidden={!stripVisible || undefined}>
           <ChartLegendSample kind="event-count" />
           {m('chartEventCount')}
         </span>}
-        {boundaryKeys.length > 0 && <span className={props.quiet ? 'sr-only' : undefined}>{boundaryKeys.join(' · ')}</span>}
+        {props.quiet ? <span className="sr-only">{boundaryKeys.map(({ text }) => text).join(' · ')}</span>
+          : boundaryKeys.map(({ sample, text }) => <span key={sample} className={CHART_LEGEND_ITEM}><ChartLegendSample kind={sample} />{text}</span>)}
       </div>
     )}
     <p id={helpId} className="sr-only">{m(brushOn ? 'laneInteractionHelpBrush' : 'laneInteractionHelp')}</p>

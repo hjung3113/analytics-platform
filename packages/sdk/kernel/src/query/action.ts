@@ -1,9 +1,10 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { clientCorrelationId, randomUuidV4, type ActionResponse, type ActionResult, type ActionSpec, type AnyActionSpec, type MenuAction } from '@ap/contracts';
 import { useHostPlatform } from '../platform/platform';
+import { reportStaleDeclarations } from './stale-declarations';
 
 /** What the write gates read from the platform; a host port reads it at call time instead of from a hook. */
-export type ActionRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'scope' | 'session' | 'refreshEpochs'>;
+export type ActionRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'route' | 'scope' | 'session' | 'refreshEpochs' | 'reportShellError'>;
 
 /** Scope validated for this session when the action requires one (the same gate as `menuRequest`). */
 export function actionReady(spec: Pick<AnyActionSpec, 'requiresScope'>, { global, scope, session }: Pick<ActionRequestInputs, 'global' | 'scope' | 'session'>): boolean {
@@ -58,6 +59,7 @@ export function actionRequest<I, T>(spec: ActionSpec<I, T>, input: I, expectedVe
     } catch (error) {
       response = { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: clientCorrelationId(), message: String(error) };
     }
+    reportStaleDeclarations(response, inputs, inputs.route !== null);
     if (shouldInvalidate(response, spec.invalidatesOnRefusal)) inputs.refreshEpochs.bump(spec.invalidates.map(endpoint => endpoint.id));
     const result = response as ActionResult<T>;
     return response.outcome === 'error' || response.outcome === 'unknown' ? { ...result, retry: resend } : result;
