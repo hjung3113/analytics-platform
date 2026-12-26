@@ -32,7 +32,7 @@ function MotionTable({ data, filter, moduleId, motionId, onMotion }: { data: HwT
     { id: 'motion', header: m('motions'), value: row => row.motion, hideable: false, size: 100,
       cell: row => preview ? row.motion : <RowAction compact={false} textLink="primary" icon={ChartScatter} label={m('viewRuns', { motion: row.motion })} text={row.motion} onClick={() => drill.current(row.motion)} /> },
     { id: 'average', header: m('average'), value: row => row.judgement.value, cell: row => valueText(row.judgement.value), align: 'right', size: 72 },
-    { id: 'bounds', header: m('bounds'), size: 124, cell: row => row.judgement.lower === null && row.judgement.upper === null ? missingText(lang)
+    { id: 'bounds', header: m('bounds'), size: 124, cell: row => row.judgement.lower === null && row.judgement.upper === null ? '—'
       : `${row.judgement.lower === null ? '' : formatSeconds(row.judgement.lower, lang)} ~ ${row.judgement.upper === null ? '' : formatSeconds(row.judgement.upper, lang)} ${HW_TIME_UNIT[lang]}` },
     { id: 'status', header: m('status'), size: 116, cell: row => {
       const status = htmStatusView(row.judgement, lang);

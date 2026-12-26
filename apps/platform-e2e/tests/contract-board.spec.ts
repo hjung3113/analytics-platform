@@ -2549,8 +2549,9 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   test('탭을 끌 때만 아래 띠가 나타나고, 놓으면 새 마지막 줄이 된다', async ({ page }, testInfo) => {
     await openStack(page);
     const before = await rowPx(page);
-    // The 300 ms layout save has flushed: the snapshot holds the stack state, not the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
+    // Nothing happens: `openStack` chose the preset and the mode already in use, which is no edit (#3660). Give a wrongly made 300 ms save time to land.
+    await page.waitForTimeout(600);
+    expect(await stored(page)).toEqual([]);
     const storedBefore = JSON.stringify(await stored(page));
     const total = await heightOf(root(page));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2585,6 +2586,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('엔진 끌기로 탭을 첫 줄 위쪽 가장자리에 놓으면 새 첫 줄이 패널 선호 높이이고 나머지 줄은 px를 지킨다', async ({ page }) => {
     await openStack(page);
+    // The default arrangement is not stored until an edit; an edited height also shows that the rows keep the user's px.
+    await resizeFirstRow(page);
     await page.locator('#platform-main').evaluate(element => { element.scrollTo(0, 0); });
     const before = await rowPx(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows: before }]);
@@ -2682,7 +2685,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
 
   test('좁은 폭에서는 쌓기가 꺼지고(모드 라디오는 이유와 함께 비활성) 저장값은 그대로이며, 넓히면 돌아온다', async ({ page }) => {
     await openStack(page);
-    const rows = await rowPx(page);
+    // The default arrangement is not stored until an edit, and the narrow display must keep a stored value.
+    const rows = await resizeFirstRow(page);
     await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
     const snapshot = JSON.stringify(await stored(page));
     await page.setViewportSize({ width: 800, height: 900 });

@@ -6,6 +6,7 @@ import { stateLiteral } from '../../../db/schema/check-values.js';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
 import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../../lib/job-log.js';
+import { pgError } from '../../../lib/pg-unique-violation.js';
 import {
   allManagedSystemWorkspacePairs,
   lockLiveManagedSystemForShare,
@@ -344,13 +345,8 @@ export async function runVocClusterSuggestions(deps: Deps, payload: Payload) {
         refreshed += result.refreshed;
         scanned += result.scanned;
       } catch (error) {
-        if (
-          typeof error === 'object' &&
-          error &&
-          'code' in error &&
-          (error.code === '57014' || error.code === '55P03')
-        )
-          timedOut++;
+        const code = pgError(error)?.code;
+        if (code === '57014' || code === '55P03') timedOut++;
         else throw error;
       }
     }

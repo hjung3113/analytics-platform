@@ -3,9 +3,10 @@
 // (`forbidden` envelope of the query engine otherwise). The outcome set has no `not_found`: an unknown job and
 // another workspace's job answer the same `error` with `data: null` and message `not_found`.
 
+import { isUuid } from '../../lib/input/fields.js';
 import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
-import { importAuthorizer, UUID_PATTERN } from './import-actions.js';
+import { importAuthorizer } from './import-actions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { LOG_KNOWLEDGE_MENU_ID } from './catalog-menu.js';
 import type { CatalogFilterFieldSpec, FilterCondition } from '../../lib/list-params/catalog-filters.js';
@@ -25,7 +26,7 @@ export const IMPORT_ROW_FILTER_SPECS = {
 const PARAM_KEYS = ['jobId', 'page', 'pageSize', 'sorting', 'filters'] as const;
 
 function judge(params: Record<string, unknown>) {
-  if (typeof params.jobId !== 'string' || !UUID_PATTERN.test(params.jobId)) {
+  if (!isUuid(params.jobId)) {
     return { ok: false as const, message: 'jobId must be a uuid string' };
   }
   const rest = Object.fromEntries(Object.entries(params).filter(([key]) => key !== 'jobId'));

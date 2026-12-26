@@ -29,6 +29,7 @@ import { type MenuActionEngineDeps, createMenuActionEngine } from './action.js';
 import { MenuUpstreamError } from './forwarder.js';
 import { judgeQueryShape, runQuery, unavailableSessionVersion, type QueryAnswer } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import { DECLARATIONS_HEADER, type DeclarationsMismatch, declarationsMismatch, staleDeclarationsMessage } from './stale-declarations.js';
 
 export const MENU_QUERY_PREFIX = '/api/v1/menu-query';
 export const MENU_ACTION_PREFIX = '/api/v1/menu-action';
@@ -39,6 +40,8 @@ export interface MenuDispatchRoutesOptions {
   registry: MenuDispatchRegistry;
   sessionVersionOf?: (loaded: LoadedSession, reads?: RequestReads) => Promise<string>;
   requestReadsFor?: (actor: PlatformActor) => RequestReads;
+  /** Told of every authenticated request whose digest differs, served or not (`createDeclarationsMismatchRecord`). */
+  onDeclarationsMismatch?: (mismatch: DeclarationsMismatch) => void;
 }
 
 export interface MenuActionRoutesOptions extends MenuDispatchRoutesOptions {
@@ -75,8 +78,10 @@ export const menuQueryDispatchRoutes: FastifyPluginAsync<MenuDispatchRoutesOptio
     const loaded = await authenticate(req, reply, true);
     if (!loaded) return reply;
     if (refuseLostTokenContext(req, reply)) return reply; // fail closed again right before dispatch authorizes
+    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.registry.declarationsDigest);
+    if (mismatch) opts.onDeclarationsMismatch?.(mismatch);
     const shape = judgeQueryShape(req.body === MALFORMED_BODY ? null : req.body, opts.registry);
-    if (!shape.ok) return answerOf(req, { outcome: 'error', message: shape.message });
+    if (!shape.ok) return answerOf(req, { outcome: 'error', message: staleDeclarationsMessage(mismatch, shape) ?? shape.message });
     const actor = platformActorOf(loaded);
     const reads = opts.requestReadsFor?.(actor);
     let version: Promise<string> | undefined;
@@ -147,6 +152,8 @@ export const menuActionRoutes: FastifyPluginAsync<MenuActionRoutesOptions> = asy
     const abandoned = new AbortController();
     reply.raw.once('close', () => { if (!reply.raw.writableFinished) abandoned.abort(); });
     if (reply.raw.destroyed) abandoned.abort();
-    return engine.run(platformActorOf(loaded), req.body === MALFORMED_BODY ? null : req.body, req.id, abandoned.signal);
+    const mismatch = declarationsMismatch(req.headers[DECLARATIONS_HEADER], opts.registry.declarationsDigest);
+    if (mismatch) opts.onDeclarationsMismatch?.(mismatch);
+    return engine.run(platformActorOf(loaded), req.body === MALFORMED_BODY ? null : req.body, req.id, abandoned.signal, mismatch);
   });
 };

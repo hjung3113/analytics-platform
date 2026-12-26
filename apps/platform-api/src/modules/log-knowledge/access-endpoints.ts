@@ -3,6 +3,7 @@
 // capability is session-only, so a token never reads it. A target that does not exist in the workspace answers `ok` with
 // `data: null`. Managing is judged by the capability, not by the visibility rule (see `access-actions.ts`).
 
+import { isUuid } from '../../lib/input/fields.js';
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
 import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { ACCESS_MENU_PERMISSION, accessMenuAuthorize } from './access-actions.js';
@@ -11,8 +12,6 @@ import type { LogKnowledgeDeps } from './deps.js';
 import { ACCESS_TARGET_KINDS, type AccessTargetKind, ruleIsActive } from './domain/access-visibility.js';
 import { listRules, readTarget } from './repositories/access-write.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 type Judged = { ok: true; kind: AccessTargetKind; targetId: string; page: number; pageSize: number } | { ok: false; message: string };
 
 function judge(params: Record<string, unknown>): Judged {
@@ -20,7 +19,7 @@ function judge(params: Record<string, unknown>): Judged {
   if (typeof targetKind !== 'string' || !(ACCESS_TARGET_KINDS as readonly string[]).includes(targetKind)) {
     return { ok: false, message: `targetKind must be one of ${ACCESS_TARGET_KINDS.join(', ')}` };
   }
-  if (typeof targetId !== 'string' || !UUID.test(targetId)) return { ok: false, message: 'targetId must be a uuid string' };
+  if (!isUuid(targetId)) return { ok: false, message: 'targetId must be a uuid string' };
   const page = params.page === undefined ? 0 : params.page;
   if (typeof page !== 'number' || !Number.isInteger(page) || page < 0 || page > 1_000_000) {
     return { ok: false, message: 'page must be a non-negative integer (0-based)' };

@@ -18,7 +18,17 @@
 
 도넛의 자동색 조각은 표시 순서대로 `chart-series-1`부터 `chart-series-5`까지 사용한다. 조각에 명시한 색이 우선하며, 계열 색 순서는 자동색 조각에만 적용한다. `기타`는 `chart-remainder`로 표시한다.
 
-`HeatmapSpec.categories?: readonly HeatmapCategory[]`는 `{ id, label: Text, tone: Tone }` 목록과 `HeatmapCell.category`로 수치 scale 대신 범주 채움·범례를 선언한다. `Tone`은 `StatusBadge`의 success·warning·danger·neutral·info를 그대로 쓰며, 각 상태의 기존 soft 배경에 짝지은 label 글자색을 우선 적용하고, 값 글자의 대비는 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다. 툴팁·표·CSV·선택 접근 이름에 같은 번역 범주명을 포함하고 `status`의 테두리·기호·사유는 독립적으로 유지한다. 범주 ID가 없거나 선언에 없으면 값은 그대로 두고 채움·범주명만 미확인으로 표시한다. `categories`를 생략하면 수치 scale과 기존 표·CSV·이벤트를 쓰며, 수치 칸은 hover·강조·선택을 포함한 모든 상태에서 범례에 해당하는 scale 색을 불투명도 1로 그린다(선택 테두리 모양은 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다).
+`HeatmapSpec.categories?: readonly HeatmapCategory[]`는 `{ id, label: Text, tone: Tone }` 목록과 `HeatmapCell.category`로 수치 scale 대신 범주 채움·범례를 선언한다. `Tone`은 `StatusBadge`의 success·warning·danger·neutral·info를 그대로 쓰며, 각 상태의 기존 soft 배경에 짝지은 label 글자색을 우선 적용하고, 값 글자의 대비는 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다. 툴팁·표·CSV·선택 접근 이름에 같은 번역 범주명을 포함하고 `status`의 테두리·기호·사유는 독립적으로 유지한다. 범주 ID가 없거나 선언에 없으면 값은 그대로 두고 채움·범주명만 미확인으로 표시한다. 상한 초과와 하한 미달처럼 방향이 있는 판정은 `HeatmapCategory.statusEdge?: 'top' | 'bottom'`으로 칸의 어느 변에 표시할지 선언한다([변 표시](#히트맵-변-표시)). `categories`를 생략하면 수치 scale과 기존 표·CSV·이벤트를 쓰며, 수치 칸은 hover·강조·선택을 포함한 모든 상태에서 범례에 해당하는 scale 색을 불투명도 1로 그린다(선택 테두리 모양은 [마크·축·격자 기본값](16-02-mark-axis-grid-defaults.md#마크축격자-기본값-decided)을 따른다).
+
+#### 히트맵 변 표시
+
+`HeatmapCategory.statusEdge`를 선언한 범주의 칸에 `status`가 있으면 상태 테두리와 기호 대신 네 변을 닫는 1px 고리와, 선언한 변에 고리를 포함한 3px 띠를 상태색으로 그린다. 변은 소비자가 정하고 SDK는 톤이나 값에서 짐작하지 않는다. `statusDisplay`가 무엇이든 같다.
+
+- 높이 12px부터 고리와 띠의 양쪽 변을 기기 픽셀에 맞추고, 더 낮으면 높이에 비례해 얇아진다(고리 1/12, 띠 1/4). 너비 4px 미만의 고리는 너비의 1/4 이하로, 안쪽은 맞추지 않는다. 둘은 칸 안쪽에, 선택 테두리는 바깥에 그린다. 5×5px까지 색 없이 띠 자리로 구분한다.
+- 값은 띠와 맞은편 고리 사이에 들어갈 때 적으며 남은 자리의 가운데로 1px 옮긴다([글자 자리](16-15-text-fitting.md)). null 칸은 고리를 점선으로 그린다.
+- 범례는 그런 칸이 있을 때만 견본에 같은 표시를 두른다. 판정 이름이 현재 언어에서 범주 이름이나 `coversStatus?: Text`와 같으면 범주 이름만 적고, 나머지는 몇 개든 저마다 견본과 이름을 더한다. 띠 없는 칸에도 있는 판정은 한 이름 옆에 두 표시를 둔다.
+- 툴팁·선택 요약·표의 상태 열은 기호 없이 판정 이름과 사유를 적는다. `reading`이 없는 칸은 체크박스 접근 이름에도 적는다.
+- 선언하지 않은 범주와 범주 없는 히트맵은 기존 상태 표시를 유지한다.
 
 scatter의 null 좌표는 표에 미확인으로 남기고 플롯에서는 제외한다. 그룹은 색과 기호로 함께 구분한다. 선택 `xCategories`를 주면 `order`의 범주를 왼쪽부터 칸으로 놓고 점의 `category`로 배치하며 수치 `x`와 `xUnit`은 쓰지 않는다(축 이름은 `xLabel`). 빠지거나 선언되지 않은 범주의 점은 개발 진단과 함께 제외한다. `jitter`는 칸 너비에 대한 퍼짐 비율로 기본 0.6, 범위 [0, 0.9]이며 0은 칸 중앙이다. 점 ID의 안정 해시로 위치를 정하므로 입력 순서와 반복 실행에 흔들리지 않는다. null y는 표에 미확인으로 남고 그리지 않는다. `groups`는 `ChartRowGroups`와 같은 선언으로 짧은 칸 라벨 아래에 연속 그룹마다 라벨을 한 번 걸쳐 그리고 그룹 사이에 구분선을 둔다. 표·CSV·점 선택기·선택 요약에도 선언한 그룹 헤더와 짧은 라벨을 쓴다. `bounds`는 범주마다 하한·상한을 각각 선택 제공한다. 상·하한은 서로 다른 점선 패턴으로 칸 너비에 걸쳐 그리고 둘 다 있을 때만 옅은 띠를 채운다. 이웃한 같은 값은 이어 그리며 y 범위에 경계를 포함한다. 실제 있는 선·띠만 범례에 내고, 표·CSV는 점의 범주별 하한·상한을 표시하며 없는 값은 빈 칸이다. 점 툴팁·점 선택기·선택 요약은 값이 있는 항목만 보이고 값 없는 항목(없는 하한·상한, 없는 상태)은 숨긴다([Frame의 경계 안내 규칙](16-01-tooltip-and-row-pieces.md#지점-툴팁)과 같게). `boundLabels`로 범례와 열 이름을 바꿀 수 있다(기본 상한·하한·기준 범위).
 

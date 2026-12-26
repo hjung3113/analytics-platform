@@ -1055,6 +1055,45 @@ describe('PanelWorkspace: height mode (#686)', () => {
     }
   });
 
+  // Through the host commands: the toolbar's own radio does not run a preset that is already checked.
+  it.each(['reset', 'preset:column'])('removes the opening height limit on the %s command even when the stored arrangement is already that one, and writes nothing', async id => {
+    let commands: readonly WorkspaceCommand[] = [];
+    function Reader() { commands = useWorkspaceCommands(); return null; }
+    const run = async (command: string) => { act(() => { commands.find(item => item.id === command)!.run(); }); await settle(); };
+    vi.stubGlobal('innerHeight', 1000);
+    try {
+      const props: Partial<PanelWorkspaceProps> = { ...ROWS_PROPS, initialMode: 'stack',
+        panels: PANELS.map(panel => panel.id === 'trend' ? { ...panel, preferredHeight: 760 } : panel) };
+      const mountHosted = () => render(shell(<WorkspaceCommandsHost><Reader /><PanelWorkspace {...BASE} {...props} /></WorkspaceCommandsHost>));
+      const view = mountHosted();
+      await ready();
+      await run('preset:focus');
+      await run('preset:column');
+      await sleep(400);
+      const full = rowHeights();
+      expect(full).toEqual([800, 360, 360]);
+      expect(lastStored().rows).toEqual(full);
+
+      view.unmount();
+      vi.stubGlobal('innerHeight', 600);
+      mountHosted();
+      await ready();
+      await waitFor(() => expect(rowHeights()).toEqual([600, ...full.slice(1)]));
+      vi.stubGlobal('innerHeight', 1000);
+      fireEvent(window, new Event('resize'));
+      await settle();
+      expect(rowHeights()[0]).toBe(600);
+      const writes = written().length;
+      await run(id);
+      expect(rowHeights()).toEqual(full);
+      await sleep(400);
+      fireEvent(window, new Event('pagehide'));
+      expect(written()).toHaveLength(writes);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it.each([
     { position: 'center', groupOrder: [['selector', 'trend'], ['detail']], canonical: [400, 800], displayed: [400, 600] },
     { position: 'top', groupOrder: [['selector'], ['trend'], ['detail']], canonical: [800, 400, 800], displayed: [800, 400, 600] },
@@ -3116,7 +3155,7 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
     const view = mountFill(160, [primary, extra]);
     try {
       await ready();
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await advance(400);
       expect(storedPercent(storage, KEY())!).not.toHaveProperty('rows'); // O-1 owner decision
       view.panels([primary]);
@@ -3130,19 +3169,19 @@ describe('PanelWorkspace: automatic fill row (#2518)', () => {
       await ready();
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       view.moveTo(280);
-      await waitFor(() => { expect(heights()).toEqual([307, 307]); });
+      await waitFor(() => { expect(heights()).toEqual([306, 306]); });
       // Half of what is left would fall under the 200px row minimum: each row keeps its own height and the page grows.
       view.moveTo(500);
       await waitFor(() => { expect(heights()).toEqual([400, 460]); });
       view.moveTo(160);
-      await waitFor(() => { expect(heights()).toEqual([367, 367]); });
+      await waitFor(() => { expect(heights()).toEqual([366, 366]); });
       view.panels([primary]);
       await waitFor(() => { expect(heights()).toEqual([740]); });
       view.panels([primary, extra]);
       await screen.findByRole('tab', { name: '선택기' });
-      expect(heights()).toEqual([367, 367]);
+      expect(heights()).toEqual([366, 366]);
       await chooseFromMenu('선택기 동작', '숨기기');
       await waitFor(() => { expect(heights()).toEqual([740]); });
     } finally { view.restore(); }
@@ -3366,9 +3405,10 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     expect(frame.className).toBe('flex min-w-0 flex-col min-h-0 flex-1');
     expect(row.className).toBe('grid min-w-0 grid-cols-[var(--workspace-free-start)_minmax(0,1fr)] min-h-0 flex-1');
     // Without a DrillLayout the chips are a plain row of the workspace column: no border, card or painted surface.
-    expect(top.parentElement).toHaveAttribute('data-panel-workspace');
-    expect(top.nextElementSibling).toBe(frame);
-    expect(top.className).not.toMatch(/border|rounded|bg-surface/);
+    const topRow = top.parentElement!;
+    expect(topRow.parentElement).toHaveAttribute('data-panel-workspace');
+    expect(topRow.nextElementSibling).toBe(frame);
+    expect(`${topRow.className} ${top.className}`).not.toMatch(/border|rounded|bg-surface/);
     expect(left).toHaveStyle({ '--workspace-rail-width': '36px' });
     expect(left).toHaveClass('col-start-1');
     expect(row).toHaveStyle({ '--workspace-free-start': '36px' });

@@ -74,7 +74,8 @@ export default function MyVoc() {
           <div ref={listPaneRef} tabIndex={-1} data-voc-list className={`bg-surface-list min-h-0 min-w-0 border-r border-border-subtle @3xl/voc:block ${focus === null ? '' : 'hidden'}`}>
             <PublicVocListScreen query={query} initialFocus={clearedFocus} onInitialFocusClaimed={onInitialFocusClaimed} onQueryChange={onQueryChange} selectedId={focus} onSelect={onSelect} />
           </div>
-          <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
+          {/* The pane scrolls by itself below the page head, so a sticky line inside it starts at the pane's own top. */}
+          <section ref={detailPaneRef} tabIndex={-1} aria-label={m('myVocVOCDetails')} className={`bg-surface-detail min-h-0 min-w-0 overflow-y-auto [--page-sticky-offset:0px] @3xl/voc:block ${focus === null ? 'hidden' : ''}`}>
             {focus === null
               ? <p className="p-6 text-sm text-text-muted">{m('myVocPickAVOCInTheListTo')}</p>
               : <>

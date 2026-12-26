@@ -1,4 +1,5 @@
 import { HttpError } from '../errors.js';
+import { isUuid } from '../input/fields.js';
 
 interface RichContentNode {
   type?: unknown;
@@ -23,8 +24,6 @@ export const commentMentionErrors: MentionValidationErrors = {
       { fields: [{ path: ['mentions'], code: 'invalid' }] },
     ),
 };
-
-const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export function findRichContentNodes(doc: unknown, type: string): RichContentNode[] {
   const results: RichContentNode[] = [];
@@ -54,7 +53,7 @@ export function validateRichContentMentions(
       attrs !== null && typeof attrs === 'object' && !Array.isArray(attrs)
         ? (attrs as Record<string, unknown>).actor_id
         : undefined;
-    if (typeof actorId !== 'string' || !UUID_REGEX.test(actorId)) {
+    if (!isUuid(actorId)) {
       throw errors.invalidActorId();
     }
     bodyMentionIds.push(actorId);

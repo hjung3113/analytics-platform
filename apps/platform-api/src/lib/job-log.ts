@@ -14,6 +14,8 @@
 import type { Job } from 'pg-boss';
 import type pino from 'pino';
 
+import { databaseErrorFields, driverError } from './pg-unique-violation.js';
+
 /** The `(msg, meta)` logger shape used by job deps (same shape as before). */
 export interface JobLog {
   info(msg: string, meta?: Record<string, unknown>): void;
@@ -46,11 +48,22 @@ export function toJobLog(logger: pino.Logger): JobLog {
  * Use this everywhere a job path logs a caught error; do not pass raw `err`.
  */
 export function errorFields(err: unknown): { err_name: string; err_code?: string | number } {
-  const name = err instanceof Error ? err.name : typeof err;
-  const rawCode = (err as { code?: unknown } | null | undefined)?.code;
+  const thrown = driverError(err);
+  const name = thrown instanceof Error ? thrown.name : typeof thrown;
+  const rawCode = (thrown as { code?: unknown } | null | undefined)?.code ?? databaseErrorFields(err)?.code;
   return typeof rawCode === 'string' || typeof rawCode === 'number'
     ? { err_name: name, err_code: rawCode }
     : { err_name: name };
+}
+
+/**
+ * What pg-boss may store of a failure the job's own code throws. pg-boss writes name, message, stack and own fields of
+ * what it catches, with `cause` and `errors`, to the job's `output`. So a database error is replaced by a new one that
+ * holds only a fixed message and the allowed fields, without a stack: that would always name the line below.
+ */
+function storableError(err: unknown): unknown {
+  const fields = databaseErrorFields(err);
+  return fields ? Object.assign(new Error('database query failed'), fields, { stack: undefined }) : err;
 }
 
 /**
@@ -94,7 +107,7 @@ function retryCountOf(job: Job<unknown>): number | undefined {
  * carries `retry_count > 0`), and after the batch handler resolves (or
  * throws) every job gets `job.success` / `job.failure` with `duration_ms`.
  * Failure lines add `err_name` and — only when the error carries a
- * string/number `code` — `err_code`. The error is always rethrown.
+ * string/number `code` — `err_code`. The handler's failure is always thrown on (`storableError`), so the job fails.
  *
  * `extraFields` (optional) lets a queue add allowlisted id fields from its
  * payload (e.g. `task_id`); it must never return payload bodies.
@@ -136,7 +149,7 @@ export function withJobLogging<T>(
           ...projected,
         });
       }
-      throw err;
+      throw storableError(err);
     }
     const durationMs = Date.now() - startedAt;
     for (const job of jobs) {

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { VF_DIGEST_PATTERN, VF_LOG_REF_ROLES, VF_RECOMMENDATION_CLASSES, VF_REVIEW_KINDS, VF_REVIEW_STATES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '@ap/feature-shared';
 import { z } from 'zod';
 
-import { UUID_REGEX } from '../../../lib/http-headers.js';
+import { UUID_PATTERN } from '../../../lib/input/fields.js';
 import { canonicalJson } from '../../platform-port/index.js';
 import { looksSecret, looksVfClaimSecret } from '../../../lib/secret-text.js';
 import { unsafeText } from '../../../lib/text-safety.js';
@@ -69,7 +69,7 @@ export const vfBindingFields = {
 export const vfItemIdField = identifier;
 export const vfReasonCodeField = identifier;
 export const vfPositiveInteger = z.number().int('malformed').safe('malformed').positive('malformed');
-const workerRowId = z.string().length(36, 'malformed').regex(UUID_REGEX, 'malformed').transform((id) => id.toLowerCase());
+const workerRowId = z.string().length(36, 'malformed').regex(UUID_PATTERN, 'malformed').transform((id) => id.toLowerCase());
 
 function checkUnique(values: readonly string[], ctx: z.RefinementCtx, path: (i: number) => FieldPath) {
   const seen = new Set<string>();

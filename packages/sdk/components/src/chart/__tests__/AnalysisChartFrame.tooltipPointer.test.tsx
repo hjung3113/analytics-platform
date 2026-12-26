@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { createRequire } from 'node:module';
@@ -9,6 +9,9 @@ import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChartFrame, type AnalysisChartFrameProps, type ChartSeries } from '../AnalysisChartFrame';
 import { toMs } from '../analysisChartShared';
 import { frameOverrides } from '../__fixtures__/frameOverrides';
+import { itemAt } from '../../itemAt';
+import { overlaps, read } from './drawnText';
+import { textOwners } from './textOwners';
 
 const WIDTH = 384;
 const HEIGHT = 200;
@@ -336,5 +339,42 @@ describe('Frame axis tooltip row form and clipped geometry (#3499)', () => {
     const shown = rows(root).join('');
     expect(shown).toContain('S1:');
     expect(shown).not.toMatch(/S0:|S2:/);
+  });
+});
+
+// A bar whose glyph has no room still tells its judgement in words (#4778).
+describe('the judgement of a bar whose status glyph is left out', () => {
+  const GAP = 5;
+  const status = { tone: 'warning' as const, label: '상한 초과', reason: '기준 미확정', marker: '!' };
+  const kept = { tone: 'neutral' as const, label: '판정 보류', marker: '?' };
+  // A percent stack ends with the plot, so no glyph can move past its bars.
+  it.each([
+    { why: 'over the plot edge', values: [1, 99], stackMode: 'stack' as const, bar: 0, beside: 1 },
+    { why: 'on the glyph of a longer piece', values: [90, 7, 3], stackMode: 'percent' as const, bar: 2, beside: 1 },
+  ])('stands in the tooltip and in «표로 보기»: $why', async ({ why, values, stackMode, bar, beside }) => {
+    const series = values.map((value, k) => line(k, [['row', value], ['other', value]], { kind: 'bar' }));
+    const { chart, root } = await mount(series, {
+      orientation: 'horizontal', xType: 'category', stackMode, reaggregation: 'sum',
+      pointStatus: ({ seriesId, x }) => x !== 'row' ? undefined : seriesId === `s${bar}` ? status : seriesId === `s${beside}` ? kept : undefined,
+    });
+    // Two rows a series, in the order of the series.
+    const { plot, bars } = read(chart);
+    const piece = itemAt(bars, bar * 2);
+    const glyphs = textOwners(chart).filter(({ role }) => role === 'K');
+    expect(glyphs.map(({ text }) => text), 'only the glyph of the other piece is drawn').toEqual(['?']);
+    const other = itemAt(glyphs, 0).box;
+    const engine = { ...other, x: piece.x + piece.width - GAP - other.width };
+    expect({ edge: engine.x < plot.x, glyph: overlaps(engine, other) }, why).toEqual({ edge: bar === 0, glyph: bar !== 0 });
+
+    act(() => { chart.getZr().handler.dispatch('mousemove', { zrX: piece.x + piece.width / 2, zrY: piece.y + piece.height / 2 }); });
+    const own = rows(root).filter(row => row.includes(`S${bar}:`));
+    expect(own).toHaveLength(1);
+    expect(own[0]).toContain('상한 초과 · 기준 미확정');
+
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = within(screen.getByRole('table'));
+    expect(table.getByRole('row', { name: /^row/ })).toHaveTextContent(`S${bar}: ! 상한 초과 · 기준 미확정`);
+    expect(table.getByRole('row', { name: /^other/ })).not.toHaveTextContent('상한 초과');
+    expect(textOwners(chart).filter(({ role }) => role === 'K').map(({ text }) => text), 'the same chart, still without the glyph').toEqual(['?']);
   });
 });

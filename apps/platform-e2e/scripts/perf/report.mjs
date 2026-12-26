@@ -98,7 +98,7 @@ export function markdown(summary, records, { rounds, repeat, cpu, sites, origin,
   const lines = [
     '# Action timing',
     '',
-    `Sites: ${sites.map(site => `${site.name} = ${site.target} (${conditions.builds[site.name]} build)`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${VIEWPORT.width}×${VIEWPORT.height}, ${LOCALE}, CPU ${conditions.cpu}×. First visits: ${lineText(conditions.firstVisitLine)}. Repeat opens: ${lineText(conditions.repeatOpenLine)}. Server time: ${conditions.serverMs} ms (session answer of a production build).`,
+    `Sites: ${sites.map(site => `${site.name} = ${site.target} (${conditions.builds[site.name]} build)`).join(', ')}. ${rounds} round(s) per site, whole set ${repeat}×; rounds alternate the sites. Chromium ${conditions.browser ?? '(version not stated)'}, ${VIEWPORT.width}×${VIEWPORT.height}, ${LOCALE}, CPU ${conditions.cpu}×. First visits: ${lineText(conditions.firstVisitLine)}. Repeat opens: ${lineText(conditions.repeatOpenLine)}. Server time: ${conditions.serverMs} ms (session answer of a production build).`,
     'DevTools `Runtime` share: excluded from first and repeat opens; included in in-app opens and every other action. First and repeat opens are not comparable with in-app opens, nor with results that lack this line.',
     '',
     originLine,

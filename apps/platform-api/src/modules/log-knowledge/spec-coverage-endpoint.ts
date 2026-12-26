@@ -5,12 +5,12 @@
 // counts by coverage state, or the reason it cannot be computed. An unknown model / software answers `ok` with `data: null`.
 
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const countsByState = { no_rule: 0, unsupported: 0, unknown: 0, partial: 0, covered: 0 };
 
 /** What the badge needs of `RuleCoveragePort.getCoverage` (structural: the port's own type satisfies it). */
@@ -24,8 +24,8 @@ export interface SpecCoverageSource {
 export function specCoverageEndpoint(deps: LogKnowledgeDeps) {
   const judge = (params: Record<string, unknown>): { ok: true; modelId: string; softwareId: string | null } | { ok: false; message: string } => {
     const { modelId, softwareId = null } = params;
-    if (typeof modelId !== 'string' || !UUID.test(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
-    if (softwareId !== null && (typeof softwareId !== 'string' || !UUID.test(softwareId))) return { ok: false, message: 'softwareId must be a uuid string' };
+    if (!isUuid(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
+    if (softwareId !== null && !isUuid(softwareId)) return { ok: false, message: 'softwareId must be a uuid string' };
     return { ok: true, modelId: modelId.toLowerCase(), softwareId: softwareId === null ? null : softwareId.toLowerCase() };
   };
   return markTypedHandler({

@@ -349,9 +349,9 @@ describe.skipIf(!runIntegration)('uploadAttachmentCommand (#393)', () => {
     const key = randomUUID();
     const args = commandArgs({ actorId: ghostActorId, idempotencyKey: key });
 
-    // The original pg error is rethrown as-is (no wrapping) — code 23503.
+    // The query error is rethrown as-is: Drizzle's wrapper with the pg error (23503) in `cause`.
     await expect(attachmentsService.uploadAttachmentCommand(args)).rejects.toMatchObject({
-      code: '23503',
+      cause: { code: '23503' },
     });
 
     const puts = storagePuts();

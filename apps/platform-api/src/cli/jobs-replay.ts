@@ -171,6 +171,8 @@ async function main(): Promise<void> {
     createSchema: false,
     supervise: false,
     schedule: false,
+    // A one-shot command is not a server: no row for it in pgboss.instance.
+    registerInstance: false,
   });
   boss.on('error', () => {});
   await runReplay(options, { pool, bossPool, boss });

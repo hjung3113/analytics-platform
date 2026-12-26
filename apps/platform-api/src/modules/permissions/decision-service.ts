@@ -23,12 +23,12 @@ import type { RecoveryRecorder } from '../../db/recovery-recorder.js';
 import { randomUUID } from 'node:crypto';
 
 import { and, eq } from 'drizzle-orm';
-import type { DatabaseError } from 'pg';
 
 import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionRequests } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+import { isUniqueViolation } from '../../lib/pg-unique-violation.js';
 import { lockWorkspaceActor } from '../auth/index.js';
 import type { AuditService, CoreAuditEvent } from '../core/audit/index.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
@@ -362,8 +362,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
               throw new HttpError('internal.unexpected', 'permission deny insert returned no row');
           }
         } catch (err) {
-          const pgErr = err as DatabaseError;
-          if (pgErr?.code === '23505') {
+          if (isUniqueViolation(err)) {
             throw new HttpError(
               action === 'deny'
                 ? 'conflict.capability_already_denied'

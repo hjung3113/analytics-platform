@@ -1,7 +1,8 @@
 import { recordVocNoFollowUpRequestSchema } from '@ap/feature-shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { HttpError, fieldsFromZodIssues, sendError } from '../../../lib/errors.js';
-import { UUID_REGEX, requireIdempotencyKey } from '../../../lib/http-headers.js';
+import { requireIdempotencyKey } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
@@ -21,7 +22,7 @@ export const vocNoFollowUpRoutes: FastifyPluginAsync<VocRoutesOptions> = async (
         if (!actor) throw new HttpError('internal.unexpected', 'session missing after middleware');
         const idempotencyKey = requireIdempotencyKey(req.headers as Record<string, unknown>);
         const { id: vocId } = req.params as { id: string };
-        if (!UUID_REGEX.test(vocId))
+        if (!isUuid(vocId))
           return sendError(reply, 'validation.failed', 'invalid VOC id', {
             fields: [{ path: ['id'], code: 'invalid' }],
           });
