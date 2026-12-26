@@ -308,6 +308,8 @@ describe('DraftDrawer unsent rejection reason (#4801)', () => {
 
   async function typeRejectReason(text: string) {
     await screen.findByLabelText('명세 TSV');
+    // The field shows before the draft is read into the editor; until then the button is disabled and a click does nothing.
+    await waitFor(() => expect((screen.getByRole('button', { name: '반려' }) as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name: '반려' }));
     const dialog = await screen.findByRole('dialog', { name: '초안 반려' });
     fireEvent.change(within(dialog).getByLabelText('반려 사유'), { target: { value: text } });
