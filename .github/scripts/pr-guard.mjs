@@ -970,7 +970,7 @@ function localSelfTest() {
     put('body.md', goodBody);
     run('update-ref', 'refs/remotes/origin/main', 'main');
     const unknownReview = 'abcdef0';
-    const mockedCi = (head, body, statuses = {}, { cwd: runCwd = dir, routes: extraRoutes = {} } = {}) => {
+    const mockedCi = (head, body, statuses = {}, { cwd: runCwd = dir, routes: extraRoutes = {}, env: extraEnv = {} } = {}) => {
       const base = run('rev-parse', 'main');
       const routes = {
         '/pulls/1': { head: { sha: head, ref: 'topic', repo: { full_name: 'fake/repo' } }, base: { sha: base, ref: 'main' },
@@ -997,7 +997,7 @@ function localSelfTest() {
           return routes[key] === null ? new Response(null, { status: 404 }) : Response.json(routes[key]);
         };`;
       return spawnSync(process.execPath, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, fileURLToPath(import.meta.url)],
-        { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '' }, encoding: 'utf8' });
+        { cwd: runCwd, env: { ...env, REPO: 'fake/repo', GITHUB_TOKEN: 'fake', PR_NUMBER: '1', PR_HEAD_SHA: head, GITHUB_STEP_SUMMARY: '', ...extraEnv }, encoding: 'utf8' });
     };
     const reviewedCi = mockedCi(first, goodBody);
     assert.equal(reviewedCi.status, 0, reviewedCi.stderr);
@@ -1097,6 +1097,71 @@ function localSelfTest() {
       assert.equal(unfetchedCi.status, 1, `${label}: when no fetch succeeds, the review gate must fail`);
       assert.match(unfetchedCi.stdout, new RegExp(`\\| review \\| FAIL \\|.*@${equivShort}.*commit exists on GitHub but could not be fetched; rerun the job`), `${label}: review row must report fetch failure`);
       assert.doesNotMatch(unfetchedCi.stdout, /unavailable on GitHub/, `${label}: confirmed commit must never be reported as unavailable on GitHub`);
+    }
+    // Independent confirmed commits (neither an ancestor of the other) with transient first-fetch failure and total fetch failure.
+    runAt(alt, 'checkout', '-qb', 'indep-cover', mainSha);
+    spawnSync('mkdir', ['-p', join(alt, 'apps/platform-web/src')]);
+    writeFileSync(join(alt, 'apps/platform-web/src/a.ts'), 'export const a = 1;\n');
+    runAt(alt, 'add', 'apps/platform-web/src/a.ts');
+    runAt(alt, 'commit', '-qm', 'independent equiv head');
+    const indepCover = runAt(alt, 'rev-parse', 'HEAD');
+    runAt(alt, 'push', '-q', remote, 'HEAD:refs/heads/indep-cover');
+    runAt(alt, 'checkout', '-qb', 'indep-stale', mainSha);
+    spawnSync('mkdir', ['-p', join(alt, 'apps/platform-web/src')]);
+    writeFileSync(join(alt, 'apps/platform-web/src/a.ts'), 'export const a = 77;\n');
+    runAt(alt, 'add', 'apps/platform-web/src/a.ts');
+    runAt(alt, 'commit', '-qm', 'independent stale');
+    const indepStale = runAt(alt, 'rev-parse', 'HEAD');
+    runAt(alt, 'push', '-q', remote, 'HEAD:refs/heads/indep-stale');
+    assert.notEqual(spawnSync('git', ['merge-base', '--is-ancestor', indepCover, indepStale], { cwd: alt }).status, 0);
+    assert.notEqual(spawnSync('git', ['merge-base', '--is-ancestor', indepStale, indepCover], { cwd: alt }).status, 0);
+    const gitWrapDir = mkdtempSync(join(tmpdir(), 'pr-guard-git-wrap-'));
+    cleanup.push(gitWrapDir);
+    const realGit = spawnSync('sh', ['-c', 'command -v git'], { env, encoding: 'utf8' }).stdout.trim();
+    writeFileSync(join(gitWrapDir, 'git'), [
+      '#!/bin/sh',
+      'if [ "$1" = "fetch" ]; then',
+      '  count=0',
+      '  [ -f "$GIT_WRAP_COUNT" ] && count=$(cat "$GIT_WRAP_COUNT")',
+      '  count=$((count + 1))',
+      '  printf "%s" "$count" > "$GIT_WRAP_COUNT"',
+      '  for sha in "$@"; do :; done',
+      '  printf "%s\\n" "$sha" >> "$GIT_WRAP_LOG"',
+      '  if [ "$GIT_WRAP_FAIL" = "all" ] || { [ "$GIT_WRAP_FAIL" = "first" ] && [ "$count" -eq 1 ]; }; then',
+      '    exit 1',
+      '  fi',
+      'fi',
+      `exec "${realGit}" "$@"`,
+      '',
+    ].join('\n'), { mode: 0o755 });
+    const indepRoutes = { [`/commits/${indepCover}`]: { sha: indepCover }, [`/commits/${indepStale}`]: { sha: indepStale } };
+    const sortedIndep = [indepCover, indepStale].sort();
+    for (const [idx, [label, lines]] of [
+      ['covering then stale', [`Review: review-final PASS @${indepCover}`, `Review: review-final PASS @${indepStale}`]],
+      ['stale then covering', [`Review: review-final PASS @${indepStale}`, `Review: review-final PASS @${indepCover}`]],
+    ].entries()) {
+      const firstCount = join(gitWrapDir, `first-${idx}.count`);
+      const firstLog = join(gitWrapDir, `first-${idx}.log`);
+      const firstFailCi = mockedCi(first, reviewBody(lines), {}, {
+        cwd: freshClone(),
+        routes: indepRoutes,
+        env: { PATH: `${gitWrapDir}:${env.PATH ?? ''}`, GIT_WRAP_FAIL: 'first', GIT_WRAP_COUNT: firstCount, GIT_WRAP_LOG: firstLog },
+      });
+      assert.equal(firstFailCi.status, 0, `${label}: transient first-fetch failure must still pass: ${firstFailCi.stdout}\n${firstFailCi.stderr}`);
+      assert.deepEqual(readFileSync(firstLog, 'utf8').trim().split('\n'), [sortedIndep[0], sortedIndep[1], sortedIndep[0]],
+        `${label}: fetches must run in sha order and retry the failed first sha once`);
+      const allCount = join(gitWrapDir, `all-${idx}.count`);
+      const allLog = join(gitWrapDir, `all-${idx}.log`);
+      const allFailCi = mockedCi(first, reviewBody(lines), {}, {
+        cwd: freshClone(),
+        routes: indepRoutes,
+        env: { PATH: `${gitWrapDir}:${env.PATH ?? ''}`, GIT_WRAP_FAIL: 'all', GIT_WRAP_COUNT: allCount, GIT_WRAP_LOG: allLog },
+      });
+      assert.equal(allFailCi.status, 1, `${label}: when every fetch fails, the review gate must fail`);
+      assert.match(allFailCi.stdout, /\| review \| FAIL \|.*commit exists on GitHub but could not be fetched; rerun the job/, `${label}: review row must report fetch failure`);
+      assert.doesNotMatch(allFailCi.stdout, /unavailable on GitHub/, `${label}: confirmed commit must never be reported as unavailable on GitHub`);
+      assert.deepEqual(readFileSync(allLog, 'utf8').trim().split('\n'), [...sortedIndep, ...sortedIndep],
+        `${label}: when every fetch fails, each sha must be tried exactly twice in sha order`);
     }
     const nonMissing422Ci = mockedCi(first, goodBody.replace(first, unknownReview),
       { [`/commits/${unknownReview}`]: { status: 422, body: 'Validation Failed' } });
@@ -1227,12 +1292,12 @@ async function resolveReviewRefs(repo, body) {
       else decided.set(ref, { kind: 'refused' });
     }
   }
-  // Phase 2: fetch every confirmed full sha that is not local. A failed fetch is not a decision.
-  const fetched = new Set();
-  for (const entry of decided.values()) {
-    if (entry.kind !== 'confirmed' || fetched.has(entry.sha)) continue;
-    fetched.add(entry.sha);
-    if (!resolveCommit(entry.sha)) spawnSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', entry.sha]);
+  // Phase 2: fetch distinct confirmed full shas in sha order, then retry any still missing once in the same order.
+  const toFetch = [...new Set([...decided.values()].filter((e) => e.kind === 'confirmed').map((e) => e.sha))].sort();
+  for (let pass = 0; pass < 2; pass++) {
+    for (const sha of toFetch) {
+      if (!resolveCommit(sha)) spawnSync('git', ['fetch', '--no-tags', '--no-write-fetch-head', 'origin', sha]);
+    }
   }
   // Phase 3: settle after all fetches. Refused refs stay refused whatever became local.
   const settled = new Map();
