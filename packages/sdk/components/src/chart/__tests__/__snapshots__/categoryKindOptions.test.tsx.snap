@@ -216,6 +216,30 @@ exports[`box plot 1`] = `
       z: 3
     },
     {
+      animation: false,
+      clip: true,
+      data: [ [ 1, 0.5 ] ],
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              extra: { boxNullCell: true },
+              shape: { height: 21, r: 2, width: 63, x: -21.5, y: 188.5 },
+              silent: true,
+              style: { fill: 'rgb(229,234,240)', lineDash: [ 3, 2 ], lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      yAxisIndex: 1,
+      z: 2
+    },
+    {
       data: [ [ 1, 0.5 ] ],
       fitText: 'caption',
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
@@ -265,7 +289,12 @@ exports[`box plot 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 4 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',
@@ -349,6 +378,30 @@ exports[`box plot: selection and marks 1`] = `
       z: 3
     },
     {
+      animation: false,
+      clip: true,
+      data: [ [ 1, 0.5 ] ],
+      renderItem: {
+        calls: [
+          {
+            args: 0,
+            result: {
+              extra: { boxNullCell: true },
+              shape: { height: 21, r: 2, width: 63, x: -21.5, y: 188.5 },
+              silent: true,
+              style: { fill: 'rgb(229,234,240)', lineDash: [ 3, 2 ], lineWidth: 1, stroke: 'rgb(102,112,131)' },
+              type: 'rect'
+            }
+          }
+        ]
+      },
+      silent: true,
+      tooltip: { show: false },
+      type: 'custom',
+      yAxisIndex: 1,
+      z: 2
+    },
+    {
       data: [ [ 1, 0.5 ] ],
       fitText: 'caption',
       label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
@@ -398,7 +451,12 @@ exports[`box plot: selection and marks 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
+        {
+          args: [ { dataIndex: 0, seriesIndex: 4 } ],
+          result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
+        },
+        { args: [ { dataIndex: 1, seriesIndex: 4 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',

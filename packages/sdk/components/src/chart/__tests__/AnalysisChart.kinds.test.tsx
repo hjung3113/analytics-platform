@@ -409,6 +409,8 @@ it.each(['ko', 'en'])('marks an unknown box slot at its category centre and uses
   expect(plot.option).toMatchObject({
     yAxis: [{ type: 'value' }, { show: false, min: 0, max: 1 }],
     series: [{}, {}, {}, {
+      type: 'custom', yAxisIndex: 1, silent: true, data: [[1, 0.5]],
+    }, {
       type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true,
       label: { show: true, position: 'inside', formatter: lang === 'ko' ? '미측정' : 'Not measured' }, data: [[1, 0.5]],
     }],

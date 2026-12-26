@@ -57,7 +57,7 @@ type Element = {
   type: string; id: number; name?: string; /** `name`: the name of an axis. */ anid?: string; ignore?: boolean; invisible?: boolean; silent?: boolean; parent?: Element; __hostTarget?: Element; __position?: string; __clipPaths?: Element[]; transform?: number[] | null;
   x: number; y: number; z?: number; z2?: number; z2EmphasisLift?: number; states?: { emphasis?: { z2?: number } }; path?: { data: ArrayLike<number>; len: () => number };
   shape?: Partial<Rect> & { symbolType?: string; x1?: number; x2?: number; y1?: number; y2?: number; cx?: number; cy?: number; r?: number; r0?: number; startAngle?: number; endAngle?: number; clockwise?: boolean };
-  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue };
+  style: { fill?: unknown; stroke?: unknown; lineWidth?: number; opacity?: number; fontSize?: number; width?: number; text?: string }; extra?: { stackValue?: StackValue; boxNullCell?: boolean };
   textConfig?: { position?: unknown };
   getBoundingRect: () => Rect & { clone: () => Rect & { applyTransform: (matrix: number[]) => void } };
   getTextContent: () => Element | undefined; setTextConfig: (config: object) => void; setStyle: (style: object) => void; markRedraw: () => void;
@@ -1006,7 +1006,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     const clearsPainted = () => {
       if (candidate.x < area.x - 0.5 || candidate.x + candidate.width > area.x + area.width + 0.5) return false;
       for (const [owner, paint] of painted) {
-        if (owner === text || yields.has(owner)) continue;
+        if (owner === text || yields.has(owner) || owner.extra?.boxNullCell) continue;
         if (paint.boxes.some(other => meets(other, candidate))) return false;
       }
       return true;

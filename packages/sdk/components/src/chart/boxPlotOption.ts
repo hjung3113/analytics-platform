@@ -6,7 +6,7 @@ import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
 import { chartDiagnostic, unique } from './chartRows';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
 import { chartTheme, strokeToken, token } from './EChart';
-import { CHART_MARKS, columnSlotWidth } from './chartMarks';
+import { CHART_MARKS, chartAxisFontSize, columnSlotWidth } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { tooltipValueSegments } from './chartLabelData';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -96,6 +96,27 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
             },
             data: medians.map(({ group, value }) => ({ value: [group, value] })),
           },
+          // Dashed cell for «미측정» groups, matching ChartLegendSample paint and the slot's box width (#4560 FIX6).
+          ...(unknownGroups.length ? [{
+            type: 'custom' as const, yAxisIndex: 1, z: 2, silent: true, animation: false, clip: true, tooltip: { show: false },
+            renderItem: (params: { coordSys?: { height?: number } }, api: { value: (dim: number) => unknown; coord: (point: unknown[]) => number[]; size?: (val: number[]) => number[] }) => {
+              const [cx = NaN, cy = NaN] = api.coord([api.value(0), api.value(1)]);
+              if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
+              const band = Math.abs(api.size?.([1, 0])?.[0] ?? 0);
+              const w = band > 0 ? columnSlotWidth(band) : CHART_MARKS.columnMaxWidth;
+              const plotH = params.coordSys?.height ?? CHART_MARKS.nullBoxDepth;
+              const fontSize = chartAxisFontSize();
+              const h = Math.min(Math.max(CHART_MARKS.barMinLength, plotH - 2), Math.max(CHART_MARKS.nullBoxDepth, fontSize + 10));
+              const insetX = w >= 1 ? 0.5 : w / 2;
+              const insetY = h >= 1 ? 0.5 : h / 2;
+              return {
+                type: 'rect', silent: true, extra: { boxNullCell: true },
+                shape: { x: cx - w / 2 + insetX, y: cy - h / 2 + insetY, width: Math.max(0, w - 2 * insetX), height: Math.max(0, h - 2 * insetY), r: CHART_MARKS.legendSwatchRadius },
+                style: { fill: token('chart-no-data'), stroke: token('chart-no-data-pattern'), lineWidth: 1, lineDash: [...CHART_MARKS.nullBoxDash] },
+              };
+            },
+            data: unknownGroups.map(i => [i, 0.5]),
+          }] : []),
           // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
           { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false }, fitText: 'caption',
             label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },

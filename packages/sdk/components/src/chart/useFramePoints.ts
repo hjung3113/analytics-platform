@@ -201,6 +201,7 @@ export function useFramePointSelection(
     setPicker(previous => key === previous.key ? previous : { ...previous, key });
   }, []);
   const selectedPoint = (pickedPoint ?? restored)?.point ?? points[0];
+  const pointChosen = Boolean(pickedPoint ?? restored) || selectedPointKeys.length > 0;
   const choosePoint = useCallback((point: ChartPoint, { add, publish = true }: { add: boolean; publish?: boolean }) => {
     const key = chartPointKey(point);
     setSelectedPointKey(key);
@@ -241,7 +242,7 @@ export function useFramePointSelection(
   const resetPointSelection: (empty: readonly []) => void = setSelectedPointKeys;
   return {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
+    chosenPoints, selectedPoint, pointChosen, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
   };
 }
 

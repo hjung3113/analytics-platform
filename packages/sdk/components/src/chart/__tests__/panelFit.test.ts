@@ -2,28 +2,37 @@ import { describe, expect, it } from 'vitest';
 import { panelFit, type PanelParts } from '../chartTextFit';
 
 /** Two hint lines of 20px, a quiet line of 20px, a selection of 24px in `kept`, and a legend of four lines of 24px. */
-const parts = (room: number, over: Partial<PanelParts> = {}): PanelParts => ({ room, kept: 0, hints: [20, 20], quiet: 20, legend: { lines: [24, 46, 68, 90], most: 80 }, ...over });
+const parts = (room: number, over: Partial<PanelParts> = {}): PanelParts => ({ room, kept: 0, hints: [20, 20], quiet: 20, legend: { lines: [24, 46, 68, 90], most: 90 }, ...over });
 const shown = (fit: ReturnType<typeof panelFit>) => [fit.hints, fit.quiet, fit.lines, fit.plot];
 
 describe('panelFit (#4557): the plot has 60% of the height under the toolbar', () => {
-  // 40% of the room is for the texts: 140 → 56, and so on.
+  // 40% of the room is for the texts: 150 → 60, and so on.
   it.each<[string, PanelParts, [number, boolean, number, number]]>([
-    ['shows everything where it all fits', parts(350), [2, true, 4, 210]],
-    ['takes the last hint first', parts(349), [1, true, 4, 229]],
-    ['takes the first hint next', parts(299), [0, true, 4, 199]],
-    ['takes the quiet line after the hints', parts(249), [0, false, 4, 169]],
-    ['cuts the legend line by line', parts(199), [0, false, 3, 131]],
+    ['shows everything where it all fits', parts(375), [2, true, 4, 225]],
+    ['takes the last hint first', parts(374), [1, true, 4, 244]],
+    ['takes the first hint next', parts(324), [0, true, 4, 214]],
+    ['takes the quiet line after the hints', parts(274), [0, false, 4, 184]],
+    ['cuts the legend line by line', parts(224), [0, false, 3, 156]],
     ['cuts it to two lines', parts(169), [0, false, 2, 123]],
     ['cuts it to one line', parts(114), [0, false, 1, 90]],
     ['keeps one line, also where the plot is left with less than 60%', parts(50), [0, false, 1, 26]],
     ['keeps what must stay, and gives the plot the rest', parts(140, { kept: 60 }), [0, false, 1, 56]],
     ['leaves the plot no negative height', parts(40, { kept: 60 }), [0, false, 1, 0]],
-    ['counts the lines of the axes as text', parts(350, { axes: 48 }), [0, false, 4, 270]],
+    ['counts the lines of the axes as text', parts(375, { axes: 48 }), [0, false, 4, 285]],
     ['needs no legend', parts(100, { legend: { lines: [], most: 80 } }), [1, true, 0, 60]],
     ['drops quiet when a side legend is cut even if plot has >= 60%', parts(200, { hints: [], quiet: 20, legend: { lines: [], most: 80 }, side: 190 }), [0, false, 0, 200]],
     ['keeps quiet when a side legend fits beside the plot', parts(200, { hints: [], quiet: 20, legend: { lines: [], most: 80 }, side: 150 }), [0, true, 0, 180]],
+    ['caps legend to whole lines at 80px (no scroll)', parts(400, { legend: { lines: [24, 46, 68, 90], most: 80 } }), [2, true, 3, 272]],
   ])('%s', (_name, input, expected) => {
     expect(shown(panelFit(input))).toEqual(expected);
+  });
+
+  it('drops extra selection lines last, after the legend reaches one line (FIX6-1)', () => {
+    const withExtra = (room: number) => panelFit(parts(room, { quiet: 0, extra: 20, legend: { lines: [24, 46], most: 80 } }));
+    // Room 110: 40% = 44; 1 line legend (24) + extra (20) = 44 -> keeps extra
+    expect(withExtra(110)).toMatchObject({ hints: 0, lines: 1, extra: true, plot: 66 });
+    // Room 109: 40% = 43.6 < 44 -> drops extra after legend is already at 1 line
+    expect(withExtra(109)).toMatchObject({ hints: 0, lines: 1, extra: false, plot: 85 });
   });
 
   it('shows no more hints than fit in order, whatever the height of a later one', () => {
@@ -33,11 +42,11 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
 
   describe('an open table', () => {
     it('stands under the plot where the plot keeps its part', () => {
-      expect(panelFit(parts(700, { table: 100 }))).toMatchObject({ table: 'under', tableHeight: 100, hints: 2, quiet: true, lines: 4, plot: 460 });
+      expect(panelFit(parts(700, { table: 100 }))).toMatchObject({ table: 'under', tableHeight: 100, hints: 2, quiet: true, lines: 4, plot: 450 });
     });
     it('is as high as what the plot leaves it, down to 224px', () => {
-      expect(panelFit(parts(760, { table: 900 }))).toMatchObject({ table: 'under', tableHeight: 224, hints: 0, quiet: false, lines: 4 });
-      expect(panelFit(parts(759, { table: 900 }))).toMatchObject({ table: 'under', lines: 3 });
+      expect(panelFit(parts(785, { table: 900 }))).toMatchObject({ table: 'under', tableHeight: 224, hints: 0, quiet: false, lines: 4 });
+      expect(panelFit(parts(784, { table: 900 }))).toMatchObject({ table: 'under', lines: 3 });
     });
     it('takes the place of the legend and the plot in a low panel, and the plot keeps the height it had', () => {
       const { table, tableHeight, ...rest } = panelFit(parts(140, { table: 900, kept: 24 }));
@@ -67,13 +76,14 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
     const sides = [undefined, 80, 100, 150, 220] as const;
     const axesList = [0, 48] as const;
     const kepts = [0, 24] as const;
-    for (const hints of hintSets) for (const quiet of quiets) for (const side of sides) for (const axes of axesList) for (const kept of kepts) {
-      const base: Omit<PanelParts, 'room'> = { kept, hints, quiet, axes, legend: { lines: side === undefined ? [24, 46] : [], most: 80 }, ...(side !== undefined && { side }) };
+    const extras = [0, 20] as const;
+    for (const hints of hintSets) for (const quiet of quiets) for (const extra of extras) for (const side of sides) for (const axes of axesList) for (const kept of kepts) {
+      const base: Omit<PanelParts, 'room'> = { kept, hints, quiet, extra, axes, legend: { lines: side === undefined ? [24, 46] : [], most: 80 }, ...(side !== undefined && { side }) };
       let prev = panelFit({ ...base, room: 60 });
       for (let room = 61; room <= 600; room += 1) {
         const cur = panelFit({ ...base, room });
-        const label = `hints=${hints.join(',')} quiet=${quiet} side=${String(side)} axes=${axes} kept=${kept} room=${room}`;
-        expect([cur.hints >= prev.hints, Number(cur.quiet) >= Number(prev.quiet), cur.lines >= prev.lines], label).toEqual([true, true, true]);
+        const label = `hints=${hints.join(',')} quiet=${quiet} extra=${extra} side=${String(side)} axes=${axes} kept=${kept} room=${room}`;
+        expect([cur.hints >= prev.hints, Number(cur.quiet) >= Number(prev.quiet), cur.lines >= prev.lines, Number(cur.extra) >= Number(prev.extra)], label).toEqual([true, true, true, true]);
         prev = cur;
       }
     }

@@ -8,7 +8,7 @@ import { elementTextFont, measureChartText, useChartFontGeneration } from './cha
  * What an element of a filled chart is to `panelFit`. `slack`: a region that holds the height of a taller one, which is lent like a hint.
  * An element without a part always stays, and one that holds a part is read by its children. `more`: the «+N» button, which adds no height.
  */
-type FillPart = 'toolbar' | 'hint' | 'quiet' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
+type FillPart = 'toolbar' | 'hint' | 'quiet' | 'extra' | 'extra-host' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
 export const fillPart = (part: FillPart) => ({ 'data-fill-part': part });
 const PART = '[data-fill-part]';
 const partOf = (element: Element) => (element as HTMLElement).dataset.fillPart as FillPart | undefined;
@@ -18,6 +18,7 @@ export type PanelShown = {
   /** Of the lines that say how to use the chart, how many are shown, from the first. */
   hints: number;
   quiet: boolean;
+  extra: boolean;
   plot: number;
   cut?: { height: number; hidden: number; left: number; top: number; line: number };
   table?: { place: 'under' | 'instead'; height: number };
@@ -30,11 +31,13 @@ export function fittedTable(fit: PanelShown | null): CSSProperties | undefined {
 }
 
 type Entry = { element: HTMLElement; left: number; right: number; top: number; bottom: number; title: boolean };
+type SideList = { element: HTMLElement; paddingLeft: number; paddingTop: number; paddingBottom: number; entries: Entry[] };
 type Natural = Omit<PanelParts, 'room'> & {
   /** The panel, without the least height that an undecided chart gives itself. */
   height: number;
   toolbar: number;
   list?: { element: HTMLElement; right: number; lines: Entry[][] };
+  sideList?: SideList;
   tableMargin: number;
   plotPadding: number;
 };
@@ -75,10 +78,12 @@ function readLines(list: HTMLElement): Entry[][] {
 function readNatural(section: HTMLElement): Natural | null {
   const plot = section.querySelector<HTMLElement>('[data-fill-part="plot"]');
   if (!plot) return null;
-  const held: { element: HTMLElement; css: string; hidden: HTMLElement['hidden']; scroll: number }[] = [];
-  const free = (element: HTMLElement, styles: Partial<CSSStyleDeclaration>) => {
-    held.push({ element, css: element.style.cssText, hidden: element.hidden, scroll: element.scrollTop });
+  const held: { element: HTMLElement; css: string; hidden: HTMLElement['hidden']; scroll: number; srOnly: boolean }[] = [];
+  const free = (element: HTMLElement, styles: Partial<CSSStyleDeclaration>, unhideSr = false) => {
+    const srOnly = unhideSr && element.classList.contains('sr-only');
+    held.push({ element, css: element.style.cssText, hidden: element.hidden, scroll: element.scrollTop, srOnly });
     element.hidden = false;
+    if (srOnly) element.classList.remove('sr-only');
     Object.assign(element.style, styles);
   };
   try {
@@ -93,14 +98,15 @@ function readNatural(section: HTMLElement): Natural | null {
     for (const element of section.querySelectorAll<HTMLElement>(PART)) {
       const part = partOf(element);
       if (part === 'plot') free(element, {});
-      if (part === 'hint' || part === 'quiet' || part === 'legend') free(element, { height: '', maxHeight: '' });
+      if (part === 'hint' || part === 'legend') free(element, { height: '', maxHeight: '' });
+      if (part === 'quiet' || part === 'extra') free(element, { height: '', maxHeight: '' }, true);
       if (part === 'side') free(element, { height: 'auto', maxHeight: 'none' });
       if (part === 'slack') free(element, { height: 'auto' });
       if (part === 'table') free(element, { display: 'block', flex: 'none', maxHeight: '' });
     }
     const hints: number[] = [];
     let slack = 0;
-    const read: Natural = { height, toolbar: 0, kept: 0, hints, quiet: 0, legend: { lines: [], most: 0 }, tableMargin: 0, plotPadding: 0 };
+    const read: Natural = { height, toolbar: 0, kept: 0, hints, quiet: 0, extra: 0, legend: { lines: [], most: 0 }, tableMargin: 0, plotPadding: 0 };
     const walk = (parent: Element) => {
       for (const element of parent.children) {
         const style = getComputedStyle(element);
@@ -109,8 +115,17 @@ function readNatural(section: HTMLElement): Natural | null {
         if (part === undefined && (style.display === 'contents' || element.querySelector(PART))) { walk(element); continue; }
         if (part === 'more') continue;
         if (part === 'side') {
-          const naturalSide = Math.max(outerHeight(element, style), element.scrollHeight);
+          const list = element as HTMLElement;
+          for (const entry of list.querySelectorAll<HTMLElement>(`[${HIDDEN}]`)) entry.removeAttribute(HIDDEN);
+          for (const entry of entriesIn(list)) entry.style.maxWidth = '';
+          const box = list.getBoundingClientRect();
+          const entries: Entry[] = entriesIn(list).map(entry => {
+            const { left, right, top, bottom } = entry.getBoundingClientRect();
+            return { element: entry, left: left - box.left, right: right - box.left, top: top - box.top, bottom: bottom - box.top, title: entry.tagName === 'STRONG' };
+          });
+          const naturalSide = Math.max(outerHeight(list, style), list.scrollHeight);
           if (naturalSide > 0) read.side = naturalSide;
+          if (entries.length > 0) read.sideList = { element: list, paddingLeft: px(style.paddingLeft), paddingTop: px(style.paddingTop), paddingBottom: px(style.paddingBottom), entries };
           continue;
         }
         if (part === 'plot') { read.plotPadding = px(style.paddingTop) + px(style.paddingBottom); continue; }
@@ -127,10 +142,21 @@ function readNatural(section: HTMLElement): Natural | null {
           read.list = { element: list, right: list.clientWidth - px(style.paddingRight), lines };
           continue;
         }
+        if (part === 'extra-host') {
+          const full = outerHeight(element, style);
+          const extras = [...element.querySelectorAll<HTMLElement>('[data-fill-part="extra"]')];
+          for (const extraEl of extras) extraEl.hidden = true;
+          const base = outerHeight(element, style);
+          for (const extraEl of extras) extraEl.hidden = false;
+          read.kept += base;
+          read.extra = (read.extra ?? 0) + Math.max(0, full - base);
+          continue;
+        }
         const size = outerHeight(element, style);
         if (part === 'toolbar') read.toolbar += size;
         else if (part === 'hint') hints.push(size);
         else if (part === 'quiet') read.quiet += size;
+        else if (part === 'extra') read.extra = (read.extra ?? 0) + size;
         else if (part === 'table') { read.table = size; read.tableMargin = px(style.marginTop) + px(style.marginBottom); }
         else if (part === 'slack') {
           // The region at the height its class gives it, and at the height of its text: the difference is lent.
@@ -145,9 +171,10 @@ function readNatural(section: HTMLElement): Natural | null {
     if (slack > 0) hints.push(slack);
     return read;
   } finally {
-    for (const { element, css, hidden, scroll } of held.reverse()) {
+    for (const { element, css, hidden, scroll, srOnly } of held.reverse()) {
       element.style.cssText = css;
       element.hidden = hidden;
+      if (srOnly) element.classList.add('sr-only');
       if (element.scrollTop !== scroll) element.scrollTop = scroll;
     }
   }
@@ -179,9 +206,34 @@ function cutLegend({ list, legend }: Natural, count: number): PanelShown['cut'] 
   }
 }
 
+/** Shows only whole items in a fitted side legend; what does not fit goes behind «+N» as the last line. */
+function cutSideLegend(sideList: SideList, plotHeight: number): PanelShown['cut'] {
+  const { entries, paddingLeft, paddingTop, paddingBottom } = sideList;
+  for (const { element } of entries) { element.removeAttribute(HIDDEN); element.style.maxWidth = ''; }
+  const first = entries[0];
+  const last = entries.at(-1);
+  if (!first || !last || last.bottom + paddingBottom <= plotHeight + 0.5) return undefined;
+  const moreLine = Math.max(16, first.bottom - first.top);
+  const second = entries[1];
+  const gap = second ? Math.max(0, second.top - first.bottom) : 4;
+  let count = 0;
+  while (count < entries.length - 1) {
+    const entry = entries[count];
+    if (!entry || entry.bottom + gap + moreLine + paddingBottom > plotHeight + 0.5) break;
+    count += 1;
+  }
+  while (count > 0 && entries[count - 1]?.title) count -= 1;
+  for (let i = count; i < entries.length; i += 1) entries[i]?.element.setAttribute(HIDDEN, '');
+  const hidden = entries.slice(count).filter(entry => !entry.title).length;
+  if (hidden === 0) return undefined;
+  const shownLast = count > 0 ? entries[count - 1] : undefined;
+  const top = shownLast ? shownLast.bottom + gap : paddingTop;
+  return { height: plotHeight, hidden, left: paddingLeft, top, line: moreLine };
+}
+
 const same = (a: PanelShown | null, b: PanelShown | null) => JSON.stringify(a) === JSON.stringify(b);
 
-const REMOVABLE_FOCUS = '[data-fill-part="legend"],[data-fill-part="hint"],[data-fill-part="quiet"],[data-fill-tip]';
+const REMOVABLE_FOCUS = '[data-fill-part="legend"],[data-fill-part="side"],[data-fill-part="hint"],[data-fill-part="quiet"],[data-fill-part="extra"],[data-fill-tip]';
 const isFitNode = (node: Node) => node instanceof Element && (partOf(node) === 'more' || node.hasAttribute('data-fill-tip'));
 
 /** True when `target` is inside something the fit could hide or unmount: legend keys, «+N» and its popover, a hint, a hints-only tip, or the idle summary (#4560 C1). */
@@ -218,11 +270,11 @@ function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: nu
     [width, height] = [nextWidth, nextHeight];
     if (!natural) { hasFit = false; show(null); return; }
     if (reread) height = natural.height;
-    const { hints, quiet, lines, plot, table, tableHeight = 0 } = panelFit({ ...natural, axes: axes ? AXIS_LINES : 0, room: Math.max(0, height - natural.toolbar) });
-    const cut = cutLegend(natural, lines);
+    const { hints, quiet, lines, extra, plot, table, tableHeight = 0 } = panelFit({ ...natural, axes: axes ? AXIS_LINES : 0, room: Math.max(0, height - natural.toolbar) });
+    const cut = natural.sideList ? cutSideLegend(natural.sideList, plot) : cutLegend(natural, lines);
     hasFit = true;
     show({
-      hints, quiet, plot: Math.max(0, Math.round(plot - natural.plotPadding)), ...(cut && { cut }),
+      hints, quiet, extra, plot: Math.max(0, Math.round(plot - natural.plotPadding)), ...(cut && { cut }),
       ...(table && { table: { place: table, height: Math.max(0, Math.floor(tableHeight - natural.tableMargin)) } }),
     });
   };

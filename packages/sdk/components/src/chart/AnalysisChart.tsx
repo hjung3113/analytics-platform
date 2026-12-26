@@ -754,11 +754,12 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   </>}</WhenShown>}</>;
   const topNHint = useChartGestureHint({ point: rows.length > 0, additive: !singleSelect, drill: canDrill });
   const gestureHint = !preview && topN && expanded ? topNHint : '';
+  const extraSummaryHints = !preview && !nothingSelected && !inlineSummaryDetail && fit?.extra === false ? summaryDetails.map(({ content }) => content) : [];
   /** The row of a donut's card that has its own least height, or whose keys stand beside the ring. */
   const sharedRow = fittedDonut && (!fit || p.legendPlacement === 'side');
   const rankingToolbar = spec.kind === 'topNBar' && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={[fit?.hints === 0 && gestureHint]} metricVersion={p.metricVersion}
+    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={[fit?.hints === 0 && gestureHint, ...extraSummaryHints]} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
     start={<Button type="button" ref={collapseButton} size={compactChrome ? 'icon-xs' : 'toolbar'} variant={chartToolVariant(compactChrome)}
       aria-label={m(expanded ? 'chartHide' : 'chartShow')} title={m(expanded ? 'chartHide' : 'chartShow')} aria-expanded={expanded} aria-controls={bodyId} onClick={() => {
@@ -829,7 +830,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
   const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
     toolsReveal={chrome === 'standard' ? p.toolsReveal : undefined} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen}
-    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} metricVersion={p.metricVersion}
+    heading={<ChartHeading titleId={titleId} title={p.title} description={p.description} hints={extraSummaryHints} metricVersion={p.metricVersion}
       compact={compact || compactChrome} hideTitle={compactChrome} />}
     brush={brushable && <Button type="button" size={toolbarButtonSize} variant={chartToolVariant(compactChrome, brushMode)}
       aria-label={m('chartBrush')} title={m('chartBrush')} aria-pressed={brushMode} onClick={() => setBrushMode(!brushMode)}><BrushIcon className="size-3.5" aria-hidden />{!compactChrome && <span className="t-chart-tool">{m('chartBrush')}</span>}</Button>}
@@ -960,7 +961,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       <ChartGestureHint compact={compactChrome} hint={gestureHint} hidden={fit?.hints === 0} />
       {!preview && selectionEnabled && !followingEmptyChart && <section {...(nothingSelected && fillPart('quiet'))} hidden={nothingSelected && fit?.quiet === false} onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {inlineSummaryDetail ? <span>{selectionSummary} · {inlineSummaryDetail.content}</span>
-          : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key}>{content}</p>)}</>}
+          : <>{selectionSummary}{summaryDetails.map(({ key, content }) => <p key={key} {...fillPart('extra')} hidden={fit?.extra === false}>{content}</p>)}</>}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}

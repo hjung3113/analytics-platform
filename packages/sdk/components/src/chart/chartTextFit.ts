@@ -390,20 +390,22 @@ export type PanelParts = {
   hints: readonly number[];
   /** The line that says that nothing is selected. */
   quiet: number;
-  /** The legend: its height with one line, with two, and so on, and the height at which it scrolls. */
+  /** The legend: its height with one line, with two, and so on, and the height at which it caps. */
   legend: { lines: readonly number[]; most: number };
+  /** Extra lines of a selection (limits, extremes, range stats, notes) that move to the info tip last. */
+  extra?: number;
   /** Natural height of a legend at the side: if it would be cut beside the plot, «선택 없음» gives way too (#4560 B2-2). */
   side?: number;
   /** An open table. */
   table?: number;
 };
-/** What is shown. `hints`: how many, from the first. `lines` of the legend, where all of them is the whole legend, and the height the plot takes. */
-export type PanelFit = { hints: number; quiet: boolean; lines: number; plot: number; table?: 'under' | 'instead'; tableHeight?: number };
+/** What is shown. `hints`: how many, from the first. `lines` of the legend, where all of them is the whole legend, `extra`: extra selection lines, and the height the plot takes. */
+export type PanelFit = { hints: number; quiet: boolean; lines: number; extra: boolean; plot: number; table?: 'under' | 'instead'; tableHeight?: number };
 
 /**
  * What a filled panel shows. The texts around the plot give way in one order, only as far as the plot needs it: how to use the chart, that
- * nothing is selected, the legend down to one line. A table under the plot counts as a text that stays; where the plot cannot have its part beside
- * it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
+ * nothing is selected, the legend down to one line, then extra lines of a selection. A table under the plot counts as a text that stays; where the
+ * plot cannot have its part beside it, the table takes the place of the legend and the plot, and the plot keeps the height it has without the table.
  */
 export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const least = PLOT_SHARE * parts.room + axes;
@@ -413,22 +415,25 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const under = Math.min(table, LEAST_TABLE);
   const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
   const spare = beside.plot - least;
-  if (spare < -SLACK) return { ...alone, table: 'instead', tableHeight: Math.max(0, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0)) };
+  if (spare < -SLACK) return { ...alone, table: 'instead', tableHeight: Math.max(0, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - (alone.extra ? (parts.extra ?? 0) : 0)) };
   const more = Math.min(table - under, Math.max(0, spare));
   return { ...beside, plot: beside.plot - more, table: 'under', tableHeight: under + more };
 }
 
 const sum = (heights: readonly number[]) => heights.reduce((all, height) => all + height, 0);
 
-function textsFit({ room, kept, hints, quiet, legend: { lines, most }, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
+function textsFit({ room, kept, hints, quiet, legend: { lines, most }, extra = 0, side }: Omit<PanelParts, 'table' | 'axes'>, least: number): PanelFit {
   const need = side !== undefined ? Math.max(least, side) : least;
-  const legendHeight = (count: number) => Math.min(lines[count - 1] ?? 0, count === lines.length ? most : Infinity);
-  const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines);
-  const shown = { hints: hints.length, quiet: quiet > 0, lines: lines.length };
+  // A fitted legend never scrolls at its height cap: it shows whole lines up to `most` (at least one) and puts the rest behind «+N».
+  const maxLines = lines.length === 0 ? 0 : Math.max(1, lines.filter(height => height <= most + SLACK).length);
+  const legendHeight = (count: number) => lines[count - 1] ?? 0;
+  const plotWith = (shown: Omit<PanelFit, 'plot'>) => room - kept - sum(hints.slice(0, shown.hints)) - (shown.quiet ? quiet : 0) - legendHeight(shown.lines) - (shown.extra ? extra : 0);
+  const shown = { hints: hints.length, quiet: quiet > 0, lines: maxLines, extra: extra > 0 };
   const short = () => plotWith(shown) < need - SLACK;
   while (shown.hints > 0 && short()) shown.hints -= 1;
   if (short()) shown.quiet = false;
   while (shown.lines > 1 && short()) shown.lines -= 1;
+  if (short()) shown.extra = false;
   return { ...shown, plot: plotWith(shown) };
 }
 

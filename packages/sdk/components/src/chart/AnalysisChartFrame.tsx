@@ -550,14 +550,16 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const isRight = (s: ChartSeries) => rightActive && s.axis === 'right';
   const chart = useRef<ECharts | null>(null);
   const { brushToggle, zoomInButton, rangeStart, focusRangeForm, applyRangeButton,
-    annotateButton } = useFrameFocusAnchors();
+    annotateButton, tableToggle } = useFrameFocusAnchors();
   const frameRef = useRef<HTMLElement>(null);
   const watchNoteForm = useDetachFocusFallback(() => {
     const annotate = annotateButton.current;
     if (annotate?.isConnected && !annotate.disabled) { annotate.focus({ preventScroll: true }); return; }
     const brush = brushToggle.current;
     if (brush?.isConnected && !brush.disabled) { brush.focus({ preventScroll: true }); return; }
-    if (frameRef.current?.isConnected) focusChartPlot(frameRef.current);
+    if (frameRef.current?.isConnected && focusChartPlot(frameRef.current)) return;
+    const table = tableToggle.current;
+    if (table?.isConnected && !table.disabled) table.focus({ preventScroll: true });
   });
   const returnFromConfirmation = useRef<(() => boolean) | undefined>(undefined);
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
@@ -766,7 +768,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const equalIds = useMemo(() => showExtremes ? equalSeriesIds(realSeries, isPointSelectable) : undefined, [showExtremes, realSeries, isPointSelectable]);
   const {
     pointKeys, points, canSelectPoint, pointControls, pointToolsInMore, setSelectedPointKey, selectedPointKeys,
-    chosenPoints, selectedPoint, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
+    chosenPoints, selectedPoint, pointChosen, choosePoint, actionsFor, selectedActions, noActions, resetPointSelection,
   } = useFramePointSelection({
     pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId: p.chartId, xType,
     activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, markSelection: p.markSelection,
@@ -1650,7 +1652,36 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   });
   const gestureHint = direct && !brushMode ? m('chartDirectHint') : brushGestureHint;
   const annotateNote = !previewMode && showAnnotate ? annotateReason : undefined;
-  const hints = [gestureHint, fit?.hints === 0 && annotateNote];
+  const hasChosenPointLine = !previewMode && !selection && chosenPoints.length > 0;
+  const extraSummaryHints: ReactNode[] = [];
+  if (!previewMode && showSummary && fit?.extra === false) {
+    const nothingChosen = !pointChosen && !selection && drawnActive === null;
+    if (!nothingChosen) {
+      if (drawnActive !== null && (!!selection || hasChosenPointLine)) extraSummaryHints.push(`${m('chartActiveRow')}: ${labelOf(drawnActive)}`);
+      if ((rowGroups || statusEnabled) && selectedPoint && (!!selection || hasChosenPointLine || drawnActive !== null)) {
+        const st = resolvedStatus(selectedPoint);
+        const seriesName = allSeries.find(s => s.id === selectedPoint.seriesId)?.name;
+        extraSummaryHints.push(`${labelOf(selectedPoint.x)} · ${seriesName ?? ''}${st ? `: ${st.label}${st.reason ? ` (${st.reason})` : ''}` : ''}`);
+      }
+      const bText = bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) ? boundText(bounds, selectedPoint.x, readBound) : '';
+      if (bText) extraSummaryHints.push(m('chartCurrentBounds', { bounds: bText }));
+      if (selectedSeries && equalIds?.has(selectedSeries.id)) extraSummaryHints.push(`${selectedSeries.name}: ${allEqualText}`);
+      if (selectedSeries && selectedExtremes) extraSummaryHints.push(`${selectedSeries.name}: ${m('chartMin')} ${xType === 'time' ? labelOf(selectedExtremes.min.x) : selectedExtremes.min.x} ${valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · ${m('chartMax')} ${xType === 'time' ? labelOf(selectedExtremes.max.x) : selectedExtremes.max.x} ${valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}`);
+      if (selection && selectionCounts.length > 0) {
+        const stats = selectionCounts.map(c => `${c.s.name}: n=${c.n}${c.avg !== null && c.max !== null ? ` · avg ${valueWithUnit(averageOf(c.s)(c.avg), unitOf(c.s))} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}` : ''}`);
+        if (selectionCounts.every(c => c.n === 0)) stats.push(m('chartNoValuesInRange'));
+        extraSummaryHints.push(stats.join(' · '));
+      }
+    }
+    if (omittedAnnotations > 0) extraSummaryHints.push(m('chartAnnotationsOmitted', { count: omittedAnnotations }));
+    if (annotations.length > 0 && editor.pendingDelete === null) {
+      for (const a of annotations) {
+        const span = xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`;
+        extraSummaryHints.push(`${span}: ${a.text}`);
+      }
+    }
+  }
+  const hints: (ReactNode | false | undefined)[] = [gestureHint, fit?.hints === 0 && annotateNote, ...extraSummaryHints];
   const inlineHeading = zoomOnly ? <div className="min-w-0">
     <h3 id={titleId} className="t-card-title">{p.title}</h3>
     {p.legendCaption != null && <div className="t-caption">{p.legendCaption}</div>}
@@ -1693,7 +1724,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     compare={canCompare && <Button type="button" variant={chartToolVariant(compactTools, compare)} size={toolbarButtonSize} aria-label={m('chartCompare')} title={m('chartCompare')} aria-pressed={compare} disabled={priorResult} onClick={toggleCompare}><GitCompare className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartCompare')}</span>}</Button>}
     annotate={showAnnotate && <Button type="button" ref={annotateButton} variant={chartToolVariant(compactTools)} size={toolbarButtonSize} aria-label={m('chartAnnotate')} aria-describedby={annotateReason ? annotateReasonId : undefined} disabled={!selection || !!annotateReason}
       title={annotateReason ?? (selection ? m('chartAnnotate') : m('chartAnnotateBrushFirst'))} onClick={editor.openEditor}><MessageSquarePlus className="size-3.5" aria-hidden />{!compactTools && <span className="t-chart-tool">{m('chartAnnotate')}</span>}</Button>}
-    table={zoomOnly && !docked ? undefined : { shown: showTable, toggle: () => setShowTable(open => !open) }}
+    table={zoomOnly && !docked ? undefined : { shown: showTable, toggle: () => setShowTable(open => !open), buttonRef: tableToggle }}
     exportCsv={canExport ? exportCsv : undefined}
     exportDisabled={priorResult}
     exportTools={canExport && <>
@@ -1794,7 +1825,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}
     {!previewMode && showSummary && <FrameSummary actionsRef={dragActions} summaryFocusable={summaryFocusable} quietSummary={quietSummary} compactChrome={compactChrome}
-      quietRest={quietRest} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
+      quietRest={quietRest} fit={fit} pointChosen={pointChosen} hasChosenPointLine={hasChosenPointLine} preview={preview} drawnActive={drawnActive} labelOf={labelOf} rowGroups={rowGroups}
       statusEnabled={statusEnabled} selectedPoint={selectedPoint} allSeries={allSeries} resolvedStatus={resolvedStatus}
       bounds={bounds} previousIds={previousIds} readBound={readBound} selectedSeries={selectedSeries} equalIds={equalIds}
       allEqualText={allEqualText} selectedExtremes={selectedExtremes} fmtOf={fmtOf} averageOf={averageOf} unitOf={unitOf} selection={selection}

@@ -26,9 +26,9 @@
 
 - 차트 기본 글자는 12px이며 축 라벨·축 이름과 마크 안 값 라벨은 12px 이상이다. [작은 다중 차트의 상태 기호 예외](../../../packages/sdk/components/src/chart/DESIGN.md#rule-chart-status-glyph)를 따른다.
 - 격자: 값 축에만 1px(`chart-grid`), 산점도만 양축(히트맵 제외). 오른축은 왼격자에 맞춘다. 기준선 이름이 눈금과 같으면 빼고, 한계선 축은 눈금에서 끝난다.
-- 축: 값 축 선 없음. 행 축에서 높이가 모자라 빠진 행 이름 자리에는 축 선 색 4px 눈금을 둔다(이름이 있는 행은 없음). 기준선은 `border-control`, 음수 막대는 가장자리에 두고 0 좌표 유지.
-- 막대·상자: 세로·파레토(엔진 1px 칸 바닥)·상자 65%·최대 64px(`columnMaxWidth`), 가로·Top N·테마 40px(`barMaxWidth`), 간격 35%·12%. 바깥 끝만 `barRadius`. 맞닿은 SDK 누적·히스토그램(직각)은 6px 이상 경계에 카드색 1px(`pieceGap`)을 덮고 도형·클릭·테두리 유지. 비누적·레인·Top N·파레토의 0과 2px 미만 값은 기준선에 2px로 그린다(클릭·선택·상태 공유). `null`은 1px 점선 칸(`text-muted`, 최대 14px, 비클릭), 기록 없음은 빈자리. 누적(백분율 포함)은 그려진 조각이 없을 때만 전부 0이면 중립 2px 선, 유한 값 없이 `null`이면 점선 칸 하나.
-- 도넛: 직각(`donutRadius: 0`), 맞닿는 호 6px 이상 1px 비움. 옆 범례가 있으면 고리와 범례를 함께 가운데 배치.
+- 축: 값 축 선 없음. 행 축에서 높이가 모자라 빠진 행 이름 자리에는 축 선 색 4px 눈금(이름이 있는 행은 없음). 기준선은 `border-control`, 음수 막대는 가장자리에 두고 0 좌표 유지.
+- 막대·상자: 세로·파레토(엔진 1px 칸 바닥)·상자 65%·최대 64px(`columnMaxWidth`), 가로·Top N·테마 40px(`barMaxWidth`), 간격 35%·12%. 바깥 끝만 `barRadius`. 맞닿은 SDK 누적·히스토그램(직각)은 6px 이상 경계에 카드색 1px(`pieceGap`)을 덮고 도형·클릭·테두리 유지. 비누적·레인·Top N·파레토의 0과 2px 미만 값은 기준선에 2px(클릭·선택·상태 공유). 막대 `null`은 1px 점선 칸(`text-muted`, 최대 14px, 비클릭), 기록 없음은 빈자리. 상자그림 `null` 그룹은 상자 폭 점선 칸(`chart-no-data`·`chart-no-data-pattern`·`nullBoxDash`, 비클릭)을 «미측정» 둘레에 그리고 자리가 없으면 칸만 남김. 누적(백분율 포함)은 그려진 조각이 없을 때만 전부 0이면 중립 2px 선, 유한 값 없이 `null`이면 점선 칸 하나.
+- 도넛: 직각(`donutRadius: 0`), 맞닿는 호 6px 이상 1px 비움. 옆 범례는 고리와 함께 가운데 배치.
 - `LaneTimeline`과 `OrderedIntervalTrack`은 행 높이의 10%(`CHART_MARKS.timelineRowGapRatio`)만큼 행 사이를 띄운다. 구간 띠의 모서리 반경은 2px(`CHART_MARKS.timelineRadius`)이다. 시간과 순서의 양 끝은 같은 좌표에 두며 맞닿거나 잘린 끝에는 반경을 적용하지 않는다. 좁거나 밀도가 높은 마크는 반경을 생략한다. `separateRows`를 선언한 LaneTimeline은 기존 간격을 쓴다.
 - 순서 구간 트랙은 `미수신` 글자와 좌우 4px씩의 여백(`CHART_MARKS.timelineGapLabelPadding`)이 들어가는 구간이 있으면 축 주석 아래에 높이 20px(`CHART_MARKS.timelineGapLabelRowHeight`)의 행을 추가한다. 미수신 구간의 음영은 이 행까지 이어진다. 글자가 들어가는 구간은 왼쪽에서 4px 띄우고, 행 아래에서 4px 위에 글자 기준선을 맞춘다. 구간의 시작과 끝은 접근 가능한 요약과 표에서 읽을 수 있다.
 - 시간 눈금 글자: `AnalysisChartFrame`의 시간 축(`xType: 'time'`)과 열이 시각인 히트맵(`HeatmapSpec.xType: 'time'`)은 한 규칙(`chartTimeLabels.ts`의 `timeTickLabel`)으로 적는다. `OrderedIntervalTrack`의 눈금은 [§16.9](16-09-orderedintervaltrack.md)를 따른다. `LaneTimeline`의 눈금은 [§16.8](16-08-topn-lane-timelines.md)을 따르며, 하루 이상 간격에서도 아래 표의 «일·주» 행 대신 «하루 미만» 행으로 적는다. 바로 앞에 그린 눈금과 견주므로 자정에 눈금이 없어도 바뀐 날짜가 보인다. 글자는 한국어와 영어가 같다.
@@ -41,10 +41,10 @@
 
   표의 행은 그린 눈금으로 정한다. 눈금의 시각이 서로 다르거나 같은 날의 눈금이 둘이면 시각을 적는다. «월»은 달이 다 다르고 날짜가 모두 같거나 모두 말일일 때만 쓴다. 눈금이 하나면 축의 모든 값으로 정하고, 값도 하나면 자정만 날짜로 적는다. 초는 0초가 아닌 눈금을 그릴 때만 적는다. 날짜가 붙은 글자까지 들어가는 간격을 엔진이 그리는 폭에서 고른다. 툴팁 머리글과 표는 전체 날짜와 시각을 유지한다.
 - 히트맵의 시간 열: `HeatmapSpec.xType?: 'category' | 'time'`(기본 `category`). `time`이면 `xLabels`를 오름차순 벽시계 시각(`YYYY-MM-DD`, 또는 ` HH:mm`·` HH:mm:ss`를 붙인 꼴, 공백 대신 `T`도 가능)으로 읽어 축에만 위 규칙을 적용한다. 그릴 때마다 그 폭에 맞춰 열을 솎으며, 고정된 열 축도 같은 글자를 쓴다. 툴팁·표·선택 요약·콜백은 받은 이름을 그대로 쓴다. 시각이 아니거나 순서가 어긋난 이름이 하나라도 있으면 진단을 남기고 모두 받은 대로 적는다. `category`에서는 글자를 보고 날짜로 추측하지 않는다.
-- 모든 범례는 `ChartLegendSample` 하나를 쓴다. 사각형·원·점선 칸·상태 기호·꺾쇠는 12px, 선은 24×12px(한계 점선 대시 2개 이상), 글자는 모든 크롬에서 12px. 채움 반경 2px(`legendSwatchRadius`), Frame 막대는 계열 선색 2px 테두리(`chart-remainder`는 `border-control`), 히트맵은 칸 인코딩. 미측정·데이터 없음 견본은 그려진 자리가 있을 때만 둔다.
-- 차트 도움말은 카드 제목과 같은 왼쪽 여백을 쓴다. 축 이름이 있는 세로 막대·파레토는 플롯 위 32px(`barAxisNameTop`), 막대가 없으면 27px(`axisNameTop`) 여백에 이름을 둔다.
-- 선: 2px, 점선·파선(비교·이전 기간) 1.5px. 점은 12개까지 그리고 넘으면 hover 때만 그린다(markPoint가 있거나 선택한 지점이 있는 시리즈는 유지). 보이는 시리즈가 실선 하나뿐이고 막대가 없으면 아래를 불투명도 0.09로 채운다.
-- 막대 안 값 라벨 색은 채움 위 4.5:1을 넘는 쪽(`segmentLabelStyle`)이다.
+- 모든 범례는 `ChartLegendSample` 하나를 쓴다. 사각형·원·점선 칸·상태 기호·꺾쇠는 12px, 선은 24×12px(한계 대시 2개 이상), 글자는 12px. 반경 2px(`legendSwatchRadius`), Frame 막대는 계열 선색 2px 테두리(`chart-remainder`는 `border-control`), 히트맵은 칸 인코딩. 미측정·데이터 없음 견본은 그려진 자리가 있을 때만 둔다.
+- 도움말은 카드 제목과 같은 왼쪽 여백. 축 이름이 있는 세로 막대·파레토는 플롯 위 32px(`barAxisNameTop`), 막대 없으면 27px(`axisNameTop`).
+- 선: 2px, 점선·파선(비교·이전 기간) 1.5px. 점은 12개까지 그리고 넘으면 hover 때만(markPoint·선택 지점 시리즈 유지). 실선 하나뿐이고 막대 없으면 아래 불투명도 0.09 채움.
+- 막대 안 값 라벨 색은 채움 위 4.5:1 이상(`segmentLabelStyle`).
 - 축 끊김: `AnalysisChartFrame.vertical.yFit` 선 차트의 값 축이 0에 닿지 않으면, 범주 기준선 시작점에 빗금 두 줄(`border-control`, 바탕은 카드 면)을 그린다. 모든 값이 0보다 크면 아래쪽, 모두 0보다 작으면 위쪽이다. 0이 축 범위 안이면 그리지 않는다. 범위는 ECharts가 그린 축에서 읽는다. 막대 수량 축은 늘 0에서 시작한다.
 - 높이 단계(`CHART_HEIGHTS`): compact 200px, regular 280px(`AnalysisChart`, `sankey`는 한 열의 노드 8개에 라벨 한 줄씩 들어가도록 hero 높이)·260px(`AnalysisChartFrame`), hero 360px, fill은 [채움 높이](16-03-fill-height.md#채움-높이-fillmin)를 따른다. 행 기반 차트(`topNBar`, `rowPitch` 가로 막대)는 행 수만큼 자라며 `topNBar` 기본 행은 28px이다.
 - hover: 올린 계열만 강조한다 — 선은 1px 굵어지고, Chart Frame 막대는 계열 선색 1px 테두리를 얻는다. 나머지 계열은 기본으로 흐리지 않는다. 흐림을 켠 차트(`emphasisFocus: 'series'`)의 나머지 계열은 불투명도 0.3이다(ECharts 기본 0.1 대신). 흐림을 켠 차트에서도 선택한 막대는 불투명도 1을 유지한다. 선택·행 강조·최소/최대·상태 테두리가 있는 막대는 hover 때도 그 테두리를 유지한다.

@@ -13,9 +13,10 @@ import type { ChartStatus } from './chartStatus';
 import { ChartStatusText } from './ChartStatusText';
 import type { AnnotationEditor } from './useAnnotationEditor';
 import type { Selection, useChartRange } from './useChartRange';
+import { fillPart, type PanelShown } from './usePanelFit';
 
 /** The statistics are the only part of the footer that scrolls; they take a tab stop only while they do. */
-function SelectionStats({ label, children }: { label: string; children: ReactNode }) {
+function SelectionStats({ label, extra = false, hidden = false, children }: { label: string; extra?: boolean; hidden?: boolean; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [scrolls, setScrolls] = useState(false);
   useLayoutEffect(() => {
@@ -28,7 +29,7 @@ function SelectionStats({ label, children }: { label: string; children: ReactNod
     observer.observe(element);
     return () => observer.disconnect();
   }, [children]);
-  return <div ref={box} role="group" aria-label={label} tabIndex={scrolls ? 0 : undefined}
+  return <div ref={box} {...(extra && fillPart('extra'))} hidden={hidden} role="group" aria-label={label} tabIndex={scrolls ? 0 : undefined}
     className="flex max-h-16 min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto scrollbar-panel focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus-ring">{children}</div>;
 }
 
@@ -36,7 +37,7 @@ function SelectionStats({ label, children }: { label: string; children: ReactNod
 const SUMMARY_TEXT = 'w-max max-w-full wrap-break-word tabular';
 
 export function FrameSummary({
-  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, preview, drawnActive, labelOf, rowGroups,
+  actionsRef, summaryFocusable, quietSummary, compactChrome, quietRest, fit, pointChosen, hasChosenPointLine, preview, drawnActive, labelOf, rowGroups,
   statusEnabled, selectedPoint, allSeries, resolvedStatus, bounds, previousIds, readBound, selectedSeries,
   equalIds, allEqualText, selectedExtremes, fmtOf, averageOf, unitOf, selection, xType, fmt, selectionCounts, nextAnalysis,
   rangeEditorOpen, quickRanges, annotateRange, applyRange, extraSelectionActions, clearSelection, clipNotice,
@@ -48,6 +49,9 @@ export function FrameSummary({
   quietSummary: boolean;
   compactChrome: boolean;
   quietRest: boolean;
+  fit: PanelShown | null;
+  pointChosen: boolean;
+  hasChosenPointLine: boolean;
   preview: Selection | null;
   drawnActive: string | null;
   labelOf: (x: string) => string;
@@ -92,27 +96,40 @@ export function FrameSummary({
 }) {
   const { note, closeEditor, annotations } = editor;
   const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
-  return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
+  const nothingChosen = !pointChosen && !selection && drawnActive === null;
+  const workInHand = !!preview || (canAnnotate && note !== null && !!selection) || !!clipNotice || annotationAlert || editor.pendingDelete !== null;
+  const hasNotes = omittedAnnotations > 0 || annotations.length > 0;
+  const dropQuiet = fit?.quiet === false;
+  const dropExtra = fit?.extra === false;
+  const wholeQuiet = nothingChosen && !workInHand && !hasNotes;
+  const activeRowIsExtra = !!selection || hasChosenPointLine;
+  const pointDetailIsExtra = !nothingChosen && (!!selection || hasChosenPointLine || drawnActive !== null);
+  const extraPointLines = !nothingChosen;
+  const quietLineProps = nothingChosen && !wholeQuiet ? fillPart('quiet') : undefined;
+  const hideQuietLine = nothingChosen && !wholeQuiet && dropQuiet;
+  const boundsLine = bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) ? boundText(bounds, selectedPoint.x, readBound) : '';
+  return <section {...(wholeQuiet && fillPart('quiet'))} tabIndex={summaryFocusable && !(wholeQuiet && dropQuiet) ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
     quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
+    wholeQuiet && dropQuiet && 'sr-only',
     // With a selection the statistics and the note list cap themselves, so the actions are never behind this section's own scroll (#4522).
     compactChrome && note === null && !preview && !selection && 'max-h-16',
     'break-keep',
   )}>
-    {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
-    {(rowGroups || statusEnabled) && selectedPoint && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{pointStatus && <>: <ChartStatusText status={pointStatus} /></>}</p>}
-    {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, readBound) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, readBound) })}</p>}
-    {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
-    {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
+    {drawnActive !== null && <p {...(activeRowIsExtra && fillPart('extra'))} hidden={activeRowIsExtra && dropExtra} className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
+    {(rowGroups || statusEnabled) && selectedPoint && <p {...(pointDetailIsExtra ? fillPart('extra') : quietLineProps)} hidden={pointDetailIsExtra && dropExtra} className={quietSummary || hideQuietLine ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{pointStatus && <>: <ChartStatusText status={pointStatus} /></>}</p>}
+    {boundsLine && <p {...(extraPointLines ? fillPart('extra') : quietLineProps)} hidden={extraPointLines && dropExtra} className={quietSummary || hideQuietLine ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundsLine })}</p>}
+    {selectedSeries && equalIds?.has(selectedSeries.id) && <p {...(extraPointLines ? fillPart('extra') : quietLineProps)} hidden={extraPointLines && dropExtra} className={hideQuietLine ? 'sr-only' : 'mb-1 tabular'}>{selectedSeries.name}: {allEqualText}</p>}
+    {selectedSeries && selectedExtremes && <p {...(extraPointLines ? fillPart('extra') : quietLineProps)} hidden={extraPointLines && dropExtra} className={hideQuietLine ? 'sr-only' : 'mb-1 tabular'}>
       {selectedSeries.name}: {m('chartMin')} {xType === 'time' ? labelOf(selectedExtremes.min.x) : selectedExtremes.min.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · {m('chartMax')} {xType === 'time' ? labelOf(selectedExtremes.max.x) : selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
     </p>}
-    {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
+    {selection && <div data-reveal-x {...(selectionCounts.length > 0 && fillPart('extra-host'))} className="flex flex-wrap items-start gap-2 py-0.5">
       {/* Its basis is the longest item's full line: the stats move to a second line first, then the actions, then a line wraps in place (#4522). */}
       <div className="flex min-w-0 flex-1 basis-[min-content] flex-wrap items-center gap-x-2 gap-y-0.5 py-1">
         <span className={cn(SUMMARY_TEXT, 'font-semibold')}>{t('selectedRange')}: {xType === 'time'
           ? <><span className="whitespace-nowrap">{fmt(selection.from)} –</span> <span className="whitespace-nowrap">{fmt(selection.to)}</span></>
           : `${labelOf(selection.from)} – ${labelOf(selection.to)}`}</span>
-        {selectionCounts.length > 0 && <SelectionStats label={t('selectedRange')}>
+        {selectionCounts.length > 0 && <SelectionStats label={t('selectedRange')} extra hidden={dropExtra}>
           {selectionCounts.map(c => <span key={c.s.id} className={cn(SUMMARY_TEXT, 'text-text-secondary')}>{c.s.name}: n={c.n}{c.avg !== null && c.max !== null && ` · avg ${valueWithUnit(averageOf(c.s)(c.avg), unitOf(c.s))} · max ${valueWithUnit(fmtOf(c.s)(c.max), unitOf(c.s))}`}</span>)}
           {selectionCounts.every(c => c.n === 0) && <span className="text-text-secondary">{m('chartNoValuesInRange')}</span>}
         </SelectionStats>}
@@ -133,8 +150,8 @@ export function FrameSummary({
       {m('chartAnnotationsLoadError')}
       <Button size="toolbar" variant="ghost" onClick={editor.refetch}>{t('retry')}</Button>
     </p>}
-    {omittedAnnotations > 0 && <p className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
-    {annotations.length > 0 && <ul className={cn('mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', compactChrome && selection && note === null && !preview && 'max-h-16 overflow-y-auto')}>
+    {omittedAnnotations > 0 && <p {...fillPart('extra')} hidden={dropExtra} className="mt-2 text-tiny text-text-secondary">{m('chartAnnotationsOmitted', { count: omittedAnnotations })}</p>}
+    {annotations.length > 0 && <ul {...(editor.pendingDelete === null && fillPart('extra'))} hidden={editor.pendingDelete === null && dropExtra} className={cn('mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', compactChrome && selection && note === null && !preview && 'max-h-16 overflow-y-auto')}>
       {annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
         {!priorResult && a.mine && (editor.pendingDelete === a.id
           ? <div role="group" aria-label={m('chartAnnotationDeleteConfirmGroup', { text: a.text })} className="ml-2 inline-flex items-center gap-1" onFocus={() => { editor.focusOnConfirm.current = true; }} onBlur={e => {

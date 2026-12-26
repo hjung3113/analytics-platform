@@ -36,9 +36,9 @@ export function ChartZoomButton({ label, icon: Icon, onClick, disabled = false, 
   return <Button size="icon-xs" variant="ghost" aria-label={label} title={described ? reason : label} aria-describedby={described} disabled={disabled} onClick={onClick}><Icon className="size-3.5" aria-hidden /></Button>;
 }
 
-/** `hints`: how to use the chart, one paragraph each. */
-export function chartDescriptionContent(description: ReactNode, hints: readonly (string | false | undefined)[]) {
-  const lines = hints.filter(hint => !!hint);
+/** `hints`: how to use the chart (or extra selection details in a low panel), one block each. */
+export function chartDescriptionContent(description: ReactNode, hints: readonly (ReactNode | false | undefined)[]) {
+  const lines = hints.filter(hint => hint !== false && hint !== undefined && hint !== null && hint !== '');
   if (!lines.length) return description;
   return <>
     {description && <div>{description}</div>}
@@ -46,7 +46,7 @@ export function chartDescriptionContent(description: ReactNode, hints: readonly 
   </>;
 }
 
-export function ChartHeading({ titleId, title, description, hints = [], descriptionId, metricVersion, compact = false, hideTitle = false }: { hideTitle?: boolean; titleId: string; title: ReactNode; description?: ReactNode; hints?: readonly (string | false | undefined)[]; descriptionId?: string; metricVersion?: string; compact?: boolean }) {
+export function ChartHeading({ titleId, title, description, hints = [], descriptionId, metricVersion, compact = false, hideTitle = false }: { hideTitle?: boolean; titleId: string; title: ReactNode; description?: ReactNode; hints?: readonly (ReactNode | false | undefined)[]; descriptionId?: string; metricVersion?: string; compact?: boolean }) {
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const [infoFocused, setInfoFocused] = useState(false);
@@ -99,10 +99,11 @@ export function ChartLegendLayout({ enabled, row = true, keys: named = true, pla
   if (!enabled) return <>{children}</>;
   const side = placement === 'side';
   const centerSide = side && round && row;
-  const cut = side ? undefined : fit?.cut;
-  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? 'flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2 py-1 [scrollbar-gutter:stable] [&>*]:shrink-0' : 'flex max-h-20 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto whitespace-nowrap px-2 py-1', side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
+  const fittedLegend = fit != null;
+  const cut = fit?.cut;
+  const list = <div {...fillPart(side ? 'side' : 'legend')} tabIndex={named ? 0 : undefined} role={named ? 'group' : undefined} aria-label={named ? m('chartLegend') : undefined} className={cn('t-caption', !side && !fitted && 'shrink-0', side ? cn('flex min-h-0 flex-1 flex-col gap-1 overflow-x-hidden px-2 py-1 [&>*]:shrink-0', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto [scrollbar-gutter:stable]') : cn('flex max-h-20 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 whitespace-nowrap px-2 py-1', fittedLegend ? 'overflow-hidden' : 'overflow-y-auto'), side && fitted && 'basis-0', !side && fitted && 'min-h-6 shrink', cut && 'relative overflow-hidden [&_[data-legend-hidden]]:invisible')}
     // eslint-disable-next-line shadcn/no-inline-styles -- the height of the lines that the panel has room for
-    style={cut && { height: cut.height, maxHeight: 'none' }}>
+    style={cut && (side ? { maxHeight: 'none' } : { height: cut.height, maxHeight: 'none' })}>
     {legend}
     {caption && <span className="min-w-0 max-w-56 truncate text-text-muted" title={typeof caption === 'string' ? caption : undefined}>{caption}</span>}
     {cut && <Popover>
