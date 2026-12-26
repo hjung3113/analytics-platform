@@ -2,7 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, Input } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { SegmentedRadio } from '../RadioGroup';
 import { QueuePanel } from './ApprovalQueue';
 import { ViewDetail, ViewRow, leaveDetail, rowHasReason, useRowElements, useVanishedLayers, type LeaveDetail } from './ViewParts';
@@ -52,7 +52,7 @@ export function ViewManagement(props: ViewManagementProps) {
 
 function Body({ leave, entries, requests, diagnoses, currentUserId, initialFilter = 'all', onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: ViewManagementProps & { leave: LeaveDetail }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const formatTime = suppliedFormatTime ?? formatListTime;
   const [filter, setFilter] = useState<ViewManagementFilter>(initialFilter);
   const [query, setQuery] = useState('');

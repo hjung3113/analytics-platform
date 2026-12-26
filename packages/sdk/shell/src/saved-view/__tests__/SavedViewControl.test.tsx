@@ -3892,5 +3892,11 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 1, panels: edited }));
     await waitFor(() => expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull());
+    // Next direct save asks nothing and writes the next version.
+    act(() => { platform.setGlobal({ from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }); });
+    await waitFor(() => expect(document.body.style.pointerEvents).not.toBe('none'));
+    await press();
+    await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: L1.version + 2, panels: edited }));
+    expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
   }, 15_000);
 });

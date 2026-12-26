@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuViewPanels, type SavedViewEntry, type SavedViewSupport, type TableViewState } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport } from '../../index';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, type UnsavedPanels } from '../../index';
 import { PaneScreenProvider, useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, useTabKey, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
@@ -1843,6 +1843,216 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         if (how === 'same-screen pick') expect(result).toEqual({ ok: false, reason: 'conflict', code: 'newer-copy' });
         else expect(result).toEqual({ ok: false, reason: 'unavailable' });
         expect([store.calls.length, storedQ(store), storedPanels(store)]).toEqual([beforeCalls, '1', 1]);
+      });
+
+      it('FIX3 C1: a vacated panel slot still asks for a captured overwrite whose patch writes panels', async () => {
+        const store = await mount();
+        await move(() => { shown.make(Y); });
+        await edit('8');
+        const held = holdWrites(store);
+        press();
+        await held.store();
+        await edit('9');
+        await open('b', at('2'));
+        outlet = false;
+        await show('a', at('9'));
+        panelsWait = true;
+        outlet = true;
+        await move(() => { redraw(); });
+        await held.land();
+        held.free();
+        // Start save while the slot is registered (captures panels = null), then unregister slot before evaluating overwrite.
+        const started = views.startSave();
+        outlet = false;
+        await move(() => { redraw(); });
+        const over = started.overwrite();
+        expect(over.loss?.newerCopy?.version).toBe(2);
+        const beforeCalls = store.calls.length;
+        let result!: Awaited<ReturnType<typeof over.save>>;
+        await act(async () => { result = await over.save(); });
+        outlet = true;
+        expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict' }, beforeCalls, 2]);
+      });
+
+      it('FIX3 C2: a replacement handover voids an earlier consent even after the replacement has already settled, while the same handover settling keeps it valid', async () => {
+        const store = createFakeSavedViewStore([view(menuId)]);
+        panelsWait = true;
+        draw(store, at('1'));
+        await waitFor(() => expect(views.status).toBe('ready'));
+        await quiet();
+        await pick('chart');
+        await edit('8');
+        const over = views.startSave().overwrite();
+        expect(over.loss?.newerCopy?.version).toBe(1);
+        // Repick the same view (creates replacement handover H2) AND let H2 settle before answering the original prompt.
+        await pick('chart');
+        await move(() => { arrivePanels(); });
+        const beforeCalls = store.calls.length;
+        let result!: Awaited<ReturnType<typeof over.save>>;
+        await act(async () => { result = await over.save({ confirmedVersion: 1 }); });
+        await quiet();
+        expect([result, store.calls.length, storedPanels(store)]).toEqual([{ ok: false, reason: 'conflict', code: 'newer-copy' }, beforeCalls, 1]);
+
+        // Contrast: when the SAME handover H settles before answering, the consent remains valid.
+        await move(() => { shown.make(null); });
+        panelsWait = true;
+        await pick('chart');
+        await edit('7');
+        const sameOver = views.startSave().overwrite();
+        expect(sameOver.loss?.newerCopy?.version).toBe(1);
+        await move(() => { arrivePanels(); });
+        await act(async () => { result = await sameOver.save({ confirmedVersion: 1 }); });
+        await quiet();
+        expect([result.ok, storedQ(store)]).toEqual([true, '7']);
+      });
+
+      it.each([
+        ['saveAs', 'saveAs'],
+        ['overwrite', 'saveAs'],
+        ['saveAs', 'overwrite'],
+      ] as const)('FIX3 B (%s -> %s): Table B save answer ordering across view IDs (hidden, returned, same mount, newer refused, edited after)', async (first, second) => {
+        // Dedicated tab-work-backed page so panels keep their `lifetime` across tab switches just like `useWorkspacePanels`.
+        type KeptPanels = { value: MenuViewPanels | null; lifetime: object; viewId: string | null; heldBy: string | null; stored: MenuViewPanels | null };
+        let keptCtrl!: { edit: (next: MenuViewPanels | null) => void; state: () => KeptPanels };
+        function KeptPage() {
+          const work = useTabWork<KeptPanels>();
+          const [st, setSt] = useState<KeptPanels>(() => work?.left ?? { value: null, lifetime: {}, viewId: null, heldBy: null, stored: null });
+          const stRef = useRef(st);
+          const unsaved: UnsavedPanels | null = st.value !== null && JSON.stringify(st.value) !== JSON.stringify(st.stored) ? 'costly' : null;
+          const keep = (next: KeptPanels) => {
+            stRef.current = next;
+            const u = next.value !== null && JSON.stringify(next.value) !== JSON.stringify(next.stored);
+            work?.keep(next, u);
+          };
+          useLayoutEffect(() => { keep(st); });
+          keptCtrl = {
+            edit: next => { const u = { ...stRef.current, value: next }; setSt(u); keep(u); },
+            state: () => stRef.current,
+          };
+          useSavedViewPanels({
+            value: st.value,
+            lifetime: st.lifetime,
+            unsaved,
+            staysInTab: true,
+            resumed: () => {
+              const cur = stRef.current;
+              const u = cur.value !== null && JSON.stringify(cur.value) !== JSON.stringify(cur.stored);
+              return work?.left !== undefined && (u || (cur.viewId !== null && cur.heldBy !== null && cur.viewId !== cur.heldBy));
+            },
+            current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
+            onOpen: (outcome, viewId) => {
+              if (outcome === 'unreadable') return;
+              const next: KeptPanels = { value: outcome, lifetime: {}, viewId: viewId ?? null, heldBy: viewId ?? null, stored: outcome };
+              setSt(next); keep(next);
+            },
+            onViewIdChange: (viewId, stored) => {
+              const cur = stRef.current;
+              const next: KeptPanels = stored === undefined
+                ? { ...cur, viewId }
+                : { ...cur, viewId, heldBy: viewId ?? cur.heldBy, stored };
+              setSt(next); keep(next);
+            },
+          });
+          return null;
+        }
+        function KeptFrame() {
+          platform = useHostPlatform();
+          views = useSavedViews();
+          const tab = useTabKey();
+          const m = platform.route!.menu.id;
+          useSavedViewSupport(supports[m]!);
+          return <KeptPage key={JSON.stringify([tab, m])} />;
+        }
+        const runScenario = async (
+          pair: readonly ['saveAs' | 'overwrite', 'saveAs' | 'overwrite'],
+          order: 'newer-first' | 'older-first' | 'newer-refused',
+          where: 'both-hidden' | 'newer-hidden-older-returned' | 'newer-shown-older-hidden' | 'same-mount',
+          editAfter = false,
+        ) => {
+          cleanup();
+          const store = createFakeSavedViewStore([view(menuId)]);
+          window.history.replaceState(null, '', at('1'));
+          render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => signedIn })} registry={registry} savedViews={store} mainTabs><Tabs /><KeptFrame /></PlatformProvider></I18nProvider>);
+          await waitFor(() => expect(views.status).toBe('ready'));
+          await quiet();
+          await pick('chart');
+          const pending: { run: () => Promise<unknown>; fail: () => void }[] = [];
+          const origSave = store.save.bind(store);
+          const origUpdate = store.update.bind(store);
+          vi.spyOn(store, 'save').mockImplementation(draft => new Promise(resolve => {
+            pending.push({ run: async () => resolve(await origSave(draft)), fail: () => resolve({ ok: false, reason: 'unavailable' }) });
+          }));
+          vi.spyOn(store, 'update').mockImplementation((id, patch, opts) => new Promise(resolve => {
+            pending.push({ run: async () => resolve(await origUpdate(id, patch, opts)), fail: () => resolve({ ok: false, reason: 'unavailable' }) });
+          }));
+          const two = charts('chart-1', 'chart-2');
+          const three = charts('chart-1', 'chart-2', 'chart-3');
+          const four = charts('chart-1', 'chart-2', 'chart-3', 'chart-4');
+          const send = (kind: 'saveAs' | 'overwrite', name: string) => {
+            let p!: Promise<unknown>;
+            act(() => { p = kind === 'saveAs' ? views.saveAs({ name, kind: 'menu-view' }) : views.saveToSelected(); });
+            return p;
+          };
+          // Send #1 with `two`
+          await move(() => { keptCtrl.edit(two); });
+          const p1 = send(pair[0], 'copy-1');
+          // For overwrite/overwrite, #1 must not block #2? Actually overwrite/overwrite is serialized per record (`saving`), so only send #2 overwrite if #1 is saveAs.
+          await move(() => { keptCtrl.edit(three); });
+          const p2 = send(pair[1], 'copy-2');
+          if (editAfter) await move(() => { keptCtrl.edit(four); });
+
+          if (where === 'both-hidden' || where === 'newer-hidden-older-returned') await open('b', at('2'));
+          const deliver = async (idx: number, fail = false) => {
+            await act(async () => { if (fail) pending[idx]!.fail(); else await pending[idx]!.run(); });
+            await quiet();
+          };
+
+          if (order === 'newer-first') {
+            await deliver(1);
+            await act(async () => { await p2; });
+            if (where === 'newer-hidden-older-returned') await show('a', at('1'));
+            if (where === 'newer-shown-older-hidden') await open('b', at('2'));
+            await deliver(0);
+            await act(async () => { await p1; });
+            if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
+            // Newer (#2, three) wins; if editAfter (four), panels stay unsaved; otherwise unsavedPanels is null.
+            expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
+            expect(keptCtrl.state().stored).toEqual(three);
+          } else if (order === 'older-first') {
+            await deliver(0);
+            await act(async () => { await p1; });
+            if (where === 'newer-hidden-older-returned') await show('a', at('1'));
+            if (where === 'newer-shown-older-hidden') await open('b', at('2'));
+            await deliver(1);
+            await act(async () => { await p2; });
+            if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
+            expect(views.unsavedPanels).toBe(editAfter ? 'costly' : null);
+            expect(keptCtrl.state().stored).toEqual(three);
+          } else {
+            // Newer refused: older (#1, two) still applies!
+            await deliver(1, true);
+            await act(async () => { await p2; });
+            if (where === 'newer-hidden-older-returned') await show('a', at('1'));
+            if (where === 'newer-shown-older-hidden') await open('b', at('2'));
+            await deliver(0);
+            await act(async () => { await p1; });
+            if (where === 'both-hidden' || where === 'newer-shown-older-hidden') await show('a', at('1'));
+            expect(keptCtrl.state().stored).toEqual(two);
+            expect(views.unsavedPanels).toBe('costly'); // three !== two
+          }
+          // Selection never moves when Save As arrives while hidden or after a tab return.
+          if ((where === 'both-hidden' || where === 'newer-hidden-older-returned') && pair[1] === 'saveAs') expect(views.selected?.view.id).toBe('chart');
+        };
+
+        const pair = [first, second] as const;
+        for (const order of ['newer-first', 'older-first', 'newer-refused'] as const) {
+          for (const where of ['both-hidden', 'newer-hidden-older-returned', 'newer-shown-older-hidden', 'same-mount'] as const) {
+            await runScenario(pair, order, where, false);
+          }
+        }
+        // Panels edited after the later save stay unsaved.
+        await runScenario(pair, 'newer-first', 'both-hidden', true);
+        await runScenario(pair, 'newer-first', 'newer-hidden-older-returned', true);
       });
     });
   });

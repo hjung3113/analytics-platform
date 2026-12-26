@@ -2,14 +2,14 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, ty
 import { canTransition, type DeniedSavedView, type SavedView, type SavedViewEntry, type SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, StatusBadge, Textarea, useFormSurface } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, contentLines, failureText, reasonText, visibilityText } from './text';
 import { APPROVAL_TONE, type ApprovalRequestInfo, type ViewActionOutcome, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
 
 /** Why an entry is out of date or closed, and the way forward; independent of any apply control. */
 export function ReasonPanel({ id, diagnosis, onMigrate }: { id: string; diagnosis: ViewDiagnosis; onMigrate?: (id: string) => void }) {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   return <div className="space-y-2 text-sm" data-reason-panel={id}>
     <ul className="list-disc pl-5">{diagnosis.reasons.map((reason, index) => <li key={index}>{reasonText(reason, tx)}</li>)}</ul>
     {diagnosis.status === 'stale' && (diagnosis.migration
@@ -37,7 +37,7 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
   meta?: string;
 }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const panelId = useId();
   const denied = entry.denied === true;
   const reason: ViewDiagnosis | undefined = denied ? { status: 'denied', reasons: [entry.reason] } : diagnosis;
@@ -91,7 +91,7 @@ export function ViewDetail({ entry, leave, currentUserId, request, diagnosis, pe
   onDone: (kind: 'approve' | 'reject' | 'revoke', name: string) => void;
 }) {
   const { tx, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const { view, capabilities } = entry;
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);

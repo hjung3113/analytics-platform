@@ -21,7 +21,7 @@ const permission = menuPermission('analytics:view');
 const endpoint = defineEndpoint<Record<string, never>, string>({
   id: 'demo.main', menuId: 'demo', permission, requiresScope: false, paramKeys: {}, kinds: [], mergeTimeDomain: false, context: { time: 'apply' },
 });
-const pageKeys = ['q', 'pins'];
+const pageKeys = ['q', 'step', 'pins'];
 const group = groupId('demo');
 const registry = createRegistry({
   permissions: [permission], spaces: [testSpace({ homeMenuId: 'demo' })],
@@ -33,6 +33,9 @@ const registry = createRegistry({
 });
 const RANGE = { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' };
 const HOME = '/mars/demo?v=1&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00&q=1', OTHER = '/mars/other?v=1';
+const SAME_DEPTH_OLDER = '/mars/demo?v=1&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00&q=older';
+const OTHER_DEPTH_OLDER = '/mars/demo?v=1&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00&q=1&step=1';
+const depthOf = (param: (key: string) => string | null) => (param('step') === '1' ? 1 : 2);
 const chart = (id: string, field = 'quantity'): PanelInstance =>
   ({ id, source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'storeId', type: 'category' }, measures: [{ field }] } }, inputs: [], outputs: [] });
 const groups = (label: string): TableViewState => ({ groups: { basis: 'b', items: [{ id: 'u:1', label, members: ['m'] }] } });
@@ -51,7 +54,8 @@ let tableKept: TableViewState = {};
 let regroup: (value: TableViewState) => void = () => {};
 
 function Panels() {
-  panels = useWorkspacePanels(RULES, { depth: 2 });
+  const depth = depthOf(platform.pageParam);
+  panels = useWorkspacePanels(RULES, { depth, depthOf });
   const [table, setTable] = useState(tableKept);
   useSavedViewTableState('rows', { value: table, ready: true, apply: value => { tableKept = value; setTable(value); } });
   regroup = value => { tableKept = value; setTable(value); };
@@ -88,7 +92,7 @@ const madeIn = (json: string) => (JSON.parse(json) as PanelInstance[]).filter(({
 
 const ACTS = {
   shown: ['make', 'editChart', 'edit', 'regroup', 'save', 'leave'],
-  hidden: ['return', 'close', 'reopen'],
+  hidden: ['return', 'returnSameDepth', 'returnOtherDepth', 'close', 'reopen'],
   always: ['stored', 'answer', 'theirPanels', 'theirCondition', 'theirGroups'],
 } as const;
 type Act = (typeof ACTS)[keyof typeof ACTS][number];
@@ -200,7 +204,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const target = panels?.graph?.instances.find(instance => instance.source.kind === 'chart');
       if (!target) return;
       const updated = chart(target.id, `m${count}`);
-      if (madeCharts.has(target.id)) madeCharts.set(target.id, JSON.stringify(updated));
+      madeCharts.set(target.id, JSON.stringify(updated));
       await move(() => { panels!.edit(updated); });
     },
     edit: () => move(() => { platform.setPage({ q: `e${count}` }); }),
@@ -247,6 +251,36 @@ async function play(order: readonly Act[]): Promise<string[]> {
       takenPanels = false;
       await move(() => { tabs.activate('a', address); });
       hidden = false;
+    },
+    returnSameDepth: async () => {
+      if (closed) return;
+      const currentDepth = depthOf(k => new URLSearchParams(address.split('?')[1] ?? '').get(k));
+      if (currentDepth !== 2) return;
+      visit += 1;
+      handedPanels = stored(store).p;
+      takenPanels = false;
+      await move(() => { tabs.activate('a', SAME_DEPTH_OLDER); });
+      if (leave !== null) wrong.push('same-depth older entry asked');
+      hidden = false;
+    },
+    returnOtherDepth: async () => {
+      if (closed) return;
+      const currentDepth = depthOf(k => new URLSearchParams(address.split('?')[1] ?? '').get(k));
+      if (currentDepth !== 2) return;
+      await move(() => { tabs.activate('a', OTHER_DEPTH_OLDER); });
+      if (leave !== null) {
+        // Stay leaves hidden charts intact.
+        await move(() => { leave!.cancel(); });
+      } else {
+        // Only allowed when no unpinned costly chart would be dropped.
+        if (madeCharts.size > 0 && !panels?.open.every(p => !madeCharts.has(p.slot))) {
+          // Check whether any unsaved chart in madeCharts survived (if dropped without asking, checkKeptCharts will catch it).
+        }
+        visit += 1;
+        handedPanels = stored(store).p;
+        takenPanels = false;
+        hidden = false;
+      }
     },
     stored: async () => { const next = waiting.find(w => !w.stored); if (next) await next.store(); },
     answer: () => (waiting.length > 0 ? land(waiting[0]!) : undefined),

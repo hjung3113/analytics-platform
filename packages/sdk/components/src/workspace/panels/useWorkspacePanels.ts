@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
+import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type Pair, type PanelInstance, type Text } from '@ap/contracts';
 import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels, useTabWork } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
@@ -12,6 +12,8 @@ export type PanelStatus = 'ready' | 'pending' | 'denied';
 export interface WorkspacePanelsOptions<F> {
   /** The step of the screen, for panels whose role or lifetime depends on it. */
   depth?: number;
+  /** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
+  depthOf?: (pageParam: (key: string) => string | null) => number | undefined;
   /** What a hold takes now, by input key. `null`: nothing to hold, so no hold is offered. */
   hold?: Readonly<Record<string, AnalysisSelection | null>>;
   /** Names the panels «새 패널» offers in the toolbar, by declared key. A panel without a title is not offered there. */
@@ -122,8 +124,8 @@ interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: b
 export function useWorkspacePanels<P extends PanelRules>(rules: PanelSlotRules<P>, options?: WorkspacePanelsOptions<undefined> & { useFacts?: undefined }): WorkspacePanels<undefined, P>;
 export function useWorkspacePanels<F, P extends PanelRules>(rules: PanelSlotRules<P>, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F, P>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
-  const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
-  const { session, revision, global, route, registry, pageParams, setPage, toast } = usePlatform();
+  const { depth, depthOf, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
+  const { session, revision, global, route, registry, page, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
   // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
@@ -209,19 +211,28 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     });
     return opened;
   };
+  const currentPageKey = canonicalPage(page);
+  const pageKeyRef = useRef(currentPageKey);
+  useLayoutEffect(() => { pageKeyRef.current = currentPageKey; });
   const keepWork = (kept: PanelState, at: PanelNow): boolean => {
     if (!work) return false;
     if (unsavedOf(rules, kept, at, false) !== 'costly') return work.keep(kept, false);
     const settledState = kept.settled ? kept : { ...kept, settled: { query: at.query, depth: at.depth } };
+    const herePageKey = pageKeyRef.current;
     const losesOn = (next: PanelNow) => {
       const after = settle(rules, settledState, next);
       const surviving = new Set(after.entries.map(({ instance: { id } }) => id));
       const dropped = settledState.entries.filter(({ instance: { id } }) => !surviving.has(id));
       return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
     };
-    return work.keep(kept, true, {
-      conditions: losesOn({ ...at, query: `${at.query}\0other` }),
-      page: losesOn({ ...at, depth: (at.depth ?? 0) + 1 }),
+    return work.keep(kept, true, destination => {
+      if (destination === null) {
+        return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: at.depth + 1 }));
+      }
+      const nextDepth = at.depth === undefined ? undefined
+        : depthOf ? depthOf(key => destination.page.find(([k]) => k === key)?.[1] ?? null)
+          : canonicalPage(destination.page) === herePageKey ? at.depth : at.depth + 1;
+      return losesOn({ ...at, query: JSON.stringify(destination.global), depth: nextDepth });
     });
   };
   /** An answer of the saved view, not a gesture. Whether panels that are shown, or that a tab keeps, took it. */
@@ -372,6 +383,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
 }
 
 const unsavedDraft = (graph: MenuViewPanels): MenuViewPanels & { draft: true } => ({ ...graph, draft: true });
+const canonicalPage = (pairs: readonly Pair[]) => JSON.stringify([...pairs].sort(([a], [b]) => a.localeCompare(b)));
 
 /** The page keys a declaration names. */
 function pageKeysOf({ declaration, panels }: PanelSlotRules): string[] {

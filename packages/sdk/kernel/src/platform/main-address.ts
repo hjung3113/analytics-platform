@@ -174,7 +174,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (env) env.usageNav.current.via = via;
   }
 
-  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false } = {}) {
+  function accept(plan: Acceptance, env: AddressEnvironment, { scroll = false, giveUp = false } = {}) {
     if (plan.move.kind === 'traversal') {
       requestFocus(env.pageNavigation, plan.move.focus);
       publishVia('history', env);
@@ -188,6 +188,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     applyMemos(plan.memos, env.originProofs);
     // The stamp was taken from the browser's entry when that was written or arrived at.
     entry = { ...plan.entry, stamp: entry.stamp, ...(plan.move.kind === 'traversal' && { traversed: plan.entry.arrival.generation }) };
+    if (giveUp) env.giveUpWork?.(entry.arrival.url, entry.stamp, entry.arrival.hidden);
     switch (plan.move.kind) {
       case 'traversal':
         env.dropPick();
@@ -313,7 +314,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           // The person agreed to a destination, so a move lands wherever the discard left its tab. A screen's own conditions have none.
           guard.request({ change: plan.change, destination: destination(plan.change, plan.raw, env), via, isCurrent: env.originProofs.isCurrentGeneration, proceed: () => {
             if (request.options.amends && moves !== before) { report('NavMovedUnderWrite'); return; }
-            env.giveUpWork?.(plan.change.to, plan.stamp, plan.hidden);
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
@@ -330,7 +330,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         countMove(plan.shows(written));
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
-        }), env, { scroll: plan.scroll });
+        }), env, { scroll: plan.scroll, giveUp: plan.giveUp });
         plan.onWritten?.();
         return true;
       }
@@ -352,7 +352,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const arrival = planPopArrival(from, { idx, seg, stamp }, arrived, record, { ...env, generation: Symbol() });
         holdStamp(shown);
         countMove('another');
-        accept(arrival, env);
+        accept(arrival, env, { giveUp: plan.giveUp });
         return false;
       }
       case 'compensate': {
@@ -369,7 +369,6 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
           if (!authority() || entry.idx === null) return;
           // The person agreed to a destination, not to a distance. A discard that moved history can have cut a forward one off.
           if (entry.seg !== originSeg || (entry.idx !== originIndex && destinationIndex > originIndex)) return;
-          env.giveUpWork?.(raw, tab, restoreHidden);
           traversal = trackTraversal(traversal, { replaying: destinationIndex });
           try { executeHistory(location, { kind: 'go', delta: destinationIndex - entry.idx }); } catch {
             traversal = trackTraversal(traversal, { replaying: undefined });
@@ -407,7 +406,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         return { kind: 'none' };
       case 'replayed':
         traversal = trackTraversal(traversal, { replaying: undefined });
-        return { kind: 'arrive', idx };
+        return { kind: 'arrive', idx, giveUp: true };
       case 'fresh': {
         const url = location.read() ?? '';
         const from = seen();

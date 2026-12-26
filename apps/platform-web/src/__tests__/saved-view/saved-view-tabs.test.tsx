@@ -416,3 +416,123 @@ it.each(['hw-time', 'configuration'] as const)('MERGE1 4 (%s): first save after 
   await editCondition(4);
   await expectSavedWithoutAsking(4);
 });
+
+it('FIX3 1: same-depth Back (PM1 -> PM2 -> other tab -> Back to PM1) asks nothing and keeps both charts', async () => {
+  await click(control('button', 'PM2 단계로 이동'));
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  await newTab();
+  expect(questions()).toEqual([]);
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect([questions(), new URLSearchParams(window.location.search).get('drillModule'), chartsOnScreen()]).toEqual([[], 'PM1', 2]);
+});
+
+it('FIX3 2: closed background tab reopened from history at a cross-depth entry asks once; Stay leaves it closed and reopenable, Discard lands there', async () => {
+  act(() => { host.setPage({ drillModule: null }); });
+  await settle();
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  await newTab();
+  // Close background tab A via its × button.
+  const closeTab = (index: number) => click(cards()[index]!.parentElement!.querySelector<HTMLElement>('[data-tab-close="true"]')!);
+  await closeTab(0);
+  expect(screen.queryByRole('tablist', { name: '열린 탭' })).toBeNull();
+  // History Back 2 entries to PM1 (cross-depth for tab A).
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('머무르기');
+  expect(screen.queryByRole('tablist', { name: '열린 탭' })).toBeNull();
+  // Undo close restores tab A with both charts.
+  await click(control('button', '실행 취소'));
+  await waitFor(() => { expect(cards()).toHaveLength(2); });
+  await settle();
+  if (cards()[0]!.getAttribute('aria-selected') !== 'true') await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], 2]);
+  // Switch back to tab B, close tab A again, Back to PM1, and Discard.
+  await click(cards()[1]!);
+  await closeTab(0);
+  act(() => { window.history.go(-4); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('변경 버리고 이동');
+  expect([new URLSearchParams(window.location.search).get('drillModule'), chartsOnScreen()]).toEqual(['PM1', 1]);
+});
+
+it('FIX3 2b: closed background tab reopened from history at another menu asks once; Stay keeps it closed and reopenable, Discard lands on the other menu', async () => {
+  // Start at Configuration in tab A, then navigate to HW Time and make an unpinned chart there.
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all'); });
+  await settle();
+  act(() => { host.navigate('/mars/hw-time?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-27T09:00:00&roomNames=PHOTO&moduleType=PM&drillMotion=Pump&drillModule=PM1'); });
+  await settle();
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(1);
+  await newTab();
+  const closeTab = (index: number) => click(cards()[index]!.parentElement!.querySelector<HTMLElement>('[data-tab-close="true"]')!);
+  await closeTab(0);
+  // Back 2 entries to Configuration (another menu in closed tab A).
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('머무르기');
+  expect(screen.queryByRole('tablist', { name: '열린 탭' })).toBeNull();
+  // Undo close brings tab A back with its chart.
+  await click(control('button', '실행 취소'));
+  await waitFor(() => { expect(cards()).toHaveLength(2); });
+  await settle();
+  if (cards()[0]!.getAttribute('aria-selected') !== 'true') await click(cards()[0]!);
+  expect([questions(), chartsOnScreen()]).toEqual([[], 1]);
+  // Close again, Back to Configuration, and Discard.
+  await click(cards()[1]!);
+  await closeTab(0);
+  act(() => { window.history.go(-4); });
+  await settle();
+  expect(questions()).toHaveLength(1);
+  await answer('변경 버리고 이동');
+  expect(window.location.pathname).toBe('/mars/configuration');
+});
+
+it('FIX3 1b: reordered or defaulted query values ask nothing when returning to a hidden tab', async () => {
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  // Push an equivalent URL with reordered query params and omitted v=1, then switch tabs and Back.
+  act(() => {
+    host.navigate('/mars/hw-time?drillModule=PM1&drillMotion=Pump&moduleType=PM&roomNames=PHOTO&to=2026-09-26T09:00:00&from=2026-09-19T09:00:00&scopeId=MEM');
+  });
+  await settle();
+  await newTab();
+  act(() => { window.history.go(-2); });
+  await settle();
+  expect([questions(), chartsOnScreen()]).toEqual([[], 2]);
+});
+
+it('FIX3 3: older Save As reply after newer Save As reply while hidden keeps newer binding and both stored copies', async () => {
+  const pending: { run: () => Promise<unknown> }[] = [];
+  const origSave = store.save.bind(store);
+  vi.spyOn(store, 'save').mockImplementation(draft => new Promise(resolve => {
+    pending.push({ run: async () => resolve(await origSave(draft)) });
+  }));
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(2);
+  let p1!: Promise<unknown>;
+  act(() => { p1 = views.saveAs({ name: 'Copy 1', kind: 'menu-view' }); });
+  await makeChart(false);
+  expect(chartsOnScreen()).toBe(3);
+  let p2!: Promise<unknown>;
+  act(() => { p2 = views.saveAs({ name: 'Copy 2', kind: 'menu-view' }); });
+  await newTab();
+  // Deliver newer (#2) first while A is hidden.
+  await act(async () => { await pending[1]!.run(); await p2; });
+  await settle();
+  const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+  expect(unload()).toBe(false);
+  // Deliver older (#1) second while A is still hidden.
+  await act(async () => { await pending[0]!.run(); await p1; });
+  await settle();
+  expect(unload()).toBe(false);
+  // Return to tab A: all 3 charts present and not unsaved; both copies remain in store.
+  await click(cards()[0]!);
+  expect([questions(), chartsOnScreen(), views.unsavedPanels]).toEqual([[], 3, null]);
+  expect([...store.rows.values()].map(r => r.name)).toEqual(expect.arrayContaining(['Copy 1', 'Copy 2']));
+});

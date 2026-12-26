@@ -21,7 +21,8 @@ import { useMainAddress, type MainTraversal } from './main-address';
 import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 import type { PaneScreen } from './PaneProviders';
-import { EMPTY_ADDRESS, placeAddress, screenName, type EntryPlace, type TabEntry } from './tab-memory';
+import { narrowedGlobal } from '../query/condition-preset';
+import { screenName, type EntryPlace, type TabEntry } from './tab-memory';
 import { besideOf, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
@@ -66,15 +67,16 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   const publishVia = useCallback((via: MainUsageVia | null) => mainAddress.publishVia(via), [mainAddress]);
   const { read: readPick, subscribe: subscribePick, admits: admitsPick, settle: settlePick, drop: dropPick, open: openPick } = useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMenu });
   const tabOwner = useMemo(() => ({ id: historyOwner(location.absoluteUrl('/'), userId), userId }), [location, userId]);
-  /** One function for both asking (`loses`, `giveUp`) and ending (`arrive`): which screens an entry shows or will show, each with its own Scope and address. */
+  /** One function for both asking (`loses`, `giveUp`) and ending (`arrive`): which screens an entry shows or will show, each with its own Scope and normalised destination. */
   const placeOf = useCallback((menu: NonNullable<ReturnType<typeof matchRoute>>['menu'], params: Record<string, string>, search: string, hidden: readonly Pair[] = []): EntryPlace => {
     const screen = screenName(menu.id, params);
     try {
       const { global, page } = parseQuery(search, menu.pageKeys, { repeated: menu.repeatedPageKeys });
-      return { screen, scopeId: global.scopeId, address: placeAddress(global, hidden.length ? [...page, ...hidden] : page, menu) };
+      const allPage = hidden.length ? [...page, ...hidden] : page;
+      return { screen, scopeId: global.scopeId, destination: { global: narrowedGlobal(menu, allPage, global), page: allPage } };
     } catch (error) {
       if (!(error instanceof ContractError)) throw error;
-      return { screen, scopeId: null, address: placeAddress(emptyGlobal, [], menu) };
+      return { screen, scopeId: null, destination: { global: emptyGlobal, page: [] } };
     }
   }, []);
   const entryOf = useCallback((url: string, stamp: TabStamp | undefined, hidden: readonly Pair[] = []): TabEntry => {
@@ -82,7 +84,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
     const side = stamp?.owner === tabOwner.id ? besideOf(stamp) : null;
     const sideMenu = side && registry.has(side.menuId) ? registry.menuById(side.menuId) : null;
     const sidePlace: EntryPlace | null = side
-      ? (sideMenu ? placeOf(sideMenu, side.params, side.query) : { screen: screenName(side.menuId, side.params), scopeId: null, address: EMPTY_ADDRESS })
+      ? (sideMenu ? placeOf(sideMenu, side.params, side.query) : { screen: screenName(side.menuId, side.params), scopeId: null, destination: { global: emptyGlobal, page: [] } })
       : null;
     const pending = pendingAddressFor(url);
     if (pending !== null) {

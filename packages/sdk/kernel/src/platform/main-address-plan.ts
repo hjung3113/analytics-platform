@@ -177,11 +177,13 @@ export type Plan =
     focus?: Focus;
     memos: MemoChange[];
     scroll: boolean;
+    /** Whether this write is a confirmed leave whose accepted destination gives up hidden tab work. */
+    giveUp?: boolean;
     /** Asked once the calls are done: `same` also for a push that the browser dropped. */
     shows: (written: BrowserEntry) => Shows;
     nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
   }
-  | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable' }
+  | { kind: 'arrive'; idx: number | null; report?: 'NavGuardUncompensable'; giveUp?: boolean }
   | {
     kind: 'compensate';
     delta: number;
@@ -200,12 +202,13 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
   if (admission.kind === 'refused') return admission;
   if (admission.kind === 'held') return { ...admission, request };
   const { target, browser, stamping } = admission;
-  if (target.changes === 'side') return planSideWrite(entry, request, target, admission);
+  const giveUp = request.options.kind === 'confirmed-leave' || request.options.kind === 'failed-pop';
+  if (target.changes === 'side') return planSideWrite(entry, request, target, admission, giveUp);
   const history = planHistory(entry, request, target, browser, admission);
   return {
     kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
-    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, shows: showsAfter(request, history),
+    scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, ...(giveUp && { giveUp }), shows: showsAfter(request, history),
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
@@ -227,7 +230,7 @@ function showsAfter({ how, options }: WriteRequest, { idx }: PushedPosition) {
 const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolean) => (stamping && idx !== null ? withHistoryIdx(state, idx, seg) : state);
 
 /** Only the screens beside the first one change: one entry at the same address, on the first screen's step, and nothing of that one is touched. */
-function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, admission: Admitted): Plan {
+function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: WriteTarget, admission: Admitted, giveUp: boolean): Plan {
   const { url, hidden, declaresHidden, stamp } = target;
   const { browser, stamping } = admission;
   let position: PushedPosition = { idx: entry.idx, seg: entry.seg };
@@ -242,7 +245,7 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping) });
   }
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, shows: showsAfter(request, position),
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, ...(giveUp && { giveUp }), shows: showsAfter(request, position),
     nextEntry: () => ({ entry: { ...entry, ...position }, memos: [], move: { kind: 'stamp' } }),
   };
 }

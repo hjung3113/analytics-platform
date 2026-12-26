@@ -20,8 +20,8 @@ export type UnsavedGuardOptions = {
   onDiscard?: () => void;
 };
 
-/** `staysInTab`: the edits come back with their live tab (`useTabWork`), so a move to another tab loses nothing. Asked at each move. */
-export type GuardOptions = UnsavedGuardOptions & { readonly staysInTab?: boolean };
+/** `staysInTab`: the edits come back with their live tab (`useTabWork`), so a move to another tab loses nothing. `unload`: false for a closed tab that asks on history loss but not on page unload. Asked at each move. */
+export type GuardOptions = UnsavedGuardOptions & { readonly staysInTab?: boolean; readonly unload?: boolean };
 
 /** A navigation waiting for the person's answer. Exposed to the shell by `useLeaveRequest()` (`@ap/kernel/host`). */
 export type LeaveRequest = {
@@ -98,8 +98,9 @@ export function createNavigationGuard() {
   const onUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
   const syncUnload = () => {
     if (typeof window === 'undefined') return;
-    if (entries.size > 0 && !unloadAttached) { window.addEventListener('beforeunload', onUnload); unloadAttached = true; }
-    else if (entries.size === 0 && unloadAttached) { window.removeEventListener('beforeunload', onUnload); unloadAttached = false; }
+    const guardsUnload = [...entries].some(entry => entry.read().unload !== false);
+    if (guardsUnload && !unloadAttached) { window.addEventListener('beforeunload', onUnload); unloadAttached = true; }
+    else if (!guardsUnload && unloadAttached) { window.removeEventListener('beforeunload', onUnload); unloadAttached = false; }
   };
 
   const blocks = (entry: Entry, move: AddressChange): boolean => {

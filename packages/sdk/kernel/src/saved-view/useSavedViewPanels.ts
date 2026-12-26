@@ -45,7 +45,7 @@ export function useSavedViewPanels(options: {
    * What holds the panels at the call, also before the change that caused it has rendered (#4638): the menu view they were opened from or saved to, which stays
    * when only the selection goes, and what `unsaved` says then. With it, a view that is gone or saved again while another one is selected is still told to them.
    */
-  current?(): { heldBy: string | null; unsaved: UnsavedPanels | null };
+  current?(): { viewId?: string | null; heldBy: string | null; unsaved: UnsavedPanels | null };
   /** The panels come back with their live tab (`useTabWork`): going to another tab does not ask about `unsaved`. */
   staysInTab?: boolean;
   /** At the call, whether the panels came back with their tab and no view has reached them since. */
@@ -82,16 +82,16 @@ export function useSavedViewPanels(options: {
   const screen = route ? screenName(route.menu.id, route.params) : null;
   const committed = useRef(options);
   useLayoutEffect(() => { committed.current = options; });
-  // Attach the save receiver to the tab's kept work so a late save while hidden or closed updates the same PanelState (#4523).
+  // Attach the save receiver to the tab's kept work so a late save while hidden, closed, or returned updates the same PanelState (#4523).
   useLayoutEffect(() => {
     if (!tabWork || !slots || !screen) return;
     tabWork.attach({ tab: tabKey, place: 'main', screen, scopeId: scopeId ?? null }, raw => {
-      const msg = raw as { lifetime: object; heldBy: string | null; viewId: string | null; stored: MenuViewPanels | null; created: boolean; selectedId: string | null };
+      const msg = raw as { lifetime: object; viewId: string | null; stored: MenuViewPanels | null; created: boolean };
       const current = committed.current;
       if (current.lifetime !== msg.lifetime) return;
-      if (msg.heldBy !== null && (current.current?.().heldBy ?? null) !== msg.heldBy) return;
+      const prevViewId = current.current?.().viewId;
       current.onViewIdChange?.(msg.viewId, msg.stored, msg.created);
-      if (msg.selectedId !== msg.viewId) current.onViewIdChange?.(msg.selectedId);
+      if (prevViewId !== undefined && prevViewId !== msg.viewId) current.onViewIdChange?.(prevViewId);
     });
   });
   // Held sets belong to the Scope they were held in (#2862): on a Scope switch the screen's panels follow at once, before any view list or

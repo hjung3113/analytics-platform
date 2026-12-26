@@ -101,7 +101,7 @@ const stored = (store: Store): Record<Part, string> => {
 const madeIn = (panels: string) => (JSON.parse(panels) as MenuViewPanels['instances']).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'confirm', 'refuse', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'confirm', 'refuse', 'openPrompt', 'answerPrompt', 'unmountPage', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
   always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
@@ -121,6 +121,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
   pendingPanels = null;
   takenByPage = null;
   let handedPanels: string | null = null;
+  let handoverSeq = 0;
+  let heldPrompt: { over: ReturnType<ReturnType<SavedViews['startSave']>['overwrite']>; version: number; handoverSeq: number; graph: string; record: number; visit: number } | null = null;
   let pickedAwaitingPanels: { theirs: number; copy: Record<Part, string> } | null = null;
   const wrong: string[] = [];
   /**
@@ -294,6 +296,37 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const over = views.startSave().overwrite();
       void over.loss;
     },
+    openPrompt: async () => {
+      let over = views.startSave().overwrite();
+      if (over.waiting) {
+        const next = await over.waiting;
+        await quiet();
+        over = next;
+      }
+      const ver = over.loss?.newerCopy?.version ?? null;
+      if (ver === null) return;
+      heldPrompt = { over, version: ver, handoverSeq, graph: outlet ? serializePanels(shown.panels) : '', record, visit };
+    },
+    answerPrompt: async () => {
+      if (!heldPrompt) return;
+      const prompt = heldPrompt;
+      heldPrompt = null;
+      const of = side;
+      const mine: Press = { panels: prompt.graph, known: of.known, record: prompt.record, visit: prompt.visit, accepted: true, lost: false, confirmedVersion: prompt.version };
+      pressed.push(mine);
+      making = mine;
+      const handoverReplaced = prompt.handoverSeq !== handoverSeq;
+      return move(() => {
+        void prompt.over.save({ confirmedVersion: prompt.version }).then(result => {
+          pressed.splice(pressed.indexOf(mine), 1);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (handoverReplaced && result.ok) wrong.push('accepted stale prompt after replacement handover');
+          if (mine.record === record && result.ok) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
+        });
+      }).finally(() => { making = null; });
+    },
+    unmountPage: () => { if (!outlet) return undefined; outlet = false; return move(() => { redraw(); }); },
     holdStart: () => { heldStart = views.startSave(); },
     saveHeld: () => {
       if (!heldStart) return undefined;
@@ -338,6 +371,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const copy = stored(side.store);
       const atPick = side.theirs;
       handedPanels = copy.p;
+      handoverSeq += 1;
       takenByPage = null;
       await move(() => { void views.select('chart'); });
       if (pageTookHanded()) { picked(side); pickedAwaitingPanels = null; }
@@ -346,8 +380,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
       behind = false;
       begins();
     },
-    renew: () => { handedAgain(); handedPanels = stored(side.store).p; takenByPage = null; begins(); return move(() => { listeners.forEach(listener => listener()); }); },
-    scope: () => { handedAgain(); handedPanels = stored(side.store).p; takenByPage = null; begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
+    renew: () => { handedAgain(); handedPanels = stored(side.store).p; handoverSeq += 1; takenByPage = null; begins(); return move(() => { listeners.forEach(listener => listener()); }); },
+    scope: () => { handedAgain(); handedPanels = stored(side.store).p; handoverSeq += 1; takenByPage = null; begins(); scope = !scope; return move(() => { platform.setGlobal({ scopeId: scope ? 'MEM2' : 'MEM' }); }); },
     read: () => move(() => { views.refresh(); }),
     rename: async () => { act(() => { void views.update('chart', { name: `n${count}` }, { expectedVersion: side.store.rows.get('chart')!.version }); }); await quiet(); },
     theirCondition: () => theirs({ page: [['q', `c${count}`]] }, 'q'),

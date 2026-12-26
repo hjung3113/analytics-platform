@@ -506,7 +506,8 @@ export function AnalysisWorkspace() {
   const trendBrush = useTrendBrush();
   const catalog = useMemo(() => panelCatalog({ step, typeId, motionId, moduleId, trend }), [step, typeId, motionId, moduleId, trend]);
   const panels = useWorkspacePanels(PANELS, {
-    depth: step, status: Object.fromEntries(catalog.map(({ id, requirement }) => [id, requirement ? 'denied' as const : 'ready' as const])),
+    depth: step, depthOf: param => stepOf(param('moduleType'), param('drillMotion'), param('drillModule')),
+    status: Object.fromEntries(catalog.map(({ id, requirement }) => [id, requirement ? 'denied' as const : 'ready' as const])),
     away: dayPanel ? [dayPanel.id] : [], onClosed: (panel, cleared) => mounted.current?.closed(panel, cleared),
   });
   // A saved view can pin a panel the catalog no longer has. The hook takes that pin out of the address; until then the rule accepts it.

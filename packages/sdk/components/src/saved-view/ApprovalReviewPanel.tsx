@@ -1,8 +1,7 @@
 import type { ViewVisibility } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
-import { visibilityText } from './text';
+import { REVIEW_MESSAGES, visibilityText } from './reviewText';
 
 export type ApprovalReviewPanelProps = {
   requester: string;
@@ -18,7 +17,7 @@ export type ApprovalReviewPanelProps = {
 
 export function ApprovalReviewPanel({ requester, requestedAt, audience, groupNames, changes, publicationRequest, metricVersion, approverSpaceName, approved }: ApprovalReviewPanelProps) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(REVIEW_MESSAGES);
   const section = 'space-y-1 border-t border-border-subtle pt-3';
   return <div className="space-y-4 break-keep text-sm [overflow-wrap:anywhere]">
     <p className="flex flex-wrap gap-x-2 text-text-muted"><span>{requester}</span>{requestedAt !== undefined && <span>· {formatListTime(requestedAt)}</span>}</p>
