@@ -108,3 +108,97 @@ export function lineSlots(
     return draws ? gaps : [];
   });
 }
+
+export type BarSlotMark = {
+  readonly kind: 'null' | 'zero';
+  readonly x: string;
+  readonly slot: number;
+  readonly count: number;
+};
+
+export type BarSlotSummary = {
+  readonly marks: readonly BarSlotMark[];
+  readonly hasNullBox: boolean;
+  readonly hasNone: boolean;
+};
+
+/**
+ * Classifies bar slots for M1 (#4560):
+ * - Unstacked bars: `null` draws a dashed box; `none` has no mark and triggers the absent key; `0` is drawn by the bar itself.
+ * - Stacked bars (including percent): only when nothing of the stack is drawn — all finite 0 gets a neutral 2px line,
+ *   no finite and at least one null gets one dashed box, only missing records draws nothing and triggers the absent key.
+ * - `lanes` (`startAlign`): no null rows, 0 is drawn by the bar itself.
+ */
+export function collectBarSlotMarks(
+  plotted: readonly ProjectedSeries[],
+  raw: readonly ProjectedSeries[] = plotted,
+  options: {
+    stacked?: boolean;
+    lanes?: boolean;
+    percent?: boolean;
+    horizontal?: boolean;
+    xType?: 'category' | 'time';
+    categories?: readonly string[];
+  } = {},
+): BarSlotSummary {
+  const { stacked = false, lanes = false, percent = false, horizontal = false, xType = 'category', categories = [] } = options;
+  const bars = plotted.filter(series => horizontal || series.kind === 'bar');
+  if (!bars.length || lanes) return { marks: [], hasNullBox: false, hasNone: false };
+  const rawById = indexSeriesSlots(raw);
+  const plotById = indexSeriesSlots(bars);
+  const xs = xType === 'time' || categories.length === 0
+    ? [...new Set(bars.flatMap(series => series.points.map(([x]) => x)))]
+    : categories;
+  const marks: BarSlotMark[] = [];
+  let hasNullBox = false;
+  let hasNone = false;
+  if (!stacked) {
+    for (const [slot, bar] of bars.entries()) {
+      const plotIndex = plotById.get(bar.id);
+      if (!plotIndex) continue;
+      const rawIndex = rawById.get(bar.id) ?? plotIndex;
+      for (const x of xs) {
+        const state = classifySlot(rawIndex, x, plotIndex);
+        if (state === 'null') {
+          hasNullBox = true;
+          marks.push({ kind: 'null', x, slot, count: bars.length });
+        } else if (state === 'none') {
+          hasNone = true;
+        }
+      }
+    }
+    return { marks, hasNullBox, hasNone };
+  }
+  for (const x of xs) {
+    let hasNonZeroDrawn = false;
+    let hasFiniteZero = false;
+    let slotNull = false;
+    let slotNone = false;
+    for (const bar of bars) {
+      const plotIndex = plotById.get(bar.id);
+      if (!plotIndex) continue;
+      const rawIndex = rawById.get(bar.id) ?? plotIndex;
+      const state = classifySlot(rawIndex, x, plotIndex);
+      if (state === 'finite') {
+        if (plotIndex.values.get(x) !== 0) hasNonZeroDrawn = true;
+        else hasFiniteZero = true;
+      } else if (state === 'no-share') {
+        if (percent && rawIndex.values.get(x) === 0) hasFiniteZero = true;
+      } else if (state === 'null') {
+        slotNull = true;
+      } else if (state === 'none') {
+        slotNone = true;
+      }
+    }
+    if (hasNonZeroDrawn) continue;
+    if (hasFiniteZero) {
+      marks.push({ kind: 'zero', x, slot: 0, count: 1 });
+    } else if (slotNull) {
+      hasNullBox = true;
+      marks.push({ kind: 'null', x, slot: 0, count: 1 });
+    } else if (slotNone) {
+      hasNone = true;
+    }
+  }
+  return { marks, hasNullBox, hasNone };
+}

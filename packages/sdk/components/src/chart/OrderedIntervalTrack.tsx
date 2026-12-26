@@ -1,4 +1,6 @@
 import { CHART_MARKS } from './chartMarks';
+import { ChartLegendSample } from './ChartStatusLegend';
+import { token } from './EChart';
 import { useDockChartHead } from '../dock/DockChartHead';
 import {
   useCallback,
@@ -13,7 +15,7 @@ import {
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { Ban, BrushIcon, Inbox, Info, RotateCcw, ServerCrash, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } from '@ap/ui';
-import { isThemeColorToken, readColorToken, useThemeRevision } from '@ap/ui/theme';
+import { isThemeColorToken, useThemeRevision } from '@ap/ui/theme';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -477,45 +479,20 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         <div className="flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary">
           {Object.entries(props.states).map(([key, state]) => (
             <span key={key} className="inline-flex items-center gap-1">
-              <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true">
-                <rect
-                  width="8"
-                  height="8"
-                  rx={CHART_MARKS.legendSwatchRadius}
-                  ref={(element) => {
-                    if (element)
-                      element.style.fill = readColorToken(
-                        isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data',
-                        element,
-                      );
-                  }}
-                />
-              </svg>
+              <ChartLegendSample kind="rect" fill={token(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data')} rx={CHART_MARKS.legendSwatchRadius} />
               {state.label}
             </span>
           ))}
           {keysInData.point && <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 8 8" className="size-2 fill-chart-no-data stroke-text-secondary" strokeWidth="1" aria-hidden="true">
-              <path d="M4 1 7 4 4 7 1 4Z" />
-            </svg>
+            <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
           </span>}
           {keysInData.openEnd && <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
-              <path d="M0 1H9V11H0Z" className="fill-chart-no-data" />
-              <path d="M10 0V12" className="stroke-text-secondary" strokeDasharray="2 2" />
-            </svg>
+            <ChartLegendSample kind="open-end" />
             {m('intervalEndUnknownIncomplete')}
           </span>}
           {keysInData.carryover && <span className="inline-flex items-center gap-1">
-            <svg
-              viewBox="0 0 8 8"
-              fill="none"
-              className="size-2 stroke-text-secondary"
-              aria-hidden="true"
-            >
-              <path d="m5 1-3 3 3 3" />
-            </svg>
+            <ChartLegendSample kind="carryover" />
             {m('intervalBoundaryCarryoverIncomplete')}
           </span>}
         </div>

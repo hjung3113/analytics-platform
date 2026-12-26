@@ -97,7 +97,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
             data: medians.map(({ group, value }) => ({ value: [group, value] })),
           },
           // A separate hidden 0..1 axis centres text without inventing a box statistic or altering its value axis.
-          { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false },
+          { type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true, tooltip: { show: false }, fitText: 'caption',
             label: { show: true, position: 'inside', formatter: unknown, color: theme.axisLabel.color }, data: unknownGroups.map(i => [i, 0.5]) },
         ],
       };

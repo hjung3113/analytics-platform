@@ -896,3 +896,197 @@ describe('C3: one thin 1px gap between touching pieces', () => {
     } finally { chart.dispose(); }
   });
 });
+
+describe('M1: 0, tiny, null and no-record bar marks', () => {
+  const barSeries = (id: string, pts: readonly (readonly [string, number | null])[], more: Partial<ChartSeries> = {}): ChartSeries => ({
+    id, name: id.toUpperCase(), color: id === 'a' ? 'chart-series-1' : 'chart-series-2', kind: 'bar', points: pts.map(([x, y]) => [x, y]), ...more,
+  });
+  const barRects = (model: InternalModel) => {
+    const out: { seriesId: string; index: number; rect: Rect; el: ZRElement }[] = [];
+    model.eachSeries(s => {
+      if (s.subType !== 'bar' || s.id.startsWith('__spacer')) return;
+      const data = s.getData();
+      for (let i = 0; i < data.count(); i++) {
+        const raw = data.getItemLayout(i) as { x: number; y: number; width: number; height: number } | undefined;
+        const el = data.getItemGraphicEl(i);
+        if (raw && el && !el.ignore) out.push({ seriesId: s.id, index: i, rect: normalizeRect(raw), el });
+      }
+    });
+    return out;
+  };
+  const slotMarkEls = (model: InternalModel) => {
+    const out: { kind: string; rect: Rect; style: Record<string, unknown>; silent: boolean }[] = [];
+    model.eachSeries(s => {
+      if (s.subType !== 'custom' || !s.id.startsWith('__slotMarks')) return;
+      const data = s.getData();
+      for (let i = 0; i < data.count(); i++) {
+        const el = data.getItemGraphicEl(i) as (ZRElement & { silent?: boolean; extra?: { slotKind?: string } }) | undefined;
+        if (!el || el.ignore) continue;
+        const shape = el.shape as { x: number; y: number; width: number; height: number } | undefined;
+        if (shape) out.push({ kind: String(el.extra?.slotKind ?? ''), rect: normalizeRect(shape), style: el.style ?? {}, silent: Boolean(el.silent) });
+      }
+    });
+    return out;
+  };
+
+  it.each([false, true])('single bar (horizontal=%s): 0 draws 2px line, tiny draws 2px, null draws dashed box (silent), none/not-applicable draw nothing', horizontal => {
+    const opt = frameOption([
+      barSeries('a', [['Zero', 0], ['Tiny', 0.01], ['Null', null], ['None', null], ['NA', null], ['Big', 1000]], {
+        noRecord: new Set(['None']),
+        notApplicable: new Set(['NA']),
+      }),
+    ], { horizontal, stacked: false });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      const bars = barRects(model);
+      const zero = bars.find(b => b.index === 0);
+      const tiny = bars.find(b => b.index === 1);
+      expect(zero, '0 bar is drawn').toBeDefined();
+      expect(tiny, 'tiny bar is drawn').toBeDefined();
+      const zeroLen = horizontal ? zero!.rect.width : zero!.rect.height;
+      const tinyLen = horizontal ? tiny!.rect.width : tiny!.rect.height;
+      expect(zeroLen).toBeCloseTo(2, 1);
+      expect(tinyLen).toBeCloseTo(2, 1);
+      // Null draws exactly one silent dashed box (<= 14px along value); None and NA draw nothing.
+      const marks = slotMarkEls(model);
+      expect(marks).toHaveLength(1);
+      expect(marks[0]!.kind).toBe('null');
+      expect(marks[0]!.silent).toBe(true);
+      expect(marks[0]!.style.fill).toBe('none');
+      expect(Array.isArray(marks[0]!.style.lineDash)).toBe(true);
+      const boxLen = horizontal ? marks[0]!.rect.width : marks[0]!.rect.height;
+      expect(boxLen).toBeGreaterThan(0);
+      expect(boxLen).toBeLessThanOrEqual(14);
+    } finally { chart.dispose(); }
+  });
+
+  it.each([false, true])('stacked bars (horizontal=%s): all-0 gets neutral 2px line, all-null gets 1 dashed box, all-none gets nothing, mixed gets no slot mark', horizontal => {
+    const opt = frameOption([
+      barSeries('a', [['AllZero', 0], ['AllNull', null], ['AllNone', null], ['Mixed', 50]], { noRecord: new Set(['AllNone']) }),
+      barSeries('b', [['AllZero', 0], ['AllNull', null], ['AllNone', null], ['Mixed', null]], { noRecord: new Set(['AllNone']) }),
+    ], { horizontal, stacked: true });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      const marks = slotMarkEls(model);
+      expect(marks.map(m => m.kind).sort()).toEqual(['null', 'zero']);
+      const zeroMark = marks.find(m => m.kind === 'zero')!;
+      const zeroLen = horizontal ? zeroMark.rect.width : zeroMark.rect.height;
+      expect(zeroLen).toBeCloseTo(2, 1);
+      const nullMark = marks.find(m => m.kind === 'null')!;
+      expect(nullMark.silent).toBe(true);
+      expect(nullMark.style.fill).toBe('none');
+    } finally { chart.dispose(); }
+  });
+
+  it.each([false, true])('grouped bars (horizontal=%s): 0 and tiny draw 2px in series slot, null draws dashed box, none draws nothing', horizontal => {
+    const opt = frameOption([
+      barSeries('a', [['A', 0], ['B', 0.01], ['C', null], ['D', 100]]),
+      barSeries('b', [['A', 100], ['B', null], ['C', null], ['D', 50]], { noRecord: new Set(['C']) }),
+    ], { horizontal, stacked: false });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      const bars = barRects(model);
+      const a0 = bars.find(b => b.seriesId === 'a' && b.index === 0)!;
+      const a1 = bars.find(b => b.seriesId === 'a' && b.index === 1)!;
+      expect(horizontal ? a0.rect.width : a0.rect.height).toBeCloseTo(2, 1);
+      expect(horizontal ? a1.rect.width : a1.rect.height).toBeCloseTo(2, 1);
+      const marks = slotMarkEls(model);
+      // a@C is null, b@B is null; b@C is noRecord (nothing).
+      expect(marks).toHaveLength(2);
+      expect(marks.every(m => m.kind === 'null' && m.silent)).toBe(true);
+    } finally { chart.dispose(); }
+  });
+
+  it.each([false, true])('percent stacked bars (horizontal=%s): all-0 raw draws neutral 2px line, all-null draws dashed box, non-zero no-share draws nothing', horizontal => {
+    const raw = [
+      barSeries('a', [['AllZero', 0], ['AllNull', null], ['NoShare', 5], ['Normal', 50]]),
+      barSeries('b', [['AllZero', 0], ['AllNull', null], ['NoShare', -5], ['Normal', 50]]),
+    ];
+    const plotted = [
+      barSeries('a', [['AllZero', null], ['AllNull', null], ['NoShare', null], ['Normal', 50]]),
+      barSeries('b', [['AllZero', null], ['AllNull', null], ['NoShare', null], ['Normal', 50]]),
+    ];
+    const opt = frameOption(plotted, { rawDisplayed: raw, horizontal, stacked: true, percent: true });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      const marks = slotMarkEls(model);
+      expect(marks.map(m => m.kind).sort()).toEqual(['null', 'zero']);
+    } finally { chart.dispose(); }
+  });
+
+  it('startAlign lanes draw a 2px line for 0 bars at the lane start', () => {
+    const opt = frameOption([
+      barSeries('a', [['R0', 10], ['R1', 0]]),
+      barSeries('b', [['R0', 0], ['R1', 20]]),
+    ], { horizontal: true, stacked: true, startAlign: true });
+    const { chart, model } = renderChart(opt, 600, 240);
+    try {
+      const bars = barRects(model);
+      const a1 = bars.find(b => b.seriesId === 'a' && b.index === 1)!;
+      const b0 = bars.find(b => b.seriesId === 'b' && b.index === 0)!;
+      expect(a1.rect.width).toBeCloseTo(2, 1);
+      expect(b0.rect.width).toBeCloseTo(2, 1);
+      expect(slotMarkEls(model)).toHaveLength(0);
+    } finally { chart.dispose(); }
+  });
+
+  it('time-axis bars draw 2px line for 0, dashed box for null, and nothing for none', () => {
+    const t = ['2026-01-05T00:00:00', '2026-01-06T00:00:00', '2026-01-07T00:00:00', '2026-01-08T00:00:00'] as const;
+    const opt = frameOption([
+      barSeries('a', [[t[0], 0], [t[1], null], [t[2], null], [t[3], 100]], { noRecord: new Set([t[2]]) }),
+    ], { horizontal: false, stacked: false, xType: 'time', categories: [] });
+    const { chart, model } = renderChart(opt, 600, 300);
+    try {
+      const zero = barRects(model).find(b => b.index === 0);
+      expect(zero).toBeDefined();
+      expect(zero!.rect.height).toBeCloseTo(2, 1);
+      const marks = slotMarkEls(model);
+      expect(marks).toHaveLength(1);
+      expect(marks[0]!.kind).toBe('null');
+    } finally { chart.dispose(); }
+  });
+
+  it('Top N and Pareto draw a 2px line for 0 bars', () => {
+    const topN = topNData({ kind: 'topNBar', items: [{ id: 'a', label: 'A', value: 100, colorToken: 'chart-series-1' }, { id: 'b', label: 'B', value: 0, colorToken: 'chart-series-1' }] }, 'en', 'ea').option([]);
+    const { chart: c1, model: m1 } = renderChart(topN, 500, 240);
+    try {
+      const zero = barRects(m1).find(b => b.index === 1);
+      expect(zero).toBeDefined();
+      expect(zero!.rect.width).toBeCloseTo(2, 1);
+    } finally { c1.dispose(); }
+
+    const pareto = paretoData({ kind: 'pareto', items: [{ id: 'a', label: 'A', value: 100 }, { id: 'b', label: 'B', value: 0 }] }, 'en', 'ea').option([], undefined, ['ea']);
+    const { chart: c2, model: m2 } = renderChart(pareto, 500, 240);
+    try {
+      const zero = barRects(m2).find(b => b.index === 1);
+      expect(zero).toBeDefined();
+      expect(zero!.rect.height).toBeCloseTo(2, 1);
+    } finally { c2.dispose(); }
+  });
+});
+
+describe('M4: 4px axis tick for each hidden row name', () => {
+  it('horizontal bars draw 4px ticks on unnamed rows and none on named rows when height thins names', () => {
+    const rows: [string, number][] = Array.from({ length: 16 }, (_, i) => [`Row ${i + 1}`, (i + 1) * 5]);
+    const opt = frameOption([{ id: 'a', name: 'A', color: 'chart-series-1', kind: 'bar', points: rows }], { horizontal: true });
+    const { chart, displayList, model } = renderChart(opt, 400, 140);
+    try {
+      const yAxis = model.getComponent('yAxis', 0).axis;
+      const labels = yAxis.getViewLabels();
+      expect(labels.length).toBeGreaterThan(0);
+      expect(labels.length).toBeLessThan(rows.length);
+      // No dot placeholders on thinned row names.
+      expect(labels.every(l => l.formattedLabel !== '·')).toBe(true);
+      // Axis ticks are 4px horizontal lines at yAxis line x, one per unnamed row.
+      const axisX = model.getComponent('grid', 0).coordinateSystem?.getRect().x ?? 0;
+      const ticks = displayList.filter(el => {
+        if (el.type !== 'line' || el.ignore || el.invisible) return false;
+        const s = el.shape as { x1?: number; y1?: number; x2?: number; y2?: number } | undefined;
+        if (!s || s.y1 !== s.y2) return false;
+        const len = Math.abs((s.x2 ?? 0) - (s.x1 ?? 0));
+        return Math.abs(len - 4) < 0.5 && (Math.abs((s.x1 ?? 0) - axisX) < 1 || Math.abs((s.x2 ?? 0) - axisX) < 1);
+      });
+      expect(ticks).toHaveLength(rows.length - labels.length);
+    } finally { chart.dispose(); }
+  });
+});

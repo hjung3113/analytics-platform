@@ -42,13 +42,13 @@ export type FitValue = {
  * bar with a status glyph, `reference` on a `markLine` or `markArea`. A label without a mark belongs to the consumer: it is never moved, hidden or
  * shortened, and the values keep off it.
  */
-export type FitText = 'segment' | 'status' | 'reference';
+export type FitText = 'segment' | 'status' | 'reference' | 'caption';
 
 type Rect = { x: number; y: number; width: number; height: number };
-type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; isHorizontal: () => boolean; inverse?: boolean; position: string; grid: { getRect: () => Rect }; getViewLabels: () => { formattedLabel: string; tick: { value: number } }[] };
+type Axis = { getExtent: () => [number, number]; scale: { getExtent: () => [number, number] }; toGlobalCoord: (at: number) => number; dataToCoord: (value: number) => number; getBandWidth?: () => number; isHorizontal: () => boolean; inverse?: boolean; position: string; grid: { getRect: () => Rect }; getViewLabels: () => { formattedLabel: string; tick: { value: number } }[] };
 type Model = { get: (path: string | string[]) => unknown; getShallow: (key: string) => unknown; getModel: (path: string) => Model };
 type GridModel = { option: Record<string, unknown>; coordinateSystem?: { update: (...args: unknown[]) => unknown } };
-type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown>; fitTitle?: FitTitle }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
+type AxisModel = Model & { axis: Axis; componentIndex: number; option: { axisLabel?: Record<string, unknown>; axisTick?: Record<string, unknown>; axisLine?: { lineStyle?: { color?: string } }; fitTitle?: FitTitle }; getCategories: () => readonly string[] | undefined; getCoordSysModel?: () => GridModel | undefined };
 type BarItem = { label?: { fitValue?: FitValue; fitText?: FitText } };
 /** What this file reads of an element of the engine. */
 type Element = {
@@ -65,7 +65,7 @@ type Element = {
 };
 type SeriesModel = Model & {
   subType: string;
-  option: { stackValues?: boolean; fitText?: FitText; markLine?: { fitText?: FitText; data?: readonly ({ name?: string; xAxis?: number; yAxis?: number })[] }; markArea?: { fitText?: FitText } };
+  option: { stackValues?: boolean; zeroStub?: boolean; fitText?: FitText; markLine?: { fitText?: FitText; data?: readonly ({ name?: string; xAxis?: number; yAxis?: number })[] }; markArea?: { fitText?: FitText } };
   id: string;
   coordinateSystem?: { type: string; getArea: () => Rect; getBaseAxis: () => Axis; getAxis?: (dim: 'x' | 'y') => Axis | undefined };
   getData: () => { each: (visit: (index: number) => void) => void; getRawDataItem: (index: number) => unknown; getItemLayout: (index: number) => Rect | undefined; getItemGraphicEl: (index: number) => Element | undefined };
@@ -165,6 +165,18 @@ function fitAxis(axisModel: AxisModel, column: boolean, ecModel: GlobalModel, ap
   // The engine makes a label and a tick for each place this answers for, and nothing for the others.
   label.interval = (index: number) => written(index) !== '';
   label.formatter = (_name: string, index: number) => written(first() + index);
+  // M4 (#4560): on a row axis, each omitted row name gets a 4px axis tick at the middle of its row; named rows get none.
+  if (!column) {
+    const lineColor = axisModel.option.axisLine?.lineStyle?.color;
+    axisModel.option.axisTick = {
+      ...axisModel.option.axisTick,
+      show: true,
+      alignWithLabel: true,
+      length: CHART_MARKS.hiddenRowTickLength,
+      ...(lineColor ? { lineStyle: { color: lineColor } } : {}),
+      interval: (index: number) => written(index) === '',
+    };
+  }
 }
 
 /**
@@ -525,12 +537,19 @@ function placeStatuses(glyphs: readonly Glyph[], painted: Map<Element, Paint>, y
   const across = ({ x, y, width, height }: Rect): Span => vertical ? { from: x, to: x + width } : { from: y, to: y + height };
   const [plot, sides] = [along(area), across(area)];
   const inPlot = (box: Rect) => holds(plot, along(box)) && holds(sides, across(box));
-  // Pieces do not cover each other, so a glyph within its own meets nothing but the glyph of a point on a line.
+  // Pieces do not cover each other, so a glyph within its own meets nothing unless a point glyph or another painted text (e.g. a selection range label) sits over it.
   const points = glyphs.length > 0 && [...painted.keys()].some(owner => isStatus(owner) && !(owner.__hostTarget && hosts.has(owner.__hostTarget)));
+  const hitsOtherText = (text: Element, box: Rect) => {
+    for (const [owner, paint] of painted) {
+      if (owner === text || yields.has(owner) || paint.kind !== 'text') continue;
+      if (paint.boxes.some(other => meets(other, box))) return true;
+    }
+    return false;
+  };
   const open = glyphs.flatMap(glyph => {
     const box = painted.get(glyph.text)?.boxes[0];
     const { from, to, center, thickness } = glyph.bar;
-    const whole = box && !points && inPlot(box) && holds({ from: Math.min(from, to), to: Math.max(from, to) }, along(box)) && holds({ from: center - thickness / 2, to: center + thickness / 2 }, across(box));
+    const whole = box && !points && inPlot(box) && holds({ from: Math.min(from, to), to: Math.max(from, to) }, along(box)) && holds({ from: center - thickness / 2, to: center + thickness / 2 }, across(box)) && !hitsOtherText(glyph.text, box);
     return box && !whole ? [{ ...glyph, box }] : [];
   });
   if (!open.length) return;
@@ -551,7 +570,12 @@ function placeStatuses(glyphs: readonly Glyph[], painted: Map<Element, Paint>, y
   const homeless = open.sort((a, b) => lengthOf(b.bar) - lengthOf(a.bar) || byPlace(a, b)).flatMap(glyph => {
     const { text, bar, box } = glyph;
     const letter = letterOf(text);
-    const taken = ({ owner, box: other }: Spot) => isStatus(owner) ? meets(other, box) : owner.name === BAR_STATUS_OUTLINE && !!letter && meets(other, letter) && !isOwn(owner, bar);
+    const taken = ({ owner, box: other }: Spot) => {
+      if (isStatus(owner)) return meets(other, box);
+      if (owner.name === BAR_STATUS_OUTLINE && !!letter) return meets(other, letter) && !isOwn(owner, bar);
+      // A glyph inside a widened bar can overlap a selection range label or note drawn over the bar (#4560 M5).
+      return painted.get(owner)?.kind === 'text' && meets(other, box);
+    };
     if (inPlot(box) && !spots.beside(box).some(taken)) { settle(text, box); return []; }
     const { from, to } = along(box);
     const lean = holds(plot, { from, to }) ? 0 : Math.sign(intoRoom(from, to, plot.from, plot.to));
@@ -675,6 +699,20 @@ function nameRoom(axisModel: AxisModel, halved: boolean, width: number, measure:
  */
 function placeAxisNames(ecModel: GlobalModel, api: Api) {
   if (typeof ecModel.eachComponent !== 'function') return;
+  // M4 (#4560): ECharts always emits extent-boundary ticks even when `interval` returns false; hide any tick on a named row.
+  ecModel.eachComponent('yAxis', axisModel => {
+    const label = axisModel.option.axisLabel;
+    const isNamed = typeof label?.interval === 'function' ? label.interval as (index: number) => boolean : undefined;
+    if (!label?.fitNames || !isNamed) return;
+    api.getViewOfComponentModel(axisModel)?.group.traverse?.(element => {
+      if (!element.anid?.startsWith('ticks_')) return;
+      const index = Number(element.anid.slice(6));
+      if (Number.isInteger(index) && isNamed(index)) {
+        element.ignore = true;
+        element.markRedraw();
+      }
+    });
+  });
   const named: [string, AxisModel, FitTitle][] = [];
   for (const type of ['xAxis', 'yAxis']) ecModel.eachComponent(type, axisModel => {
     const { fitTitle: title } = axisModel.option;
@@ -717,6 +755,7 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   const segments: Element[] = [];
   const glyphs: Glyph[] = [];
   const pieces: Element[][] = [];
+  const captions: { text: Element; band: number; font: ChartTextFont; full: string }[] = [];
   let grid: SeriesModel['coordinateSystem'];
   let vertical = false;
   let font: ChartTextFont | undefined;
@@ -729,6 +768,20 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
       const labels = data.getItemGraphicEl(index)?.childrenRef?.().filter(child => child.extra?.stackValue);
       if (labels?.length) pieces.push(labels);
     });
+    if (series.subType === 'scatter' && series.option.fitText === 'caption') {
+      const band = system.getBaseAxis().getBandWidth?.() ?? 0;
+      const captionFont = fontOf(series.getModel('label'), ecModel);
+      data.each(index => {
+        const host = data.getItemGraphicEl(index);
+        const text = host?.getTextContent() ?? host?.childrenRef?.()[0]?.getTextContent();
+        if (!text) return;
+        const full = String(text.style.text ?? '');
+        if (!full) return;
+        text.ignore = false;
+        captions.push({ text, band, font: captionFont, full });
+      });
+      return;
+    }
     if (series.subType !== 'bar') return;
     vertical = system.getBaseAxis().isHorizontal();
     data.each(index => {
@@ -757,12 +810,12 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
   const area = grid.getArea();
   // Only names that are fitted here stand beside the plot; a time axis keeps its own rules.
   const references = hasFittedNames(ecModel) ? referenceHosts(ecModel, api) : [];
-  if (!references.length && !values.length && !segments.length && !glyphs.length && !pieces.length) return;
+  if (!references.length && !values.length && !segments.length && !glyphs.length && !pieces.length && !captions.length) return;
 
   // A bar that is drawn again keeps the offset and distance it had.
   for (const { text } of glyphs) text.__hostTarget?.setTextConfig({ offset: [0, 0], distance: VALUE_DISTANCE });
   const painted = paintedOwners(ecModel, api);
-  const yields = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat()]);
+  const yields = new Set<Element>([...values.map(({ text }) => text), ...segments, ...pieces.flat(), ...captions.map(({ text }) => text)]);
   const moves = movesOver(painted, yields);
   containReferences(references, painted, moves, area);
   // The glyph of a tiny bar would lean over the names.
@@ -796,6 +849,33 @@ function placeTexts(ecModel: GlobalModel, api: Api) {
     if (!box || (piece && labelFitsSegment(box, piece) && clears(obstacleOf(box), occupied))) continue;
     text.ignore = true;
     text.markRedraw();
+  }
+  // M5 (#4560): fit empty-box captions to their band and plot clearance; shorten with ellipsis or leave out.
+  for (const { text, band, font: captionFont, full } of captions) {
+    const box = painted.get(text)?.boxes[0];
+    if (!box) continue;
+    const cx = box.x + box.width / 2;
+    const maxW = Math.min(band > 0 ? band - 4 : box.width, 2 * Math.min(cx - area.x, area.x + area.width - cx));
+    const fitted = maxW > 0 ? fitTitle({ name: full, unit: '' }, maxW, captionFont) : '';
+    const candidateW = fitted === full ? box.width : fitted ? measureChartText(fitted, captionFont) : 0;
+    const candidate: Rect = { x: cx - candidateW / 2, y: box.y, width: candidateW, height: box.height };
+    const clearsPainted = () => {
+      if (candidate.x < area.x - 0.5 || candidate.x + candidate.width > area.x + area.width + 0.5) return false;
+      for (const [owner, paint] of painted) {
+        if (owner === text || yields.has(owner)) continue;
+        if (paint.boxes.some(other => meets(other, candidate))) return false;
+      }
+      return true;
+    };
+    if (fitted && clearsPainted()) {
+      if (fitted !== full) text.setStyle({ text: fitted });
+      painted.set(text, { boxes: [candidate], kind: 'text' });
+      yields.delete(text);
+      text.markRedraw();
+    } else {
+      text.ignore = true;
+      text.markRedraw();
+    }
   }
 }
 
@@ -844,15 +924,28 @@ function applyPieceGaps(ecModel: GlobalModel) {
   const stackTracks = new Map<string, Map<string, number>>();
   ecModel.eachSeries(series => {
     if (series.subType === 'bar') {
-      const stack = series.get('stack');
-      if (!stack || series.get('silent')) return;
+      if (series.get('silent')) return;
       const baseAxis = series.coordinateSystem?.getBaseAxis();
       if (!baseAxis) return;
       const horizontal = !baseAxis.isHorizontal();
+      const stack = series.get('stack');
+      const data = series.getData();
+      // M1 (#4560): 0 and tiny (< 2px) unstacked, lane, Top N and Pareto bars draw at least 2px from their baseline.
+      if (!stack || series.option.zeroStub === true) {
+        const minLen = CHART_MARKS.barMinLength;
+        data.each(index => {
+          const layout = data.getItemLayout(index);
+          if (!layout || ![layout.x, layout.y, layout.width, layout.height].every(Number.isFinite)) return;
+          const length = horizontal ? layout.width : layout.height;
+          if (Math.abs(length) >= minLen) return;
+          if (horizontal) layout.width = length < 0 ? -minLen : minLen;
+          else layout.height = length > 0 ? minLen : -minLen;
+        });
+      }
+      if (!stack) return;
       const groupKey = `${String(stack)}:${horizontal ? 'h' : 'v'}`;
       let tracks = stackTracks.get(groupKey);
       if (!tracks) stackTracks.set(groupKey, tracks = new Map());
-      const data = series.getData();
       const seriesHits = new Map<number, Rect>();
       data.each(index => {
         const layout = data.getItemLayout(index);

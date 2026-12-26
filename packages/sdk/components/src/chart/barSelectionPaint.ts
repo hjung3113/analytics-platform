@@ -19,7 +19,7 @@ const { heatmapCompactSelectionWidth: ACCENT_WIDTH, heatmapCompactSelectionHalo:
 const HALO_WIDTH = ACCENT_WIDTH + 2 * HALO;
 const OUTLINE_CONTRAST = 3;
 
-export const barHasArea = (value: number) => Number.isFinite(value) && value !== 0;
+export const barHasArea = (value: number, stacked = false) => Number.isFinite(value) && (value !== 0 || !stacked);
 
 export function selectedBarPaint(palette: ChartPalette, fill: string) {
   const surfaceContrast = chartColorContrast(palette.labelSurface, fill);

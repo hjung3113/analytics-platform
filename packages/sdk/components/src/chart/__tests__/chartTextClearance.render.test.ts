@@ -141,7 +141,7 @@ const cases: Case[] = [
 ];
 
 /** The texts that are placed or fitted: these meet nothing. */
-const FITTED = new Set<Role>(['N', 'P', 'V', 'S', 'I', 'C']);
+const FITTED = new Set<Role>(['N', 'P', 'V', 'S', 'I', 'C', 'X']);
 const meetings = (owners: readonly Owner[]) => owners.flatMap((a, i) => owners.slice(i + 1).flatMap(b => overlaps(a.box, b.box) ? [{ pair: [a.role, b.role].sort().join('–'), words: `${a.role} ${a.text} / ${b.role} ${b.text}`, fitted: FITTED.has(a.role) || FITTED.has(b.role) }] : []));
 
 const FIXED = 'neither is fitted by the rule: a reference, note, unit or end does not move in this change';
@@ -163,15 +163,8 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['a pile of notes', 'A–N', PILE],
   ['totals under a limit', 'O–R', FIXED],
   ['a glyph on a limit', 'A–B', FIXED],
-  ['a glyph on a limit', 'B–K', FIXED],
   ['a glyph on a limit', 'B–R', FIXED],
-  ['a glyph on a limit', 'K–R', FIXED],
-  ['a status under notes and the range', 'K–Q', FIXED],
   ['unknown boxes', 'B–R', FIXED],
-  ['unknown boxes', 'B–X', FIXED],
-  ['unknown boxes', 'R–X', FIXED],
-  ['unknown boxes', 'T–X', FIXED],
-  ['unknown boxes', 'X–X', FIXED],
   ['a heatmap with a long limit', 'H–R', FIXED],
   ['a low heatmap with a band', 'B–H', FIXED],
 ];
@@ -435,7 +428,7 @@ describe('every text clears every other text on its canvas', () => {
       }
       const { plot } = read(chart);
       const hadRoom = ({ owner }: Leaf) => owner !== undefined && within(owner.box, plot) && before.every(other => other.owner === owner || other.owner?.role !== 'K' || !overlaps(other.owner.box, owner.box));
-      expect([...was].filter(([key, leaf]) => !is.has(key) && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
+      expect([...was].filter(([key, leaf]) => !is.has(key) && leaf.owner?.role !== 'X' && (leaf.owner?.role !== 'K' || hadRoom(leaf))).map(([key]) => key), 'what the engine draws and is no value or status without room').toEqual([]);
       const level = (option.yAxis as { type?: string }).type === 'category';
       for (const value of after) if (value.owner && PLACED.has(value.owner.role)) for (const other of after) if (other !== value && !other.holds(value)) {
         const { x, y, width: wide, height: high } = value.owner.box;

@@ -123,7 +123,14 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const rawFull = input.horizontal
         ? { x: Math.min(fromX, toX), y: fromY + offset, width: Math.abs(toX - fromX), height: width }
         : { x: fromX + offset, y: Math.min(fromY, toY), width, height: Math.abs(toY - fromY) };
-      const full = trimStackedPieceRect(rawFull, { horizontal: input.horizontal, positive: end >= start, touchesEarlier: piece.touchesEarlier });
+      const minLen = CHART_MARKS.barMinLength;
+      const enforceMin = !input.stacked || lanes !== null;
+      const sizedFull = enforceMin
+        ? input.horizontal
+          ? rawFull.width < minLen ? { ...rawFull, x: end < start ? fromX - minLen : fromX, width: minLen } : rawFull
+          : rawFull.height < minLen ? { ...rawFull, y: end < start ? fromY : fromY - minLen, height: minLen } : rawFull
+        : rawFull;
+      const full = trimStackedPieceRect(sizedFull, { horizontal: input.horizontal, positive: end >= start, touchesEarlier: piece.touchesEarlier });
       const rect = (inset: number) => ({ x: full.x + inset, y: full.y + inset,
         width: Math.max(0, full.width - 2 * inset), height: Math.max(0, full.height - 2 * inset),
         r: piece.corners?.map(radius => Math.max(0, radius - inset)) });

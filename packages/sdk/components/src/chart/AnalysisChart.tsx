@@ -41,9 +41,9 @@ import { HeatmapEmptyNames } from './HeatmapEmptyNames';
 import { ChartUnitLine } from './ChartUnitLine';
 import { bareUnit, placeUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
 import { HeatmapRampLegend, WhenShown } from './chartLegendText';
-import { ChartStatusLegend, ChartStatusSample } from './ChartStatusLegend';
+import { ChartLegendSample, ChartStatusLegend, ChartStatusSample, type LegendEdgeMark } from './ChartStatusLegend';
 import { ChartStatusText } from './ChartStatusText';
-import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus, type HeatmapStatusEdge } from './chartStatus';
+import { distinctStatuses, statusBorderColor, statusColor, statusKey, statusLabel, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
@@ -710,7 +710,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   // The minimal chrome keeps its legend in a closed menu, so there the line stands above the plot.
   const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !hasKeys));
   const kindUnitParts = unitRow ? [] : unitParts;
-  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
+  const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className="px-4 py-2 text-xs text-text-secondary">
         <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
         {categorical && <div className="flex min-w-0 flex-1 flex-wrap gap-3">{categoryLegend}</div>}
         {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex min-w-0 flex-1 gap-3">{scale.labels.map((label, i) => {
@@ -724,7 +724,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
         {listedStatuses.length > 0 && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
-      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
+      {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className="flex flex-wrap gap-3 px-4 py-2 text-xs text-text-secondary"><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
   const donutNames = useSameValue(spec.kind === 'donut' ? rows.map(row => row.label) : []);
   const donutOthers = useMemo(() => othersIn(donutNames), [donutNames]);
   const standardLegend = <>{!(ramp && hasKeys) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{hasKeys && <WhenShown>{() => <>
@@ -850,7 +850,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       {unitRow && <ChartUnitLine id={unitId} parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={showLegend && p.legendCaption}>
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} round={spec.kind === 'donut'} placement={p.legendPlacement} legend={standardLegend} caption={showLegend && p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
         onScroll={rowFloor ? () => {
           const instance = chart.current;
@@ -976,15 +976,8 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   else chart.dispatchAction(clear);
 }
 
-type EdgeMark = { edge: HeatmapStatusEdge; color: string };
-/** The ring and band of a cell, as borders so that forced colours keep them. */
-const edgeBorder = ({ edge, color }: EdgeMark) => {
-  const width = (side: HeatmapStatusEdge) => side === edge ? CHART_MARKS.heatmapEdgeBand : CHART_MARKS.heatmapEdgeRing;
-  return { borderStyle: 'solid', borderColor: color, borderWidth: `${width('top')}px ${CHART_MARKS.heatmapEdgeRing}px ${width('bottom')}px` };
-};
-function Swatch({ color, unknown = false, fixed = false, rounded = false, mark }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean; mark?: EdgeMark }) {
-  // eslint-disable-next-line shadcn/no-inline-styles -- swatch reflects runtime chart tokens; unknown matches the canvas dashed border
-  return <span aria-hidden className={cn('inline-block size-3', fixed && 'shrink-0')} style={{ backgroundColor: color, borderRadius: rounded ? CHART_MARKS.legendSwatchRadius : undefined, border: unknown ? `1px dashed ${token(colors.pattern)}` : undefined, ...(mark && edgeBorder(mark)) }} />;
+function Swatch({ color, unknown = false, fixed = false, rounded = false, mark }: { color: string | undefined; unknown?: boolean; fixed?: boolean; rounded?: boolean; mark?: LegendEdgeMark }) {
+  return <ChartLegendSample kind="rect" fill={color} stroke={unknown ? token(colors.pattern) : undefined} dashed={unknown} rx={rounded ? CHART_MARKS.legendSwatchRadius : undefined} mark={mark} fixed={fixed} />;
 }
 
 function ChartCollapseBody({ enabled, bodyRef, id, expanded, children }: { enabled: boolean; bodyRef: RefObject<HTMLDivElement | null>; id: string; expanded: boolean; children: ReactNode }) {

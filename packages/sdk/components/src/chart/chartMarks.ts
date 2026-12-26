@@ -82,6 +82,14 @@ export const CHART_MARKS = {
   barCategoryGap: '35%',
   barGap: '12%',
   barRadius: 3,
+  /** Minimum bar thickness along the value axis for 0 and tiny (< 2px) unstacked/lane/ranked bars (#4560 M1). */
+  barMinLength: 2,
+  /** Depth along the value axis of a dashed box drawn for a null bar slot (#4560 M1). */
+  nullBoxDepth: 14,
+  /** Dash pattern of a null bar slot box, shared between the plot and its legend key (#4560 M1). */
+  nullBoxDash: [3, 2] as readonly number[],
+  /** Length of the tick on the y-axis for each row whose name is omitted for lack of height (#4560 M4). */
+  hiddenRowTickLength: 4,
   /** Thin gap between touching pieces: stacked bars, donut slices and histogram bins (#4560 C3). */
   pieceGap: 1,
   /** Pieces thinner than this (px along the stacking/rim direction) give up no pixel of their own (#4560 C3). */

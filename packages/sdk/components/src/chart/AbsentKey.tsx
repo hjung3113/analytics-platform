@@ -1,13 +1,13 @@
-import { cn } from '@ap/ui';
 import { useI18n } from '@ap/kernel';
 import { absentLabel, type AbsentState } from './chartApplicability';
+import { ChartLegendSample } from './ChartStatusLegend';
 
 /** The key of an empty place in the plot: an open bracket and why nothing stands there. No state, no key. */
-export function AbsentKey({ states, compact = false }: { states: readonly AbsentState[]; compact?: boolean }) {
+export function AbsentKey({ states }: { states: readonly AbsentState[]; compact?: boolean }) {
   const { lang } = useI18n();
   if (!states.length) return null;
-  return <span className={cn('inline-flex shrink-0 items-center gap-1 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
-    <svg aria-hidden width="12" height="12" className="shrink-0 text-text-muted"><path d="M0 11.5 H12 M0.5 9 V12 M11.5 9 V12" stroke="currentColor" fill="none" /></svg>
+  return <span className="inline-flex shrink-0 items-center gap-1 text-xs text-text-secondary">
+    <ChartLegendSample kind="absent" fixed />
     {states.map(state => absentLabel(state, lang)).join(' · ')}
   </span>;
 }

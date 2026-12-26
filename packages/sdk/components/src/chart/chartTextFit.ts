@@ -334,7 +334,9 @@ export function fitAxisNames(names: readonly string[], { axis, width, height }: 
   return names.map((_, index) => {
     const after = index % every;
     const before = (index - after) / every;
-    if (!after) return shown[before] || (axis === 'column' || (clears(before - 1, every * pitch) && clears(before + 1, every * pitch)) ? hidden : '');
+    // M4 (#4560): hidden row names get a 4px axis tick instead of a `·` placeholder; column names keep `·`.
+    if (axis === 'row') return !after ? (shown[before] || (every === 1 ? hidden : '')) : '';
+    if (!after) return shown[before] || hidden;
     return (after - middle) % apart === 0 && clears(before, after * pitch) && clears(before + 1, (every - after) * pitch) ? hidden : '';
   });
 }

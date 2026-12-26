@@ -202,7 +202,7 @@ describe('A4 a key stands only for what is in the data', () => {
     ['lines that do not apply there', frame('ea', { series: [over(NAMES, [1, null, 3], { notApplicable: new Set([NAMES[1]!]) })] }), []],
     ['lines in time, null', inTime([over(TIMES, [1, null, 3, 4])]), [NULL]],
     ['lines in time, each with its own times', inTime([over(TIMES.slice(0, 2), [1, 2]), over(TIMES.slice(2), [1, 2], { id: 'b', name: 'Lots' })]), []],
-    ['bars, both', frame('ea', { series: [over(NAMES.slice(0, 2), [1, null], { kind: 'bar' }), over(NAMES.slice(0, 1), [1], { id: 'b', kind: 'bar' })] }), []],
+    ['bars, both', frame('ea', { series: [over(NAMES.slice(0, 2), [1, null], { kind: 'bar' }), over(NAMES.slice(0, 1), [1], { id: 'b', kind: 'bar' })] }), [NULL, NONE]],
     ['small multiples, null', tiles([[1, null, 3], [1, 2, 3]]), [NULL]],
     ['small multiples, neither', tiles([[1, 2, 3], [1, 2]]), []],
     ['box plot, null', kind('ea', boxes(null)), [NULL]],
@@ -312,5 +312,135 @@ describe('A7 a date is written as the tooltip writes it', () => {
     expect(everything()).not.toMatch(RAW);
     const written = tooltip([{ seriesId: 'a', dataIndex: 0, axisValueLabel: undefined }, { seriesId: 'none' }]);
     expect(written).not.toMatch(RAW);
+  });
+});
+
+describe('M1 bar slot keys (null dashed box, no-record open bracket, 0 needs no key)', () => {
+  const N0 = itemAt(NAMES, 0);
+  const N1 = itemAt(NAMES, 1);
+  const T0 = itemAt(TIMES, 0);
+  const T1 = itemAt(TIMES, 1);
+  const barSeries = (id: string, name: string, pts: readonly (readonly [string, number | null])[], more: Partial<ChartSeries> = {}): ChartSeries => ({
+    id, name, color: id === 'a' ? 'chart-series-1' : 'chart-series-2', kind: 'bar', points: pts.map(([x, y]) => [x, y]), ...more,
+  });
+  const legendNode = () => legend() ?? document.querySelector('[data-testid="chart-legend-layout"]') ?? document.body;
+  const dashedBoxes = () => [...legendNode().querySelectorAll('svg[data-legend-sample="null-box"]')];
+  const openBrackets = () => [...legendNode().querySelectorAll('svg[data-legend-sample="absent"]')];
+
+  it.each<[string, Frame, boolean, boolean]>([
+    ['single vertical: 0 only -> no keys', { series: [barSeries('a', 'A', [[N0, 0], [N1, 4]])] }, false, false],
+    ['single vertical: null -> dashed box key only', { series: [barSeries('a', 'A', [[N0, null], [N1, 4]])] }, true, false],
+    ['single horizontal: null -> dashed box key only', { orientation: 'horizontal', series: [barSeries('a', 'A', [[N0, null], [N1, 4]])] } as Frame, true, false],
+    ['grouped vertical: null and none -> both keys', { series: [barSeries('a', 'A', [[N0, null], [N1, 4]]), barSeries('b', 'B', [[N1, 3]])] }, true, true],
+    ['grouped horizontal: none -> open bracket key only', { orientation: 'horizontal', series: [barSeries('a', 'A', [[N0, 2], [N1, 4]]), barSeries('b', 'B', [[N1, 3]])] } as Frame, false, true],
+    ['not-applicable -> no keys', { series: [barSeries('a', 'A', [[N0, null], [N1, 4]], { notApplicable: new Set([N0]) })] }, false, false],
+    ['stacked: mixed null beside positive -> no keys', { stacked: true, series: [barSeries('a', 'A', [[N0, 5], [N1, 4]]), barSeries('b', 'B', [[N0, null], [N1, 2]])] }, false, false],
+    ['stacked: all null slot -> dashed box key', { stacked: true, series: [barSeries('a', 'A', [[N0, null], [N1, 4]]), barSeries('b', 'B', [[N0, null], [N1, 2]])] }, true, false],
+    ['stacked: all 0 slot -> no keys', { stacked: true, series: [barSeries('a', 'A', [[N0, 0], [N1, 4]]), barSeries('b', 'B', [[N0, 0], [N1, 2]])] }, false, false],
+    ['stacked: all none slot -> open bracket key', { stacked: true, series: [barSeries('a', 'A', [[N0, null], [N1, 4]], { noRecord: new Set([N0]) }), barSeries('b', 'B', [[N0, null], [N1, 2]], { noRecord: new Set([N0]) })] }, false, true],
+    ['percent stack: all 0 -> no keys', { stackMode: 'percent', series: [barSeries('a', 'A', [[N0, 0], [N1, 4]]), barSeries('b', 'B', [[N0, 0], [N1, 2]])] }, false, false],
+    ['percent stack: all null -> dashed box key', { stackMode: 'percent', series: [barSeries('a', 'A', [[N0, null], [N1, 4]]), barSeries('b', 'B', [[N0, null], [N1, 2]])] }, true, false],
+    ['time bars: null -> dashed box key', { xType: 'time', series: [barSeries('a', 'A', [[T0, null], [T1, 4]])] }, true, false],
+  ])('%s', async (_, props, hasNullBox, hasNone) => {
+    await mount(frame('ea', props), SIZE);
+    expect(dashedBoxes().length > 0).toBe(hasNullBox);
+    expect(openBrackets().length > 0).toBe(hasNone);
+    if (hasNullBox) expect(seen()).toContain(NULL);
+    if (hasNone) expect(seen()).toContain(NONE);
+  });
+
+  it('hiding the series with a null slot removes its dashed-box key', async () => {
+    await mount(frame('ea', {
+      series: [
+        barSeries('a', 'Clean', [[N0, 3], [N1, 4]]),
+        barSeries('b', 'Missing', [[N0, null], [N1, 2]]),
+      ],
+    }), SIZE);
+    expect(dashedBoxes()).toHaveLength(1);
+    await act(async () => { screen.getByRole('checkbox', { name: 'Missing' }).click(); });
+    expect(dashedBoxes()).toHaveLength(0);
+  });
+});
+
+describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
+  const N0 = itemAt(NAMES, 0);
+  const T0 = itemAt(TIMES, 0);
+  const T1 = itemAt(TIMES, 1);
+  const withStatus = { pointStatus: () => ({ tone: 'warning' as const, label: 'Late' }) };
+  const withBounds = { vertical: { bounds: new Map(NAMES.map(x => [x, { upper: 5, lower: 1 }])) } } as Partial<Frame>;
+  const heatmapWithStatus: Spec = {
+    kind: 'heatmap', xLabels: NAMES, yLabels: ['Day', 'Night'],
+    cells: [
+      { x: itemAt(NAMES, 0), y: 'Day', value: 1, status: { tone: 'danger', label: 'Bad' } },
+      { x: itemAt(NAMES, 1), y: 'Day', value: null },
+      { x: itemAt(NAMES, 2), y: 'Day', value: 3 },
+      { x: itemAt(NAMES, 0), y: 'Night', value: 4 },
+    ],
+  };
+  const legendCharts: [string, ReactElement][] = [
+    ['Frame bars + status + bounds (standard)', frame('ea', { series: [over(NAMES, [1, null, 3], { kind: 'bar' })], ...withStatus, ...withBounds, chrome: 'standard' })],
+    ['Frame bars + status + bounds (full)', frame('ea', { series: [over(NAMES, [1, null, 3], { kind: 'bar' })], ...withStatus, ...withBounds, chrome: 'full' })],
+    ['Frame line + minMax + categoryMark (standard)', frame('ea', {
+      orientation: 'horizontal', series: [series([1, 2, 3])],
+      horizontal: { minMax: true, categoryValueMarks: { label: 'Median', byCategory: new Map([[N0, 2]]) } },
+      chrome: 'standard',
+    } as Frame)],
+    ['Frame line (full)', frame('ea', { series: [series([1, 2, 3], { kind: 'line' })], chrome: 'full' })],
+    ['Pareto (standard)', kind('ea', ranked('pareto'), { chrome: 'standard' })],
+    ['Pareto (full)', kind('ea', ranked('pareto'), { chrome: 'full' })],
+    ['Box plot with null (standard)', kind('ea', boxes(null), { chrome: 'standard' })],
+    ['Donut (standard)', kind('ea', donut, { chrome: 'standard' })],
+    ['Donut (full)', kind('ea', donut, { chrome: 'full' })],
+    ['Heatmap with null + status (standard)', kind('ea', heatmapWithStatus, { chrome: 'standard' })],
+    ['Heatmap with null + status (full)', kind('ea', heatmapWithStatus, { chrome: 'full' })],
+    ['OrderedIntervalTrack', <OrderedIntervalTrack ariaLabel="Track" domain={[0, 10]} lanes={[{ laneKey: 'a', label: 'A' }]} states={{ ok: { label: '완료', colorToken: 'chart-series-1' } }} items={[{ id: 'i', laneKey: 'a', orderStart: 1, state: 'ok', label: 'Item', carryover: true } as never, { id: 'p', laneKey: 'a', orderStart: 3, kind: 'point', state: 'ok', label: 'Pt' } as never]} />],
+    ['SmallMultiplesGrid with bounds + absent', <SmallMultiplesGrid title="Tiles" unit="ea" series={[{ id: 't0', label: 'Tile 0', points: [{ x: T0, y: 1 }, { x: T1, y: null }], bounds: new Map([[T0, { upper: 5, lower: 0 }]]) }]} />],
+  ];
+
+  it.each(legendCharts)('%s uses unified 12px/24px legend samples and 12px text', async (_, chart) => {
+    await mount(chart, SIZE);
+    const samples = [...document.querySelectorAll('[data-legend-sample]')];
+    expect(samples.length).toBeGreaterThan(0);
+    for (const el of samples) {
+      const kindAttr = el.getAttribute('data-legend-sample');
+      if (el.tagName.toLowerCase() === 'svg') {
+        const w = Number(el.getAttribute('width'));
+        const h = Number(el.getAttribute('height'));
+        expect(h).toBe(12);
+        if (kindAttr === 'line') expect(w).toBe(24);
+        else expect(w).toBe(12);
+      } else {
+        expect(kindAttr).toBe('rect');
+        expect(el.className).toContain('size-3');
+      }
+    }
+    // No legend element uses text-tiny (11px).
+    const legendRoot = legend() ?? document.querySelector('[data-testid="chart-legend-layout"]');
+    if (legendRoot) {
+      expect(legendRoot.className).not.toContain('text-tiny');
+      for (const el of legendRoot.querySelectorAll('.text-tiny')) {
+        expect(el.closest('[data-chart-plot]')).not.toBeNull();
+      }
+    }
+  });
+});
+
+describe('M3 round chart with side legend stands in the middle', () => {
+  it.each([340, 550, 680])('donut with side legend at %dpx centres ring and legend together', async width => {
+    await mount(kind('ea', donut, { legendPlacement: 'side' }), [width, 320]);
+    const layout = document.querySelector<HTMLElement>('[data-testid="chart-legend-layout"]');
+    expect(layout).not.toBeNull();
+    expect(layout!.className).toContain('justify-center');
+    const plotWrap = layout!.firstElementChild as HTMLElement | null;
+    expect(plotWrap).not.toBeNull();
+    expect(plotWrap!.className).not.toContain('flex-1');
+  });
+
+  it('axis chart with side legend keeps filling the row', async () => {
+    await mount(frame('ea', { series: [series([1, 2, 3])], legendPlacement: 'side' }), SIZE);
+    const layout = document.querySelector<HTMLElement>('[data-testid="chart-legend-layout"]');
+    expect(layout!.className).not.toContain('justify-center');
+    const plotWrap = document.querySelector('[data-chart-plot]')?.parentElement;
+    expect(plotWrap?.className).toContain('flex-1');
   });
 });
