@@ -336,9 +336,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
     tx: Tx;
     actor: ReadActorContext;
     vocId: string;
-  }): Promise<
-    { kind: 'full' } | { kind: 'summary'; envelope: VocSummaryEnvelope }
-  > {
+  }): Promise<{ kind: 'full' } | { kind: 'summary'; envelope: VocSummaryEnvelope }> {
     const { tx, actor, vocId } = args;
     const access = await resolveVocAccess({ actor, vocId, tx });
     if (access.kind === 'full') return { kind: 'full' };

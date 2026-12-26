@@ -34,12 +34,17 @@ import { insertLinkedAttachment } from './_seed-helpers.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
-const runIntegration = Boolean(APP_URL && WORKSPACE_ID);
+const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
+const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
 
 const SLUG_PREFIX = 'it-conv-replay';
+/** One entry alone passes the 16 KiB default of the stored answer. */
+const LONG_TEXT = 'y'.repeat(20_000);
 
 describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', () => {
   let dbHandle: DbHandle;
+  /** The app role may not write entity links directly. */
+  let migrateHandle: DbHandle;
   let app: FastifyInstance;
   let adminCookie: string;
   let adminActorId: string;
@@ -111,7 +116,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       sourceId: vocId,
       createdBy: adminActorId,
     });
-    await dbHandle.pool.query(
+    await migrateHandle.pool.query(
       `insert into core.entity_links
          (workspace_id, source_type, source_id, target_type, target_id, relation_type, managed_system_id, created_by)
        values ($1, 'voc', $2, 'finding', $3, 'evidence_of', $4, $5)`,
@@ -120,9 +125,17 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     return finding;
   }
 
+  async function cleanupLinkedFindings() {
+    const systems = `select id from core.managed_systems where workspace_id = $1 and slug like $2`;
+    const args = [WORKSPACE_ID, `${SLUG_PREFIX}%`];
+    await migrateHandle.pool.query(`delete from core.entity_links where managed_system_id in (${systems})`, args);
+    await migrateHandle.pool.query(`delete from finding.findings where primary_managed_system_id in (${systems})`, args);
+  }
+
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
     dbHandle = createDb(APP_URL);
+    migrateHandle = createDb(MIGRATE_URL);
     app = await buildServer({ config: loadConfig(), dbHandle });
     await app.ready();
 
@@ -140,6 +153,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     await dbHandle.pool.query(`delete from core.rate_limits`);
     await dbHandle.pool.query(`delete from core.idempotency_keys`);
     await cleanupAuditLog(SLUG_PREFIX, WORKSPACE_ID);
+    await cleanupLinkedFindings();
     await cleanupReadTestTables(dbHandle, WORKSPACE_ID, SLUG_PREFIX);
     // The cleanup also removes these actors, so each test gets its own reporter.
     const reporterExternalId = `mock-dev-read-${uid(SLUG_PREFIX)}-rep`;
@@ -155,8 +169,10 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
   afterAll(async () => {
     await dbHandle.pool.query(`delete from core.idempotency_keys`);
     await cleanupAuditLog(SLUG_PREFIX, WORKSPACE_ID);
+    await cleanupLinkedFindings();
     await cleanupReadTestTables(dbHandle, WORKSPACE_ID, SLUG_PREFIX);
     await app?.close();
+    await migrateHandle?.close();
     await dbHandle?.close();
   });
 
@@ -476,7 +492,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       useReporter: false,
       payload: () => ({
         skip_public_update: false,
-        body_rich_content: paragraphDoc('update on large thread'),
+        body_rich_content: paragraphDoc(`update on large thread ${LONG_TEXT}`),
         next_reporter_facing_status: 'received',
       }),
       entryKey: 'public_update',
@@ -488,7 +504,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       table: 'voc.voc_reporter_replies',
       useReporter: true,
       payload: () => ({
-        body_rich_content: paragraphDoc('reply on large thread'),
+        body_rich_content: paragraphDoc(`reply on large thread ${LONG_TEXT}`),
       }),
       entryKey: 'reporter_reply',
       expectedInitialRows: 0,
@@ -499,7 +515,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       table: 'voc.voc_internal_comments',
       useReporter: false,
       payload: () => ({
-        body_rich_content: paragraphDoc('comment on large thread'),
+        body_rich_content: paragraphDoc(`comment on large thread ${LONG_TEXT}`),
         mentions: [],
       }),
       entryKey: 'internal_comment',
