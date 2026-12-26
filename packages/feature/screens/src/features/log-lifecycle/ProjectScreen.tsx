@@ -1,11 +1,11 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel, useDetachFocusFallback } from '@ap/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, personFallbackLabel } from '@ap/ui';
 import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { pageMove, usePageValue } from './usePageValue';
-import { HeldRegion, Pager, ReadView, Section, usePagerShown, writeFailure } from './presentation';
+import { HeldRegion, Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
 import { evaluateSubject, isReadPending, proveRead, requireRight, type SubjectHandle } from './readAdmission';
@@ -59,16 +59,6 @@ function ProjectWorkspace(props: WorkspaceProps) {
   const [tab, setTab] = usePageValue(props, 'tab', 'rounds');
   const [page, setPage] = usePageValue(props, 'page', 0);
   const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page, pageSize: 25 }, tab === 'history');
-  const answeredEventsTotal = events.status === 'done' && events.data ? events.data.total : null;
-  const eventsPagerShown = usePagerShown(
-    JSON.stringify([props.sessionGeneration ?? props.actorId, projectId, props.workspaceId]),
-    answeredEventsTotal !== null,
-    events.status !== 'loading' || !!events.denied,
-  );
-  const historyRegionRef = useRef<HTMLDivElement>(null);
-  const watchHistoryRegion = useDetachFocusFallback(() => {
-    historyRegionRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
   const navigate = useLifecycleNavigate();
   const [manage, setManage] = useState(false);
   const returnFocus = useRef<HTMLButtonElement>(null);
@@ -173,12 +163,10 @@ function ProjectWorkspace(props: WorkspaceProps) {
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
-          {history && <div ref={node => { historyRegionRef.current = node; watchHistoryRegion(node); }} role="region" aria-label={tx(projectText.historyTitle)} tabIndex={-1} className="outline-none"><Section title={tx(projectText.historyTitle)}>
-            {data ? <>
-              <ReadView query={events}>{result => ui.timeline(result.rows, projectId, data.rounds)}</ReadView>
-              {eventsPagerShown && <Pager page={page} total={answeredEventsTotal} busy={events.status === 'loading'} onChange={setPage} />}
-            </> : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
-          </Section></div>}
+          {history && <Section title={tx(projectText.historyTitle)}>
+            {data ? <ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId, data.rounds)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView>
+              : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
+          </Section>}
         </TabsContent>
       </Tabs>}
       {keepManagement && <ProjectManagement {...props} query={{ ...projectDetail, data: managementRead.value }}

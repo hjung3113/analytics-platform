@@ -6,13 +6,11 @@
 // so an empty array here for Reporter-only viewers is expected.
 
 import type * as React from 'react';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useVocConversation } from '../../hooks/useVocConversation';
 import { ConversationEntries, type TimelineProps } from './ConversationEntries';
 
 export function InternalTimeline({ vocId, ...props }: TimelineProps): React.ReactElement {
   const query = useVocConversation({ vocId, kind: 'internal_comment' });
-  const refused = query.isError && withdrawsRecord(query.error);
-  const pageEntries = refused ? [] : (query.data?.pages.flatMap((p) => p.items) ?? []);
-  return <ConversationEntries {...props} subjectKey={vocId} query={query} pageEntries={pageEntries} />;
+  const pageEntries = query.data?.pages.flatMap((p) => p.items) ?? [];
+  return <ConversationEntries {...props} query={query} pageEntries={pageEntries} />;
 }

@@ -1,5 +1,5 @@
 import { disambiguateLabels, labelComparisonKey, personFallbackLabel, shortId, shortestUniqueIdSuffix } from '@ap/contracts';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, Check, Inbox, Minus } from 'lucide-react';
 import { OutcomeView, PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
@@ -21,7 +21,6 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
-  useDetachFocusFallback,
 } from '@ap/ui';
 import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../messages';
 import {
@@ -168,7 +167,7 @@ function duplicateItemLabels(rows: readonly VfQueueRowBase[]) {
 
 export default function DefectsPage(_props: PageProps) {
   const { resolveLink } = usePlatform();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const m = useMessages(messages);
   const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
@@ -390,33 +389,37 @@ export default function DefectsPage(_props: PageProps) {
     [m],
   );
 
-  const regionRef = useRef<HTMLDivElement>(null);
-  const watchRegion = useDetachFocusFallback(() => {
-    regionRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
+  // The selects stand in the table, or above the notice when a filter leaves no row. A change of place mounts them anew, so the
+  // select that lost the focus by it hands it to the one of the same name. A blur by the person ends that (#4819).
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const focusedSelect = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (focusedSelect.current === null || document.activeElement !== document.body) return;
+    const selects = [...(controlsRef.current?.querySelectorAll<HTMLElement>('[role="combobox"]') ?? [])];
+    const same = selects.find(select => select.getAttribute('aria-label') === focusedSelect.current);
+    if (same) same.focus({ preventScroll: true });
+    else focusedSelect.current = null;
+  });
+
+  // While a read runs the selects stay where the last answer put them: they move only when an answer arrives, after the select
+  // has the focus back from its own list.
+  const answeredAboveNotice = list.status === 'answered' ? list.data.total === 0 && (filtered || list.data.reconfirm.total > 0) : null;
+  const [aboveNotice, setAboveNotice] = useState(false);
+  if (answeredAboveNotice !== null && answeredAboveNotice !== aboveNotice) setAboveNotice(answeredAboveNotice);
 
   function renderContent() {
-    if (list.status === 'idle') return null;
     if (list.status === 'error') {
       return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
+    if (list.status === 'idle') return null;
+    // While a read runs the frame and its selects stay, without the former rows, names and counts (#4819).
     const data = list.status === 'answered' ? list.data : null;
-    if (data && data.total === 0 && data.reconfirm.total === 0 && !filtered) {
-      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
-    }
-
-    const loading = list.status === 'loading';
-    const selectedAbsent = data !== null && filters.modelId !== null && !data.modelCounts.some(entry => entry.modelId === filters.modelId);
-    const modelOptions: [string, string][] = data
-      ? [
-          ['all', m('allModels')],
-          ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m('selectedModelEmpty')] as [string, string]] : []),
-          ...data.modelCounts.map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
-        ]
-      : [
-          ['all', m('allModels')],
-          ...(filters.modelId !== null ? [[filters.modelId, m('selectedModel')] as [string, string]] : []),
-        ];
+    const selectedAbsent = filters.modelId !== null && !data?.modelCounts.some(m => m.modelId === filters.modelId);
+    const modelOptions: [string, string][] = [
+      ['all', m('allModels')],
+      ...(filters.modelId !== null && selectedAbsent ? [[filters.modelId, m(data ? 'selectedModelEmpty' : 'selectedModel')] as [string, string]] : []),
+      ...(data?.modelCounts ?? []).map((entry): [string, string] => [entry.modelId, m('modelOption', { code: entry.modelCode, count: entry.count })]),
+    ];
     const handleModelChange = (value: string) => {
       setFilters({ ...filters, modelId: value === 'all' ? null : value });
     };
@@ -430,7 +433,14 @@ export default function DefectsPage(_props: PageProps) {
     };
 
     const controls = (
-      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label={title}>
+      <div
+        ref={controlsRef}
+        className="flex min-w-0 flex-wrap items-center gap-2"
+        role="group"
+        aria-label={title}
+        onFocus={event => { focusedSelect.current = event.target.closest('[role="combobox"]')?.getAttribute('aria-label') ?? null; }}
+        onBlur={() => { focusedSelect.current = null; }}
+      >
         <ToolbarSelect label={m('model')} value={filters.modelId ?? 'all'} options={modelOptions} onChange={handleModelChange} />
         <ToolbarSelect label={m('period')} value={filters.period} options={periodOptions} onChange={handlePeriodChange} />
         <ToolbarSelect label={m('sort')} value={filters.order} options={orderOptions} onChange={handleOrderChange} />
@@ -447,55 +457,73 @@ export default function DefectsPage(_props: PageProps) {
       </div>
     );
 
+    if (data?.total === 0 && data.reconfirm.total === 0 && !filtered) {
+      return <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('emptyDefects')} />;
+    }
+
     return (
       <>
-        <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
-          <PlatformDataTable
-            title={title}
-            hideTitle
-            ariaLabel={title}
-            getRowId={rowId}
-            activeRowId={vfItem.activeRowId('defects')}
-            rows={data?.rows ?? []}
-            rowsLoading={loading}
-            withholdRowsWhileLoading
-            columns={defectColumns}
-            pageControls={controls}
-            emptyText={data && data.total === 0 ? m('emptyDefects') : undefined}
-            emptyAction={data && data.total === 0 && filtered ? (
-              <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
-                {m('resetFilters')}
-              </Button>
-            ) : undefined}
-            filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
-            preferenceKey="log-defects"
-            externalPagination={data && data.total > 0 ? {
-              summary: m('pageSummary', { total: data.total, page: list.page.defects }),
-              controls: (
-                <div className="flex items-center justify-end gap-2 text-xs">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="toolbar"
-                    disabled={!cursor}
-                    onClick={() => list.prev('defects')}
-                  >
-                    {m('previous')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="toolbar"
-                    disabled={!data.nextCursor}
-                    onClick={() => { if (data.nextCursor) list.next('defects', data.nextCursor); }}
-                  >
-                    {m('next')}
-                  </Button>
-                </div>
-              ),
-            } : undefined}
-          />
-        </div>
+        {data === null && aboveNotice ? (
+          <div className="grid min-w-0 grid-cols-1 gap-3">
+            {controls}
+            <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>
+          </div>
+        ) : data?.total === 0 ? (
+          <div className="grid min-w-0 grid-cols-1 gap-3">
+            {controls}
+            <StateMessage
+              icon={<Inbox className="size-4" aria-hidden />}
+              title={m('emptyDefects')}
+              action={filtered ? (
+                <Button type="button" variant="secondary" size="toolbar" onClick={() => setFilters({ ...filters, modelId: null, period: 'all' })}>
+                  {m('resetFilters')}
+                </Button>
+              ) : undefined}
+            />
+          </div>
+        ) : (
+          <div className="grid min-w-0 grid-cols-1" data-testid="vf-defects-table">
+            <PlatformDataTable
+              title={title}
+              hideTitle
+              ariaLabel={title}
+              getRowId={rowId}
+              activeRowId={vfItem.activeRowId('defects')}
+              rows={data?.rows ?? []}
+              rowsLoading={data === null}
+              withholdRowsWhileLoading
+              columns={defectColumns}
+              pageControls={controls}
+              filterKey={JSON.stringify([filters.modelId, filters.period, filters.order, cursor ?? null])}
+              preferenceKey="log-defects"
+              externalPagination={data ? {
+                summary: m('pageSummary', { total: data.total, page: list.page.defects }),
+                controls: (
+                  <div className="flex items-center justify-end gap-2 text-xs">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="toolbar"
+                      disabled={!cursor}
+                      onClick={() => list.prev('defects')}
+                    >
+                      {m('previous')}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="toolbar"
+                      disabled={!data.nextCursor}
+                      onClick={() => { if (data.nextCursor) list.next('defects', data.nextCursor); }}
+                    >
+                      {m('next')}
+                    </Button>
+                  </div>
+                ),
+              } : undefined}
+            />
+          </div>
+        )}
 
         {data && data.reconfirm.total > 0 ? (
           <section
@@ -559,16 +587,14 @@ export default function DefectsPage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      <div ref={node => { regionRef.current = node; watchRegion(node); }} role="region" aria-label={title} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-none">
-        {list.status === 'denied' ? (
-          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-        ) : (
-          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
-            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-            {renderContent()}
-          </div>
-        )}
-      </div>
+      {list.status === 'denied' ? (
+        <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+      ) : (
+        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
+          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+          {renderContent()}
+        </div>
+      )}
       {vfItem.view}
     </PlatformPage>
   );

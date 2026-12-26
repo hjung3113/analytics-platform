@@ -6,7 +6,7 @@ import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { OutcomeView, PastedRowsInput, type PastedRowsInputHandle } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, ProgressMeter, StatusBadge, Stepper, copyText, useDetachFocusFallback,
+  Button, Callout, ProgressMeter, StatusBadge, Stepper, copyText,
   Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from '@ap/ui';
 import {
@@ -141,6 +141,8 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const leave = useRef<{ canceling: boolean } | null>(null);
   /** What this job's apply calls last reported themselves. */
   const receipt = useRef<ObservedApply | null>(null);
+  /** The wizard's control that has the focus, and the self-managed part it is in. */
+  const focused = useRef<{ control: Element; own: Element | null } | null>(null);
   /** Row number after which keyboard focus continues once a skip has settled (Infinity: no row). */
   const refocus = useRef<number | null>(null);
 
@@ -165,14 +167,14 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
     if (shownStep.current !== step && (shownStep.current === null || !focusElsewhere())) heading.current?.focus();
     shownStep.current = step;
   }, [step, focusElsewhere]);
-  // A control that had the focus and was removed or disabled hands it to the step heading.
-  const watchWizardRegion = useDetachFocusFallback(() => {
-    heading.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
-  const attachRoot = useCallback((node: HTMLDivElement | null) => {
-    rootRef.current = node;
-    watchWizardRegion(node);
-  }, [watchWizardRegion]);
+  // A control that had the focus and was removed or disabled by this render hands it to the heading.
+  useLayoutEffect(() => {
+    const last = focused.current;
+    if (last === null || last.own?.isConnected || (last.control.isConnected && !last.control.matches(':disabled'))) return;
+    focused.current = null;
+    const active = document.activeElement;
+    if (active === null || active === document.body || active === last.control) heading.current?.focus();
+  });
   useLayoutEffect(() => {
     clearStaleDraft(owner);
     mounted.current = true;
@@ -570,7 +572,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       <Notice tone="blue" title={tx(importMessages.nothingSaved)}><span id={`${uid}-check`}>{tx(unchecked ? importMessages.checkBeforeNext : importMessages.checkOnly)}</span></Notice>
       <Counts items={[[tx(importMessages.new), counts.new, 'success'], [tx(importMessages.updated), counts.update, 'info'], [tx(importMessages.unchanged), counts.unchanged, 'neutral'], [tx(importMessages.reviewNeeded), counts.conflict, 'warning'], [tx(importMessages.error), counts.error, 'danger']]} />
       {(parents.vendors > 0 || parents.processes > 0) && <p className="text-sm text-text-secondary">{tx(importMessages.makersToCreate(parents.vendors))} · {tx(importMessages.processesToCreate(parents.processes))}</p>}
-      <div key={plan.asked} className="contents"><ImportRowsTable mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>
+      <div key={plan.asked} className="contents" data-own-focus><ImportRowsTable mode="plan" title={tx(importMessages.planRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>
     </div>;
   } else if (step === 3 && job) {
     body = <div className="grid gap-3">
@@ -637,7 +639,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
       {snapshot.kind === 'unconfirmed' && <p className="t-caption text-text-muted">{tx(importMessages.countsUnconfirmed)}</p>}
       {snapshot.kind !== 'unconfirmed' && resultCounts(snapshot.counts)}
       {snapshot.kind === 'current' && <p className="t-caption text-text-muted">{tx(importMessages.jobStatus)} {tx(JOB_STATUS_COPY[snapshot.status])}</p>}
-      {job && plan && <div key={plan.asked} className="contents"><ImportRowsTable mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>}
+      {job && plan && <div key={plan.asked} className="contents" data-own-focus><ImportRowsTable mode="result" title={tx(importMessages.resultRows)} jobId={job.id} mapping={job.mapping} fetchDetail={askForRows} /></div>}
     </div>;
   } else body = readFailure ? null : <p className="text-sm text-text-muted">{t('loading')}</p>;
 
@@ -666,7 +668,12 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
   const lastStatus = snapshot.kind !== 'unconfirmed' ? snapshot.status : job?.status;
   const mayHaveApplied = phase === 'stopped' && (withdrawn || (progress?.counts.applied ?? lastAppliedCount) > 0 || lastStatus === 'applying' || lastStatus === 'partial_failure');
 
-  return <div ref={attachRoot} className="grid min-w-0 gap-3">
+  return <div ref={rootRef} className="grid min-w-0 gap-3"
+    onFocusCapture={event => {
+      // A dialog or menu drawn elsewhere reports its focus here too; it is not a control of this part.
+      focused.current = event.currentTarget.contains(event.target) ? { control: event.target, own: event.target.closest('[data-own-focus]') } : null;
+    }}
+    onBlurCapture={event => { if (event.target.isConnected && !event.target.matches(':disabled')) focused.current = null; }}>
     <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-3">
       <div><h2 className="text-base font-semibold text-text-primary">{tx(importMessages.title)}</h2>
         <p className="t-caption text-text-muted">{tx(importMessages.description)}</p></div>

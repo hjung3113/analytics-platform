@@ -1,5 +1,5 @@
-import { useId, useRef, type MouseEventHandler } from 'react';
-import { Button, Stepper, useDetachFocusFallback } from '@ap/ui';
+import { useId, type MouseEventHandler } from 'react';
+import { Button, Stepper } from '@ap/ui';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
@@ -79,11 +79,7 @@ export function WorkspaceKickoff({ workspace, allowed, canGate, pending, error, 
   const { tx } = useHostText();
   const reasonId = useId();
   const open = workspace.project.openRound;
-  const kickoffRegionRef = useRef<HTMLDivElement>(null);
-  const watchKickoffRegion = useDetachFocusFallback(() => {
-    kickoffRegionRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
-  return <div ref={node => { kickoffRegionRef.current = node; watchKickoffRegion(node); }} role="region" aria-label={tx(text.kickoff)} tabIndex={-1} className="grid justify-items-start gap-1 outline-none">
+  return <div className="grid justify-items-start gap-1">
     {open ? <>
       <Button type="button" variant="secondary" onClick={() => onOpenRound(open.id)}>{tx(canGate ? text.openRoundGate(open.seq) : text.openRound(open.seq))}</Button>
       <p className="text-xs text-text-secondary">{tx(canGate ? text.kickoffOpenRound(open.seq) : text.kickoffOpenRoundNoGate(open.seq))}</p>

@@ -137,7 +137,6 @@ export {
   readMotionTiming,
 } from './utils/motion';
 export { useListMotion } from './utils/useListMotion';
-export { useDetachFocusFallback } from './utils/useDetachFocusFallback';
 export { useIsTruncated } from './utils/useIsTruncated';
 export { useHorizontalOverflow } from './internal/useHorizontalOverflow';
 export { isToastTarget } from './utils/toast-target';

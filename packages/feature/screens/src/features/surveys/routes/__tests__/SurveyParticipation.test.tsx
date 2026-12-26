@@ -785,18 +785,7 @@ describe('respondent form', () => {
     );
   });
 
-  it('keeps submit aria-disabled on 409, focuses RespondentPageMessage when refused re-read replaces the form, and does not focus on direct closed open (#4819)', async () => {
-    // 1. Direct open of a closed survey: message takes no focus.
-    installFetch({ formStatus: 409, formCode: 'conflict.survey_not_open' });
-    const direct = renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
-    const directAlert = await screen.findByRole('alert');
-    expect(directAlert).toHaveTextContent('이 설문은 현재 응답을 받을 수 없습니다.');
-    expect(document.activeElement).not.toBe(directAlert);
-    direct.unmount();
-
-    // 2. Submit answered with 409: submit button stays aria-disabled (not native disabled) while form is shown,
-    //    then when the refused re-read replaces the form with RespondentPageMessage, focus moves to the message.
-    let form409 = false;
+  it('keeps focus on submit after a 409, and a second press sends nothing (#4819)', async () => {
     let postCount = 0;
     vi.stubGlobal(
       'fetch',
@@ -804,9 +793,6 @@ describe('respondent form', () => {
         const url = new URL(String(input), 'http://localhost');
         const method = (init?.method ?? 'GET').toUpperCase();
         if (url.pathname === `/surveys/${surveyId}/form` && method === 'GET') {
-          if (form409) {
-            return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
-          }
           return jsonResponse(formDto);
         }
         if (url.pathname === `/surveys/${surveyId}/responses` && method === 'POST') {
@@ -834,52 +820,6 @@ describe('respondent form', () => {
     expect(document.activeElement).toBe(submitButton);
     await user.click(submitButton);
     expect(postCount).toBe(1);
-
-    // Refused re-read replaces the form with RespondentPageMessage -> focus goes to the survey page region.
-    form409 = true;
-    await act(async () => {
-      await client.invalidateQueries();
-    });
-    await waitFor(() => expect(screen.queryByRole('button', { name: '제출' })).toBeNull());
-    expect(screen.getByRole('alert')).toBeVisible();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '설문 참여' }));
-  });
-
-  it('does not steal focus on 409 replacement when focus left the form via deliberate blur or moved elsewhere (#4819-R)', async () => {
-    let form409 = false;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost');
-        if (url.pathname === `/surveys/${surveyId}/form`) {
-          if (form409) {
-            return jsonResponse({ code: 'conflict.survey_not_open', message: 'survey is not open' }, 409);
-          }
-          return jsonResponse(formDto);
-        }
-        return jsonResponse({ items: [], page: { has_more: false } });
-      }),
-    );
-
-    const client = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-    });
-    renderWithQuery(<RespondSurveyPage surveyId={surveyId} />, client);
-    await screen.findByText('사용하기 쉬웠나요?');
-
-    // Deliberately blur out of the form before 409 replaces it -> focus stays on body.
-    const submitButton = screen.getByRole('button', { name: '제출' });
-    submitButton.focus();
-    submitButton.blur();
-    expect(document.activeElement).toBe(document.body);
-
-    form409 = true;
-    await act(async () => {
-      await client.invalidateQueries();
-    });
-    await waitFor(() => expect(screen.queryByRole('button', { name: '제출' })).toBeNull());
-    expect(screen.getByRole('alert')).toBeVisible();
-    expect(document.activeElement).toBe(document.body);
   });
 
   it('reuses the idempotency key when retrying an unchanged payload', async () => {

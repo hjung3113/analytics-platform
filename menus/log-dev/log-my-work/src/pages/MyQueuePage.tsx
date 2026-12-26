@@ -1,5 +1,5 @@
 import { shortId } from '@ap/contracts';
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
 import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
@@ -22,7 +22,6 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
-  useDetachFocusFallback,
 } from '@ap/ui';
 import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
@@ -213,18 +212,14 @@ export default function MyQueuePage(_props: PageProps) {
     [m],
   );
 
-  const regionRef = useRef<HTMLDivElement>(null);
-  const watchRegion = useDetachFocusFallback(() => {
-    regionRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
-
   function renderContent() {
-    if (list.status === 'idle') return null;
     if (list.status === 'error') {
       return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
+    if (list.status === 'idle') return null;
+    // While a read runs the table and its select stay, without the former rows and total (#4819).
     const data = list.status === 'answered' ? list.data : null;
-    if (data && data.total === 0) {
+    if (data?.total === 0) {
       return (
         <StateMessage
           icon={<Inbox className="size-4" aria-hidden />}
@@ -249,54 +244,52 @@ export default function MyQueuePage(_props: PageProps) {
           getRowId={rowId}
           activeRowId={vfItem.activeRowId('queue')}
           rows={data?.rows ?? []}
-          rowsLoading={list.status === 'loading'}
+          rowsLoading={data === null}
           withholdRowsWhileLoading
           columns={columns}
           pageControls={controls}
           filterKey={JSON.stringify([order, cursor ?? null])}
-            preferenceKey="log-my-queue"
-            externalPagination={data ? {
-              summary: m('pageSummary', { total: data.total, page: list.page.queue }),
-              controls: (
-                <div className="flex items-center justify-end gap-2 text-xs">
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="toolbar"
-                    disabled={!cursor}
-                    onClick={() => list.prev('queue')}
-                  >
-                    {m('previous')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="toolbar"
-                    disabled={!data.nextCursor}
-                    onClick={() => { if (data.nextCursor) list.next('queue', data.nextCursor); }}
-                  >
-                    {m('next')}
-                  </Button>
-                </div>
-              ),
-            } : undefined}
-          />
+          preferenceKey="log-my-queue"
+          externalPagination={data ? {
+            summary: m('pageSummary', { total: data.total, page: list.page.queue }),
+            controls: (
+              <div className="flex items-center justify-end gap-2 text-xs">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="toolbar"
+                  disabled={!cursor}
+                  onClick={() => list.prev('queue')}
+                >
+                  {m('previous')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="toolbar"
+                  disabled={!data.nextCursor}
+                  onClick={() => { if (data.nextCursor) list.next('queue', data.nextCursor); }}
+                >
+                  {m('next')}
+                </Button>
+              </div>
+            ),
+          } : undefined}
+        />
       </div>
     );
   }
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      <div ref={node => { regionRef.current = node; watchRegion(node); }} role="region" aria-label={title} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-none">
-        {list.status === 'denied' ? (
-          <DeniedNotice />
-        ) : (
-          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
-            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-            {renderContent()}
-          </div>
-        )}
-      </div>
+      {list.status === 'denied' ? (
+        <DeniedNotice />
+      ) : (
+        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
+          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+          {renderContent()}
+        </div>
+      )}
       {vfItem.view}
     </PlatformPage>
   );

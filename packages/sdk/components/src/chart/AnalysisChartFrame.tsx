@@ -67,7 +67,7 @@ import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
 import { focusChartPlot, revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
-import { useDetachFocusFallback } from '@ap/ui';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';

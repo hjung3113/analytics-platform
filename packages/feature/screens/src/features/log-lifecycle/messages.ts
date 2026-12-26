@@ -24,7 +24,6 @@ export const sharedText = {
   loadError: { ko: '데이터를 불러오지 못했습니다.', en: 'Could not load data.' }, retry: { ko: '다시 시도', en: 'Retry' },
   notFound: { ko: '항목을 찾을 수 없거나 읽을 수 없습니다.', en: 'Item not found or unreadable.' },
   pageSummary: (total: number, page: number): HostText => ({ ko: `${total}건 · ${page}페이지`, en: `${total} ${countedNoun(total, 'item')} · page ${page}` }),
-  pageNumber: (page: number): HostText => ({ ko: `${page}페이지`, en: `Page ${page}` }),
   previous: { ko: '이전', en: 'Previous' }, next: { ko: '다음', en: 'Next' },
   catalogActive: { ko: ' · 적용 중', en: ' · Active' },
   catalogSearch: (label: string): HostText => ({ ko: `${label} 검색`, en: `Search ${label}` }),

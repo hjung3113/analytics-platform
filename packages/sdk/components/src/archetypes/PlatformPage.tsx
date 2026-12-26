@@ -23,7 +23,7 @@ import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '..
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, HeaderTrustYieldContext, nextHeaderYield, openHeaderYield, trustFoldOrder } from './headerYield';
 import { drillDestinationOf, focusPageFallback } from '../state/pageFocus';
-import { useDetachFocusFallback } from '@ap/ui';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { measureStickyChrome } from '../visibleArea';
 import { StateMessage } from '../StateView';

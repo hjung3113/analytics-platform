@@ -909,7 +909,7 @@ describe('MyQueuePage', () => {
     }
   });
 
-  it('draws no table on list read failure and focuses the queue region (#4819)', async () => {
+  it('draws no table on list read failure (#4819)', async () => {
     let fail = false;
     createHarness(() => (fail ? errorResponse('client_timeout', 'timeout') : ok(makeResponse({ rows: [makeRow({ itemId: 'VF-001' })] }))));
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
@@ -922,10 +922,9 @@ describe('MyQueuePage', () => {
     expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
     expect(document.body.textContent).not.toContain('표시할 데이터가 없습니다');
     expect(document.body.textContent).not.toContain('VF-001');
-    await waitFor(() => expect(document.activeElement).toBe(document.querySelector('[role="region"][tabindex="-1"]')));
   });
 
-  it('removes former queue text on failure, refusal, and permission change and focuses region on empty sort (#4819-R)', async () => {
+  it('removes former queue text on failure, refusal, and permission change (#4819)', async () => {
     let mode: 'ok' | 'error' | 'forbidden' | 'empty' = 'ok';
     const harness = createHarness(() => {
       if (mode === 'error') return errorResponse('timeout', 'timeout');
@@ -934,7 +933,6 @@ describe('MyQueuePage', () => {
       return ok(makeResponse({ rows: [makeRow({ itemId: 'VF-Q-SECRET' })], total: 1 }));
     });
     await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
-    const region = element('[role="region"][tabindex="-1"]');
 
     // 1. Failure: removes former text and draws no table.
     mode = 'error';
@@ -942,11 +940,10 @@ describe('MyQueuePage', () => {
     await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('VF-Q-SECRET');
     expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(region));
 
-    // 2. Empty answer after sort change -> focuses region.
+    // 2. Empty answer after a sort change.
     mode = 'ok';
-    act(() => { element('button', region).click(); });
+    act(() => { [...document.querySelectorAll('button')].find(node => node.textContent === '다시 시도')!.click(); });
     await waitFor(() => expect(document.body.textContent).toContain('VF-Q-SECRET'));
     mode = 'empty';
     const sort = element('[role="combobox"][aria-label="정렬"]');
@@ -954,7 +951,6 @@ describe('MyQueuePage', () => {
     await selectOption('정렬', '대기 시작 오래된 순');
     await waitFor(() => expect(document.body.textContent).not.toContain('VF-Q-SECRET'));
     expect(document.querySelector('[data-testid="vf-my-queue-table"]')).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(region));
 
     // 3. Refusal (forbidden): removes former text.
     mode = 'ok';

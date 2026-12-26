@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, us
 import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
-import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem, useDetachFocusFallback } from '@ap/ui';
+import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem } from '@ap/ui';
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionScale, type Page, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, useIssueTableRead, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
@@ -670,32 +670,23 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     issueNo(row.displayNo) ? [[row.id, `${issueNo(row.displayNo)} ${row.title}`]] : [])), [currentIssueRows]);
   const canContribute = props.canContribute === true;
   const issueRegisterRef = useRef<HTMLButtonElement>(null);
-  const restoreRegisterRef = useRef<HTMLButtonElement | null>(null);
   const bindIssueRegister = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
     issueRegisterRef.current = button;
     return () => {
       issueRegisterRef.current = null;
-      if (button.ownerDocument.activeElement === button) {
-        restoreRegisterRef.current = button;
-      }
+      const doc = button.ownerDocument;
+      if (doc.activeElement !== button) return;
+      // React detaches the old ref before removing its button. Wait for the replacement to attach in this commit.
+      queueMicrotask(() => {
+        const replacement = issueRegisterRef.current;
+        if (replacement && !button.isConnected && doc.activeElement === doc.body) replacement.focus({ preventScroll: true });
+      });
     };
   }, []);
-  useLayoutEffect(() => {
-    const previous = restoreRegisterRef.current;
-    restoreRegisterRef.current = null;
-    if (!previous || previous.isConnected) return;
-    const replacement = issueRegisterRef.current;
-    if (replacement && previous.ownerDocument.activeElement === previous.ownerDocument.body) {
-      replacement.focus({ preventScroll: true });
-    }
-  });
   const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => replaceDetail({ rule: undefined, issue: undefined }, () => setIssueComposing(true), () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const defectsRef = useRef<HTMLDivElement | null>(null);
-  const watchDefectsRegion = useDetachFocusFallback(() => {
-    defectsRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
   const [defectJump, setDefectJump] = useState(0);
   const lastDefectJump = useRef(0);
   useEffect(() => {
@@ -884,20 +875,17 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         </div>}
         {combinedResults && attempt && !attempt.manifestMatches && <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p>}
         {requestId ? <ReadView query={request}>{detail => !matchesRoundRequest(detail, r, requestId) ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} read={ruleRead} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
-        <div ref={node => { defectsRef.current = node; watchDefectsRegion(node); }} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className={`grid min-w-0 grid-cols-1 gap-3 ${roundSectionFocus}`}>
-          <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{(data, { loading, outcome }) => {
-            const next = data?.nextCursor;
-            const prevDisabled = loading || !issueCursor;
-            const nextDisabled = loading || !next;
-            const pagination = issueCursor || next || loading ? <div className="flex items-center justify-end gap-2 text-xs">
+        <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className={`grid min-w-0 grid-cols-1 gap-3 ${roundSectionFocus}`}>
+          <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
+            const next = data.nextCursor;
+            const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
               <span>{tx(roundText.pageNum(issueCursors.length + 1))}</span>
-              <Button type="button" variant="secondary" size="toolbar" aria-disabled={prevDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!prevDisabled) setIssueCursors(old => old.slice(0, -1)); }}>{tx(sharedText.previous)}</Button>
-              <Button type="button" variant="secondary" size="toolbar" aria-disabled={nextDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!nextDisabled && next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
+              <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>{tx(sharedText.previous)}</Button>
+              <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
             </div> : null;
             return ui.table({
               title: tx(roundText.issuesTitle), compact: true, compactDescription: issueDescription, pageControls: issueRegister,
-              fill: !workspace, preferenceKey: 'log-lifecycle-validation-issues', rows: data?.rows ?? [],
-              loading, withholdRows: true, emptyAction: loading ? outcome : undefined,
+              fill: !workspace, preferenceKey: 'log-lifecycle-validation-issues', rows: data.rows,
               activeRowId: issue, summary: `${tx(sharedText.issueTotalUnavailable)} · ${tx(roundText.recentActivityOrder)}`, pagination, columns: defectColumns,
             });
           }}</IssueTablePage>

@@ -31,7 +31,7 @@ type UndoRecord = {
   position: number;
   result: DiscardVocClusterSuggestionResponse;
 };
-type FocusTarget = { kind: 'row' | 'undo' | 'list'; id: string };
+type FocusTarget = { kind: 'row' | 'undo' | 'list'; id: string; restored?: boolean };
 function reviewedBody(item: ReviewedSuggestion, revision = item.revision) {
   return {
     expected_revision: revision,
@@ -162,31 +162,30 @@ export function ClusterSuggestionSession({
   }, [undos]);
   useEffect(() => {
     if (!focus) return;
-    const canClaim = () => {
-      const active = document.activeElement;
-      return (
-        active === null
-        || active === document.body
-        || active === listNode.current
-        || (focus.kind === 'row' && undoNodes.current.get(focus.id) === active)
-      );
-    };
     const target =
       focus.kind === 'row'
         ? rowNodes.current.get(focus.id)
         : focus.kind === 'undo'
           ? undoNodes.current.get(focus.id)
           : listNode.current;
+    // Focus that waits for a restored row ends when the person goes on to another control (#4819).
+    const onFocusIn = (event: FocusEvent) => {
+      if (focus.restored) setFocus(null);
+    };
     if (target) {
-      if (canClaim()) target.focus();
+      target.focus();
       setFocus(null);
       return;
     }
     const fallback = setTimeout(() => {
-      if (canClaim()) listNode.current?.focus();
+      listNode.current?.focus();
       setFocus(null);
     }, 1000);
-    return () => clearTimeout(fallback);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      clearTimeout(fallback);
+      document.removeEventListener('focusin', onFocusIn);
+    };
   }, [focus]);
 
   const removePair = useCallback(
@@ -290,7 +289,7 @@ export function ClusterSuggestionSession({
             next.delete(captured.id);
             return next;
           });
-          if (undoHadFocus) setFocus({ kind: 'row', id: captured.id });
+          if (undoHadFocus) setFocus({ kind: 'row', id: captured.id, restored: true });
         }
         intents.current.delete(captured.id);
       } catch (error) {

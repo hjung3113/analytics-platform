@@ -12,17 +12,14 @@
 // right visibility surface by the BE.
 
 import type * as React from 'react';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { useVocConversation } from '../../hooks/useVocConversation';
 import { ConversationEntries, type TimelineProps } from './ConversationEntries';
 
 export function PublicTimeline({ vocId, ...props }: TimelineProps): React.ReactElement {
   const query = useVocConversation({ vocId });
-  const refused = query.isError && withdrawsRecord(query.error);
-  const pageEntries = refused
-    ? []
-    : (query.data?.pages
-        .flatMap((p) => p.items)
-        .filter((e) => e.kind === 'public_update' || e.kind === 'reporter_reply') ?? []);
-  return <ConversationEntries {...props} subjectKey={vocId} query={query} pageEntries={pageEntries} />;
+  const pageEntries =
+    query.data?.pages
+      .flatMap((p) => p.items)
+      .filter((e) => e.kind === 'public_update' || e.kind === 'reporter_reply') ?? [];
+  return <ConversationEntries {...props} query={query} pageEntries={pageEntries} />;
 }

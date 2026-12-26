@@ -2,7 +2,7 @@ import { useHostIds, useHostUnsavedGuard } from '../../lib/host/host-seam';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
-import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useDetachFocusFallback, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, personFallbackLabel, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { GATE_TEXT, ISSUE_READ_FOLLOWS, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ProtectedPresentation, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, HeldRegion, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference, type OwnedRequestRead } from './RoundExecution';
@@ -107,7 +107,7 @@ function useGateController(action: Action | null, actorId: string, generation: n
     } catch (cause) { fail(cause); }
   }
   async function retry() {
-    if (!canDispatch() || !action || action.pending) return;
+    if (!canDispatch() || action?.pending) return;
     try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); }
   }
   const edit = (patch: Partial<GateDraft>) => {
@@ -265,10 +265,6 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [rawBasisOpen, setRawBasisOpen] = useState(false);
   const rawBasisId = useId();
-  const panelRegionRef = useRef<HTMLElement>(null);
-  const watchPanelRegion = useDetachFocusFallback(() => {
-    panelRegionRef.current?.focus({ preventScroll: true });
-  }, { mode: 'region' });
   const available = round.gateAvailability;
   const orderedGateDecisions = [...round.gateDecisions].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const latestGateDecision = orderedGateDecisions.at(-1);
@@ -354,7 +350,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   </>;
   const region = (content: ReactNode, key: string) => basisSurface
     ? <HeldRegion ui={basisSurface.ui} subject={basisSurface.subject} outcome={null} announce={false}>{() => <div className="grid gap-4" key={key}>{content}</div>}</HeldRegion> : content;
-  return <section ref={node => { panelRegionRef.current = node; watchPanelRegion(node); }} tabIndex={-1} aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep outline-none">
+  return <section aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep">
     {region(basisBody, 'basis')}
     {refusal && <WriteError result={refusal} />}
     {!readOnly && !awaitingProof && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>

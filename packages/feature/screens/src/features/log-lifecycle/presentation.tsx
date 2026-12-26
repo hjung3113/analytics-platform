@@ -1,4 +1,4 @@
-import { useState, type MouseEventHandler, type ReactNode } from 'react';
+import type { MouseEventHandler, ReactNode } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
 import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ProtectedPresentation, type ReadState, type WriteResult } from './contracts';
@@ -110,27 +110,7 @@ export function ChoiceField({ id, label, value, onChange, options, hint, error, 
 }
 export const LIFECYCLE_PAGE_SIZE = 25;
 export function hasPageNavigation(page: number, total: number) { return page > 0 || total > LIFECYCLE_PAGE_SIZE; }
-/** Remembers whether a pager was shown for the current subject so it stays mounted through loading and failed page reads. */
-export function usePagerShown(subjectKey: string, shown: boolean, settled: boolean): boolean {
-  const [remembered, setRemembered] = useState<{ key: string; shown: boolean }>({ key: subjectKey, shown: false });
-  const current = remembered.key === subjectKey ? remembered : { key: subjectKey, shown: false };
-  const nextShown = shown ? true : settled ? false : current.shown;
-  if (current.key !== remembered.key || nextShown !== current.shown) {
-    setRemembered({ key: subjectKey, shown: nextShown });
-  }
-  return nextShown;
-}
-export function Pager({ page, total, size = LIFECYCLE_PAGE_SIZE, busy = false, onChange }: { page: number; total?: number | null; size?: number; busy?: boolean; onChange(page: number): void }) {
-  const { tx } = useHostText();
-  const knownTotal = !busy && total != null;
-  const prevDisabled = busy || page === 0;
-  const nextDisabled = busy || total == null || (page + 1) * size >= total;
-  return <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs">
-    <span>{knownTotal ? tx(sharedText.pageSummary(total, page + 1)) : tx(sharedText.pageNumber(page + 1))}</span>
-    <Button type="button" variant="secondary" size="toolbar" aria-disabled={prevDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!prevDisabled) onChange(page - 1); }}>{tx(sharedText.previous)}</Button>
-    <Button type="button" variant="secondary" size="toolbar" aria-disabled={nextDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={() => { if (!nextDisabled) onChange(page + 1); }}>{tx(sharedText.next)}</Button>
-  </div>;
-}
+export function Pager({ page, total, size = LIFECYCLE_PAGE_SIZE, onChange }: { page: number; total: number; size?: number; onChange(page: number): void }) { const { tx } = useHostText(); return <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs"><span>{tx(sharedText.pageSummary(total, page + 1))}</span><Button type="button" variant="secondary" size="toolbar" disabled={page === 0} onClick={() => onChange(page - 1)}>{tx(sharedText.previous)}</Button><Button type="button" variant="secondary" size="toolbar" disabled={(page + 1) * size >= total} onClick={() => onChange(page + 1)}>{tx(sharedText.next)}</Button></div>; }
 export function WriteError({ result, onRetry, retryDisabled = false, labels }: { result: WriteResult | null; onRetry?: MouseEventHandler<HTMLButtonElement>; /** A request of the same action is in flight; the retry waits for it. */ retryDisabled?: boolean; labels?: Pick<typeof writeErrorText, 'fields' | 'reasons'> | undefined }) {
   const { tx } = useHostText();
   if (!result || result.outcome === 'ok') return null;
