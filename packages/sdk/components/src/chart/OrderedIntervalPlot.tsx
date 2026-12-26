@@ -38,10 +38,13 @@ type PlotProps = Pick<
 > & {
   formatTick: (order: number) => string;
   items: readonly OrderedTrackItem[];
+  pointOrders: readonly number[];
   view: [number, number];
   selected: string | null;
   focused: string | null;
   showFocus: boolean;
+  onPointerInteract?: () => void;
+  onDensityStripChange?: (drawn: boolean) => void;
   timeLabels: boolean;
   brushMode: boolean;
   brush: AxisRange | null;
@@ -134,13 +137,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
   /** The names of the gutter, kept over zoom, pan and hover: only a new name or font measures them again. */
   const gutter = useRef<{ inputs: object | undefined; font: string; axis: string; rows: string[] } | null>(null);
   const binCache = useRef<{
-    items: readonly OrderedTrackItem[];
-    pointOrders: number[];
+    pointOrders: readonly number[];
     v0: number;
     v1: number;
     binCount: number;
     bins: number[];
   } | null>(null);
+  const lastStripDrawn = useRef<boolean | null>(null);
+  const stripObserver = useRef(props.onDensityStripChange);
+  useEffect(() => { stripObserver.current = props.onDensityStripChange; }, [props.onDensityStripChange]);
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
   const [themeRevision, setThemeRevision] = useState(0);
@@ -158,7 +163,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const height = Math.max(24, Number.isFinite(props.height) ? (props.height ?? 288) : 288);
   const plotWidth = Math.max(1, width - ORDER_GUTTER);
   const {
-    view, onZoom, items, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, showFocus, brush,
+    view, onZoom, items, pointOrders, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, showFocus, brush,
   } = props;
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
@@ -178,6 +183,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const painted = useRef<{
     layout: typeof layout;
     items: PlotProps['items'];
+    pointOrders: readonly number[];
     lanes: PlotProps['lanes'];
     markers: PlotProps['markers'];
     partialGaps: PlotProps['partialGaps'];
@@ -268,6 +274,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     if (
       previous?.layout === layout &&
       previous.states === states &&
+      samePlotRows(previous.pointOrders, pointOrders, (a, b) => a === b) &&
       samePlotRows(previous.lanes, lanes, (a, b) => a.laneKey === b.laneKey && a.label === b.label) &&
       samePlotRows(previous.markers, markers, (a, b) => a.order === b.order && a.kind === b.kind && a.label === b.label) &&
       samePlotRows(previous.partialGaps, partialGaps, (a, b) => a.orderStart === b.orderStart && a.orderEnd === b.orderEnd) &&
@@ -393,21 +400,13 @@ export function OrderedIntervalPlot(props: PlotProps) {
     let binEntry = binCache.current;
     if (
       !binEntry ||
-      binEntry.items !== items ||
+      binEntry.pointOrders !== pointOrders ||
       binEntry.v0 !== view[0] ||
       binEntry.v1 !== view[1] ||
       binEntry.binCount !== binCount
     ) {
-      const pointOrders =
-        binEntry && binEntry.items === items
-          ? binEntry.pointOrders
-          : items
-              .filter((item) => item.kind === 'point')
-              .map((item) => item.orderStart)
-              .sort((a, b) => a - b);
       const bins = densityBins(pointOrders, view, binCount);
       binEntry = {
-        items,
         pointOrders,
         v0: view[0],
         v1: view[1],
@@ -416,13 +415,17 @@ export function OrderedIntervalPlot(props: PlotProps) {
       };
       binCache.current = binEntry;
     }
-    paintDensityStrip(head, binEntry.bins, {
+    const stripDrawn = paintDensityStrip(head, binEntry.bins, {
       left: ORDER_GUTTER,
       bottom: axisHeight,
       width: plotWidth,
       height: DENSITY_STRIP_HEIGHT,
       fill: color(DENSITY_STRIP_TOKEN),
     });
+    if (stripDrawn !== lastStripDrawn.current) {
+      lastStripDrawn.current = stripDrawn;
+      stripObserver.current?.(stripDrawn);
+    }
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
       ctx.fillText(names.rows[row] ?? '', 8, row * ORDER_ROW_HEIGHT - top + 16);
@@ -572,9 +575,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
       }
     // Marker captions stay in the axis, after all lines; no label plates over interval fills. The table and the summary name every marker,
     // also one whose caption has no room (#4658).
-    const captions = (markers ?? [])
-      .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
-      .sort((a, b) => a.order - b.order)
+    const visibleMarkers = markers?.length
+      ? markers.filter((marker) => marker.order >= view[0] && marker.order <= view[1])
+      : [];
+    if (visibleMarkers.length > 1) visibleMarkers.sort((a, b) => a.order - b.order);
+    const captions = visibleMarkers
       .map((marker) => {
         const nearBoundary =
           marker.kind === 'inversion' &&
@@ -595,8 +600,14 @@ export function OrderedIntervalPlot(props: PlotProps) {
       paintRangeBand(ctx, color('chart-selection-outline'), x(brush[0]), x(brush[1]), height);
     }
     ctx.restore();
-    painted.current = { layout, lanes, items, states, markers, partialGaps, theme: { font, colors } };
-  }, [layout, lanes, items, states, markers, partialGaps, themeRevision]);
+    painted.current = { layout, lanes, items, pointOrders, states, markers, partialGaps, theme: { font, colors } };
+  }, [layout, lanes, items, pointOrders, states, markers, partialGaps, themeRevision]);
+  useEffect(() => {
+    if (unavailable && lastStripDrawn.current !== false) {
+      lastStripDrawn.current = false;
+      stripObserver.current?.(false);
+    }
+  }, [unavailable]);
   function position(event: React.PointerEvent<HTMLCanvasElement>) {
     const box = event.currentTarget.getBoundingClientRect();
     const px = event.clientX - box.left;
@@ -628,11 +639,12 @@ export function OrderedIntervalPlot(props: PlotProps) {
   if (unavailable) return <ChartUnavailable height={height} />;
   return (
     <>
-      <canvas ref={axis} aria-hidden className="block w-full t-caption" />
+      <canvas ref={axis} aria-hidden className="block w-full t-caption" onPointerDown={props.onPointerInteract} />
       <div
         ref={scroll}
         data-ordered-scroll
         className="relative scrollbar-panel overflow-y-auto"
+        onPointerDown={props.onPointerInteract}
         onScroll={(event) => {
           setTop(event.currentTarget.scrollTop);
           clearGutterName(canvas.current);

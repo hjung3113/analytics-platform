@@ -29,6 +29,7 @@ import { ImageActionStatus } from './ChartImageCopyButton';
 import { IntervalTable } from './canvasChartTable';
 import { useCanvasChartCsv } from './useCanvasChartCsv';
 import { OrderedIntervalPlot } from './OrderedIntervalPlot';
+import { densityBins } from './laneTimelineGeometry';
 import {
   clampOrderView,
   orderedTooltipPosition,
@@ -87,7 +88,19 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [selection, setSelection] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
-  const pointerFocus = useRef(false);
+  const lastInput = useRef<'keyboard' | 'pointer'>('keyboard');
+  useEffect(() => {
+    const onKey = () => { lastInput.current = 'keyboard'; };
+    const onPointer = () => { lastInput.current = 'pointer'; };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('mousedown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('mousedown', onPointer, true);
+    };
+  }, []);
   const [laneReveal, setLaneReveal] = useState(0);
   const [gestureClears, setGestureClears] = useState(0);
   const brush = useRangeBrush();
@@ -109,21 +122,38 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     () => (overCap ? [] : validOrderedItems(sourceItems)),
     [sourceItems, overCap],
   );
+  const sortedData = useMemo(
+    () => [...data].sort((a, b) => a.orderStart - b.orderStart),
+    [data],
+  );
+  const laneKeys = useMemo(() => props.lanes.map((lane) => lane.laneKey), [props.lanes]);
+  const pointOrders = useMemo(() => {
+    const keys = new Set(laneKeys);
+    const orders: number[] = [];
+    for (const item of sortedData) {
+      if (item.kind === 'point' && keys.has(item.laneKey)) orders.push(item.orderStart);
+    }
+    return orders;
+  }, [sortedData, laneKeys]);
   /** The special marks that some item of the data has. */
   const keysInData = useMemo(() => ({
     point: data.some((item) => item.kind === 'point'),
-    eventCount: data.some((item) => item.kind === 'point' && item.orderStart >= domain[0] && item.orderStart <= domain[1]),
+    eventCount: (densityBins(pointOrders, domain, 1)[0] ?? 0) > 0,
     openEnd: data.some(hasOpenEnd),
     carryover: data.some((item) => item.carryover),
-  }), [data, domain]);
+  }), [data, pointOrders, domain]);
+  const [stripVisibleState, setStripVisibleState] = useState(() => ({ pointOrders, visible: keysInData.eventCount }));
+  if (stripVisibleState.pointOrders !== pointOrders) {
+    setStripVisibleState({ pointOrders, visible: keysInData.eventCount });
+  }
+  const stripVisible = keysInData.eventCount && stripVisibleState.visible;
+  const onDensityStripChange = useCallback((drawn: boolean) => {
+    setStripVisibleState((prev) => (prev.visible === drawn ? prev : { ...prev, visible: drawn }));
+  }, []);
+  const clearKeyboardFocus = useCallback(() => setHasKeyboardFocus(false), []);
   const visible = useMemo(
-    () =>
-      visibleOrderedItems(
-        data,
-        view,
-        props.lanes.map((lane) => lane.laneKey),
-      ).sort((a, b) => a.orderStart - b.orderStart),
-    [data, view, props.lanes],
+    () => visibleOrderedItems(sortedData, view, laneKeys),
+    [sortedData, view, laneKeys],
   );
   const focused = visible.find((item) => item.id === focusId) ?? visible[0];
   const selectedId = props.selectedId === undefined ? selection : props.selectedId;
@@ -397,11 +427,11 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       aria-describedby={`${helpId} ${summaryId}`}
       aria-busy={loading}
       tabIndex={0}
-      onPointerDownCapture={() => { pointerFocus.current = true; }}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
-        if (pointerFocus.current) { pointerFocus.current = false; return; }
-        setHasKeyboardFocus(true);
+        let focusVisible = false;
+        try { focusVisible = event.currentTarget.matches(':focus-visible'); } catch { /* jsdom */ }
+        setHasKeyboardFocus(focusVisible || lastInput.current !== 'pointer');
       }}
       onBlur={(event) => {
         if (event.target === event.currentTarget) setHasKeyboardFocus(false);
@@ -500,7 +530,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
             <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
           </span>}
-          {keysInData.eventCount && <span className="inline-flex items-center gap-1">
+          {!textView && !(loading && data.length === 0) && keysInData.eventCount && <span className={stripVisible ? 'inline-flex items-center gap-1' : 'invisible inline-flex items-center gap-1'} aria-hidden={!stripVisible || undefined}>
             <ChartLegendSample kind="event-count" />
             {m('chartEventCount')}
           </span>}
@@ -579,10 +609,13 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   {...props}
                   formatTick={displayOrder}
                   items={visible}
+                  pointOrders={pointOrders}
                   view={view}
                   selected={selectedId}
                   focused={focused?.id ?? null}
                   showFocus={hasKeyboardFocus}
+                  onPointerInteract={clearKeyboardFocus}
+                  onDensityStripChange={onDensityStripChange}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}

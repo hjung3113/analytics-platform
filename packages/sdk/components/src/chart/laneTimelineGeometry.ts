@@ -71,13 +71,13 @@ export function niceTicks(view: [number, number], width: number, tickSpacing = D
 export function laneTickLabel(time: number, first: boolean) {
   return timeTickLabel(time, first ? undefined : time - 1, MINUTE);
 }
-function lowerBound(values: number[], value: number) {
+function lowerBound(values: readonly number[], value: number) {
   let lo = 0; let hi = values.length;
   while (lo < hi) { const mid = (lo + hi) >>> 1; if (itemAt(values, mid) < value) lo = mid + 1; else hi = mid; }
   return lo;
 }
 /** Input sorted once at the data boundary; each bin uses binary search on that cache. */
-export function densityBins(sorted: number[], view: [number, number], count: number): number[] {
+export function densityBins(sorted: readonly number[], view: [number, number], count: number): number[] {
   return Array.from({ length: count }, (_, i) => {
     const from = view[0] + (view[1] - view[0]) * i / count;
     const to = view[0] + (view[1] - view[0]) * (i + 1) / count;

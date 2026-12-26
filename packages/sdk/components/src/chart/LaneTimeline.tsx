@@ -101,7 +101,12 @@ export function LaneTimeline(props: LaneTimelineProps) {
     startBoundary: model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? 'orphan' : undefined,
     endBoundary: model.flat.some(({ segment }) => segment.endBoundary === 'open') ? 'open' : undefined,
   }, lang), [model, lang]);
-  const hasDensity = useMemo(() => (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model]);
+  const hasDomainDensity = useMemo(() => !props.quiet && !unavailable && (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model, props.quiet, unavailable]);
+  const [stripVisibleState, setStripVisibleState] = useState(() => ({ model, quiet: !!props.quiet, unavailable, visible: hasDomainDensity }));
+  if (stripVisibleState.model !== model || stripVisibleState.quiet !== !!props.quiet || stripVisibleState.unavailable !== unavailable) {
+    setStripVisibleState({ model, quiet: !!props.quiet, unavailable, visible: hasDomainDensity });
+  }
+  const stripVisible = hasDomainDensity && stripVisibleState.visible;
   const generation = useChartFontGeneration({ enabled: true });
   const labels = useSameValue(model.lanes.map(lane => lane.label));
   const shown = useShownInputs({ labels, generation });
@@ -140,6 +145,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const state: RendererState = {
     model, props, selectedId: selectedItem?.segment.id ?? null, lang, overlays,
     onSelect: id => { setLocalSelection(id); props.onSelectedChange?.(id); }, onHover: setHover,
+    onDensityStripChange: drawn => setStripVisibleState(prev => (prev.visible === drawn ? prev : { ...prev, visible: drawn })),
     brush: brushOn ? { mode: brush.mode, range: brush.range, onSelect: brush.select } : null,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` diffs them.
@@ -224,9 +230,9 @@ export function LaneTimeline(props: LaneTimelineProps) {
         </>} />}
         {exportGate.allowed && <ImageActionStatus text={exportGate.status} />}
       </>} />
-    {(hasDensity || boundaryKeys.length > 0) && (
+    {(hasDomainDensity || boundaryKeys.length > 0) && (
       <div className={props.quiet ? 'sr-only' : 'flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary'}>
-        {hasDensity && <span className="inline-flex items-center gap-1">
+        {hasDomainDensity && <span className={stripVisible ? 'inline-flex items-center gap-1' : 'invisible inline-flex items-center gap-1'} aria-hidden={!stripVisible || undefined}>
           <ChartLegendSample kind="event-count" />
           {m('chartEventCount')}
         </span>}

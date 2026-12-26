@@ -860,7 +860,10 @@ it('C10/B3: real hover on a null dashed box shows tooltip text and real click th
     markSelection: { pointKeys: [], range: null, onChange: onSelectionChange },
     pointActivation: { on: 'click', onActivate },
   });
-  const engine = echarts.init(null, undefined, { renderer: 'svg', ssr: true, width: 500, height: 260 });
+  const beforeBody = new Set(document.body.children);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const engine = echarts.init(host, undefined, { renderer: 'svg', width: 500, height: 260 });
   try {
     engine.setOption({ ...plot.option, animation: false });
     const zr = (engine as unknown as {
@@ -889,12 +892,14 @@ it('C10/B3: real hover on a null dashed box shows tooltip text and real click th
     zr.handler.dispatch('mousemove', pointerAt(cx, cy));
     expect(hovered).toHaveLength(1);
     expect(hovered[0]?.seriesId).toMatch(/^__slotMarks/);
-    const tooltip = plot.option.tooltip as { trigger: string; formatter: (p: { seriesId?: string; dataIndex?: number }) => string };
-    expect(tooltip.trigger).toBe('item');
-    const html = tooltip.formatter(hovered[0]!);
-    expect(html).toContain('Alpha');
-    expect(html).toContain('C2');
-    expect(html).toContain('미측정');
+    const tooltipNodes = [
+      ...host.querySelectorAll('div'),
+      ...[...document.body.children].filter(el => !beforeBody.has(el) && el !== host),
+    ].filter(el => !el.querySelector('svg'));
+    const tooltipText = tooltipNodes.map(el => el.textContent ?? '').join('\n');
+    expect(tooltipText).toContain('Alpha');
+    expect(tooltipText).toContain('C2');
+    expect(tooltipText).toContain('미측정');
 
     zr.handler.dispatchToElement(zr.handler.findHover(cx, cy), 'click', pointerAt(cx, cy));
     expect(clicked).toHaveLength(1);
@@ -913,6 +918,7 @@ it('C10/B3: real hover on a null dashed box shows tooltip text and real click th
     expect(onSelectionChange).toHaveBeenCalledTimes(1);
   } finally {
     engine.dispose();
+    host.remove();
     canvasSpy.mockRestore();
   }
 });

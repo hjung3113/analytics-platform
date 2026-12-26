@@ -172,9 +172,9 @@ export function paintDensityStrip(
   ctx: CanvasRenderingContext2D,
   bins: readonly number[],
   { left, bottom, width, height, fill }: { left: number; bottom: number; width: number; height: number; fill: string },
-): void {
+): boolean {
   const max = bins.reduce((best, count) => (count > best ? count : best), 0);
-  if (max <= 0 || !bins.length || !(width > 0) || !(height > 0)) return;
+  if (max <= 0 || !bins.length || !(width > 0) || !(height > 0)) return false;
   const step = width / bins.length;
   const gap = pieceGapTrim(step);
   ctx.fillStyle = fill;
@@ -185,6 +185,7 @@ export function paintDensityStrip(
     const touchesNext = gap > 0 && (bins[i + 1] ?? 0) > 0;
     ctx.fillRect(left + i * step, bottom - barHeight, touchesNext ? step - gap : step, barHeight);
   }
+  return true;
 }
 
 /**

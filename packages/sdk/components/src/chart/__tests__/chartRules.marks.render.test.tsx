@@ -4,6 +4,7 @@ import { BarChart, CustomChart, HeatmapChart, LineChart, ScatterChart } from 'ec
 import { GridComponent, TooltipComponent, VisualMapComponent } from 'echarts/components';
 import { LabelLayout } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
+import { Profiler } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -272,6 +273,135 @@ describe('#4560 rule 11 — marks without a meaning (D1, D2, D3)', () => {
       expect(screen.queryByText('사건 수')).toBeNull();
       expect(container.querySelector('[data-legend-sample="event-count"]')).toBeNull();
     });
+
+    it('C14: OrderedIntervalTrack hides «사건 수» in table view and makes it invisible/aria-hidden when zoomed to a window without points', () => {
+      const pointItems = [
+        { id: 'p1', laneKey: 'l1', label: 'P1', kind: 'point' as const, state: 'ok', orderStart: 5 },
+      ];
+      const { container } = render(
+        <I18nProvider>
+          <OrderedIntervalTrack {...orderedBase} items={pointItems} />
+        </I18nProvider>,
+      );
+
+      // Visible initially
+      const keyInitial = screen.getByText('사건 수');
+      expect(keyInitial).not.toHaveClass('invisible');
+      expect(keyInitial).not.toHaveAttribute('aria-hidden', 'true');
+
+      // Table view removes the strip -> no key
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      expect(screen.queryByText('사건 수')).toBeNull();
+      expect(container.querySelector('[data-legend-sample="event-count"]')).toBeNull();
+
+      // Closing table restores the strip and the key
+      fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+      expect(screen.getByText('사건 수')).not.toHaveClass('invisible');
+
+      // Zooming in once moves view from [0, 100] to [10, 90], excluding point at 5:
+      // key becomes invisible & aria-hidden while keeping its line height
+      fireEvent.click(screen.getByRole('button', { name: '확대' }));
+      const keyEmpty = screen.getByText('사건 수');
+      expect(keyEmpty).toHaveClass('invisible');
+      expect(keyEmpty).toHaveAttribute('aria-hidden', 'true');
+
+      // Zoom reset restores the visible key
+      fireEvent.click(screen.getByRole('button', { name: '확대 초기화' }));
+      const keyRestored = screen.getByText('사건 수');
+      expect(keyRestored).not.toHaveClass('invisible');
+      expect(keyRestored).not.toHaveAttribute('aria-hidden', 'true');
+    });
+
+    it('C14: LaneTimeline hides «사건 수» with invisible+aria-hidden in an empty zoom window and only re-renders on some<->none transitions', () => {
+      let renders = 0;
+      render(
+        <I18nProvider>
+          <Profiler id="lane" onRender={() => { renders += 1; }}>
+            <LaneTimeline ariaLabel="Lanes" lanes={lanes} densityInstants={[1, 2, 18]} />
+          </Profiler>
+        </I18nProvider>,
+      );
+      flushRaf();
+      const keyEl = () => screen.getByText('사건 수');
+      expect(keyEl()).not.toHaveClass('invisible');
+      expect(keyEl()).not.toHaveAttribute('aria-hidden', 'true');
+
+      const zoomIn = screen.getByRole('button', { name: '확대' });
+      const reset = screen.getByRole('button', { name: '확대 초기화' });
+
+      // 1st zoom -> [10, 90]: still contains 18 (some -> some): 0 extra React renders
+      const beforeFirstZoom = renders;
+      fireEvent.click(zoomIn);
+      flushRaf();
+      expect(keyEl()).not.toHaveClass('invisible');
+      expect(renders).toBe(beforeFirstZoom);
+
+      // 2nd zoom -> [18, 82]: still contains 18 (some -> some): 0 extra React renders
+      fireEvent.click(zoomIn);
+      flushRaf();
+      expect(keyEl()).not.toHaveClass('invisible');
+      expect(renders).toBe(beforeFirstZoom);
+
+      // 3rd zoom -> [24.4, 75.6]: 0 counts in window (some -> none): invisible + aria-hidden
+      fireEvent.click(zoomIn);
+      flushRaf();
+      expect(keyEl()).toHaveClass('invisible');
+      expect(keyEl()).toHaveAttribute('aria-hidden', 'true');
+
+      // 4th zoom -> still empty (none -> none): 0 extra React renders
+      const afterEmpty = renders;
+      fireEvent.click(zoomIn);
+      flushRaf();
+      expect(keyEl()).toHaveClass('invisible');
+      expect(renders).toBe(afterEmpty);
+
+      // Reset -> [0, 100]: counts return (none -> some): visible again
+      fireEvent.click(reset);
+      flushRaf();
+      expect(keyEl()).not.toHaveClass('invisible');
+      expect(keyEl()).not.toHaveAttribute('aria-hidden', 'true');
+    });
+
+    it('quiet LaneTimeline draws no density strip and shows no «사건 수» key', () => {
+      const { container } = render(
+        <I18nProvider>
+          <LaneTimeline ariaLabel="Quiet Lanes" lanes={lanes} densityInstants={[1, 2, 10, 20]} quiet />
+        </I18nProvider>,
+      );
+      flushRaf();
+
+      const axisCanvas = container.querySelector('canvas[aria-hidden]') as HTMLCanvasElement;
+      const axisFills = (recorder.opsByCanvas.get(axisCanvas) ?? []).filter(
+        (op): op is Extract<DrawOp, { op: 'fillRect' }> => op.op === 'fillRect' && op.h > 0,
+      );
+      expect(axisFills).toHaveLength(0);
+      expect(screen.queryByText('사건 수')).toBeNull();
+      expect(container.querySelector('[data-legend-sample="event-count"]')).toBeNull();
+    });
+
+    it('OrderedIntervalTrack does not re-sort items or point orders on zoom steps', () => {
+      const pointItems = [
+        { id: 'p3', laneKey: 'l1', label: 'P3', kind: 'point' as const, state: 'ok', orderStart: 90 },
+        { id: 'p1', laneKey: 'l1', label: 'P1', kind: 'point' as const, state: 'ok', orderStart: 10 },
+        { id: 'p2', laneKey: 'l1', label: 'P2', kind: 'point' as const, state: 'ok', orderStart: 50 },
+      ];
+      render(
+        <I18nProvider>
+          <OrderedIntervalTrack {...orderedBase} items={pointItems} />
+        </I18nProvider>,
+      );
+
+      const sortSpy = vi.spyOn(Array.prototype, 'sort');
+      try {
+        const zoomIn = screen.getByRole('button', { name: '확대' });
+        fireEvent.click(zoomIn);
+        fireEvent.click(zoomIn);
+        fireEvent.click(zoomIn);
+        expect(sortSpy).toHaveBeenCalledTimes(0);
+      } finally {
+        sortSpy.mockRestore();
+      }
+    });
   });
 
   describe('D2. Focus look in OrderedIntervalTrack replaces ▾', () => {
@@ -334,6 +464,50 @@ describe('#4560 rule 11 — marks without a meaning (D1, D2, D3)', () => {
       recorder.opsByCanvas.set(plotCanvas, []);
       fireEvent.blur(region);
       expect(ops().some(op => (op.op === 'stroke' || op.op === 'strokeRect') && op.stroke === focusRing && op.lineWidth === 2)).toBe(false);
+    });
+
+    it('C13: toolbar click does not suppress Shift+Tab focus ring, and pointer press on plot clears ring until next key', () => {
+      const focusRing = readColorToken('focus-ring');
+      const { container } = render(
+        <I18nProvider>
+          <OrderedIntervalTrack {...orderedBase} />
+        </I18nProvider>,
+      );
+
+      const region = screen.getByRole('region', { name: 'Ordered' });
+      const plotCanvas = container.querySelector('canvas[role="img"]') as HTMLCanvasElement;
+      const hasFocusRing = () =>
+        (recorder.opsByCanvas.get(plotCanvas) ?? []).some(
+          op => (op.op === 'stroke' || op.op === 'strokeRect') && op.stroke === focusRing && op.lineWidth === 2,
+        );
+
+      // 1. Tab into the track -> ring
+      recorder.opsByCanvas.set(plotCanvas, []);
+      fireEvent.keyDown(document, { key: 'Tab' });
+      fireEvent.focus(region);
+      expect(hasFocusRing()).toBe(true);
+
+      // 2. Focus toolbar button, click that already-focused button, Shift+Tab back -> ring
+      const helpBtn = screen.getByRole('button', { name: '조작 방법' });
+      fireEvent.blur(region);
+      fireEvent.focus(helpBtn);
+      fireEvent.pointerDown(helpBtn);
+      fireEvent.click(helpBtn);
+      recorder.opsByCanvas.set(plotCanvas, []);
+      fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+      fireEvent.focus(region);
+      expect(hasFocusRing()).toBe(true);
+
+      // 3. Click an empty place of the plot while track keeps focus -> repaints with no ring
+      recorder.opsByCanvas.set(plotCanvas, []);
+      fireEvent.pointerDown(plotCanvas, { button: 0, clientX: 300, clientY: 12 });
+      expect((recorder.opsByCanvas.get(plotCanvas) ?? []).length).toBeGreaterThan(0);
+      expect(hasFocusRing()).toBe(false);
+
+      // 4. Arrow key restores ring
+      recorder.opsByCanvas.set(plotCanvas, []);
+      fireEvent.keyDown(region, { key: 'ArrowRight' });
+      expect(hasFocusRing()).toBe(true);
     });
   });
 

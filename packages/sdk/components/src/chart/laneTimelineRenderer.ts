@@ -12,6 +12,7 @@ import { CHART_MARKS, DENSITY_STRIP_TOKEN, paintDensityStrip, paintRangeBand, st
 export type RendererState = {
   model: LaneModel; props: LaneTimelineProps; selectedId: string | null; lang: 'ko' | 'en'; overlays: readonly ValidOverlay[];
   onSelect: (id: string | null) => void; onHover: (text: string | null) => void;
+  onDensityStripChange?: (drawn: boolean) => void;
   /** The opt-in range brush (#1860): null without `rangeBrush`. While `mode` is on, a drag picks a time range instead of panning. */
   brush?: { mode: boolean; range: AxisRange | null; onSelect: (from: number, to: number) => void } | null;
 };
@@ -33,7 +34,8 @@ export function createLaneRenderer(input: RendererInput) {
   // Latest React values. Callbacks and `formatTick`/`formatTooltip` are read at use, so a new identity never triggers a draw.
   let sourceModel = input.model; let model = sourceModel;
   let props = input.props; let selectedId = input.selectedId; let lang = input.lang; let overlays = input.overlays;
-  let onSelect = input.onSelect; let onHover = input.onHover; let brush = input.brush ?? null;
+  let onSelect = input.onSelect; let onHover = input.onHover; let onDensityStripChange = input.onDensityStripChange; let brush = input.brush ?? null;
+  let lastStripDrawn: boolean | null = null;
   // The range under an unfinished brush drag (time, in drag order); drawn instead of the committed range until the pointer lifts.
   let brushDraft: [number, number] | null = null;
   let view: [number, number] = [...model.domain];
@@ -127,8 +129,11 @@ export function createLaneRenderer(input: RendererInput) {
         if (left < previousEnd) continue;
         header.fillText(text, left, 14, plotWidth); previousEnd = left + textWidth + 12;
       }
-      const bins = densityBins(model.density, view, Math.max(1, Math.floor(plotWidth / 8)));
-      paintDensityStrip(header, bins, { left: GUTTER, bottom: HEADER_HEIGHT, width: plotWidth, height: CHART_MARKS.densityStripHeight, fill: color(DENSITY_STRIP_TOKEN) });
+      const bins = props.quiet ? [] : densityBins(model.density, view, Math.max(1, Math.floor(plotWidth / 8)));
+      const stripDrawn = !props.quiet && paintDensityStrip(header, bins, { left: GUTTER, bottom: HEADER_HEIGHT, width: plotWidth, height: CHART_MARKS.densityStripHeight, fill: color(DENSITY_STRIP_TOKEN) });
+      if (stripDrawn !== lastStripDrawn) { lastStripDrawn = stripDrawn; onDensityStripChange?.(stripDrawn); }
+    } else if (lastStripDrawn !== false) {
+      lastStripDrawn = false; onDensityStripChange?.(false);
     }
     hasDrawn = true; drawn = { view: [...view], width, height, scroll: scroll.scrollTop };
     if (ctx) {
@@ -257,7 +262,7 @@ export function createLaneRenderer(input: RendererInput) {
   resize();
   /** Applies new React values. Each field is compared by value or identity as its role needs; see the file comment. */
   function update(next: RendererState) {
-    onSelect = next.onSelect; onHover = next.onHover; lang = next.lang;
+    onSelect = next.onSelect; onHover = next.onHover; onDensityStripChange = next.onDensityStripChange; lang = next.lang;
     const prevBrush = brush; brush = next.brush ?? null;
     if (!brush?.mode) brushDraft = null;
     if (prevBrush?.mode !== brush?.mode || prevBrush?.range?.[0] !== brush?.range?.[0] || prevBrush?.range?.[1] !== brush?.range?.[1]) schedule(false);
@@ -272,6 +277,7 @@ export function createLaneRenderer(input: RendererInput) {
     if (!modelChanged && props.height !== prevProps.height) resize();
     if (!Object.is(props.tickSpacing, prevProps.tickSpacing)) schedule();
     if (props.separateRows !== prevProps.separateRows) schedule();
+    if (props.quiet !== prevProps.quiet) schedule();
     if (next.selectedId !== selectedId) { selectedId = next.selectedId; schedule(false); }
     if (next.overlays !== overlays) { overlays = next.overlays; overlayCache = null; schedule(false); }
   }
