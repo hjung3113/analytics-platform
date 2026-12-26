@@ -258,8 +258,10 @@ Idempotent replay on the three conversation endpoints (`public-updates`,
   `VocSummaryEnvelope` for `voc`.
 - The stored-response size bound is `128 KiB` for these three conversation
   commands so a single large entry above the `16 KiB` default replays cleanly
-  while thread size no longer affects the stored receipt; all other commands
-  keep the `16 KiB` default.
+  while thread size no longer affects the stored receipt. A single entry whose
+  receipt exceeds `128 KiB` is still stored, and an unchanged repeat answers
+  `409 conflict.idempotency_key_reuse`. Other commands keep their own bounds
+  (the `16 KiB` default unless overridden).
 
 `GET /vocs/:id` (inline conversation) and `GET /vocs/:id/conversation`
 retain skipped Public Update rows and their status-before/status-after fields.

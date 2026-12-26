@@ -358,11 +358,15 @@ export function PublicUpdateComposer({
       const sentVocId = sentVocIdRef.current;
       const latestVoc = latestVocRef.current;
       const sameVoc = sentVocId !== null && sentVocId === latestVoc.id;
-      const publishedStatus = data.voc.reporter_facing_status;
+      const receiptStatus =
+        data.public_update.reporter_facing_status_after ?? data.voc.reporter_facing_status;
       const detailLaterThanAnswer =
         sameVoc && isDetailLaterThanAnswer(latestVoc.updatedAt, data.voc);
+      const presentStatus = detailLaterThanAnswer
+        ? latestVoc.status
+        : data.voc.reporter_facing_status;
       if (sameVoc) {
-        setStagedStatus(detailLaterThanAnswer ? latestVoc.status : publishedStatus);
+        setStagedStatus(presentStatus);
       }
       const linkedIds = sentAttachmentIdsRef.current;
       if (sameGeneration && linkedIds.length > 0) {
@@ -373,9 +377,9 @@ export function PublicUpdateComposer({
       const draftCleared = sameGeneration && draftRevision.isSentCurrent();
       if (sameGeneration) {
         setSavedStatus(
-          !detailLaterThanAnswer && publishedStatus !== latestVoc.status ? publishedStatus : null,
+          !detailLaterThanAnswer && presentStatus !== latestVoc.status ? presentStatus : null,
         );
-        setPickedStatus((prev) => (prev === publishedStatus ? null : prev));
+        setPickedStatus((prev) => (prev === receiptStatus ? null : prev));
         if (draftCleared) {
           surface.markSaved();
           // clear draft (calls onDraftChange?.(null) when controlled)
@@ -393,7 +397,7 @@ export function PublicUpdateComposer({
       onSendingChange?.(false);
       if (isUnknownSendOutcome(error)) {
         draftRevision.markUnknownOutcome(vars.idempotencyKey);
-      } else {
+      } else if (!(error instanceof ApiError && error.status === 429)) {
         draftRevision.clearUnknownOutcome(vars.idempotencyKey);
       }
       if (error.code === 'conflict.idempotency_key_reuse') {

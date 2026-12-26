@@ -10,8 +10,9 @@ import { apiPath } from '../../../lib/api/path';
 //
 // On 201: caller should invalidate ['voc', vocId], clear draft, toast.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { parseConversationReceipt } from './parseConversationReceipt';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
 import { type UseMutationResult, useMutation } from '@tanstack/react-query';
@@ -70,9 +71,10 @@ export function useVocInternalCommentMutation(
 
   return useMutation<InternalCommentSuccess, ApiError, InternalCommentVars>({
     mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
-      const res = await apiClient<InternalCommentSuccess>(
+      const res = await apiRequest(
         'POST',
         apiPath`/vocs/${vocId}/internal-comments`,
+        parseConversationReceipt<InternalCommentSuccess>('internal_comment', vocId),
         {
           body,
           ifMatch,

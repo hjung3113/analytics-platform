@@ -48,6 +48,7 @@ vi.mock('@ap/ui', async (importActual) => {
   };
 });
 
+import { REPORTER_STATUS_LABELS } from '../../../../../lib/copy/reporter-status-labels';
 import type { MeResponse } from '../../../../../lib/api/me';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { jsonResponse } from '../../../../../test/json-response';
@@ -323,6 +324,55 @@ describe.each(SURFACES)('$name idempotency key per draft content (#4858)', (surf
       }
     });
   });
+
+  it.each([
+    ['empty JSON object', () => jsonResponse({}, 201)],
+    ['empty 201 response', () => new Response('', { status: 201 })],
+    [
+      'mismatched voc.id',
+      () =>
+        jsonResponse(
+          {
+            ...surface.successPayload(),
+            voc: { ...BASE_VOC, id: '00000000-0000-4000-8000-000000000099' },
+          },
+          201,
+        ),
+    ],
+  ])('keeps draft and reuses the same key when 201 returns %s', async (_label, makeBadResponse) => {
+    const keys: string[] = [];
+    let attempt = 0;
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if ((init?.method ?? 'GET').toUpperCase() !== 'POST') {
+        return jsonResponse({ items: [] }, 200);
+      }
+      const key = readHeader(init, 'Idempotency-Key');
+      if (key) keys.push(key);
+      attempt += 1;
+      if (attempt === 1) return makeBadResponse();
+      return jsonResponse(surface.successPayload(), 201);
+    }) as typeof globalThis.fetch;
+
+    const { Wrapper } = createClientWrapper();
+    render(surface.renderComposer(), { wrapper: Wrapper });
+
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const submitBtn = () => screen.getByRole('button', { name: surface.submitLabel });
+
+    fireEvent.change(editor, { target: { value: 'Unverified receipt draft' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(keys).toHaveLength(1));
+
+    // Draft must not be cleared when the receipt is unusable.
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+    expect(editor.value).toBe('Unverified receipt draft');
+
+    // Resend carries the exact same key and clears once a valid receipt arrives.
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[1]).toBe(keys[0]);
+    await waitFor(() => expect(editor.value).toBe(''));
+  });
 });
 
 describe('PublicUpdateComposer unknown-outcome retry across status refresh', () => {
@@ -414,5 +464,202 @@ describe('PublicUpdateComposer unknown-outcome retry across status refresh', () 
 
     // 5. After a definite 4xx refusal, the status-transition guard applies again.
     await waitFor(() => expect(submitBtn()).toBeDisabled());
+  });
+
+  it('preserves unknown outcome across a 429 retry so Publish stays enabled and resends the original key and body', async () => {
+    const requests: Array<{ key: string | undefined; body: unknown }> = [];
+    let nextResponse: 'network' | '429' | '201' = 'network';
+    globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({
+        key: readHeader(init, 'Idempotency-Key'),
+        body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+      });
+      if (nextResponse === 'network') {
+        throw new TypeError('Failed to fetch');
+      }
+      if (nextResponse === '429') {
+        return jsonResponse(
+          {
+            code: 'rate_limited.actor',
+            message: 'Too many requests',
+            detail: { retry_after_seconds: 5 },
+          },
+          429,
+        );
+      }
+      return jsonResponse(SURFACES[0]?.successPayload() ?? {}, 201);
+    }) as typeof globalThis.fetch;
+
+    const { Wrapper } = createClientWrapper();
+    const view = render(<PublicUpdateComposer voc={BASE_VOC} me={ME_ADMIN} />, {
+      wrapper: Wrapper,
+    });
+
+    const editor = screen.getByRole('textbox');
+    const submitBtn = () => screen.getByRole('button', { name: /답변 공개/ });
+
+    // 1. First send loses its answer -> unknown outcome
+    fireEvent.change(editor, { target: { value: 'Body-only update' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(requests).toHaveLength(1));
+
+    // 2. Status refreshes to 'reviewing', making 'received' forbidden
+    view.rerender(<PublicUpdateComposer voc={REFRESHED_VOC} me={ME_ADMIN} />);
+    expect(submitBtn()).not.toBeDisabled();
+
+    // 3. Unchanged retry hits 429 -> must NOT clear unknown outcome
+    nextResponse = '429';
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(requests).toHaveLength(2));
+
+    // 4. Publish remains enabled and the next click sends the original key and body
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+    nextResponse = '201';
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(requests).toHaveLength(3));
+    expect(requests[2]?.key).toBe(requests[0]?.key);
+    expect(requests[2]?.body).toEqual(requests[0]?.body);
+  });
+
+  it('settles the sent status from the receipt after replay with a newer detail status: body cleared, nothing picked, not dirty', async () => {
+    const PROGRESS_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'progress',
+      updated_at: '2026-05-03T00:00:00.000Z',
+      next_reporter_states: {
+        allowed: ['prep', 'resolved'],
+        forbidden: { reviewing: '진행 중 상태에서 검토 중으로 되돌릴 수 없습니다.' },
+      },
+    } as unknown as VocDetailEnvelope;
+
+    let attempt = 0;
+    globalThis.fetch = vi.fn(async () => {
+      attempt += 1;
+      if (attempt === 1) throw new TypeError('Failed to fetch');
+      return jsonResponse(
+        {
+          public_update: {
+            id: 'pu-replay-1',
+            voc_id: BASE_VOC.id,
+            body_rich_content: { type: 'doc', content: [] },
+            reporter_facing_status_before: 'received',
+            reporter_facing_status_after: 'reviewing',
+            skip_public_update: false,
+            skip_reason: null,
+            created_at: '2026-05-02T00:00:00.000Z',
+          },
+          voc: PROGRESS_VOC,
+        },
+        201,
+      );
+    }) as typeof globalThis.fetch;
+
+    const dirtyStates: boolean[] = [];
+    const { Wrapper } = createClientWrapper();
+    const view = render(
+      <PublicUpdateComposer
+        voc={BASE_VOC}
+        me={ME_ADMIN}
+        onDirtyChange={(dirty) => dirtyStates.push(dirty)}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const statusSelect = screen.getByRole('combobox', { name: '다음 공개 상태 선택' });
+    const submitBtn = () => screen.getByRole('button', { name: /답변 공개/ });
+
+    // Pick 'reviewing', write body, send -> lost answer
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole('option', { name: REPORTER_STATUS_LABELS.reviewing }));
+    fireEvent.change(editor, { target: { value: 'Moving to reviewing' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(attempt).toBe(1));
+
+    // Another operator advances VOC to 'progress' and detail refreshes
+    view.rerender(
+      <PublicUpdateComposer
+        voc={PROGRESS_VOC}
+        me={ME_ADMIN}
+        onDirtyChange={(dirty) => dirtyStates.push(dirty)}
+      />,
+    );
+
+    // Retry succeeds with receipt status 'reviewing' and current detail status 'progress'
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(attempt).toBe(2));
+
+    await waitFor(() => expect(editor.value).toBe(''));
+    expect(statusSelect).toHaveTextContent(REPORTER_STATUS_LABELS.progress);
+    expect(dirtyStates.at(-1)).toBe(false);
+  });
+
+  it('keeps a status picked while a publish request was in flight', async () => {
+    const PROGRESS_VOC: VocDetailEnvelope = {
+      ...BASE_VOC,
+      reporter_facing_status: 'progress',
+      updated_at: '2026-05-03T00:00:00.000Z',
+      next_reporter_states: {
+        allowed: ['prep', 'resolved'],
+        forbidden: {},
+      },
+    } as unknown as VocDetailEnvelope;
+
+    let resolveFetch: ((res: Response) => void) | undefined;
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          resolveFetch = resolve;
+        }),
+    ) as typeof globalThis.fetch;
+
+    const { Wrapper } = createClientWrapper();
+    render(
+      <PublicUpdateComposer
+        voc={{
+          ...BASE_VOC,
+          next_reporter_states: { allowed: ['reviewing', 'resolved'], forbidden: {} },
+        } as unknown as VocDetailEnvelope}
+        me={ME_ADMIN}
+      />,
+      { wrapper: Wrapper },
+    );
+
+    const editor = screen.getByRole('textbox') as HTMLTextAreaElement;
+    const statusSelect = screen.getByRole('combobox', { name: '다음 공개 상태 선택' });
+    const submitBtn = () => screen.getByRole('button', { name: /답변 공개/ });
+
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole('option', { name: REPORTER_STATUS_LABELS.reviewing }));
+    fireEvent.change(editor, { target: { value: 'In-flight body' } });
+    fireEvent.click(submitBtn());
+    await waitFor(() => expect(resolveFetch).toBeDefined());
+
+    // User picks a newer status while the request is still running
+    fireEvent.click(statusSelect);
+    fireEvent.click(await screen.findByRole('option', { name: REPORTER_STATUS_LABELS.resolved }));
+
+    resolveFetch?.(
+      jsonResponse(
+        {
+          public_update: {
+            id: 'pu-inflight-1',
+            voc_id: BASE_VOC.id,
+            body_rich_content: { type: 'doc', content: [] },
+            reporter_facing_status_before: 'received',
+            reporter_facing_status_after: 'reviewing',
+            skip_public_update: false,
+            skip_reason: null,
+            created_at: '2026-05-02T00:00:00.000Z',
+          },
+          voc: PROGRESS_VOC,
+        },
+        201,
+      ),
+    );
+
+    await waitFor(() => expect(submitBtn()).not.toBeDisabled());
+    expect(statusSelect).toHaveTextContent(REPORTER_STATUS_LABELS.resolved);
+    expect(editor.value).toBe('In-flight body');
   });
 });

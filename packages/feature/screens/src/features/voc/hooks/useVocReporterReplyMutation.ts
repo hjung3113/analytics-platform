@@ -15,8 +15,9 @@ import { apiPath } from '../../../lib/api/path';
 // On 201: caller should invalidate ['voc', vocId] and clear draft.
 // Toast copy: 답글이 등록되었습니다.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { parseConversationReceipt } from './parseConversationReceipt';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
 import { type UseMutationResult, useMutation } from '@tanstack/react-query';
@@ -72,11 +73,16 @@ export function useVocReporterReplyMutation(
 
   return useMutation<ReporterReplySuccess, ApiError, ReporterReplyVars>({
     mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
-      const res = await apiClient<ReporterReplySuccess>('POST', apiPath`/vocs/${vocId}/reporter-replies`, {
-        body,
-        ifMatch,
-        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-      });
+      const res = await apiRequest(
+        'POST',
+        apiPath`/vocs/${vocId}/reporter-replies`,
+        parseConversationReceipt<ReporterReplySuccess>('reporter_reply', vocId),
+        {
+          body,
+          ifMatch,
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        },
+      );
       return res.data;
     },
     ...(onSuccess ? { onSuccess } : {}),

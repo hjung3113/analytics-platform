@@ -28,6 +28,7 @@ import {
   revokeCapabilityGrant,
 } from '../../../test-support/permissions-fixtures.js';
 import { paragraphDoc } from '../../../test-support/rich-content-fixtures.js';
+import { waitForRecoveryCommandWaiters } from '../../../test-support/recovery-command-barrier.js';
 import { cleanupReadTestTables, insertVocDirectly } from '../../../test-support/voc-fixtures.js';
 import { cleanupAuditLog } from './_audit-helpers.js';
 import { insertLinkedAttachment } from './_seed-helpers.js';
@@ -128,6 +129,10 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
   async function cleanupLinkedFindings() {
     const systems = `select id from core.managed_systems where workspace_id = $1 and slug like $2`;
     const args = [WORKSPACE_ID, `${SLUG_PREFIX}%`];
+    await migrateHandle.pool.query(
+      `delete from voc.voc_cluster_suggestions where primary_managed_system_id in (${systems})`,
+      args,
+    );
     await migrateHandle.pool.query(`delete from core.entity_links where managed_system_id in (${systems})`, args);
     await migrateHandle.pool.query(`delete from finding.findings where primary_managed_system_id in (${systems})`, args);
   }
@@ -572,5 +577,84 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     const r2 = await postCommand(adminCookie, `/vocs/${voc.id}/no-follow-up`, payload, key);
     expect(r2.statusCode).toBe(409);
     expect(r2.json<{ code: string }>().code).toBe('conflict.idempotency_key_reuse');
+  });
+
+  it('concurrent reporter reply replay and cluster suggestion command on the same VOC finish without deadlock', async () => {
+    const msId = await insertMsDirectly(
+      dbHandle,
+      WORKSPACE_ID,
+      `${uid(SLUG_PREFIX)}-lock`,
+      'Lock Order MS',
+    );
+    const vocA = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, 'Lock VOC A');
+    const vocB = await insertVocDirectly(dbHandle, WORKSPACE_ID, msId, reporterId, 'Lock VOC B');
+    const [orderedA, orderedB] = [vocA.id, vocB.id].sort();
+    if (!orderedA || !orderedB) throw new Error('expected two VOC ids');
+
+    const suggestionRes = await migrateHandle.pool.query<{ id: string }>(
+      `insert into voc.voc_cluster_suggestions (
+         workspace_id, primary_managed_system_id, voc_a_id, voc_b_id,
+         provider, model, dimensions, embedding_version,
+         source_hash_a, source_hash_b, embedding_watermark_a, embedding_watermark_b,
+         score, cut, run_correlation_id
+       )
+       values ($1, $2, $3::uuid, $4::uuid, 'test', 'suggestions', 3, 1, 'hash-a', 'hash-b', now(), now(), 0.95, 0.85, $5)
+       returning id`,
+      [WORKSPACE_ID, msId, orderedA, orderedB, randomUUID()],
+    );
+    const suggestionId = suggestionRes.rows[0]?.id;
+    if (!suggestionId) throw new Error('expected cluster suggestion id');
+
+    const replyKey = randomUUID();
+    const replyPayload = { body_rich_content: paragraphDoc('concurrent reply') };
+    const firstReply = await postCommand(
+      reporterCookie,
+      `/vocs/${vocA.id}/reporter-replies`,
+      replyPayload,
+      replyKey,
+    );
+    expect(firstReply.statusCode).toBe(201);
+    const firstReplyId = firstReply.json<{ reporter_reply: { id: string } }>().reporter_reply.id;
+
+    const blocker = await dbHandle.pool.connect();
+    let requests: Promise<{ statusCode: number; body: string }>[] = [];
+    try {
+      await blocker.query('begin');
+      await blocker.query(
+        "select pg_advisory_xact_lock(hashtextextended('recovery-command:'||$1,0))",
+        [WORKSPACE_ID],
+      );
+
+      const replyReplay = postCommand(
+        reporterCookie,
+        `/vocs/${vocA.id}/reporter-replies`,
+        replyPayload,
+        replyKey,
+      );
+      await waitForRecoveryCommandWaiters(migrateHandle, WORKSPACE_ID, 1, replyReplay);
+
+      const suggestionDiscard = postCommand(
+        adminCookie,
+        `/voc-cluster-suggestions/${suggestionId}/discard`,
+        { expected_revision: 1 },
+        randomUUID(),
+      );
+      requests = [replyReplay, suggestionDiscard];
+      await waitForRecoveryCommandWaiters(migrateHandle, WORKSPACE_ID, 2, suggestionDiscard);
+
+      await blocker.query('commit');
+      const [replayRes, discardRes] = await Promise.all([replyReplay, suggestionDiscard]);
+      expect(replayRes.body + discardRes.body).not.toContain('40P01');
+      expect(replayRes.statusCode, replayRes.body).toBe(201);
+      expect(replayRes.json<{ reporter_reply: { id: string } }>().reporter_reply.id).toBe(
+        firstReplyId,
+      );
+      expect(discardRes.statusCode, discardRes.body).toBe(200);
+      expect(await countRows('voc.voc_reporter_replies', vocA.id)).toBe(1);
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      await Promise.allSettled(requests);
+    }
   });
 });

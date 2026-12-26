@@ -18,9 +18,10 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //
 // On 201: hook refreshes source/recovery queries; caller clears its draft.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
+import { parseConversationReceipt } from './parseConversationReceipt';
 import type {
   ReporterFacingStatusEnum,
   VocDetailEnvelope,
@@ -87,11 +88,16 @@ export function useVocPublicUpdateMutation(
 
   return useMutation<PublicUpdateSuccess, ApiError, PublicUpdateVars>({
     mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
-      const res = await apiClient<PublicUpdateSuccess>('POST', apiPath`/vocs/${vocId}/public-updates`, {
-        body,
-        ifMatch,
-        ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
-      });
+      const res = await apiRequest(
+        'POST',
+        apiPath`/vocs/${vocId}/public-updates`,
+        parseConversationReceipt<PublicUpdateSuccess>('public_update', vocId),
+        {
+          body,
+          ifMatch,
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        },
+      );
       return res.data;
     },
     onSuccess: (data, variables) => {

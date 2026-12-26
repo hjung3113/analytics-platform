@@ -646,6 +646,10 @@ describe('<PublicUpdateComposer>', () => {
       act(() => {
         mutationMock.onSuccess?.({
           ...PUBLIC_UPDATE_ENVELOPE,
+          public_update: {
+            ...PUBLIC_UPDATE_ENVELOPE.public_update,
+            reporter_facing_status_after: 'resolved',
+          },
           voc: answerVoc,
         });
       });

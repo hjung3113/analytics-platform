@@ -86,7 +86,7 @@ export async function checkTriageCapability(
 
 /**
  * Enforces voc.triage write access (admin or MS-scoped developer grant).
- * Shared by the first run and `beforeReplay` of public update and internal comment.
+ * Shared by the first run and `onReplay` of public update and internal comment.
  */
 export async function assertTriageWriteAccess(
   checkService: CheckService,
@@ -102,7 +102,7 @@ export async function assertTriageWriteAccess(
 
 /**
  * Enforces reporter-only write access.
- * Shared by the first run and `beforeReplay` of reporter reply.
+ * Shared by the first run and `onReplay` of reporter reply.
  */
 export function assertReporterWriteAccess(
   actor: ConversationActor,

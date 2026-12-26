@@ -613,6 +613,7 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
       recoveryWorkspaceId: actor.workspace_id,
       toStoredBody: (body: PublicUpdateEnvelope) => stripVocForReceipt(body),
       onReplay: (tx, stored) =>
@@ -635,6 +636,8 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
+      recoveryWorkspaceId: actor.workspace_id,
       toStoredBody: (body: ReporterReplyEnvelope) => stripVocForReceipt(body),
       onReplay: (tx, stored) =>
         replayConversationCommand({ tx, actor, vocId, mode: 'reporter', stored }),
@@ -656,6 +659,8 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
+      recoveryWorkspaceId: actor.workspace_id,
       toStoredBody: (body: InternalCommentEnvelope) => stripVocForReceipt(body),
       onReplay: (tx, stored) =>
         replayConversationCommand({ tx, actor, vocId, mode: 'triage', stored }),

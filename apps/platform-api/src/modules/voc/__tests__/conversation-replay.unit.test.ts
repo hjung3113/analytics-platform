@@ -12,9 +12,14 @@ import type { VocAuditEvent } from '../audit-events.js';
 import { createConversationService, type ConversationActor } from '../conversation-service.js';
 import type { VocReadService } from '../read-service.js';
 
-const { selectVocForUpdateMock, lockManagedSystemMock } = vi.hoisted(() => ({
+const { selectVocForUpdateMock, lockManagedSystemMock, lockRecoveryCommandMock } = vi.hoisted(() => ({
   selectVocForUpdateMock: vi.fn(),
   lockManagedSystemMock: vi.fn(),
+  lockRecoveryCommandMock: vi.fn(),
+}));
+
+vi.mock('../../../db/recovery-command-lock.js', () => ({
+  lockRecoveryCommand: lockRecoveryCommandMock,
 }));
 
 vi.mock('../repo.js', async (importOriginal) => {
@@ -120,7 +125,16 @@ function makeSummaryEnvelope() {
 }
 
 function createHarness(storedBody: unknown) {
-  const tx = { execute: vi.fn(async () => ({ rows: [] })) } as unknown as Tx;
+  const lockOrder: string[] = [];
+  lockRecoveryCommandMock.mockImplementation(async (_tx: Tx, workspaceId: string) => {
+    lockOrder.push(`recovery:${workspaceId}`);
+  });
+  const tx = {
+    execute: vi.fn(async () => {
+      lockOrder.push('key-lock');
+      return { rows: [] };
+    }),
+  } as unknown as Tx;
   const db = {
     transaction: async <T>(fn: (t: Tx) => Promise<T>): Promise<T> => fn(tx),
   } as unknown as Db;
@@ -165,6 +179,7 @@ function createHarness(storedBody: unknown) {
     record,
     checkCapability,
     composeDetailEnvelope,
+    lockOrder,
   };
 }
 
@@ -174,6 +189,7 @@ describe('conversation commands replay access check', () => {
     selectVocForUpdateMock.mockResolvedValue(makeVocRow());
     lockManagedSystemMock.mockReset();
     lockManagedSystemMock.mockResolvedValue(makeManagedSystemRow());
+    lockRecoveryCommandMock.mockReset();
   });
 
   it('postPublicUpdateCommand refuses replay when voc.triage was revoked', async () => {
@@ -546,5 +562,55 @@ describe('conversation commands replay access check', () => {
       status: 201,
       body: { public_update: stored.public_update, voc: freshVoc },
     });
+  });
+
+  it.each([
+    {
+      name: 'postPublicUpdateCommand',
+      stored: { public_update: { id: 'pu-1', voc_id: VOC_ID } },
+      run: (service: ReturnType<typeof createConversationService>) =>
+        service.postPublicUpdateCommand({
+          actor: { actor_id: OPERATOR_ID, workspace_id: WORKSPACE_ID, role_level: 'admin' },
+          vocId: VOC_ID,
+          input: {
+            skip_public_update: false,
+            body_rich_content: { type: 'doc', content: [] },
+            next_reporter_facing_status: 'received',
+          },
+          idempotencyKey: IDEM_KEY,
+          requestHash: 'hash-1',
+        }),
+    },
+    {
+      name: 'postReporterReplyCommand',
+      stored: { reporter_reply: { id: 'rr-1', voc_id: VOC_ID } },
+      run: (service: ReturnType<typeof createConversationService>) =>
+        service.postReporterReplyCommand({
+          actor: { actor_id: REPORTER_ID, workspace_id: WORKSPACE_ID, role_level: 'user' },
+          vocId: VOC_ID,
+          input: { body_rich_content: { type: 'doc', content: [] } },
+          idempotencyKey: IDEM_KEY,
+          requestHash: 'hash-1',
+        }),
+    },
+    {
+      name: 'postInternalCommentCommand',
+      stored: { internal_comment: { id: 'ic-1', voc_id: VOC_ID } },
+      run: (service: ReturnType<typeof createConversationService>) =>
+        service.postInternalCommentCommand({
+          actor: { actor_id: OPERATOR_ID, workspace_id: WORKSPACE_ID, role_level: 'admin' },
+          vocId: VOC_ID,
+          input: { body_rich_content: { type: 'doc', content: [] }, mentions: [] },
+          idempotencyKey: IDEM_KEY,
+          requestHash: 'hash-1',
+        }),
+    },
+  ])('$name acquires workspace recovery command lock before the idempotency key lock', async ({ stored, run }) => {
+    const { service, lockOrder } = createHarness(stored);
+
+    const res = await run(service);
+
+    expect(res.status).toBe(201);
+    expect(lockOrder.slice(0, 2)).toEqual([`recovery:${WORKSPACE_ID}`, 'key-lock']);
   });
 });

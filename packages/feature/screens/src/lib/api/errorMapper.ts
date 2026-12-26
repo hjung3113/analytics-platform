@@ -54,7 +54,7 @@ const CATALOG_EN: Partial<Record<ErrorCode, CatalogEntry>> = {
   'validation.immutable_field': { tone: 'error', message: 'This field cannot be changed.' },
   'validation.unexpected_field': { tone: 'error', message: 'The request contains an unsupported field.' },
 
-  'conflict.idempotency_key_reuse': { tone: 'error', message: 'A different action was attempted with the same request key. Refresh and try again.' },
+  'conflict.idempotency_key_reuse': { tone: 'error', message: 'This may already have been processed. Check whether it was applied first.' },
   'conflict.capability_already_granted': { tone: 'info', message: 'This permission is already granted.' },
   'conflict.capability_already_denied': { tone: 'info', message: 'This permission is already denied.' },
   'conflict.permission_request_duplicate': { tone: 'info', message: 'An identical permission request is already in review.' },

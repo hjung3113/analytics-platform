@@ -139,14 +139,25 @@ beforeEach(() => {
       if (url.includes('/public-updates')) {
         return json({
           voc: { ...DETAIL_ENVELOPE, updated_at: '2026-10-02T00:00:00Z' },
-          entry: { id: 'e-1' },
+          public_update: {
+            id: 'e-1',
+            voc_id: DETAIL_ENVELOPE.id,
+            reporter_facing_status_before: DETAIL_ENVELOPE.reporter_facing_status,
+            reporter_facing_status_after: DETAIL_ENVELOPE.reporter_facing_status,
+          },
         }, 201);
       }
       if (url.includes('/internal-comments')) {
-        return json({ id: 'c-1', created_at: '2026-10-02T00:00:00Z' }, 201);
+        return json({
+          internal_comment: { id: 'c-1', created_at: '2026-10-02T00:00:00Z' },
+          voc: DETAIL_ENVELOPE,
+        }, 201);
       }
       if (url.includes('/reporter-replies')) {
-        return json({ id: 'r-1', created_at: '2026-10-02T00:00:00Z' }, 201);
+        return json({
+          reporter_reply: { id: 'r-1', created_at: '2026-10-02T00:00:00Z' },
+          voc: DETAIL_ENVELOPE,
+        }, 201);
       }
       if (url.includes('/description')) {
         return json({ ...DETAIL_ENVELOPE, title: '수정한 제목', updated_at: '2026-10-02T00:00:00Z' }, 200);
@@ -449,7 +460,12 @@ describe('5. PublicUpdateComposer & InternalCommentComposer standalone reload gu
               reporter_facing_status: 'reviewing',
               updated_at: '2026-10-02T00:00:00Z',
             },
-            entry: { id: 'e-1' },
+            public_update: {
+              id: 'e-1',
+              voc_id: DETAIL_ENVELOPE.id,
+              reporter_facing_status_before: DETAIL_ENVELOPE.reporter_facing_status,
+              reporter_facing_status_after: 'reviewing',
+            },
           },
           201,
         );
