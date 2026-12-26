@@ -7,14 +7,14 @@ import { formatQuerySummary, summaryPreset } from '../filters/querySummary';
 import { QueryBarExtensionContext, usePublishQueryBarExtension, type QueryBarExtension } from '../filters/QueryBarExtension';
 import { QueryBarStatusContext, type ContextEditorFocus, useQueryBarStatus, type QueryBarStatus } from '../filters/QueryBarStatus';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
-import { focusQueryRowFallback, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
+import { focusQueryRowFallback, LeavePageMenuContext, PageLineHeadContext, WorkspacePageFilterSummaryContext, WorkspaceQueryBarContext } from './WorkspaceQueryBar';
 import { isInlineEditor, usePageExtension, type PageExtensionSurface } from './usePageExtension';
 import { PageFilterExpandedContext } from '../filters/pageFilterPresentation';
 import { createPortal } from 'react-dom';
 import type { PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { PageContextHead, PageHeadBody } from './PageContextHead';
 import { ChevronRight, Info, Loader2, MapPinOff, MoreHorizontal, RotateCw, ServerCrash, Star } from 'lucide-react';
-import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { createContext, isValidElement, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
@@ -59,7 +59,7 @@ function HeaderOverflowGroup({ title, children }: { title: ReactNode; children: 
 const inOpenedLayer = (target: EventTarget | null) => target instanceof Element && target.closest('[data-radix-popper-content-wrapper], [role="dialog"]') !== null;
 
 /** `tools`: controls that open layers of their own (the workspace's), so using them leaves this menu open. */
-function HeaderOverflow({ actions, tools }: { actions: ReactNode; tools?: ReactNode }) {
+function HeaderOverflow({ actions, tools, menu: trigger }: { actions: ReactNode; tools?: ReactNode; menu: RefObject<HTMLButtonElement | null> }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const label = m('chartMore');
   const group = m('pageOtherActions');
@@ -68,7 +68,6 @@ function HeaderOverflow({ actions, tools }: { actions: ReactNode; tools?: ReactN
   const location = useHostPlatformSelector(platform => platform.location);
   const openingPath = useRef<string | null>(null);
   const content = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const hostedDialogOpening = useRef(false);
   const show = useCallback<ShowHeaderDialog>(render => {
     // The menu is about to close because of this click; it must not pull focus back to the trigger over the dialog.
@@ -82,7 +81,11 @@ function HeaderOverflow({ actions, tools }: { actions: ReactNode; tools?: ReactN
       // A destination page owns focus after navigation (06 §26).
       if ((location.read()?.split('?')[0] ?? null) === openingPath.current) trigger.current?.focus({ preventScroll: true });
     },
-  }), [location]);
+  }), [location, trigger]);
+  const leave = useCallback(() => {
+    hostedDialogOpening.current = true;
+    setOpen(false);
+  }, []);
   return <HeaderOverflowDialogContext.Provider value={show}>
     <Popover open={open} onOpenChange={next => {
       if (next) openingPath.current = location.read()?.split('?')[0] ?? null;
@@ -107,7 +110,7 @@ function HeaderOverflow({ actions, tools }: { actions: ReactNode; tools?: ReactN
           // A destination page owns focus after navigation (06 §26).
           if ((location.read()?.split('?')[0] ?? null) !== openingPath.current) event.preventDefault();
         }}>
-        {tools && <div className="flex flex-col items-start gap-2 p-1">{tools}</div>}
+        {tools && <LeavePageMenuContext.Provider value={leave}><div className="flex flex-col items-start gap-2 p-1">{tools}</div></LeavePageMenuContext.Provider>}
         {actions && <div className="grid gap-2 p-1" onClick={() => setOpen(false)}>{actions}</div>}
       </PopoverContent>
     </Popover>
@@ -244,6 +247,10 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const registerBound = useCallback(() => { setBounding(count => count + 1); return () => { setBounding(count => count - 1); }; }, []);
   const stickyHeader = useRef<HTMLDivElement>(null);
   const pageHeader = useRef<HTMLElement>(null);
+  const headerCorner = useRef<HTMLSpanElement>(null);
+  const headerMenu = useRef<HTMLButtonElement>(null);
+  const yieldFocus = useRef<HTMLElement | null>(null);
+  const beside = useContext(PlatformPageOneLineHead);
   const titleLeadElement = useRef<HTMLDivElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
@@ -256,6 +263,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const restoreBreadcrumbFit = useRef<() => void>(() => {});
   const measuredYield = useRef(openHeaderYield.yielded);
   const [headerYield, setHeaderYield] = useState<HeaderYield>(openHeaderYield.yielded);
+  const tight = isTight(headerYield);
   const shareArrival = arrivalNotice?.kind === 'share';
   const leadKey = useMemo(() => titleLead === null ? undefined : { titleLead, scopeId: global.scopeId, lang }, [titleLead, global.scopeId, lang]);
   useLayoutEffect(() => {
@@ -268,14 +276,15 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       if (shareArrival && headerHeight > 0) page?.style.setProperty('--page-query-sticky-top', `${headerHeight}px`);
       else page?.style.removeProperty('--page-query-sticky-top');
       const band = pageHeader.current;
-      const width = band?.getBoundingClientRect().width ?? 0;
+      // The whole row: what the host's corner takes shows as overflow, as it did inside the row.
+      const width = (band?.getBoundingClientRect().width ?? 0) + (headerCorner.current?.getBoundingClientRect().width ?? 0);
       if (!band || width <= 0) return;
       // Resize/font events may arrive before React commits the previous measurement.
       if (measuredYield.current !== yieldRef.current.yielded) return;
       restoreBreadcrumbFit.current();
       // Use the original allocation for stage thresholds and breadcrumb visibility.
       const title = heading.current;
-      const titleTextWidth = title ? fitTitleFloor(title) : 0;
+      const titleTextWidth = title ? fitTitleFloor(title, isTight(measuredYield.current) ? TIGHT_TITLE_FLOOR_REM : TITLE_FLOOR_REM) : 0;
       const crumbs = breadcrumb.current;
       const prev = yieldRef.current;
       // A truncated title lead can fit its wrapper and the band because `truncate` clips the label inside it.
@@ -285,9 +294,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         Array.from(lead.querySelectorAll('.truncate')).some(label => label.scrollWidth > label.clientWidth)
       );
       const trust = band.querySelector<HTMLElement>('[data-header-trust]');
-      const trustMeasurement = trust ? {
-        name: trust.getAttribute('aria-label') ?? '',
-        parts: trustFoldOrder.filter(part => trust.hasAttribute(`data-header-trust-${part}`)),
+      const trustParts = trust ? trustFoldOrder.filter(part => trust.hasAttribute(`data-header-trust-${part}`)) : [];
+      // Alone on the screen the head keeps its title and its action and scrolls (ADR-0035); beside another screen it has one more step.
+      const trustMeasurement = trust || beside ? {
+        name: trust?.getAttribute('aria-label') ?? '',
+        parts: beside ? [...trustParts, 'tight' as const] : trustParts,
       } : undefined;
       const overflow = band.scrollWidth - band.clientWidth;
       const stageWidth = prev.yielded.stages || (prev.yielded.description && overflow > 0)
@@ -307,6 +318,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         const trigger = prev.yielded.description ? descriptionButton.current : descriptionText.current;
         restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       }
+      const active = document.activeElement;
+      yieldFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
       setHeaderYield(next.yielded);
     };
     measureRef.current = measure;
@@ -324,7 +337,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     const inlineBar = root.current?.querySelector('[data-query-bar]');
     if (inlineBar) observer.observe(inlineBar);
     return () => { observer.disconnect(); fonts?.removeEventListener('loadingdone', measure); };
-  }, [shareArrival, leadKey]);
+  }, [shareArrival, leadKey, beside]);
   useLayoutEffect(() => {
     if (!restoreDescriptionFocus.current) return;
     restoreDescriptionFocus.current = false;
@@ -334,6 +347,12 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     try { target?.focus({ preventScroll: true }); }
     finally { programmaticDescriptionFocus.current = false; }
   }, [headerYield.description]);
+  // The page's own action moves into `⋯` with the last stage and back: focus on it goes to that button.
+  useLayoutEffect(() => {
+    const from = yieldFocus.current;
+    yieldFocus.current = null;
+    if (from && !from.isConnected && document.activeElement === document.body) headerMenu.current?.focus({ preventScroll: true });
+  }, [headerYield]);
   // Remeasure after stages change so overflow can close the next stage before paint.
   useLayoutEffect(() => {
     measuredYield.current = headerYield;
@@ -423,7 +442,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const leftGroupControls = (favoriteTarget ? 1 : 0) + (hasDescription && headerYield.description ? 1 : 0);
   // CSS reserves the Scope chip's 3.875rem minimum plus its gap only while the title lead renders content.
   const leadReserve = titleLead === null ? '' : ' + var(--header-lead-reserve)';
-  const leftGroupMinWidth = `calc(7rem + ${leftGroupControls * 1.5}rem + ${(leftGroupItems - 1) * 0.5}rem${leadReserve})`;
+  const leftGroupMinWidth = `calc(${tight ? TIGHT_TITLE_FLOOR_REM : TITLE_FLOOR_REM}rem + ${leftGroupControls * 1.5}rem + ${(leftGroupItems - 1) * 0.5}rem${leadReserve})`;
 
   const fixedFill = layout === 'fill' && flowing === 0;
   // A folded bar that is not editing already prints the applied values in its summary (#1170): the strip keeps only the completion time.
@@ -496,33 +515,36 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       notes: livePageEditor ? queryRow.line.notes : [], summary: livePageEditor ? queryRow.line.summary : [] },
   }), [queryRow, livePinTarget, livePageEditor]);
   // The line is mounted exactly while its toolbar slot is.
-  const oneLine = useContext(PlatformPageOneLineHead) && !inPane;
+  const oneLine = beside && !inPane;
   const headInLine = oneLine && toolbarTarget !== null;
   const Heading = place === 'side' ? 'h2' : 'h1';
-  const headingNode = <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
+  const headingNode = (short: boolean) => <TooltipProvider><Tooltip open={headingTooltipOpen} onOpenChange={open => {
     if (!open || !programmaticHeadingFocus.current) setHeadingTooltipOpen(open);
   }}><TooltipTrigger asChild>
-    <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? 't-card-title max-w-40 shrink-0' : ['t-section-title min-w-28 shrink', headerYield.stages && 'max-w-0'])}>{titleResolved}</Heading>
+    <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
-  // The line has no room for a button with a text, so there the page's own action leads the `⋯`.
-  const primaryInMenu = headInLine ? primaryAction : null;
+  const withCorner = (header: ReactNode) => place === 'side' ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
+  // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
+  const primaryFolded = headInLine || tight;
+  const primaryInMenu = primaryFolded ? primaryAction : null;
   const hasPageActions = Boolean(primaryInMenu || headerActions || boardEntry || analysisActions || objectGroups.length > 0);
-  const headActions = (tools?: ReactNode) => <>
+  const headActions = (tools?: ReactNode, menuButton: RefObject<HTMLButtonElement | null> = headerMenu) => <>
     {!gate && !headInLine && <HeaderTrustYieldContext.Provider value={headerYield.stages ?? []}>{dataTrustSummary}</HeaderTrustYieldContext.Provider>}
-    {!gate && (hasPageActions || tools) && <HeaderOverflow tools={tools} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
-    {!gate && !headInLine && primaryAction}
-    {/* The host draws the side screen's close button over this corner. */}
-    {place === 'side' && <span aria-hidden className="w-7 shrink-0" />}
+    {!gate && (hasPageActions || tools) && <HeaderOverflow tools={tools} menu={menuButton} actions={hasPageActions && <>{primaryInMenu}{headerActions}{boardEntry}{analysisActions}{objectGroups}</>} />}
+    {!gate && !primaryFolded && primaryAction}
   </>;
+  // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
+  const corner = (className: string) => place === 'side' && <span ref={headerCorner} aria-hidden data-page-head-corner className={cn('w-9 shrink-0 border-b', className)} />;
   const lineHead = !oneLine ? null : {
-    lead: headInLine && <>{headingNode}{titleLead !== null && <div data-title-lead className="flex min-w-20 max-w-36 items-center empty:hidden">{titleLead}</div>}</>,
+    lead: (short: boolean) => headInLine && <>{headingNode(short)}{titleLead !== null && <div data-title-lead className="flex min-w-20 max-w-36 items-center empty:hidden">{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
-    tail: (tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>),
+    tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
+    corner: corner('border-border-chrome'),
   };
   const liveBar = liveCandidate ? <WorkspaceQueryBarContext.Provider value={liveRow}>{slots.contextBar}</WorkspaceQueryBarContext.Provider> : slots.contextBar;
   return <PlatformPageHeadInLine.Provider value={headInLine}><PageLineHeadContext.Provider value={lineHead}><WorkspaceQueryBarContext.Provider value={workspaceCandidate ? queryRow : null}><PageDensityProvider value={density}><QueryBarExtensionContext.Provider value={queryBarExtension}><QueryBarStatusContext.Provider value={localBarStatus}><PageFlowContext.Provider value={layout === 'fill' ? registerFlow : null}><PageBoundContext.Provider value={layout === 'fill' ? registerBound : null}><ReturnRowShown.Provider value={showReturn}><div ref={root} data-platform-page data-page-layout={layout === 'fill' ? 'fill' : undefined} className={fixedFill ? 'flex h-full min-h-0 flex-col' : 'flex min-h-full flex-col'}>
     {!inPane && <div ref={stickyHeader} data-page-sticky-header data-canvas-band className={cn('sticky top-0 z-20 shrink-0 border-b border-border-chrome bg-surface-band', headInLine && !shareArrival && menu.query?.mode === 'apply' && 'hidden')}>
-      {!headInLine && <header ref={pageHeader} onFocus={event => {
+      {!headInLine && withCorner(<header ref={pageHeader} onFocus={event => {
         const header = event.currentTarget;
         // Popover portals bubble through React but are outside this scroll container.
         if (!header.contains(event.target) || header.scrollWidth <= header.clientWidth) return;
@@ -533,7 +555,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         // scrollLeft is whole pixels; round away from the edge so a fractional rect lands fully inside.
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
-      }} className="flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4">
+      }} className={cn('flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4', place === 'side' && 'min-w-0 flex-1')}>
         {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
@@ -550,7 +572,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
               <ChevronRight className="size-3 shrink-0" aria-hidden />
             </span>)}
           </nav>}
-          {headingNode}
+          {headingNode(tight)}
           {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
             aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
@@ -567,7 +589,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
           {headActions()}
         </div>
-      </header>}
+      </header>)}
       {shareArrival && <div className="px-4 py-2">
         <Alert role="status">
           <Info className="size-4 shrink-0 text-accent-primary" aria-hidden />
@@ -614,6 +636,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
 
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
 const TITLE_FLOOR_REM = 7;
+/** `min-w-12`, the title's floor on a head beside another screen once everything else has yielded. */
+const TIGHT_TITLE_FLOOR_REM = 3;
+const isTight = (yielded: HeaderYield) => yielded.stages?.some(({ stage }) => stage === 'tight') ?? false;
 
 function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
   const left = band.firstElementChild;
@@ -687,12 +712,12 @@ function fitBreadcrumb(crumbs: HTMLElement, title: HTMLHeadingElement, titleText
 }
 
 /** Lowers the title floor to the title's own text width when that is shorter (#4036), for the h1 and the group holding it. */
-function fitTitleFloor(heading: HTMLHeadingElement) {
+function fitTitleFloor(heading: HTMLHeadingElement, floorRem: number) {
   const range = document.createRange();
   range.selectNodeContents(heading);
   // A range reports the full text even while `truncate` clips it; 0 = no layout to measure (jsdom).
   const text = Math.ceil(range.getBoundingClientRect?.().width ?? 0);
-  const floor = TITLE_FLOOR_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+  const floor = floorRem * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
   const unused = text > 0 ? Math.max(0, floor - text) : 0;
   heading.style.minWidth = unused ? `${floor - unused}px` : '';
   const group = heading.parentElement;

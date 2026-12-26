@@ -130,3 +130,71 @@ test('옆 화면의 «조건 초기화»가 페이지와 함께 사라져도 포
   await expect(rejected).toHaveCount(0);
   await expect(side(page)).toBeFocused();
 });
+
+/** Controls in the head of the side card that the close button covers, or that pass an edge of the card. */
+const misplaced = (page: Page) => side(page).evaluate(card => {
+  const closer = card.querySelector(':scope > button')!;
+  const [close, edge] = [closer.getBoundingClientRect(), card.getBoundingClientRect()];
+  const head = card.querySelector('[data-workspace-query-row]') ?? card.querySelector('header')!;
+  return [...head.querySelectorAll('button, a, input, [tabindex="0"]')].flatMap(control => {
+    const box = control.getBoundingClientRect();
+    if (!box.width || !box.height || control.closest('[inert], [hidden]')) return [];
+    const name = control.getAttribute('aria-label') ?? control.textContent ?? '';
+    const covered = box.left < close.right && box.right > close.left && box.top < close.bottom && box.bottom > close.top;
+    return [...(covered ? [`${name}: covered`] : []), ...(box.right > edge.right + 0.5 || box.left < edge.left - 0.5 ? [`${name}: cut off`] : [])];
+  });
+});
+
+for (const lang of ['ko', 'en'] as const) {
+  const text = {
+    ko: { beside: '옆에 열기', menu: /사이클타임 상세/, title: '사이클타임 상세', divider: '두 화면 너비 조절', more: '더보기', group: '기타 페이지 동작', page: '페이지 조건', clear: '선택 구간 지우기', rest: '나머지 조건' },
+    en: { beside: 'Open beside', menu: /Cycle Time/i, title: /Cycle Time/i, divider: 'Resize the two screens', more: 'More', group: 'Other page actions', page: 'Page conditions', clear: 'Clear the selected range', rest: 'Remaining conditions' },
+  }[lang];
+  test(`옆 화면을 가장 좁게 줄여도 머리의 컨트롤이 닫기 버튼에 가리거나 잘리지 않는다 (${lang})`, async ({ page }, testInfo) => {
+    await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(SOURCE);
+    await page.getByRole('button', { name: text.beside, exact: true }).first().click();
+    await page.getByRole('menuitem', { name: text.menu }).first().click();
+    await expect(side(page).getByRole('heading', { name: text.title, level: 2 })).toBeVisible();
+    const divider = page.getByRole('separator', { name: text.divider, exact: true });
+    const dragTo = async (card: number) => {
+      const [grip, box] = [(await divider.boundingBox())!, (await side(page).boundingBox())!];
+      const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + box.width - card, y, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(async () => Math.abs(await width(page, '[data-side-screen]') - Math.max(card, 340))).toBeLessThanOrEqual(3);
+    };
+    const more = side(page).locator('[data-workspace-query-row]').getByRole('button', { name: text.more, exact: true });
+    // The default half shows everything, as on a page alone.
+    await expect(side(page).getByRole('button', { name: text.page }).first()).toBeVisible();
+    await expect.poll(() => misplaced(page)).toEqual([]);
+
+    // Between, then past the minimum, where the pane's own limit holds.
+    for (const card of [520, 200]) {
+      await dragTo(card);
+      await expect.poll(() => misplaced(page), `${card}px`).toEqual([]);
+      await expect(more).toBeInViewport({ ratio: 1 });
+    }
+    await evidence(page, testInfo, `가장 좁은 옆 화면 ${lang}`);
+
+    const menu = page.getByRole('group', { name: text.group, exact: true });
+    await more.click();
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+    await page.keyboard.press('Enter');
+    await menu.getByRole('button', { name: text.page }).press('Enter');
+    await expect(page.getByRole('dialog', { name: text.page, exact: true })).toBeInViewport();
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+
+    // The brought range is cleared from the rest of the conditions.
+    await side(page).locator('[data-context-chip-lane]').getByRole('button', { name: /^\+\d+$/ }).click();
+    await page.getByRole('dialog', { name: text.rest, exact: true }).getByRole('button', { name: text.clear, exact: true }).click();
+    await expect(page.getByRole('button', { name: text.clear, exact: true })).toHaveCount(0);
+    await expect.poll(() => misplaced(page)).toEqual([]);
+  });
+}

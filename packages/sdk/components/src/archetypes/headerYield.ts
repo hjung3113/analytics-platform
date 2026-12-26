@@ -7,8 +7,9 @@ const DESCRIPTION_YIELD_AT = 1000;
 export const YIELD_SLACK = 32;
 
 export const trustFoldOrder = ['problem', 'mixed', 'provisional'] as const;
-type TrustFold = typeof trustFoldOrder[number];
-// Release widths are relative to the space left after the fixed non-Trust chrome.
+/** `tight`: the last step of a head beside another screen, a shorter title and the page's action in `⋯` (#4523). */
+type TrustFold = typeof trustFoldOrder[number] | 'tight';
+// Release widths are relative to the space left after the fixed non-Trust chrome. `tight` shrinks that chrome, so its width is the band's.
 type MeasuredStage = { stage: 'title' | TrustFold; releaseAt: number };
 type TrustMeasurement = { name: string; parts: readonly TrustFold[] };
 
@@ -56,7 +57,7 @@ export function nextHeaderYield(
   }
 
   const stages = prev.yielded.stages;
-  const releaseAt = Math.ceil(stageWidth) + bandOverflow + YIELD_SLACK;
+  const releaseFrom = (room: number) => Math.ceil(room) + bandOverflow + YIELD_SLACK;
   let nextStages = stages;
   let description = bandYielded.description || !!leadForced?.yielded.description;
   if (stages?.length) {
@@ -65,17 +66,17 @@ export function nextHeaderYield(
     description = true;
     const last = lastAt(stages);
     if (trustChanged) nextStages = undefined;
-    else if (bandOverflow === 0 && stageWidth >= last.releaseAt) {
+    else if (bandOverflow === 0 && (last.stage === 'tight' ? width : stageWidth) >= last.releaseAt) {
       nextStages = stages.length > 1 ? stages.slice(0, -1) : undefined;
     } else if (bandOverflow > 0) {
       const stage = trust?.parts[stages.length - 1];
-      if (stage) nextStages = [...stages, { stage, releaseAt }];
+      if (stage) nextStages = [...stages, { stage, releaseAt: releaseFrom(stage === 'tight' ? width : stageWidth) }];
     }
   } else if (bandOverflow > 0 && prev.yielded.description) {
     // The flex title has already been allowed to shrink. Pin the floor so that
     // freeing Trust width restores the Trust text before the title expands.
     description = true;
-    nextStages = [{ stage: 'title', releaseAt }];
+    nextStages = [{ stage: 'title', releaseAt: releaseFrom(stageWidth) }];
   } else {
     // When Scope changes, measure the reopened description before folding it again.
     const reopening = prev.leadForced && !previousLead && prev.yielded.description && !description;
