@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { SavedView, SavedViewListItem, SavedViewEntry, ViewApproval } from '@ap/contracts';
 import { formatListTime, useI18n, useMessages } from '@ap/kernel';
 import { Input, requestFormExit, type FormExitRef } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { SegmentedRadio } from '../RadioGroup';
 import { ViewDetail, ViewRow, rowHasReason, useRowElements, useVanishedLayers } from './ViewParts';
 import { approvalText } from './text';
@@ -59,7 +59,7 @@ export function ApprovalQueue(props: ApprovalQueueProps) {
 
 export function QueuePanel({ items, requests, diagnoses, currentUserId, defaultStatus = 'pending', selectedId: controlledId, onSelectedChange, reasonsId: controlledReasons, onReasonsChange, elements, leave: hostLeave, onOpenReview, onDecide, onRevoke, onMigrate, personName = id => id, groupName = id => id, describeView, formatTime: suppliedFormatTime, onDone }: QueuePanelProps) {
   const { tx, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const formatTime = suppliedFormatTime ?? formatListTime;
   const [status, setStatus] = useState<ApprovalQueueStatus>(defaultStatus);
   const [query, setQuery] = useState('');

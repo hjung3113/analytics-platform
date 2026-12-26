@@ -17,7 +17,7 @@ import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
 import type { PanelRules, PanelSlotRules } from './model';
 import { readsPage, type OpenPanel } from './projection';
-import { useWorkspacePanels, type WorkspacePanels } from './useWorkspacePanels';
+import { useWorkspacePanels, type WorkspacePanels, type WorkspacePanelsStepOptions } from './useWorkspacePanels';
 
 /** One owner per ability: the workspace keeps the state, or the menu gives both `value` and `onChange` and the workspace keeps nothing. */
 type Owned<D, V> = (D & { readonly value?: never; readonly onChange?: never }) | (D & { readonly value: V; readonly onChange: (next: V) => void });
@@ -50,7 +50,7 @@ type AddedKeys<P> = { [K in keyof P]: P[K] extends { readonly role: true } ? nev
  * them above the workspace calls `useWorkspacePanels` itself and gives its result: the selection provider, the notice and `depth` are then the menu's.
  * `depth`: the step of the screen for `keep.depth`; the depth of the menu's drill when omitted.
  */
-type PanelsOf<P extends PanelRules> = { readonly panels: PanelSlotRules<P>; readonly depth?: number } | { readonly panels: WorkspacePanels<unknown, P>; readonly depth?: never };
+type PanelsOf<P extends PanelRules> = ({ readonly panels: PanelSlotRules<P> } & WorkspacePanelsStepOptions) | { readonly panels: WorkspacePanels<unknown, P>; readonly depth?: never; readonly depthOf?: never };
 type PanelAbilities<P extends PanelRules> = PanelsOf<P> & {
   readonly bodies: { readonly [K in AddedKeys<NoInfer<P>>]: PanelBodyOf };
   /** «패널 추가» in the workspace row. With `items`, the menu's own list, which «새 패널» of a chart offers too. `shown`: items a fixed role draws now. `chartDisabledReason` replaces the workspace's own at the panel limit; `undefined` leaves the kinds open and the add is refused. */
@@ -71,7 +71,7 @@ type PanelAbilities<P extends PanelRules> = PanelsOf<P> & {
   readonly addition?: never;
   readonly removed?: never;
 };
-type NoPanels = { readonly panels?: never; readonly bodies?: never; readonly add?: never; readonly charts?: never; readonly settings?: never; readonly reason?: never; readonly depth?: never };
+type NoPanels = { readonly panels?: never; readonly bodies?: never; readonly add?: never; readonly charts?: never; readonly settings?: never; readonly reason?: never; readonly depth?: never; readonly depthOf?: never };
 
 type Base = Omit<WorkspaceSettings<OptionsRender>, 'key'> & CheckedWorkspaceRoles<OptionsRender> & Abilities & {
   /** The declaration's `key`; React takes a prop of that name for itself. */
@@ -138,7 +138,7 @@ function DeclaredRecipe({ panel, host, options, onClose }: { panel: RegisteredPa
 export function DeclaredWorkspace(props: DeclaredWorkspaceProps) {
   if (!props.panels) return <AbilityWorkspace {...props} />;
   const { panels, ...declaration } = props;
-  if ('rules' in panels && declaration.depth !== undefined) throw new Error('[DeclaredWorkspace] "depth" belongs to the useWorkspacePanels call that gave "panels"');
+  if ('rules' in panels && (declaration.depth !== undefined || declaration.depthOf !== undefined)) throw new Error('[DeclaredWorkspace] "depth" belongs to the useWorkspacePanels call that gave "panels"');
   return 'rules' in panels ? <PanelledWorkspace {...declaration} panels={panels} /> : <OwnPanels {...declaration} rules={panels} />;
 }
 
@@ -156,10 +156,26 @@ const asText = (name: string): Text => ({ ko: name, en: name });
 type Panelled = Omit<Base & PanelAbilities<PanelRules>, 'panels'>;
 
 /** Calls the hook for a menu that only declares, with the selection provider and the notice a menu that calls it draws itself. */
-function OwnPanels({ rules, depth, ...declaration }: Panelled & { readonly rules: PanelSlotRules }) {
+function OwnPanels({ rules, depth, depthOf, ...declaration }: Panelled & { readonly rules: PanelSlotRules }) {
   const { tx } = useI18n();
+  const { route } = usePlatform();
   const drill = useDrill();
-  const panels = useWorkspacePanels(rules, { depth: depth ?? drill.depth });
+  const drillLevels = route?.menu.drill?.levels;
+  const panels = useWorkspacePanels(rules, depthOf !== undefined
+    ? { depth, depthOf }
+    : depth !== undefined
+      ? { depth }
+      : {
+        depth: drill.depth,
+        depthOf: pageParam => {
+          let count = 0;
+          for (const level of drillLevels ?? []) {
+            if (!pageParam(level.key)) break;
+            count += 1;
+          }
+          return count;
+        },
+      });
   // Only the charts: their outputs are not in the Registry. The key keeps the list stable between renders.
   const chartKey = JSON.stringify(panels.open.filter(({ panel }) => panel === null).map(({ instance }) => instance));
   const chartInstances = useMemo(() => JSON.parse(chartKey) as PanelInstance[], [chartKey]);

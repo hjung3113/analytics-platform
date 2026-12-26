@@ -2,7 +2,7 @@ import { useId, useRef, useState, type RefObject } from 'react';
 import type { Result, SavedViewContext, SavedViewKind } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, FormSurfaceHost, FormSurfaceSubmit, useFormSurface, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { failureText, panelBadgeText, summarizeContext } from './text';
 import { VisibilityOptionsPicker, type VisibilityOption } from './VisibilityOptionsPicker';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
@@ -43,7 +43,7 @@ export function SaveViewDialog(props: SaveViewDialogProps) {
 
 function DialogBody({ units, updatable, initialMode, initialName = '', showMyMenus, context, hasDraft, panels, visibilityOptions = [], onSubmit, onOpenChange, returnFocusRef, saveBlock, lang, opener }: SaveViewDialogProps & { lang: 'ko' | 'en'; opener: RefObject<HTMLElement | null> }) {
   const { t, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const [defaults] = useState(() => ({
     mode: updatable && initialMode !== 'new' ? 'update' as const : 'new' as const,
     unit: units[0] ?? 'menu-view',

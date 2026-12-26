@@ -7,7 +7,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
   Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
 } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
@@ -207,7 +207,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   };
 
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const triggerLabel = current ? current.view.name : state === 'unsaved' || state === 'unapplied' ? m('svUnsavedCondition') : m('svNoView');
   const badge = state === 'modified' ? m('svModified') : state === 'unapplied' ? m('svUnapplied') : null;
 
@@ -391,7 +391,7 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
   onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
 }) {
   const { t, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const fieldId = useId();
   const [name, setName] = useState(entry.view.name);
   const [touched, setTouched] = useState(false);
@@ -461,7 +461,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
   item: Extract<SavedViewListItem, { denied?: false }>; isDefault: boolean;
   onDetails: () => void; onToggleMyMenu?: (id: string) => void; onMakeDefault?: (id: string | null) => void; onDelete?: () => void; onRename?: () => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const canDelete = onDelete && item.capabilities.canEdit;
   return (
     <DropdownMenu>
@@ -482,7 +482,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
 function DetailRows({ entry, lang, groupNames, ownerLabel, panels }: {
   entry: Extract<SavedViewListItem, { denied?: false }>; lang: 'ko' | 'en'; groupNames: Record<string, string>; ownerLabel?: (id: string) => string; panels: number;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const { view } = entry;
   // Custom groups are never listed here; the guard only narrows the union (ADR-0164).
   const content = summarizeContext('context' in view ? view.context : {}, lang);

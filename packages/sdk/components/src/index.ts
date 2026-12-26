@@ -130,7 +130,7 @@ export { ViewSelector, type ViewFilter, type ViewSelectorProps, type ViewSelecto
 export { SaveViewDialog, type SaveViewDialogProps, type SaveViewSubmit } from './saved-view/SaveViewDialog';
 export { VisibilityOptionsPicker, type VisibilityOption, type VisibilityOptionsPickerProps } from './saved-view/VisibilityOptionsPicker';
 export { summarizeContext as summarizeSavedViewContext } from './saved-view/text';
-export { failureText } from './saved-view/text';
+export { failureText } from './saved-view/failureText';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
 export { ActorName, type ActorNameProps } from './people/ActorName';

@@ -38,6 +38,19 @@ let setPanels: (value: MenuViewPanels | null) => void;
 let setMounted: (value: boolean) => void;
 const opened = vi.fn();
 
+function usePanelsAfterOpen(options: Parameters<typeof useSavedViewPanels>[0]) {
+  const [handed, setHanded] = useState<{ value: MenuViewPanels | null } | null>(null);
+  useSavedViewPanels({
+    ...options,
+    value: handed ? handed.value : options.value,
+    onOpen: (outcome, viewId) => {
+      setHanded({ value: outcome === 'unreadable' || outcome?.instances.length === 0 ? null : outcome });
+      options.onOpen(outcome, viewId);
+    },
+  });
+  useLayoutEffect(() => { if (handed) setHanded(null); }, [handed]);
+}
+
 function PanelSlot() {
   const [value, update] = useState<MenuViewPanels | null>(null);
   setPanels = update;
@@ -812,7 +825,7 @@ it('a save block decides at the start only (#4592)', async () => {
   function Draft() {
     const [blocked, setBlocked] = useState(false);
     setBlock = setBlocked;
-    useSavedViewPanels({ value: edited, onOpen: () => {}, saveBlocked: blocked ? mappingReason : undefined });
+    usePanelsAfterOpen({ value: edited, onOpen: () => {}, saveBlocked: blocked ? mappingReason : undefined });
     return null;
   }
   const store = await mount({ registrations: 0, children: <Draft /> });
@@ -1022,7 +1035,7 @@ function BoundPanels({ value }: { value: MenuViewPanels | null }) {
   const holder = useRef<string | null>(null), unsaved = useRef<UnsavedPanels | null>(null);
   const [lifetime] = useState(() => ({}));
   land = level => { unsaved.current = level; };
-  useSavedViewPanels({
+  usePanelsAfterOpen({
     value, lifetime, current: () => ({ heldBy: holder.current, unsaved: unsaved.current }), onOpen: (_outcome, viewId) => { holder.current = viewId ?? null; },
     onViewIdChange: (viewId, stored) => { bound(viewId, stored); if (stored !== undefined) holder.current = viewId ?? (stored && holder.current); },
   });
@@ -1051,7 +1064,7 @@ it.each(['a new view', 'the open view'] as const)('a save as %s hands back the p
 
 it('only a save that made the view says so (#4680)', async () => {
   const made = vi.fn();
-  function Made() { useSavedViewPanels({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
+  function Made() { usePanelsAfterOpen({ value: edited, onOpen: () => {}, onViewIdChange: (viewId, _stored, created) => made(viewId, created) }); return null; }
   await mount({ registrations: 0, children: <Made /> });
   await act(async () => { await views.select('saved'); });
   made.mockClear();
@@ -1443,4 +1456,161 @@ it('a new lifetime alone is told to the reader, so work of the ended one stops c
   expect(views.unsavedPanels).toBeNull();
   act(() => renew());
   expect([views.unsavedPanels, reloadAsks()]).toEqual(['costly', true]);
+});
+
+it('a screen that ignores handed panels asks on the first save, sends nothing without confirmation, and stores once confirmed (#4523, #4745)', async () => {
+  function Fixed() { useSavedViewPanels({ value: edited, onOpen: () => {} }); return null; }
+  const store = await mount({ registrations: 0, children: <Fixed /> });
+  await act(async () => { await views.select('saved'); });
+  const calls = store.calls.length;
+  await act(async () => { expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
+  expect([store.calls.length, store.rows.get('saved')]).toEqual([calls, expect.objectContaining({ version: 1, panels })]);
+  const over = views.startSave().overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(1);
+  await act(async () => { expect(await over.save({ confirmedVersion: 1 })).toMatchObject({ ok: true, value: { view: { version: 2, panels: edited } } }); });
+  expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: edited });
+  expect(views.startSave().overwrite().loss).toBeNull();
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 3, panels: edited } } }); });
+});
+
+it('T12 (H5): late Save As after page key change while a condition set is open changes nothing on panels', async () => {
+  const cond = testSavedView({ id: 'cond', name: 'cond', kind: 'condition-set', context: {} });
+  const store = createFakeSavedViewStore([row(), cond]);
+  const calls: (string | null)[] = [];
+  const lifetime = {};
+  function TrackedPanels() {
+    useSavedViewPanels({
+      value: edited,
+      lifetime,
+      onOpen: () => {},
+      onViewIdChange: viewId => { calls.push(viewId); },
+    });
+    return null;
+  }
+  await mount({ store, registrations: 0, children: <><Platform /><TrackedPanels /></> });
+  await act(async () => { expect(await views.select('cond')).toMatchObject({ ok: true }); });
+  calls.length = 0;
+  const { waits, answer } = gate();
+  const origSave = store.save.bind(store);
+  store.save = async draft => { await waits; return origSave(draft); };
+  let pending!: Promise<unknown>;
+  act(() => { pending = views.saveAs({ name: 'new-mv', kind: 'menu-view' }); });
+  // Change a page key so unmoved() is false while Save As is in flight
+  act(() => { platform.setPage({ q: 'changed' }); });
+  await act(async () => { answer(); await pending; });
+  expect(calls).toEqual([]);
+});
+
+it('IMPL5-callback: onViewIdChange accepts returning callbacks, refuses only literal false, and missing callback counts as not taken', async () => {
+  // Compile-time type check: callbacks that returned values on main still compile.
+  type Callback = NonNullable<Parameters<typeof useSavedViewPanels>[0]['onViewIdChange']>;
+  const arr: (string | null)[] = [];
+  const map = new Map<string | null, boolean>();
+  const _pushCb: Callback = id => arr.push(id);
+  const _mapCb: Callback = id => map.set(id, true);
+  const _falseCb: Callback = () => false;
+  const _voidCb: Callback = () => {};
+  expect([typeof _pushCb, typeof _mapCb, typeof _falseCb, typeof _voidCb]).toEqual(['function', 'function', 'function', 'function']);
+
+  // Runtime check: 0 / '' / null / undefined count as taken; only literal false refuses; missing callback counts as not taken.
+  const store = createFakeSavedViewStore([row()]);
+  const lifetime = {};
+  let mode: 'missing' | 'false' | 'zero' = 'missing';
+  const taken: (string | null)[] = [];
+  let rerenderHost = () => {};
+  let setVal!: (v: MenuViewPanels | null) => void;
+  function Host() {
+    const [val, sv] = useState<MenuViewPanels | null>(null);
+    const [, bump] = useState(0);
+    setVal = sv;
+    rerenderHost = () => bump(n => n + 1);
+    useSavedViewPanels({
+      value: val,
+      lifetime,
+      onOpen: o => { if (o !== 'unreadable') sv(o); },
+      ...(mode === 'missing' ? {} : {
+        onViewIdChange: (id: string | null) => {
+          taken.push(id);
+          return mode === 'false' ? false : 0;
+        },
+      }),
+    });
+    return null;
+  }
+  await mount({ store, registrations: 0, children: <><Platform /><Host /></> });
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  const origUpdate = store.update.bind(store);
+  const origSave = store.save.bind(store);
+  const g1 = gate();
+  const g2 = gate();
+  store.update = async (...args) => { await g1.waits; return origUpdate(...args); };
+  store.save = async draft => { await g2.waits; return origSave(draft); };
+
+  // 1. Missing callback: Save As (#2) arrives while callback is absent -> not taken, so earlier overwrite (#1) still delivers once callback is installed.
+  let p1!: Promise<unknown>, p2!: Promise<unknown>;
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-missing', kind: 'menu-view' }); });
+  await act(async () => { g2.answer(); await p2; });
+  expect(taken).toEqual([]);
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  await act(async () => { g1.answer(); await p1; });
+  expect(taken).toEqual([null]); // condition/selection moved to copy-missing, overwrite delivers (null, edited, false)
+
+  // 2. Literal false vs falsy 0: returning 0 counts as taken (blocks earlier overwrite), returning false does not.
+  taken.length = 0;
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  taken.length = 0;
+  const g3 = gate(), g4 = gate();
+  store.update = async (...args) => { await g3.waits; return origUpdate(...args); };
+  store.save = async draft => { await g4.waits; return origSave(draft); };
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-zero', kind: 'menu-view' }); });
+  await act(async () => { g4.answer(); await p2; });
+  expect(taken).toHaveLength(1); // 0 was taken!
+  await act(async () => { g3.answer(); await p1; });
+  expect(taken).toHaveLength(1); // earlier overwrite blocked because 0 counted as taken!
+
+  // 3. Literal false refuses and does NOT block earlier overwrite.
+  taken.length = 0;
+  await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
+  act(() => { setVal(edited); });
+  taken.length = 0;
+  const g5 = gate(), g6 = gate();
+  store.update = async (...args) => { await g5.waits; return origUpdate(...args); };
+  store.save = async draft => { await g6.waits; return origSave(draft); };
+  mode = 'false';
+  act(() => { rerenderHost(); });
+  act(() => { p1 = views.saveToSelected(); });
+  act(() => { p2 = views.saveAs({ name: 'copy-false', kind: 'menu-view' }); });
+  await act(async () => { g6.answer(); await p2; });
+  expect(taken).toHaveLength(1); // called and returned false -> not taken
+  mode = 'zero';
+  act(() => { rerenderHost(); });
+  await act(async () => { g5.answer(); await p1; });
+  expect(taken).toHaveLength(2); // earlier overwrite delivered!
+});
+
+it('a new view sent before the open one arrives and replaces the panels takes nothing of them, also where the panels report no lifetime (#4523)', async () => {
+  const store = await mount();
+  await act(async () => { await views.select('saved'); });
+  cleanup();
+  const { list, save } = store;
+  const read = gate(), written = gate();
+  store.list = async (...args) => { await read.waits; return list(...args); };
+  store.save = async draft => { await written.waits; return save(draft); };
+  const ready = mount({ store });
+  act(() => { setPanels(edited); });
+  let sent!: Promise<unknown>;
+  act(() => { sent = views.saveAs({ name: 'mine', kind: 'menu-view' }); });
+  opened.mockClear();
+  await act(async () => { read.answer(); });
+  await ready;
+  expect([opened.mock.calls, views.selected?.view.id]).toEqual([[[panels]], 'saved']);
+  await act(async () => { written.answer(); expect(await sent).toMatchObject({ ok: true, value: { view: { panels: edited } } }); });
+  expect(views.selected?.view.id).toBe('saved');
 });

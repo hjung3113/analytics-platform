@@ -39,6 +39,8 @@ export type OpenView = {
 export type RunningOverwrite = {
   /** The panels the store has once it is stored; undefined where the screen cannot know them. */
   readonly panels: unknown;
+  /** The panel arrangement token when the save started, so a returning tab with the same kept panels continues this record (#4523). */
+  readonly lifetime?: object;
   /** What it stored, once that is answered. */
   stored: Pick<OpenView, 'view' | 'version'> | null;
 };
@@ -67,8 +69,8 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     },
     /** The record goes on to `view` as the store has it, for any reason but the answer of its own overwrite: while one runs it stays. */
     move(open: OpenView, view: OpenableView) { if (!open.running) raise(open, view); },
-    run(open: OpenView, panels: unknown): RunningOverwrite {
-      open.running = { panels, stored: null };
+    run(open: OpenView, panels: unknown, lifetime?: object): RunningOverwrite {
+      open.running = { panels, ...(lifetime !== undefined && { lifetime }), stored: null };
       return open.running;
     },
     /** The running overwrite of the record has ended; `view` is what it stored, null where it stored nothing. */

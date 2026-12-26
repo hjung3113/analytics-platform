@@ -29,6 +29,8 @@ const CONFIGURATION = '/mars/configuration?v=1&scopeId=MEM&roomNames=PHOTO&from=
 const declared = (id: string): PanelInstance => ({ id, source: { kind: 'declared', panel: id }, inputs: [], outputs: [] });
 
 let unanswered = 0;
+/** The list of live tabs stays with the page, so each test with tabs has a person of its own. */
+let people = 0;
 const settle = async () => {
   for (let quiet = 0; quiet < 3;) {
     await settleQueries();
@@ -51,7 +53,7 @@ const viewOf = (name: string, page: Page, panels: PanelInstance[], over: Partial
   id: name, name, kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context: hwContext, page, chartOptions: {}, layout: null, panels: { version: 1, instances: panels }, ...over,
 });
 /** `extra` is what the address carries beside the step; the views opened before the change («Base», «Chart», «Set») carry the same, so opening them moves nothing. */
-async function mount(address = HW, extra: Page = []) {
+async function mount(address = HW, extra: Page = [], mainTabs = false) {
   // A new browser: no layout and no open view of a screen before.
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -63,10 +65,13 @@ async function mount(address = HW, extra: Page = []) {
     testSavedView({ id: 'Later', name: 'Later', kind: 'condition-set', context: { ...hwContext, from: '2026-09-21T09:00:00' } }),
   ]);
   const { adapter: assembled } = await createAssembly({ registry }) as Assembly;
+  const { user, ...signedIn } = assembled.session();
+  const session = { ...signedIn, user: mainTabs ? { ...user, id: `${user.id}-${++people}` } : user };
   const pinned = store.rows.get('Pinned')!;
-  store.rows.set('Pinned', { ...pinned, ownerId: assembled.session().user.id });
+  store.rows.set('Pinned', { ...pinned, ownerId: session.user.id });
   unanswered = 0;
   const adapter = new Proxy(assembled, { get(target, key) {
+    if (key === 'session') return () => session;
     const port: unknown = Reflect.get(target, key);
     if (typeof port !== 'function') return port;
     return (...args: unknown[]) => {
@@ -77,7 +82,7 @@ async function mount(address = HW, extra: Page = []) {
     };
   } });
   window.history.replaceState(null, '', address + extra.map(([key, value]) => `&${key}=${value}`).join(''));
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES} savedViews={store} slots={{ contextBar: <GlobalContextBar /> }}>
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} equipmentAxes={EQUIPMENT_AXES} savedViews={store} mainTabs={mainTabs} slots={{ contextBar: <GlobalContextBar /> }}>
     <AppShell><RouteOutlet /></AppShell>
   </PlatformProvider></I18nProvider>);
   await settle();
@@ -539,4 +544,60 @@ it('over a condition set the question keeps a chart in a new view, never in the 
   expect([...store.rows.values()].find(({ name }) => name === 'Set')).toMatchObject({ version: 1 });
   expect(dockPanels()).toContain('pareto');
   expect(charts()).toEqual([]);
+});
+
+/** With live tabs (#4523) a menu opens in a tab of its own, and what the person made in a panel stays in the tab they leave. */
+const liveTabs = () => [...document.querySelectorAll<HTMLElement>('[role=tab][data-sheet-id]')];
+const liveTab = (name: string) => { const found = liveTabs().find(node => node.textContent!.startsWith(name)); expect(found, name).toBeDefined(); return found!; };
+async function showTab(name: string) { fireEvent.click(liveTab(name)); await settle(); }
+async function closeTab(name: string) { fireEvent.click(liveTab(name).closest('[data-tab-card]')!.querySelector('[data-tab-close]')!); await settle(); }
+
+it.each(['no view', 'menu view'] as const)('a chart made with %s stays in its tab: going to another tab and back asks nothing, and a reload asks from either tab', async selection => {
+  await mount(HW, table, true);
+  if (selection === 'menu view') await pick('Base');
+  await makeChart();
+  const before = dockPanels(), view = await openView();
+  await leave();
+  expect([leaveQuestion(), window.location.pathname, charts(), reloadAsks()]).toEqual([null, '/mars/configuration', [], true]);
+  await showTab('HW Time');
+  expect([leaveQuestion(), dockPanels(), await openView(), reloadAsks()]).toEqual([null, before, view, true]);
+  // It is still nobody's: opening a view over it asks, as before it was left.
+  await pick('Other');
+  await answer('취소');
+  expect(charts()).toEqual([COUNTED]);
+});
+
+it('an accepted settings edit stays in its tab like a made chart', async () => {
+  await mount(HW, table, true);
+  await editTable();
+  await leave();
+  expect(leaveQuestion()).toBeNull();
+  await showTab('HW Time');
+  await tabMenu('table', '패널 설정');
+  expect(within(within(screen.getByRole('dialog')).getByRole('group', { name: '설비' })).getByRole('radio', { name: '강조만' }).getAttribute('aria-checked')).toBe('true');
+});
+
+it('a settings edit that was not accepted is input: the tab asks for it, and «변경 버리고 이동» keeps the chart beside it', async () => {
+  await mount(HW, table, true);
+  await makeChart();
+  await refuseEdit();
+  await leave();
+  expect([leaveQuestion() !== null, window.location.pathname]).toEqual([true, '/mars/hw-time']);
+  fireEvent.click(within(leaveQuestion()!).getByRole('button', { name: '변경 버리고 이동' }));
+  await settle();
+  expect(window.location.pathname).toBe('/mars/configuration');
+  await showTab('HW Time');
+  expect(charts()).toEqual([COUNTED]);
+});
+
+it('a closed tab takes its chart along and gives it back when it is opened again', async () => {
+  await mount(HW, table, true);
+  await makeChart();
+  await leave();
+  await showTab('HW Time');
+  await closeTab('HW Time');
+  expect([leaveQuestion(), window.location.pathname, reloadAsks()]).toEqual([null, '/mars/configuration', false]);
+  fireEvent.click(control('button', '실행 취소'));
+  await settle();
+  expect([window.location.pathname, charts(), reloadAsks()]).toEqual(['/mars/hw-time', [COUNTED], true]);
 });
