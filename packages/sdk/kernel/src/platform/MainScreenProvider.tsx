@@ -86,6 +86,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }), [mainAddress, menuFor, recents, screenKey, tabOwner]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
+  const { openRecords } = app.internal;
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     return {
@@ -105,12 +106,13 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         const key = mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
         recents.forget(mainPlace(key));
         recents.forget(sidePlace(key));
+        openRecords.close(tab);
       },
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, openRecords]);
   const recentStore = useCallback(() => recents.of(mainPlace(screenKey())), [recents, screenKey]);
   const [drafts] = useState(createTabDrafts);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);

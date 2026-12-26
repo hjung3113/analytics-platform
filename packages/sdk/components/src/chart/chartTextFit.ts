@@ -241,12 +241,15 @@ export function wrapText(text: string, width: number, font: ChartTextFont): stri
   return letters.length ? [...lines, letters.join('')] : lines;
 }
 
-/** A value as it would stand in its cell, and px the cell keeps free on each side. */
-export type CellValue = Size & { padding: number };
+/** A value as it would stand in its cell, px the cell keeps free on each side, and px that marks on its edges cover, both sides together. */
+export type CellValue = Size & { padding: number; covered?: Size };
 /** Whether a cell holds each of these values: the widest and the highest decide. */
 export function cellValuesFit(values: Iterable<CellValue>, cell: Size): boolean {
   let [width, height] = [0, 0];
-  for (const value of values) { width = Math.max(width, value.width + 2 * value.padding); height = Math.max(height, value.height + 2 * value.padding); }
+  for (const { padding, covered, ...value } of values) {
+    width = Math.max(width, value.width + 2 * padding + (covered?.width ?? 0));
+    height = Math.max(height, value.height + 2 * padding + (covered?.height ?? 0));
+  }
   return width <= cell.width && height <= cell.height;
 }
 

@@ -155,7 +155,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : shellMessage('savedViewStaleSchema');
+  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : code === 'saving' ? m('savedViewSaving') : shellMessage('savedViewStaleSchema');
   const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string): boolean => {
     if (result.ok) toast(done); else toast(result.code ? refusal(result.code) : fail(result.reason), { tone: 'warning' });
     return result.ok;
@@ -366,8 +366,9 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
     if (start.refused) return report(start.refused, '');
-    if (unapplied && !(await confirmDraft())) return false;
     const overwrite = start.overwrite();
+    if (overwrite.refused) return report(overwrite.refused, '');
+    if (unapplied && !(await confirmDraft())) return false;
     if (!(await confirmOverwrite(overwrite))) return false;
     const result = await overwrite.save({ isCurrent: () => alive.current });
     return report(result, updatedMessage(start));

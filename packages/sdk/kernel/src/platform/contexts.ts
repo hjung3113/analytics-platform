@@ -9,6 +9,7 @@ import { PANE_USAGE_VIAS, type MainUsageVia, type Pair, type SpaceDef } from '@a
 import type { createSavedViewChanges } from '../saved-view/my-menus';
 import type { SupportRegistry } from '../saved-view/useSavedViewSupport';
 import type { createViewSlotStore } from '../saved-view/table-slots';
+import type { OpenRecords } from '../saved-view/open-view';
 import type { HostPlatform, Recent, Toast } from './types';
 import type { ScreenVisit } from './visit';
 import type { SessionDraftStore } from './sessionDraft';
@@ -30,6 +31,8 @@ export type ScreenState = Pick<HostPlatform, ScreenFields | 'screenMode' | 'pane
   setPage: (patch: Parameters<HostPlatform['setPage']>[0], options?: PageWriteOptions) => void;
   /** Event-time page values for kernel writers. Null means the source screen was left. */
   pageParamsNow: (key: string) => string[] | null;
+  /** The applied conditions as the committed address says them at the call, also before a render has read it. Null means the source screen was left. */
+  appliedNow: () => Pick<HostPlatform, 'global' | 'page'> | null;
   returnCarry?: CarriedSelection;
   /** «최근 본 화면» of the place this screen is drawn in, null where none is kept; read it with `useRecentScreens`. */
   recent: ScreenRecent | null;
@@ -55,6 +58,8 @@ export type AppInternal = {
   savedViewChanges: ReturnType<typeof createSavedViewChanges>;
   savedViewSupports: SupportRegistry;
   savedViewSlots: ReturnType<typeof createViewSlotStore>;
+  /** The stored copy each main screen of this person came from, per store (#4523). */
+  openRecords: OpenRecords;
   userIdRef: { readonly current: string };
   /** Main-screen navigation trail for usage `entry` (#605): the last navigation's `via` and the menu of the screen shown before. Never persisted. A board pane keeps its own trail in `useScreenState` (`PaneUsageTrail`). */
   usageNav: { current: UsageNavTrail };

@@ -3,6 +3,7 @@ import type { Text } from '@ap/kernel';
 /** The words of the saved-view picker. They load with it; what the start reads is in `../messages.ts`. */
 export const SAVED_VIEW_MESSAGES = {
   savedViewNotReopened: { ko: '로그인 상태나 권한이 갱신된 뒤 이 뷰를 다시 열지 않아 저장하지 못했습니다. 뷰를 다시 열거나 새 뷰로 저장하세요.', en: 'Your sign-in or access was renewed and this view has not been opened again, so it was not saved. Open it again or save as a new view.' },
+  savedViewSaving: { ko: '저장하는 중입니다. 끝난 뒤 다시 저장하세요.', en: 'Still saving. Save again when it is done.' },
   savedViewReviewDone: { ko: '승인 검토를 마쳤습니다.', en: 'Approval review completed.' },
   savedViewUpdated: { ko: '현재 뷰에 저장했습니다.', en: 'Saved to this view.' },
   savedViewBlocked: { ko: '화면의 저장 차단 사유를 확인하세요.', en: 'Check why saving is blocked on this screen.' },

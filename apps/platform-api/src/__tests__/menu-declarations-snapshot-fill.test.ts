@@ -111,16 +111,16 @@ describe('bundle endpoint rows filled from the menu declaration snapshot (#1900 
   });
 
   it('enforces the filled permission, Scope, Context and paramKeys on a request', async () => {
-    const permitted = await boot(envelopeBundle([{ id: 'fill.rows' }]));
+    const permitted = await boot(envelopeBundle([{ id: 'fill.rows' }, { id: 'fill.totals' }]));
     expect(await query(permitted.contribution, fullContext)).toMatchObject({ outcome: 'ok' });
     expect(permitted.check).toHaveBeenCalledWith(expect.anything(), 'workspace.read', { workspace_id: WORKSPACE }, {});
     expect(permitted.fetch).toHaveBeenCalledOnce();
 
-    const denied = await boot(envelopeBundle([{ id: 'fill.rows' }]), { allowed: false });
+    const denied = await boot(envelopeBundle([{ id: 'fill.rows' }, { id: 'fill.totals' }]), { allowed: false });
     expect(await query(denied.contribution, fullContext)).toMatchObject({ outcome: 'forbidden' });
     expect(denied.fetch).not.toHaveBeenCalled();
 
-    const scoped = await boot(envelopeBundle([{ id: 'fill.rows' }]));
+    const scoped = await boot(envelopeBundle([{ id: 'fill.rows' }, { id: 'fill.totals' }]));
     expect(await query(scoped.contribution, fullContext, { q: 'x' }, { resolve: async () => [] })).toMatchObject({ outcome: 'forbidden' });
     expect(await query(scoped.contribution, { metricId: 'm-1', metricVersion: 'v1' })).toMatchObject({ outcome: 'error', message: expect.stringMatching(/needs context scopeId/) });
     expect(await query(scoped.contribution, { scopeId: 'synthetic' })).toMatchObject({ outcome: 'error', message: expect.stringMatching(/needs context metricId/) });

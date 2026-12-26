@@ -9,6 +9,7 @@ import {
   UPLOAD_FILE_MAX_BYTES,
   UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
   uploadedFileSchema,
+  uploadedFileSchemaByProfile,
   logArchiveInspectionSchema,
   PREFERENCE_KEYS_MAX,
   PREFERENCE_REQUEST_MAX_BYTES,
@@ -32,6 +33,10 @@ import {
 import { PREFERENCE_KEY_SOURCE } from '../service-ports.ts';
 import type { JsonValue } from '../index.ts';
 import * as publicApi from '../index.ts';
+import dataFileArtifact from '../../schemas/uploadedFileDataFile.json';
+import defaultArtifact from '../../schemas/uploadedFileDefault.json';
+import logArchiveArtifact from '../../schemas/uploadedFileLogArchive.json';
+import { matchesJsonSchema } from './json-schema-assertions.ts';
 
 const text = { ko: '제목', en: 'Title' };
 const draft = { title: text, content: text, scopeId: null, until: '2026-10-30T00:00:00' };
@@ -72,6 +77,59 @@ describe('uploadedFileSchema', () => {
     expect(uploadedFileSchema.safeParse(evidence).success).toBe(true);
     expect(uploadedFileSchema.safeParse({ ...evidence, sha256: 'ab'.repeat(32) }).success).toBe(true);
     expect(uploadedFileSchema.safeParse({ ...evidence, sha256: 'AB'.repeat(32) }).success).toBe(false);
+  });
+});
+
+describe('uploadedFileSchemaByProfile', () => {
+  const MIB = 1024 * 1024;
+  const file = { id: 'f-1', name: 'a', size: 2, mimeType: 'text/plain' };
+  const hashed = { ...file, sha256: 'ab'.repeat(32) };
+  const entry = { name: 'log.txt', order: 1, sha256: hashed.sha256, lineCount: 1, inflatedBytes: 10 };
+  const archive = { ...hashed, archiveEntries: [entry] };
+  const profiles = [
+    ['default', defaultArtifact, hashed],
+    ['data-file', dataFileArtifact, hashed],
+    ['log-archive', logArchiveArtifact, archive],
+  ] as const;
+  type Profile = (typeof profiles)[number][0];
+  const answers: [label: string, answer: object, accepting: Profile[]][] = [
+    ['no hash', file, ['default']],
+    ['hash', hashed, ['default', 'data-file']],
+    ['hash and entries', archive, ['log-archive']],
+    ['entries without a hash', { ...file, archiveEntries: [entry] }, []],
+    ['upper-case hash', { ...hashed, sha256: 'AB'.repeat(32) }, []],
+    ['short hash', { ...hashed, sha256: 'a'.repeat(63) }, []],
+    ['empty entries', { ...hashed, archiveEntries: [] }, []],
+    ['unsafe entry name', { ...hashed, archiveEntries: [{ ...entry, name: '../log.txt' }] }, []],
+    ['40 MiB', { ...hashed, size: 40 * MIB }, ['data-file']],
+  ];
+
+  it('has one schema and one registered artifact for every upload profile', () => {
+    expect(Object.keys(uploadedFileSchemaByProfile)).toEqual(Object.keys(UPLOAD_FILE_MAX_BYTES_BY_PROFILE));
+    const registered = Object.entries(SCHEMA_FILES).filter(([, schema]) => (Object.values(uploadedFileSchemaByProfile) as unknown[]).includes(schema));
+    expect(registered.map(([name]) => name)).toEqual(['uploadedFileDefault', 'uploadedFileDataFile', 'uploadedFileLogArchive']);
+  });
+
+  describe.each(profiles)('%s: schema and artifact', (profile, artifact, valid) => {
+    const both = (answer: object) => ({ schema: uploadedFileSchemaByProfile[profile].safeParse(answer).success, artifact: matchesJsonSchema(artifact, answer) });
+
+    it.each(answers)('agree on %s', (_label, answer, accepting) => {
+      const accepted = accepting.includes(profile);
+      expect(both(answer)).toEqual({ schema: accepted, artifact: accepted });
+    });
+
+    it('state the size range, every required key and no other key', () => {
+      const cap = UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile];
+      const accepted = { schema: true, artifact: true };
+      const refused = { schema: false, artifact: false };
+      expect(both({ ...valid, size: 0 })).toEqual(accepted);
+      expect(both({ ...valid, size: cap })).toEqual(accepted);
+      expect(both({ ...valid, extra: 1 })).toEqual(refused);
+      for (const size of [-1, 1.5, cap + 1]) expect(both({ ...valid, size }), String(size)).toEqual(refused);
+      for (const key of Object.keys(file)) {
+        expect(both(Object.fromEntries(Object.entries(valid).filter(([name]) => name !== key))), key).toEqual(refused);
+      }
+    });
   });
 });
 

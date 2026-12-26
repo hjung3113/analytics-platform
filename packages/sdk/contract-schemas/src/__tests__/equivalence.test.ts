@@ -1,7 +1,7 @@
 import { PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, PREVIEW_ERROR_CODES, type FilePreviewErrorCode, type FilePreviewRequest, type FilePreviewWindow } from '@ap/contracts';
 // Type equivalence between the Zod sources and the hand-written @ap/contracts types (ADR-0096). `tsc --noEmit` (the package's
 // `typecheck`) proves it; `vitest run` only loads the file, because `expectTypeOf` is a no-op at runtime.
-import type { CreateNoticeInput, DeleteNoticeInput, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UpdateNoticeInput, UploadedFile, ApiResponse, Capability, Assessment, AssessmentKind, AnyEndpointSpec, ColumnFilter, ColumnFilterSpec, MenuQuery, MenuQueryContext, Outcome, Trust } from '@ap/contracts';
+import type { CreateNoticeInput, DeleteNoticeInput, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UpdateNoticeInput, UploadedFile, UploadFileProfile, ApiResponse, Capability, Assessment, AssessmentKind, AnyEndpointSpec, ColumnFilter, ColumnFilterSpec, MenuQuery, MenuQueryContext, Outcome, Trust } from '@ap/contracts';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod/v4';
 import {
@@ -31,6 +31,7 @@ import {
   shareSnapshotResponseSchemas,
   updateNoticeInputSchema,
   uploadedFileSchema,
+  uploadedFileSchemaByProfile,
 } from '../index.ts';
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_ERROR_CODES, attachmentPreviewRequestSchema, attachmentPreviewSchema, type AttachmentPreviewErrorCode } from '../attachment-preview.ts';
 import { contextCapabilitySchema } from '../menu-query.ts';
@@ -127,6 +128,13 @@ describe('schemas and @ap/contracts types are the same type', () => {
     expectTypeOf<Wire<z.infer<typeof deleteNoticeInputSchema>>>().toEqualTypeOf<Wire<DeleteNoticeInput>>();
     expectTypeOf<Wire<z.infer<typeof restoreNoticeInputSchema>>>().toEqualTypeOf<Wire<RestoreNoticeInput>>();
     expectTypeOf<Wire<z.infer<typeof uploadedFileSchema>>>().toEqualTypeOf<Wire<UploadedFile>>();
+    // Each profile narrows the shared type: which optional fields are absent or required.
+    type ByProfile = { [Profile in keyof typeof uploadedFileSchemaByProfile]: Wire<z.infer<(typeof uploadedFileSchemaByProfile)[Profile]>> };
+    type Hashed = Wire<Omit<UploadedFile, 'sha256' | 'archiveEntries'> & Required<Pick<UploadedFile, 'sha256'>>>;
+    expectTypeOf<keyof ByProfile>().toEqualTypeOf<UploadFileProfile>();
+    expectTypeOf<ByProfile['default']>().toEqualTypeOf<Wire<Omit<UploadedFile, 'archiveEntries'>>>();
+    expectTypeOf<ByProfile['data-file']>().toEqualTypeOf<Hashed>();
+    expectTypeOf<ByProfile['log-archive']>().toEqualTypeOf<Wire<Required<UploadedFile>>>();
   });
 
   it('column filter and its field spec (ADR-0105)', () => {
