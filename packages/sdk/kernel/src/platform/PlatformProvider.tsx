@@ -326,6 +326,7 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const tabGeneration = useMemo(() => ({ session: `${epoch}:${userId}:${sessionEpoch}`, renewal: screenSessionGeneration }), [epoch, userId, sessionEpoch, screenSessionGeneration]);
   const tabMemory = useMemo(() => tabMemories.of(tabGeneration), [tabMemories, tabGeneration]);
   useInsertionEffect(() => { tabMemories.enter(tabGeneration); }, [tabMemories, tabGeneration]);
+  useInsertionEffect(() => { tabMemories.serve(savedViews); }, [tabMemories, savedViews]);
   useLayoutEffect(() => tabMemories.attach(), [tabMemories, tabGeneration]);
   // A new session generation never asks: a request still open for the old one is dropped (never confirmed).
   useEffect(() => { guard.dropRequest(); }, [guard, gen]);

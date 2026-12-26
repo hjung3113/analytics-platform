@@ -5,7 +5,7 @@ import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
-import { apply, settle, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { apply, settle, unheld, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
@@ -273,7 +273,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const unsaved = unsavedOf(rules, panels, now, refusedEdit !== undefined);
   const latest = () => {
     const { state: { panels }, now: at, refused } = live.current ?? { state, now, refused: false };
-    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused) };
+    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused), unheld: unsavedOf(rules, unheld(panels), at, refused) };
   };
   // A refused edit is input the panels do not hold: it is lost with the screen, so it asks as a form does.
   useLayoutEffect(() => { keepWork(panels, now); });

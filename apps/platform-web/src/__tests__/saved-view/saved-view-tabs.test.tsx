@@ -4,6 +4,7 @@ import type { startAppHost } from '@ap/app-host';
 import { preloadWorkspaceEngines } from '@ap/components';
 import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useHostPlatform, useSavedViews } from '@ap/kernel/host';
+import type { SavedViewListItem } from '@ap/contracts';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSavedView } from '@ap/kernel/testing';
 import { AppShell, GlobalContextBar, RouteOutlet } from '@ap/shell';
 import { createAssembly, type Assembly } from '#platform-assembly';
@@ -715,4 +716,89 @@ it('a chart sent as a new view while the first list is read belongs to that view
   await settle();
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, chartIds()]).toEqual([1, 'Mine', null, [['chart-1', 'bar']]]);
+});
+
+const reloadAsks = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+const removeChart = async () => { await act(async () => { expect(await views.remove('Chart')).toMatchObject({ ok: true }); }); await settle(); };
+
+it('a deleted view leaves its saved chart unsaved on the screen, and a reload asks', async () => {
+  await makeChart();
+  await saveOver(true);
+  expect([chartsOnScreen(), views.unsavedPanels, reloadAsks()]).toEqual([2, null, false]);
+  await removeChart();
+  expect([chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([2, null, 'costly', true]);
+});
+
+it('a view deleted in another tab leaves the saved chart of the hidden tab unsaved, and a reload asks before and after the tab comes back', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  expect(reloadAsks()).toBe(false);
+  await removeChart();
+  const hidden = reloadAsks();
+  await click(cards()[0]!);
+  expect([hidden, chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([true, 2, null, 'costly', true]);
+});
+
+it('the saved chart of a hidden tab stays saved when another view is deleted or the delete fails', async () => {
+  store.rows.set('Other', { ...chartView(), id: 'Other', name: 'Other' });
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  await act(async () => { expect(await views.remove('Other')).toMatchObject({ ok: true }); });
+  await settle();
+  const { remove } = store;
+  store.remove = async () => ({ ok: false, reason: 'unavailable' });
+  await act(async () => { expect(await views.remove('Chart')).toMatchObject({ ok: false }); });
+  store.remove = remove;
+  await settle();
+  const hidden = reloadAsks();
+  await click(cards()[0]!);
+  expect([hidden, chartsOnScreen(), views.selected?.view.id, views.unsavedPanels, reloadAsks()]).toEqual([false, 2, 'Chart', null, false]);
+});
+
+it('a delete answered after its tab was left makes the chart in that tab unsaved', async () => {
+  await makeChart();
+  await saveOver(true);
+  const { remove } = store;
+  let answer = () => {};
+  const waits = new Promise<void>(resolve => { answer = resolve; });
+  store.remove = async (...args) => { await waits; return remove(...args); };
+  let removed!: Promise<unknown>;
+  act(() => { removed = views.remove('Chart'); });
+  await newTab();
+  expect(reloadAsks()).toBe(false);
+  await act(async () => { answer(); expect(await removed).toMatchObject({ ok: true }); });
+  expect(reloadAsks()).toBe(true);
+});
+
+it('an undone delete leaves the chart of the hidden tab saved, and a second delete makes it unsaved again', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const row = store.rows.get('Chart')!;
+  let version = row.version;
+  const { remove } = store;
+  store.remove = async (...args) => { await remove(...args); return { ok: true, value: { id: 'Chart', version: ++version } }; };
+  store.restore = async () => { const back = { ...row, version: ++version }; store.rows.set('Chart', back); return { ok: true, value: { id: 'Chart', version, notRestored: 0 } }; };
+  await removeChart();
+  expect(reloadAsks()).toBe(true);
+  await act(async () => { expect(await views.restore('Chart', { expectedVersion: version, idempotencyKey: 'undo' })).toMatchObject({ ok: true }); });
+  await settle();
+  expect(reloadAsks()).toBe(false);
+  await removeChart();
+  expect(reloadAsks()).toBe(true);
+});
+
+// The list also leaves out a view whose sharing ended, and can be older than the view. The tab finds out when it comes back.
+it.each(['is left out of', 'is denied in'])('the chart of a hidden tab stays saved when its view %s the list', async how => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  const { list } = store;
+  store.list = async key => (await list(key)).flatMap((item): SavedViewListItem[] => (item.denied || item.view.id !== 'Chart' ? [item]
+    : how === 'is denied in' ? [{ id: 'Chart', denied: true, reason: 'no-access' }] : []));
+  await act(async () => { views.refresh(); });
+  await settle();
+  expect(reloadAsks()).toBe(false);
 });
