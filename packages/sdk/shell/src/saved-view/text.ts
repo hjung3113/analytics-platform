@@ -8,7 +8,7 @@ export const SAVED_VIEW_MESSAGES = {
   savedViewNewerCopyTitle: { ko: '저장본이 바뀌었습니다', en: 'The stored view has changed' },
   savedViewNewerCopyLead: { ko: '이 화면을 연 뒤 «{name}»의 저장본이 바뀌었습니다.', en: 'The stored copy of "{name}" changed after this screen opened.' },
   savedViewOverwriteTitle: { ko: '이 뷰를 덮어쓸까요?', en: 'Overwrite this view?' },
-  savedViewOverwritePanelsLead: { ko: '지금 화면의 패널 구성을 «{name}»에 저장합니다.', en: 'This saves the panels on screen to "{name}".' },
+  savedViewOverwritePanelsLead: { ko: '저장을 시작할 때의 패널 구성을 «{name}»에 저장합니다.', en: 'This overwrites "{name}" with the panels as they were when saving started.' },
   savedViewNewerCopyReplaced: { ko: '저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: {parts}.', en: 'Saving replaces the following in the stored copy with what is on screen: {parts}.' },
   savedViewNewerCopyConditions: { ko: '조건', en: 'conditions' },
   savedViewNewerCopyPage: { ko: '화면 설정', en: 'page settings' },

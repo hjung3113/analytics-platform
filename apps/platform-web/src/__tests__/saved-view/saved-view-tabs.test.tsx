@@ -643,8 +643,8 @@ it('another Scope and back before the list is read: a chart made there stays, an
   await read();
   expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([1, 'Chart', 'costly']);
   await saveOver(true);
-  // Nobody changed the stored copy, so the question says what the save does: it stores the panels on screen, and the new chart, which has the ID of the stored one, would replace it.
-  expect(overwriteQuestion()).toHaveTextContent('지금 화면의 패널 구성을 «Chart»에 저장합니다.');
+  // Nobody changed the stored copy, so the question says what the save does: it stores the panels it started with, and the new chart, which has the ID of the stored one, would replace it.
+  expect(overwriteQuestion()).toHaveTextContent('저장을 시작할 때의 패널 구성을 «Chart»에 저장합니다.');
   expect(overwriteQuestion()).toHaveTextContent('지금 화면의 내용으로 바뀝니다: 패널 1개.');
   expect(overwriteQuestion()).not.toHaveTextContent('저장본이 바뀌었습니다');
   await click(within(overwriteQuestion()!).getByRole('button', { name: '취소' }));
@@ -662,7 +662,7 @@ it('another Scope and back before the list is read: saving a new chart over a vi
   await read();
   expect([chartsOnScreen(), views.selected?.view.id, views.selected?.view.version]).toEqual([1, 'Blank', 1]);
   await saveOver(true);
-  expect(overwriteQuestion()).toHaveTextContent('지금 화면의 패널 구성을 «Blank»에 저장합니다.');
+  expect(overwriteQuestion()).toHaveTextContent('저장을 시작할 때의 패널 구성을 «Blank»에 저장합니다.');
   expect(overwriteQuestion()).not.toHaveTextContent(/저장된 패널|저장본|없어지는/);
   await click(within(overwriteQuestion()!).getByRole('button', { name: '덮어쓰기' }));
   const saved = store.rows.get('Blank')!;
