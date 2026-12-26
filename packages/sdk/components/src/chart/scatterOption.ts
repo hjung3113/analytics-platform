@@ -1,7 +1,8 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { seriesColors as fills, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
 import type { ScatterSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { chartPrecision, valueWriter } from './chartNumbers';
@@ -22,7 +23,7 @@ const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 
 export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindProjection {
   if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, plain => scatterData(plain, lang, unit));
-  const unknown = unknownLabel(lang);
+  const unknown = absentLabel('null', lang);
   const defaultLabel = formatText(COMPONENTS_MESSAGES.chartDefaultGroup, lang);
   // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
   const groupKey = (id?: string) => JSON.stringify(id === undefined ? ['default'] : ['group', id]);

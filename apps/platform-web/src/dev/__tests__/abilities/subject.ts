@@ -14,7 +14,7 @@ export type State = { mark?: string; days?: readonly [from: string, to: string];
 export type Sheet = { head: readonly string[]; rows: readonly Row[]; paged?: boolean };
 /** What a chart draws: the kind of its series, every mark in order, and its reference lines as label, axis and value. */
 export type Drawn = { type: string; marks: readonly Mark[]; lines?: readonly Mark[] };
-/** What a histogram has to count, and what its legend calls it. */
+/** What a histogram has to count, and what its value axis calls it. */
 export type Counts = { name: string; values: readonly number[] };
 /** What the screen must show, by panel id: tables, charts, and the values a histogram has to count. */
 export type Facts = { tables: Readonly<Record<string, Sheet>>; charts: Readonly<Record<string, Drawn>>; counts?: Readonly<Record<string, Counts>> };

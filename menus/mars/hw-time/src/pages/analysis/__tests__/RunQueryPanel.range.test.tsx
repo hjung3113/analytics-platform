@@ -405,7 +405,7 @@ it('uses only the target Module applicable checked Motions in Module-mode trend 
   expect(missingScatter.getByText('일부 미측정 — 판정 불가')).toBeTruthy();
   fireEvent.click(missingScatter.getByRole('button', { name: '표로 보기' }));
   const missingScatterTable = within(missingScatter.getByRole('table'));
-  expect(missingScatterTable.getByText('미확인')).toBeTruthy();
+  expect(missingScatterTable.getByText('미측정')).toBeTruthy();
   expect(missingScatterTable.getByText('6.00')).toBeTruthy();
   expect(missingScatterTable.getByText('일부 미측정 — 판정 불가')).toBeTruthy();
 });

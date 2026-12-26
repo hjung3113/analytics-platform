@@ -44,7 +44,7 @@ describe('scatter categories (#2332)', () => {
     ];
     const p = scatterData(spec, 'en', 's'); const o = p.option([]) as Option;
     expect(error).toHaveBeenCalled();
-    expect(p.tableValues.map(row => row.slice(3))).toEqual([['', 'b', 'Unknown', '', '3', ''], ['R1', 'A', '4', '1', '8', '■ High']]);
+    expect(p.tableValues.map(row => row.slice(3))).toEqual([['', 'b', 'Not measured', '', '3', ''], ['R1', 'A', '4', '1', '8', '■ High']]);
     expect(p.csvValues.map(row => row.slice(-3))).toEqual([['', 3, ''], [1, 8, '■ High']]);
     expect(p.rows[1]?.label).toContain('Rack: R1 · A · Lower bound: 1 s · Upper bound: 8 s');
     const pointSeries = p.seriesKeys.findIndex(keys => keys.includes(p.rows[1]?.key));
@@ -69,7 +69,7 @@ describe('scatter categories (#2332)', () => {
     const p = scatterData(spec, 'en', 's'); const o = p.option([]) as Option;
     expect(p.rows.map(r => r.key)).toEqual(['one', 'two'].map(id => JSON.stringify(['scatter', 'row', id])));
     expect(o.series[0]?.data.map(d => d.value)).toEqual([[1, 4]]);
-    expect(p.tableValues[1]).toContain('Unknown'); expect(p.summary).toContain('1 unknown');
+    expect(p.tableValues[1]).toContain('Not measured'); expect(p.summary).toContain('1 not measured');
     expect(o.xAxis).toMatchObject({ min: -0.5, max: 1.5, interval: 0.5, name: 'Cell' });
     expect(o.xAxis.axisLabel.formatter(0)).toBe('b'); expect(o.xAxis.axisLabel.formatter(0.5)).toBe('');
     expect(error).toHaveBeenCalledWith(expect.stringContaining('category')); expect(o.brush).toBeDefined();

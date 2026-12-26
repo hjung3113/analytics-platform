@@ -31,11 +31,11 @@ describe('AnalysisChart scatter', () => {
     const option = plot.option as { series: { symbol: string; data: { value: number[] }[] }[] };
     expect(option.series.map(s => s.symbol)).toEqual(['circle', 'rect']);
     expect(option.series.map(s => s.data.map(d => d.value))).toEqual([[[1, 2]], [[4, 5]]]);
-    expect(screen.getByText(/1개 미확인/)).toBeVisible();
+    expect(screen.getByText(/1개 미측정/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     expect(within(screen.getByRole('table')).getAllByRole('row')).toHaveLength(4);
     expect(screen.getByRole('table')).toHaveTextContent('Time (s)');
-    expect(screen.getByRole('table')).toHaveTextContent('미확인');
+    expect(screen.getByRole('table')).toHaveTextContent('미측정');
     expect(screen.queryByRole('button', { name: '상세' })).toBeNull();
   });
 });
@@ -201,11 +201,11 @@ it('matches scatter legend shapes to their plotted group shapes and uses first-p
   await screen.findByRole('img');
   const legend = screen.getByRole('list', { name: '범례' });
   expect(legend.textContent).toBe('B기본 그룹CD');
-  const marks = legend.querySelectorAll('svg');
-  expect(marks[0]?.querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
-  expect(marks[1]?.querySelector('rect')).toHaveAttribute('fill', readColorToken('chart-series-2'));
-  expect(marks[2]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 13 L1 13 Z');
-  expect(marks[3]?.querySelector('path')).toHaveAttribute('d', 'M7 1 L13 7 L7 13 L1 7 Z');
+  const samples = legend.querySelectorAll('[data-legend-sample]');
+  expect(samples[0]?.querySelector('circle')).toHaveAttribute('fill', readColorToken('chart-series-1'));
+  expect(samples[1]).toHaveStyle({ backgroundColor: readColorToken('chart-series-2') });
+  expect(samples[2]?.querySelector('path')).toHaveAttribute('d', 'M6 1 L11 11 L1 11 Z');
+  expect(samples[3]?.querySelector('path')).toHaveAttribute('d', 'M6 1 L11 6 L6 11 L1 6 Z');
 });
 
 it.each([
@@ -216,10 +216,10 @@ it.each([
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   mount({ ...box, whisker: 'tukey', groups: [{ id: 'bad', label: 'Bad', stats: invalid }] });
   expect(screen.getByText('데이터 없음')).toBeVisible();
-  expect(screen.getByText(/1개 미확인/)).toBeVisible();
+  expect(screen.getByText(/1개 미측정/)).toBeVisible();
   expect(error).toHaveBeenCalledWith(expect.stringContaining('invalid box statistics'));
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  expect(within(screen.getByRole('table')).getAllByText('미확인')).toHaveLength(7);
+  expect(within(screen.getByRole('table')).getAllByText('미측정')).toHaveLength(7);
 });
 
 it.each(['minMax', 'tukey'] as const)('uses caller-owned %s endpoints rather than substituting Tukey fences', async whisker => {
@@ -229,7 +229,7 @@ it.each(['minMax', 'tukey'] as const)('uses caller-owned %s endpoints rather tha
   expect(series[2]?.itemStyle?.color).toBe(readColorToken('chart-median-on-fill'));
   expect(screen.getByText(whisker === 'tukey' ? /수염: 1.5×IQR/ : /수염: 최소–최대/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
-  expect(within(screen.getByRole('table')).getByText('미확인')).toBeVisible();
+  expect(within(screen.getByRole('table')).getByText('미측정')).toBeVisible();
 });
 
 it('cycles four box fill/stroke pairs, drops duplicate group IDs and uses neutral references', async () => {
@@ -288,8 +288,8 @@ it.each([scatter, box, pareto])('gates $kind CSV on feature and an active route'
 });
 
 it.each<{ spec: ChartSpec; expected: string }>([
-  { spec: { ...scatter, points: [{ id: 'a', x: 1, y: 2 }, { id: 'b', x: null, y: null }] }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\nID,이름,그룹,X (s),Y (ea)\r\na,a,기본 그룹,1,2\r\nb,b,기본 그룹,미확인,미확인\r\n' },
-  { spec: { ...box, groups: [{ id: 'a', label: 'A', stats: { ...stats, outliers: [8, 9] } }, { id: 'b', label: 'B', stats: null }] }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n그룹,Min (ea),Q1 (ea),중앙값 (ea),Q3 (ea),Max (ea),n,이상치 (ea)\r\nA,1,2,3,4,5,미확인,"[8,9]"\r\nB,미확인,미확인,미확인,미확인,미확인,미확인,미확인\r\n' },
+  { spec: { ...scatter, points: [{ id: 'a', x: 1, y: 2 }, { id: 'b', x: null, y: null }] }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\nID,이름,그룹,X (s),Y (ea)\r\na,a,기본 그룹,1,2\r\nb,b,기본 그룹,미측정,미측정\r\n' },
+  { spec: { ...box, groups: [{ id: 'a', label: 'A', stats: { ...stats, outliers: [8, 9] } }, { id: 'b', label: 'B', stats: null }] }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n그룹,Min (ea),Q1 (ea),중앙값 (ea),Q3 (ea),Max (ea),n,이상치 (ea)\r\nA,1,2,3,4,5,미측정,"[8,9]"\r\nB,미측정,미측정,미측정,미측정,미측정,미측정,미측정\r\n' },
   { spec: { ...pareto, maxItems: 2, items: [{ id: 'a', label: 'A', value: 3 }, { id: 'b', label: 'B', value: 2 }, { id: 'c', label: 'C', value: 1 }] }, expected: '# Chart · scopeId=MEM · from= · to= · unit=ea\r\n이름,값 (ea),누적 %\r\nA,3,50\r\n기타,3,100\r\n' },
 ])('exports the $spec.kind table projection including unknown/synthetic/outlier values', async ({ spec, expected }) => {
   const blobs: Blob[] = [];
@@ -321,7 +321,7 @@ it.each(['ko', 'en'])('names box tooltip statistics in %s and preserves all data
   const text = tooltip.formatter({ seriesIndex: 0, dataIndex: 0 });
   expect(text).toContain(lang === 'ko' ? '그룹: Alpha' : 'Group: Alpha');
   expect(text).toContain(lang === 'ko' ? '중앙값: 3 ea' : 'Median: 3 ea');
-  expect(text).toContain(lang === 'ko' ? 'n: 미확인' : 'n: Unknown');
+  expect(text).toContain(lang === 'ko' ? 'n: 미측정' : 'n: Not measured');
 });
 
 it('replays a scatter brush activated before the lazy renderer supplies its instance', async () => {
@@ -409,15 +409,17 @@ it.each(['ko', 'en'])('marks an unknown box slot at its category centre and uses
   expect(plot.option).toMatchObject({
     yAxis: [{ type: 'value' }, { show: false, min: 0, max: 1 }],
     series: [{}, {}, {}, {
+      type: 'custom', yAxisIndex: 1, silent: true, data: [[1, 0.5]],
+    }, {
       type: 'scatter', yAxisIndex: 1, symbolSize: 0, silent: true,
-      label: { show: true, position: 'inside', formatter: lang === 'ko' ? '미확인' : 'Unknown' }, data: [[1, 0.5]],
+      label: { show: true, position: 'inside', formatter: lang === 'ko' ? '미측정' : 'Not measured' }, data: [[1, 0.5]],
     }],
   });
   const legend = screen.getByRole('list', { name: lang === 'ko' ? '범례' : 'Legend' });
-  const missing = within(legend).getByText('Missing').querySelector('rect');
+  const missing = within(legend).getByText(lang === 'ko' ? '미측정' : 'Not measured').querySelector('rect');
   expect(missing).toHaveAttribute('fill', readColorToken('chart-no-data'));
   expect(missing).toHaveAttribute('stroke', readColorToken('chart-no-data-pattern'));
-  expect(missing).toHaveAttribute('stroke-dasharray', '2 2');
+  expect(missing).toHaveAttribute('stroke-dasharray', '3 2');
 });
 
 it.each<ChartSpec>([

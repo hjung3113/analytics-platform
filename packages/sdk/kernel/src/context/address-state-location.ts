@@ -3,6 +3,7 @@ import {
   type AddressStateStore,
 } from '@ap/contracts';
 import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow } from './address-state-cache';
+import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
 
@@ -18,7 +19,7 @@ type PutSlots = { used: number; onRelease: Set<() => void> };
 const storeSlots = new WeakMap<AddressStateStore, PutSlots>();
 const activeSessions = new WeakMap<AddressStateStore, Set<(actor: string) => string | null | undefined>>();
 
-/** Ends the mounted address session for this actor, returning its current resolved short address as a deployment-relative v1 href.
+/** Ends the mounted address session for this actor, returning its current resolved short address as a deployment-relative v1 href, spelled as the entry showed it.
  * Null means the session ended with no resolved short address. Undefined means no matching session was mounted.
  */
 export function retireAddressStateSession(store: AddressStateStore, userId: string): string | null | undefined {
@@ -72,6 +73,11 @@ function explicitV1Href(href: string) {
   const search = href.slice(query + 1);
   const params = new URLSearchParams(search);
   return params.size > 0 && !params.has('v') ? href.slice(0, query) + '?v=1&' + search : href;
+}
+
+/** The settings window over a screen without a query, spelled so that it can be stored. The screen's own address stays without one. */
+function explicitWindowHref(href: string) {
+  return hasPersonalSettings(href) && !withPersonalSettings(href, false).includes('?') ? explicitV1Href(href) : href;
 }
 
 function isLogicalAddress(href: string) {
@@ -130,15 +136,19 @@ export function createAddressStateLocation(options: Options) {
   }
 
   function allowsWrite(policy: AddressStatePolicy, href: string) {
-    return isCurrent(policy) && (policy.canStore(href) || !isLogicalAddress(href));
+    return isCurrent(policy) && (policy.canStore(href) || !isLogicalAddress(withPersonalSettings(href, false)));
   }
 
-  function resolved(raw: string, policy: AddressStatePolicy) {
+  /** `shown`: the address the entry was written for, where it is not the stored one. */
+  function resolved(raw: string, policy: AddressStatePolicy): { id: string; href: string; shown?: string } | undefined {
     const ref = addressStateReference(raw);
     if (!ref || !ADDRESS_STATE_ID_PATTERN.test(ref.id)) return;
     const state = base.readState?.();
     const entry = isRecord(state) && state.apAddrOwner === owner && isRecord(state.apAddr) && state.apAddr.v === 1 ? state.apAddr.href : undefined;
-    if (names(ref, entry, policy)) return { id: ref.id, href: entry };
+    if (names(ref, entry, policy)) {
+      const shown = isRecord(state) && isRecord(state.apAddr) ? state.apAddr.shown : undefined;
+      return { id: ref.id, href: entry, ...(typeof shown === 'string' && explicitWindowHref(shown) === entry && { shown }) };
+    }
     const href = cache.get(ref.id)?.href;
     if (names(ref, href, policy)) return { id: ref.id, href };
   }
@@ -165,10 +175,11 @@ export function createAddressStateLocation(options: Options) {
     // During render, the caller supplies the snapshot for this render rather than the last commit.
     if (!retired && policy?.userId === userId && policy.isCurrent()) {
       const entry = resolved(raw, policy);
-      if (entry) return entry.href;
+      if (entry) return entry.shown ?? entry.href;
       if (policy.canStore(raw)) return raw;
     }
-    return isLogicalAddress(raw) ? addressPath(raw) : raw;
+    // The settings window opens over a screen that may not be shown too (ADR-0191); its key says nothing of that screen.
+    return isLogicalAddress(raw) ? withPersonalSettings(addressPath(raw), hasPersonalSettings(raw)) : raw;
   }
 
   function schedule(delay: number) {
@@ -313,9 +324,11 @@ export function createAddressStateLocation(options: Options) {
     schedule(0);
   }
 
-  function write(kind: 'push' | 'replace', href: string, options?: { keepFragment?: boolean; state?: unknown }) {
+  function write(kind: 'push' | 'replace', asked: string, options?: { keepFragment?: boolean; state?: unknown }) {
     const policy = livePolicy();
-    if (!policy || !allowsWrite(policy, href)) return;
+    if (!policy || !allowsWrite(policy, asked)) return;
+    const explicit = explicitWindowHref(asked);
+    const href = explicit !== asked && policy.canStore(explicit) ? explicit : asked;
     const state = options?.state;
     const path = addressPath(href);
     if (isBoardPath(path) || isSharePath(path) || !isAddressStateHref(href)) {
@@ -326,7 +339,7 @@ export function createAddressStateLocation(options: Options) {
     const id = addressStateId(href);
     const visible = path + '?' + ADDRESS_STATE_KEY + '=' + id;
     const sameVisible = base.read() === visible;
-    const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href }, apAddrOwner: owner };
+    const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href, ...(href !== asked && { shown: asked }) }, apAddrOwner: owner };
     if (kind === 'push') base.push(visible, stamped, options);
     else base.replace(visible, { ...options, state: stamped });
     // The same visible address may be restamped when bootstrapping guarded history.
@@ -359,7 +372,7 @@ export function createAddressStateLocation(options: Options) {
     if (!active || !policy || actor !== userId) return;
     const raw = base.read();
     const entry = raw === null ? undefined : resolved(raw, policy);
-    const href = entry ? base.href(entry.href) : null;
+    const href = entry ? base.href(entry.shown ?? entry.href) : null;
     retired = true;
     stop();
     cache.clear();
@@ -384,13 +397,15 @@ export function createAddressStateLocation(options: Options) {
 
   return {
     location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
-    legacyHref(href: string) {
+    /** What is stored for the long address the browser shows of the screen at `url`; the settings window's key stays in it. */
+    legacyHref(url: string): { href: string; isVisible: boolean } | undefined {
       const policy = livePolicy();
-      if (!policy || base.read() !== href || !policy.canStore(href)) return;
-      const query = href.indexOf('?');
+      const raw = base.read();
+      if (!policy || raw === null || (raw !== url && withPersonalSettings(raw, false) !== url) || !policy.canStore(raw)) return;
+      const query = raw.indexOf('?');
       if (query < 0) return;
-      const explicit = explicitV1Href(href);
-      if (isAddressStateHref(explicit) || (explicit !== href && isOversizedV1(explicit))) return explicit;
+      const href = explicitV1Href(raw);
+      if (isAddressStateHref(href) || (href !== raw && isOversizedV1(href))) return { href, isVisible: href === raw };
     },
     rememberOpen(policy: AddressStatePolicy, id: string, href: string) { enqueue(policy, id, href, 'open'); },
     async ensureAddressStored() {
@@ -399,14 +414,17 @@ export function createAddressStateLocation(options: Options) {
       if (raw === null || !active || !policy) throw new Error('No current state address');
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
-      const entry = resolved(raw, policy);
-      if (!entry) {
-        if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(raw) + fragment;
+      const current = resolved(raw, policy);
+      if (!current) {
+        if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(withPersonalSettings(raw, false)) + fragment;
         throw new Error('No current state address');
       }
+      // A copied address gives the screen, never the settings window over it (ADR-0191).
+      const href = withPersonalSettings(current.href, false);
+      const entry = href === current.href ? current : { id: addressStateId(href), href };
       if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(policy, entry, sameAddress);
       if (!active || !admits(policy, entry.href) || !sameAddress()) throw new Error('Address changed while storing');
-      return base.absoluteUrl(raw) + fragment;
+      return base.absoluteUrl(entry === current ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
     },
     start() {
       if (retired) return stop;

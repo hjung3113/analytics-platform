@@ -354,6 +354,8 @@ describe('the unit line costs the plot no room', () => {
     const flat = [...list.children].flatMap(child => child.classList.contains('contents') ? [...child.children] : [child]);
     let [rows, x] = [0, Infinity];
     for (const child of flat) {
+      // «+N» lies over the end of the row and takes no place in it (#4560).
+      if (child.matches('[data-fill-part="more"]')) continue;
       if (skipUnit && (child.matches('[data-chart-unit]') || (child.querySelector('[data-chart-unit]') && !child.querySelector('[data-heatmap-step]')))) continue;
       const width = Math.min(wide(child, room), room);
       if (x + 12 + width > room) { rows += 1; x = width; } else x += 12 + width;
@@ -364,6 +366,11 @@ describe('the unit line costs the plot no room', () => {
     await mount(CHROMED(name, chrome), [width, height]);
     const unit = document.querySelector('[data-chart-unit]');
     if (!unit) return expect(says().canvas).toHaveLength(1);
+    // No axis and no list names the value of a Sankey, so its unit has the row above the plot to itself.
+    if (name === 'Sankey') {
+      expect(unit.compareDocumentPosition(screen.getByRole('img')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      return expect(screen.queryByRole('group', { name: '범례' })).toBeNull();
+    }
     // A block of its own above the legend would be a row.
     let list = unit.parentElement;
     while (list && !list.classList.contains('flex-wrap')) list = list.parentElement;
