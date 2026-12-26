@@ -301,7 +301,8 @@ refuses before anything is stopped when:
 - an installed container was started before, and any configured target (of any type, including `tmpfs`, read-only, or nested mounts below an existing data mount) or the
   default data directory (`/var/lib/postgresql/data`, `/data`) has data in the installed container that would now be empty or masked (when nothing is configured at the
   default directory, Compose keeps an installed mount there only if the target service image's `Config.Volumes` declares it; if that image is not on the host, the check
-  refuses as unable to check and names the image to load);
+  refuses as unable to check and names the image to load, and it also refuses when the service's `pull_policy` could bring another image at the start; a volume that is
+  taken over without being named loses its `subpath`, so that is refused too);
 - there is no installed container for the service, or the installed container was never started, and none of the configured writable targets (or an inherited default
   data directory whose volume is declared by the target service image's `Config.Volumes`) has data (a first installation is not a case for `upgrade.sh`); all such
   targets are read so an unreadable target refuses regardless of order;

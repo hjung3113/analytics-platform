@@ -493,8 +493,12 @@ function writeStub(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
-printf '%s\\n' "$*" >>"${logFile}"
-printf '%s\\0' "$#" "$@" >>"${logFile}.argv"
+# Two calls of one pipe run at the same time. bash writes each line on its own, so a call with line breaks goes through cat, which appends it at once.
+case "$*" in
+  *$'\\n'*) printf '%s\\n' "$*" >"${logFile}.$$"; cat "${logFile}.$$" >>"${logFile}"
+    printf '%s\\0' "$#" "$@" >"${logFile}.$$"; cat "${logFile}.$$" >>"${logFile}.argv"; rm -f "${logFile}.$$" ;;
+  *) printf '%s\\n' "$*" >>"${logFile}"; printf '%s\\0' "$#" "$@" >>"${logFile}.argv" ;;
+esac
 printf '%s\\n' "\${COMPOSE_REMOVE_ORPHANS-unset}" >>"${logFile}.orphans"
 ${MISSING_FILE_STUB}
 # STUB_GONE_FILE: this file cannot be read any more once the last \`up\` has read it.
@@ -2526,6 +2530,62 @@ describe('upgrade.sh ordering (stub docker)', () => {
       }
     });
 
+    // Measured with real Compose: a mount taken over from the old container loses its subpath, the root of the volume is attached.
+    test('R10: a volume that is taken over without its subpath refuses, in a started and a never started container', () => {
+      const PG = '/var/lib/postgresql/data';
+      for (const [target, volumes] of [
+        [PG, [{ type: 'volume', target: PG, volume: {} }]],
+        [PG, []],
+        ['/var/lib/postgresql', [{ type: 'volume', target: '/var/lib/postgresql', volume: {} }]],
+      ])
+        for (const never of [{}, { STUB_POSTGRES_NEVER_STARTED: '1' }]) {
+          const r = go({
+            ...never,
+            STUB_CONFIG_JSON: cfgFor('postgres', volumes),
+            STUB_IMAGE_VOLUMES_MAP: JSON.stringify({ 'pgvector/pgvector:pg16': [PG] }),
+            STUB_POSTGRES_MOUNTS_JSON: JSON.stringify([volMount(target, 'platform-api_postgres')]),
+            STUB_POSTGRES_HOST_MOUNTS_JSON: JSON.stringify([
+              hostVolMount(target, 'platform-api_postgres', 'cluster'),
+            ]),
+          });
+          assertRefusedUntouched(r);
+          assert.match(r.err, /without its subpath/);
+        }
+    });
+
+    test('R11: a volume kept only by the image refuses when compose may pull another image', () => {
+      const run = (policy) => {
+        const c = JSON.parse(cfgFor('postgres', []));
+        if (policy) c.services.postgres.pull_policy = policy;
+        return go({
+          STUB_CONFIG_JSON: JSON.stringify(c),
+          STUB_IMAGE_VOLUMES_MAP: JSON.stringify({
+            'pgvector/pgvector:pg16': ['/var/lib/postgresql/data'],
+          }),
+        });
+      };
+      for (const policy of ['always', 'daily', 'every_12h', 'build']) {
+        const r = run(policy);
+        assertRefusedUntouched(r);
+        assert.match(r.err, /could not check postgres .*pull_policy/);
+      }
+      for (const policy of ['', 'missing', 'if_not_present', 'never']) {
+        const r = run(policy);
+        assert.equal(r.code, 0, r.err);
+      }
+    });
+
+    test('R12: a line break in an installed mount that is not compared does not refuse', () => {
+      const r = go({
+        STUB_MINIO_MOUNTS_JSON: JSON.stringify([
+          volMount('/data', 'platform-api_minio'),
+          bindMount('/aux\n', '/srv/aux\n', false),
+        ]),
+        STUB_MINIO_HOST_MOUNTS_JSON: JSON.stringify([hostVolMount('/aux\n', 'aux', '')]),
+      });
+      assert.equal(r.code, 0, r.err);
+    });
+
     test('R9: reader container uses --userns host', () => {
       const r = go({
         STUB_MOUNT_MAP: JSON.stringify({
@@ -2537,6 +2597,9 @@ describe('upgrade.sh ordering (stub docker)', () => {
       const readers = r.calls.filter((c) => c.includes('--security-opt label=disable'));
       assert.ok(readers.length >= 2, r.log);
       for (const c of readers) assert.match(c, /--userns host/, c);
+      // R8 holds for the second try as the owner of the folder, too.
+      const names = r.calls.filter((c) => c === 'volume ls --format {{.Name}}').length;
+      assert.equal(names, readers.filter((c) => c.includes('type=volume,')).length, r.log);
     });
   });
   // The menu check is a one-off run of the backend service; `docker` only records it here.
