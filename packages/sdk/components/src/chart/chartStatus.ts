@@ -437,7 +437,6 @@ export function pointStatuses(series: readonly ChartSeries[], pointStatus?: (poi
   }
   return statuses;
 }
-const STATUS_MARKER_BORDER = 1;
 const STATUS_MARKER_PADDING_X = 2;
 
 /** A surface-backed marker stays legible even when threshold/value fill and status colour are identical. */
@@ -447,7 +446,7 @@ export function statusMarker(status: ChartStatus, paint?: { fontSize: number; co
   const surface = paint?.surface ?? token('surface-card');
   return {
     show: true, formatter: `{status|${statusGlyph(status)}}`, fontSize,
-    rich: { status: { color, backgroundColor: surface, borderColor: color, borderWidth: STATUS_MARKER_BORDER, borderRadius: 2, padding: [0, STATUS_MARKER_PADDING_X], fontSize } },
+    rich: { status: { color, backgroundColor: surface, borderRadius: 2, padding: [0, STATUS_MARKER_PADDING_X], fontSize } },
   };
 }
 
@@ -465,7 +464,7 @@ export function heatmapStatusLabelSize(
   let width = value === undefined ? 0 : measureChartTextLines(value, font, measure);
   let height = lines.length * lineHeight;
   if (status) {
-    const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER), height: lineHeight + 2 * STATUS_MARKER_BORDER };
+    const badge = { width: (measure ?? measureChartText)(statusGlyph(status), font) + 2 * STATUS_MARKER_PADDING_X, height: lineHeight };
     // Beside a value of several lines the badge stands on the last one.
     if (inline && lines.length) {
       const last = measureChartTextLines(lines.at(-1) ?? '', font, measure) + CHART_MARKS.heatmapStatusInlineGap + badge.width;

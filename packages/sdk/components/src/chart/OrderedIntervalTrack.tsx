@@ -86,6 +86,8 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [recovered, setRecovered] = useState<{ title?: string; body?: unknown } | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
+  const pointerFocus = useRef(false);
   const [laneReveal, setLaneReveal] = useState(0);
   const [gestureClears, setGestureClears] = useState(0);
   const brush = useRangeBrush();
@@ -110,9 +112,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   /** The special marks that some item of the data has. */
   const keysInData = useMemo(() => ({
     point: data.some((item) => item.kind === 'point'),
+    eventCount: data.some((item) => item.kind === 'point' && item.orderStart >= domain[0] && item.orderStart <= domain[1]),
     openEnd: data.some(hasOpenEnd),
     carryover: data.some((item) => item.carryover),
-  }), [data]);
+  }), [data, domain]);
   const visible = useMemo(
     () =>
       visibleOrderedItems(
@@ -282,6 +285,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   }
   function keyboard(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget || restricted) return;
+    setHasKeyboardFocus(true);
     if (event.key === 'Escape') {
       event.preventDefault();
       select(null);
@@ -393,6 +397,15 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       aria-describedby={`${helpId} ${summaryId}`}
       aria-busy={loading}
       tabIndex={0}
+      onPointerDownCapture={() => { pointerFocus.current = true; }}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        if (pointerFocus.current) { pointerFocus.current = false; return; }
+        setHasKeyboardFocus(true);
+      }}
+      onBlur={(event) => {
+        if (event.target === event.currentTarget) setHasKeyboardFocus(false);
+      }}
       onKeyDown={keyboard}
       className="relative min-w-0 break-keep rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel"
     >
@@ -487,6 +500,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
             <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
           </span>}
+          {keysInData.eventCount && <span className="inline-flex items-center gap-1">
+            <ChartLegendSample kind="event-count" />
+            {m('chartEventCount')}
+          </span>}
           {keysInData.openEnd && <span className="inline-flex items-center gap-1">
             <ChartLegendSample kind="open-end" />
             {m('intervalEndUnknownIncomplete')}
@@ -565,6 +582,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   view={view}
                   selected={selectedId}
                   focused={focused?.id ?? null}
+                  showFocus={hasKeyboardFocus}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}

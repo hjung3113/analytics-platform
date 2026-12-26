@@ -609,15 +609,7 @@ exports[`heatmap 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -636,22 +628,14 @@ exports[`heatmap 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -677,15 +661,7 @@ exports[`heatmap 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -950,22 +926,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 120, 60 ], result: '48.5\\n{statusGap| }\\n{status|◆}' },
                 { args: [ 40, 24 ], result: '{status|◆}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|◆}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -984,22 +952,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1018,22 +978,14 @@ exports[`heatmap: categories 1`] = `
                 { args: null, result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 120, 60 ], result: '17.3\\n{statusGap| }\\n{status|■}' },
                 { args: [ 40, 24 ], result: '{status|■}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|■}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1267,15 +1219,7 @@ exports[`heatmap: diverging 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1294,22 +1238,14 @@ exports[`heatmap: diverging 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1335,15 +1271,7 @@ exports[`heatmap: diverging 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1615,15 +1543,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1642,22 +1562,14 @@ exports[`heatmap: diverging, higher is better 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -1683,15 +1595,7 @@ exports[`heatmap: diverging, higher is better 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2312,15 +2216,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2339,22 +2235,14 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
                 { args: null, result: 'No reading\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: 'No reading\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2380,15 +2268,7 @@ exports[`heatmap: selected null cell and its own null label 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2684,15 +2564,7 @@ exports[`heatmap: threshold 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2711,22 +2583,14 @@ exports[`heatmap: threshold 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -2752,15 +2616,7 @@ exports[`heatmap: threshold 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3032,15 +2888,7 @@ exports[`heatmap: threshold out of order 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(165,99,0)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(165,99,0)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(165,99,0)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3059,22 +2907,14 @@ exports[`heatmap: threshold out of order 1`] = `
                 { args: null, result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 120, 60 ], result: '미측정\\n{statusGap| }\\n{status|○}' },
                 { args: [ 40, 24 ], result: '{status|○}' },
-                { args: [ 22, 22 ], result: '' },
+                { args: [ 22, 22 ], result: '{status|○}' },
                 { args: [ 6, 6 ], result: '' }
               ]
             },
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(102,112,131)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(102,112,131)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(102,112,131)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3100,15 +2940,7 @@ exports[`heatmap: threshold out of order 1`] = `
             position: 'inside',
             rich: {
               markGap: { width: 4 },
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              },
+              status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] },
               statusGap: { height: 2, lineHeight: 2 }
             },
             show: true,
@@ -3326,17 +3158,7 @@ exports[`histogram 1`] = `
             fontSize: 12,
             formatter: '{status|■}',
             position: 'top',
-            rich: {
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              }
-            },
+            rich: { status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] } },
             show: true
           },
           value: [ 3.75, 21 ]
@@ -3488,17 +3310,7 @@ exports[`histogram: selection, continuity, shared maximum and marks 1`] = `
             fontSize: 12,
             formatter: '{status|■}',
             position: 'top',
-            rich: {
-              status: {
-                backgroundColor: 'rgb(255,255,255)',
-                borderColor: 'rgb(217,45,58)',
-                borderRadius: 2,
-                borderWidth: 1,
-                color: 'rgb(217,45,58)',
-                fontSize: 12,
-                padding: [ 0, 2 ]
-              }
-            },
+            rich: { status: { backgroundColor: 'rgb(255,255,255)', borderRadius: 2, color: 'rgb(217,45,58)', fontSize: 12, padding: [ 0, 2 ] } },
             show: true
           },
           value: [ 3.75, 21 ]

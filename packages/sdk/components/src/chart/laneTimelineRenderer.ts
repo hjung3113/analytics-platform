@@ -6,7 +6,7 @@ import { clampView, densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic,
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
 import { laneMarkCorners, laneRowInset } from './laneTimelineModel';
-import { CHART_MARKS, strokeTimelineRect, timelineRowInset, paintRangeBand } from './chartMarks';
+import { CHART_MARKS, DENSITY_STRIP_TOKEN, paintDensityStrip, paintRangeBand, strokeTimelineRect, timelineRowInset } from './chartMarks';
 
 /** Everything the renderer reads from React. `update()` takes the same fields (without the elements) on every render. */
 export type RendererState = {
@@ -128,8 +128,7 @@ export function createLaneRenderer(input: RendererInput) {
         header.fillText(text, left, 14, plotWidth); previousEnd = left + textWidth + 12;
       }
       const bins = densityBins(model.density, view, Math.max(1, Math.floor(plotWidth / 8)));
-      const max = Math.max(1, ...bins); header.fillStyle = color('chart-series-1');
-      bins.forEach((count, i) => { const h = count / max * 8; header.fillRect(GUTTER + i * plotWidth / bins.length, HEADER_HEIGHT - h, plotWidth / bins.length, h); });
+      paintDensityStrip(header, bins, { left: GUTTER, bottom: HEADER_HEIGHT, width: plotWidth, height: CHART_MARKS.densityStripHeight, fill: color(DENSITY_STRIP_TOKEN) });
     }
     hasDrawn = true; drawn = { view: [...view], width, height, scroll: scroll.scrollTop };
     if (ctx) {

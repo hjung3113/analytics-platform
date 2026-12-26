@@ -11,6 +11,7 @@ export type ChartLegendSampleProps =
   | { kind: 'line'; stroke: string; strokeWidth?: number; dash?: string; opacity?: number; fixed?: boolean }
   | { kind: 'band'; fill: string; opacity?: number; fixed?: boolean }
   | { kind: 'absent'; fixed?: boolean }
+  | { kind: 'event-count'; fill?: string; fixed?: boolean }
   | { kind: 'open-end'; fixed?: boolean }
   | { kind: 'carryover'; fixed?: boolean }
   | { kind: 'circle'; fill?: string; stroke?: string; opacity?: number; fixed?: boolean; className?: string }
@@ -37,6 +38,14 @@ export function ChartLegendSample(props: ChartLegendSampleProps) {
   if (props.kind === 'absent') {
     return <svg aria-hidden data-legend-sample="absent" width="12" height="12" viewBox="0 0 12 12" className={cn('shrink-0 text-text-muted', shrink)}>
       <path d="M0 11.5 H12 M0.5 9 V12 M11.5 9 V12" stroke="currentColor" fill="none" />
+    </svg>;
+  }
+  if (props.kind === 'event-count') {
+    const fill = props.fill ?? 'currentColor';
+    return <svg aria-hidden data-legend-sample="event-count" width="12" height="12" viewBox="0 0 12 12" className={cn(!props.fill && 'text-text-muted', shrink)}>
+      <rect x="0" y="6" width="3" height="5" fill={fill} />
+      <rect x="4" y="1" width="3" height="10" fill={fill} />
+      <rect x="8" y="4" width="3" height="7" fill={fill} />
     </svg>;
   }
   if (props.kind === 'band') {

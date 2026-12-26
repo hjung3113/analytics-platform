@@ -298,8 +298,8 @@ describe('every text clears every other text on its canvas', () => {
     return statuses.reduce((sum, a, i) => sum + statuses.slice(i + 1).reduce((more, b) => more + shared(a.box, b.box), 0), 0);
   };
   const tiny = (values: readonly number[], more: More = {}) => frame(values.map(value => [value]), { flagged: values.map((_, n) => [n, 0] as const), ...marks(band(0, 100)), ...more });
-  // Px² where each status stood at the end of its piece before layout (band 0..100 ends at 120 at narrow splitNumber 3 for even engine ticks, #4560).
-  it.each([['the listed pieces', tiny([1, 1]), 155.22], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 88.29]] as const)('covers no status with another one: %s', (_, option, before) => {
+  // Px² where each status stood at the end of its piece before layout (band 0..100 ends at 120 at narrow splitNumber 3 for even engine ticks, #4560; frameless 16x12 status chip, #4560 D3).
+  it.each([['the listed pieces', tiny([1, 1]), 109.05], ['a stack of 3.5 and 3.5', tiny([3.5, 3.5]), 51.68]] as const)('covers no status with another one: %s', (_, option, before) => {
     expect(covered(ownersOf(unplaced(option(340)), [340, 170])), 'where the engine draws them').toBeCloseTo(before, 1);
     const owners = ownersOf(option(340), [340, 170]);
     expect(owners.filter(({ role }) => role === 'K')).toHaveLength(2);

@@ -15,7 +15,8 @@ import {
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import type { OrderedIntervalTrackProps, OrderedTrackItem } from './orderedIntervalTypes';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from './useRangeBrush';
-import { CHART_MARKS, fillTimelineRect, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
+import { CHART_MARKS, DENSITY_STRIP_TOKEN, fillTimelineRect, paintDensityStrip, paintRangeBand, strokeTimelineRect, timelineCorners, timelineRowInset } from './chartMarks';
+import { densityBins } from './laneTimelineGeometry';
 import { fitName, fitRowNames } from './chartTextFit';
 import { elementTextFont, useChartFontGeneration } from './chartTextMeasure';
 import { itemAt } from '../itemAt';
@@ -40,6 +41,7 @@ type PlotProps = Pick<
   view: [number, number];
   selected: string | null;
   focused: string | null;
+  showFocus: boolean;
   timeLabels: boolean;
   brushMode: boolean;
   brush: AxisRange | null;
@@ -56,7 +58,7 @@ type PlotProps = Pick<
 // The axis from the top: tick text (13), two caption rows, then the point density strip on the plot. Baselines are 15–16px apart and the lower
 // caption row ends 4px above the strip, so no caption touches the ticks or the strip (#4656).
 const CAPTION_BASELINES = { upper: 28, lower: 44 };
-const DENSITY_STRIP_HEIGHT = 8;
+const DENSITY_STRIP_HEIGHT = CHART_MARKS.densityStripHeight;
 const AXIS_HEIGHT = CAPTION_BASELINES.lower + 4 + DENSITY_STRIP_HEIGHT;
 const { timelineGapLabelPadding: gapLabelPadding, timelineGapLabelRowHeight: gapLabelRowHeight } = CHART_MARKS;
 function orderedIntervalEdges(items: readonly OrderedTrackItem[]) {
@@ -133,11 +135,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const gutter = useRef<{ inputs: object | undefined; font: string; axis: string; rows: string[] } | null>(null);
   const binCache = useRef<{
     items: readonly OrderedTrackItem[];
+    pointOrders: number[];
     v0: number;
     v1: number;
     binCount: number;
     bins: number[];
-    max: number;
   } | null>(null);
   const [width, setWidth] = useState(600);
   const [top, setTop] = useState(0);
@@ -156,7 +158,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const height = Math.max(24, Number.isFinite(props.height) ? (props.height ?? 288) : 288);
   const plotWidth = Math.max(1, width - ORDER_GUTTER);
   const {
-    view, onZoom, items, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, brush,
+    view, onZoom, items, lanes, markers, partialGaps, states, axisLabel, formatTick, selected, focused, showFocus, brush,
   } = props;
   const showTimeLabels = props.timeLabels && props.axis !== 'time';
   const formatTime = showTimeLabels ? props.formatTime : undefined;
@@ -166,11 +168,11 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const layout = useMemo(
     () => ({
       view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush,
     }),
     [
       view, width, height, top, plotWidth, dpr, fontGeneration, nameInputs,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush,
     ],
   );
   const painted = useRef<{
@@ -275,7 +277,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
 
     const {
       view, width, height, top, plotWidth, dpr,
-      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, brush, nameInputs,
+      axisLabel, formatTick, showTimeLabels, formatTime, gapLabel, selected, focused, showFocus, brush, nameInputs,
     } = layout;
     const setup = (target: HTMLCanvasElement, h: number) => {
       target.width = Math.round(width * dpr);
@@ -396,41 +398,31 @@ export function OrderedIntervalPlot(props: PlotProps) {
       binEntry.v1 !== view[1] ||
       binEntry.binCount !== binCount
     ) {
-      const bins = Array.from({ length: binCount }, () => 0);
-      const span = view[1] - view[0];
-      for (const item of items)
-        if (
-          item.kind === 'point' &&
-          item.orderStart >= view[0] &&
-          item.orderStart <= view[1]
-        ) {
-          const bin = Math.min(
-            binCount - 1,
-            Math.floor(((item.orderStart - view[0]) / span) * binCount),
-          );
-          const count = bins[bin];
-          if (count !== undefined) bins[bin] = count + 1;
-        }
+      const pointOrders =
+        binEntry && binEntry.items === items
+          ? binEntry.pointOrders
+          : items
+              .filter((item) => item.kind === 'point')
+              .map((item) => item.orderStart)
+              .sort((a, b) => a - b);
+      const bins = densityBins(pointOrders, view, binCount);
       binEntry = {
         items,
+        pointOrders,
         v0: view[0],
         v1: view[1],
         binCount,
         bins,
-        max: Math.max(1, ...bins),
       };
       binCache.current = binEntry;
     }
-    const { bins, max } = binEntry;
-    head.fillStyle = color('chart-series-1');
-    bins.forEach((count, i) =>
-      head.fillRect(
-        ORDER_GUTTER + (i * plotWidth) / bins.length,
-        axisHeight - (count / max) * DENSITY_STRIP_HEIGHT,
-        plotWidth / bins.length,
-        (count / max) * DENSITY_STRIP_HEIGHT,
-      ),
-    );
+    paintDensityStrip(head, binEntry.bins, {
+      left: ORDER_GUTTER,
+      bottom: axisHeight,
+      width: plotWidth,
+      height: DENSITY_STRIP_HEIGHT,
+      fill: color(DENSITY_STRIP_TOKEN),
+    });
     ctx.fillStyle = color('--text-secondary');
     for (let row = first; row < last; row++)
       ctx.fillText(names.rows[row] ?? '', 8, row * ORDER_ROW_HEIGHT - top + 16);
@@ -454,6 +446,7 @@ export function OrderedIntervalPlot(props: PlotProps) {
     const rowInset = timelineRowInset(ORDER_ROW_HEIGHT);
     const bandHeight = ORDER_ROW_HEIGHT - rowInset * 2;
     const canRound = typeof ctx.roundRect === 'function' && bandHeight >= minRoundedWidth;
+    let focusOutline: { x: number; y: number; width: number; height: number; gap: boolean } | null = null;
     for (const item of intervalItems) {
       const y = (rows.get(item.laneKey) ?? 0) * ORDER_ROW_HEIGHT - top;
       const token = states[item.state]?.colorToken;
@@ -507,11 +500,14 @@ export function OrderedIntervalPlot(props: PlotProps) {
         const selectionWidth = Math.max(8, shape.width);
         strokeTimelineRect(ctx, shape.x - (selectionWidth - shape.width) / 2, bandY, selectionWidth, bandHeight, 1, corners);
       }
-      if (isFocused) {
-        ctx.fillStyle = color('surface-card');
-        ctx.fillRect(shape.x, y, 10, 8);
-        ctx.fillStyle = color('--text-primary');
-        ctx.fillText('▾', shape.x, y + 8);
+      if (isFocused && showFocus) {
+        const fw = Math.max(8, shape.width);
+        const fx = shape.x - (fw - shape.width) / 2;
+        const x0 = Math.max(ORDER_GUTTER + 1, fx - 2);
+        const x1 = Math.min(ORDER_GUTTER + plotWidth - 1, fx + fw + 2);
+        const y0 = Math.max(1, bandY - 2);
+        const y1 = Math.min(height - 1, bandY + bandHeight + 2);
+        focusOutline = { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0), gap: shape.width >= 10 };
       }
     }
     for (const item of pointItems) {
@@ -540,13 +536,28 @@ export function OrderedIntervalPlot(props: PlotProps) {
       ctx.strokeStyle = color(isSelected ? 'chart-selection-outline' : 'surface-card');
       ctx.lineWidth = isSelected ? 2 : 1;
       ctx.stroke();
-      if (isFocused) {
-        const focusX = at - 4;
-        ctx.fillStyle = color('surface-card');
-        ctx.fillRect(focusX, y, 10, 8);
-        ctx.fillStyle = color('--text-primary');
-        ctx.fillText('▾', focusX, y + 8);
+      if (isFocused && showFocus) {
+        const boxR = isSelected ? 8 : 6;
+        const x0 = Math.max(ORDER_GUTTER + 1, at - boxR);
+        const x1 = Math.min(ORDER_GUTTER + plotWidth - 1, at + boxR);
+        const y0 = Math.max(1, middle - boxR);
+        const y1 = Math.min(height - 1, middle + boxR);
+        focusOutline = { x: x0, y: y0, width: Math.max(0, x1 - x0), height: Math.max(0, y1 - y0), gap: true };
       }
+    }
+    if (focusOutline) {
+      const r = CHART_MARKS.timelineRadius + 1;
+      const focusCorners = typeof ctx.roundRect === 'function' && Math.min(focusOutline.width, focusOutline.height) >= r * 2
+        ? [r, r, r, r]
+        : undefined;
+      if (focusOutline.gap) {
+        ctx.strokeStyle = color('surface-card');
+        ctx.lineWidth = 4;
+        strokeTimelineRect(ctx, focusOutline.x, focusOutline.y, focusOutline.width, focusOutline.height, 0, focusCorners);
+      }
+      ctx.strokeStyle = color('focus-ring');
+      ctx.lineWidth = 2;
+      strokeTimelineRect(ctx, focusOutline.x, focusOutline.y, focusOutline.width, focusOutline.height, 0, focusCorners);
     }
     for (const marker of markers ?? [])
       if (marker.order >= view[0] && marker.order <= view[1]) {

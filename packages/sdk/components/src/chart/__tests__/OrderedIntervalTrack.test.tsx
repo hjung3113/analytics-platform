@@ -665,20 +665,29 @@ it.each(['interval', 'point'] as const)(
   },
 );
 it('draws the same distinct keyboard focus marker for points and intervals independently of selection', () => {
+  const strokes: { color: string | CanvasGradient | CanvasPattern; width: number }[] = [];
+  const record = () =>
+    strokes.push({
+      color: (context as unknown as CanvasRenderingContext2D).strokeStyle,
+      width: (context as unknown as CanvasRenderingContext2D).lineWidth,
+    });
+  context.stroke.mockImplementation(record);
+  context.strokeRect.mockImplementation(record);
   mount({
     items: [
       { ...items[0], orderEnd: 30 },
       { ...items[1], kind: 'point', orderEnd: undefined },
     ],
   });
-  expect(context.fillText.mock.calls.some((call) => call[0] === '▾' && call[2] === 8)).toBe(
-    true,
-  );
-  context.fillText.mockClear();
-  fireEvent.keyDown(screen.getByRole('region', { name: 'Track' }), { key: 'ArrowRight' });
-  expect(context.fillText.mock.calls.some((call) => call[0] === '▾' && call[2] === 8)).toBe(
-    true,
-  );
+  expect(context.fillText.mock.calls.some((call) => call[0] === '▾')).toBe(false);
+  expect(strokes.some((stroke) => stroke.color === 'rgb(20,40,160)' && stroke.width === 2)).toBe(false);
+  strokes.length = 0;
+  const region = screen.getByRole('region', { name: 'Track' });
+  fireEvent.focus(region);
+  expect(strokes.some((stroke) => stroke.color === 'rgb(20,40,160)' && stroke.width === 2)).toBe(true);
+  strokes.length = 0;
+  fireEvent.keyDown(region, { key: 'ArrowRight' });
+  expect(strokes.some((stroke) => stroke.color === 'rgb(20,40,160)' && stroke.width === 2)).toBe(true);
   expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('선택 없음');
 });
 it('does not suppress a new consumer error after retrying an internal loader failure', async () => {

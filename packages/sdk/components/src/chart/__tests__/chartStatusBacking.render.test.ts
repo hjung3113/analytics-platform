@@ -47,7 +47,8 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   // #4605 keeps the name of the axis out of the room of the plot (`outerBoundsContain`) and lets the SDK fit it (`fitTitle`); nothing else moved.
   // #4778 names the status outlines (`name: 'statusOutline'`), by which the glyphs keep off them, and gives the backing its place in the group also where none is drawn; nothing else moved.
   // #4560 C2+C3+G+B1 sets upright Frame column `barMaxWidth: 64`, `sdkMark: 'bar'`, and uses unified `resolveBarSlotRect` geometry.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('842f396098a723d987399e302aecb589eb7410627fa9c08f763424048fbe5227');
+  // #4560 D3 drops the 1px status-coloured frame from `statusMarker` (keeps card-coloured backing and padding).
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('73055ccd412507ee4de16e2facae1817051fbb7eea25cb78f3736ca40ae57e2c');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {

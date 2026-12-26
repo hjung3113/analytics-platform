@@ -171,8 +171,8 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', {
   };
   const FORMS = ['above', 'beside', 'mark', 'value'] as const;
   function formsOf(cellSize: readonly [number, number]) {
-    const [number, badge] = [paintedWidth('100'), paintedWidth('■') + 6];
-    const sizes = { above: [Math.max(number, badge), 12 + 2 + 14], beside: [number + 4 + badge, 14], mark: [badge, 14], value: [number, 12] } as const;
+    const [number, badge] = [paintedWidth('100'), paintedWidth('■') + 4];
+    const sizes = { above: [Math.max(number, badge), 12 + 2 + 12], beside: [number + 4 + badge, 12], mark: [badge, 12], value: [number, 12] } as const;
     const allowed: string[] = [];
     for (const form of FORMS) { const fit = holds(sizes[form], cellSize); if (fit !== 'no') allowed.push(form); if (fit === 'yes') return allowed; }
     return [...allowed, 'none'];
@@ -211,13 +211,14 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', {
       for (const i of marked) {
         const [number, mark] = [numbers.get(i), marks.get(i)];
         const form = formOf(number, mark);
-        const badge = holds([paintedWidth('■') + 6, 14], size);
+        const badge = holds([paintedWidth('■') + 4, 12], size);
         expect(plainFits(size) ? formsOf(size) : [...badge === 'no' ? [] : ['mark'], ...badge === 'yes' ? [] : ['none']], `${where}, cell ${size.map(px => px.toFixed(1)).join('x')}`).toContain(form);
         forms.add(form);
         for (const text of [number, mark]) if (text) expect(text.width, where).toBeLessThanOrEqual(size[0]);
       }
     });
-    expect(forms).toEqual(new Set([...FORMS, 'none']));
+    // Without the 1px status frame (#4560 D3), the mark is 12px tall (same as '100') and narrower than '100', so 'mark' fits whenever 'value' would.
+    expect(forms).toEqual(new Set(['above', 'beside', 'mark', 'none']));
   });
   it('a mark leaves every cell as large as it was', async () => {
     const seen: string[][] = [];

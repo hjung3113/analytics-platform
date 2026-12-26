@@ -103,6 +103,8 @@ export const CHART_MARKS = {
   timelineRowGapRatio: 0.1,
   timelineGapLabelPadding: 4,
   timelineGapLabelRowHeight: 20,
+  /** Height of the neutral event-count strip along the bottom of a timeline axis (#4560 D1, pick 5). */
+  densityStripHeight: 8,
   legendSwatchRadius: 2,
   lineWidth: 2,
   /** Dashed and dotted lines (compare, previous period) stay lighter than the solid line. */
@@ -156,6 +158,33 @@ export function selectionRing(selected: boolean): number {
 /** The range band fill: a resolved `rgb(r,g,b)` colour at `rangeBandOpacity`. Another colour form is returned unchanged. */
 export function rangeBandFill(color: string): string {
   return color.replace(/^rgb\((.+)\)$/, (_, rgb: string) => `rgba(${rgb},${CHART_MARKS.rangeBandOpacity})`);
+}
+
+/** Neutral colour token for timeline event-count bars (5.81:1 on light surface-card, 7.12:1 on dark base; #4560 D1, pick 5). */
+// eslint-disable-next-line shadcn/no-raw-colors -- CSS variable name for readColorToken(), not a Tailwind class
+export const DENSITY_STRIP_TOKEN = 'text-muted' as const;
+
+/**
+ * Neutral event-count strip drawn along the bottom of a timeline axis (#4560 D1, pick 5).
+ * Touching non-empty bars leave a `pieceGap` (1px) seam when the bin width is at least `pieceGapMinSize` (6px).
+ */
+export function paintDensityStrip(
+  ctx: CanvasRenderingContext2D,
+  bins: readonly number[],
+  { left, bottom, width, height, fill }: { left: number; bottom: number; width: number; height: number; fill: string },
+): void {
+  const max = bins.reduce((best, count) => (count > best ? count : best), 0);
+  if (max <= 0 || !bins.length || !(width > 0) || !(height > 0)) return;
+  const step = width / bins.length;
+  const gap = pieceGapTrim(step);
+  ctx.fillStyle = fill;
+  for (let i = 0; i < bins.length; i++) {
+    const count = bins[i] ?? 0;
+    if (count <= 0) continue;
+    const barHeight = (count / max) * height;
+    const touchesNext = gap > 0 && (bins[i + 1] ?? 0) > 0;
+    ctx.fillRect(left + i * step, bottom - barHeight, touchesNext ? step - gap : step, barHeight);
+  }
 }
 
 /**
