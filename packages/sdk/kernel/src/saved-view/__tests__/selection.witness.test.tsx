@@ -79,6 +79,7 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
   let views!: ReturnType<typeof useSavedViews>;
   let leave!: ReturnType<typeof useLeaveRequest>;
   let dirty!: (value: boolean) => void;
+  let setWork!: (value: MenuViewPanels | null) => void;
   let open!: ReturnType<typeof useMyMenus>['open'];
   function Probe() {
     const [on, setOn] = useState(false);
@@ -91,7 +92,10 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     views = useSavedViews();
     leave = useLeaveRequest();
     open = useMyMenus().open;
-    useSavedViewPanels({ value: null, onOpen: panelOpens });
+    // Panels the person made here, as a screen registers them that leaves `awaitsView` out.
+    const [work, keepWork] = useState<{ value: MenuViewPanels; lifetime: object } | null>(null);
+    setWork = value => keepWork(value && { value, lifetime: {} });
+    useSavedViewPanels({ value: null, ...(work && { ...work, unsaved: 'easy' as const }), onOpen: panelOpens });
     const scope = host.global.scopeId;
     const table = useTestSavedViewTableSlots('home', scope);
     const panels = useMainScreenPanelSlots(host);
@@ -104,7 +108,8 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     mount: () => render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}><Probe /><ToastProbe /></PlatformProvider></I18nProvider>),
     get host() { return host; }, get views() { return views; }, get leave() { return leave; },
     dirty: () => act(() => dirty(true)),
-    open: () => act(() => open?.('home', 'b', '/?scopeId=MEM')),
+    work: (value: MenuViewPanels | null) => act(() => setWork(value)),
+    open: (id = 'b', address = '/?scopeId=MEM') => act(() => open?.('home', id, address)),
     notify: () => act(() => listeners.forEach(listener => listener())),
     pick: (id: string) => act(async () => { await views.select(id); }),
     /** Settled inside `act`: the list answer, the judgement in the effect after it and the render that shows it are all in (#4750). */
@@ -438,4 +443,50 @@ it('sidebar arrival: a superseded pick hands the still-selected view X over (#48
   act(() => test.leave?.cancel());
   await waitFor(() => expect(test.panelOpens).toHaveBeenCalledWith(heldPanels, 'a'));
   test.selection('a');
+});
+
+it('sidebar arrival: panels made while the pick was read stay when it is given up, and the view behind them is not handed over (#4868)', async () => {
+  const test = setup({ sidebar: true });
+  window.sessionStorage.setItem(key, 'a');
+  let release!: () => void;
+  test.store.getHold.set('b', new Promise(resolve => { release = resolve; }));
+  test.mount();
+  test.open();
+  await test.ready();
+  test.work(heldPanels);
+
+  await act(async () => release());
+  await test.ready();
+  test.selection('a');
+  expect(test.panelOpens).not.toHaveBeenCalled();
+
+  // Emptied by the person afterwards: nothing is on its way any more, so nothing blocks.
+  test.work(null);
+  expect(test.views.readSaveBlocks()).toEqual([]);
+});
+
+it('sidebar arrival: the late answer of an earlier pick does not start the wait of a later one again (#4868)', async () => {
+  const test = setup({ sidebar: true, extraViews: [row('c')] });
+  window.sessionStorage.setItem(key, 'a');
+  const release: Record<string, () => void> = {};
+  for (const id of ['b', 'c']) test.store.getHold.set(id, new Promise(resolve => { release[id] = resolve; }));
+  test.mount();
+  test.open('b');
+  await test.ready();
+  await test.traverse('back');
+  const list = test.store.list.bind(test.store);
+  const read = new Promise<void>(resolve => { release['list'] = resolve; });
+  test.store.list = async query => { await read; return list(query); };
+  // At the address of the view that is still selected, so the list hands that one over.
+  test.open('c', '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'a']]));
+  await act(async () => {});
+  test.work(heldPanels);
+  await act(async () => release['c']!());
+  test.work(null);
+  await act(async () => release['b']!());
+  await act(async () => release['list']!());
+  await test.ready();
+  test.selection('a');
+  expect(test.views.readSaveBlocks()).toEqual([]);
+  expect(test.panelOpens).toHaveBeenCalledWith(heldPanels, 'a');
 });

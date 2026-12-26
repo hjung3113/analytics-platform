@@ -226,10 +226,8 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           onOpen: (outcome, viewId) => {
             reached.current = true;
             const nextVal = outcome === 'unreadable' ? null : outcome;
-            if (nextVal !== null) {
-              shownSinceArrival = true;
-              if (closedByUser) onOpenAfterClose = true;
-            }
+            if (nextVal !== null) shownSinceArrival = true;
+            if (closedByUser) onOpenAfterClose = true;
             setState({
               value: nextVal,
               made: false,
@@ -471,9 +469,9 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           c8Stage = 4;
         }
 
-        // Oracle 2: no refusal without a cause.
+        // Oracle 2: no refusal without a cause. The harness knows what it answered, so the controller's own status is not asked.
         const settledAndPresent = listGate === null && !listOffline && scopeGate === null && !scopeFailNext
-          && views.status === 'ready' && host.scope.status === 'valid' && host.global.scopeId !== null && pageMounted;
+          && listSucceededEpoch === arrivalEpoch && host.scope.status === 'valid' && host.global.scopeId !== null && pageMounted;
         if (settledAndPresent) {
           expect(
             views.readSaveBlocks(),
