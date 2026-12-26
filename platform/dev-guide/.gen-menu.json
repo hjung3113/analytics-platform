@@ -1,0 +1,13 @@
+{
+  "group": "devGuide",
+  "folder": "dev-guide",
+  "space": null,
+  "placement": "platform",
+  "menuId": "dev-guide",
+  "page": "DevGuide",
+  "path": "/dev-guide",
+  "pageType": "catalog",
+  "labelKo": "강의 목록",
+  "labelEn": "Lessons",
+  "binding": "devGuide"
+}

@@ -79,6 +79,16 @@ describe('workspace assembly (#260)', () => {
     }
   });
 
+  it('registers 개발자 교육 as a global group whose six sidebar screens every signed-in user sees, with the lesson detail as a navHidden child (ROO-146)', () => {
+    expect(registry.menus.filter(menu => menu.group === 'devGuide' && !menu.navHidden).map(menu => menu.id)).toEqual(['dev-guide', 'dev-guide-setup', 'dev-guide-repo-map', 'dev-guide-patterns', 'dev-guide-symptoms', 'dev-guide-glossary']);
+    for (const entry of registry.menus.filter(menu => menu.group === 'devGuide')) {
+      expect(entry).toMatchObject({ permission: 'platform:view', requiresScope: false });
+      expect(registry.spaceOf(entry)).toBeNull();
+      expect(entry.component).toBeDefined();
+    }
+    expect(registry.matchRoute('/dev-guide/lessons/l03')).toMatchObject({ menu: { id: 'dev-guide-lesson' }, params: { lessonId: 'l03' } });
+  });
+
   it('registers the survey response page as a navHidden child of 설문 with the survey ID as a path parameter (#653)', () => {
     const entry = registry.menuById('survey-respond');
     expect(entry).toMatchObject({ group: 'noticeVoc', parent: 'surveys', navHidden: true, path: '/survey/:surveyId/respond', aliases: ['/surveys/:surveyId/respond'], permission: 'platform:view', pageKeys: ['returnTo'] });
@@ -110,6 +120,7 @@ describe('workspace assembly (#260)', () => {
       ['improvementItems', null],
       ['noticeVoc', null],
       ['myActivity', null],
+      ['devGuide', null],
       ['analytics', 'mars'],
       ['equipment', 'mars'],
       ['masterData', 'mars'],
@@ -300,7 +311,7 @@ describe('workspace assembly (#260)', () => {
     expect(registry.groups.find(group => group.id === 'noticeVoc')?.label).toEqual({ ko: '소통', en: 'Communication' });
     expect(registry.menus.filter(menu => menu.group === 'noticeVoc' && !menu.navHidden).map(menu => menu.label.ko)).toEqual(['공지', 'FAQ', 'VOC', '설문']);
     expect(registry.menus.filter(menu => menu.group === 'noticeVoc').map(menu => menu.id)).toEqual(['notices', 'faq', 'voc', 'voc-detail', 'surveys', 'survey-respond']);
-    expect(registry.groups.filter(group => group.space === null).map(group => group.id)).toEqual(['overview', 'improvementItems', 'noticeVoc', 'myActivity']);
+    expect(registry.groups.filter(group => group.space === null).map(group => group.id)).toEqual(['overview', 'improvementItems', 'noticeVoc', 'myActivity', 'devGuide']);
     // F and C stay independent: operator sections need F, feature management F and C, platform management C, and 내 Task F without C.
     const need = (id: string) => registry.menuById(id);
     expect([need('inbox'), need('findings'), need('evidence'), need('tasks'), need('survey-management'), need('dashboard'), need('integration'), need('my-tasks')].every(menu => menu.permission === 'features:access' && menu.additionalPermissions === undefined)).toBe(true);
