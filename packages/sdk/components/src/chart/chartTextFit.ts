@@ -402,8 +402,11 @@ export type PanelParts = {
   side?: number;
   /** Least height a side legend needs for protected entries (unit, colour ramp) and one line for «+N» (#4560 FIX7 F3). */
   sideMin?: number;
-  /** An open table. */
+  /** Padding of the plot box, which the height of the plot includes: the least height is that of the drawing inside it. */
+  plotPadding?: number;
+  /** An open table, its margins included. */
   table?: number;
+  tableMargin?: number;
 };
 /** What is shown. `hints`: how many, from the first. `lines` of the legend, where all of them is the whole legend, `extra`: extra selection lines, and the height the plot takes. */
 export type PanelFit = { hints: number; quiet: boolean; lines: number; extra: boolean; plot: number; table?: 'under' | 'instead'; tableHeight?: number };
@@ -419,7 +422,7 @@ const bare = (fit: Omit<PanelFit, 'plot'>) => fit.hints === 0 && !fit.quiet && f
  */
 export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const least = Math.max(PLOT_SHARE * parts.room + axes, parts.sideMin ?? 0);
-  const floor = Math.max(LEAST_PLOT, parts.sideMin ?? 0);
+  const floor = Math.max(LEAST_PLOT + (parts.plotPadding ?? 0), parts.sideMin ?? 0);
   const { plot, ...texts } = textsFit(parts, least);
   const alone = { ...texts, plot: bare(texts) ? Math.max(floor, plot) : Math.max(0, plot) };
   if (table === undefined) return alone;
@@ -427,7 +430,7 @@ export function panelFit({ table, axes = 0, ...parts }: PanelParts): PanelFit {
   const beside = textsFit({ ...parts, kept: parts.kept + under }, least);
   const spare = beside.plot - least;
   if (spare + (beside.extra ? 0 : parts.instead ?? 0) < -SLACK) {
-    const tableHeight = Math.max(LEAST_PLOT, parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
+    const tableHeight = Math.max(LEAST_PLOT + (parts.tableMargin ?? 0), parts.room - parts.kept - sum(parts.hints.slice(0, alone.hints)) - (alone.quiet ? parts.quiet : 0) - ((alone.extra ? parts.extra : parts.instead) ?? 0));
     return { ...alone, table: 'instead', tableHeight };
   }
   const more = Math.min(table - under, Math.max(0, spare));

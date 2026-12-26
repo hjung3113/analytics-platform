@@ -36,6 +36,8 @@ for (const chrome of ['standard', 'full']) {
       }
       expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
 
+      await expect(summary.getByRole('button', { name: '지우기' })).toBeInViewport({ ratio: 1 });
+
       const drawn = (await plot.boundingBox())!;
       expect(drawn.height, 'the plot keeps its 72 px floor').toBeGreaterThanOrEqual(72);
       expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);

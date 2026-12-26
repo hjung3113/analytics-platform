@@ -91,6 +91,9 @@ describe('panelFit (#4557): the plot has 60% of the height under the toolbar', (
       expect(panelFit(parts(100, { legend: { lines: [], most: 80 } }))).toMatchObject({
         hints: 1, quiet: true, lines: 0, extra: false, plot: 60,
       });
+      // The padding of the plot box and the margin of the table are not part of the 72px.
+      expect(panelFit(parts(138, { kept: 95, legend: { lines: [28], most: 80 }, plotPadding: 8 })).plot).toBe(LEAST_PLOT + 8);
+      expect(panelFit(parts(120, { table: 900, kept: 80, tableMargin: 8 })).tableHeight).toBe(LEAST_PLOT + 8);
       // Once everything removable is gone, plot floors at LEAST_PLOT and flags stay identical to without the floor.
       for (const room of [40, 80, 110, 138]) for (const kept of [40, 95]) for (const table of [undefined, 300]) {
         const fit = panelFit(parts(room, { kept, extra: 24, ...(table !== undefined && { table }) }));

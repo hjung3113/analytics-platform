@@ -343,7 +343,8 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     expect(screen.getByText(/하한: 5 건/)).toBeVisible();
   });
 
-  it('FIX8: keeps a 72px plot floor and lets the panel scroll when a selection leaves less than 72px', async () => {
+  it.each([['on a card', 0], ['in a dock, whose plot box has a padding of its own', 8]])('FIX8: keeps a 72px plot floor and lets the panel scroll when a selection leaves less than 72px: %s', async (_, padding) => {
+    sheet.textContent += `[data-fill-part="plot"]{padding-top:${padding}px}`;
     const { container } = await mount(
       <AnalysisChartFrame chartId="f-floor" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String} />,
       550, 170,
@@ -359,7 +360,7 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
     const plotBox = container.querySelector<HTMLElement>('[data-fill-part="plot"]')!;
     expect(section.className).toContain('min-h-min');
     expect(layout.className).toContain('min-h-min');
-    expect(plotBox.style.minHeight).toBe(`${LEAST_PLOT}px`);
+    expect(plotBox.style.minHeight).toBe(`${LEAST_PLOT + padding}px`);
     expect(plotBox.className).toContain('contain-size');
   });
 });
