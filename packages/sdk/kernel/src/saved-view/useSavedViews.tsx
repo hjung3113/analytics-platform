@@ -296,6 +296,20 @@ function isPageAway(
   return content === 'loading' || (scopeId !== null && scopeStatus !== 'valid');
 }
 
+type OpenViewPanels = 'with' | 'without' | 'unknown';
+
+/** What is known of the open view's panels from the selected entry or the place's record (#4745). */
+function openViewPanelsOf(
+  selectedId: string | null,
+  selected: RestorableEntry | null,
+  record: OpenView | null,
+): OpenViewPanels {
+  if (selectedId === null) return 'without';
+  const view = selected?.view ?? record?.view ?? null;
+  if (!view) return 'unknown';
+  return view.kind === 'menu-view' && view.panels != null ? 'with' : 'without';
+}
+
 /** The arrived address is rebuilt as the visible pairs, then the hidden ones (ADR-0105); the expected one must be in that order too. */
 function arrivalHref(next: { global: ReturnType<typeof useHostPlatform>['global']; page: readonly (readonly [string, string])[] }, from: Pick<ReturnType<typeof useHostPlatform>, 'route' | 'pathname' | 'extras' | 'screenMode' | 'addressStateMode'>): string {
   const hidden = hiddenKeysOf(from.route?.menu, { mode: from.screenMode, addressStateMode: from.addressStateMode });
@@ -795,7 +809,7 @@ function useSavedViewController(
     const earlier = at.readRecord(at.selectedId);
     if (earlier?.view.kind !== 'menu-view' || !earlier.takenBy.has(at.entryGen) || at.readOpenView(at.selectedId) !== null) return null;
     const hasSlot = panelSlots.has(PANELS_SLOT, PANELS_SLOT) || panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT).vacated;
-    if (!hasSlot && !(isPageAway(content, at.currentScope, at.host.scope.status) && earlier.view.panels != null)) return null;
+    if (!hasSlot && !(isPageAway(content, at.currentScope, at.host.scope.status) && openViewPanelsOf(at.selectedId, at.selected, earlier) !== 'without')) return null;
     if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return null;
     const m = madeSinceReset.current;
     if (m !== null && m.entry === at.entryGen && m.scope === at.currentScope && m.revision === at.revision && m.made?.() === true) return null;
@@ -1030,7 +1044,7 @@ function useSavedViewController(
   }, [versions]);
   const startSave = useCallback((): SaveStart => {
     if (!enabled || !support) return NO_START;
-    const { applied, selected: shown, host: { appliedUrl, scope, route: saveRoute } } = live.current;
+    const { applied, selectedId: openId, selected: shown, readRecord: recordOf, host: { appliedUrl, scope, route: saveRoute } } = live.current;
     const { scopeId } = applied.global;
     const workPlace = paneId === null && saveRoute ? { tab: tab.key, place: 'main' as const, screen: screenName(saveRoute.menu.id, saveRoute.params), scopeId } : null;
     const panelCapture = panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT);
@@ -1046,14 +1060,19 @@ function useSavedViewController(
     // Panels are not ready while a confirmed pick waits for its address, and while the page that holds them is not mounted: a save would mix two screens or store none.
     const { selection, content } = selectionRunner.get();
     const pageAway = isPageAway(content, scopeId, scope.status);
-    const viewPanelsAway = panelCapture !== undefined && panels === undefined && pageAway && selected?.view.kind === 'menu-view' && selected.view.panels != null;
+    const nothingToRead = paneId === null && panelCapture !== undefined && panels === undefined;
+    const viewPanelsAway = nothingToRead && pageAway && openViewPanelsOf(openId, shown, null) === 'with';
+    const menuViewAway = (at: Pick<typeof latest, 'selectedId' | 'selected' | 'readRecord' | 'applied' | 'host'>, contentNow: ReturnType<EntryRunner['get']>['content']) =>
+      nothingToRead && isPageAway(contentNow, at.applied.global.scopeId, at.host.scope.status)
+      && openViewPanelsOf(at.selectedId, at.selected, at.readRecord(at.selectedId)) !== 'without';
+    const menuViewAwayAtStart = menuViewAway(live.current, content);
     const unready = (selection.kind === 'held' && selection.stage === 'arrival') || panelCapture?.vacated === true || viewPanelsAway;
     const left = () => !alive.current || live.current.screen !== screen;
     const slotBlocked = readSlotSaveBlocks().length > 0;
     const reopeningBlocked = readReopeningBlock() !== null;
     let refused: SaveStart['refused'] = null;
     if (slotBlocked || reopeningBlocked) refused = SAVE_BLOCKED;
-    else if (unready || left()) refused = OFF;
+    else if (unready || menuViewAwayAtStart || left()) refused = OFF;
     // A slot's own block comes first for every write; the renewal block applies to new menu views only, leaving overwrite to answer `not-reopened` (#4745).
     const overwriteRefused: SaveStart['refused'] = slotBlocked ? SAVE_BLOCKED : unready || left() ? OFF : null;
 
@@ -1244,7 +1263,7 @@ function useSavedViewController(
           : { schemaVersion: 1, kind: 'menu-view', name: input.name, menuId: support.menuId, menuSchemaVersion: support.menuSchemaVersion, context: captured.context, ...scopeStamp, page: captured.page, chartOptions: input.chartOptions ?? {}, layout: input.layout ?? null, panels: outgoing.source === 'none' ? null : outgoing.graph, tables: { ...(selected?.view.kind === 'menu-view' ? selected.view.tables : undefined), ...tables }, ...(input.myMenu === true && store.listMyMenus ? { myMenu: true } : {}) };
         const checked = validateSavedView(draft);
         if (!checked.ok) return checked;
-        if (unready || left()) return OFF;
+        if (unready || left() || (input.kind === 'menu-view' && (menuViewAwayAtStart || menuViewAway(live.current, selectionRunner.get().content)))) return OFF;
         const receipt = receiptOf(outgoing);
         const { at, unmoved } = begin();
         let result: Result<SavedViewEntry>;

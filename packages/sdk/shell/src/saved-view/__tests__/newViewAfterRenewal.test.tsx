@@ -8,7 +8,7 @@ import { createRegistry, useSavedViewPanels, useSavedViewSupport } from '@ap/ker
 import { useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { testAdapter, testSavedView as viewOf } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
-import { GROUPS, L1, baseSupport, gateOf, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, startShare } from './test-support';
+import { GROUPS, L1, baseSupport, gateOf, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, startShare, toasts } from './test-support';
 
 beforeEach(prepareScreen);
 afterEach(resetScreen);
@@ -96,18 +96,31 @@ function GatedBody({ withPanels = true }: { withPanels?: boolean }) {
 const shows = (...ids: string[]) => screen.findByText(`패널: ${ids.join() || '선언'}`);
 type User = ReturnType<typeof userEvent.setup>;
 
-async function openGated(view: SavedView = mine, { withPanels = true, scopeId = 'MEM', extraViews = [other] as SavedView[] } = {}) {
+async function openGated(view: SavedView | null = mine, { withPanels = true, scopeId = 'MEM', extraViews = [other] as SavedView[], reloadId = null as string | null, holdInitial = false } = {}) {
   const user = userEvent.setup();
-  const { store, net } = holdableStore([view, ...extraViews]);
+  const initialRows = view ? [view, ...extraViews] : extraViews;
+  const { store, net } = holdableStore(initialRows);
   store.groups = GROUPS;
   const listeners = new Set<() => void>();
   let scopeGate: ReturnType<typeof gateOf> | null = null;
+  let scopeFailNext = false;
+  if (reloadId !== null) {
+    window.sessionStorage.setItem(`platform:saved-view:main-selected:v2:${JSON.stringify([session.user.id, 'home'])}`, reloadId);
+  }
+  if (holdInitial) {
+    scopeGate = gateOf();
+    net.hold('list');
+  }
   const baseAdapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   const origValidate = baseAdapter.validateScope.bind(baseAdapter);
   const adapter = {
     ...baseAdapter,
     validateScope: async (id: string, signal?: AbortSignal) => {
       if (scopeGate) await scopeGate.promise;
+      if (scopeFailNext) {
+        scopeFailNext = false;
+        throw new Error('scope validation failed');
+      }
       return origValidate(id, signal);
     },
   };
@@ -118,19 +131,33 @@ async function openGated(view: SavedView = mine, { withPanels = true, scopeId = 
   });
   mountScreen(
     store,
-    `/?scopeId=${scopeId}&${period}`,
+    `/?scopeId=${scopeId}&${period}${reloadId !== null ? '&roomNames=PHOTO' : ''}`,
     <><GatedBody withPanels={withPanels} /><GlobalContextBar /></>,
     menus,
     adapter,
   );
-  await waitFor(() => expect(platform.scope.status).toBe('valid'));
-  await user.click(selector());
-  await pick(user, view.name);
-  await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${view.name}`));
-  await settle();
+  if (holdInitial) {
+    await settle();
+  } else {
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    if (view !== null) {
+      await user.click(selector());
+      await pick(user, view.name);
+      await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${view.name}`));
+    }
+    await settle();
+  }
   return {
     user, store, net,
     holdScope: () => { scopeGate = gateOf(); },
+    failScope: async () => {
+      const gate = scopeGate;
+      scopeGate = null;
+      scopeFailNext = true;
+      gate?.release();
+      await waitFor(() => expect(platform.scope.status).toBe('error'));
+      await settle();
+    },
     releaseScope: async () => {
       const gate = scopeGate;
       scopeGate = null;
@@ -526,6 +553,127 @@ describe('case 3: «save as new view» after a renewal, before the panels of the
     await act(async () => { menuRes = await earlyStart.saveAs({ name: '늦은 시작', kind: 'menu-view' }); });
     expect(menuRes).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
     expect(copies(store.rows.values()).filter(v => v.kind === 'menu-view')).toEqual([]);
+  }, TIMEOUT);
+
+  it.each(['held', 'failed'] as const)('refuses new menu view after renewal, list success while Scope check runs, then Scope failure with %s list, and saves panels once page returns (C1 recheck 2)', async nextList => {
+    const { user, store, net, holdScope, failScope, renew } = await openGated();
+    net.hold('list');
+    await renew();
+    await shows();
+
+    // Switch to a never-visited Scope while its check runs.
+    holdScope();
+    act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+    await settle();
+    expect(platform.scope.status).toBe('validating');
+
+    // The list succeeds and queues the view's panels to nobody while Scope validation is still pending.
+    await net.release('list');
+    expect(platform.scope.status).toBe('validating');
+
+    // Scope check fails transiently and the replacement list is held or fails.
+    if (nextList === 'held') net.hold('list'); else net.offline = true;
+    await failScope();
+    expect(platform.scope.status).toBe('error');
+    expect(savedViews.selected).toBeNull();
+
+    // No dialog opens, failure toast is shown, direct menu-view saveAs is refused, zero store.save calls.
+    expect(savedViews.startSave().refused).toEqual({ ok: false, reason: 'unavailable' });
+    const item = await openSaveMenu(user, '새 뷰로 저장');
+    await user.click(item);
+    await waitFor(() => expect(toasts()).toContain('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    let directRes: unknown;
+    await act(async () => { directRes = await savedViews.saveAs({ name: '직접 복사본', kind: 'menu-view' }); });
+    expect(directRes).toEqual({ ok: false, reason: 'unavailable' });
+    expect(net.saves).toEqual([]);
+
+    // When Scope recovers and the page comes back, the queued panels are there and a new view stores them.
+    net.offline = false;
+    await net.release('list');
+    act(() => { platform.retryScope(); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await shows('first');
+    await saveCopy(user);
+    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', savedScopeId: 'FDRY', panels: panelsOf('first') }]);
+  }, TIMEOUT);
+
+  it.each([
+    { row: 'nothing open', kind: 'none', expected: 'allowed' },
+    { row: 'condition set open', kind: 'condition-set', expected: 'allowed' },
+    { row: 'menu view without panels', kind: 'no-panels', expected: 'allowed' },
+    { row: 'menu view with panels (via record)', kind: 'with-panels', expected: 'refused' },
+    { row: 'nothing known yet (reload while list and Scope check held)', kind: 'unknown', expected: 'refused' },
+  ] as const)('page-away table: $row -> $expected', async ({ kind, expected }) => {
+    const noPanelsView = viewWith({ id: 'np1', name: '패널 없는 뷰', panels: null });
+    let env: Awaited<ReturnType<typeof openGated>>;
+    if (kind === 'none') {
+      env = await openGated(null);
+      env.holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+    } else if (kind === 'condition-set') {
+      env = await openGated(condSet);
+      env.net.hold('list');
+      env.holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+      expect(savedViews.selected).toBeNull();
+    } else if (kind === 'no-panels') {
+      env = await openGated(noPanelsView);
+      env.net.hold('list');
+      env.holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+      expect(savedViews.selected).toBeNull();
+    } else if (kind === 'with-panels') {
+      env = await openGated(mine);
+      env.net.hold('list');
+      env.holdScope();
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+      await settle();
+      expect(savedViews.selected).toBeNull();
+    } else {
+      env = await openGated(mine, { reloadId: mine.id, holdInitial: true });
+      expect(savedViews.selected).toBeNull();
+    }
+
+    expect(platform.scope.status).toBe('validating');
+    const early = savedViews.startSave();
+    if (expected === 'allowed') {
+      expect(early.refused).toBeNull();
+      let menuRes: unknown;
+      await act(async () => { menuRes = await savedViews.saveAs({ name: '새 메뉴 뷰', kind: 'menu-view' }); });
+      expect(menuRes).toMatchObject({ ok: true });
+      expect(env.net.saves).toHaveLength(1);
+    } else {
+      expect(early.refused).toEqual({ ok: false, reason: 'unavailable' });
+      const item = await openSaveMenu(env.user, '새 뷰로 저장');
+      await env.user.click(item);
+      await waitFor(() => expect(toasts()).toContain('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.'));
+      expect(screen.queryByRole('dialog')).toBeNull();
+      let menuRes: unknown;
+      await act(async () => { menuRes = await savedViews.saveAs({ name: '거절될 뷰', kind: 'menu-view' }); });
+      expect(menuRes).toEqual({ ok: false, reason: 'unavailable' });
+      expect(env.net.saves).toEqual([]);
+
+      // Direct condition-set save is not widened; check with a fresh startSave without changing selection for the early-start check below.
+      await env.net.release('list');
+      await env.releaseScope();
+      await shows('first');
+      // A start taken while page was away without knowledge must still not send later without panels.
+      let lateRes: unknown;
+      await act(async () => { lateRes = await early.saveAs({ name: '늦은 전송', kind: 'menu-view' }); });
+      expect(lateRes).toEqual({ ok: false, reason: 'unavailable' });
+      expect(env.net.saves).toEqual([]);
+      // Once the page is back, a new start saves with the panels intact.
+      let okRes: unknown;
+      await act(async () => { okRes = await savedViews.saveAs({ name: '복귀 후 저장', kind: 'menu-view' }); });
+      expect(okRes).toMatchObject({ ok: true });
+      expect(env.net.saves).toMatchObject([{ kind: 'menu-view', panels: panelsOf('first') }]);
+    }
+    await env.net.release('list');
+    await env.releaseScope();
   }, TIMEOUT);
 });
 
