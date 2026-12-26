@@ -92,7 +92,7 @@ export function PublicVocListScreen({
   const listBodyRef = React.useRef<HTMLDivElement>(null);
   const loadMoreButtonRef = React.useRef<HTMLButtonElement>(null);
   const focusInListBody = React.useRef(false);
-  const loadMoreFocusRef = React.useRef<{ key: string; previousIds: Set<string>; scrollTop: number } | null>(null);
+  const loadMoreFocusRef = React.useRef<{ key: string; pageCount: number; scrollTop: number } | null>(null);
   const claimedFocus = React.useRef(initialFocus);
   const queryKeyId = JSON.stringify([q, mine, systemId]);
   React.useEffect(() => {
@@ -129,23 +129,24 @@ export function PublicVocListScreen({
       loadMoreFocusRef.current = null;
       return;
     }
-    if (list.isFetchingNextPage || list.fetchStatus !== 'idle') return;
+    if (list.fetchStatus !== 'idle') return;
     const pending = loadMoreFocusRef.current;
     loadMoreFocusRef.current = null;
     if (list.isFetchNextPageError && showLoadMore) {
       loadMoreButtonRef.current?.focus({ preventScroll: true });
       return;
     }
-    const firstNewIndex = items.findIndex((voc) => !pending.previousIds.has(voc.id));
-    if (firstNewIndex !== -1) {
-      const row = listBodyRef.current?.querySelectorAll<HTMLButtonElement>('[data-list-row]')[firstNewIndex];
-      if ((listBodyRef.current?.scrollTop ?? 0) !== pending.scrollTop) {
-        row?.focus({ preventScroll: true });
-      } else {
-        row?.focus();
-      }
+    // Only a page added since the press counts: a re-read that took the request's place can bring rows new on an earlier page.
+    const pages = list.data?.pages ?? [];
+    if (pages.length <= pending.pageCount) return;
+    const firstNewIndex = pages.slice(0, pending.pageCount).reduce((count, page) => count + page.items.length, 0);
+    const row = listBodyRef.current?.querySelectorAll<HTMLButtonElement>('[data-list-row]')[firstNewIndex];
+    if ((listBodyRef.current?.scrollTop ?? 0) !== pending.scrollTop) {
+      row?.focus({ preventScroll: true });
+    } else {
+      row?.focus();
     }
-  }, [list.isFetchingNextPage, list.fetchStatus, list.isFetchNextPageError, showLoadMore, items, queryKeyId]);
+  }, [list.fetchStatus, list.isFetchNextPageError, showLoadMore, list.data, queryKeyId]);
 
   let body: React.ReactNode;
   if (loading && items.length === 0) {
@@ -253,7 +254,7 @@ export function PublicVocListScreen({
             if (loadMoreButtonRef.current !== null && document.activeElement === loadMoreButtonRef.current) {
               loadMoreFocusRef.current = {
                 key: queryKeyId,
-                previousIds: new Set(items.map((voc) => voc.id)),
+                pageCount: list.data?.pages.length ?? 0,
                 scrollTop: listBodyRef.current?.scrollTop ?? 0,
               };
               sectionRef.current?.focus({ preventScroll: true });

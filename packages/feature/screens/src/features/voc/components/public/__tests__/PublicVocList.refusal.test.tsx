@@ -1,5 +1,5 @@
 import type { PublicVocListResponse, PublicVocView, VocDetailEnvelope } from '@ap/feature-shared';
-import { type InfiniteData, QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { type InfiniteData, QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -1436,6 +1436,44 @@ describe('paused load-more focus handover, empty-body retry lock, and scroll-pre
       }
     },
   );
+
+  it('drops the handover when another read replaces the paused page request, so a row new on page one gets no focus', async () => {
+    let attempts = 0;
+    listNextPage = () => {
+      attempts += 1;
+      return Promise.reject(new TypeError('Failed to fetch'));
+    };
+    render(
+      <QueryClientProvider client={client}>
+        <PublicVocListScreen
+          query={{ q: '', mine: false, systemId: null }}
+          onQueryChange={vi.fn()}
+          selectedId={null}
+          onSelect={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const loadMore = await screen.findByRole('button', { name: '더 불러오기' });
+    loadMore.focus();
+    try {
+      // A hidden tab pauses the automatic retry while the connection stays.
+      focusManager.setFocused(false);
+      fireEvent.click(loadMore);
+      await waitFor(() => expect(client.getQueryState(ACTIVE_LIST_KEY)?.fetchStatus).toBe('paused'));
+      const section = screen.getByRole('region', { name: 'VOC 목록' });
+      expect(document.activeElement).toBe(section);
+
+      listPage1 = () => json({ items: [listItem(ID_4, '네 번째 VOC'), listItem(ID_1, '첫 번째 VOC')], page: { has_more: true, cursor: 'c2' } });
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: ['vocs'] });
+      });
+      expect(await screen.findByRole('button', { name: /네 번째 VOC/ })).toBeInTheDocument();
+      expect(attempts).toBe(1);
+      expect(document.activeElement).toBe(section);
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  });
 
   it('disables the empty-body retry button while the next-page retry is in flight so two presses send one request', async () => {
     const firstNext = deferred<Response>();
