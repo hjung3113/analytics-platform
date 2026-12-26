@@ -68,7 +68,8 @@ import { FrameLegend } from './FrameLegend';
 import { FrameAnchoredPointMenu, FramePointTools } from './FramePointTools';
 import { FrameSummary } from './FrameSummary';
 import { FrameTable } from './FrameTable';
-import { revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { focusChartPlot, revealRow, useFrameFocusAnchors, useFrameFocusReveal, useFramePlotFocus } from './useFrameFocus';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { useFramePointActivation, useFramePointEntries, useFramePointMenu, useFramePointSelection, type ChartBasisDrill } from './useFramePoints';
 import { addsToSelection, isCtrlPrimaryClick, useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { usePanelPreview } from '../workspace/panelPreview';
@@ -550,6 +551,14 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const chart = useRef<ECharts | null>(null);
   const { brushToggle, zoomInButton, rangeStart, focusRangeForm, applyRangeButton,
     annotateButton } = useFrameFocusAnchors();
+  const frameRef = useRef<HTMLElement>(null);
+  const watchNoteForm = useDetachFocusFallback(() => {
+    const annotate = annotateButton.current;
+    if (annotate?.isConnected && !annotate.disabled) { annotate.focus({ preventScroll: true }); return; }
+    const brush = brushToggle.current;
+    if (brush?.isConnected && !brush.disabled) { brush.focus({ preventScroll: true }); return; }
+    if (frameRef.current?.isConnected) focusChartPlot(frameRef.current);
+  });
   const returnFromConfirmation = useRef<(() => boolean) | undefined>(undefined);
   const confirmPeriodButton = useRef<HTMLButtonElement | null>(null);
   const pointOwner = JSON.stringify([contextKey, p.chartId, xType]);
@@ -654,9 +663,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     percent, negativeShares, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, totals: plotTotals, startAlign, valueLabels, emptyCategoryLabel } = plot;
   const activeCategory = plot.activeCategory(rawActive);
   const drawsLanes = horizontal && !!startAlign && !!stacked;
-  const card = useRef<HTMLElement>(null);
   // A `fillMin` that the menu declares wins: the chart keeps that height and the panel scrolls. Lanes have a height of their own.
-  const fit = usePanelFit(card, size === 'fill' && chrome === 'standard' && p.height === undefined && p.fillMin === undefined && !drawsLanes, true);
+  const fit = usePanelFit(frameRef, size === 'fill' && chrome === 'standard' && p.height === undefined && p.fillMin === undefined && !drawsLanes, true);
   const fitted = fit !== null;
   // The engine's box is whole px: a fractional attach read and the observer's exact box are the same height.
   const viewportHeight = p.height ?? fit?.plot ?? (size === 'fill' ? Math.max(fillFloor, Math.round(fillHeight ?? fillMin)) : analysisChartHeight(size, CHART_HEIGHTS.regularFrame));
@@ -1700,7 +1708,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     </>} secondaryOpen={panelToolsOpen} onSecondaryOpenChange={setPanelToolsOpen} />;
   const basisChoices = basisActivation && basisDrill?.choices(basisActivation.value);
   const rememberedBasis = basisActivation && basisDrill?.current(basisActivation.value);
-  return <section ref={card} role="region" aria-labelledby={titleId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-0' : 'min-h-min') : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
+  return <section ref={frameRef} role="region" aria-labelledby={titleId} data-analysis-chart={analysisSection ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? cn('h-full', fit ? 'min-h-0' : 'min-h-min') : FILL_CARD_CLASS), (docked || (compactEmbedded && !zoomOnly)) && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={analysisSection !== null}>
       {previewMode ? <h3 id={titleId} className="sr-only">{p.title}</h3> : dockHead?.toolbar ? <>
         <h2 id={titleId} className="sr-only">{p.title}</h2>
@@ -1793,7 +1801,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       xType={xType} fmt={fmt} selectionCounts={selectionCounts} nextAnalysis={nextAnalysis} rangeEditorOpen={rangeEditorOpen}
       quickRanges={quickRanges} annotateRange={annotateRange} applyRange={applyRange} extraSelectionActions={extraSelectionActions}
       clearSelection={clearSelection} clipNotice={clipNotice} confirmPeriod={confirmPeriod} canAnnotate={canAnnotate}
-      editor={editor} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
+      editor={editor} noteFormRef={watchNoteForm} annotationAlert={annotationAlert} omittedAnnotations={omittedAnnotations}
       priorResult={priorResult} t={t} m={m} />}
 
     <ChartTrustFooter trust={p.trust} assessments={p.assessments} metricVersion={docked ? p.metricVersion : undefined} singleLine={docked} />
