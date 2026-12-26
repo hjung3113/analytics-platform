@@ -102,11 +102,8 @@ export function LaneTimeline(props: LaneTimelineProps) {
     endBoundary: model.flat.some(({ segment }) => segment.endBoundary === 'open') ? 'open' : undefined,
   }, lang), [model, lang]);
   const hasDomainDensity = useMemo(() => !props.quiet && !unavailable && (densityBins(model.density, model.domain, 1)[0] ?? 0) > 0, [model, props.quiet, unavailable]);
-  const [stripVisibleState, setStripVisibleState] = useState(() => ({ model, quiet: !!props.quiet, unavailable, visible: hasDomainDensity }));
-  if (stripVisibleState.model !== model || stripVisibleState.quiet !== !!props.quiet || stripVisibleState.unavailable !== unavailable) {
-    setStripVisibleState({ model, quiet: !!props.quiet, unavailable, visible: hasDomainDensity });
-  }
-  const stripVisible = hasDomainDensity && stripVisibleState.visible;
+  /** What the renderer last drew; it reports each change, so nothing here guesses it from the data. */
+  const [stripVisible, setStripVisible] = useState(true);
   const generation = useChartFontGeneration({ enabled: true });
   const labels = useSameValue(model.lanes.map(lane => lane.label));
   const shown = useShownInputs({ labels, generation });
@@ -145,7 +142,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const state: RendererState = {
     model, props, selectedId: selectedItem?.segment.id ?? null, lang, overlays,
     onSelect: id => { setLocalSelection(id); props.onSelectedChange?.(id); }, onHover: setHover,
-    onDensityStripChange: drawn => setStripVisibleState(prev => (prev.visible === drawn ? prev : { ...prev, visible: drawn })),
+    onDensityStripChange: setStripVisible,
     brush: brushOn ? { mode: brush.mode, range: brush.range, onSelect: brush.select } : null,
   };
   // The renderer is created once per mount; every later render only hands it the latest values, and `update()` diffs them.

@@ -278,11 +278,8 @@ describe('#4560 rule 11 — marks without a meaning (D1, D2, D3)', () => {
       const pointItems = [
         { id: 'p1', laneKey: 'l1', label: 'P1', kind: 'point' as const, state: 'ok', orderStart: 5 },
       ];
-      const { container } = render(
-        <I18nProvider>
-          <OrderedIntervalTrack {...orderedBase} items={pointItems} />
-        </I18nProvider>,
-      );
+      const tree = (items: typeof pointItems) => <I18nProvider><OrderedIntervalTrack {...orderedBase} items={items} /></I18nProvider>;
+      const { container, rerender } = render(tree(pointItems));
 
       // Visible initially
       const keyInitial = screen.getByText('사건 수');
@@ -304,6 +301,10 @@ describe('#4560 rule 11 — marks without a meaning (D1, D2, D3)', () => {
       const keyEmpty = screen.getByText('사건 수');
       expect(keyEmpty).toHaveClass('invisible');
       expect(keyEmpty).toHaveAttribute('aria-hidden', 'true');
+
+      // New data outside the same window draws no strip either
+      rerender(tree([...pointItems, { id: 'p2', laneKey: 'l1', label: 'P2', kind: 'point' as const, state: 'ok', orderStart: 6 }]));
+      expect(screen.getByText('사건 수')).toHaveClass('invisible');
 
       // Zoom reset restores the visible key
       fireEvent.click(screen.getByRole('button', { name: '확대 초기화' }));

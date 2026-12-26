@@ -142,14 +142,8 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     openEnd: data.some(hasOpenEnd),
     carryover: data.some((item) => item.carryover),
   }), [data, pointOrders, domain]);
-  const [stripVisibleState, setStripVisibleState] = useState(() => ({ pointOrders, visible: keysInData.eventCount }));
-  if (stripVisibleState.pointOrders !== pointOrders) {
-    setStripVisibleState({ pointOrders, visible: keysInData.eventCount });
-  }
-  const stripVisible = keysInData.eventCount && stripVisibleState.visible;
-  const onDensityStripChange = useCallback((drawn: boolean) => {
-    setStripVisibleState((prev) => (prev.visible === drawn ? prev : { ...prev, visible: drawn }));
-  }, []);
+  /** What the plot last drew; it reports each change, so nothing here guesses it from the data. */
+  const [stripVisible, setStripVisible] = useState(true);
   const clearKeyboardFocus = useCallback(() => setHasKeyboardFocus(false), []);
   const visible = useMemo(
     () => visibleOrderedItems(sortedData, view, laneKeys),
@@ -615,7 +609,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   focused={focused?.id ?? null}
                   showFocus={hasKeyboardFocus}
                   onPointerInteract={clearKeyboardFocus}
-                  onDensityStripChange={onDensityStripChange}
+                  onDensityStripChange={setStripVisible}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}
