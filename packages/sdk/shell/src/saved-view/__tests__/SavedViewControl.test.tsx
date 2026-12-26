@@ -1937,7 +1937,7 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
     await pick(user, '포토 뷰');
     await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 포토 뷰'));
     if (change) await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
-    return { user, update: vi.spyOn(store, 'update') };
+    return { user, store, update: vi.spyOn(store, 'update') };
   }
   /** Both ways to save over the view. */
   const ROUTES = {
@@ -1956,7 +1956,7 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
   };
 
   it.each(['menu', 'dialog'] as const)('asks before changed panels replace them, writes nothing on cancel and asks again after a refusal (%s)', async route => {
-    const { user, update } = await open();
+    const { user, store, update } = await open();
     await ROUTES[route](user);
     const first = await screen.findByRole('alertdialog', { name: TITLE });
     expect(first).toHaveTextContent(FACT);
@@ -1965,7 +1965,8 @@ describe('a view whose stored panels cannot be read (#4493)', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
     expect(update).not.toHaveBeenCalled();
 
-    update.mockResolvedValueOnce({ ok: false, reason: 'conflict' });
+    const [current] = [...store.rows.values()];
+    store.rows.set(current!.id, { ...current!, version: current!.version + 1 });
     await ROUTES[route](user);
     await user.click(await screen.findByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
@@ -2724,7 +2725,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     expect([...store.rows.values()][0]?.kind === 'menu-view' && [...store.rows.values()][0]).not.toHaveProperty('context.from');
   }, 15_000);
 
-  it.each(['menu', 'dialog'] as const)('a newer version saved by someone else while the question is open is a conflict, and only the retry replaces it (%s)', async route => {
+  it.each(['menu', 'dialog'] as const)('a newer version saved by someone else while the question is open sends nothing and asks again for the newer version (%s, #4745)', async route => {
     const { user, store } = await open(unreadable, registry, [viewOf({ ...L1, id: 'l2', name: '둘째 뷰' } as never)]);
     // The mark on another view is still being written: its answer rereads the list without opening anything.
     const marking = gateOf();
@@ -2750,11 +2751,12 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await act(async () => { marking.release(); });
     await waitFor(() => expect(store.reads.filter(read => read === 'list').length).toBeGreaterThan(lists));
     await act(async () => {});
+    // Confirming v1 after v2 became known sends nothing and immediately asks again with v2's facts.
     await user.click(within(question).getByRole('button', { name: '패널 바꿔 저장' }));
-    if (route === 'menu') await waitFor(() => expect(toasts().join()).toMatch(CONFLICT));
-    else expect(await within(await screen.findByRole('dialog')).findByText(CONFLICT)).toBeVisible();
+    const reasked = await screen.findByRole('alertdialog', { name: '저장된 패널 구성을 읽을 수 없습니다' });
+    expect(reasked).toHaveTextContent(L1.name);
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await user.click(within(await ask()).getByRole('button', { name: '패널 바꿔 저장' }));
+    await user.click(within(reasked).getByRole('button', { name: '패널 바꿔 저장' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited, context: { roomNames: ['PHOTO'] } }));
   }, 15_000);
 
@@ -3703,7 +3705,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     }, 15_000);
   });
 
-  it.each(['menu', 'dialog'] as const)('an overwrite question covers only the version whose losses it names, also when a newer one is read while it is open (%s, #4725)', async route => {
+  it.each(['menu', 'dialog'] as const)('an overwrite after a conflict waits while the list is read and then asks with the newer version losses (%s, #4725, #4745)', async route => {
     const user = userEvent.setup();
     const mine = viewOf({ ...L1, panels: null, savedScopeId: 'MEM' } as never) as typeof L1;
     const store = createFakeViewStore([mine]);
@@ -3725,56 +3727,44 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await press();
     await user.click(within(await question()).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
     await answered(1);
+    // Second press while list is being read waits for the read, sends nothing, and then asks once with v2's losses.
     await press();
-    const retry = await question();
-    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
     await read();
-    expect(retry).toHaveTextContent('저장해 둔 공정 값이 지워지고');
-    await user.click(within(retry).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
-    await answered(2);
-    expect(store.rows.get(L1.id)).toEqual(theirs);
-    if (route === 'dialog') expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
-
-    await press();
     const named = await question();
     expect(named).toHaveTextContent('저장해 둔 공정, Line 값이 지워지고');
     await user.click(within(named).getByRole('button', { name: '현재 Scope로 덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, savedScopeId: 'FDRY', context: { roomNames: ['ETCH'] } }));
     expect(store.rows.get(L1.id)).not.toHaveProperty('context.lineNames');
-    expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, mine.version, theirs.version]);
+    expect(update.mock.calls.map(([, , { expectedVersion }]) => expectedVersion)).toEqual([mine.version, theirs.version]);
   }, 15_000);
 
-  it.each(['menu', 'dialog'] as const)('with nothing to ask, a save sent before the newer version is read is refused, and the next one goes over it (%s, #4725)', async route => {
+  it.each(['menu', 'dialog'] as const)('with nothing to ask, a save pressed while the list is read after a conflict waits and then asks before overwriting (%s, #4725, #4745)', async route => {
+    const OVERWRITE_CONFLICT = /이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다/;
     const { user, store } = await open(L1);
     await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
     const theirs = { ...L1, version: L1.version + 1, context: { ...L1.context, roomNames: ['ETCH'] } } as typeof L1;
     store.rows.set(L1.id, theirs);
     const { update } = store;
     const sent: number[] = [];
-    let answer = gateOf();
-    answer.release();
-    vi.spyOn(store, 'update').mockImplementation(async (...args) => { sent.push(args[2].expectedVersion); const held = answer; await held.promise; return update(...args); });
+    vi.spyOn(store, 'update').mockImplementation(async (...args) => { sent.push(args[2].expectedVersion); return update(...args); });
     const read = holdLists(store);
     const press = overwriteBy(user, route);
-    const refused = async (times: number) => {
-      if (route === 'menu') await waitFor(() => expect(toasts().filter(text => CONFLICT.test(text ?? ''))).toHaveLength(times));
-      else expect(await within(screen.getByRole('dialog')).findByText(CONFLICT)).toBeVisible();
-    };
     await press();
-    await refused(1);
-    answer = gateOf();
+    if (route === 'menu') await waitFor(() => expect(toasts().filter(text => OVERWRITE_CONFLICT.test(text ?? ''))).toHaveLength(1));
+    else expect(await within(screen.getByRole('dialog')).findByText(OVERWRITE_CONFLICT)).toBeVisible();
     await press();
-    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([L1.version]);
     await read();
-    await act(async () => { answer.release(); });
-    await refused(2);
+    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await press();
+    await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
-    expect(sent).toEqual([L1.version, L1.version, theirs.version]);
+    expect(sent).toEqual([L1.version, theirs.version]);
   }, 15_000);
 
-  it('a conflict that answers after its dialog was closed is told at the next save, which writes nothing over the newer version (#4725)', async () => {
+  it('a conflict that answers after its dialog was closed asks on the next save before writing over the newer version (#4725, #4745)', async () => {
     const { user, store } = await open(L1);
     await user.click(screen.getByRole('button', { name: '패널 바꾸기' }));
     const dialog = await openDialog(user);
@@ -3789,14 +3779,11 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
     await user.click(await screen.findByRole('button', { name: '버리기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await act(async () => { answer.release(); });
-    const again = async () => {
-      await user.click(screen.getByRole('button', { name: '저장' }));
-      await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
-    };
-    await again();
-    await waitFor(() => expect(toasts().join()).toMatch(CONFLICT));
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await user.click(await screen.findByRole('menuitem', { name: '현재 뷰에 저장' }));
+    const ask = await screen.findByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
     expect(store.rows.get(L1.id)).toEqual(theirs);
-    await again();
+    await user.click(within(ask).getByRole('button', { name: '덮어쓰기' }));
     await waitFor(() => expect(store.rows.get(L1.id)).toMatchObject({ version: theirs.version + 1, panels: edited }));
   }, 15_000);
 

@@ -7,11 +7,10 @@ import { createRegistry, useSavedViewPanels, useSavedViewSupport } from '@ap/ker
 import { useHostPlatform } from '@ap/kernel/host';
 import { testAdapter, testSavedView as viewOf } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
-import { GROUPS, L1, baseSupport, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, row, selector, session, settle, startShare, toasts } from './test-support';
+import { GROUPS, L1, baseSupport, holdableStore, menu, mountScreen, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, toasts } from './test-support';
 
 /*
- * Who allows an overwrite of a newer copy, and what a new view is made of after a renewal (#4745). «today» records what the screen does before the fix;
- * «wanted» is DECISION-4745. The wording of the wanted question is open, so it is found by its role and by what it must name.
+ * Who allows an overwrite of a newer copy (#4745). Case 3 («save as new view» after a renewal) is in its own PR.
  */
 beforeEach(prepareScreen);
 afterEach(resetScreen);
@@ -136,19 +135,6 @@ describe('case 1: the conflict answers under the discard question', () => {
   }
   const TIMINGS = ['before the discard', 'after the discard'] as const;
 
-  it.each(TIMINGS)('today: the notice is only behind the question, and the next save writes over the newer copy unasked (list read %s)', async list => {
-    const { user, stored, sent, theirs, hiddenNotice } = await refusedUnderQuestion(list);
-    expect(hiddenNotice.said).toMatch(LOADED);
-    expect(hiddenNotice.reachable).toBeNull();
-    expect(toasts()).toEqual([]);
-    expect(sent()).toEqual([mine.version]);
-    expect(stored()).toEqual(theirs);
-    await save(user);
-    expect(question()).toBeNull();
-    expect(sent()).toEqual([mine.version, theirs.version]);
-    expect(stored()).toMatchObject({ version: theirs.version + 1, panels: panelsOf('first', 'trend') });
-  }, TIMEOUT);
-
   it.each(TIMINGS)('wanted: the next save asks first, and only the answer writes over the newer copy (list read %s)', async list => {
     const { user, stored, sent, theirs } = await refusedUnderQuestion(list);
     await save(user);
@@ -182,17 +168,6 @@ describe('case 2: the changed copy is still being read, or could not be read', (
   }
   const CASES = ROUTES.flatMap(route => (['running', 'failed'] as const).map(read => [route, read] as const));
 
-  // The menu is not among them after a failed read: with no list it offers no save over the open view.
-  const PRESSED = CASES.filter(([route, read]) => route === 'dialog' || read === 'running');
-  it.each(PRESSED)('today: it says the changed copy was loaded, and the next save is sent at the old version and refused (%s, read %s)', async (route, read) => {
-    const { user, stored, sent, theirs } = await refused(route, read);
-    expect(told()).toMatch(LOADED);
-    await save(user, route);
-    expect(question()).toBeNull();
-    expect(sent()).toEqual([mine.version, mine.version]);
-    expect(stored()).toEqual(theirs);
-  }, TIMEOUT);
-
   /** The person reads the failure in the list and tries again, which brings the newer copy. */
   async function readAgain() {
     const screenOf = await refused('menu', 'failed');
@@ -207,15 +182,6 @@ describe('case 2: the changed copy is still being read, or could not be read', (
     return { ...screenOf, notice };
   }
 
-  it('today: the list says it could not be read while the notice says the copy was loaded, and after a retry the next save goes over it unasked', async () => {
-    const { user, notice, stored, sent, theirs } = await readAgain();
-    expect(notice).toMatch(LOADED);
-    await save(user);
-    expect(question()).toBeNull();
-    expect(sent()).toEqual([mine.version, theirs.version]);
-    expect(stored()).toMatchObject({ version: theirs.version + 1, panels: panelsOf('first', 'trend') });
-  }, TIMEOUT);
-
   it('wanted: after a failed read and a retry the next save asks first', async () => {
     const { user, stored, sent, theirs } = await readAgain();
     await save(user);
@@ -225,20 +191,11 @@ describe('case 2: the changed copy is still being read, or could not be read', (
     expect(sent()).toEqual([mine.version, theirs.version]);
   }, TIMEOUT);
 
-  it('today and wanted: after a failed read the menu offers no save over the view', async () => {
+  it('after a failed read the menu offers no save over the view', async () => {
     const { user, sent } = await refused('menu', 'failed');
     await openSaveMenu(user, '새 뷰로 저장');
     expect(screen.queryByRole('menuitem', { name: '현재 뷰에 저장' })).toBeNull();
     expect(sent()).toEqual([mine.version]);
-  }, TIMEOUT);
-
-  it.each(ROUTES)('today: once a later read brings the copy, the next save goes over it unasked (%s)', async route => {
-    const { user, net, stored, sent, theirs } = await refused(route, 'running');
-    await net.release('list');
-    await save(user, route);
-    expect(question()).toBeNull();
-    expect(sent()).toEqual([mine.version, theirs.version]);
-    expect(stored()).toMatchObject({ version: theirs.version + 1, panels: panelsOf('first', 'trend') });
   }, TIMEOUT);
 
   it.each(CASES)('wanted: nothing says that the changed copy was loaded (%s, read %s)', async (route, read) => {
@@ -268,80 +225,6 @@ describe('case 2: the changed copy is still being read, or could not be read', (
   }, TIMEOUT);
 });
 
-describe('case 3: «save as new view» after a renewal, before the panels of the view are back', () => {
-  async function renewed(read: 'running' | 'failed') {
-    const screenOf = await open();
-    const { net, renew } = screenOf;
-    if (read === 'running') net.hold('list'); else net.offline = true;
-    await renew();
-    await shows();
-    return screenOf;
-  }
-  const copies = (rows: Iterable<unknown>) => ([...rows] as MenuView[]).filter(({ id }) => id !== mine.id && id !== other.id);
-  /** A person's way to a private copy, as far as the screen lets them go. `beforeSubmit` happens while the named dialog is open. */
-  async function saveCopy(user: User, beforeSubmit = async () => {}) {
-    const item = await openSaveMenu(user, '새 뷰로 저장');
-    if (item.getAttribute('aria-disabled') === 'true') { await user.keyboard('{Escape}'); return; }
-    await user.click(item);
-    await settle();
-    const dialog = screen.queryByRole('dialog', { name: '뷰 저장' });
-    if (!dialog) return;
-    await user.type(within(dialog).getByLabelText('뷰 이름'), '복사본');
-    await beforeSubmit();
-    const submit = screen.queryByRole('dialog', { name: '뷰 저장' }) && within(screen.getByRole('dialog', { name: '뷰 저장' })).getByRole('button', { name: '저장' });
-    if (submit) await user.click(submit);
-    await settle();
-  }
-  /** The same with the share step. A step the screen no longer offers ends it. */
-  async function shareCopy(user: User) {
-    const item = await openSaveMenu(user, '새 뷰로 저장');
-    const allowed = item.getAttribute('aria-disabled') !== 'true';
-    await user.keyboard('{Escape}');
-    if (!allowed) return;
-    const picker = await startShare(user, '복사본').catch(() => null);
-    if (picker) await user.click(within(picker).getByRole('button', { name: '공유 대상 저장' }));
-    await settle();
-  }
-  const WAYS = [['private', saveCopy], ['share', shareCopy]] as const;
-  const CASES = WAYS.flatMap(([way, copy]) => (['running', 'failed'] as const).map(read => [way, read, copy] as const));
-
-  it.each(CASES)('today: a new view without the panels is stored (%s, read %s)', async (way, read, copy) => {
-    const { user, store, stored } = await renewed(read);
-    await copy(user);
-    expect(store.calls).toEqual(way === 'share' ? ['save', 'setVisibility'] : ['save']);
-    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: null }]);
-    expect(stored()).toEqual(mine);
-  }, TIMEOUT);
-
-  it('today: a dialog opened too early stores no panels even when they are back on screen before it is sent', async () => {
-    const { user, store, net } = await renewed('running');
-    await saveCopy(user, async () => { await net.release('list'); await shows('first'); });
-    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: null }]);
-  }, TIMEOUT);
-
-  it.each(CASES)('wanted: no new view is ever stored without them (%s, read %s)', async (_way, read, copy) => {
-    const { user, store, net } = await renewed(read);
-    await copy(user);
-    net.offline = false;
-    await net.release('list');
-    for (const made of copies(store.rows.values())) expect(made.panels).toEqual(mine.panels);
-  }, TIMEOUT);
-
-  it('wanted: a dialog opened too early does not store a view without them once they are back', async () => {
-    const { user, store, net } = await renewed('running');
-    await saveCopy(user, async () => { await net.release('list'); await shows('first'); });
-    for (const made of copies(store.rows.values())) expect(made.panels).toEqual(mine.panels);
-  }, TIMEOUT);
-
-  it.each(WAYS)('today and wanted: once the panels are back a new view holds them (%s)', async (_way, copy) => {
-    const { user, store, net } = await renewed('running');
-    await net.release('list');
-    await shows('first');
-    await copy(user);
-    expect(copies(store.rows.values())).toMatchObject([{ name: '복사본', panels: mine.panels }]);
-  }, TIMEOUT);
-});
-
 describe('case 4: a write from before the renewal lands after the list was read', () => {
   const TIMINGS = ['the list was answered', 'the list was read, before its answer'] as const;
   /** «trend» was added and its save sent; the renewed screen has the panels of the older copy, and «trend» is only in the store. */
@@ -365,20 +248,6 @@ describe('case 4: a write from before the renewal lands after the list was read'
     return { ...screenOf, late };
   }
   const CASES = TIMINGS.flatMap(landed => (['lost', 'ok'] as const).map(reply => [landed, reply] as const));
-
-  it.each(CASES)('today: two saves later the chart that only the store holds is gone, unasked (landed after %s, reply %s)', async (landed, reply) => {
-    const { user, sent, stored, late } = await landedLate(landed, reply);
-    expect(told()).toBe('');
-    await save(user);
-    expect(told()).toMatch(LOADED);
-    expect(stored()).toEqual(late);
-    // The screen does not show the copy that it says was loaded.
-    await shows('first', 'table');
-    await save(user);
-    expect(question()).toBeNull();
-    expect(sent()).toEqual([mine.version, mine.version, late.version]);
-    expect(stored()).toMatchObject({ version: late.version + 1, panels: panelsOf('first', 'table') });
-  }, TIMEOUT);
 
   it.each(CASES)('wanted: the chart stays until a question that tells of it is answered (landed after %s, reply %s)', async (landed, reply) => {
     const { user, stored, late } = await landedLate(landed, reply);
@@ -443,14 +312,6 @@ describe('the conditions of the decision', () => {
     return { ...screenOf, third };
   }
 
-  it('1, today: an answer given after a third copy became known is still sent, at the second version', async () => {
-    const { user, sent, stored, third } = await thirdCopy();
-    await answer(user, true);
-    expect(sent()).toEqual([1, 2]);
-    expect(question()).toBeNull();
-    expect(stored()).toEqual(third);
-  }, TIMEOUT);
-
   it('1, wanted: that answer sends nothing, and the question is asked again for the third copy', async () => {
     const { user, sent, stored, third } = await thirdCopy();
     await answer(user, true);
@@ -477,12 +338,6 @@ describe('the conditions of the decision', () => {
   }
   const REASONS = ['다른 Scope', '읽을 수 없는 패널 구성'];
 
-  it('4, today: the question for the newer copy is word for word the earlier one', async () => {
-    const { before, after } = await askedTwice();
-    for (const reason of REASONS) expect(before).toContain(reason);
-    expect(after).toBe(before);
-  }, TIMEOUT);
-
   it('4, wanted: one question tells of the other Scope, the unreadable panels and the changed copy', async () => {
     const { before, after } = await askedTwice();
     for (const reason of REASONS) expect(after).toContain(reason);
@@ -502,14 +357,6 @@ describe('the conditions of the decision', () => {
     await net.release('commit');
     return { ...screenOf, theirs };
   }
-
-  it('5, today: both presses are sent and both are refused', async () => {
-    const { sent, stored, theirs } = await pressedTwice();
-    expect(sent()).toEqual([mine.version, mine.version]);
-    expect(toasts().filter(text => LOADED.test(text ?? ''))).toHaveLength(2);
-    expect(question()).toBeNull();
-    expect(stored()).toEqual(theirs);
-  }, TIMEOUT);
 
   it('5, wanted: the second press is not sent after the first conflicts, and there is one question', async () => {
     const { user, sent, stored, theirs } = await pressedTwice();

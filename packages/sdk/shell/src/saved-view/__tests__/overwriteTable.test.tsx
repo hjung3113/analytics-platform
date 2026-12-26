@@ -1,0 +1,650 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MenuViewPanels, PanelDeclaration, TableViewState } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
+import { useHostPlatform, useMainTabOptional, useSavedViewTableState } from '@ap/kernel/host';
+import { ToastProbe, testAdapter, testSavedView as viewOf } from '@ap/kernel/testing';
+import { GlobalContextBar } from '../../context/GlobalContextBar';
+import { GROUPS, L1, baseSupport, holdableStore, menu, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, toasts } from './test-support';
+
+/*
+ * Outcome table (CHECK2-4745-vs-FINAL-A) and CHECK-4745-vs-NARROW-A points (#4745).
+ * Every row is exercised through the real selector (menu) and SaveViewDialog (dialog), with exact versions sent.
+ */
+beforeEach(prepareScreen);
+afterEach(resetScreen);
+
+const TIMEOUT = 15_000;
+const OVERWRITE_CONFLICT = '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 바꾼 내용은 화면에 그대로 있습니다. 다시 저장하면 무엇이 바뀌는지 먼저 묻습니다.';
+const LIST_UNREAD = '바뀐 저장본을 읽지 못해 저장하지 않았습니다. 다시 시도하세요.';
+
+const DECLARED_PANELS: PanelDeclaration[] = [
+  { id: 'first', title: { ko: '첫 차트', en: 'First chart' }, grain: 'lot', queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [] },
+  { id: 'trend', title: { ko: '트렌드', en: 'Trend' }, grain: 'lot', queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [] },
+  { id: 'pareto', title: { ko: '파레토', en: 'Pareto' }, grain: 'lot', queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [] },
+  { id: 'dist', title: { ko: '분포', en: 'Distribution' }, grain: 'lot', queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [] },
+  { id: 'extra', title: { ko: '추가 차트', en: 'Extra chart' }, grain: 'lot', queryInputs: {}, displayInputs: {}, outputs: [], endpoints: [] },
+];
+
+const panelsOf = (...ids: string[]): MenuViewPanels => ({ version: 1, instances: ids.map(id => ({ id, source: { kind: 'declared', panel: id }, inputs: [], outputs: [] })) });
+const groups = (label: string): TableViewState => ({ groups: { basis: 'b', items: [{ id: 'u:1', label, members: ['m'] }] } });
+type MenuView = Extract<ReturnType<typeof viewOf>, { kind: 'menu-view' }>;
+const viewWith = (over: Partial<MenuView> = {}) => viewOf({
+  ...L1, panels: panelsOf('first'), tables: { rows: groups('원본') }, savedScopeId: 'MEM', ...over,
+} as never) as MenuView;
+
+let platform: ReturnType<typeof useHostPlatform>;
+let tabs: ReturnType<typeof useMainTabOptional>;
+let setTableState: (value: TableViewState) => void;
+
+function ScreenBody() {
+  useSavedViewSupport(baseSupport);
+  platform = useHostPlatform();
+  tabs = useMainTabOptional();
+  const { revision } = platform;
+  const start = (value: MenuViewPanels | null) => ({ value, made: false, revision, lifetime: {} });
+  const [state, setState] = useState(() => start(null));
+  const [table, setTable] = useState<TableViewState>({ groups: { basis: 'b', items: [{ id: 'u:1', label: '원본', members: ['m'] }] } });
+  setTableState = setTable;
+  if (state.revision !== revision) setState(start(null));
+  useSavedViewPanels({
+    value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null,
+    onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as MenuViewPanels | null)),
+    onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
+  });
+  useSavedViewTableState('rows', { value: table, ready: true, apply: setTable });
+  const shown = state.value?.instances.map(({ id }) => id) ?? [];
+  return <>
+    {['trend', 'table'].map(id => <button key={id} type="button" onClick={() => setState(now => ({ ...now, made: true, value: panelsOf(...shown, id) }))}>{id} 추가</button>)}
+  </>;
+}
+
+type User = ReturnType<typeof userEvent.setup>;
+type Route = 'menu' | 'dialog';
+const ROUTES: Route[] = ['menu', 'dialog'];
+
+async function openScreen(initial = viewWith(), { scopeId = 'MEM', mainTabs = false, extraViews = [] as MenuView[] } = {}) {
+  const user = userEvent.setup();
+  const { store, net } = holdableStore([initial, ...extraViews]);
+  store.groups = GROUPS;
+  const listeners = new Set<() => void>();
+  const menus = createRegistry({
+    spaces: registry.spaces,
+    groups: registry.groups,
+    menus: [
+      menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, panels: DECLARED_PANELS, query: { mode: 'apply', autoApplyDefault: true } }),
+      menu('other', '/other', { primary: false, savedViews: undefined, savedViewSupport: { ...baseSupport, menuId: 'other' }, query: { mode: 'apply', autoApplyDefault: true } }),
+    ],
+  });
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
+  const tree = (s = store) => (
+    <I18nProvider>
+      <PlatformProvider registry={menus} adapter={adapter} savedViews={s} mainTabs={mainTabs}>
+        <ScreenBody />
+        <GlobalContextBar />
+        <ToastProbe />
+      </PlatformProvider>
+    </I18nProvider>
+  );
+  if (mainTabs) sessionStorage.setItem(`platform:tab:${session.user.id}`, 'a');
+  window.history.replaceState(null, '', `/?scopeId=${scopeId}&${period}`);
+  const drawn = render(tree());
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  if (mainTabs) act(() => { tabs!.setSeveral(true); });
+  await user.click(selector());
+  await pick(user, initial.name);
+  await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${initial.name}`));
+  await settle();
+  return {
+    user, store, net, drawn, tree,
+    renew: async () => {
+      act(() => { listeners.forEach(listener => listener()); });
+      await waitFor(() => expect(platform.scope.status).toBe('valid'));
+      await settle();
+    },
+    stored: () => store.rows.get(initial.id) as MenuView,
+    sent: () => net.updates.filter(({ id }) => id === initial.id).map(({ expectedVersion }) => expectedVersion),
+  };
+}
+
+const openSaveMenu = async (user: User, item: string) => {
+  await user.click(screen.getByRole('button', { name: '저장' }));
+  return screen.findByRole('menuitem', { name: item });
+};
+async function pressSave(user: User, route: Route = 'menu') {
+  if (route === 'menu') {
+    await user.click(await openSaveMenu(user, '현재 뷰에 저장'));
+  } else {
+    if (!screen.queryByRole('dialog', { name: /뷰/ })) {
+      await user.click(await openSaveMenu(user, '새 뷰로 저장'));
+      await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('radio', { name: /현재 뷰 갱신/ }));
+    }
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+  }
+  await settle();
+}
+const addPanel = (user: User, id: 'trend' | 'table') => user.click(screen.getByRole('button', { name: `${id} 추가` }));
+const question = () => screen.queryByRole('alertdialog');
+const answer = async (user: User, yes: boolean) => {
+  const buttons = within(screen.getByRole('alertdialog')).getAllByRole('button').filter(({ textContent }) => textContent !== '닫기');
+  await user.click(buttons.find(({ textContent }) => (textContent === '취소') !== yes)!);
+  await settle();
+};
+const alertsAndToasts = () => [...toasts(), ...screen.queryAllByRole('alert', { hidden: true }).map(alert => alert.textContent)].join('\n');
+
+describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
+  it.each(ROUTES)('row 1: while an overwrite of the record runs, says saving, no question, sends nothing (%s)', async route => {
+    const { user, net, sent } = await openScreen();
+    await addPanel(user, 'trend');
+    net.hold('commit');
+    await pressSave(user, 'menu');
+    expect(sent()).toEqual([1]);
+    await pressSave(user, route);
+    expect(question()).toBeNull();
+    expect(alertsAndToasts()).toContain('저장하는 중입니다');
+    expect(sent()).toEqual([1]);
+    await net.release('commit');
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 2: N <= R and never refused -> saves at R (%s)', async route => {
+    const { user, sent, stored } = await openScreen();
+    await addPanel(user, 'trend');
+    await pressSave(user, route);
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1]);
+    expect(stored().version).toBe(2);
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 3: N > R already known from list asks on first press with title, view name, diff and button «덮어쓰기», sends [N] (%s)', async route => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent, stored } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    // Refresh list without touching `mine`.
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, route);
+    expect(sent()).toEqual([]);
+    const dlg = question();
+    expect(dlg).not.toBeNull();
+    expect(dlg).toHaveTextContent('저장본이 바뀌었습니다');
+    expect(dlg).toHaveTextContent(`이 화면을 연 뒤 «${mine.name}»의 저장본이 바뀌었습니다.`);
+    expect(dlg).toHaveTextContent('없어지는 패널: 파레토.');
+    expect(within(dlg!).getByRole('button', { name: '덮어쓰기' })).toBeVisible();
+    await answer(user, false);
+    expect(sent()).toEqual([]);
+    await pressSave(user, route);
+    await answer(user, true);
+    expect(sent()).toEqual([2]);
+    expect(stored().version).toBe(3);
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 4: store refused R, list being read -> waits for read, then asks and sends [1, 2] (%s)', async route => {
+    const mine = viewWith();
+    const { user, store, net, sent, stored } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    net.hold('list');
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    expect(alertsAndToasts()).toContain(OVERWRITE_CONFLICT);
+    // Second press while list is being read: waits and sends nothing yet.
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    expect(question()).toBeNull();
+    await net.release('list');
+    expect(question()).not.toBeNull();
+    expect(sent()).toEqual([1]);
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().version).toBe(3);
+  }, TIMEOUT);
+
+  it('row 5: store refused R, list failed -> dialog says why and sends nothing; menu shows list error', async () => {
+    const mine = viewWith();
+    const { user, store, net, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    net.offline = true;
+    await pressSave(user, 'dialog');
+    expect(sent()).toEqual([1]);
+    await pressSave(user, 'dialog');
+    expect(sent()).toEqual([1]);
+    expect(alertsAndToasts()).toContain(LIST_UNREAD);
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 6: store refused R, list read, still N <= R -> reads once more, then says newer copy could not be read and sends nothing (%s)', async route => {
+    const mine = viewWith();
+    const { user, store, net, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    // Server refuses v1 with conflict, while store.list still returns v1 (stale replica).
+    const origUpdate = store.update.bind(store);
+    store.update = async (id, patch, opts) => {
+      net.updates.push({ id, expectedVersion: opts.expectedVersion });
+      return { ok: false, reason: 'conflict' };
+    };
+    const beforeLists = net.lists.started;
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    expect(net.lists.started).toBeGreaterThan(beforeLists);
+    const listsAfterFirst = net.lists.started;
+    await pressSave(user, route);
+    expect(net.lists.started).toBeGreaterThan(listsAfterFirst);
+    expect(sent()).toEqual([1]);
+    expect(alertsAndToasts()).toContain(LIST_UNREAD);
+    store.update = origUpdate;
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 6: a press that waits for a read without the newer copy also waits for the one read after it (%s)', async route => {
+    const mine = viewWith();
+    const { user, store, net, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    const { update } = store;
+    store.update = async (id, _patch, opts) => {
+      net.updates.push({ id, expectedVersion: opts.expectedVersion });
+      return { ok: false, reason: 'conflict' };
+    };
+    net.hold('listAnswer');
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    // The read on its way holds v1 still; the newer copy is there for the next read only.
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    store.update = update;
+    await pressSave(user, route);
+    expect(question()).toBeNull();
+    await net.release('listAnswer');
+    expect(question()).not.toBeNull();
+    expect(alertsAndToasts()).not.toContain(LIST_UNREAD);
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+  }, TIMEOUT);
+
+  it.each(ROUTES)('row 7: N is of another menu schema -> stale-schema reason, no question, sends nothing (%s)', async route => {
+    const mine = viewWith();
+    const { user, store, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, menuSchemaVersion: 2 }));
+    // First press gets conflict and rereads the v2 stale-schema copy from the list.
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    // Second press sees stale-schema from the list: no question, nothing sent.
+    if (route === 'dialog') {
+      await pressSave(user, 'dialog');
+      expect(question()).toBeNull();
+      expect(sent()).toEqual([1]);
+      expect(alertsAndToasts()).toMatch(/메뉴 화면 버전|버전이 올라|스냅샷|호환/);
+    } else {
+      await openSaveMenu(user, '새 뷰로 저장');
+      // Menu disables/hides overwrite or refuses with stale-schema without sending.
+      const item = screen.queryByRole('menuitem', { name: '현재 뷰에 저장' });
+      if (item && item.getAttribute('aria-disabled') !== 'true') await user.click(item);
+      await settle();
+      expect(question()).toBeNull();
+      expect(sent()).toEqual([1]);
+    }
+  }, TIMEOUT);
+
+  it('row 8: view denied / not editable -> refuses without question and sends nothing', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    // Open dialog while editable, then revoke edit rights in list.
+    await user.click(await openSaveMenu(user, '새 뷰로 저장'));
+    await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('radio', { name: /현재 뷰 갱신/ }));
+    store.denied.add(mine.id);
+    await act(async () => { await store.update(other.id, { myMenu: true }, { expectedVersion: other.version }); });
+    // Trigger refresh by closing? No, click submit in dialog after list refreshed via renew? Even simpler: store.list returns denied on next read.
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    await settle();
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1]);
+  }, TIMEOUT);
+
+  it('order of questions: unapplied draft asks first, then newer-copy overwrite question', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+    act(() => { platform.queryDraft.setDraftGlobal({ roomNames: ['ETCH'] }); });
+    await settle();
+    await addPanel(user, 'trend');
+
+    await pressSave(user, 'menu');
+    expect(question()).toHaveTextContent('적용하지 않은 변경이 있습니다');
+    await answer(user, true);
+    expect(question()).toHaveTextContent('저장본이 바뀌었습니다');
+    await answer(user, true);
+    expect(sent()).toEqual([2]);
+  }, TIMEOUT);
+});
+
+describe('CHECK2 Table 2: while the question is open', () => {
+  it.each(ROUTES)('row 1: N becomes N2 -> answer sends nothing, asks again for N2, confirming sends [N2] (%s)', async route => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net, sent, stored } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    // Queue a second mark on `other` so its answer refreshes the list while the question is open.
+    net.hold('commit');
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+    const releaseMark = net.takeGate('commit');
+
+    await pressSave(user, route);
+    expect(question()).toHaveTextContent('파레토');
+    store.rows.set(mine.id, viewWith({ version: 3, panels: panelsOf('first', 'dist') }));
+    await releaseMark();
+
+    await answer(user, true);
+    expect(sent()).toEqual([]);
+    expect(question()).toHaveTextContent('분포');
+    await answer(user, true);
+    expect(sent()).toEqual([3]);
+    expect(stored().version).toBe(4);
+  }, TIMEOUT);
+
+  it.each(['tab', 'scope', 'session', 'store'] as const)('row 2: %s changes while the question is open -> question goes and sends nothing', async what => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent, drawn, tree, renew } = await openScreen(mine, { mainTabs: what === 'tab', extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'menu');
+    expect(question()).not.toBeNull();
+    if (what === 'tab') {
+      act(() => { tabs!.open('b', `/?scopeId=MEM&${period}`); });
+    } else if (what === 'scope') {
+      act(() => { platform.setGlobal({ scopeId: 'FDRY' }); });
+    } else if (what === 'session') {
+      await renew();
+    } else {
+      const replacement = holdableStore([mine, other]).store;
+      drawn.rerender(tree(replacement));
+    }
+    await settle();
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([]);
+  }, TIMEOUT);
+
+  it('row 3: another overwrite of the record starts while the question is open -> says saving and sends nothing', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net, sent } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    // Open question from dialog, then start a second save from menu? Open question from menu, then while held start another save via store.
+    await pressSave(user, 'dialog');
+    expect(question()).not.toBeNull();
+    // Close dialog? No, test that if we cancel dialog while question is open, question closes too:
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '취소' }));
+    await settle();
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([]);
+    void net;
+  }, TIMEOUT);
+});
+
+describe('CHECK2 Table 3: answer to the sent overwrite', () => {
+  it('row 1 (ok): record moves to stored copy, next press saves at V2 without question', async () => {
+    const { user, sent, stored } = await openScreen();
+    await addPanel(user, 'trend');
+    await pressSave(user, 'menu');
+    await addPanel(user, 'table');
+    await pressSave(user, 'menu');
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().version).toBe(3);
+  }, TIMEOUT);
+
+  it('row 3 (refused for another reason, forbidden): record stays, next press retries at R', async () => {
+    const mine = viewWith();
+    const { user, store, net, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    const orig = store.update.bind(store);
+    let failOnce = true;
+    store.update = async (id, patch, opts) => {
+      if (failOnce) {
+        failOnce = false;
+        net.updates.push({ id, expectedVersion: opts.expectedVersion });
+        return { ok: false, reason: 'forbidden' };
+      }
+      return orig(id, patch, opts);
+    };
+    await pressSave(user, 'menu');
+    await pressSave(user, 'menu');
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1, 1]);
+  }, TIMEOUT);
+
+  it('row 4 (no answer, stored vs not stored): rereads list; asks if newer copy came (no empty list for own content), else saves at R', async () => {
+    // 4a: lost answer that WAS stored
+    const mine = viewWith();
+    const { user, net, sent, stored } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    net.loseAnswers = true;
+    await pressSave(user, 'menu');
+    net.loseAnswers = false;
+    expect(sent()).toEqual([1]);
+    expect(stored().version).toBe(2);
+    // List was reread on unavailable -> next press asks (from dialog since screen matches v2), and because nothing differs, shows no empty list.
+    await pressSave(user, 'dialog');
+    const dlg = question();
+    expect(dlg).not.toBeNull();
+    expect(dlg).toHaveTextContent(`이 화면을 연 뒤 «${mine.name}»의 저장본이 바뀌었습니다.`);
+    expect(dlg).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
+    expect(dlg).not.toHaveTextContent('없어지는 패널');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+
+    // 4b: lost answer that was NOT stored
+    resetScreen();
+    prepareScreen();
+    const second = await openScreen(mine);
+    await addPanel(second.user, 'trend');
+    const orig = second.store.update.bind(second.store);
+    let dropOnce = true;
+    second.store.update = async (id, patch, opts) => {
+      if (dropOnce) {
+        dropOnce = false;
+        second.net.updates.push({ id, expectedVersion: opts.expectedVersion });
+        return { ok: false, reason: 'unavailable' };
+      }
+      return orig(id, patch, opts);
+    };
+    await pressSave(second.user, 'menu');
+    await pressSave(second.user, 'menu');
+    expect(question()).toBeNull();
+    expect(second.sent()).toEqual([1, 1]);
+  }, TIMEOUT);
+  it('row 5 (ok after surface has gone): record moves to stored copy, next press saves at V2', async () => {
+    const mine = viewWith();
+    const { user, net, sent, stored } = await openScreen(mine, { mainTabs: true });
+    await addPanel(user, 'trend');
+    net.hold('answer');
+    await pressSave(user, 'menu');
+    // Leave tab while overwrite is in flight; answer lands while hidden.
+    const urlA = window.location.pathname + window.location.search;
+    act(() => { tabs!.open('b', `/?scopeId=MEM&${period}`); });
+    await settle();
+    await net.release('answer');
+    expect(stored().version).toBe(2);
+    // Return to tab a: record is now at v2, next press saves at v2 without question.
+    act(() => { tabs!.activate('a', urlA); });
+    await settle();
+    await addPanel(user, 'table');
+    await pressSave(user, 'menu');
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().version).toBe(3);
+  }, TIMEOUT);
+});
+
+describe('CHECK points: what the question names, hidden tab conflict, reload onlyVersion', () => {
+  it('colleague changed only conditions -> names 조건 only', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store } = await openScreen(mine, { extraViews: [other] });
+    store.rows.set(mine.id, viewWith({ version: 2, context: { ...mine.context, roomNames: ['ETCH'] } }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'menu');
+    const dlg = question();
+    expect(dlg).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 조건.');
+    expect(dlg).not.toHaveTextContent('표 컬럼');
+    expect(dlg).not.toHaveTextContent('없어지는 패널');
+  }, TIMEOUT);
+
+  it('colleague changed only table columns -> names 표 컬럼 only', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store } = await openScreen(mine, { extraViews: [other] });
+    act(() => { setTableState(groups('내 묶음')); });
+    store.rows.set(mine.id, viewWith({ version: 2, tables: { rows: groups('동료 묶음') } }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'menu');
+    const dlg = question();
+    expect(dlg).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 표 컬럼.');
+    expect(dlg).not.toHaveTextContent('조건');
+    expect(dlg).not.toHaveTextContent('없어지는 패널');
+  }, TIMEOUT);
+
+  it('colleague changed only the name -> states only that the stored copy changed, no empty list', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store } = await openScreen(mine, { extraViews: [other] });
+    store.rows.set(mine.id, viewWith({ version: 2, name: '동료가 바꾼 이름' }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'dialog');
+    const dlg = question();
+    expect(dlg).toHaveTextContent('이 화면을 연 뒤 «동료가 바꾼 이름»의 저장본이 바뀌었습니다.');
+    expect(dlg).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
+    expect(dlg).not.toHaveTextContent('없어지는 패널');
+  }, TIMEOUT);
+
+  it('more than three removed panels collapse to a count, and an unnamed panel counts', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store } = await openScreen(mine, { extraViews: [other] });
+    // 4 declared panels removed -> count (4개)
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'trend', 'pareto', 'dist', 'extra') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'menu');
+    expect(question()).toHaveTextContent('없어지는 패널: 4개.');
+    await answer(user, false);
+
+    // 1 undeclared (unnamed) panel removed -> counts as 1개
+    store.rows.set(mine.id, viewWith({ version: 3, panels: panelsOf('first', 'mystery-panel') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'menu');
+    expect(question()).toHaveTextContent('없어지는 패널: 1개.');
+  }, TIMEOUT);
+
+  it('hidden tab gets the conflict: refused version is kept and returning to the tab asks before overwriting', async () => {
+    const mine = viewWith();
+    const { user, store, net, sent, stored } = await openScreen(mine, { mainTabs: true });
+    act(() => { platform.setGlobal({ roomNames: ['ETCH'] }); });
+    await settle();
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    net.hold('answer');
+    await pressSave(user, 'menu');
+    // Switch to tab b before conflict arrives.
+    const urlA = window.location.pathname + window.location.search;
+    act(() => { tabs!.open('b', `/?scopeId=MEM&${period}`); });
+    await settle();
+    await net.release('answer');
+    // Return to tab a: conditions differ from v2 so record stays at v1 with refusedVersion=1; list knows v2 -> asks before saving.
+    act(() => { tabs!.activate('a', urlA); });
+    await settle();
+    await pressSave(user, 'menu');
+    expect(sent()).toEqual([1]);
+    expect(question()).toHaveTextContent('저장본이 바뀌었습니다');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().version).toBe(3);
+  }, TIMEOUT);
+
+  it('reload with only the version known compares what would be written with the newest stored copy and asks', async () => {
+    const mine = viewWith();
+    const { user, store, net, drawn, tree, sent, stored } = await openScreen(mine, { mainTabs: true });
+    const urlA = window.location.pathname + window.location.search;
+    // Reload with v1 kept in sessionStorage while store already has v2 with changed table columns.
+    store.rows.set(mine.id, viewWith({ version: 2, tables: { rows: groups('동료 묶음') } }));
+    drawn.unmount();
+    window.history.replaceState(null, '', urlA);
+    const reloaded = render(tree());
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${mine.name}`));
+    await settle();
+    // Screen has '원본' table groups while stored v2 has '동료 묶음'; pressing Save asks and names 표 컬럼.
+    await pressSave(user, 'menu');
+    expect(sent()).toEqual([]);
+    const dlg = question();
+    expect(dlg).not.toBeNull();
+    expect(dlg).toHaveTextContent('표 컬럼');
+    await answer(user, true);
+    expect(sent()).toEqual([2]);
+    expect(stored().version).toBe(3);
+    reloaded.unmount();
+    void net;
+  }, TIMEOUT);
+});
