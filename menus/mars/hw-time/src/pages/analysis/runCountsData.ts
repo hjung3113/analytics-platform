@@ -1,26 +1,30 @@
 import type { HwTimeMatrixCell } from '../../endpoints';
 
-export type MotionRunCountTotal = { total: number; sumSeconds: number };
+/** `uncounted` is how many expected rows have no counts, so a partial sum cannot pass for the whole. */
+export type MotionRunCountTotal = { total: number; sumSeconds: number; uncounted: number };
 
 /**
- * Adds `total` and `sumSeconds` of one Motion across matrix cells.
- * Returns `null` (never 0) when any cell that should have the Motion lacks counts, or when no cell has the
- * Motion; a counted 0 stays 0.
+ * Adds `total` and `sumSeconds` of one Motion over the rows expected to have it: pass `matrixRows(matrix, modules)` with the
+ * Modules the Motion applies to. A row without a cell or without counts is not counted, which is not 0. Returns `null` when no
+ * row was counted; a counted 0 stays 0.
  */
 export function sumMotionRunCounts(
-  cells: readonly Pick<HwTimeMatrixCell, 'motions' | 'runCounts'>[],
+  rows: readonly { observation: Pick<HwTimeMatrixCell, 'runCounts'> | undefined }[],
   motion: string,
 ): MotionRunCountTotal | null {
-  let counted = false;
   let total = 0;
   let sumSeconds = 0;
-  for (const cell of cells) {
-    if (!Object.hasOwn(cell.motions, motion)) continue;
-    const counts = cell.runCounts?.[motion];
-    if (!counts) return null;
-    counted = true;
+  let uncounted = 0;
+  for (const { observation } of rows) {
+    const byMotion = observation?.runCounts;
+    // Motion IDs come from the server, so an ID such as `constructor` must not read an inherited property.
+    const counts = byMotion && Object.hasOwn(byMotion, motion) ? byMotion[motion] : undefined;
+    if (!counts) {
+      uncounted++;
+      continue;
+    }
     total += counts.total;
     sumSeconds += counts.sumSeconds;
   }
-  return counted ? { total, sumSeconds } : null;
+  return uncounted === rows.length ? null : { total, sumSeconds, uncounted };
 }

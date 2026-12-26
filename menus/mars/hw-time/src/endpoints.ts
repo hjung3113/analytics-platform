@@ -208,13 +208,14 @@ export type HwTimePanelParams = { moduleType?: string; drillModule?: string; dri
 export type HwTimeEquipmentDays = { rows: { equipmentId: string; date: string; judgement: HtmJudgement }[] };
 /**
  * Unsampled cycle counts of one Motion for one equipment × Module cell in the applied period.
- * `total` is the ONE count of this meaning: for equal conditions it equals the sum of `hwTime.motionDays` `count` over all days
+ * `total` is the ONE count of this meaning: for the same applied Context and period, one equipment, Module and Motion, and no
+ * further `verdict`, day or `runId` filter, it equals the sum of `hwTime.motionDays` `count` over all days
  * for that equipment and Motion, and `hwTime.runRows` `total`. `sumSeconds` equals the sum of `hwTime.motionDays` `sumSeconds`
  * over all days; total time is `sumSeconds` and a screen never computes it as average × `total`.
- * `over` and `under` count single cycles judged by the same HTM bounds as the average; an unjudgeable Motion carries `total` and
- * `sumSeconds` only, with no `over` or `under` key.
+ * `over` and `under` count single cycles judged by the same HTM bounds as the average. A judged Motion carries both, 0 included;
+ * an unjudgeable Motion carries neither. A missing key means "not judged" and is never read as 0.
  */
-export type HwTimeRunCount = { total: number; sumSeconds: number; over?: number; under?: number };
+export type HwTimeRunCount = { total: number; sumSeconds: number } & ({ over: number; under: number } | { over?: never; under?: never });
 export type HwTimeMatrixCell = {
   equipmentId: string;
   moduleId: string;
@@ -276,7 +277,7 @@ export type HwTimeRunRow = Pick<HwTimeRunObservation, 'id' | 'equipmentId' | 'mo
  * answers empty like any other measurement read.
  * Shared rule: for equal run params, equipment set and range, the sum of `motionDays` equipment counts over the days in the
  * range equals `runRows.total`, because both read one unsampled run population. Over the full applied period for one equipment,
- * Module and Motion, `hwTime.matrix` `runCounts[motion].total` equals that same count and `runRows.total`, and
+ * Module and Motion, without `verdict`, `date` or `runId`, `hwTime.matrix` `runCounts[motion].total` equals that same count and `runRows.total`, and
  * `runCounts[motion].sumSeconds` equals the sum of `motionDays` `sumSeconds` over all days (total time is `sumSeconds`, never
  * average × `total`).
  */
@@ -287,6 +288,7 @@ export type HwTimeRunSelection = {
 };
 /**
  * Opaque run ID narrowing `hwTime.runRows` to zero or one row inside the same applied population, filters and permission.
+ * An empty or blank string is refused; any other value is compared as given.
  * Never parse `runId` to find the equipment or any other field.
  */
 export type HwTimeRunIdFilter = { runId?: string };
