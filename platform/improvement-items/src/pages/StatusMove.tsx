@@ -1,16 +1,17 @@
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { useMenuAction, useMenuFetch, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { FORWARD, REOPEN, detailEndpoint, itemReopen, itemSetStatus, type Effect, type ItemRow, type Status } from '../endpoints';
 import { moveErrors } from '../model';
 import { useCopy } from '../messages';
 import { ItemStatus } from './parts';
+import { useKnownSaveFailure } from './save-failure';
 function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: () => void }) {
-  const c = useCopy(), uid = useId();
+  const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const statusAction = useMenuAction(itemSetStatus), reopenAction = useMenuAction(itemReopen), latest = useMenuFetch(detailEndpoint);
   const { toast } = usePlatform();
   const [action, setAction] = useState(item.action ?? ''), [actionDate, setDate] = useState(item.actionDate ?? ''), [effect, setEffect] = useState<Effect | ''>(''), [note, setNote] = useState(''), [reason, setReason] = useState('');
-  const [base, setBase] = useState(item), [conflict, setConflict] = useState(false), [reviewing, setReviewing] = useState(false), [reviewed, setReviewed] = useState(false), [message, setMessage] = useState('');
+  const [base, setBase] = useState(item), [conflict, setConflict] = useState(false), [reviewing, setReviewing] = useState(false), [reviewed, setReviewed] = useState(false), [message, setMessage] = useState<ReactNode>('');
   const [missing, setMissing] = useState<string[]>([]), [retry, setRetry] = useState<(() => void) | null>(null);
   const [saveComparison, setSaveComparison] = useState(!!compareLink);
   // Unsaved-edit guard (#1388): any field changed from what the dialog opened with.
@@ -25,7 +26,7 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
   function settle(r: Awaited<ReturnType<typeof statusAction.run>>) {
     if (r.outcome === 'ok') { toast(c.changed); onClose(); return; }
     if (r.outcome === 'conflict') { setConflict(true); setMessage(c.conflict); return; }
-    setMessage(r.outcome === 'unknown' ? c.unknown : r.outcome === 'forbidden' ? c.denied : r.outcome === 'not_found' ? c.notFound : c.failed);
+    setMessage(r.outcome === 'unknown' ? c.unknown : r.outcome === 'forbidden' ? c.denied : r.outcome === 'not_found' ? c.notFound : knownFailure(r) ?? c.failed);
     const retry = r.retry;
     setRetry(retry ? () => () => { void retry().then(settle).catch(() => setMessage(c.failed)); } : null);
   }

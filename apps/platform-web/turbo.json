@@ -16,7 +16,8 @@
         "$TURBO_ROOT$/packages/eqv/assets/observations/**",
         "$TURBO_ROOT$/apps/platform-api/src/server.ts",
         "$TURBO_ROOT$/apps/platform-api/src/composition/*.ts",
-        "$TURBO_ROOT$/apps/platform-api/src/modules/**"
+        "$TURBO_ROOT$/apps/platform-api/src/modules/**",
+        "$TURBO_ROOT$/tooling/sdk/fixtures/out-of-repo-assembly/kit/index.html"
       ]
     },
     "build": {

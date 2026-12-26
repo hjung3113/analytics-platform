@@ -224,27 +224,35 @@ deployment settings intact. Keep each release's bundle beside its snapshot, for 
 `/menu-assembly/<new-tag>/menu-declarations.json`, and select it in `MENU_DECLARATIONS_FILE`; never edit the previous
 bundle in place. Before the service is stopped, the target snapshot, the target bundle and the target backend image must
 match: every endpoint in the snapshot is served by that image or has an `endpoints` row and an `endpointOwners` row in the
-bundle, otherwise the new backend refuses to start (or its id is listed in
-the bundle's `unimplementedEndpoints`). `upgrade.sh` does not check this. Use `python3` on the host for the snapshot preflight. Select
-the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running `upgrade.sh`. Clear any exported
-override when using the env file to select the release. The script checks the
-selected file's numeric `schemaVersion` against the target backend image before stopping the running backend.
-The backend checks the full snapshot, digest and bundle when it starts.
+bundle (or its id is listed in the bundle's `unimplementedEndpoints`). `upgrade.sh` checks this before it stops the running
+backend. Select the target path in `MENU_DECLARATIONS_SNAPSHOT_FILE` in the deployment env file before running
+`upgrade.sh`. Clear any exported override when using the env file to select the release.
 
-**Prepare the endpoint decisions before the stop.** Decide about the endpoints the new backend does not serve in the
-declaration-backed rehearsal of the target release (the "For rollback" paragraph below), before the service is stopped. Do not start the new
-image against the production database to get the list: the check runs only after that start has already synced systems and
-started jobs there. The rehearsal uses its own credentials and targets, never copies of production secret files; the paths
-the bundle names must exist there with rehearsal values. The backend reaches this check only after the database, the OIDC
-discovery and the bundle files are in order, so another error comes first and is fixed first. For each attempt recreate the
-backend, so that the log of the old container is gone, and once it has tried to start read the line that ends in a JSON
-array of the missing ids:
+**Prepare the endpoint decisions before the stop.** `upgrade.sh` runs the target backend image once over the selected bundle
+and snapshot while the old backend still serves. When the server would refuse them, the script stops there, prints the
+server's own message and changes nothing. For endpoints that neither the image nor the bundle serves, that message ends in a
+JSON array of all the missing ids. Decide each one: give it an `endpoints` row and an `endpointOwners` row, or list it in
+`unimplementedEndpoints` only when it is absent on purpose (requests for it are answered with `endpoint_not_implemented`).
+Then run `upgrade.sh` again.
 
-    docker compose -p <project> --env-file <env> -f <compose> up -d --force-recreate backend
-    docker compose -p <project> --env-file <env> -f <compose> logs --no-log-prefix backend 2>&1 | grep -m1 'this server does not serve'
+Compose starts the check as a one-off container of the `backend` service (`run --rm --no-deps`), so exported values and an
+override file (`BK_COMPOSE_OVERRIDE`) count as they do at the start. The container has the backend's own environment, volumes,
+user and working directory, because the same image gets exactly these minutes later. It does not use the
+`networks` that the compose files give the backend: a fixed address of the running backend cannot be used twice. This needs
+Docker Compose 2.24 or later, as `restore.sh` does. The command opens only the bundle and the snapshot and
+connects to nothing, and the running backend container is not touched. A `post_start` hook that an operator added to the
+backend service also runs for the check. An installation without a bundle also starts this container once; it passes, even
+when the target image is older than this check.
 
-Give each id an `endpoints` row and an `endpointOwners` row, or list it in `unimplementedEndpoints` only when it is absent on
-purpose (requests for it are answered with `endpoint_not_implemented`). Carry these decisions over to the production bundle.
+The check, the `:local` tags and the restore pins all use the image ids read once before the check. Without a restore pin
+file the compose files must start `platform-release-backend:local`, written exactly so. When they name another backend image,
+the script stops before the stop, because it would start an image that was not checked. It also refuses the same image
+written as `docker.io/library/…`, because the name must be written exactly.
+
+The check does not judge the database, the OIDC discovery, the storage, the upstreams, the credential files the bundle names, the
+identity key or the Scope settings. The new backend can still refuse to start for one of those. "The menu check could not
+run" means that nothing was judged: Compose cannot resolve the configuration or start the container, or a bundle is set and
+the target image is older than this check. The script stops before the service is stopped then too.
 
 For rollback, select the previous snapshot and the previous bundle in the env file together with the previous backend, migrate and web images
 (or the previous restore pins). The previous image may refuse the new snapshot or bundle: a server
@@ -292,22 +300,23 @@ The nested backup still records the containers' images, so preloaded `:local` ta
    pin file that does not name the installed images: `up -d` with it runs the images of that file whatever `:local` names, so another
    release would start on this database, and leaving the file out is no way either
    ([why](#starting-a-restored-installation)). Use only the `docker start`, or go back as the script prints.
-4. Moves the new backend, migrate and web images onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
+4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
-5. `up -d`, then waits for `/health/ready` 200. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
+5. `up -d --no-build`, then waits for `/health/ready` 200. The start does not build images, so a `pull_policy: build` in the
+   compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
    stops, but the stack stays **up**: backend and edge run on the new images over the migrated database
    (`restart: unless-stopped`) and may still become ready and take writes. Before starting a restore, stop them:
    `docker compose -p <project> --env-file <env> -f <compose> stop backend edge` (printed with the script's values).
    If `up -d` itself fails or is interrupted (an unhealthy backend makes it fail, because edge waits for it), the stack may be up fully,
    in part or not at all: the script asks docker and prints which of backend and edge run (a restarting one counts), and that stop
-   command when one does. To go on with the new release, correct the cause, then run the `up -d` it prints; with a pin file, which
+   command when one does. To go on with the new release, correct the cause, then run the `up -d --no-build` it prints; with a pin file, which
    still names the previous images, or when the backend [was not running](#the-backend-was-not-running-when-the-script-started)
    at the start, it prints to run `upgrade.sh` again with the same arguments instead.
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
-migrate and web images (the pin file's existence and these ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d`. After
+migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d --no-build`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
 with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag); a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
@@ -343,12 +352,12 @@ always about the volumes you are about to start:
    were in use before. Put back the pin file that was in place when you left these volumes. If their last upgrade is case 2, do
    not switch.
 2. **Their last upgrade is not settled, or new images were started without `upgrade.sh`.** An upgrade is settled when it has
-   replaced the pin file (without one: printed `UPGRADE OK`, or the `up -d` it printed to go on ended without an error and backend and edge were ready after it), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
-   started without `upgrade.sh` are settled the same way. A run that ended before its line `running the migrate job` did
+   replaced the pin file (without one: printed `UPGRADE OK`, or the `up -d --no-build` it printed to go on ended without an error and backend and edge were ready after it), or when the way back it printed was taken on these volumes and the backend was ready after it. New images
+   started without `upgrade.sh` are settled by a later run of `upgrade.sh` that is itself settled in this sense. A run that ended before its line `running the migrate job` did
    not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
-     again with the same arguments (or the `up -d` it printed to go on), or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
+     again with the same arguments (or the `up -d --no-build` it printed to go on), or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
    - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Go back
      with the backups of these volumes, [newest first](#the-backend-was-not-running-when-the-script-started). When the images come
@@ -428,7 +437,9 @@ that the backup holds a pair that can start. When they differ it refuses:
   release's pair before `up -d`, the new release's pair before `upgrade.sh`
   ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
-*Restore a backup taken before the first upgrade.* Nothing to do by hand: its version matches the previous images.
+*Restore a backup taken before the first upgrade.* Its version matches the previous images, so there is no number to put back.
+`restore.sh` starts that previous backend: with a declaration bundle, select the previous release's snapshot and bundle first
+([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
 *Restore a backup taken from an installation that was rolled back.* Its journal is newer than its backend, after any release
 and not only this one, so `restore.sh` refuses the previous migrate image. Give it the migrate image of the release that was

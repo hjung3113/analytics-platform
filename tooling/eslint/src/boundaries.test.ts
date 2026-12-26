@@ -733,6 +733,7 @@ const rows: Row[] = [
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { x } from '@ap/http-adapter';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/scripts/menu-declaration-snapshot.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
+  { file: 'apps/platform-web/scripts/__tests__/menu-declaration-snapshot.test.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: '' },
   { file: 'apps/platform-web/src/x.ts', code: `import { menuDeclarationSnapshotPlugin } from '@ap/contracts/build';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `import { bootstrapHttpAdapter } from '@ap/http-adapter';`, rule: '' },
   { file: 'apps/platform-web/src/real/http-assembly.tsx', code: `const m = await import('@ap/http-adapter');`, rule: '' },

@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
 # Production preflight (#1266 b1b): static check of the env file for docker-compose.production.yml. No network,
-# no Docker in standalone mode. Prints one line per problem; exits 1 if any, 2 on usage.
-# upgrade.sh uses --snapshot-only to compare against the actual target backend image.
+# no Docker. Prints one line per problem; exits 1 if any, 2 on usage. It does not judge the menu bundle against the
+# snapshot: the server does at its start, and upgrade.sh before the stop (bk_menu_check in scripts/backup/lib.sh).
 set -u
 
 env_file="${1:-}"
 usage() {
-  echo "usage: production-preflight.sh <env-file> [--snapshot-only <backend-image> <compose-dir>]" >&2
+  echo "usage: production-preflight.sh <env-file>" >&2
   exit 2
 }
 [ -f "$env_file" ] || usage
-if [ "$#" -ne 1 ]; then
-  [ "$#" -eq 4 ] && [ "$2" = --snapshot-only ] && [ -n "$3" ] && [ -n "$4" ] || usage
-fi
+[ "$#" -eq 1 ] || usage
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 demo_file="$here/../../.env.release.example"
-backend_image="${3:-}"
-compose_dir="${4:-$here/../..}"
+compose_dir="$here/../.."
 
 # Strict dotenv reader that mirrors what `docker compose --env-file` consumes for the forms accepted here, so the
 # checks below see the value Compose will use. Values are data, never sourced or executed. Accepted: KEY=value,
@@ -119,18 +116,9 @@ menu_val_of() {
 }
 
 check_snapshot() {
-  # Standalone preflight is for the release of this checkout.
+  # The snapshot version of the release of this checkout.
   local assembly_dir="$1" expected=2 cpath
   menu_file_ok MENU_DECLARATIONS_SNAPSHOT_FILE /menu-assembly "$assembly_dir" || return
-  if [ -n "$backend_image" ]; then
-    # Read the target image's own constant without starting its server or mounting deployment data.
-    if ! expected="$(docker run --rm --pull never --network none --memory 128m --entrypoint node "$backend_image" \
-      --input-type=module -e 'import { MENU_SNAPSHOT_SCHEMA_VERSION } from "./dist/modules/menu-dispatch/menu-snapshot.js"; console.log(MENU_SNAPSHOT_SCHEMA_VERSION);')" \
-      || ! [[ "$expected" =~ ^[1-9][0-9]*$ ]]; then
-      fail "could not determine the menu snapshot schemaVersion accepted by $backend_image"
-      return
-    fi
-  fi
   if ! command -v python3 >/dev/null 2>&1; then
     fail "python3 is required to check MENU_DECLARATIONS_SNAPSHOT_FILE"
     return
@@ -149,14 +137,6 @@ PYTHON
     fail "MENU_DECLARATIONS_SNAPSHOT_FILE must be JSON with numeric schemaVersion $expected (rebuild and stage the snapshot for the target release)"
   fi
 }
-
-if [ -n "$backend_image" ]; then
-  if [ -n "$(menu_val_of MENU_DECLARATIONS_FILE)" ]; then
-    check_snapshot "$(host_dir MENU_ASSEMBLY_DIR ./menu-assembly)"
-  fi
-  [ "$problems" -eq 0 ]
-  exit $?
-fi
 
 secret_ok() { # name
   local name="$1" val demo

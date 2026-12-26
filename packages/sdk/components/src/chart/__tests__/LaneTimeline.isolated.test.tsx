@@ -199,7 +199,8 @@ it('packs title, subtitle and controls into one header row and keeps only bounda
   expect(header.querySelector('h3')!.textContent).toBe('Timeline');
   expect(header.querySelector('p')!.textContent).toBe('Intervals');
   expect(header).toContainElement(screen.getByRole('button', { name: '확대' }).closest('[role=toolbar]'));
-  expect(screen.getByText(/^시작 미확인 · 종료 미확인$/)).toBeVisible();
+  expect(screen.getByText('시작 미확인')).toBeVisible();
+  expect(screen.getByText('종료 미확인')).toBeVisible();
   for (const help of screen.getAllByText(/Ctrl\/⌘ \+ 휠: 확대/)) expect(help).toHaveClass('sr-only');
   fireEvent.focus(screen.getByRole('button', { name: '조작 방법' }));
   expect(await screen.findByRole('tooltip')).toHaveTextContent('끌기: 이동');

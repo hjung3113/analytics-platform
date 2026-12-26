@@ -1,9 +1,12 @@
 import type { ReactElement } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
+import { useI18n, useMessages } from '@ap/kernel';
 import { itemAt } from '../../itemAt';
+import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisChartProps } from '../AnalysisChart';
 import type { ChartSeries } from '../AnalysisChartFrame';
+import { FrameLegend } from '../FrameLegend';
 import { LaneTimeline } from '../LaneTimeline';
 import { OrderedIntervalTrack } from '../OrderedIntervalTrack';
 import { SmallMultiplesGrid } from '../SmallMultiplesGrid';
@@ -396,6 +399,77 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
     ['OrderedIntervalTrack', <OrderedIntervalTrack ariaLabel="Track" domain={[0, 10]} lanes={[{ laneKey: 'a', label: 'A' }]} states={{ ok: { label: '완료', colorToken: 'chart-series-1' } }} items={[{ id: 'i', laneKey: 'a', orderStart: 1, state: 'ok', label: 'Item', carryover: true } as never, { id: 'p', laneKey: 'a', orderStart: 3, kind: 'point', state: 'ok', label: 'Pt' } as never]} />],
     ['SmallMultiplesGrid with bounds + absent', <SmallMultiplesGrid title="Tiles" unit="ea" series={[{ id: 't0', label: 'Tile 0', points: [{ x: T0, y: 1 }, { x: T1, y: null }], bounds: new Map([[T0, { upper: 5, lower: 0 }]]) }]} />],
   ];
+
+  /** Px of the gaps that an element's own classes set, across and down. */
+  const gapsOf = (element: Element) => {
+    const px = (axis: 'x' | 'y') => element.className.match(new RegExp(`(?:^|\\s)gap-(?:${axis}-)?([\\d.]+)(?=\\s|$)`))?.[1];
+    return { across: Number(px('x')) * 4, down: Number(px('y')) * 4 };
+  };
+  /** The nearest element around an entry that lays entries out. */
+  const rowOf = (item: Element): Element => {
+    const row = itemAt([item.parentElement], 0)!;
+    return /(^|\s)(flex-wrap|grid)(\s|$)/.test(row.className) ? row : rowOf(row);
+  };
+  const lane = (edges: object, more: object = {}) => <LaneTimeline ariaLabel="Lanes" lanes={[{ id: 'a', label: 'A', segments: [{ id: 'x', start: 0, end: 100, ...edges }] }]} {...more} />;
+  const spacedCharts: [string, ReactElement][] = [
+    ...legendCharts,
+    ['Bars with an empty place', frame('ea', { series: [over(NAMES.slice(0, 2), [1, null], { kind: 'bar' }), over(NAMES.slice(0, 1), [1], { id: 'b', kind: 'bar' })] })],
+    ['Threshold heatmap (full)', kind('ea', heatmap([1, 2, null, 4, 5, 6], { scale: { type: 'threshold', breaks: [2, 4], labels: ['Low', 'Mid', 'High'] } }), { chrome: 'full' })],
+    ['Histogram with status (full)', kind('', { ...histogram, binStatus: () => ({ tone: 'warning', label: 'Late' }) } as Spec, { chrome: 'full' })],
+    ['LaneTimeline', lane({ startBoundary: 'orphan', endBoundary: 'open' }, { densityInstants: [10, 20] })],
+  ];
+  const expectOneSpacing = () => {
+    const samples = [...document.querySelectorAll('[data-legend-sample]')];
+    expect(samples.length).toBeGreaterThan(0);
+    for (const sample of samples) {
+      const item = sample.parentElement!;
+      expect(gapsOf(item).across, item.outerHTML).toBe(4);
+      expect(gapsOf(rowOf(item)), rowOf(item).className).toEqual({ across: 12, down: 4 });
+    }
+  };
+  it.each(spacedCharts)('%s: 4px from mark to text, 12px between entries, 4px between lines', async (_, chart) => {
+    await mount(chart, SIZE);
+    expectOneSpacing();
+  });
+  it('a full heatmap with nothing but the key of a missing value has one legend line, and no gap above it', async () => {
+    await mount(kind('', { kind: 'heatmap', categories: [], xLabels: ['A'], yLabels: ['Row'], cells: [{ x: 'A', y: 'Row', value: null }] } as Spec, { chrome: 'full' }), SIZE);
+    const row = rowOf(document.querySelector('[data-legend-sample]')!.parentElement!);
+    expect(row).toHaveTextContent('미측정');
+    expect(row.parentElement!.children).toHaveLength(1);
+  });
+  it.each([2, 5])('two periods of %d series keep the same spacing', async count => {
+    const many = Array.from({ length: count }, (_, i) => over(TIMES, [1, 2, 3, 4], { id: `s${i}`, name: `S${i}` }));
+    // The comparison needs a host, so the legend is mounted with what the Frame gives it.
+    const Periods = () => <FrameLegend legend chrome="full" side={false} compact={false} horizontal={false} unitParts={[]} unitReserved={false} ownUnitOf={() => ''}
+      visibleIds={null} hidden={new Set()} toggleSeries={() => {}} allSeries={many} series={many} compareSeries={many.map(s => ({ ...s, id: `p${s.id}` }))} showPeriodGroups
+      currentPeriodId="now" previousPeriodId="before" bounds={undefined} absent={[]} statusLegend={[]} plotCategoryValueMarks={undefined} showMinMax={false}
+      t={useI18n().t} m={useMessages(COMPONENTS_MESSAGES)} />;
+    await mount(<Periods />, SIZE);
+    expect(legend()!.querySelectorAll('[role="group"]')).toHaveLength(2);
+    for (const grid of legend()!.querySelectorAll('[data-period-legend-grid]')) expect(gapsOf(grid)).toEqual({ across: 12, down: 4 });
+    expectOneSpacing();
+  });
+  it('the whole entry of a series switches it', async () => {
+    await mount(frame('ea', { series: [series([1, 2, 3])] }), SIZE);
+    const box = screen.getByRole('checkbox', { name: 'Runs' });
+    const entry = box.closest('label')!;
+    expect(entry).toContainElement(entry.querySelector('[data-legend-sample]'));
+    act(() => { entry.click(); });
+    expect(box).not.toBeChecked();
+  });
+
+  /** Each boundary key of the lane: its mark and its words. */
+  const boundaryKeys = () => [...document.querySelectorAll('[data-legend-sample]')].map(sample => [sample.getAttribute('data-legend-sample'), sample.parentElement!.textContent]);
+  it.each<[string, object, string[][]]>([
+    ['no boundary', {}, []],
+    ['an open end', { endBoundary: 'open' }, [['open-end', '종료 미확인']]],
+    ['an unknown start', { startBoundary: 'orphan' }, [['carryover', '시작 미확인']]],
+    ['both', { startBoundary: 'orphan', endBoundary: 'open' }, [['carryover', '시작 미확인'], ['open-end', '종료 미확인']]],
+  ])('a lane with %s has a key for each boundary it draws', async (_, edges, keys) => {
+    await mount(lane(edges), SIZE);
+    expect(boundaryKeys()).toEqual(keys);
+    if (keys.length === 0) expect(document.querySelector('header')!.nextElementSibling).toHaveClass('sr-only');
+  });
 
   it.each(legendCharts)('%s uses unified 12px/24px legend samples and 12px text', async (_, chart) => {
     await mount(chart, SIZE);
