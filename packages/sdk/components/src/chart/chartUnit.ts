@@ -2,7 +2,7 @@ import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { ROW_LABEL_MIN, rowLabelGutter } from './analysisChartGeometry';
-import { MIN_LABEL_TEXT } from './chartRowGroups';
+import { GUTTER_ROOM, MIN_LABEL_TEXT, rowGroup, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { CANVAS_INSET, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
 import { bareLabel, bareUnit, leastUnitWidth, ownUnit, unitWidth, withUnit } from './chartUnitText';
 
@@ -117,9 +117,15 @@ function startGapOf(min: number): number {
   return TICK_CLEARANCE + Math.ceil(first / 2);
 }
 
+/** Px that names of these texts take at least, up to a short word: a narrower chart cuts them no further. */
+const leastNameRoom = (names: readonly string[]) => names.reduce((least, name) => Math.min(least, leastUnitWidth(name)), MIN_LABEL_TEXT);
+/** Px that the two columns of grouped rows, their names and their gaps, take at least. */
+export const leastGroupGutter = (groups: ChartRowGroups, categories: readonly string[]) =>
+  GUTTER_ROOM + leastNameRoom(categories.map(x => rowLabel(groups, x))) + leastNameRoom(categories.map(x => rowGroup(groups, x)));
+
 export type FrameUnitPlaces = { places: readonly UnitPlace[]; startGap: number };
 /** The value axes of a Frame chart and, on a horizontal one, how far before the axis its name ends. */
-export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, rowLabelWidth, narrowsRows, min }: {
+export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, rowLabelWidth, groupGutter, rowLabels, min }: {
   unit: string;
   rightUnit?: string;
   horizontal: boolean;
@@ -127,19 +133,22 @@ export function frameUnitPlaces({ unit, rightUnit, horizontal, lanes, rowPitch, 
   lanes: boolean;
   rowPitch?: number;
   rowLabelWidth?: 'auto' | number;
-  /** Row groups or declared row labels narrow the column of names with the chart. */
-  narrowsRows?: 'groups' | 'labels';
+  /** Grouped rows only: the least width of their two columns, `leastGroupGutter`. */
+  groupGutter?: number;
+  /** Declared row labels narrow the column of names with the chart. */
+  rowLabels?: boolean;
   /** How far below 0 the data reaches, drawn or not. */
   min: number;
 }): FrameUnitPlaces {
   const startGap = horizontal && !lanes && bareUnit(unit) ? startGapOf(min) : 0;
   let room = VERTICAL_ROOM;
   if (lanes) room = 0;
-  else if (horizontal && rowPitch === undefined && narrowsRows !== 'groups') room = VERTICAL_ROOM + ROW_NAME_MARGIN - startGap;
+  else if (horizontal && groupGutter !== undefined) room = groupGutter - startGap;
+  else if (horizontal && rowPitch === undefined) room = VERTICAL_ROOM + ROW_NAME_MARGIN - startGap;
   else if (horizontal) {
     // A column as wide as its names, or one that gives way in a narrow chart, promises only its least width.
     const least = rowLabelWidth === 'auto' ? ROW_LABEL_MIN : rowLabelGutter(rowLabelWidth, []);
-    room = Math.min(least, narrowsRows === 'groups' ? ROW_LABEL_MIN : narrowsRows === 'labels' ? MIN_LABEL_TEXT : Infinity) - startGap;
+    room = Math.min(least, rowLabels ? MIN_LABEL_TEXT : Infinity) - startGap;
   }
   return {
     places: placeUnits([{ unit, room }, ...(rightUnit === undefined ? [] : [{ unit: rightUnit, room: VERTICAL_ROOM, right: true }])]),
@@ -161,6 +170,5 @@ export function rowValueAxisName(name: string, startGap: number) {
 export function rankedUnitAxis({ unit, left, names, min }: { unit: string; left: number; names: readonly string[]; min: number }): UnitAxis & { startGap: number } {
   if (!bareUnit(unit)) return { unit, room: 0, startGap: 0 };
   const startGap = startGapOf(min);
-  const shortest = names.reduce((least, name) => Math.min(least, leastUnitWidth(name)), MIN_LABEL_TEXT);
-  return { unit, room: left + shortest + ROW_NAME_MARGIN - startGap, startGap };
+  return { unit, room: left + leastNameRoom(names) + ROW_NAME_MARGIN - startGap, startGap };
 }

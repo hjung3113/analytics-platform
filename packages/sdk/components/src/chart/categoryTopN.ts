@@ -2,7 +2,7 @@ import { formatText, type Lang } from '@ap/kernel';
 import { canClientSum, type Reaggregation } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { ChartSeries } from './AnalysisChartFrame';
-import { isNotApplicable } from './chartApplicability';
+import { isNotApplicable, type ProjectedSeries } from './chartApplicability';
 import { chartDiagnostic } from './chartRows';
 
 /** Opt-in ranking for category charts. The remainder, when shown, is an extra row. */
@@ -77,14 +77,17 @@ export function projectCategoryBars(categories: string[], series: ChartSeries[],
     while (taken.has(key)) key += '~';
     other = { key, label: otherLabel(lang), groupLabel: otherGroupLabel(lang, remainder.length) };
   }
-  const displayed = columns.map(({ series: s, values }) => {
+  const displayed = columns.map(({ series: s, values }): ProjectedSeries => {
     const points: ChartSeries['points'] = kept.map(x => [x, values.get(x) ?? null]);
-    if (!other) return { ...s, points };
+    const noRecord = new Set(kept.filter(x => !values.has(x)));
+    if (other && remainder.every(x => !values.has(x))) noRecord.add(other.key);
+    const projected = { ...s, points, ...(noRecord.size ? { noRecord } : {}) };
+    if (!other) return projected;
     points.push([other.key, sumCategoryValues(remainder, x => values.get(x))]);
-    if (!s.notApplicable?.size) return { ...s, points };
+    if (!s.notApplicable?.size) return projected;
     const notApplicable = new Set(kept.filter(x => s.notApplicable?.has(x)));
     if (remainder.every(x => isNotApplicable(s, x, values.get(x)))) notApplicable.add(other.key);
-    return { ...s, points, notApplicable };
+    return { ...projected, notApplicable };
   });
   return { categories: other ? [...kept, other.key] : kept, displayed, other, realCategories: kept };
 }

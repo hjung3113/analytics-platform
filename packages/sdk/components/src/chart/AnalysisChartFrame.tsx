@@ -5,12 +5,13 @@ import type { ChartTrust } from '../state/trustFormat';
 import { DeclaredQueryPanelContext, QueryPanelContentContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { NextAnalysisActionButton, NextAnalysisItems, OpenBesideMenu, type DirectNextAnalysisAction } from './NextAnalysisItems';
 import { NextAnalysisRowsDrawer, type NextAnalysisRows } from './NextAnalysisRowsDrawer';
-import { toMs, unknownLabel, warnMissingChartUnit } from './analysisChartShared';
+import { toMs, warnMissingChartUnit } from './analysisChartShared';
 import { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemTooltipDetail } from './chartText';
 import { ChartUnitLine } from './ChartUnitLine';
-import { bareLabel, bareUnit, frameUnitPlaces, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
-import { isNotApplicable } from './chartApplicability';
+import { bareLabel, bareUnit, frameUnitPlaces, leastGroupGutter, seriesUnits, unitLineText, unitTexts, valueWithUnit, withUnit } from './chartUnit';
+import { absentLabel, absentStates, absentValueText, isNotApplicable, lineSlots } from './chartApplicability';
+import { pointTimeText } from './chartTimeLabels';
 import { itemAt, lastAt } from '../itemAt';
 import { BrushIcon, ChartNoAxesColumn, Eye, GitCompare, MessageSquarePlus, RotateCcw, ZoomIn, ZoomOut, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -699,7 +700,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const statusLegend = useMemo(() => distinctStatuses([...statuses.values()]), [statuses]);
   const statusEnabled = !!p.pointStatus && displayed.length > 0;
   const resolvedStatus = (point: ChartPoint) => statuses.get(chartPointKey(point));
-  const labelOf = (x: string) => groupedRowText(rowGroups, x);
+  const labelOf = (x: string) => xType === 'time' ? pointTimeText(x) : groupedRowText(rowGroups, x);
   const categoryTableLabel = (x: string) => x === categoryOther?.key ? categoryOther.groupLabel : rowLabel(rowGroups, x);
   const timeBounds = useMemo(() => (xType === 'time' ? timeBoundaries(heldSeries, global.from, global.to) : []), [xType, heldSeries, global.from, global.to]);
   const frameOutput = useFrameSelectionOutput({
@@ -829,7 +830,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (!series) return undefined;
     const axis = percent ? { valueFormat: plotFormat, unit: SHARE_UNIT } : { valueFormat: fmtOf(series), unit: unitOf(series) };
     return {
-      category: tooltipRowName(x) ?? x,
+      category: tooltipRowName(x) ?? labelOf(x),
       detail: itemTooltipDetail(series.name, value, axis),
     };
   };
@@ -846,7 +847,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     const text = plotRowLabels.byCategory.get(x);
     return text === undefined ? undefined : `${plotRowLabels.name}: ${text}`;
   };
-  const renderValues = { plotFormat, formatBound, rightFormat, itemText, axisApplicability, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
+  const absentText = (seriesId: string, x: string) => absentValueText(displayed.find(series => series.id === seriesId), x, lang);
+  const renderValues = { plotFormat, formatBound, rightFormat, itemText, axisApplicability, absentText, tooltipSeriesUnit, tooltipRowName, tooltipRowLabel };
   // Option callbacks read live values only from this ref instead of capturing render data.
   const live = useRef<{ renderValues: typeof renderValues; axisTooltip: AxisTooltip | undefined }>({ renderValues, axisTooltip: undefined });
   useLayoutEffect(() => { live.current.renderValues = renderValues; });
@@ -855,6 +857,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const rightValueFormat = useCallback((v: number) => live.current.renderValues.rightFormat(v), []);
   const liveItemText = useCallback((seriesId: string, x: string, value: number) => live.current.renderValues.itemText(seriesId, x, value), []);
   const liveAxisApplicability = useCallback(() => live.current.renderValues.axisApplicability, []);
+  const liveAbsentText = useCallback((seriesId: string, x: string) => live.current.renderValues.absentText(seriesId, x), []);
   const liveTooltipSeriesUnit = useCallback((seriesId: string) => live.current.renderValues.tooltipSeriesUnit(seriesId), []);
   const liveTooltipRowName = useCallback((category: string) => live.current.renderValues.tooltipRowName(category), []);
   const liveTooltipRowLabel = useCallback((category: string) => live.current.renderValues.tooltipRowLabel(category), []);
@@ -1085,11 +1088,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     series: allSeries, stacked: !!stacked,
     others: [...markDeclaration?.byCategory.values() ?? [], ...referenceValues(rawReferences, 'x', { bandExtent: 'required' })],
   }) : 0, [horizontal, percent, allSeries, stacked, markDeclaration, rawReferences]);
+  const groupGutter = useMemo(() => rowGroups && leastGroupGutter(rowGroups, allSeries.flatMap(s => s.points.map(([x]) => x))), [rowGroups, allSeries]);
   const pictureShown = panelShown && !plotEmpty && allSeries.length > 0;
   const unitPlaces = useMemo(() => pictureShown ? frameUnitPlaces({
     unit, rightUnit: rightActive ? rightUnit : undefined, horizontal, lanes: drawsLanes, rowPitch, rowLabelWidth,
-    narrowsRows: rowGroups ? 'groups' : rowLabelDeclaration ? 'labels' : undefined, min: valueMin,
-  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, rowGroups, rowLabelDeclaration, valueMin]);
+    groupGutter, rowLabels: !!rowLabelDeclaration, min: valueMin,
+  }) : undefined, [pictureShown, unit, rightActive, rightUnit, horizontal, drawsLanes, rowPitch, rowLabelWidth, groupGutter, rowLabelDeclaration, valueMin]);
   // Where the legend is not in the picture, the line also names each drawn series whose unit its axis does not say. Its row is kept for
   // every declared one, so hiding a series never moves the plot.
   const legendShown = p.legend !== false && chrome !== 'minimal';
@@ -1106,7 +1110,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     // A root `data-theme` change re-resolves them too (#2723).
     void engineMounted; void themeRevision; void fontGeneration;
     return buildChartOption({
-      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, timeAxisLayout, textWidths, brushMode, selection: bandSelection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, totalRoomText, segmentText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
+      bounds: boundsProp, boundLabels, rowGroups, statuses, emphasisFocus: p.emphasisFocus, highlightedValues: p.highlightedValues, displayed: plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, categoryOther: plotOther, zoom, timeAxisLayout, textWidths, brushMode, selection: bandSelection, directRange: directEnabled, markContinuity: p.markContinuity, annotations: drawnAnnotations, noteSpans, noteLevels, timeExtent, chartWidth: optionWidth, tickRoom, referenceMarks, categoryValueMarks: plotCategoryValueMarks, rowLabels: plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipText: itemTooltipMode ? liveItemText : undefined, axisApplicability: liveAxisApplicability, absentText: liveAbsentText, axisTooltip: liveAxisTooltip, rowPitch, rowLabelWidth: horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, totals: plotTotals, totalText, totalRoomText, segmentText, rightAxis: rightAxisOption, yFit, axisBreak, ...(zoomOnly ? {} : { selectedPointKeys, selectedPointText, exactPointOutline }),
       barStackMeta,
       rowAxisFontSize,
       tooltipSeriesUnit: liveTooltipSeriesUnit,
@@ -1115,7 +1119,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
       tooltipRowLabel: liveTooltipRowLabel,
       palette: resolveChartPalette(plotSeries),
     });
-  }, [plotEmpty, panelShown, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, timeAxisLayout, textWidths, brushMode, bandSelection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, totalRoomText, segmentText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration]);
+  }, [plotEmpty, panelShown, boundsProp, boundLabels, rowGroups, statuses, p.emphasisFocus, p.highlightedValues, plotSeries, reservedSeriesIds, percent, negativeShares, emptyLabels, previousIds, xType, horizontal, categories, plotOther, zoom, timeAxisLayout, textWidths, brushMode, bandSelection, directEnabled, p.markContinuity, drawnAnnotations, noteSpans, noteLevels, timeExtent, optionWidth, tickRoom, referenceMarks, plotCategoryValueMarks, plotRowLabels, emptyCategoryLabel, unit, unitPlaces, declaresBars, lang, stacked, explicitStack, areaFill, valueFormat, boundFormat, itemTooltipMode, liveItemText, liveAxisApplicability, liveAbsentText, liveAxisTooltip, rowPitch, horizontalOptions?.rowLabelWidth, activeCategory, startAlign, extremes, valueLabels, totalUnit, plotTotals, totalText, totalRoomText, segmentText, rightAxisOption, yFit, axisBreak, selectedPointKeys, selectedPointText, exactPointOutline, barStackMeta, liveTooltipSeriesUnit, liveTooltipRowName, liveTooltipRowLabel, zoomOnly, engineMounted, themeRevision, rowAxisFontSize, fontGeneration]);
   useLayoutEffect(() => {
     if (plotEmpty) {
       chart.current = null;
@@ -1365,10 +1369,12 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
 
   const legendMarks = plotCategoryValueMarks?.byCategory.size ? plotCategoryValueMarks : undefined;
   const showMinMax = !!extremes?.size;
+  // The whole of the data given, not the zoomed part of it.
+  const absent = useMemo(() => horizontal || plotEmpty ? [] : absentStates(lineSlots(displayed)), [horizontal, plotEmpty, displayed]);
   const frameLegend = <FrameLegend legend={p.legend} chrome={chrome} side={p.legendPlacement === 'side'} compact={compact} horizontal={horizontal}
     unitParts={chrome === 'minimal' ? [] : unitParts} unitReserved={chrome !== 'minimal' && unitReserved} ownUnitOf={ownUnitOf} visibleIds={visibleIds} hidden={hidden} toggleSeries={toggleSeries}
     allSeries={allSeries} series={heldSeries} compareSeries={heldCompareSeries} showPeriodGroups={showPeriodGroups}
-    currentPeriodId={currentPeriodId} previousPeriodId={previousPeriodId} bounds={bounds} statusLegend={statusLegend}
+    currentPeriodId={currentPeriodId} previousPeriodId={previousPeriodId} bounds={bounds} absent={absent} statusLegend={statusLegend}
     plotCategoryValueMarks={legendMarks} showMinMax={showMinMax} t={t} m={m} />;
 
   // min-w-0: the plot canvas owns a fixed px width; without it that width becomes the card's min-content and a
@@ -1738,7 +1744,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         const { point, series } = entry;
         const itemText = itemPointText(entry);
         if (itemText) return itemText;
-        const value = point.value === null ? unknownLabel(lang) : valueWithUnit(fmtOf(series)(point.value), unitOf(series));
+        const value = point.value === null ? absentLabel('null', lang) : valueWithUnit(fmtOf(series)(point.value), unitOf(series));
         return `${labelOf(point.x)} · ${series.name} · ${value}`;
       }).join(' / ')}
     </p>}
@@ -1746,7 +1752,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     {rows && <FrameTable rows={rows} titleId={!plotEmpty && roundedParts ? `${titleId} ${roundingNoteId}` : titleId} rowGroups={rowGroups} xType={xType} fmt={fmt} visible={visible}
       columnName={columnName} totals={totals} totalName={totalName} unit={unit} bounds={bounds} statusEnabled={statusEnabled}
       categoryValueMarks={categoryValueMarks} rowLabels={rowLabels} categoryTableLabel={categoryTableLabel} tableFormat={tableFormat}
-      emptyLabels={emptyLabels} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
+      emptyLabels={emptyLabels} absentText={(seriesId, x) => absentValueText(rawTableSeries.find(series => series.id === seriesId), x, lang)} formatTotal={formatTotal} formatBound={formatBound} missingText={missingText} statusParts={statusParts} formatMark={formatMark} m={m}
       pointSelection={p.markSelection && !priorResult ? { pointKeys, selectedPointKeys, choosePoint } : undefined} />}
 
     {canExport && !host.inPlatform && <span role="status" className={host.status ? 'px-2 text-xs text-text-muted' : 'sr-only'}>{host.status}</span>}

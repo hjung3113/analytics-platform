@@ -256,8 +256,10 @@ export const COMPONENTS_MESSAGES = {
   fsApply: { ko: '적용', en: 'Apply' },
   // Chart
   chartDescription: { ko: '차트 설명', en: 'Chart description' },
+  /** A name that is not known, never a value. */
   chartUnknown: { ko: '미확인', en: 'Unknown' },
-  chartHeatmapNotMeasured: { ko: '미측정', en: 'Not measured' },
+  /** A value that is null. A slot without a record says `chartNoData`. */
+  chartNotMeasured: { ko: '미측정', en: 'Not measured' },
   chartNotApplicable: { ko: '해당 없음', en: 'Not applicable' },
   chartSelection: { ko: '선택', en: 'Selection' },
   chartMissingTotal: { ko: '{items} 미측정', en: '{items} not measured' },
@@ -288,25 +290,25 @@ export const COMPONENTS_MESSAGES = {
   chartCurrentBounds: { ko: '현재 기간 기준 · {bounds}', en: 'Current period bounds · {bounds}' },
   chartBoundRange: { ko: '기준 범위', en: 'Bound range' },
   chartScatterCategorySummary: {
-    ko: '{total}개 점 · {unknown}개 미확인 · {legend} · {xLabel} · {yLabel}',
-    en: '{total} points · {unknown} unknown · {legend} · {xLabel} · {yLabel}',
+    ko: '{total}개 점 · {unknown}개 미측정 · {legend} · {xLabel} · {yLabel}',
+    en: '{total} points · {unknown} not measured · {legend} · {xLabel} · {yLabel}',
   },
   chartScatterGroupCount: { ko: '묶음 {count}개', en: 'groups: {count}' },
   chartScatterSummary: {
-    ko: '{total}개 점 · {unknown}개 미확인 · {legend} · {xLabel} · {yLabel}',
-    en: '{total} points · {unknown} unknown · {legend} · {xLabel} · {yLabel}',
+    ko: '{total}개 점 · {unknown}개 미측정 · {legend} · {xLabel} · {yLabel}',
+    en: '{total} points · {unknown} not measured · {legend} · {xLabel} · {yLabel}',
   },
   chartGroup: { ko: '그룹', en: 'Group' },
   chartNone: { ko: '없음', en: 'None' },
   chartMedian: { ko: '중앙값', en: 'Median' },
   chartOutliers: { ko: '이상치', en: 'Outliers' },
   chartBoxSummaryTukey: {
-    ko: '{groups}개 그룹 · {unknown}개 미확인 · 수염: 1.5×IQR',
-    en: '{groups} groups · {unknown} unknown · Whiskers: 1.5×IQR',
+    ko: '{groups}개 그룹 · {unknown}개 미측정 · 수염: 1.5×IQR',
+    en: '{groups} groups · {unknown} not measured · Whiskers: 1.5×IQR',
   },
   chartBoxSummaryMinMax: {
-    ko: '{groups}개 그룹 · {unknown}개 미확인 · 수염: 최소–최대',
-    en: '{groups} groups · {unknown} unknown · Whiskers: min–max',
+    ko: '{groups}개 그룹 · {unknown}개 미측정 · 수염: 최소–최대',
+    en: '{groups} groups · {unknown} not measured · Whiskers: min–max',
   },
   chartParetoItems: { ko: '{count}개 항목', en: '{count} items' },
   chartParetoItemsGrouped: { ko: '원본 {count}개 항목(화면 {shown}행, 나머지 {other})', en: '{count} source items ({shown} rows shown, rest in {other})' },
@@ -317,11 +319,9 @@ export const COMPONENTS_MESSAGES = {
   },
   chartCumulativePct: { ko: '누적 %', en: 'Cumulative %' },
   chartHeatmapSummary: {
-    ko: '{cells}칸 · {missing}칸 비어 있음 · {unknown}칸 {nullLabel}',
-    en: '{cells} cells · {missing} missing · {unknown} {nullLabel}',
+    ko: '{cells}칸 · {missing}칸 데이터 없음 · {unknown}칸 {nullLabel}',
+    en: '{cells} cells · {missing} no data · {unknown} {nullLabel}',
   },
-  /** The table's word for a declared column or row without a cell: the one `chartHeatmapSummary` counts missing cells with. */
-  chartHeatmapEmpty: { ko: '비어 있음', en: 'Missing' },
   chartHeatmapEmptyColumns: { ko: '칸이 없는 열 {count}개', en: 'Columns without cells: {count}' },
   chartHeatmapEmptyRows: { ko: '칸이 없는 행 {count}개', en: 'Rows without cells: {count}' },
   chartDonutSummary: { ko: '{count}개 항목 · 합계 {total}', en: '{count} slices · Total {total}' },
@@ -524,15 +524,6 @@ export const COMPONENTS_MESSAGES = {
   laneInteractionHelpBrush: {
     ko: 'Ctrl/⌘ + 휠: 확대 · 끌기: 이동 · 구간 선택을 켠 뒤 끌기 / Shift+←→ · 방향키: 탐색 · Enter: 선택 · Escape: 해제',
     en: 'Ctrl/⌘ + wheel: Zoom · Drag: Pan · Turn on range selection, then drag / Shift+arrows · Arrows: Navigate · Enter: Select · Escape: Clear',
-  },
-  laneAccessibleHelpBrush: {
-    ko: 'Ctrl/⌘ + 휠: 확대 · 끌기: 이동 · 구간 선택을 켠 뒤 끌기 / Shift+←→ · 방향키: 탐색 · Enter: 선택 · Escape: 해제 · 시작 미확인 · 종료 미확인',
-    en: 'Ctrl/⌘ + wheel: Zoom · Drag: Pan · Turn on range selection, then drag / Shift+arrows · Arrows: Navigate · Enter: Select · Escape: Clear · Start unknown · End unknown',
-  },
-  laneBoundaryHelp: { ko: '시작 미확인 · 종료 미확인', en: 'Start unknown · End unknown' },
-  laneAccessibleHelp: {
-    ko: 'Ctrl/⌘ + 휠: 확대 · 끌기: 이동 · 방향키: 탐색 · Enter: 선택 · Escape: 해제 · 시작 미확인 · 종료 미확인',
-    en: 'Ctrl/⌘ + wheel: Zoom · Drag: Pan · Arrows: Navigate · Enter: Select · Escape: Clear · Start unknown · End unknown',
   },
   laneHowToInteract: { ko: '조작 방법', en: 'How to interact' },
   laneZoomIn: { ko: '확대', en: 'Zoom in' },

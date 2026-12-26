@@ -50,6 +50,8 @@ const MARKER_KIND_KEY = {
   partial: 'intervalPartialBoundary',
 } as const;
 
+const hasOpenEnd = (item: OrderedTrackItem) => item.kind !== 'point' && item.orderEnd === undefined;
+
 /** Consumer-declared order intervals. No pairing, timestamp sorting or domain interpretation. */
 export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
   return <OrderedIntervalTrackSource key={props.sourceKey} {...props} />;
@@ -103,6 +105,12 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     () => (overCap ? [] : validOrderedItems(sourceItems)),
     [sourceItems, overCap],
   );
+  /** The special marks that some item of the data has. */
+  const keysInData = useMemo(() => ({
+    point: data.some((item) => item.kind === 'point'),
+    openEnd: data.some(hasOpenEnd),
+    carryover: data.some((item) => item.carryover),
+  }), [data]);
   const visible = useMemo(
     () =>
       visibleOrderedItems(
@@ -215,7 +223,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
 
   const laneLabel = (item: OrderedTrackItem) => props.lanes.find((lane) => lane.laneKey === item.laneKey)?.label ?? '';
   function itemReasons(item: OrderedTrackItem, exclude: readonly string[]) {
-    const open = item.kind !== 'point' && item.orderEnd === undefined;
+    const open = hasOpenEnd(item);
     const reasons: string[] = [];
     if (item.kind === 'point') reasons.push(m('intervalPointEvent'));
     if (open) reasons.push(m('laneEndUnknown'));
@@ -486,20 +494,20 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
               {state.label}
             </span>
           ))}
-          <span className="inline-flex items-center gap-1">
+          {keysInData.point && <span className="inline-flex items-center gap-1">
             <svg viewBox="0 0 8 8" className="size-2 fill-chart-no-data stroke-text-secondary" strokeWidth="1" aria-hidden="true">
               <path d="M4 1 7 4 4 7 1 4Z" />
             </svg>
             {m('intervalPointEvent')}
-          </span>
-          <span className="inline-flex items-center gap-1">
+          </span>}
+          {keysInData.openEnd && <span className="inline-flex items-center gap-1">
             <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
               <path d="M0 1H9V11H0Z" className="fill-chart-no-data" />
               <path d="M10 0V12" className="stroke-text-secondary" strokeDasharray="2 2" />
             </svg>
             {m('intervalEndUnknownIncomplete')}
-          </span>
-          <span className="inline-flex items-center gap-1">
+          </span>}
+          {keysInData.carryover && <span className="inline-flex items-center gap-1">
             <svg
               viewBox="0 0 8 8"
               fill="none"
@@ -509,7 +517,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
               <path d="m5 1-3 3 3 3" />
             </svg>
             {m('intervalBoundaryCarryoverIncomplete')}
-          </span>
+          </span>}
         </div>
       )}
       {notice && (

@@ -16,7 +16,7 @@ import { itemAt } from '../itemAt';
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
   rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, unit, bounds, statusEnabled,
-  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, formatTotal, formatBound, missingText, statusParts, formatMark, m, pointSelection,
+  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, absentText, formatTotal, formatBound, missingText, statusParts, formatMark, m, pointSelection,
 }: {
   rows: readonly (readonly [string, readonly (number | string | null)[]])[];
   titleId: string;
@@ -36,6 +36,8 @@ export function FrameTable({
   categoryTableLabel: (x: string) => string;
   tableFormat: (series: ChartSeries) => (value: number) => string;
   emptyLabels: TableProjection['emptyLabels'];
+  /** What stands for a value the series does not have at `x`. */
+  absentText: (seriesId: string, x: string) => string;
   /** Writes a row total, without the marker of a partial one. */
   formatTotal: (total: RowTotal) => string;
   /** Writes a declared bound. */
@@ -56,7 +58,7 @@ export function FrameTable({
         <>{rowGroups && <td className="px-3 py-1">{rowGroup(rowGroups, x)}</td>}<td className="px-3 py-1">{xType === 'time' ? fmt(x) : categoryTableLabel(x)}</td></>
         {values.map((v, i) => {
           const series = itemAt(visible, i);
-          const text = typeof v === 'number' ? tableFormat(series)(v) : v ?? emptyLabels?.get(x) ?? '—';
+          const text = typeof v === 'number' ? tableFormat(series)(v) : v ?? emptyLabels?.get(x) ?? absentText(series.id, x);
           const point = { seriesId: series.id, x, value: typeof v === 'number' ? v : null };
           const key = chartPointKey(point);
           const selectable = pointSelection?.pointKeys.has(key);

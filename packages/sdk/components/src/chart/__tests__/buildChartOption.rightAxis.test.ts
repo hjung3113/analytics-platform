@@ -33,7 +33,7 @@ describe('right value axis (#1657)', () => {
     expect(o.tooltip.valueFormatter(3)).toBe('3 s');
     const right = o.series.find(s => s.id === 'b')!.tooltip!.valueFormatter;
     expect(right(3)).toBe('3! %');
-    expect(right(null)).toBe('Unknown');
+    expect(right(null)).toBe('Not measured');
   });
 
   it('leaves reference lines on the left axis and makes room on the right', () => {

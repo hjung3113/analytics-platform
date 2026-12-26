@@ -89,7 +89,7 @@ export function ChartLegendLabel({ name, children = name }: { name: string; chil
 }
 
 /** Internal standard-chrome layout. Full/minimal retain their original plot tree. */
-export function ChartLegendLayout({ enabled, keys: named = true, placement = 'bottom', legend, caption, fill, floor, fitted, children }: { enabled: boolean; /** false = no series keys (`legend={false}`): what is left (a hint, the caption) is plain text, not a focusable 범례 group. */ keys?: boolean; fill?: boolean; /** Frame only (#2869): the row is at least as tall as its contents, so a plot with its own floor is never clipped; the plot is size-contained and the side keys have no height of their own, so neither feeds that height. */ floor?: boolean; /** Fitted donut (#2933): the side keys take the row's height without adding to it, also where the row's height is not set. Keys above or below the ring give way down to one line, and the row keeps the ring (112px) and that line (24px, padding included), so no line under it is drawn over them (#4557). */ fitted?: boolean; placement?: ChartChromeOptions['legendPlacement']; legend: ReactNode; caption?: ReactNode; children: ReactNode }) {
+export function ChartLegendLayout({ enabled, row = true, keys: named = true, placement = 'top', legend, caption, fill, floor, fitted, children }: { enabled: boolean; /** false = the legend has nothing to say, so it takes no place. The plot keeps its element, because keys come and go with the data. */ row?: boolean; /** false = no series keys (`legend={false}`): what is left (a hint, the caption) is plain text, not a focusable 범례 group. */ keys?: boolean; fill?: boolean; /** Frame only (#2869): the row is at least as tall as its contents, so a plot with its own floor is never clipped; the plot is size-contained and the side keys have no height of their own, so neither feeds that height. */ floor?: boolean; /** Fitted donut (#2933): the side keys take the row's height without adding to it, also where the row's height is not set. Keys above or below the ring give way down to one line, and the row keeps the ring (112px) and that line (24px, padding included), so no line under it is drawn over them (#4557). */ fitted?: boolean; placement?: ChartChromeOptions['legendPlacement']; legend: ReactNode; caption?: ReactNode; children: ReactNode }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   if (!enabled) return <>{children}</>;
   const side = placement === 'side';
@@ -107,9 +107,9 @@ export function ChartLegendLayout({ enabled, keys: named = true, placement = 'bo
   // before. Items never shrink vertically; the list scrolls.
   const keys = side ? <div data-testid="chart-side-legend" className={cn('flex w-max min-w-32 max-w-[min(14rem,40%)] shrink-0 flex-col', fill && 'h-0 min-h-full')}>{list}</div> : list;
   return <div data-testid="chart-legend-layout" data-legend-placement={placement} className={cn('flex min-w-0 flex-1', floor ? 'min-h-min' : fitted && !side ? 'min-h-34' : 'min-h-0', fill && 'basis-0 overflow-hidden', side ? 'flex-row' : 'flex-col')}>
-    {placement === 'top' && keys}
+    {row && placement === 'top' && keys}
     {side ? <div className="flex min-h-0 min-w-0 flex-1 flex-col">{children}</div> : children}
-    {placement !== 'top' && keys}
+    {row && placement !== 'top' && keys}
   </div>;
 }
 

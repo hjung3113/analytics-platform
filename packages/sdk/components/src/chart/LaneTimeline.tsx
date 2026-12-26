@@ -95,6 +95,11 @@ export function LaneTimeline(props: LaneTimelineProps) {
   const [unavailable, setUnavailable] = useState(false);
   const markUnavailable = useCallback(() => setUnavailable(true), []);
   const model = useMemo(() => prepareLanes(props.lanes, props.densityInstants ?? noInstants), [props.lanes, props.densityInstants]);
+  /** The boundary marks that some interval of the data has. */
+  const boundaryKeys = useMemo(() => boundaryNotes({
+    startBoundary: model.flat.some(({ segment }) => segment.startBoundary === 'orphan') ? 'orphan' : undefined,
+    endBoundary: model.flat.some(({ segment }) => segment.endBoundary === 'open') ? 'open' : undefined,
+  }, lang), [model, lang]);
   const generation = useChartFontGeneration({ enabled: true });
   const labels = useSameValue(model.lanes.map(lane => lane.label));
   const shown = useShownInputs({ labels, generation });
@@ -217,8 +222,8 @@ export function LaneTimeline(props: LaneTimelineProps) {
         </>} />}
         {exportGate.allowed && <ImageActionStatus text={exportGate.status} />}
       </>} />
-    <p className={props.quiet ? 'sr-only' : 'px-4 py-2 text-text-secondary'}>{m('laneBoundaryHelp')}</p>
-    <p id={helpId} className="sr-only">{m(brushOn ? 'laneAccessibleHelpBrush' : 'laneAccessibleHelp')}</p>
+    {boundaryKeys.length > 0 && <p className={props.quiet ? 'sr-only' : 'px-4 py-2 text-text-secondary'}>{boundaryKeys.join(' · ')}</p>}
+    <p id={helpId} className="sr-only">{m(brushOn ? 'laneInteractionHelpBrush' : 'laneInteractionHelp')}</p>
     {unavailable ? <ChartUnavailable /> : (
     <div className="scrollbar-panel overflow-x-auto">
       <div className="min-w-[352px]">

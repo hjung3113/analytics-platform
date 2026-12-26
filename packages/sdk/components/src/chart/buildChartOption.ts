@@ -2,7 +2,7 @@ import { format, type EChartsCoreOption } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { isNotApplicable } from './chartApplicability';
+import { absentLabel, absentValueText, isNotApplicable } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
 import { boundSeries, boundText, projectChartBounds, type ChartBounds, type ChartBoundLabels } from './chartBounds';
@@ -11,7 +11,8 @@ import { noteLabelWidths, selectionLabelRow } from './annotationLayout';
 import { rowSelectionLabel } from './rowSelectionLabel';
 import { selectionBand } from './selectionBand';
 import { GRID_BOTTOM, GRID_TOP, rowAxisLabelWidth, rowLabelGutter, SHARE_MAX } from './analysisChartGeometry';
-import { toMs, unknownLabel } from './analysisChartShared';
+import { toMs } from './analysisChartShared';
+import { pointTimeText } from './chartTimeLabels';
 import { itemAt, lastAt } from '../itemAt';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { chartPointKey, statusBorderColor, statusMarker, statusText, type ChartStatus } from './chartStatus';
@@ -22,7 +23,7 @@ import { groupedRowText, MIN_LABEL_TEXT, MIN_PLOT_WIDTH, rowGroupLayout, rowGrou
 import { emptyCategoryLabels, emptyCategorySeries } from './chartEmptyCategories';
 import { helperSeriesId } from './helperSeriesId';
 import type { AxisTooltip, AxisTooltipRow } from './chartAxisTooltip';
-import { axisName, bareUnit, frameUnitPlaces, ownUnit, rowValueAxisName, unitTexts, valueWithUnit, type FrameUnitPlaces } from './chartUnit';
+import { axisName, bareUnit, frameUnitPlaces, leastGroupGutter, ownUnit, rowValueAxisName, unitTexts, valueWithUnit, type FrameUnitPlaces } from './chartUnit';
 import type { Selection } from './useChartRange';
 import { laneLayout, type LaneLayout, type SeriesExtremes } from './chartLanes';
 import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont, axisBreakGraphic, barRadius, chartAxisFontSize, chartFontFamily, chartMarkFontSize, CHART_MARKS, lineSymbolShown, MIN_MAX_DASH, MIN_MAX_OUTLINE_WIDTH, MIN_MAX_TOKENS, rangeBandFill, selectionRing } from './chartMarks';
@@ -175,6 +176,8 @@ export type ChartOptionInput = {
   itemTooltipText?: (seriesId: string, x: string, value: number) => { category: string; detail: string } | undefined;
   /** Axis mode reads membership from the current projection even when the installed drawing is retained. */
   axisApplicability?: () => ReadonlyMap<string, ReadonlySet<string>>;
+  /** Live reader: what stands for a value the series does not have at `x`. */
+  absentText?: (seriesId: string, x: string) => string;
   /** Horizontal only. Set = row-pitch viewport: the frame scrolls the plot, so category zoom is off (one viewport model, 06 §16). */
   rowPitch?: number;
   /** Row-pitch plain rows only. Category-label gutter: absent = `ROW_LABEL_GUTTER`, a number = that width (px), 'auto' = the longest label, capped at `ROW_LABEL_GUTTER`. */
@@ -396,7 +399,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const hasVisibleCategoryMark = categoryMarks && [...categoryMarks.byCategory].some(([x, value]) => Number.isFinite(value) && inWindow(x));
   const { places: unitPlaces, startGap } = i.unitPlaces ?? frameUnitPlaces({
     unit: i.unit, rightUnit: i.rightAxis?.unit, horizontal, lanes: lanes !== null, rowPitch: i.rowPitch, rowLabelWidth: i.rowLabelWidth,
-    narrowsRows: groups ? 'groups' : i.rowLabels ? 'labels' : undefined, min: horizontal ? lowestValue({ series: i.displayed, stacked: !!i.stacked, others: [markMin, ...valueReferences] }) : 0,
+    groupGutter: groups && leastGroupGutter(groups, categories), rowLabels: !!i.rowLabels, min: horizontal ? lowestValue({ series: i.displayed, stacked: !!i.stacked, others: [markMin, ...valueReferences] }) : 0,
   });
   const { names: [leftUnit = '', rightUnit = ''] } = unitTexts(unitPlaces, lang);
   const valueAxisName = i.percent || hasVisibleCategoryMark || hasValueOn('left') ? leftUnit : '';
@@ -558,9 +561,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const notApplicableText = formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
   /** The line that names the series lines an axis tooltip left out (#3499), in the axis-label colour (secondary text, as captions read). */
   const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
-  /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); the unknown label without one. */
-  function seriesTooltipValue(s: ChartSeries, v: number | null | undefined) {
-    if (v == null || !Number.isFinite(v)) return unknownLabel(lang);
+  /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); why it is absent without one. */
+  function seriesTooltipValue(s: ChartSeries, v: number | null | undefined, x?: string) {
+    if (v == null || !Number.isFinite(v)) return x === undefined ? absentLabel('null', lang) : i.absentText?.(s.id, x) ?? absentValueText(s, x, lang);
     const right = i.rightAxis && s.axis === 'right' ? i.rightAxis : null;
     const axis = right ?? i;
     const unit = i.tooltipSeriesUnit ? i.tooltipSeriesUnit(s.id) : s.unit?.trim();
@@ -588,7 +591,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const [x, y] = point;
       category ??= x;
       const value = y === null && isAbsent(s, x) ? notApplicableText
-        : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y);
+        : (y === null ? emptyLabels?.get(x) : undefined) ?? seriesTooltipValue(s, y, x);
       const status = statuses.get(chartPointKey({ seriesId: s.id, x }));
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, v => valueWithUnit((i.boundFormat ?? i.valueFormat)(v), i.unit))}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
@@ -619,7 +622,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     const axisLabel = items.find(p => p.axisValueLabel !== undefined)?.axisValueLabel;
     let header: string | undefined;
     if (category !== undefined) {
-      const label = tooltipRowName(category) ?? axisLabel ?? category;
+      const label = tooltipRowName(category) ?? axisLabel ?? (xType === 'time' ? pointTimeText(category) : category);
       header = escapeHtml(label);
     }
     const layout = i.axisTooltip?.();
@@ -665,7 +668,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         position: (point: [number, number], _params: unknown, dom: HTMLElement, _rect: unknown, sizes: { contentSize: [number, number] }) =>
           i.axisTooltip?.()?.position(point, sizes.contentSize, dom),
       } : {}),
-      valueFormatter: (v: number | null) => (v === null || v === undefined ? unknownLabel(lang) : valueWithUnit(i.valueFormat(v), i.unit)),
+      valueFormatter: (v: number | null) => (v === null || v === undefined ? absentLabel('null', lang) : valueWithUnit(i.valueFormat(v), i.unit)),
     },
     // Lane mode: ticks sit at scale intervals and cannot mark lane starts, so the numbers and the unit go; lane names are drawn by the overlay's markLine.
     xAxis: lanes ? { type: 'value', min: 0, max: lanes.span || undefined, axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } }

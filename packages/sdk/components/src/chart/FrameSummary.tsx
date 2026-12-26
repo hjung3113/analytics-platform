@@ -103,7 +103,7 @@ export function FrameSummary({
     {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, readBound) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, readBound) })}</p>}
     {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">
-      {selectedSeries.name}: {m('chartMin')} {selectedExtremes.min.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · {m('chartMax')} {selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
+      {selectedSeries.name}: {m('chartMin')} {xType === 'time' ? labelOf(selectedExtremes.min.x) : selectedExtremes.min.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.min.value), unitOf(selectedSeries))} · {m('chartMax')} {xType === 'time' ? labelOf(selectedExtremes.max.x) : selectedExtremes.max.x} {valueWithUnit(fmtOf(selectedSeries)(selectedExtremes.max.value), unitOf(selectedSeries))}
     </p>}
     {selection && <div data-reveal-x className="flex flex-wrap items-start gap-2 py-0.5">
       {/* Its basis is the longest item's full line: the stats move to a second line first, then the actions, then a line wraps in place (#4522). */}

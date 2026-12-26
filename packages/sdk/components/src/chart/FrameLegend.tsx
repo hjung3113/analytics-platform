@@ -2,6 +2,8 @@ import { usePanelPreview } from '../workspace/panelPreview';
 import type { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
+import { AbsentKey } from './AbsentKey';
+import type { AbsentState } from './chartApplicability';
 import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
 import { ChartLegendLabel } from './analysisChartFrameParts';
 import { linePattern } from './buildChartOption';
@@ -20,7 +22,7 @@ function svgDasharray(pattern: ReturnType<typeof linePattern>): string | undefin
 
 export function FrameLegend({
   legend, chrome, side, compact, horizontal, unitParts, unitReserved, ownUnitOf, visibleIds, hidden, toggleSeries, allSeries, series,
-  compareSeries, showPeriodGroups, currentPeriodId, previousPeriodId, bounds, statusLegend,
+  compareSeries, showPeriodGroups, currentPeriodId, previousPeriodId, bounds, absent, statusLegend,
   plotCategoryValueMarks, showMinMax, t, m,
 }: {
   legend: boolean | undefined;
@@ -45,6 +47,8 @@ export function FrameLegend({
   currentPeriodId: string;
   previousPeriodId: string;
   bounds: BoundProjection | undefined;
+  /** Why a drawn line stops. */
+  absent: readonly AbsentState[];
   statusLegend: ChartStatus[];
   plotCategoryValueMarks: { byCategory: ReadonlyMap<string, number>; label: string } | undefined;
   showMinMax: boolean;
@@ -115,6 +119,7 @@ export function FrameLegend({
         </> : allSeries.map(s => renderLegendSeries(s, false))}
         <ChartBoundsLegend bounds={bounds} />
         <ChartStatusLegend statuses={statusLegend} />
+        <AbsentKey states={absent} compact={compact} />
       </>}
       {categoryValueMarkLegend}
       {minMaxLegend}
@@ -124,7 +129,7 @@ export function FrameLegend({
         {renderPeriodLegendGroup(currentPeriodId, t('currentPeriod'), series, false)}
         {renderPeriodLegendGroup(previousPeriodId, t('previousPeriod'), compareSeries ?? [], true)}
       </> : allSeries.map(series => renderLegendSeries(series, false))}
-      <ChartBoundsLegend bounds={bounds} singleLine /><ChartStatusLegend statuses={statusLegend} singleLine />
+      <ChartBoundsLegend bounds={bounds} singleLine /><ChartStatusLegend statuses={statusLegend} singleLine /><AbsentKey states={absent} />
     </>}{categoryValueMarkLegend}{minMaxLegend}
   </>;
 }

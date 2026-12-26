@@ -192,7 +192,7 @@ exports[`box plot 1`] = `
     { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
     {
       data: [ [ 1, 0.5 ] ],
-      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
       tooltip: { show: false },
@@ -211,10 +211,10 @@ exports[`box plot 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 0 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
         {
@@ -232,14 +232,14 @@ exports[`box plot 1`] = `
         },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',
@@ -311,7 +311,7 @@ exports[`box plot: selection and marks 1`] = `
     { data: [ { value: [ 0, 1.5 ] }, { value: [ 2, 3.123 ] } ], itemStyle: { color: 'rgb(255,255,255)' }, symbol: 'rect', symbolSize: [ 24, 2 ], type: 'scatter', z: 3 },
     {
       data: [ [ 1, 0.5 ] ],
-      label: { color: 'rgb(55,65,81)', formatter: '미확인', position: 'inside', show: true },
+      label: { color: 'rgb(55,65,81)', formatter: '미측정', position: 'inside', show: true },
       silent: true,
       symbolSize: 0,
       tooltip: { show: false },
@@ -330,10 +330,10 @@ exports[`box plot: selection and marks 1`] = `
           args: [ { dataIndex: 0, seriesIndex: 0 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+        { args: [ { dataIndex: 1, seriesIndex: 0 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
         {
           args: [ { dataIndex: 2, seriesIndex: 0 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 3, seriesIndex: 0 } ], result: '' },
         {
@@ -351,14 +351,14 @@ exports[`box plot: selection and marks 1`] = `
         },
         {
           args: [ { dataIndex: 1, seriesIndex: 2 } ],
-          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미확인 · 이상치: 없음'
+          result: '그룹: Synthetic unit with a very long name that no narrow panel can print whole · Min: 1.0 min · Q1: 2.0 min · 중앙값: 3.1 min · Q3: 4.0 min · Max: 5.0 min · n: 미측정 · 이상치: 없음'
         },
         { args: [ { dataIndex: 2, seriesIndex: 2 } ], result: '' },
         {
           args: [ { dataIndex: 0, seriesIndex: 3 } ],
           result: '그룹: A · Min: -2.0 min · Q1: 0.0 min · 중앙값: 1.5 min · Q3: 4.0 min · Max: 9.0 min · n: 40 · 이상치: -7.3 min; 14.0 min'
         },
-        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' }
+        { args: [ { dataIndex: 1, seriesIndex: 3 } ], result: '그룹: None · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' }
       ]
     },
     renderMode: 'html',

@@ -68,7 +68,7 @@ describe('one number text per chart (#4578)', () => {
     const shares = ['28.0%', '33.9%', '24.5%', '13.6%'];
     shares.forEach((share, i) => { expect(tooltip(i)).toContain(share); });
     expect(container).toHaveTextContent('Item 0 · 28.0 · 28.0%');
-    expect(container.querySelector('.pointer-events-none')).toHaveTextContent('100.0');
+    expect(screen.getByTestId('donut-centre')).toHaveTextContent('100.0');
     const table = openTable();
     expect(column(table, 1)).toEqual(['28.0', '33.9', '24.5', '13.6']);
     expect(column(table, 2)).toEqual(shares.map(share => share.slice(0, -1)));

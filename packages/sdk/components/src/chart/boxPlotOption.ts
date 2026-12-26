@@ -1,6 +1,7 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { seriesColors as fills, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
 import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
 import { chartDiagnostic, unique } from './chartRows';
 import { chartPrecision, valueText, valueWriter, WHOLE } from './chartNumbers';
@@ -26,9 +27,9 @@ function validStats(stats: BoxStats, mode: BoxPlotSpec['whisker']) {
 }
 
 export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindProjection {
-  const unknown = unknownLabel(lang);
+  const unknown = absentLabel('null', lang);
   const groups = unique(spec.groups).map(g => {
-    if (g.stats && !validStats(g.stats, spec.whisker)) { chartDiagnostic('invalid box statistics; using Unknown'); return { ...g, stats: null }; }
+    if (g.stats && !validStats(g.stats, spec.whisker)) { chartDiagnostic('invalid box statistics; using Not measured'); return { ...g, stats: null }; }
     return g;
   });
   const rows = groups.map(g => ({ key: rowKey('boxPlot', g.id), label: g.label, value: g.stats?.median ?? null, drill: spec.onGroupClick ? () => spec.onGroupClick?.(g.id) : undefined }));
@@ -56,7 +57,8 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
       groups: groups.length,
       unknown: groups.filter(g => !g.stats).length,
     }),
-    legend: groups.map((g, i) => { const fill = itemAt(fills, i % 4); return { label: g.label, color: g.stats ? fill : 'chart-no-data', stroke: g.stats ? strokeToken(fill) : 'chart-no-data-pattern', unknown: !g.stats, symbol: 'rect' }; }),
+    // The axis names the groups.
+    legend: unknownGroups.length ? [{ label: unknown, color: 'chart-no-data', stroke: 'chart-no-data-pattern', unknown: true, symbol: 'rect' }] : [],
     seriesKeys: [rows.map((r, i) => itemAt(groups, i).stats ? r.key : undefined), outliers.map(o => itemAt(rows, o.group).key), medians.map(m => itemAt(rows, m.group).key)],
     unitAxes: () => [{ unit, room: AXIS_NAME_ROOM }],
     option: (active, _split, [unitName = ''] = []) => {

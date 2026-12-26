@@ -905,7 +905,7 @@ it.each([false, true])('leaves out a marker caption that would touch its neighbo
   expect(within(screen.getByRole('table')).getByText('파일 경계 · File C · 44').closest('caption')).toBeVisible();
 });
 it('shows a neutral diamond with a one-pixel outline in the point legend', () => {
-  mount();
+  mount({ items: [...items, { id: 'point', kind: 'point', laneKey: 'a', orderStart: 41, state: 'ok', label: 'Point' }] });
   const legend = screen.getByText('점 이벤트').querySelector('svg');
   expect(legend).toHaveClass('fill-chart-no-data', 'stroke-text-secondary');
   expect(legend).toHaveAttribute('stroke-width', '1');

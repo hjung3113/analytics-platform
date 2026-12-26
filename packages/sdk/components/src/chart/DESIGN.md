@@ -66,6 +66,7 @@ Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고
 
 - Compare가 켜져 있고 현재 메뉴 manifest가 Compare를 제공할 때만 범례를 `현재 기간` / `이전 기간` 두 행으로 묶는다. 그 외에는 그룹 제목 없는 일반 범례다. 제목은 `@ap/kernel` i18n 사전을 사용한다.
 - 시리즈 소비자는 `dashed`와 색을 선언한다. 현재 기간의 실선은 `'solid'`, 대시는 `[8, 4]`를 쓴다. 이전 기간의 비점선은 `[2, 2]`, 대시는 `[8, 3, 2, 3]`으로 변환한다. ECharts 선과 SVG 선 견본은 같은 dash 배열을 쓴다.
+- 범례의 기본 자리는 플롯 위이며, 플롯에 이미 있는 이름은 넣지 않는다([Chart §16.5](../../../../../docs/contract/chart/16-05-interaction-by-chart-type.md)). 값이 없는 자리의 견본은 데이터에 그런 자리가 있을 때만 둔다([§16](../../../../../docs/contract/chart/16-00-horizontal-row-labels.md)). 선이 끊긴 자리는 열린 꺾쇠로 표시한다.
 - 채움 견본은 [Chart §16.02](../../../../../docs/contract/chart/16-02-mark-axis-grid-defaults.md)를 따른다. 외곽선에는 stroke 별칭을 쓴다. 이름 있는 나머지 `chart-remainder`는 `border-control`로 둘러싼다.
 - `cat-amber-stroke`는 이전 기간 amber 차트 선·외곽선에만 쓰며 작은 글자에는 쓰지 않는다. P95/reference `markLine`과 라벨은 모든 경우 `text-secondary`다.
 

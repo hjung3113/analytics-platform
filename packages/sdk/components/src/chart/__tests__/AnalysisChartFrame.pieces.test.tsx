@@ -581,7 +581,7 @@ describe('AnalysisChartFrame SDK pieces (#541)', () => {
       });
       fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
       const row = within(screen.getByRole('table')).getByRole('row', { name: /empty/ });
-      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '—', '7']);
+      expect(within(row).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['empty', '미측정', '7']);
       fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
       fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
       expect(downloadChartCsv).toHaveBeenCalledWith(expect.objectContaining({ chartId: 'pieces' }), ['x', 'One (s)', 'Target (s)'], [['first', 2, ''], ['empty', '', 7]]);
@@ -713,7 +713,7 @@ describe('not-applicable series points', () => {
     fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
     const table = within(screen.getByRole('table'));
     expect(within(table.getByRole('row', { name: /Absent/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Absent', '해당 없음', '3']);
-    expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '—', '4']);
+    expect(within(table.getByRole('row', { name: /Unmeasured/ })).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['Unmeasured', '미측정', '4']);
     fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     expect(downloadChartCsv).toHaveBeenLastCalledWith(expect.anything(), ['x', 'One (s)', 'Two (s)'], [
@@ -728,7 +728,7 @@ describe('not-applicable series points', () => {
       .toBe('Absent<br/>One: 해당 없음<br/>Two: 3 s');
     expect(plain(tooltip.formatter([{ seriesId: 'two', dataIndex: 0 }])))
       .toBe('Absent<br/>Two: 3 s<br/>One: 해당 없음');
-    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }]))).toBe('Unmeasured<br/>One: 미확인');
+    expect(plain(tooltip.formatter([{ seriesId: 'one', dataIndex: 1 }]))).toBe('Unmeasured<br/>One: 미측정');
   });
 
   it('refreshes returned and omitted axis tooltip entries without resetting the declared panel zoom', async () => {
@@ -747,13 +747,13 @@ describe('not-applicable series points', () => {
     const omitted = (dataIndex: number) => formatter([{ seriesId: 'two', dataIndex }]);
     expect(plain(returned(0))).toContain('Absent<br/>One: 해당 없음');
     expect(plain(omitted(0))).toContain('Absent<br/>Two: 3 s<br/>One: 해당 없음');
-    expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미확인');
+    expect(plain(returned(1))).toContain('Unmeasured<br/>One: 미측정');
 
     view.rerender(declared('Unmeasured'));
 
     expect(plot.option).toBe(installed);
     expect(screen.getByRole('button', { name: '축소' })).toBeEnabled();
-    expect(plain(returned(0))).toBe('Absent<br/>One: 미확인<br/>Two: 3 s');
+    expect(plain(returned(0))).toBe('Absent<br/>One: 미측정<br/>Two: 3 s');
     expect(plain(omitted(0))).toBe('Absent<br/>Two: 3 s');
     expect(plain(returned(1))).toBe('Unmeasured<br/>One: 해당 없음<br/>Two: 4 s');
     expect(plain(omitted(1))).toBe('Unmeasured<br/>Two: 4 s<br/>One: 해당 없음');

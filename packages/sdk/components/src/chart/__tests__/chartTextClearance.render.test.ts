@@ -172,6 +172,7 @@ const EXCEPTIONS: [chart: string, pair: string, reason: string][] = [
   ['unknown boxes', 'B–R', FIXED],
   ['unknown boxes', 'B–X', FIXED],
   ['unknown boxes', 'R–X', FIXED],
+  ['unknown boxes', 'T–X', FIXED],
   ['unknown boxes', 'X–X', FIXED],
   ['a heatmap with a long limit', 'H–R', FIXED],
   ['a low heatmap with a band', 'B–H', FIXED],

@@ -10,7 +10,7 @@ export { GUTTER, ROW_HEIGHT, HEADER_HEIGHT, laneDiagnostic, prepareLanes, visibl
 export type { LaneItem, LaneModel, LaneRect, LaneColumns, LaneIndex } from './laneTimelineModel';
 export { utcTick };
 /** The open/orphan boundary notes shared by the summary, the table and the CSV (#2792). */
-export function boundaryNotes(segment: TimelineSegment, lang: Lang): string[] {
+export function boundaryNotes(segment: Pick<TimelineSegment, 'startBoundary' | 'endBoundary'>, lang: Lang): string[] {
   return [
     ...(segment.startBoundary === 'orphan' ? [formatText(COMPONENTS_MESSAGES.laneStartUnknown, lang)] : []),
     ...(segment.endBoundary === 'open' ? [formatText(COMPONENTS_MESSAGES.laneEndUnknown, lang)] : []),

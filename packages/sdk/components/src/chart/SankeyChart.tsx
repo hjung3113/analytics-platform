@@ -18,10 +18,7 @@ import { chartDiagnostic } from './chartRows';
 import { AnalysisChartPart, ChartHeading, ChartLegendLayout, ChartTrustFooter } from './analysisChartFrameParts';
 import { ChartUnitLine } from './ChartUnitLine';
 import { bareUnit, placeUnits, unitLineText, unitTexts } from './chartUnit';
-import { KindLegend } from './KindLegend';
-import type { KindProjection } from './analysisChartShared';
 import { IntervalTable, type IntervalTableColumn } from './canvasChartTable';
-import { REMAINDER_COLOR } from './categoryTopN';
 import { useChartContextKey } from './chartContextKey';
 import { chartToolVariant } from './chartChrome';
 import { useHeldDrawing, useSameValue } from './chartDrawing';
@@ -352,7 +349,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
 
   const facts = [
     ...(graph.form === 'paths' && !empty ? [countsParts ? m('pathCountParts', { n: graph.paths.size, part: partLabel }) : m('pathCount', { n: graph.paths.size })] : []),
-    ...(empty ? [] : [m(graph.arrangement === 'ends' ? 'totalMoves' : 'total', { total: text.amount(graph.total) })]),
+    ...(empty ? [] : [m(graph.arrangement === 'ends' ? 'totalMoves' : 'total', { total: text.number(graph.total) })]),
   ].join(' · ');
   const reasons = ([['excludedValue', excluded.value], ['excludedEmpty', excluded.empty], ['excludedVisit', excluded.visit], ['excludedUnknown', excluded.unknown], ['excludedStep', excluded.step]] as const)
     .flatMap(([key, n]) => n ? [m(key, { n })] : []).join(', ');
@@ -363,10 +360,10 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     ...(reasons ? [m('excluded', { count: excludedCount, reasons })] : []),
   ];
   const summary = [facts, !empty && m(stepped ? 'notAddable' : 'notAddableMoves')].filter(Boolean).join(' · ');
-  const legend = useMemo(() => legendItems(graph, spec, colorOf, c('chartOther')), [graph, spec, colorOf, c]);
-  const showLegend = !(empty && p.emptyContent != null) && legend.length > 0;
-  // No value axis: the whole picture says its unit once, at the head of the legend.
+  // No value axis: the whole picture says its unit once, before the plot. The plot names every item, so no key stands beside the unit.
   const unitParts = useMemo(() => empty ? [] : unitTexts(placeUnits([{ unit: p.unit, room: 0 }]), lang).line, [empty, p.unit, lang]);
+  const caption = empty && p.emptyContent != null ? undefined : p.legendCaption;
+  const rounds = useMemo(() => !empty && text.rounds(), [empty, text]);
   const noteLines = notes.map(note => <p key={note}>{note}</p>);
 
   const stepsLeft = graph.columns.length > firstSteps ? { shown: Math.min(steps ?? firstSteps, lastStep), all: lastStep } : null;
@@ -406,7 +403,6 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={capture} />}
     </>}
     secondary={compactChrome && <>
-      {showLegend && chrome === 'minimal' && <KindLegend compact={compact} items={legend} label={c('chartLegend')} />}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
 
@@ -448,8 +444,6 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
     className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : <>{toolbar}
-        {/* The swatch stands 2px inside its box; this puts its edge on the edge of the title. */}
-        {showLegend && chrome === 'full' && <div className="-ml-0.5"><KindLegend compact={compact} items={legend} unitParts={unitParts} label={c('chartLegend')} /></div>}
         {!compactChrome && <div id={summaryId} className="px-4 py-2 text-xs text-text-secondary"><p>{summary}</p>{noteLines}</div>}
       </>}
       {compactChrome ? <>
@@ -459,8 +453,8 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       </> : <ImageActionStatus text={exportGate.status} />}
     </AnalysisChartPart>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
-      {(chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend))) && <ChartUnitLine parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || unitParts.length > 0)} keys={showLegend} fill={size === 'fill'} placement={p.legendPlacement} legend={<><ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />{showLegend && <KindLegend compact singleLine items={legend} />}</>} caption={showLegend && p.legendCaption}>
+      {chrome !== 'standard' && <ChartUnitLine parts={unitParts} compact={compact} place="row" />}
+      <ChartLegendLayout enabled={chrome === 'standard'} row={unitParts.length > 0 || caption != null} keys={false} fill={size === 'fill'} placement={p.legendPlacement} legend={<ChartUnitLine parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />} caption={caption}>
         {empty ? p.emptyContent ?? <p className="px-4 py-3 text-text-secondary">{p.emptyText ?? c('chartNoData')}</p>
           : <div ref={attachPlot} role="group" aria-label={m('keys', { title })} tabIndex={0}
             onPointerDownCapture={() => { pointer.current = true; pressed.current = null; setRinged(false); }} onPointerUp={() => { pointer.current = false; }}
@@ -490,6 +484,7 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
             </div>
           </div>}
       </ChartLegendLayout>
+      {rounds && <p className="shrink-0 px-2 py-0.5 text-xs text-text-secondary">{c('chartRoundingNote')}</p>}
       <span data-testid="sankey-reading" aria-live="polite" className="sr-only">{focusedReading}</span>
       {!preview && !empty && region()}
       {table && tables.map(([kind, name, labels]) => <IntervalTable key={kind} title={name} page={pages[kind]} onPage={page => { setPages({ ...pages, [kind]: page }); }}
@@ -498,24 +493,4 @@ export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
       <ChartTrustFooter trust={p.trust} assessments={p.assessments} />
     </AnalysisChartPart>
   </section>;
-}
-
-/** One key per colour the menu gave to several items; the five automatic colours name one item each. */
-function legendItems(graph: SankeyGraph, spec: SankeySpec, colorOf: ReturnType<typeof sankeyColors>, other: string): KindProjection['legend'] {
-  const drawn = new Map<string, SankeyNode>();
-  for (const node of graph.nodes) if (node.item !== undefined && !drawn.has(node.item)) drawn.set(node.item, node);
-  const keys: { label: string; color: ReturnType<typeof colorOf>; shared: boolean }[] = [];
-  const seen = new Set<string>();
-  for (const { id, label, color } of spec.items) {
-    const node = drawn.get(id);
-    if (!node || seen.has(id)) continue;
-    seen.add(id);
-    const same = color && keys.find(key => key.shared && key.color === color);
-    if (same) same.label += `, ${label}`;
-    else keys.push({ label, color: colorOf(node), shared: color !== undefined });
-  }
-  const legend: KindProjection['legend'] = keys.map(({ label, color }) => ({ label, color, symbol: 'rect' }));
-  // eslint-disable-next-line shadcn/no-raw-colors -- theme token name for the legend swatch, not a class
-  if (graph.nodes.some(node => node.kind === 'other')) legend.push({ label: other, color: REMAINDER_COLOR, symbol: 'rect', stroke: 'border-control' });
-  return legend;
 }

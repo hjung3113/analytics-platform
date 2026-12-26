@@ -364,6 +364,11 @@ describe('the unit line costs the plot no room', () => {
     await mount(CHROMED(name, chrome), [width, height]);
     const unit = document.querySelector('[data-chart-unit]');
     if (!unit) return expect(says().canvas).toHaveLength(1);
+    // No axis and no list names the value of a Sankey, so its unit has the row above the plot to itself.
+    if (name === 'Sankey') {
+      expect(unit.compareDocumentPosition(screen.getByRole('img')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      return expect(screen.queryByRole('group', { name: '범례' })).toBeNull();
+    }
     // A block of its own above the legend would be a row.
     let list = unit.parentElement;
     while (list && !list.classList.contains('flex-wrap')) list = list.parentElement;

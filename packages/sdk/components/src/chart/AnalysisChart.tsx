@@ -9,7 +9,8 @@ import type { ChartBounds, ChartBoundLabels } from './chartBounds';
 import { BrushIcon, ChevronDown, ChevronUp, RotateCcw, Play, ExternalLink } from 'lucide-react';
 import type { ChartTrust } from '../state/trustFormat';
 import { useBrushDrag } from './brushDrag';
-import { unknownLabel,brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
+import { brushOptions, followedChartKey, isBrushableKind, isSingleSelectKind, warnMissingChartUnit } from './analysisChartShared';
+import { absentLabel, absentStates } from './chartApplicability';
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
@@ -22,7 +23,8 @@ import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
 import { safeFileName } from '../table/download';
-import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapVisibleReading, type ChartRow } from './analysisChartData';
+import { chartData, chartColors as colors, cellKey as keyOf, heatmapNullLabel, heatmapReadingDetail, heatmapSlots, heatmapVisibleReading, type ChartRow } from './analysisChartData';
+import { AbsentKey } from './AbsentKey';
 import { KindLegend } from './KindLegend';
 import { buildDonutOption } from './donutOption';
 import { othersIn } from './chartTextFit';
@@ -510,7 +512,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   }, [spec, rows, total, lang]);
   /** A share where nothing beside it says `%`; the table's column header does. */
   const shareOf = useCallback((row: ChartRow) => { const share = shareTexts.get(row.key); return share === undefined ? '' : `${share}%`; }, [shareTexts]);
-  const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : unknownLabel(lang);
+  const nullLabel = spec.kind === 'heatmap' ? heatmapNullLabel(spec, lang) : absentLabel('null', lang);
   /** What the picture and the table write: their unit stands on the axis, the unit line or the column header. */
   const cellText = useCallback((v: number | null) => v === null ? nullLabel : format(v), [nullLabel, format]);
   /** What the tooltip, the keyboard and the summary read. */
@@ -699,8 +701,14 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const thresholdColors: readonly ThemeColorToken[] = [colors.good, colors.warn, colors.critical];
   const rampLegend = ramp && <HeatmapRampLegend ramp={ramp} lang={lang} menuFormat={spec.valueFormat} inline
     pivot={scale?.type === 'diverging' ? { value: scale.pivot, label: scale.pivotLabel } : undefined} />;
+  /** The empty places of a heatmap: a null cell keeps its swatch, a missing one shows no mark of its own. */
+  const absent = spec.kind === 'heatmap' && !empty ? absentStates(heatmapSlots(spec, cells)) : [];
+  /** Whether the legend has a key. The only check, for every kind, chrome and place of the legend. */
+  const hasKeys = showLegend && (extended ? extended.legend.length > 0
+    : spec.kind !== 'heatmap' ? rows.length > 0
+    : !spec.categories || spec.categories.length + absent.length + listedStatuses.length > 0);
   // The minimal chrome keeps its legend in a closed menu, so there the line stands above the plot.
-  const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !showLegend));
+  const unitRow = chrome === 'minimal' || (chrome === 'full' && (preview || !hasKeys));
   const kindUnitParts = unitRow ? [] : unitParts;
   const kindLegend = <WhenShown>{() => <>{spec.kind === 'heatmap' && <div className={cn('px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}>
         <div className="flex items-center gap-x-3"><ChartUnitLine id={unitId} parts={kindUnitParts} compact={compact} place="beside" />
@@ -709,14 +717,17 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           const shade = thresholdColors[i];
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
         })}</div> : rampLegend)}</div>
-        <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>
+        {absent.length > 0 && <div className="flex flex-wrap gap-3">
+          {absent.includes('null') && <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{nullLabel}</span>}
+          <AbsentKey states={absent.filter(state => state === 'none')} compact={compact} />
+        </div>}
         {listedStatuses.length > 0 && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={listedStatuses} /></div>}
       </div>}
       {extended && <KindLegend compact={compact} items={extended.legend} unitParts={kindUnitParts} label={m('chartLegend')} />}
       {spec.kind === 'donut' && <ul aria-label={m('chartLegend')} className={cn('flex flex-wrap gap-3 px-4 py-2 text-text-secondary', compact ? 'text-tiny' : 'text-xs')}><ChartUnitLine as="li" parts={kindUnitParts} compact={compact} />{rows.map(row => <li key={row.key} className="flex items-center gap-1"><Swatch color={row.color === undefined ? undefined : token(row.color)} rounded />{row.label} · {cellText(row.value)} · {shareOf(row)}</li>)}</ul>}</>}</WhenShown>;
   const donutNames = useSameValue(spec.kind === 'donut' ? rows.map(row => row.label) : []);
   const donutOthers = useMemo(() => othersIn(donutNames), [donutNames]);
-  const standardLegend = <>{!(ramp && showLegend) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{showLegend && <WhenShown>{() => <>
+  const standardLegend = <>{!(ramp && hasKeys) && <ChartUnitLine id={unitId} parts={unitParts} place={p.legendPlacement === 'side' ? 'stack' : 'wrap'} />}{hasKeys && <WhenShown>{() => <>
     {spec.kind === 'heatmap' && <>
       {categorical && categoryLegend}
       {!categorical && (scale?.type === 'threshold' && validThreshold ? scale.labels.map((label, i) => {
@@ -725,7 +736,8 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
       }) : ramp && <div className="flex w-96 max-w-full min-w-0 items-center gap-x-3"><ChartUnitLine id={unitId} parts={unitParts} place="beside" />{rampLegend}</div>)}
-      <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>
+      {absent.includes('null') && <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={nullLabel} /></span>}
+      <AbsentKey states={absent.filter(state => state === 'none')} />
       <ChartStatusLegend statuses={listedStatuses} singleLine />
     </>}
     {extended && <KindLegend compact singleLine items={extended.legend} />}
@@ -761,7 +773,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current, unitLine)} />}
     </>}
     secondary={<>
-      {showLegend && chrome === 'minimal' && kindLegend}
+      {hasKeys && chrome === 'minimal' && kindLegend}
       {rowDrill && <div className="flex flex-wrap items-center gap-1">
         <select aria-label={m('chartSelectPoint')} className="max-w-56 rounded-md border border-border-control bg-surface-card px-2 py-1 text-xs"
           value={lastSelected?.key ?? ''} onChange={event => {
@@ -819,16 +831,16 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
       {p.imagePrint && <ChartImagePrintButton standalone={p.exportActions} onOutcome={exportGate.say} title={() => document.getElementById(titleId)?.textContent ?? ''} capture={() => echartImageBlob(chart.current, unitLine)} />}
     </>}
     secondary={compactChrome && <>
-      {showLegend && chrome === 'minimal' && kindLegend}
+      {hasKeys && chrome === 'minimal' && kindLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
   const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
   return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={heatmap && unitLine ? `${summaryId} ${unitId}` : summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), fittedDonut && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
-      {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
+      {preview ? <h3 id={titleId} className="sr-only">{p.title}</h3> : topN ? <>{rankingToolbar}{hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </> : <>{categoryToolbar}
-        {showLegend && chrome === 'full' && kindLegend}
+        {hasKeys && chrome === 'full' && kindLegend}
         {!compactChrome && <p id={summaryId} className="px-4 py-2 text-xs text-text-secondary">{summary}</p>}
       </>}
       {(topN || !compactChrome) && <ImageActionStatus text={exportGate.status} />}
@@ -838,7 +850,7 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
     <ChartCollapseBody enabled={spec.kind === 'topNBar'} bodyRef={collapsibleBody} id={bodyId} expanded={expanded}>
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       {unitRow && <ChartUnitLine id={unitId} parts={unitParts} compact={compact} place="row" />}
-      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} keys={showLegend} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={showLegend && p.legendCaption}>
+      <ChartLegendLayout enabled={chrome === 'standard' && (showLegend || !!unitLine)} row={hasKeys || !!unitLine || (showLegend && p.legendCaption != null)} keys={hasKeys} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={showLegend && p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
         onScroll={rowFloor ? () => {
           const instance = chart.current;
