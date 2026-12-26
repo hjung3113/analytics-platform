@@ -165,7 +165,7 @@ it.each<{ scale: import('../heatmapOption').HeatmapSpec['scale']; values: number
 it('uses dashed unknown markers and outline selection without changing ramp colours', async () => {
   mount(heat); await screen.findByRole('img');
   expect(itemAt(itemAt(option().series, 0)?.data, 1).itemStyle).toMatchObject({ color: readColorToken('chart-no-data'), borderWidth: 0 });
-  expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([[1, 0, 0]]);
+  expect(option().series.find(series => series.id === '__missingOutline')?.data).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   expect(option().tooltip.formatter({ dataIndex: 0 })).toBe('09 · A: 0 ea');
   expect(option().tooltip.formatter({ dataIndex: 1 })).toBe('10 · A: 미측정');
   const color = itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color;

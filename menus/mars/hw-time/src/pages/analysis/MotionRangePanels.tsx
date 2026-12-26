@@ -30,7 +30,7 @@ export function MotionRangeControl({ link }: { link: MotionRangeLink }) {
   const { range } = useMotionRangeSelection(link);
   return <div className="flex shrink-0 items-center gap-1">
     <span data-motion-range="" className="t-caption tabular text-text-primary">{displayRange(range, m('entirePeriod'))}</span>
-    <Button type="button" variant="ghost" size="icon-xs" disabled={!range && !link.brush} aria-label={m('rangeClear')} onClick={link.clearBrush}><X className="size-3" aria-hidden /></Button>
+    <Button type="button" variant="ghost" size="icon-xs" disabled={!range && !link.brush} aria-label={m('rangeClear')} onClick={event => link.clearBrush(event.currentTarget)}><X className="size-3" aria-hidden /></Button>
   </div>;
 }
 

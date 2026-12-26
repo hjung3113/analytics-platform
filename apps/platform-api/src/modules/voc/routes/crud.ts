@@ -20,7 +20,8 @@ import {
 } from '@ap/feature-shared';
 
 import { HttpError, fieldsFromZodIssues, sendError } from '../../../lib/errors.js';
-import { UUID_REGEX, requireIdempotencyKey, requireIfMatch } from '../../../lib/http-headers.js';
+import { requireIdempotencyKey, requireIfMatch } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
@@ -66,11 +67,9 @@ export const vocCrudRoutes: FastifyPluginAsync<VocRoutesOptions> = async (app, o
               workspace_id: sess.workspace_id,
               role_level: sess.role_level,
             },
-            managedSystemId:
-              typeof rawBody.primary_managed_system_id === 'string' &&
-              UUID_REGEX.test(rawBody.primary_managed_system_id)
-                ? rawBody.primary_managed_system_id
-                : undefined,
+            managedSystemId: isUuid(rawBody.primary_managed_system_id)
+              ? rawBody.primary_managed_system_id
+              : undefined,
             field: 'owner_user_id' in rawBody ? 'owner_user_id' : 'owner_team_id',
           });
         }
@@ -239,7 +238,7 @@ export const vocCrudRoutes: FastifyPluginAsync<VocRoutesOptions> = async (app, o
       const params = req.params as { id: string };
       const vocId = params.id;
 
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -333,7 +332,7 @@ export const vocCrudRoutes: FastifyPluginAsync<VocRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new HttpError('internal.unexpected', 'session missing after middleware');
       const { id: vocId } = req.params as { id: string };
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -363,7 +362,7 @@ export const vocCrudRoutes: FastifyPluginAsync<VocRoutesOptions> = async (app, o
       const params = req.params as { id: string };
       const vocId = params.id;
 
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -403,7 +402,7 @@ export const vocCrudRoutes: FastifyPluginAsync<VocRoutesOptions> = async (app, o
       const params = req.params as { id: string };
       const vocId = params.id;
 
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });

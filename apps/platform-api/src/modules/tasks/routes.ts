@@ -13,10 +13,10 @@ import {
 
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
 import {
-  UUID_REGEX,
   requireIdempotencyKey,
   requireIfMatchTimestamp,
 } from '../../lib/http-headers.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
@@ -50,7 +50,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id))
+      if (!isUuid(id))
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -120,7 +120,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -166,7 +166,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -210,7 +210,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -236,7 +236,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -271,7 +271,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -310,7 +310,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });
@@ -354,7 +354,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { id } = req.params as { id: string };
-      if (!UUID_REGEX.test(id)) {
+      if (!isUuid(id)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });

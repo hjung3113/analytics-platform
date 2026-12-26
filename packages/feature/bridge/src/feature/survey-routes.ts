@@ -2,7 +2,7 @@ import { usePlatform } from '@ap/kernel';
 import { operatorRoute, routeHere, routeSearch, type OperatorRoute } from './operator-route';
 import type { CarryTarget, PlatformTarget, TargetOf } from './links';
 import { surveyTarget } from './survey-links';
-import { UUID_PATTERN } from './uuid';
+import { UUID_PATTERN, isUuid } from './uuid';
 import { ownValue } from './own-value';
 
 /**
@@ -50,7 +50,7 @@ export const surveyChildTarget: TargetOf = (to): PlatformTarget | null => {
   const at = to.indexOf('?');
   const match = CHILD_PATH.exec(at === -1 ? to : to.slice(0, at));
   const surveyId = match?.[1];
-  if (surveyId === undefined || !UUID_PATTERN.test(surveyId)) return null;
+  if (surveyId === undefined || !isUuid(surveyId)) return null;
   const child = match?.[2] ?? '';
   const search = new URLSearchParams(at === -1 ? '' : to.slice(at + 1));
   const seen = [...search.keys()];
@@ -79,7 +79,7 @@ const SURVEY_MENUS: ReadonlySet<string> = new Set(['survey-management', ...Objec
 const CHILD_MENUS: ReadonlySet<string> = new Set(Object.values(CHILD_MENU));
 /** The list-context page keys and the value shapes the feature screens' Surveys schemas accept for them (`status` and `follow_up` are single-valued, `area` a UUID or `unset`). */
 const CARRIED_VALUE: Readonly<Record<string, (value: string) => boolean>> = {
-  area: value => value === 'unset' || UUID_PATTERN.test(value),
+  area: value => value === 'unset' || isUuid(value),
   status: value => value === 'open',
   follow_up: value => value === 'needed',
 };
@@ -98,7 +98,7 @@ export const surveyCarry: CarryTarget = (target, here) => {
     if (!Object.hasOwn(page, key) && value !== null && accepts(value)) page[key] = value;
   }
   const surveyId = here.params.surveyId;
-  if (target.menuId === 'survey-management' && CHILD_MENUS.has(here.menuId) && surveyId !== undefined && UUID_PATTERN.test(surveyId) && !Object.hasOwn(page, 'focus')) page.focus = surveyId;
+  if (target.menuId === 'survey-management' && CHILD_MENUS.has(here.menuId) && surveyId !== undefined && isUuid(surveyId) && !Object.hasOwn(page, 'focus')) page.focus = surveyId;
   return { ...target, page };
 };
 
@@ -147,7 +147,7 @@ function surveyChildRoute({ menuId, suffix, builder, focus }: ChildSpec): Operat
         if (value === null) continue;
         // A page key with no screen key cannot be checked, so it is rejected rather than passed.
         const screenKey = ownValue(PAGE_TO_FO, pageKey);
-        const accepted = pageKey === 'focus' ? UUID_PATTERN.test(value) : screenKey !== undefined && accepts(screenKey, value);
+        const accepted = pageKey === 'focus' ? isUuid(value) : screenKey !== undefined && accepts(screenKey, value);
         if (!accepted) return { key: pageKey, value };
       }
       return null;

@@ -472,4 +472,192 @@ describe('/admin/managed-systems route', () => {
       expect(screen.getByTestId('create-error')).toHaveTextContent('이미 사용 중인 식별자입니다.');
     });
   });
+
+  test('C3: late stale re-read after closing with 버리기 does not reopen the edit dialog', async () => {
+    const heldReload = holdResponse();
+    let listReads = 0;
+    const msId = '00000000-0000-4000-8000-000000000011';
+    const baseRow = { ...TABLEAU, id: msId, name: 'Tableau', updated_at: '2026-05-17T00:00:00.000Z' };
+    const freshRow = { ...TABLEAU, id: msId, name: 'Tableau Fresh', updated_at: '2026-05-17T00:01:00.000Z' };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/me/permissions/check')) {
+        return jsonResponse({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
+      }
+      if (url.includes('/actors/resolve')) return jsonResponse({ actors: [], teams: [] });
+      if (url.includes('/analytics-areas')) return jsonResponse({ items: [], total: 0 });
+      if (url.endsWith('/permissions/requests')) return jsonResponse({ requests: [], count: 0 });
+      if (url.endsWith('/managed-systems/default-diagnostics')) return jsonResponse({ items: [] });
+      if (url.includes('/managed-systems/default-candidates')) return jsonResponse({ owners: [], reviewers: [] });
+      if (url.includes('/managed-systems/') && init?.method === 'PATCH') {
+        return jsonResponse(
+          { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: freshRow.updated_at } },
+          409,
+        );
+      }
+      if (url.includes('/managed-systems')) {
+        listReads += 1;
+        if (listReads >= 2) {
+          await heldReload.promise;
+          return jsonResponse({ items: [freshRow], total: 1 });
+        }
+        return jsonResponse({ items: [baseRow], total: 1 });
+      }
+      return new Response('not mocked', { status: 500 });
+    }) as typeof globalThis.fetch;
+
+    renderRoute();
+    fireEvent.click(await screen.findByTestId('ms-configure-tableau'));
+    const nameInput = await screen.findByTestId('name-input-tableau');
+    fireEvent.change(nameInput, { target: { value: 'Tableau Draft' } });
+    fireEvent.click(screen.getByTestId('save-tableau'));
+    await screen.findByTestId('row-error-tableau');
+
+    // Close the dirty dialog via Escape -> 버리기 while re-read is still in flight.
+    fireEvent.keyDown(screen.getByTestId('ms-edit-dialog'), { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByTestId('ms-edit-dialog')).not.toBeInTheDocument());
+
+    // Now the late re-read resolves: the dialog must stay closed.
+    await act(async () => {
+      heldReload.release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('managed-system-row-tableau')).toHaveTextContent('Tableau Fresh'));
+    expect(screen.queryByTestId('ms-edit-dialog')).not.toBeInTheDocument();
+  });
+
+  test('C3: late stale re-read from row A does not replace row B opened meanwhile', async () => {
+    const heldReload = holdResponse();
+    let listReads = 0;
+    const rowA = { ...TABLEAU, id: '00000000-0000-4000-8000-0000000000a1', slug: 'alpha', name: 'Alpha', updated_at: '2026-05-17T00:00:00.000Z' };
+    const rowAFresh = { ...rowA, name: 'Alpha Fresh', updated_at: '2026-05-17T00:01:00.000Z' };
+    const rowB = { ...TABLEAU, id: '00000000-0000-4000-8000-0000000000b2', slug: 'beta', name: 'Beta', updated_at: '2026-05-17T00:00:00.000Z' };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/me/permissions/check')) {
+        return jsonResponse({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
+      }
+      if (url.includes('/actors/resolve')) return jsonResponse({ actors: [], teams: [] });
+      if (url.includes('/analytics-areas')) return jsonResponse({ items: [], total: 0 });
+      if (url.endsWith('/permissions/requests')) return jsonResponse({ requests: [], count: 0 });
+      if (url.endsWith('/managed-systems/default-diagnostics')) return jsonResponse({ items: [] });
+      if (url.includes('/managed-systems/default-candidates')) return jsonResponse({ owners: [], reviewers: [] });
+      if (url.includes('/managed-systems/') && init?.method === 'PATCH') {
+        return jsonResponse(
+          { code: 'conflict.stale_write', message: 'managed_system changed', detail: { current_updated_at: rowAFresh.updated_at } },
+          409,
+        );
+      }
+      if (url.includes('/managed-systems')) {
+        listReads += 1;
+        if (listReads === 2) {
+          await heldReload.promise;
+          return jsonResponse({ items: [rowAFresh, rowB], total: 2 });
+        }
+        return jsonResponse({ items: [rowA, rowB], total: 2 });
+      }
+      return new Response('not mocked', { status: 500 });
+    }) as typeof globalThis.fetch;
+
+    renderRoute();
+    fireEvent.click(await screen.findByTestId('ms-configure-alpha'));
+    fireEvent.change(await screen.findByTestId('name-input-alpha'), { target: { value: 'Alpha Draft' } });
+    fireEvent.click(screen.getByTestId('save-alpha'));
+    await screen.findByTestId('row-error-alpha');
+
+    // Discard alpha and open beta while alpha's re-read is still in flight.
+    fireEvent.keyDown(screen.getByTestId('ms-edit-dialog'), { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByTestId('ms-edit-dialog')).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByTestId('ms-configure-beta'));
+    await screen.findByTestId('edit-managed-system-form-beta');
+
+    // Alpha's late re-read arrives: dialog must stay on beta.
+    await act(async () => {
+      heldReload.release();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByTestId('managed-system-row-alpha')).toHaveTextContent('Alpha Fresh'));
+    expect(screen.getByTestId('edit-managed-system-form-beta')).toBeInTheDocument();
+    expect(screen.queryByTestId('edit-managed-system-form-alpha')).not.toBeInTheDocument();
+  });
+
+  test.each(['conflict.record_archived', 'conflict.stale_write'] as const)(
+    'C4: on %s when archived meanwhile (even if same slug is re-registered), loads archived row by id, keeps input, disables save, and asks on close',
+    async (conflictCode) => {
+      const origId = '00000000-0000-4000-8000-0000000000c1';
+      const archivedRow = {
+        ...TABLEAU,
+        id: origId,
+        slug: 'tableau',
+        name: 'Tableau',
+        external_key: 'ext-archived',
+        archived_at: '2026-05-17T00:01:00.000Z',
+        updated_at: '2026-05-17T00:01:00.000Z',
+      };
+      const reregisteredSameSlug = {
+        ...TABLEAU,
+        id: '00000000-0000-4000-8000-0000000000c2',
+        slug: 'tableau',
+        name: 'Tableau New',
+        archived_at: null,
+        updated_at: '2026-05-17T00:02:00.000Z',
+      };
+      let archivedNow = false;
+
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/me/permissions/check')) {
+          return jsonResponse({ state: 'approved', decision: { allow: true, via: 'role', requestable: null } });
+        }
+        if (url.includes('/actors/resolve')) return jsonResponse({ actors: [], teams: [] });
+        if (url.includes('/analytics-areas')) return jsonResponse({ items: [], total: 0 });
+        if (url.endsWith('/permissions/requests')) return jsonResponse({ requests: [], count: 0 });
+        if (url.endsWith('/managed-systems/default-diagnostics')) return jsonResponse({ items: [] });
+        if (url.includes('/managed-systems/default-candidates')) return jsonResponse({ owners: [], reviewers: [] });
+        if (url.includes('/managed-systems/') && init?.method === 'PATCH') {
+          archivedNow = true;
+          return jsonResponse(
+            { code: conflictCode, message: 'conflict', detail: { current_updated_at: archivedRow.updated_at } },
+            409,
+          );
+        }
+        if (url.includes('/managed-systems')) {
+          const withArchived = new URL(url, 'http://localhost').searchParams.get('include_archived') === 'true';
+          if (!archivedNow) {
+            return jsonResponse({ items: [{ ...TABLEAU, id: origId, updated_at: '2026-05-17T00:00:00.000Z' }], total: 1 });
+          }
+          // Active list has only the newly re-registered row with the same slug; archived list has both.
+          const items = withArchived ? [reregisteredSameSlug, archivedRow] : [reregisteredSameSlug];
+          return jsonResponse({ items, total: items.length });
+        }
+        return new Response('not mocked', { status: 500 });
+      }) as typeof globalThis.fetch;
+
+      renderRoute();
+      fireEvent.click(await screen.findByTestId('ms-configure-tableau'));
+      const nameInput = await screen.findByTestId('name-input-tableau');
+      fireEvent.change(nameInput, { target: { value: 'Tableau Unsaved' } });
+      fireEvent.click(screen.getByTestId('save-tableau'));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('archived-immutable-note-tableau')).toBeInTheDocument(),
+      );
+      expect(screen.queryByTestId('save-tableau')).not.toBeInTheDocument();
+      expect(screen.getByTestId('reregister-tableau')).toBeInTheDocument();
+      expect(nameInput).toHaveValue('Tableau Unsaved');
+      expect(nameInput).toHaveAttribute('readonly');
+      expect(screen.getByTestId('external-key-input-tableau')).toHaveValue('ext-archived');
+
+      // Closing with unsaved input still asks before discarding.
+      fireEvent.keyDown(screen.getByTestId('ms-edit-dialog'), { key: 'Escape' });
+      const discard = await screen.findByRole('button', { name: '버리기' });
+      fireEvent.click(discard);
+      await waitFor(() => expect(screen.queryByTestId('ms-edit-dialog')).not.toBeInTheDocument());
+    },
+  );
 });

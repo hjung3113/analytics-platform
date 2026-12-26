@@ -122,6 +122,16 @@ describe('useTableUrlState filters option (ADR-0105)', () => {
       expect(latest!.sentences).toEqual([expect.stringMatching(/^필터 조건 “name20:contains:x”/)]);
     });
 
+    it.each(['constructor', '__proto__', 'toString'])('uses the typed field name for prototype key %s while declared labels still apply', field => {
+      mount('?v=1', true, { apHidden: { v: 1, pairs: [['filter', `${field}:contains:x`]] } });
+      expect(latest!.invalid).toBe(true);
+      expect(latest!.sentences).toEqual([expect.stringMatching(new RegExp(`^${field} 조건 “${field}:contains:x”`))]);
+      expect(latest!.sentences[0]).not.toMatch(/function |\[object Object\]/);
+      cleanup();
+      mount('?v=1', true, { apHidden: { v: 1, pairs: [['filter', 'name:gt:3']] } });
+      expect(latest!.sentences).toEqual([expect.stringMatching(/^이름 조건 “name:gt:3”/)]);
+    });
+
     it('Reset clears only the filter key and the legacy keys: sort, page and q stay', () => {
       mount('?v=1&sort=size:desc&page=2&q=x&maker=', true, { apHidden: { v: 1, pairs: [['filter', 'ghost:contains:x']] } });
       expect(latest!.recoverKeys).toEqual(['filter', 'status', 'maker']);

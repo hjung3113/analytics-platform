@@ -228,7 +228,7 @@ function fieldProblems<Row extends { id: string }>(kind: string, row: Row, field
  * fields that are not equal, and the mock registration rules judged against the snapshot's menus.
  */
 export function menuSnapshotProblems(
-  bundle: { readonly endpoints: readonly DeclaredEndpoint[]; readonly actions: readonly DeclaredAction[] },
+  bundle: { readonly endpoints: readonly DeclaredEndpoint[]; readonly actions: readonly DeclaredAction[]; readonly unimplementedEndpoints?: readonly string[] | undefined },
   snapshot: MenuDeclarationSnapshot,
 ): string[] {
   const problems: string[] = [];
@@ -261,6 +261,9 @@ export function menuSnapshotProblems(
     for (const [key, capability] of Object.entries(row.context)) {
       if (capability === 'apply' && menu.context[key] !== 'apply') problems.push(`endpoint ${row.id}: context ${key} is applied but menu ${menu.id} does not apply it`);
     }
+  }
+  for (const id of new Set(bundle.unimplementedEndpoints)) {
+    if (!menuOwnedEndpoint(snapshot, id)) problems.push(`unimplementedEndpoints ${id}: not in the menu declarations`);
   }
   for (const row of bundle.actions) {
     const declared = menuOwnedAction(snapshot, row.id);

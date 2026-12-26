@@ -84,11 +84,12 @@ STOP_AT=0
 RESTART_FAILED=0
 restart_backend() {
   if [ "$BACKEND_STOPPED" -eq 1 ] && [ "$KEEP_STOPPED" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then
-    if bk_dc start backend >/dev/null 2>&1; then
+    # shellcheck disable=SC2046 # three plain words: bk_read_running_backend checked the name
+    if $(bk_start_backend_cmd) >/dev/null 2>&1; then
       bk_log 'backend started again'
     else
       RESTART_FAILED=1
-      bk_log 'ERROR: could not start the backend again; it is STOPPED. Start it: '"$(bk_dc_hint)"' start backend'
+      bk_log 'ERROR: could not start the backend again; it is STOPPED. Start it: '"$(bk_start_backend_cmd)"
     fi
     BACKEND_STOPPED=0
   fi
@@ -125,11 +126,7 @@ fi
 IDENTITY=platform
 BUCKET="$(bk_bucket)"
 MIGRATE_IMAGE="${BACKUP_MIGRATE_IMAGE:-$BK_IMAGE_MIGRATE_DEFAULT}"
-# Fail closed: an error while asking compose is not "backend stopped" (the dump would then run against live writers).
-if ! RUNNING_SERVICES="$(bk_dc ps --status running --services)"; then
-  bk_die 'could not read the backend state (docker compose ps failed); nothing was dumped, the backend was not touched'
-fi
-if printf '%s\n' "$RUNNING_SERVICES" | grep -qx backend; then BACKEND_WAS_RUNNING=1; fi
+bk_read_running_backend
 
 mkdir -p "$WORK/objects"
 chmod 700 "$WORK" "$WORK/objects"
@@ -235,6 +232,6 @@ removed="$(bk_retention "$BACKUP_ROOT" "$BACKUP_KEEP" "$STAMP")"
 bk_log "backup complete: $FINAL (database + $OBJ_COUNT objects / $OBJ_BYTES bytes)"
 printf '%s\n' "$FINAL"
 if [ "$RESTART_FAILED" -eq 1 ]; then
-  bk_log "BACKUP IS VALID ($FINAL) but the backend could NOT be started again and is stopped; start it, then check /health/ready."
+  bk_log "BACKUP IS VALID ($FINAL) but the backend could NOT be started again and is stopped; start it ($(bk_start_backend_cmd)), then check /health/ready."
   exit 1
 fi

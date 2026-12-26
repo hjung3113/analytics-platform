@@ -7,6 +7,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 
 import { equipmentModels } from '../../db/schema/knowledge.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
 import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
@@ -18,10 +19,7 @@ import { type ConceptMappingFilters, decidedMembers, listConceptMappings } from 
 import { scanCurrentTargets } from './repositories/spec-targets.js';
 import type { Viewer } from './repositories/access-visibility.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 type Judged<T> = { ok: true; value: T } | { ok: false; message: string };
-const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
 function judgePaging(params: Record<string, unknown>): Judged<{ page: number; pageSize: number }> {
   const page = params.page === undefined ? 0 : params.page;

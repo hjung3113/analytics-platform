@@ -20,12 +20,11 @@ import { permissionCardExitAction } from '../../../../components/permission-card
 // capability scope can admit scoped actors; the queue enforces read ∩ triage.
 
 import { MyVocsRecoveryLink } from '../../../../components/MyVocsRecoveryLink';
-import { useMeBridge } from '../../../../lib/api/me';
 import { type NavCounts, fetchNavCounts } from '../../../../lib/api/nav';
-import { fetchCapabilityScopeViaClient } from '../../../../lib/api/permission-reads';
 import { isPermissionDenied } from '../../../../lib/api/types';
 import { createLabel } from '../../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
+import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { useListDenial } from '../../../../lib/cross-system/useListDenial';
 import { permissionCheckStatus } from '../../../../lib/cross-system/permission-check-status';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
@@ -36,9 +35,11 @@ import { Button, PermissionBlockedPanel } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
-import { useCallback, useId, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useTriageGate } from '../../hooks/useTriageGate';
 import { useTriagePages } from '../../hooks/useTriagePages';
-import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
+import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
+import { VOC_TRIAGE_GATE_ERROR_TITLES, VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import { validateVocSearch } from '../../routes/voc-search';
 import { type TriageTab, VocTriageScreen } from './VocTriageScreen';
 
@@ -80,33 +81,30 @@ export function TriageScreen(): React.ReactElement {
   const handleProcessed = useCallback((delta: 1 | -1): void => {
     setProcessedCount((count) => count + delta);
   }, []);
-  const { data: me, isLoading: meLoading } = useMeBridge();
+  // Where the retry button of the failure state stood when the state left with the focus on it.
+  const focusReturn = useRef<Element | null>(null);
+  const gateRetryRef = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (document.activeElement === button) focusReturn.current = button.closest('[role="alert"]')?.parentElement ?? null;
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const host = focusReturn.current;
+    if (host === null) return;
+    focusReturn.current = null;
+    const target = host.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ??
+      host.querySelector<HTMLElement>('a[href], button:not(:disabled)');
+    target?.focus({ preventScroll: true });
+  });
 
   // Active tab defaults to 'unassigned' when not set in URL
   const activeTab: TriageTab = (search.tab as TriageTab | undefined) ?? 'unassigned';
   const area = search['filter.analytics_area'];
 
-  // A selected Managed System keeps its point-check gate.
-  const capCheck = usePermissionCheckBridge({
-    capability: 'voc.triage',
-    ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
-  });
-  const needsScope =
-    search.managedSystem === undefined &&
-    !capCheck.isPending &&
-    capCheck.data?.state !== 'approved';
-  const capabilityScope = useQuery({
-    queryKey: ['permission-scope', 'voc.triage'],
-    queryFn: ({ signal }) => fetchCapabilityScopeViaClient('voc.triage', { signal }),
-    enabled: needsScope,
-    retry: false,
-  });
-  const scope = capabilityScope.data?.scope;
-  const isApproved =
-    capCheck.data?.state === 'approved' ||
-    (needsScope &&
-      !capabilityScope.isError &&
-      (scope?.kind === 'all' || (scope?.kind === 'scoped' && scope.managed_system_ids.length > 0)));
+  // Which reads gate the screen, and which only feed it: see `useTriageGate`.
+  const gate = useTriageGate(search.managedSystem);
+  const { allowed: isApproved, check: capCheck, me } = gate;
   const navCountsQuery = useQuery({
     queryKey: [...NAV_COUNTS_QUERY_KEY, search.managedSystem] as const,
     queryFn: ({ signal }) =>
@@ -125,7 +123,7 @@ export function TriageScreen(): React.ReactElement {
   // target as `selected`. Already-triaged VOCs are excluded by the queue
   // predicate, so the target must be pinned explicitly or the queue cannot show
   // it. Out-of-scope / unknown ids are dropped server-side.
-  const { data, isLoading, isSuccess, isFetching, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
+  const { data, isSuccess, isFetching, isPlaceholderData, isError, error, refetch, hasMore, morePending, moreError, loadMore } =
     useTriagePages({
       view: 'triage',
       ...(search.managedSystem !== undefined ? { managedSystemId: search.managedSystem } : {}),
@@ -141,8 +139,10 @@ export function TriageScreen(): React.ReactElement {
   const [lastDenial, setLastDenial] = useState<{ queueKey: string; error: typeof error; generation: number }>({
     queueKey, error: null, generation: 0,
   });
-  // A retry of an empty query temporarily drops its error. Keep the denial card in place.
-  const heldError = isFetching && lastDenial.queueKey === queueKey ? lastDenial.error : null;
+  // No answer and no failure: the first read runs, or waits for the network (`isLoading` is false while it waits).
+  const unanswered = data === undefined && !isError;
+  // A retry of an empty query temporarily drops its error. Keep the denial card in place, also while the retry waits for the network.
+  const heldError = (isFetching || unanswered) && lastDenial.queueKey === queueKey ? lastDenial.error : null;
   const denialError = isPermissionDenied(error) ? error : heldError;
   const denialChanged = denialError !== lastDenial.error || queueKey !== lastDenial.queueKey;
   const generation = lastDenial.generation + Number(denialChanged);
@@ -216,7 +216,7 @@ export function TriageScreen(): React.ReactElement {
 
   // ── Loading state ────────────────────────────────────────────────────────────
 
-  if (meLoading || capCheck.isPending || (needsScope && capabilityScope.isPending)) {
+  if (gate.state === 'loading') {
     return (
       <div className="flex items-center justify-center h-full">
         <span className="text-sm text-text-muted">불러오는 중…</span>
@@ -225,7 +225,7 @@ export function TriageScreen(): React.ReactElement {
   }
 
   // A queue denial gates cached rows while the triage pre-check admits the queue.
-  if (!isApproved || queueDenied) {
+  if (gate.state === 'blocked' || queueDenied) {
     const check = queueDenied ? hintedCheck : capCheck;
     const checkStatus = queueDenied && queueRequest === undefined ? 'success' : permissionCheckStatus({
       isPending: check.isPending, isError: check.isError,
@@ -294,10 +294,44 @@ export function TriageScreen(): React.ReactElement {
     );
   }
 
+  // No answer yet is not a verdict: say what could not be read. The button stays mounted through every retry.
+  if (gate.state === 'failed') {
+    const { about, count, retrying, retry } = gate.failure;
+    return (
+      <div role="alert" className="flex items-center justify-center h-full">
+        <ListStateMessage
+          variant="error"
+          title={VOC_TRIAGE_GATE_ERROR_TITLES[about]}
+          actionContent={
+            // The body stands here, with the gap `EmptyState` gives it, so that the count can key it: new text is announced, and the
+            // button beside it is not remounted.
+            <div className="flex flex-col items-center gap-3">
+              <p key={count} className="text-text-muted">{VOC_LIST_LOAD_ERROR_LABELS.body}</p>
+              <Button
+                ref={gateRetryRef}
+                type="button"
+                variant="primary"
+                size="sm"
+                aria-busy={retrying || undefined}
+                aria-disabled={retrying || undefined}
+                className="aria-disabled:opacity-50"
+                onClick={() => {
+                  if (!retrying) retry();
+                }}
+              >
+                {VOC_LIST_LOAD_ERROR_LABELS.retry}
+              </Button>
+            </div>
+          }
+        />
+      </div>
+    );
+  }
+
   // #922: a pending tab refetch must not swap the whole screen for a loading
   // state — that unmounts the tablist and drops focus. The pending state is
   // handed to the screen and rendered inside the queue column instead; the
-  // route-level loading state above stays only for useMe + capability load.
+  // route-level loading state above stays only for the first answers of the gate.
   return (
     <VocTriageScreen
       items={items}
@@ -319,7 +353,7 @@ export function TriageScreen(): React.ReactElement {
       ) : null}
       selectedId={search.selected ?? null}
       activeTab={activeTab}
-      queuePending={isLoading}
+      queuePending={unanswered}
       {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}

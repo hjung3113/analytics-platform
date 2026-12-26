@@ -78,7 +78,7 @@ const saysWhy = (screen: Screen, panel: string, end: keyof typeof WHY) => until(
 async function openBadValue({ screen, names: { badValue, main }, open }: Run) {
   await open(badValue.at);
   if (badValue.ends === 'empty') await saysWhy(screen, main.panel, 'empty');
-  else await until('the hidden bars', () => expect(screen.saying(/표시 조건에서 빠져 있음/, screen.panel(main.panel), BUTTONS)).toHaveLength(1));
+  else await until('the hidden bars', () => expect(screen.saying(/계층에서 (모두 )?체크 해제함/, screen.panel(main.panel), BUTTONS)).toHaveLength(1));
   return `이 화면에서 쓸 수 없는 값: ${badValue.value}`;
 }
 const PERIOD = /([?&]?)from=[^&]*&to=[^&]*/;

@@ -51,6 +51,8 @@
   --color-surface-card: rgb(var(--surface-card));
   --color-surface-card-elevated: rgb(var(--surface-card-elevated));
   --color-surface-band: rgb(var(--surface-band));
+  /* `--surface-sunken` is a platform token (platform-tokens.css); the separate imports fall back to the same color (#4669). */
+  --color-surface-sunken: rgb(var(--surface-sunken, var(--color-deep-slate)));
 
   /* --- Text tokens --- */
   --color-text-primary: rgb(var(--text-primary));
@@ -87,12 +89,17 @@
   /* --- Accent tokens --- */
   --color-accent-primary: rgb(var(--accent-primary));
   --color-accent-primary-label: rgb(var(--accent-primary-label));
+  --color-accent-primary-soft: rgb(var(--accent-primary-soft));
   --color-accent-info: rgb(var(--accent-info));
   --color-accent-info-soft: rgb(var(--accent-info-soft));
   --color-accent-warn: rgb(var(--accent-warn));
+  --color-accent-warn-soft: rgb(var(--accent-warn-soft));
   --color-accent-danger: rgb(var(--accent-danger));
+  --color-accent-danger-soft: rgb(var(--accent-danger-soft));
   --color-accent-success: rgb(var(--accent-success));
+  --color-accent-success-soft: rgb(var(--accent-success-soft));
   --color-accent-neutral: rgb(var(--accent-neutral));
+  --color-accent-neutral-soft: rgb(var(--accent-neutral-soft));
   --color-accent-voc: rgb(var(--accent-voc));
   --color-accent-task: rgb(var(--accent-task));
 

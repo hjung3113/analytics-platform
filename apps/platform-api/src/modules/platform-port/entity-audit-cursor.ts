@@ -4,19 +4,20 @@
 
 import { z } from 'zod';
 
+import { UUID_PATTERN } from '../../lib/input/fields.js';
+
 /** Mirror of `ENTITY_AUDIT_PAGE_MAX` in packages/sdk/contracts/src/audit.ts:33 (check-boundaries rule 11 forbids the import); platform-conformance.integration.test.ts pins equality. */
 export const ENTITY_AUDIT_PAGE_MAX = 50;
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const cursorSchema = z
   .object({
     v: z.literal(1),
     type: z.string(),
-    ref: z.string().regex(UUID),
+    ref: z.string().regex(UUID_PATTERN),
     at: z.string(),
-    id: z.string().regex(UUID),
+    id: z.string().regex(UUID_PATTERN),
   })
   .strict();
 

@@ -1,7 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailRows } from '../useInPlaceDetail';
+import { useInPlaceDetail, type InPlaceDetail, type InPlaceDetailOptions, type InPlaceDetailRows } from '../useInPlaceDetail';
 
 afterEach(cleanup);
 
@@ -18,14 +18,15 @@ function LateRows({ children }: { children: React.ReactNode }) {
   return mounted ? <>{children}</> : null;
 }
 
-function Page({ rows, enabled = true, refresh, late = false, shown = rows, sideTitle }: {
+function Page({ rows, enabled = true, refresh, late = false, shown = rows, sideTitle, leave }: {
   rows: InPlaceDetailRows | null; enabled?: boolean; refresh?: () => void; late?: boolean;
   /** The lists the page draws; `{}` stands for a branch that replaced them (a denial). */
   shown?: InPlaceDetailRows | null;
   /** The title as `PlatformPage` draws it on a side screen: a marked `h2`. */
   sideTitle?: string;
+  leave?: InPlaceDetailOptions<string>['leave'];
 }) {
-  const state = useInPlaceDetail<string>({ rows, enabled, ...(refresh ? { refresh } : {}) });
+  const state = useInPlaceDetail<string>({ rows, enabled, ...(refresh ? { refresh } : {}), ...(leave ? { leave } : {}) });
   useLayoutEffect(() => { probe.detail = state; });
   const lists = shown ? Object.entries(shown).map(([list, keys]) => (
     <ul key={list} aria-label={list}>
@@ -244,5 +245,55 @@ describe('useInPlaceDetail', () => {
     expect(first).not.toHaveBeenCalled();
     expect(second).toHaveBeenCalledTimes(1);
     expect(detail().selected).toBe('queue:a');
+  });
+
+  describe('leave', () => {
+    const holding = () => {
+      const held: { value: string; proceed: () => void }[] = [];
+      const leave: NonNullable<InPlaceDetailOptions<string>['leave']> = { current: null };
+      return { held, leave, hold: () => { leave.current = (value, proceed) => { held.push({ value, proceed }); }; } };
+    };
+
+    it('holds a plain click with its value until `proceed`, and keeps the open row meanwhile', () => {
+      const { held, leave, hold } = holding();
+      render(<Page rows={{ queue: ['a', 'b'] }} leave={leave} />);
+      click(link('queue', 'a')!);
+      hold();
+
+      expect(click(link('queue', 'b')!)).toBe(true);
+      expect(held.map(entry => entry.value)).toEqual(['queue:b']);
+      expect(detail().selected).toBe('queue:a');
+      expect(detail().returnFocusRef.current).toBe(link('queue', 'a'));
+
+      act(() => held[0]!.proceed());
+      expect(detail().selected).toBe('queue:b');
+      expect(detail().returnFocusRef.current).toBe(link('queue', 'b'));
+      closeDetail();
+      expect(document.activeElement).toBe(link('queue', 'b'));
+    });
+
+    it('opens the held row by its value after a re-read replaced its control', () => {
+      const { held, leave, hold } = holding();
+      const view = render(<Page rows={{ queue: ['a', 'b'] }} leave={leave} />);
+      click(link('queue', 'a')!);
+      hold();
+      const clicked = link('queue', 'b')!;
+      click(clicked);
+      view.rerender(<Page rows={null} leave={leave} />);
+      act(() => held[0]!.proceed());
+      expect(detail().selected).toBe('queue:b');
+
+      view.rerender(<Page rows={{ queue: ['a', 'b'] }} leave={leave} />);
+      expect(link('queue', 'b')).not.toBe(clicked);
+      expect(detail().returnFocusRef.current).toBe(link('queue', 'b'));
+    });
+
+    it('leaves a modified click to the browser', () => {
+      const { held, leave, hold } = holding();
+      render(<Page rows={{ queue: ['a'] }} leave={leave} />);
+      hold();
+      expect(click(link('queue', 'a')!, { ctrlKey: true })).toBe(false);
+      expect(held).toEqual([]);
+    });
   });
 });
