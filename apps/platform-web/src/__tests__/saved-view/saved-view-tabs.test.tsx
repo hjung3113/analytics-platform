@@ -623,7 +623,7 @@ async function roundTrip() {
   return read;
 }
 const renew = async () => { await act(async () => { listeners.forEach(listener => { listener(); }); }); await settle(); };
-const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' });
+const overwriteQuestion = () => screen.queryByRole('alertdialog', { name: /저장본이 바뀌었습니다|저장된 패널이 열려 있지 않습니다/ });
 
 it('another Scope and back before the list is read: the chart of the view opens again, and a save keeps it', async () => {
   const read = await roundTrip();
@@ -643,7 +643,10 @@ it('another Scope and back before the list is read: a chart made there stays, an
   await read();
   expect([chartsOnScreen(), views.selected?.view.id, views.unsavedPanels]).toEqual([1, 'Chart', 'costly']);
   await saveOver(true);
-  expect(overwriteQuestion()).not.toBeNull();
+  // Nobody changed the stored copy, so the question says what is true: its panels are not on this screen, and the new chart, which has the ID of the stored one, would replace it.
+  expect(overwriteQuestion()).toHaveTextContent('이 화면은 «Chart»에 저장된 패널을 열지 않았습니다.');
+  expect(overwriteQuestion()).toHaveTextContent('지금 화면의 내용으로 바뀝니다: 패널 1개.');
+  expect(overwriteQuestion()).not.toHaveTextContent('저장본이 바뀌었습니다');
   await click(within(overwriteQuestion()!).getByRole('button', { name: '취소' }));
   expect([chartIds(), store.rows.get('Chart')!.version, chartsOnScreen()]).toEqual([[['chart-9', 'bar']], 1, 1]);
 });

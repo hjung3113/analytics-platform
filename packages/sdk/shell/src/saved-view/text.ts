@@ -7,6 +7,8 @@ export const SAVED_VIEW_MESSAGES = {
   savedViewListUnread: { ko: '바뀐 저장본을 읽지 못해 저장하지 않았습니다. 다시 시도하세요.', en: 'Could not read the changed stored view, so it was not saved. Try again.' },
   savedViewNewerCopyTitle: { ko: '저장본이 바뀌었습니다', en: 'The stored view has changed' },
   savedViewNewerCopyLead: { ko: '이 화면을 연 뒤 «{name}»의 저장본이 바뀌었습니다.', en: 'The stored copy of "{name}" changed after this screen opened.' },
+  savedViewPanelsNotOpenTitle: { ko: '저장된 패널이 열려 있지 않습니다', en: 'The stored panels are not open' },
+  savedViewPanelsNotOpenLead: { ko: '이 화면은 «{name}»에 저장된 패널을 열지 않았습니다.', en: 'This screen has not opened the panels stored in "{name}".' },
   savedViewNewerCopyReplaced: { ko: '저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: {parts}.', en: 'Saving replaces the following in the stored copy with what is on screen: {parts}.' },
   savedViewNewerCopyConditions: { ko: '조건', en: 'conditions' },
   savedViewNewerCopyPage: { ko: '화면 설정', en: 'page settings' },
