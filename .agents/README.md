@@ -5,14 +5,14 @@ Tooling for agents. Product contracts start at [docs/INDEX.md](../docs/INDEX.md)
 | Asset | Source of truth | Who reads it |
 | --- | --- | --- |
 | Project instructions | `AGENTS.md` (root and folder) | every agent; `CLAUDE.md` is a symlink to it |
-| Common and folder rules | [common.md](rules/common.md) and folder `rules.md`, `implement.md`, `REVIEW.md` | every agent via the guides picker |
+| Common and folder rules | [common.md](rules/common.md) and folder `rules.md`, `implement.md`, `REVIEW.md` | via the guides picker: `implement.md` to implementers, `REVIEW.md` to reviewers, the rest to every role |
 | Repository skills | `.agents/skills/` | Codex directly; other agents through the `skills` symlinks in `.claude`, `.omp`, `.grok` and `.opencode` |
 | Issue workflow settings | [PROFILE.md](conductor/PROFILE.md), `.agents/conductor/conductor.json`, `.agents/conductor/addenda/` | the global `issue-wave-conductor` skill |
 | General skills, reviewer personas, model routing | `~/.agents/` (global) | every repository on this machine; keep no copy here |
 
 ## Where a rule goes
 
-- Put a rule in the folder guide of the code it governs, or in a `docs/` file beside that code with a pointer from the guide. Every agent reads those. `.claude/` holds only symlinks, because a rule there reaches Claude and misses the agents that write most of the code. `.github/scripts/check-doc-code-paths.mjs` fails on a Markdown file under `.claude/`.
+- Put a rule in the owning folder's `rules.md` when it exists, otherwise in the folder's `AGENTS.md` (or in a `docs/` file beside that code with a pointer from the guide). Every agent reads those. `.claude/` holds only symlinks, because a rule there reaches Claude and misses the agents that write most of the code. `.github/scripts/check-doc-code-paths.mjs` fails on a Markdown file under `.claude/`.
 - Every tracked `AGENTS.md` needs a same-directory `CLAUDE.md` symlink to it, because Claude reads the guide only through that link. The docs check (`.github/scripts/check-doc-code-paths.mjs`) fails on a missing link, a plain file or another target.
 - Keep a skill here only while work in this repository runs it. Every skill description loads on every agent call.
 

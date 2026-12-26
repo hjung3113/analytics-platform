@@ -1,6 +1,6 @@
 # @ap/components `src/chart/` — chart contract (06 §16)
 
-[Chart design](DESIGN.md) · [Implementation traps](implement.md) · [Rules](rules.md) · [Review checks](REVIEW.md)
+[Chart design](DESIGN.md) · [Implementation traps (`createEngine`, `engineClosing`)](implement.md) · [Rules](rules.md) · [Review checks](REVIEW.md)
 
 Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds the chart rules only.
 

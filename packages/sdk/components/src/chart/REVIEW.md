@@ -1,7 +1,7 @@
 # Chart review checks
 
-Checks a person must verify visually or interactively because automated tests do not catch them:
+Checks that stay for a real browser beyond the existing automated tests:
 
-- **Escape during a drag:** press Escape mid-Brush or mid-pan in a real browser and confirm the drag ends cleanly, no stale selection or range commits on release, and the host stays responsive.
-- **Error screen in the narrowest cell:** inspect the chart error or unavailable state in the narrowest dashboard or dock cell to confirm text wraps cleanly without clipping or overlapping controls.
-- **Fonts that load late:** verify charts after web fonts arrive late (after first paint) to confirm axis labels, gutters, ticks and mark labels remeasure without clipping or overlap.
+- **Escape during a drag:** `brushDragEscape.test.tsx`, `LaneTimeline.brush.test.tsx` and `OrderedIntervalTrack.test.tsx` cover synthetic Escape cleanup; verify input really delivered by the browser on Escape mid-Brush or mid-pan ends the drag cleanly and leaves the host responsive.
+- **Error screen in the narrowest cell:** `chartUnavailable.test.tsx` and `contract-board.spec.ts` check fallback markup and shared guidance width; inspect text in the narrowest dashboard or dock cell to confirm it wraps without clipping or overlapping controls.
+- **Fonts that load late:** `buildChartOption.rowLabelFonts.render.test.ts` and `chartLateFont.test.tsx` cover mocked font arrival and redraw; verify real font metrics after a late web font arrives so axis labels, gutters, ticks and mark labels remeasure without clipping or overlap.
