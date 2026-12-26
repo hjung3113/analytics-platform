@@ -987,7 +987,7 @@ function useSavedViewController(
       const needed = Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, known.highest);
       const newestView = known.entry && known.entry.view.version >= open.version ? known.entry.view : (!open.onlyVersion ? open.view : null);
       const newestVersion = newestView?.version ?? 0;
-      if ((needed > open.version || (open.version > base.version && open.onlyVersion)) && newestVersion < needed) {
+      if ((needed > open.version || (open.version > base.version && open.onlyVersion)) && (newestVersion < needed || known.status === 'loading')) {
         if (!live.current.listReading || known.status === 'idle') return refusedOverwrite(LIST_UNREAD);
         if (known.status === 'loading') return { refused: null, waiting: waitForList(allowReread), loss: null, save: async () => LIST_UNREAD };
         if (allowReread) { refresh(); return { refused: null, waiting: waitForList(false), loss: null, save: async () => LIST_UNREAD }; }

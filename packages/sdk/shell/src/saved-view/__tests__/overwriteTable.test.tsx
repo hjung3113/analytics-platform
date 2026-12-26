@@ -213,6 +213,26 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     expect(stored().version).toBe(3);
   }, TIMEOUT);
 
+  it.each(ROUTES)('row 4: after a conflict, a finished list does not answer for the one being read now -> one question, about V3 (%s)', async route => {
+    const mine = viewWith();
+    const { user, store, net, sent } = await openScreen(mine);
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await pressSave(user, route);
+    expect(sent()).toEqual([1]);
+    store.rows.set(mine.id, viewWith({ version: 3, panels: panelsOf('first', 'dist') }));
+    net.hold('list');
+    act(() => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, route);
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([1]);
+    await net.release('list');
+    expect(question()).toHaveTextContent('없어지는 패널: 분포.');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 3]);
+  }, TIMEOUT);
+
   it('row 5: store refused R, list failed -> dialog says why and sends nothing; menu shows list error', async () => {
     const mine = viewWith();
     const { user, store, net, sent } = await openScreen(mine);
