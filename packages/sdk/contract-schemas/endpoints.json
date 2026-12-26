@@ -1189,7 +1189,8 @@
     "id": "hwTime.matrix",
     "menuId": "hw-time",
     "paramKeys": [
-      "moduleType"
+      "moduleType",
+      "runCounts"
     ],
     "permission": "analytics:view",
     "requiresScope": true,
@@ -1302,6 +1303,7 @@
       "motionEquipment",
       "fromDate",
       "toDate",
+      "runId",
       "page",
       "pageSize",
       "sorting"
