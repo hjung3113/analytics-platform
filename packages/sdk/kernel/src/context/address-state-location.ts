@@ -19,7 +19,7 @@ type PutSlots = { used: number; onRelease: Set<() => void> };
 const storeSlots = new WeakMap<AddressStateStore, PutSlots>();
 const activeSessions = new WeakMap<AddressStateStore, Set<(actor: string) => string | null | undefined>>();
 
-/** Ends the mounted address session for this actor, returning its current resolved short address as a deployment-relative v1 href.
+/** Ends the mounted address session for this actor, returning its current resolved short address as a deployment-relative v1 href, spelled as the entry showed it.
  * Null means the session ended with no resolved short address. Undefined means no matching session was mounted.
  */
 export function retireAddressStateSession(store: AddressStateStore, userId: string): string | null | undefined {
@@ -372,7 +372,7 @@ export function createAddressStateLocation(options: Options) {
     if (!active || !policy || actor !== userId) return;
     const raw = base.read();
     const entry = raw === null ? undefined : resolved(raw, policy);
-    const href = entry ? base.href(entry.href) : null;
+    const href = entry ? base.href(entry.shown ?? entry.href) : null;
     retired = true;
     stop();
     cache.clear();

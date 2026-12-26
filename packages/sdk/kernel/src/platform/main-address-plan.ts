@@ -155,9 +155,10 @@ function windowAfter(entry: MainAddressEntry, { kind, side, settings }: MainComm
   return { window, covered, paired: entry.paired === true && sameScreen && window === (entry.window === true) };
 }
 
-/** An address without a menu (the board, a share link) has no screen beside it. */
-function stampFor(shown: TabStamp | undefined, { tab, side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
-  const stamp = tab ?? (shown && side ? { ...shown, side } : shown);
+/** An address without a menu (the board, a share link) has no screen beside it. A side screen that is asked for is stored without the platform's presentation keys. */
+function stampFor(shown: TabStamp | undefined, { tab, side = tab?.side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
+  const base = tab ?? shown;
+  const stamp = base && side ? { ...base, side: side.map(screen => ({ ...screen, query: stripDetailExpansion(screen.query) })) } : base;
   return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
 }
 

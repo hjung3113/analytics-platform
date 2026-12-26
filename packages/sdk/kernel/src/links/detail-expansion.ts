@@ -5,7 +5,7 @@ export const PERSONAL_SETTINGS_KEY = 'personal-settings';
 /** Every key that says how a screen is presented and not what it shows. */
 export const PRESENTATION_KEYS = [DETAIL_EXPAND_KEY, PERSONAL_SETTINGS_KEY] as const;
 
-/** Remove only the platform's presentation keys, preserving the encoding/order of every other pair. */
+/** Remove only the platform's presentation keys, preserving the encoding/order of every other pair. It decides how an address, or a query on its own, is written where it is kept beyond the shown entry. */
 export function stripDetailExpansion(url: string, keys: readonly string[] = PRESENTATION_KEYS): string {
   const q = url.indexOf('?');
   if (q === -1) return url;

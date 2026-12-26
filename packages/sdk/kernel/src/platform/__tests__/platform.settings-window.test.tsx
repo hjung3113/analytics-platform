@@ -776,3 +776,69 @@ describe('several tabs', () => {
     expect([tabs!.tab, isOpen()]).toEqual(['a', false]);
   });
 });
+
+describe.each([['long addresses', {}], ['short addresses', short]] as const)('no stored screen holds a presentation key, with %s', (_, host) => {
+  const query = `?v=1&expand=1&q=a%2Bb+c&${KEY}=1&t=x`, clean = { ...third, query: '?v=1&q=a%2Bb+c&t=x' };
+  const stored = () => [tabs!.side, state()?.apTab?.side];
+
+  it('at a share link that is not resolved, whose tab is found again', () => {
+    const url = `/share/AAAAAAAAAAAAAAAA?${KEY}=1`;
+    start(url, { ...host, mainTabs: true });
+    act(() => { tabs!.setSeveral(true); });
+    expect([here(), left().url, sessionStorage.getItem(`platform:tab-at:${session.user.id}`)]).toEqual([url, url, '/share/AAAAAAAAAAAAAAAA']);
+    cleanup();
+    start(url, { ...host, mainTabs: true });
+    expect([tabs!.several, tabs!.tab]).toEqual([true, 'a']);
+  });
+
+  it('finds the tab of an expanded screen again after a login', () => {
+    start('/mars/first?v=1&q=x&expand=1', { ...host, mainTabs: true });
+    act(() => { tabs!.setSeveral(true); });
+    expect(sessionStorage.getItem(`platform:tab-at:${session.user.id}`)).toBe('/mars/first?v=1&q=x');
+    cleanup();
+    start('/mars/first?v=1&q=x&expand=1', { ...host, mainTabs: true });
+    expect([tabs!.tab, left().detailExpanded]).toEqual(['a', true]);
+  });
+
+  it('finds the tab again by a short address made with `expand` that was not resolved', () => {
+    const url = '/mars/first?v=1&q=x&expand=1';
+    start(`/mars/first?s=${addressStateId(url)}`, { ...host, mainTabs: true });
+    act(() => { tabs!.setSeveral(true); });
+    cleanup();
+    start(url, { ...short, mainTabs: true });
+    expect(tabs!.tab).toBe('a');
+  });
+
+  it.each<[string, () => boolean]>([
+    ['set', () => tabs!.setSide({ ...third, query })],
+    ['opened with a tab', () => tabs!.open('b', '/mars/second?v=1', { side: [{ ...third, query }] })],
+    ['brought forward with a tab', () => tabs!.activate('b', '/mars/second?v=1', [{ ...third, query }])],
+  ])('beside the first one, %s', (_way, write) => {
+    start('/mars/first?v=1', { ...host, mainTabs: true });
+    act(() => { expect(write()).toBe(true); });
+    expect([stored(), left().settingsOpen]).toEqual([[clean, [clean]], false]);
+    const { length } = window.history;
+    act(() => { expect(tabs!.setSide({ ...third, query })).toBe(false); });
+    expect(window.history.length).toBe(length);
+  });
+});
+
+describe.each(everyHost)('a login returns to the open window as a new document, %s', (_, host) => {
+  it('closes in place and keeps the latest filter; the entry behind stays one more Back stop', async () => {
+    start('/mars/third?v=1', host);
+    act(() => { left().navigate('/mars/first?v=1&q=old'); });
+    openWindow();
+    act(() => { left().setPage({ q: 'latest' }, { replace: true }); });
+    cleanup();
+    // The new entry has no state of its own, so nothing in it says what is behind.
+    start(`/mars/first?v=1&q=latest&${KEY}=1`, host);
+    const go1 = vi.spyOn(window.history, 'go'), { length } = window.history;
+    expect([left().settingsOpen, left().pageParam('q')]).toEqual([true, 'latest']);
+    await closeWindow();
+    expect([left().settingsOpen, left().pageParam('q'), go1.mock.calls.length, window.history.length]).toEqual([false, 'latest', 0, length]);
+    await go(-1);
+    expect([left().pathname, left().pageParam('q')]).toEqual(['/mars/first', 'old']);
+    await go(-1);
+    expect(left().pathname).toBe('/mars/third');
+  });
+});
