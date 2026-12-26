@@ -147,8 +147,10 @@ describe('HW Time saved view panels', () => {
     await real(createFakeSavedViewStore([saved({ id: 'A', panels: { version: 1, instances: [makeInstance('equipmentDays')] } })]));
     await open('A');
     await settle();
-    const group3 = screen.getByRole('tab', { name: '설비 × 날짜 히트맵' }).closest('[role="tablist"]')!;
-    expect(within(group3 as HTMLElement).getAllByRole('tab').length).toBe(1);
+    const groups = [...document.querySelectorAll('[data-panel-workspace] [role="tablist"]')]
+      .map(list => [...list.querySelectorAll('[role="tab"]')].map(tab => tab.getAttribute('data-tab-panel-id')));
+    expect(groups).toEqual([['tree'], ['current'], ['equipmentDays']]);
+    expect(screen.getByRole('tab', { name: '설비 × 날짜 히트맵' }).getAttribute('aria-selected')).toBe('true');
     const problems = error.mock.calls.map(([message]) => String(message)).filter(text => text.includes('[PanelWorkspace]'));
     error.mockRestore();
     expect(problems).toEqual([]);
