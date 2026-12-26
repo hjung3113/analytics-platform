@@ -11,7 +11,7 @@ import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntr
 import { AnalysisSelectionChipZone, PlatformPageHeadInLine } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
@@ -42,7 +42,7 @@ function isScopeChecking({ route, scope }: Pick<HostPlatform, 'route' | 'scope'>
 
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const pending = useHostPlatformSelector(isQueryApplying);
   const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
@@ -90,7 +90,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const compact = useCompactPageDensity();
   const inset = compact ? 'px-4' : 'px-3';
   const { lang, t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);

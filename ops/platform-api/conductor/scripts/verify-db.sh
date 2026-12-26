@@ -17,6 +17,13 @@ DB_PORT=5439
 DB_MEMORY=${VERIFY_DB_MEMORY:-2g}
 ADMIN_URL=postgres://postgres:postgres@localhost:5439/postgres
 MODE=unknown
+# What `cloneName` in apps/platform-api/src/test-support/test-db-clone.ts appends to a database name, and the longest
+# name whose clones still fit a Postgres identifier (docs/04-database-and-migrations.md, one clone per file).
+CLONE_SUFFIX='_c[0123456789abcdef]{8}_[0123456789]+'
+MAX_DB_NAME=35
+# psql and the migrations must connect to the server named here, not where the caller's libpq variables point (the
+# list of scripts/ci/gate.sh). env_from_dotenv drops the same names from the ordinary .env.
+unset PGHOST PGHOSTADDR PGPORT PGUSER PGDATABASE PGSERVICE PGSERVICEFILE PGOPTIONS
 # Only this invocation's own staged file is ever removed (fail, EXIT trap): an inherited value must not reach them.
 STAGED_ENV=
 
@@ -32,7 +39,10 @@ Usage:
 
 up provisions platform-verify on localhost:5439 and brings the `platform` template to the final identity (cutover-0076
 then db:migrate; idempotent). create clones `platform`, writes $WAVE_STATE/env.verify.<name>, and runs db:migrate
-from <checkout> (default: this script's checkout). drop removes the env file after the DB drops.
+from <checkout> (default: this script's checkout). A new platform_<name> has at most 35 characters and does not
+end like a test clone (_c<8 hex>_<number>). drop also drops the clones a killed test run of that database left, except
+one killed while it was being made and a clone of a clone; `down` names what is left. It removes the env file after
+the DB drops.
 drop/reset-rate-limits/has-preview-fixtures use platform_<name>; has-preview-fixtures reports whether the
 [preview] fixture cluster exists (one JSON line with a "fixtures" bool).
 down removes the shared container; it refuses while any platform_<name> database exists unless --force.
@@ -72,6 +82,14 @@ database_for() {
   [[ "$DB_NAME" == platform_* ]] || fail 'refusing database name outside the platform_ prefix' 2
 }
 
+# For `create` only: `drop` must still take a name made before these rules.
+refuse_unclonable_name() {
+  (( ${#DB_NAME} <= MAX_DB_NAME )) ||
+    fail "$DB_NAME has ${#DB_NAME} characters; use $MAX_DB_NAME characters or fewer, 'platform_' included, so that its test clones fit" 2
+  [[ ! "$DB_NAME" =~ $CLONE_SUFFIX$ ]] ||
+    fail "$DB_NAME ends like a test clone (_c<8 hex>_<number>), which a cleanup would drop; use another name" 2
+}
+
 db_owner() {
   PGPASSWORD=postgres psql -X -h "$DB_HOST" -p "$DB_PORT" -U postgres -d postgres -v ON_ERROR_STOP=1 -tA \
     -c "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='$1'" 2>/dev/null
@@ -109,9 +127,10 @@ issue_db_grant() {
 # unquoted (letters, digits and _ @ % + = : , . / -), 'single-quoted' (anything but a newline) or "double-quoted"
 # without $, a backtick or a backslash. Blank lines and comments pass through. Anything else — a multi-key export,
 # command or variable expansion, a trailing command — stops the command before any database is created, naming the
-# key only. The protected keys (database URLs, the reset grant, the dev override and the repeat-run option) are
-# dropped wherever they appear: the generated issue env authorizes exactly its own database and resets by default.
-# $1 = check (validate only) | write <destination> <database> <grant lines>
+# key only. The protected keys (database URLs, the admin URL, the reset grant, the dev override, the repeat-run
+# option and the libpq variables unset above) are dropped wherever they appear: the generated issue env authorizes
+# exactly its own database and resets by default.
+# $1 = check (validate only) | write <destination> <database> <host> <port> <grant lines> <admin URL>
 env_from_dotenv() {
   local mode=$1 source=$ROOT/$FEATURE_OPS/.env
   [[ -f "$source" ]] || fail "$FEATURE_OPS/.env is required to generate a test environment file" 2
@@ -122,8 +141,9 @@ import re
 import sys
 
 mode, source, *rest = sys.argv[1:]
-PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "TEST_DB_ALLOW_RESET", "TEST_DB_RESET_TARGET",
-             "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET"}
+PROTECTED = {"DATABASE_URL", "DATABASE_URL_MIGRATE", "CI_PG_ADMIN_URL", "TEST_DB_ALLOW_RESET",
+             "TEST_DB_RESET_TARGET", "PLATFORM_API_ALLOW_DEV_DB", "TEST_DB_NO_RESET",
+             "PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGDATABASE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS"}
 ASSIGNMENT = re.compile(r"""\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)""")
 UNQUOTED = re.compile(r"[A-Za-z0-9_@%+=:,./-]*")
 
@@ -160,7 +180,7 @@ for number, line in enumerate(pathlib.Path(source).read_text(encoding="utf-8").s
 
 if mode == "check":
     raise SystemExit(0)
-destination, database, host, port, grant = rest
+destination, database, host, port, grant, admin_url = rest
 kept.extend([
     f"DATABASE_URL=postgres://platform_app:platform_app@{host}:{port}/{database}",
     f"DATABASE_URL_MIGRATE=postgres://platform_migrate:platform_migrate@{host}:{port}/{database}",
@@ -168,6 +188,9 @@ kept.extend([
     # and the bootstrap check the grant again.
     grant,
 ])
+if grant:
+    # Only beside a grant (#4771): the integration suites clone the reset target through it. The template env has none.
+    kept.append(f"CI_PG_ADMIN_URL={admin_url}")
 target = pathlib.Path(destination)
 target.parent.mkdir(parents=True, exist_ok=True)
 target.write_text("\n".join(kept) + "\n", encoding="utf-8")
@@ -188,7 +211,7 @@ PY
 stage_env_file() {
   local db=$1 grant_lines=${2:-}
   STAGED_ENV=$(mktemp "$WAVE_STATE/staged-env.XXXXXXXX") || { STAGED_ENV=; fail 'could not create a temporary file' 2; }
-  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines"
+  env_from_dotenv write "$STAGED_ENV" "$db" "$DB_HOST" "$DB_PORT" "$grant_lines" "$ADMIN_URL"
 }
 
 # The environment is published at exactly $WAVE_STATE/env.verify.<suffix>. An existing regular file is replaced;
@@ -368,7 +391,7 @@ up() {
   publish_env_file template
   env_file=$WAVE_STATE/env.verify.template
   # Idempotent: replays history and renames roles only while the template is uncut, then runs db:migrate
-  # as platform_migrate. The admin URL is used by this script and the cutover only, never written to an env file.
+  # as platform_migrate. The template env file carries no admin URL, so it is passed here.
   (
     cd "$ROOT" || exit 2
     set -a
@@ -396,6 +419,7 @@ create_db() {
   check_port
   require_state
   database_for "$suffix"
+  refuse_unclonable_name
   # Before CREATE DATABASE: an ordinary .env that cannot be read as data, or a target that cannot be authorized,
   # must not leave a database behind to drop.
   env_from_dotenv check
@@ -420,14 +444,31 @@ create_db() {
   finish true 0
 }
 
+# The databases on stdin named $DB_NAME plus one clone ending. Among clones that proves the owner: `cloneName` adds one
+# ending to its template. A clone of a clone (the isolation test makes one) is left, because its name could also belong
+# to another database; `down` names it.
+own_clones() {
+  local name
+  while IFS= read -r name; do
+    [[ "$name" == "$DB_NAME"* && "${name#"$DB_NAME"}" =~ ^$CLONE_SUFFIX$ ]] && printf '%s\n' "$name"
+  done
+  return 0
+}
+
 drop_db() {
-  local suffix=$1 env_file
+  local suffix=$1 env_file databases name
   check_port
   require_state
   database_for "$suffix"
-  PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
-    -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$DB_NAME' AND pid <> pg_backend_pid()" \
-    -c "DROP DATABASE IF EXISTS \"$DB_NAME\"" || fail "could not drop $DB_NAME" 1
+  # A name alone does not prove a clone. `freshClone` (test-db-clone.ts) also sets synchronous_commit = off on every
+  # clone; a database `create` made has no such setting, and CREATE DATABASE ... TEMPLATE does not copy it.
+  databases=$(PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 -tA \
+    -c "SELECT datname FROM pg_database d JOIN pg_db_role_setting s ON s.setdatabase = d.oid AND s.setrole = 0 WHERE 'synchronous_commit=off' = ANY (s.setconfig) ORDER BY datname") || fail "could not list the clones of $DB_NAME" 1
+  for name in $(own_clones <<<"$databases") "$DB_NAME"; do
+    PGPASSWORD=postgres psql -X "$ADMIN_URL" -v ON_ERROR_STOP=1 \
+      -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$name' AND pid <> pg_backend_pid()" \
+      -c "DROP DATABASE IF EXISTS \"$name\"" || fail "could not drop $name" 1
+  done
   env_file=$WAVE_STATE/env.verify.$suffix
   if [[ -f "$env_file" ]]; then
     if command -v trash >/dev/null 2>&1; then

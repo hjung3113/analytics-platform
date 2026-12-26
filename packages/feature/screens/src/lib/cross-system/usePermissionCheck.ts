@@ -1,4 +1,5 @@
-// TanStack Query hook for GET /me/permissions/check.
+// TanStack Query hook for GET /me/permissions/check. Only tests import it: screens use `usePermissionCheckBridge`, which also takes the
+// former answer away when the check is refused.
 //
 // Keyed on `(capability, managed_system_id|null)` so multiple gates on the
 // same screen with different scopes don't collide. Per AGENTS.md:69 the

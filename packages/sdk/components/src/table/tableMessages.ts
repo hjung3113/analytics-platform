@@ -12,6 +12,11 @@ export const EXPORT_REFUSAL = {
   timeout: COMPONENTS_MESSAGES.tableExportRefusalTimeout,
   error: COMPONENTS_MESSAGES.tableExportRefusalError,
 } as const;
+/** The same refusals when the reply says that asking again will not help (`retryable: false`, #4702). */
+const EXPORT_REFUSAL_FINAL = {
+  timeout: COMPONENTS_MESSAGES.tableExportRefusalTimeoutFinal,
+  error: COMPONENTS_MESSAGES.tableExportRefusalErrorFinal,
+} as const;
 /** Defensive client cap only: the server's declared `limits.maxRows` (#175) is the real guard — this one fires after the rows already arrived. */
 export const EXPORT_ROW_CAP = 100_000;
 export type ExportFormat = 'xlsx' | 'csv';
@@ -45,7 +50,8 @@ export function exportRefusal(outcome: keyof typeof EXPORT_REFUSAL, response: Ap
   const correlation = outcome === 'error' && response.correlationId ? `correlationId: ${response.correlationId}` : null;
   const message = outcome === 'error' && response.message ? response.message : null;
   const detail = message !== null && correlation !== null ? `${message} (${correlation})` : message ?? correlation ?? undefined;
-  return { text: EXPORT_REFUSAL[outcome][lang], detail };
+  const final = response.recovery?.retryable === false && (outcome === 'error' || outcome === 'timeout');
+  return { text: (final ? EXPORT_REFUSAL_FINAL[outcome] : EXPORT_REFUSAL[outcome])[lang], detail };
 }
 
 /** “Preparing” announcement next to the export trigger (#173 UX P2-3). */

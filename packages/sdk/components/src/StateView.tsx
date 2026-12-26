@@ -224,7 +224,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
     {/* Preserve the original DOM for non-opt-in queries. Opt-in results keep a real layout
         box across live/previous transitions; enable the option from the first render to avoid a remount. */}
     {query.showingPrevious === undefined ? content : <div data-query-result-content className={cn('relative min-w-0', (inPanel || fill) && 'flex min-h-0 flex-1 flex-col', chart && response.outcome === 'ok' && 'row-span-2 grid grid-rows-subgrid gap-y-0')}>
-      {showingPrevious && <div data-query-stale-tint aria-hidden className="pointer-events-none absolute inset-0 z-[1] bg-surface-sunken/20 mix-blend-multiply" />}
+      {showingPrevious && <div data-query-stale-tint aria-hidden className="pointer-events-none absolute inset-0 z-[1] bg-surface-sunken/20 mix-blend-stale-tint" />}
       {content}
     </div>}
   </div>;
