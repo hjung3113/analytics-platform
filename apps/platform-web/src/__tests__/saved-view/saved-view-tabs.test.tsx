@@ -229,7 +229,10 @@ it('a chart saved slowly while its tab is left, shown and left again: nothing is
   await click(cards()[0]!);
   expect(await seen()).toEqual({ open: true, changed: false, charts: 2, stored: 2 });
   await click(control('button', 'PM2 단계로 이동'));
+  expect([await seen(), shownStep()]).toEqual([{ open: true, changed: true, charts: 2, stored: 2 }, ['Module: PM2']]);
+  expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
   await saveOver(true);
+  expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
   expect(screen.getByText('현재 뷰에 저장했습니다.')).toBeVisible();
   expect(stored()).toEqual({ version: 3, module: 'PM2', charts: ['chart-1', 'chart-2'] });
   expect([await seen(), shownStep()]).toEqual([{ open: true, changed: false, charts: 2, stored: 2 }, ['Module: PM2']]);
@@ -258,8 +261,9 @@ it('while a save has no answer, «현재 뷰에 저장» from the menu and from 
   answer();
   await settle();
   expect([sent, store.rows.get('Chart')!.version]).toEqual([1, 2]);
-  // The same dialog saves what it was opened with.
+  // Under #4745 C1, the dialog opened at v1 before the in-flight save landed at v2 asks before overwriting v2.
   await click(dialog.getByRole('button', { name: '저장' }));
+  await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '덮어쓰기' }));
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
 });
@@ -358,4 +362,57 @@ it('tab strip switch never asks after a drill, a period change, or a relative pe
   await click(cards()[1]!);
   await click(cards()[0]!);
   expect([questions(), chartsOnScreen()]).toEqual([[], afterRelative]);
+});
+
+it.each(['hw-time', 'configuration'] as const)('MERGE1 4 (%s): first save after a pick, a reload and a tab return asks nothing where the store holds nothing newer', async workspace => {
+  const cfAddress = '/mars/configuration?v=1&scopeId=MEM&from=2026-11-16T00:00:00&to=2026-11-18T00:00:00&status=all&selectedEquipmentIds=PHOTO0103&selectedEquipmentIds=PHOTO0108&trendItem=cfg-000000';
+  const cfView = () => testSavedView<'menu-view'>({
+    id: 'Cfg', name: 'Cfg', kind: 'menu-view', menuId: 'configuration', menuSchemaVersion: 2, savedScopeId: 'MEM', chartOptions: {}, layout: null,
+    context: { from: '2026-11-16T00:00:00', to: '2026-11-18T00:00:00', selection: ['PHOTO0103', 'PHOTO0108'] },
+    page: [['status', 'all'], ['trendItem', 'cfg-000000']],
+    panels: { version: 1, instances: [
+      { id: 'matrix', source: { kind: 'declared', panel: 'matrix' }, inputs: [], outputs: [{ key: 'time', dimension: 'wall-clock', shape: 'range' }] },
+      { id: 'hw-time-trend', source: { kind: 'declared', panel: 'hw-time/trend' }, inputs: [], outputs: [] },
+    ] },
+  });
+  const viewId = workspace === 'hw-time' ? 'Chart' : 'Cfg';
+  if (workspace === 'configuration') {
+    cleanup();
+    store = createFakeSavedViewStore([cfView()]);
+    window.history.replaceState(null, '', cfAddress);
+    await draw();
+    await inBar(/^저장된 뷰: /, button => { fireEvent.click(button); });
+    await click(await waitFor(() => { const row = document.querySelector<HTMLElement>('[data-view-row]'); expect(row).not.toBeNull(); return row!; }));
+  }
+  const editCondition = async (step: number) => {
+    if (workspace === 'hw-time') act(() => { host.setPage({ drillModule: `PM${step}` }); });
+    else act(() => { host.setPage({ status: step % 2 === 0 ? 'diff' : 'review' }); });
+    await settle();
+  };
+  const expectSavedWithoutAsking = async (expectedVersion: number) => {
+    expect(views.startSave().overwrite().loss).toBeNull();
+    await saveOver(true);
+    expect(screen.queryByRole('alertdialog', { name: '저장본이 바뀌었습니다' })).toBeNull();
+    expect(store.rows.get(viewId)!.version).toBe(expectedVersion);
+  };
+  // 1. After a pick
+  await editCondition(2);
+  await expectSavedWithoutAsking(2);
+  // 2. After a reload
+  const afterPick = window.location.pathname + window.location.search;
+  cleanup();
+  window.history.replaceState(null, '', afterPick);
+  await draw();
+  await editCondition(3);
+  await expectSavedWithoutAsking(3);
+  // 3. After a tab return
+  const menuAction = workspace === 'hw-time' ? 'HW Time 메뉴 동작' : 'Configuration 메뉴 동작';
+  const beforeTabs = screen.queryByRole('tablist', { name: '열린 탭' }) ? cards().length : 1;
+  fireEvent.keyDown(control('button', menuAction), { key: 'Enter' });
+  await click(await waitFor(() => control('[role=menuitem]', '새 탭으로 열기')));
+  await waitFor(() => { expect(cards()).toHaveLength(beforeTabs + 1); });
+  await settle();
+  await click(cards()[0]!);
+  await editCondition(4);
+  await expectSavedWithoutAsking(4);
 });

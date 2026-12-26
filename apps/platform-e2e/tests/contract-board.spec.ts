@@ -2032,6 +2032,32 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     expect(await mainScrolls(page)).toBe(false);
   });
 
+  test('겹친 두 팝업은 Esc 한 번에 맨 위 하나만 닫힌다 (#4835)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expandedBarsAtLoad(page);
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await collapseBars(page);
+    const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const query = page.getByRole('dialog', { name: '조회 조건', exact: true });
+    await trigger.click();
+    const choice = page.getByRole('radio', { name: '서버 오류 (error)' });
+    await choice.click();
+    // The switch rebuilds the screen, and the editor whose stored choice is open comes back above the scenario popover.
+    await expect(query).toBeVisible();
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(query).toHaveCount(0);
+    await nextFrames(page);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  });
+
   test('마우스로 끈 패널 경계 크기는 저장되고 새로고침 뒤에도 남는다 (#754)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(CYCLE);

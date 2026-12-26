@@ -109,13 +109,13 @@ async function play(order: readonly Act[]): Promise<string[]> {
 
   let theirs = 0, own = 0, known = 0;
   let unseen: { part: Part; value: string }[] = [];
-  let told = false;
   let cameWith = stored(store).t;
   /** Charts the person made or edited in tab A that they never agreed to lose, keyed by id -> serialized instance. */
   const madeCharts = new Map<string, string>();
 
-  type Sent = { stored: boolean; went: boolean; record: number; visit: number; known: number; accepted: boolean; store: () => Promise<void>; done: () => void };
+  type Sent = { stored: boolean; went: boolean; record: number; visit: number; known: number; accepted: boolean; confirmedVersion: number | null; store: () => Promise<void>; done: () => void };
   const waiting: Sent[] = [];
+  let makingConfirmed: number | null = null;
   let record = 0, visit = 0, behind = false, closed = false, hidden = false, count = 0;
   let address = HOME;
   let last = '';
@@ -128,19 +128,23 @@ async function play(order: readonly Act[]): Promise<string[]> {
     if (isOverwrite && waiting.some(w => w.record === record)) wrong.push('sent two overwrites for one record');
     let result: Awaited<ReturnType<Store['update']>>;
     const sent: Sent = {
-      stored: false, went: false, record, visit, known, accepted: behind || waiting.some(w => w.record !== record),
+      stored: false, went: false, record, visit, known, accepted: behind || waiting.some(w => w.record !== record), confirmedVersion: makingConfirmed,
       store: async () => {
         sent.stored = true;
         const before = stored(store);
+        const beforeVersion = store.rows.get('view')!.version;
         result = await write(...args);
         sent.went = result.ok;
         if (!isOverwrite || !result.ok) return;
         const after = stored(store);
-        for (const { part, value } of unseen) if (before[part] === value && after[part] !== value) wrong.push(`(i) replaced unseen: ${part}`);
-        if (!told && madeIn(before.p).some(id => !madeIn(after.p).includes(id))) wrong.push('(iii) dropped an own saved chart');
-        unseen = unseen.filter(({ part }) => before[part] === after[part]);
-        told = false;
+        const confirmedExact = sent.confirmedVersion === beforeVersion;
+        if (!confirmedExact) {
+          for (const { part, value } of unseen) if (before[part] === value && after[part] !== value) wrong.push(`(i) replaced unseen: ${part}`);
+          if (madeIn(before.p).some(id => !madeIn(after.p).includes(id))) wrong.push('(iii) dropped an own saved chart');
+        }
+        unseen = confirmedExact ? [] : unseen.filter(({ part }) => before[part] === after[part]);
         own = theirs;
+        if (confirmedExact) known = theirs;
         cameWith = after.t;
       },
       done: () => done(result),
@@ -203,19 +207,12 @@ async function play(order: readonly Act[]): Promise<string[]> {
     regroup: () => move(() => { regroup(groups(`g${count}`)); }),
     save: () => {
       const runs = waiting.some(w => w.record === record);
-      const mineKnown = known, mineRecord = record, mineVisit = visit, mineAccepted = behind || waiting.some(w => w.record !== record);
+      const mineKnown = known, mineRecord = record, mineAccepted = behind || waiting.some(w => w.record !== record);
       return move(() => {
         void views.saveToSelected().then(result => {
           last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
           if ((last === 'saving') !== runs) wrong.push(`expected saving=${runs}, got ${last}`);
           if (last === 'conflict' && !mineAccepted && theirs === Math.max(mineKnown, own)) wrong.push('(ii) conflicted with oneself');
-          if (last === 'conflict' && !hidden && mineRecord === record && mineVisit === visit) {
-            unseen = [];
-            told = true;
-            known = theirs;
-            cameWith = stored(store).t;
-            behind = false;
-          }
           if (result.ok && mineRecord === record) behind = waiting.some(w => w.record !== record);
         });
       });
@@ -273,8 +270,19 @@ async function play(order: readonly Act[]): Promise<string[]> {
   await acts.save();
   while (waiting.length > 0) await land(waiting[0]!);
   if (last === 'conflict') {
-    await acts.save();
-    while (waiting.length > 0) await land(waiting[0]!);
+    await move(() => { views.refresh(); });
+    let over = views.startSave().overwrite();
+    if (over.waiting) { over = await over.waiting; await quiet(); }
+    const ver = over.loss?.newerCopy?.version;
+    if (ver !== undefined) {
+      makingConfirmed = ver;
+      await move(() => {
+        void over.save({ confirmedVersion: ver }).then(result => {
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+        });
+      }).finally(() => { makingConfirmed = null; });
+      while (waiting.length > 0) await land(waiting[0]!);
+    }
     if ((last as string) !== 'saved') wrong.push(`a conflict was followed by ${last}`);
   }
   return [...new Set(wrong)];

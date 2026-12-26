@@ -1,5 +1,5 @@
 import { AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
-import { createContext, useCallback, useContext, useId, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
 import { RETURN_CONTEXT_LABELS, PlatformLink, type ReturnOrigin, invalidValueSentence, useDrill, useI18n, useMessages, usePlatform, type DrillNavigationOptions, type DrillTrailStep } from '@ap/kernel';
 import { useHasRecentScreens, useHostPlatformSelector, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow } from '@ap/kernel/host';
 import { formatPeriod } from '@ap/contracts';
@@ -62,15 +62,19 @@ function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef, trig
   label: string; value: string; valueLabel?: string; items: readonly DrillSibling[]; onSwitch: (value: string) => void;
   /** The path bar, which stays mounted when this trigger does not; it keeps the lookup inside the owning pane (#497 D1). */
   scopeRef: { readonly current: HTMLElement | null };
-  triggerRef?: (node: HTMLElement | null) => void;
-  contentRef?: RefObject<HTMLDivElement | null>;
+  triggerRef?: (node: HTMLElement | null) => (() => void) | void;
+  contentRef?: Ref<HTMLDivElement>;
 }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const switched = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const setTrigger = useCallback((node: HTMLButtonElement | null) => {
     trigger.current = node;
-    triggerRef?.(node);
+    const cleanup = triggerRef?.(node);
+    return () => {
+      cleanup?.();
+      trigger.current = null;
+    };
   }, [triggerRef]);
   const stepLabel = valueLabel !== undefined ? `${label}: ${valueLabel}` : label;
   return <DropdownMenu>
@@ -91,7 +95,7 @@ function SiblingMenu({ label, value, valueLabel, items, onSwitch, scopeRef, trig
   </DropdownMenu>;
 }
 
-function DrillStep({ name, step, stepValueText, current, options, onSelectStep, onSwitchSibling, scopeRef }: {
+function DrillStep({ name, step, stepValueText, current, options, onSelectStep, onSwitchSibling, scopeRef, watchControl, watchPortal }: {
   name: string;
   step: DrillTrailStep;
   stepValueText: string;
@@ -100,9 +104,20 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
   onSelectStep: () => void;
   onSwitchSibling: (value: string) => void;
   scopeRef: { readonly current: HTMLElement | null };
+  watchControl?: (node: HTMLElement | null) => (() => void) | void;
+  watchPortal?: (getTrigger: () => HTMLElement | null) => (node: HTMLElement | null) => (() => void) | void;
 }) {
   const chipRef = useRef<HTMLButtonElement>(null);
+  const siblingTriggerRef = useRef<HTMLElement | null>(null);
   const menuContentRef = useRef<HTMLDivElement>(null);
+  const setChip = useCallback((node: HTMLButtonElement | null) => {
+    chipRef.current = node;
+    const cleanup = watchControl?.(node);
+    return () => {
+      cleanup?.();
+      chipRef.current = null;
+    };
+  }, [watchControl]);
   // When sibling options empty out while the trigger or open menu holds focus, stay on this step's chip (#3684).
   const watchSiblingTrigger = useDetachFocusFallback(
     () => {
@@ -111,12 +126,30 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
     },
     () => [menuContentRef.current],
   );
+  const setSiblingTrigger = useCallback((node: HTMLElement | null) => {
+    siblingTriggerRef.current = node;
+    watchSiblingTrigger(node);
+    const cleanup = watchControl?.(node);
+    return () => {
+      cleanup?.();
+      watchSiblingTrigger(null);
+      siblingTriggerRef.current = null;
+    };
+  }, [watchSiblingTrigger, watchControl]);
+  const setMenuContent = useCallback((node: HTMLDivElement | null) => {
+    menuContentRef.current = node;
+    const cleanup = watchPortal?.(() => siblingTriggerRef.current)(node);
+    return () => {
+      cleanup?.();
+      menuContentRef.current = null;
+    };
+  }, [watchPortal]);
   return <span className="inline-flex items-center">
-    <button ref={chipRef} type="button" aria-current={current ? 'step' : undefined} onClick={onSelectStep}
+    <button ref={setChip} type="button" aria-current={current ? 'step' : undefined} onClick={onSelectStep}
       className={cn('rounded-md px-2 py-1', step.basis && 'break-keep', current ? 'bg-accent-primary-soft font-medium text-text-primary' : 'text-text-secondary hover:bg-surface-sunken')}>
       {name}: {stepValueText}
     </button>
-    {options && options.length > 0 && <SiblingMenu label={name} value={step.value} valueLabel={step.valueLabel} items={options} onSwitch={onSwitchSibling} scopeRef={scopeRef} triggerRef={watchSiblingTrigger} contentRef={menuContentRef} />}
+    {options && options.length > 0 && <SiblingMenu label={name} value={step.value} valueLabel={step.valueLabel} items={options} onSwitch={onSwitchSibling} scopeRef={scopeRef} triggerRef={setSiblingTrigger} contentRef={setMenuContent} />}
   </span>;
 }
 
@@ -214,6 +247,45 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   const m = useMessages(COMPONENTS_MESSAGES);
   const wentUp = useRef(false);
   const nav = useRef<HTMLElement>(null);
+  const middleTriggerRef = useRef<HTMLButtonElement>(null);
+  const lostChip = useRef<{ active: HTMLElement; watched: HTMLElement; trigger: HTMLElement | null; portal: HTMLElement | null; scope: HTMLElement | null } | null>(null);
+  const watchControl = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    if (lostChip.current?.watched === node) lostChip.current = null;
+    return () => {
+      const active = document.activeElement;
+      if (!lostChip.current && active instanceof HTMLElement && node.contains(active)) {
+        lostChip.current = { active, watched: node, trigger: node, portal: null, scope: drillScopeOf(nav.current) };
+      }
+    };
+  }, []);
+  const watchPortal = useCallback((getTrigger: () => HTMLElement | null) => (node: HTMLElement | null) => {
+    if (!node) return;
+    if (lostChip.current?.watched === node) lostChip.current = null;
+    return () => {
+      const active = document.activeElement;
+      if (!lostChip.current && active instanceof HTMLElement && node.contains(active)) {
+        lostChip.current = { active, watched: node, trigger: getTrigger(), portal: node, scope: drillScopeOf(nav.current) };
+      }
+    };
+  }, []);
+  const watchMiddleTrigger = useCallback((node: HTMLButtonElement | null) => {
+    middleTriggerRef.current = node;
+    const cleanup = watchControl(node);
+    return () => {
+      cleanup?.();
+      middleTriggerRef.current = null;
+    };
+  }, [watchControl]);
+  const watchMiddleContent = useCallback((node: HTMLDivElement | null) => watchPortal(() => middleTriggerRef.current)(node), [watchPortal]);
+  useLayoutEffect(() => {
+    const lost = lostChip.current;
+    lostChip.current = null;
+    if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
+    if (lost.portal && (lost.portal.isConnected || lost.trigger?.isConnected)) return;
+    const source = nav.current?.isConnected ? nav.current : lost.scope;
+    if (source?.isConnected) focusDrillDestination(source);
+  });
   const hasPath = drill.depth > 0;
   const hasSummary = hasPath && !(summary === undefined || summary === null || summary === false);
   const hasChips = edgeSlot?.hasChips === true;
@@ -244,7 +316,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
       onSelectStep={() => goTo(index + 1)} onSwitchSibling={value => {
         const options = stepOptions?.([...drill.trail.slice(0, index), { ...step, value, valueLabel: undefined }]);
         drill.enter(step.key, value, options);
-      }} scopeRef={nav} />;
+      }} scopeRef={nav} watchControl={watchControl} watchPortal={watchPortal} />;
   };
 
   const path = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
@@ -254,9 +326,9 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
       <ChevronRight className="size-3 text-text-muted" aria-hidden />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <button type="button" aria-label={m('drillMiddleSteps')} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">…</button>
+          <button ref={watchMiddleTrigger} type="button" aria-label={m('drillMiddleSteps')} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">…</button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent onCloseAutoFocus={event => { if (wentUp.current) { event.preventDefault(); wentUp.current = false; focusDrillDestination(nav.current); } }} align="start" className="w-56">
+        <DropdownMenuContent ref={watchMiddleContent} onCloseAutoFocus={event => { if (wentUp.current) { event.preventDefault(); wentUp.current = false; focusDrillDestination(nav.current); } }} align="start" className="w-56">
           {hidden.map((step, index) => <DropdownMenuItem key={step.key} className={cn(focusRing, step.basis && 'break-keep')} onSelect={() => { wentUp.current = true; goTo(index + 1); }}>
             {tx(step.label)}: {stepValue(step)}
           </DropdownMenuItem>)}

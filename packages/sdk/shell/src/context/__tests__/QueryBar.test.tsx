@@ -1176,3 +1176,61 @@ it('orders the real QueryBar chips using the restored connections from the Platf
   expect([...zone.querySelectorAll('[data-analysis-chip-edit]')].map(chip => chip.getAttribute('data-analysis-chip-edit')))
     .toEqual(['parentSet', 'childSet']);
 });
+
+it('yields delayed close autofocus when focus moves elsewhere after the board popover closes (#4819)', () => {
+  vi.useFakeTimers();
+  try {
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    const screens = { p1: { menuId: 'home', params: {}, query: '?scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00' } };
+    window.history.replaceState(null, '', '/?scopeId=MEM');
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+      <button type="button">outside</button>
+      <PaneQueryDraftProvider screens={screens}>
+        <PaneScreenProvider paneId="p1" screen={screens.p1} onChange={() => {}} onLeave={() => {}}>
+          <GlobalContextBar />
+        </PaneScreenProvider>
+      </PaneQueryDraftProvider>
+    </PlatformProvider></I18nProvider>);
+    fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+    const close = screen.getByRole('button', { name: '닫기' });
+    fireEvent.click(close);
+    expect(screen.queryByRole('button', { name: '닫기' })).toBeNull();
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(outside).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps Apply focusable via aria-disabled while applying and ignores a second press (#4819)', async () => {
+  const session = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => session });
+  const onChange = vi.fn();
+  const screens = { p1: { menuId: 'home', params: {}, query: '?scopeId=MEM&roomNames=PHOTO&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00' } };
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
+    <PaneQueryDraftProvider screens={screens}>
+      <PaneScreenProvider paneId="p1" screen={screens.p1} onChange={onChange} onLeave={() => {}}>
+        <GlobalContextBar />
+      </PaneScreenProvider>
+    </PaneQueryDraftProvider>
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  fireEvent.click(screen.getByRole('button', { name: '최근 7일' }));
+  const applyButton = screen.getByRole('button', { name: '적용' });
+  await waitFor(() => expect(applyButton).toBeEnabled());
+  applyButton.focus();
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledTimes(1);
+  expect(applyButton).not.toBeDisabled();
+  expect(applyButton).toHaveAttribute('aria-disabled', 'true');
+  expect(applyButton).toHaveClass('aria-disabled:opacity-50', 'aria-disabled:hover:bg-accent-primary');
+  // A busy button stays a pointer target: a second mouse press must not move focus off it (#4819).
+  expect(applyButton).not.toHaveClass('aria-disabled:pointer-events-none');
+  fireEvent.click(applyButton);
+  expect(onChange).toHaveBeenCalledTimes(1);
+});

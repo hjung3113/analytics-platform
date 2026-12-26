@@ -56,6 +56,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const pendingDelete = pending ?? deletingId;
   // A completion stays stale even if the editor returns to the same write target.
   const draftGen = useRef(0);
+  const savingRef = useRef(false);
   const deleteGen = useRef(0);
   const deleteButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusOnConfirm = useRef(false);
@@ -64,6 +65,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
     // Suspense can disconnect layout effects while keeping the same editor and its pending operations.
     if (committedOwner.current !== writeOwner) {
       draftGen.current++;
+      savingRef.current = false;
       deleteGen.current++;
       focusOnConfirm.current = false;
     }
@@ -73,20 +75,23 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
   const openEditor = useCallback(() => {
     if (!enabled) return;
     draftGen.current++;
+    savingRef.current = false;
     setDraft('');
     setSavingGeneration(null);
   }, [enabled, setDraft, setSavingGeneration]);
   const closeEditor = useCallback(() => {
     draftGen.current++;
+    savingRef.current = false;
     setDraft(null);
     setSavingGeneration(null);
   }, [setDraft, setSavingGeneration]);
 
   async function saveNote(range: Selection) {
     const text = (note ?? '').trim();
-    if (!target || !text || saving || !adapter) return;
+    if (!target || !text || saving || savingRef.current || !adapter) return;
     const gen = draftGen.current;
     const failed = () => { if (gen === draftGen.current) toast(m('chartAnnotationSaveError')); };
+    savingRef.current = true;
     setSavingGeneration(gen);
     try {
       const res = await adapter.saveAnnotation({ ...target, from: range.from, to: range.to, text });
@@ -96,6 +101,7 @@ function useEditorState(owner: string, target: AnnotationTarget | null, { query,
         if (gen === draftGen.current) { closeEditor(); toast(m('chartAnnotationSaved')); }
       }
     } catch { failed(); } finally {
+      if (gen === draftGen.current) savingRef.current = false;
       setSavingGeneration(previous => previous === gen ? null : previous);
     }
   }

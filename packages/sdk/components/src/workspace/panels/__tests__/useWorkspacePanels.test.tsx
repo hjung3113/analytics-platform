@@ -339,7 +339,7 @@ describe('owner', () => {
     expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1', 'bars']]);
   });
 
-  // Read before the answer: a record begun while a save ran knows only its version (#4523), so the next save is told of a conflict once.
+  // Read before the answer: a record begun while a save ran knows only its version (#4523), so the next save is refused, and one over the newer copy needs the person's yes (#4745).
   it.each([['before', true, 'saved'], ['after', false, 'conflict']])('a view saved with a new chart whose answer comes after a renewal, %s the views are read again: a step and the next save keep the chart (#4733)', async (_name, listLast, next) => {
     const store = createFakeSavedViewStore([viewOf(null)]);
     const render = await mount('', { rules: PINNED, depth: 2 }, store);
@@ -354,7 +354,13 @@ describe('owner', () => {
     await list();
     await render({ depth: 3 });
     expect([slots(), await overwrite(), storedIds(store)]).toEqual([['saved-instance-chart-1'], next, ['chart-1']]);
-    expect([await overwrite(), storedIds(store)]).toEqual(['saved', ['chart-1']]);
+    if (next === 'conflict') {
+      expect([await overwrite(), store.rows.get('view')?.version]).toEqual(['conflict', 2]);
+      const over = views.startSave().overwrite();
+      expect(over.loss?.newerCopy).toMatchObject({ version: 2, changedPanels: [], removedPanels: [] });
+      await act(async () => { expect(await over.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
+    } else expect(await overwrite()).toBe('saved');
+    expect([store.rows.get('view')?.version, storedIds(store)]).toEqual([listLast ? 4 : 3, ['chart-1']]);
   });
 
   it('a new view whose answer comes after a renewal keeps its chart, and the view that is open keeps its own (#4733)', async () => {
@@ -888,7 +894,9 @@ describe('live tabs (#4523)', () => {
     expect([slots(), panels.graph, views.selected?.view.id]).toEqual([['trend', 'orig', 'copy*'], graph, 'view']);
     await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
     expect(store.rows.get('view')).toMatchObject({ panels: theirs });
-    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
+    const over = views.startSave().overwrite();
+    expect(over.loss?.newerCopy?.version).toBe(2);
+    await act(async () => { expect(await over.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
     expect(store.rows.get('view')).toMatchObject({ panels: graph });
   });
 

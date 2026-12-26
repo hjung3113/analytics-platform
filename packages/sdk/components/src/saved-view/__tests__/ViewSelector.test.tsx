@@ -849,4 +849,58 @@ describe('ViewSelector rename (#3764 UX-05)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
   });
+
+  it('returns focus to the search box after pressing Retry so arrow keys work again (#4819)', async () => {
+    function RetryHarness() {
+      const [query, setQuery] = useState('');
+      const [filter, setFilter] = useState<ViewSelectorProps['filter']>('all');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(true);
+      const [views, setViews] = useState<readonly SavedViewListItem[]>([]);
+      return <I18nProvider><ViewSelector
+        views={views} currentId={null} defaultId={null} state="clean" userId="me"
+        loading={loading} error={error}
+        onRetry={() => {
+          setError(false);
+          setLoading(true);
+          setTimeout(() => { setViews(VIEWS); setLoading(false); }, 10);
+        }}
+        query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} onSelect={vi.fn()}
+      /></I18nProvider>;
+    }
+    render(<RetryHarness />);
+    const user = await open();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('button', row('Alpha'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('searchbox', { name: '뷰 이름 검색' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', row('Alpha'))).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when the error state clears (#4819)', async () => {
+    function RetryHarness() {
+      const [query, setQuery] = useState('');
+      const [filter, setFilter] = useState<ViewSelectorProps['filter']>('all');
+      const [error, setError] = useState(true);
+      return <I18nProvider>
+        <button type="button" onClick={() => setError(false)}>clear-error</button>
+        <ViewSelector
+          views={error ? [] : VIEWS} currentId={null} defaultId={null} state="clean" userId="me"
+          error={error} onRetry={vi.fn()}
+          query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} onSelect={vi.fn()}
+        />
+      </I18nProvider>;
+    }
+    render(<RetryHarness />);
+    await open();
+    const mine = screen.getByRole('button', { name: '내 뷰' });
+    mine.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'clear-error' }));
+    await screen.findByRole('button', row('Alpha'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(mine).toHaveFocus();
+  });
 });

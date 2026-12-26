@@ -722,7 +722,7 @@ it('a pick made after the save started is not dropped by its write (#4592)', asy
   expect(views.selected?.view.id).toBe('other');
 });
 
-it('a newer version saved by someone else is a conflict; the retry of the same save replaces it with the same content (#4592)', async () => {
+it('a newer version saved by someone else is a conflict; confirming that version replaces it with the same content (#4592, #4745)', async () => {
   const store = await started4592();
   const start = views.startSave();
   const theirs = { ...row({ context: { ...day, roomNames: ['ETCH'] }, panels: arrived }), version: 5 };
@@ -732,22 +732,24 @@ it('a newer version saved by someone else is a conflict; the retry of the same s
   await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
   expect(store.rows.get('saved')).toEqual(theirs);
   act(() => setPanels(arrived));
-  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
+  const over = start.overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(5);
+  await act(async () => { expect(await over.save({ confirmedVersion: 5 })).toMatchObject({ ok: true }); });
   // What this menu does not support stays as the newer version holds it.
   expect(store.rows.get('saved')).toMatchObject({ version: 6, panels: edited, context: { ...day, roomNames: ['ETCH'] } });
 });
 
-it('a retry after a conflict asks again about what the newer version would lose (#4592)', async () => {
+it('a retry after a conflict asks again about what the newer version would lose (#4592, #4745)', async () => {
   const store = await started4592();
   const start = views.startSave();
   expect(start.overwrite().loss).toBeNull();
   store.rows.set('saved', { ...row({ panels: null, panelsUnreadable: true }), version: 5 });
   await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
   await waitFor(() => expect(views.selected?.view.version).toBe(5));
-  expect(start.overwrite().loss).toEqual({ crossScope: null, unreadablePanels: true });
+  expect(start.overwrite().loss).toMatchObject({ crossScope: null, unreadablePanels: true, newerCopy: { version: 5 } });
 });
 
-it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592)', async () => {
+it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592, #4745)', async () => {
   const screenPanels = instancesOf('shown');
   const screenTable = { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } };
   function Table() { useSavedViewTableState('raw', { value: screenTable, apply: () => {} }); return null; }
@@ -762,17 +764,20 @@ it('what startSave() returns and values edited in place on the screen change nei
   start.context.from = '2026-08-01T12:00:00';
   screenPanels.instances[0]!.id = 'changed';
   screenTable.groups.items[0]!.label = 'changed';
-  // The list reread is held, so the retry has only the copy the screen already had to start from.
+  // The list reread is held, so a retry waits instead of sending at the refused version.
   const reread = held4592();
   const { list } = store;
   store.list = async (...args) => { await reread.promise; return list(...args); };
   await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
-  await act(async () => { expect(await start.overwrite().save()).toEqual({ ok: false, reason: 'conflict' }); });
+  const waiting = start.overwrite();
+  expect(waiting.waiting).not.toBeNull();
   expect(store.rows.get('saved')).toEqual(theirs);
   const held = { context: day, panels: instancesOf('shown'), tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } } } };
   await act(async () => { reread.release(); });
   await waitFor(() => expect(views.selected?.view.version).toBe(2));
-  await act(async () => { expect(await start.overwrite().save()).toMatchObject({ ok: true }); });
+  const ready = await waiting.waiting!;
+  expect(ready.loss?.newerCopy?.version).toBe(2);
+  await act(async () => { expect(await ready.save({ confirmedVersion: 2 })).toMatchObject({ ok: true }); });
   expect(store.rows.get('saved')).toMatchObject({ ...held, version: 3 });
   await act(async () => { expect(await start.saveAs({ name: 'mine', kind: 'menu-view' })).toMatchObject({ ok: true, value: { view: held } }); });
 });
@@ -1453,15 +1458,17 @@ it('a new lifetime alone is told to the reader, so work of the ended one stops c
   expect([views.unsavedPanels, reloadAsks()]).toEqual(['costly', true]);
 });
 
-it('a screen that ignores handed panels conflicts on the first save, and saves once the list is read again (#4523)', async () => {
+it('a screen that ignores handed panels asks on the first save, sends nothing without confirmation, and stores once confirmed (#4523, #4745)', async () => {
   function Fixed() { useSavedViewPanels({ value: edited, onOpen: () => {} }); return null; }
   const store = await mount({ registrations: 0, children: <Fixed /> });
   await act(async () => { await views.select('saved'); });
-  const reads = store.reads.length;
+  const calls = store.calls.length;
   await act(async () => { expect(await views.saveToSelected()).toEqual({ ok: false, reason: 'conflict' }); });
-  expect(store.rows.get('saved')).toMatchObject({ version: 1, panels });
-  await waitFor(() => expect(store.reads.length).toBeGreaterThan(reads));
-  await act(async () => {});
-  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 2, panels: edited } } }); });
+  expect([store.calls.length, store.rows.get('saved')]).toEqual([calls, expect.objectContaining({ version: 1, panels })]);
+  const over = views.startSave().overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(1);
+  await act(async () => { expect(await over.save({ confirmedVersion: 1 })).toMatchObject({ ok: true, value: { view: { version: 2, panels: edited } } }); });
   expect(store.rows.get('saved')).toMatchObject({ version: 2, panels: edited });
+  expect(views.startSave().overwrite().loss).toBeNull();
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true, value: { view: { version: 3, panels: edited } } }); });
 });

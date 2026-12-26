@@ -7,10 +7,10 @@ import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, use
 import { useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, useTabKey, type SavedViews } from '../../host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
-// What a live tab saves over (#4523), in generated orders of what the person, a colleague, the server and the host do. Three things hold in each:
-// (i) nobody else's value is replaced unless this screen showed it or the person was told; (ii) nobody conflicts with oneself, but for the cases below;
-// (iii) a chart this person saved is not dropped by their own later save. And every press ends as saved, as a conflict, or as «still saving», the last one exactly
-// while an overwrite of the same record has no answer. A conflict at the end is left by one more press. A write is two events: the store has it, then it is answered.
+// What a live tab saves over (#4523, #4745), in generated orders of what the person, a colleague, the server and the host do. Three things hold in each:
+// (i) nobody else's value is replaced unless this screen showed it or the person confirmed exactly that version; (ii) nobody conflicts with oneself, but for the cases below;
+// (iii) a chart this person saved is not dropped by their own later save unless they confirmed that exact version. And every press ends as saved, as a conflict, as «still saving»
+// (exactly while an overwrite of the same record has no answer), or as «list-unread» while waiting for a list read after a refusal. A conflict at the end is left by confirming that version. A write is two events: the store has it, then it is answered.
 //
 // Accepted for (ii). Nothing is lost in any of them, and the person sees the conflict. The press was made
 // (a) while an own overwrite sent from another record of this place had no answer;
@@ -18,8 +18,7 @@ import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSa
 // (c) where the store has a new name the person gave, and its answer did not move the record: none came yet, or it came while hidden or in another visit or record, or
 //     while an overwrite of the record ran, or for one of (b). It counts from when the store has it until the overwrite is stored;
 // (d) on a record that came from another store.
-// (b) to (d) end with a pick, a save that goes through, or a conflict that finds the screen it was pressed on, after which the list is read again. For (d) that read
-// ends nothing where the other store's number is the higher one: then only a pick does.
+// (b) to (d) end with a pick or a save that goes through (including a confirmed overwrite). For (d) confirmation ends nothing where the other store's number is the higher one: then only a pick does.
 //
 // Not judged by (i) and (iii): in a store that took the place of another, an overwrite at a number no higher than the one the record brought. The numbers of two
 // stores say nothing of each other, and before #4523 it went through the same way. So does the copy that is handed to the screen again at such a number, by a return,
@@ -102,7 +101,7 @@ const stored = (store: Store): Record<Part, string> => {
 const madeIn = (panels: string) => (JSON.parse(panels) as MenuViewPanels['instances']).filter(({ id }) => id.startsWith('made')).map(({ id }) => id);
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'editChart', 'save', 'confirm', 'refuse', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
   always: ['stored', 'answer', 'lose', 'page', 'deferPanels', 'applyPanels', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
@@ -129,17 +128,18 @@ async function play(order: readonly Act[]): Promise<string[]> {
    * `own` as of the last own one that went through, `known` as of the last pick or conflict the person saw. `cameWith`: the column groups the screen came with or
    * saved last, and `cameFrom` the whole copy. To have those back is no news to it. `renamed`: case (c). `swapped`: the store took the place of the other, and the record still has the number `at` of the store `from`.
    */
-  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, told: false, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
+  const sideOf = (store: Store) => ({ store, write: store.update.bind(store), theirs: 0, own: 0, known: 0, cameWith: stored(store).t, cameFrom: '', unseen: [] as { part: Part; value: string }[], unshown: null as { groups: boolean } | null, entered: false, renamed: false, swapped: null as { at: number; from: Store; taken: boolean } | null });
   const sides = [sideOf(createFakeSavedViewStore([viewOf('one', '1')])), sideOf(createFakeSavedViewStore([viewOf('two', '5')]))] as const;
   let side: ReturnType<typeof sideOf> = sides[0];
   side.entered = true;
   /** What a store was sent and has not answered: `press` for an overwrite, none for a new name. */
-  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean; lost: boolean };
+  type Press = { panels: string; known: number; record: number; visit: number; accepted: boolean; lost: boolean; confirmedVersion: number | null };
   type Sent = { of: typeof side; press: Press | null; record: number; visit: number; store: () => Promise<void>; stored: boolean; went: boolean; done: () => void; fail: () => void };
   const waiting: Sent[] = [];
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
   let making: Press | null = null;
+  let heldStart: ReturnType<SavedViews['startSave']> | null = null;
   let last = '' as string;
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
@@ -154,18 +154,20 @@ async function play(order: readonly Act[]): Promise<string[]> {
       const sent: Sent = { of, press, record, visit, stored: false, went: false, done: () => { done(result); }, fail: () => { reject(new Error('offline')); }, store: async () => {
         sent.stored = true;
         const before = stored(of.store);
+        const beforeVersion = of.store.rows.get('chart')!.version;
         result = await of.write(...args);
         sent.went = result.ok;
         if (!press) { if (result.ok) of.renamed = true; return; }
         if (of.renamed) press.accepted = true;
         if (!result.ok) return;
         const after = stored(of.store);
-        if (judged) {
+        const confirmedExact = press.confirmedVersion === beforeVersion;
+        if (judged && !confirmedExact) {
           for (const { part, value } of of.unseen) if (before[part] === value && after[part] !== value) wrong.push(`(i) replaced unseen: ${part}`);
           if (of.unshown && 'panels' in patch && JSON.stringify(before) !== JSON.stringify(after)) wrong.push('(i) replaced a copy that was never shown as a whole');
-          if (!of.told && madeIn(before.p).some(id => !madeIn(after.p).includes(id))) wrong.push('(iii) dropped an own saved chart');
+          if (madeIn(before.p).some(id => !madeIn(after.p).includes(id))) wrong.push('(iii) dropped an own saved chart');
         }
-        Object.assign(of, { unseen: of.unseen.filter(({ part }) => before[part] === after[part]), unshown: null, told: false, own: of.theirs, cameWith: after.t, cameFrom: JSON.stringify(after), renamed: false, swapped: null });
+        Object.assign(of, { unseen: confirmedExact ? [] : of.unseen.filter(({ part }) => before[part] === after[part]), unshown: null, own: of.theirs, ...(confirmedExact ? { known: of.theirs } : {}), cameWith: after.t, cameFrom: JSON.stringify(after), renamed: false, swapped: null });
       } };
       waiting.push(sent);
     });
@@ -189,7 +191,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
     side.unshown = { groups: side.unshown?.groups === true || part === 't' };
     side.unseen = [...side.unseen.filter(other => other.part !== part), { part, value }];
   };
-  const tell = (of: typeof side) => { Object.assign(of, { unseen: [], unshown: null, told: true, known: of.theirs, cameWith: stored(of.store).t, cameFrom: JSON.stringify(stored(of.store)) }); };
+  const picked = (of: typeof side) => { Object.assign(of, { unseen: [], unshown: null, known: of.theirs, cameWith: stored(of.store).t, cameFrom: JSON.stringify(stored(of.store)) }); };
   /** The record's number is of another store, and this one has not reached it. */
   const numberIsHigher = (of: typeof side) => of.swapped !== null && of.swapped.at >= of.store.rows.get('chart')!.version;
   const land = async (sent: Sent) => {
@@ -240,29 +242,73 @@ async function play(order: readonly Act[]): Promise<string[]> {
     regroup: () => move(() => { shown.regroup(groups(`g${count}`)); }),
     save: () => {
       const of = side, handoverPending = outlet && handedPanels !== null && !pageTookHanded();
-      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: behind || handoverPending || of.swapped !== null || running('another').length > 0, lost: false };
+      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: behind || handoverPending || of.renamed || of.swapped !== null || running('another').length > 0, lost: false, confirmedVersion: null };
       const runs = running('this record').length > 0;
       pressed.push(mine);
       making = mine;
       return move(() => {
         const over = views.startSave().overwrite();
+        const waitingList = over.waiting !== null;
         // The shell asks about the values of another Scope first, and the person agrees.
         of.unseen = of.unseen.filter(({ value }) => value !== over.loss?.crossScope?.savedScopeId);
         void over.save().then(result => {
           pressed.splice(pressed.indexOf(mine), 1);
           last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
           if (mine.lost) { if (last !== 'unavailable') wrong.push(`a lost press ended as ${last}`); return; }
-          if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving'].includes(last)) wrong.push(`a press ended as ${last}`);
+          if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving', ...(waitingList ? ['list-unread'] : [])].includes(last)) wrong.push(`a press ended as ${last}`);
           const refused = last === 'conflict';
           if (refused && !mine.accepted && of.theirs === Math.max(mine.known, of.own)) wrong.push('(ii) conflicted with oneself');
-          if (mine.record === record && (result.ok || (refused && !hidden && mine.visit === visit))) behind = running('another').length > 0;
+          if (mine.record === record && result.ok) behind = running('another').length > 0;
           if (result.ok && mine.visit === visit) handedPanels = null;
-          if (refused && !hidden && of === side && mine.record === record && mine.visit === visit) {
-            tell(of);
-            handedPanels = null;
-            of.renamed = false;
-            if (!numberIsHigher(of)) of.swapped = null;
-          }
+        });
+      }).finally(() => { making = null; });
+    },
+    confirm: async () => {
+      const of = side;
+      const runs = running('this record').length > 0;
+      let over = views.startSave().overwrite();
+      if (over.waiting) {
+        const next = await over.waiting;
+        await quiet();
+        over = next;
+      }
+      const ver = over.loss?.newerCopy?.version ?? null;
+      if (ver === null) return;
+      const mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: ver };
+      pressed.push(mine);
+      making = mine;
+      return move(() => {
+        of.unseen = of.unseen.filter(({ value }) => value !== over.loss?.crossScope?.savedScopeId);
+        void over.save({ confirmedVersion: ver }).then(result => {
+          pressed.splice(pressed.indexOf(mine), 1);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (mine.lost) { if (last !== 'unavailable') wrong.push(`a lost press ended as ${last}`); return; }
+          if ((last === 'saving') !== runs || !['saved', 'conflict', 'saving', 'newer-copy', 'list-unread'].includes(last)) wrong.push(`a confirmed press ended as ${last}`);
+          if (mine.record === record && result.ok) behind = running('another').length > 0;
+          if (result.ok && mine.visit === visit) handedPanels = null;
+        });
+      }).finally(() => { making = null; });
+    },
+    refuse: () => {
+      // Opens the question (if any) and declines it: nothing is sent.
+      const over = views.startSave().overwrite();
+      void over.loss;
+    },
+    holdStart: () => { heldStart = views.startSave(); },
+    saveHeld: () => {
+      if (!heldStart) return undefined;
+      const start = heldStart;
+      heldStart = null;
+      const of = side, mine: Press = { panels: outlet ? serializePanels(shown.panels) : '', known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
+      pressed.push(mine);
+      making = mine;
+      return move(() => {
+        const over = start.overwrite();
+        void over.save().then(result => {
+          pressed.splice(pressed.indexOf(mine), 1);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (!['saved', 'conflict', 'saving', 'list-unread', 'unavailable'].includes(last)) wrong.push(`a held start ended as ${last}`);
+          if (result.ok && mine.visit === visit) handedPanels = null;
         });
       }).finally(() => { making = null; });
     },
@@ -285,7 +331,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
         pickedAwaitingPanels = null;
         side.known = Math.max(side.known, atPick);
         side.cameWith = copy.t;
-        if (side.theirs === atPick) tell(side);
+        if (side.theirs === atPick) picked(side);
       }
     },
     pick: async () => {
@@ -294,7 +340,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
       handedPanels = copy.p;
       takenByPage = null;
       await move(() => { void views.select('chart'); });
-      if (pageTookHanded()) { tell(side); pickedAwaitingPanels = null; }
+      if (pageTookHanded()) { picked(side); pickedAwaitingPanels = null; }
       else pickedAwaitingPanels = { theirs: atPick, copy };
       Object.assign(side, { renamed: false, swapped: null });
       behind = false;
@@ -358,7 +404,8 @@ async function play(order: readonly Act[]): Promise<string[]> {
   await run('save');
   while (waiting.length > 0) await run('answer');
   if ((last as string) === 'conflict') {
-    await run('save');
+    await run('read');
+    await run('confirm');
     while (waiting.length > 0) await run('answer');
     if (last !== 'saved' && !numberIsHigher(side)) wrong.push(`a conflict was followed by ${last}`);
   }
@@ -517,5 +564,16 @@ describe('an overwrite in generated orders (#4523)', () => {
       ['edit', 'save', 'leave', 'deferPanels', 'return', 'save'],
     ];
     expect(await playAll(targeted)).toEqual({ played: targeted.length, failed: '' });
+  });
+
+  it('an older start answered after a newer save does not drop the newer saved chart (C1)', { timeout: LOADED }, async () => {
+    const orders: (readonly Act[])[] = [
+      ['holdStart', 'make', 'save', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'make', 'save', 'answer', 'read', 'saveHeld', 'answer'],
+      ['edit', 'holdStart', 'make', 'save', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'theirCondition', 'make', 'save', 'answer', 'read', 'confirm', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'rename', 'answer', 'saveHeld', 'answer'],
+    ];
+    expect(await playAll(orders)).toEqual({ played: orders.length, failed: '' });
   });
 });
