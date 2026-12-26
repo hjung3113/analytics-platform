@@ -135,7 +135,7 @@ function git(args, root = ROOT) {
 
 /** First commit date (ISO) that brought each rule's declaration (`- **<ID>** ·`) into any guide path. */
 export function ruleAddedDates(root = ROOT) {
-  const out = git(['log', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
+  const out = git(['log', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
   const added = new Map();
   for (const block of out.split(RECORD)) {
     if (!block) continue;

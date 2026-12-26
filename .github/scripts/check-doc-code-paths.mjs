@@ -98,11 +98,11 @@ const FOLDER_MAX_RULES = 15;
 const ALLOWLIST_FILE = '.github/scripts/guide-size-allowlist.json';
 const GUIDE_BUDGETS = { fileBytes: GUIDE_MAX_BYTES, invariantsBytes: INVARIANTS_MAX_BYTES };
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
-// A rule-shaped start: a list item at any indentation starting with a bold token (closed by `**`, or unclosed before ` · `).
+// A rule-shaped start: a list item (any marker, any indentation) starting with a bold token (closed by `**`, or unclosed before ` · `).
 // In common.md, rules.md and `## Invariants` of a folder AGENTS.md: bold token with a dash+digit, or ` · ` / ` · check: `.
 // In other sections of a folder AGENTS.md: ` · ` after a dash-containing bold token, or ` · check: `.
-const BOLD_CLOSED = /^\s*- \*\*([^*\n]+)\*\*(.*)$/;
-const BOLD_UNCLOSED = /^\s*- \*\*([^*\s\n]+)( · .*)$/;
+const BOLD_CLOSED = /^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*\n]+)\*\*(.*)$/;
+const BOLD_UNCLOSED = /^\s*(?:[-*+]|\d+[.)])\s+\*\*([^*\s\n]+)( · .*)$/;
 const RULE_HEAD = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · (.+?)\\s*$`);
 
 const isGuide = (file) => path.posix.basename(file) === 'AGENTS.md';
@@ -648,13 +648,16 @@ function selfTest() {
       '- **TST-XX** · `packages/sdk/a.ts` · x · check: `pnpm test`',
       '- **TST-XX** · `packages/sdk/a.ts` · missing check',
       '  - **TST-01** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '-  **TST-03** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '* **TST-04** · `packages/sdk/a.ts` · x · check: `pnpm test`',
+      '1. **TST-05** · `packages/sdk/a.ts` · x · check: `pnpm test`',
       '```md',
       '- **TST-98** · `packages/sdk/a.ts` · fenced · check: `pnpm test`',
       '```',
     ].join('\n') },
   ], globExists);
-  assert(c1Malformed.length === 3 && c1Malformed.every((p) => p.problem.startsWith('broken rule line')),
-    `C1: bad ID with structured fields and indented rule must fail while fenced rule is ignored, got ${JSON.stringify(c1Malformed)}`);
+  assert(c1Malformed.length === 6 && c1Malformed.every((p) => p.problem.startsWith('broken rule line')),
+    `C1: bad ID with structured fields, indented rule and other list markers must fail while fenced rule is ignored, got ${JSON.stringify(c1Malformed)}`);
   const c1AnySection = [
     { file: 'packages/sdk/AGENTS.md', text: '## Rules\n- **TST-02** · `packages/sdk/a.ts` · in Rules · check: `pnpm test`\n\n## Records\n- **LLC-17** Link the uploads to their owner.\n- **phase-2 rollout** starts next month.\n' },
     { file: 'packages/sdk/rules.md', text: '- **TST-02** · `packages/sdk/a.ts` · dup · check: `pnpm test`\n' },

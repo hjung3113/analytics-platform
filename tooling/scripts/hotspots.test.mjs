@@ -222,7 +222,12 @@ test('CLI --report keeps a moved rule original declaration date, ignores prose m
 
     const out = execFileSync('node', [
       HOTSPOTS_CLI, '--report', '--since', '2026-12-01T00:00:00Z', '--reports', path.join(repo, 'empty-reports'),
-    ], { cwd: repo, encoding: 'utf8' });
+    ], {
+      cwd: repo,
+      encoding: 'utf8',
+      // A user's forced colours put escape codes into patches; the dates must not depend on them.
+      env: { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'color.ui', GIT_CONFIG_VALUE_0: 'always' },
+    });
 
     assert.match(out, /\(2 of 3;.*1 newer rule\(s\) not judged\)/, `expected TST-01 and TST-03 uncited, TST-02 too new:\n${out}`);
     assert.match(out, /- \*\*TST-01\*\* · `packages\/demo\/rules\.md:3`/);
