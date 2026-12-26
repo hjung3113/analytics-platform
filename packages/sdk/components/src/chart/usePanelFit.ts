@@ -10,7 +10,7 @@ import { elementTextFont, measureChartText, useChartFontGeneration } from './cha
  */
 type FillPart = 'toolbar' | 'hint' | 'quiet' | 'extra' | 'extra-host' | 'instead' | 'slack' | 'legend' | 'side' | 'plot' | 'table' | 'more';
 export const fillPart = (part: FillPart) => ({ 'data-fill-part': part });
-/** On a chart that fills its panel, while something is chosen: the drawing then keeps a higher least height. Read with the texts, because a choice always changes one. */
+/** On a chart that fills its panel, while something is chosen: the drawing then keeps a higher least height. Watched too: a point taken in the picker writes no line. */
 export const fillChosen = (chosen: boolean) => ({ 'data-fill-chosen': chosen ? '' : undefined });
 const PART = '[data-fill-part]';
 const partOf = (element: Element) => (element as HTMLElement).dataset.fillPart as FillPart | undefined;
@@ -327,7 +327,7 @@ function watchPanel(section: HTMLElement, initial: { visible: boolean; fonts: nu
     return true;
   };
   const changes = new MutationObserver(records => { if (records.some(outside)) read(true); });
-  changes.observe(section, { childList: true, characterData: true, subtree: true });
+  changes.observe(section, { childList: true, characterData: true, subtree: true, attributeFilter: ['data-fill-chosen'] });
   const sizes = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => { read(false); });
   sizes?.observe(section);
   if (section.parentElement) sizes?.observe(section.parentElement);

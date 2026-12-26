@@ -377,7 +377,7 @@ const PLOT_SHARE = 0.6;
 export const AXIS_LINES = 48;
 /** Least px of the drawing box (48px of axis text and 24px of drawing) before the panel scrolls the rest. */
 export const LEAST_PLOT = 72;
-/** The same in a chart with axes while something is chosen: the 64px of drawing that a 170px panel has before the choice, so a choice does not flatten the bars it is about. */
+/** The same in a chart with axes while something is chosen: the 64px of drawing that a 170px panel with one legend line has before the choice, so a choice does not flatten the bars it is about. */
 export const LEAST_CHOSEN_PLOT = AXIS_LINES + 64;
 /** Px of a table under the plot that still show some rows below its header. With less it takes the place of the plot. */
 const LEAST_TABLE = 224;

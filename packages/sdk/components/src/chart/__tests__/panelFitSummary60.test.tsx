@@ -27,6 +27,7 @@ const TOOLBAR = 32;
 const LINE = 20;
 const ENTRY = 100;
 const SIDE_GAP = 4;
+let rampHeight = 24;
 const panel = { width: 550, height: 170 };
 
 const inFlow = (el: Element): Element[] => [...el.children].flatMap(child => {
@@ -67,7 +68,7 @@ function rectOf(element: Element): DOMRect {
   if (part === 'legend') return new DOMRect(0, 0, width, own || Math.ceil(inFlow(element).length / perLine()) * LINE + 8);
   if (part === 'side') {
     const items = inFlow(element);
-    const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? 24 : LINE;
+    const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : LINE;
     const naturalH = items.length ? items.reduce((sum, item) => sum + heightOf(item), 0) + (items.length - 1) * SIDE_GAP + 8 : 0;
     return new DOMRect(0, 0, 128, own || naturalH);
   }
@@ -82,7 +83,7 @@ function rectOf(element: Element): DOMRect {
     const items = inFlow(sideList);
     const at = items.indexOf(element);
     if (at >= 0) {
-      const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? 24 : LINE;
+      const heightOf = (item: Element) => item.querySelector('[data-heatmap-step]') ? rampHeight : LINE;
       let top = 4;
       for (let i = 0; i < at; i += 1) top += heightOf(items[i]!) + SIDE_GAP;
       return new DOMRect(8, top, 112, heightOf(element));
@@ -97,7 +98,7 @@ function rectOf(element: Element): DOMRect {
 const observers = new Set<() => void>();
 let sheet: HTMLStyleElement;
 beforeEach(() => {
-  observers.clear(); plot = undefined; panel.width = 550; panel.height = 170;
+  observers.clear(); plot = undefined; panel.width = 550; panel.height = 170; rampHeight = 24;
   sheet = document.head.appendChild(document.createElement('style'));
   sheet.textContent = '.contents{display:contents}.hidden,[hidden]{display:none!important}.absolute,.sr-only{position:absolute}.max-h-20{max-height:80px}[data-fill-part="legend"],[data-fill-part="side"]{padding-bottom:4px;padding-left:8px;padding-top:4px}';
   setChartTextMeasurer(text => text.length * 6);
@@ -378,6 +379,17 @@ describe('FIX6-1: 550x170 plot share across all kinds that can have a summary', 
   });
 });
 
+it('takes the least height of a choice also when it writes no line, as for a point taken in the picker, and gives it back on reset', async () => {
+  await mount(<AnalysisChartFrame chartId="f-picker" title="차트" unit="건" size="fill" chrome="standard" xType="category" series={series2} valueFormat={String} />, 550, 100);
+  expect(plot?.height).toBe(LEAST_PLOT);
+  fireEvent.click(screen.getByRole('button', { name: '차트 더보기' }));
+  const picker = await screen.findByRole('combobox', { name: '차트 지점 선택' });
+  fireEvent.change(picker, { target: { value: chartPointKey({ seriesId: 's2', x: '을' }) } });
+  expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
+  fireEvent.click(screen.getByRole('button', { name: '초기화', hidden: true }));
+  expect(plot?.height).toBe(LEAST_PLOT);
+});
+
 describe('FIX6-2: legends show whole items only, behind +N, with no internal scroll', () => {
   it('donutSide at 550x170 cuts to whole lines with +N as the last line and no scroll', async () => {
     const seven = Array.from({ length: 7 }, (_, i) => ({ id: `s${i}`, label: `항목 ${i + 1}`, value: 10 + i }));
@@ -608,6 +620,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
   });
 
   it('F3: side legend never hides or counts the colour ramp and unit behind +N in a low numeric heatmap', async () => {
+    rampHeight = 56;
     await mount(
       chart({
         kind: 'heatmap',
@@ -621,10 +634,10 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
         ],
       }, { legendPlacement: 'side' }),
       550,
-      124,
+      100,
     );
-    // 100 - 32 of toolbar = 68px: the plot and the legend beside it stop at 72px.
-    resize(100);
+    // The ramp and «+N» need 88px (4 + 56 + 4 + 20 + 4), more than the 72px the plot would keep by itself.
+    expect(plot?.height).toBe(88);
     const side = document.querySelector<HTMLElement>('[data-fill-part="side"]')!;
     const rampEntry = side.querySelector('[data-heatmap-step]')!.closest('[data-fill-part="side"] > *') as HTMLElement;
     expect(rampEntry.hasAttribute('data-legend-hidden')).toBe(false);
@@ -641,7 +654,7 @@ describe('FIX7: F1 notes popover, F3 side legend ramp protection', () => {
       (plot!.onEvents!.click as (e: object) => void)({ componentType: 'series', seriesIndex: 0, dataIndex: 0, event: { event: new MouseEvent('click') } });
     });
     expect(plot?.height).toBe(LEAST_CHOSEN_PLOT);
-    expect(screen.getByRole('button', { name: /범례 모두 보기/ })).toHaveTextContent('+2');
+    expect(screen.getByRole('button', { name: /범례 모두 보기/ })).toHaveTextContent('+3');
     expect(rampEntry.hasAttribute('data-legend-hidden')).toBe(false);
   });
 });
