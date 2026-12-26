@@ -1,15 +1,9 @@
-import { ADDRESS_STATE_ID_PATTERN, isAddressStateHref, isRecord, type AddressStateOpenResult, type Result } from '@ap/contracts';
+import { ADDRESS_STATE_ID_PATTERN, isAddressStateHref, type AddressStateOpenResult, type Result } from '@ap/contracts';
+import { result, shape } from '../answers.js';
 
-export function isPutResult(value: unknown): value is Result<{ id: string }> {
-  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
-  if (value.ok === false) return value.reason === 'invalid' || value.reason === 'conflict' || value.reason === 'unavailable';
-  return value.ok === true && isRecord(value.value) && Object.keys(value.value).length === 1
-    && typeof value.value.id === 'string' && ADDRESS_STATE_ID_PATTERN.test(value.value.id);
-}
+export const putResult = result<Result<{ id: string }>>(
+  shape({ id: (v) => typeof v === 'string' && ADDRESS_STATE_ID_PATTERN.test(v) }),
+  ['invalid', 'conflict', 'unavailable'],
+);
 
-export function isOpenResult(value: unknown): value is AddressStateOpenResult {
-  if (!isRecord(value) || Object.keys(value).length !== 2) return false;
-  if (value.ok === false) return value.reason === 'unavailable';
-  if (value.ok !== true || !isRecord(value.value) || Object.keys(value.value).length !== 1) return false;
-  return isAddressStateHref(value.value.href);
-}
+export const openResult = result<AddressStateOpenResult>(shape({ href: isAddressStateHref }), ['unavailable'], {});

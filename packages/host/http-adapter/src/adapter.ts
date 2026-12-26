@@ -35,7 +35,8 @@ import type {
   UploadFileResponse,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, LOG_ARCHIVE_MAX_ENTRIES, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type LogArchiveEntry, type MenuAction } from '@ap/contracts';
+import { answer, shape, type Guard } from './answers.js';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
@@ -54,6 +55,7 @@ export type AdapterConfig = {
   store: SessionStore;
   timeoutMs: number;
   fireAndForgetTimeoutMs: number;
+  declarationsDigest?: string | undefined;
 };
 
 /** A 2xx whose body is not the documented type is a broken response, not a result; it keeps the response's correlation id. */
@@ -70,6 +72,9 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
   const context: CallContext = config;
   const envelope = <T>(request: Parameters<typeof envelopeCall>[1], signal?: AbortSignal, csrf = false) =>
     envelopeCall<T>(context, request, { signal, csrf });
+  const digest = config.declarationsDigest ?? '';
+  /** The declaration digest of this web, on the two routes the server judges by declaration (contract §8). */
+  const declared: Record<string, string> = /^sha256:[0-9a-f]{64}$/.test(digest) ? { 'X-Platform-Declarations': digest } : {};
 
   return {
     session: () => store.session(),
@@ -103,8 +108,8 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     },
 
     getEntity: (ref: EntityRef, signal) => envelope({ method: 'POST', path: `${PLATFORM}/entity`, body: ref }, signal),
-    menuQuery: (req, signal) => envelope({ method: 'POST', path: '/api/v1/menu-query', body: req }, signal),
-    menuAction: (req, signal) => actionCall(context, { method: 'POST', path: '/api/v1/menu-action', body: req }, req, signal),
+    menuQuery: (req, signal) => envelope({ method: 'POST', path: '/api/v1/menu-query', body: req, headers: declared }, signal),
+    menuAction: (req, signal) => actionCall(context, { method: 'POST', path: '/api/v1/menu-action', body: req, headers: declared }, req, signal),
 
     usageSummary(range: UsageRange, signal): Promise<ApiResponse<UsageSummary>> {
       const query = 'preset' in range ? { preset: range.preset } : { from: String(range.from), to: String(range.to) };
@@ -163,17 +168,14 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
       // A drift probe calls every port with a placeholder: a non-Blob leaves an empty form (the server judges it `invalid`) rather than throwing before any request.
       if (input.file instanceof Blob) form.append('file', input.file, input.name);
       const endUpload = context.store.beginUpload();
-      const response = await actionCall(
+      return await actionCall(
         context,
         { method: 'POST', path: FILE_UPLOAD_PATHS[profile], formData: form, onProgress: input.onProgress },
         { action: 'file.upload', context: {}, input: { name: input.name }, idempotencyKey: input.idempotencyKey },
         signal,
         Math.max(config.timeoutMs, profile === 'default' ? UPLOAD_TIMEOUT_MS : DATA_FILE_UPLOAD_TIMEOUT_MS),
-      ).finally(endUpload);
-      if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
-        return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
-      }
-      return response as UploadFileResponse;
+        uploadedFile(profile),
+      ).finally(endUpload) as UploadFileResponse;
     },
 
     async recordUsage(events: readonly UsageEvent[]) {
@@ -226,19 +228,23 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && typeof item['room'] === 'string' && item['room'].trim().length > 0 && isRecord(item['axes'])
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
-// Accepts what `uploadedFileSchemaByProfile` of the requested profile accepts; methods.test.ts compares the two.
-const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256', 'archiveEntries'];
-const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is UploadedFile =>
-  isRecord(value) &&
-  Object.keys(value).every((key) => UPLOADED_FILE_KEYS.includes(key)) &&
-  typeof value['id'] === 'string' && value['id'] !== '' &&
-  typeof value['name'] === 'string' && value['name'] !== '' &&
-  typeof value['mimeType'] === 'string' && value['mimeType'] !== '' &&
-  typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile] &&
-  (profile === 'log-archive' ? isLogArchiveEntries(value['archiveEntries']) : value['archiveEntries'] === undefined) &&
-  (value['sha256'] === undefined
-    ? profile === 'default'
-    : typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256']));
+const filled: Guard = (v) => typeof v === 'string' && v !== '';
+const present: Guard = (v) => v !== undefined;
+const logArchiveEntry = shape<LogArchiveEntry>({ name: present, order: present, sha256: present, lineCount: present, inflatedBytes: present } satisfies Record<keyof LogArchiveEntry, Guard>);
+/** `isLogArchiveEntries` judges the values and refuses any other key, so it reads the entries after their unknown keys are gone. The entry limit comes first: a longer list is refused unread. */
+const logArchiveEntries = answer<LogArchiveEntry[]>(
+  (v) => Array.isArray(v) && v.length <= LOG_ARCHIVE_MAX_ENTRIES && v.every(logArchiveEntry) && isLogArchiveEntries(v.map(logArchiveEntry.pick)),
+  (v) => v.map(logArchiveEntry.pick),
+);
+// Accepts what `uploadedFileSchemaByProfile` of the requested profile accepts, and drops the unknown keys that schema refuses (#3246); methods.test.ts compares the two.
+export const uploadedFile = (profile: UploadFileProfile) => shape<UploadedFile>({
+  id: filled,
+  name: filled,
+  mimeType: filled,
+  size: (v) => typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile],
+  sha256: (v) => (v === undefined ? profile === 'default' : typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)),
+  archiveEntries: profile === 'log-archive' ? logArchiveEntries : (v) => v === undefined,
+});
 
 /** The write headers of a notice request come from its own fields; the body is sent as given (no client-side pre-validation). */
 const noticeAction = (action: string, input: { idempotencyKey: string; expectedVersion?: string }): MenuAction =>

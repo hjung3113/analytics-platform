@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Button, Popover, PopoverContent, PopoverTrigger, Textarea, useFormSurface } from '@ap/ui';
-import type { Baseline, BaselineRow, Dataset, LeaveForm, Page, ScreenProps } from './contracts';
+import { Button, Popover, PopoverContent, PopoverTrigger, Textarea, requestFormExit, useFormSurface, type FormExitRef } from '@ap/ui';
+import type { Baseline, BaselineRow, Dataset, Page, ScreenProps } from './contracts';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Choice, DatasetBadge, Panel, ReadView, StaleBadge, WriteError, datasetPersonLabel } from './presentation';
 import { useDatasetWrite } from './useDatasetWrite';
@@ -8,10 +8,10 @@ import { datasetMessages as m } from './messages';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 const baselineStatus = (status: string): HostText => status === 'draft' ? m.state.draft : status === 'approved' ? m.state.approved : m.state.superseded;
 
-export function BaselinePanel(props: ScreenProps & { dataset: Dataset; revisionId: string; leaveForm?: LeaveForm }) {
-  const ownForm = useRef<LeaveForm['current']>(null);
+export function BaselinePanel(props: ScreenProps & { dataset: Dataset; revisionId: string; leaveForm?: FormExitRef }) {
+  const ownForm = useRef<FormExitRef['current']>(null);
   const leaveForm = props.leaveForm ?? ownForm;
-  const select = (id: string) => { if (leaveForm.current) leaveForm.current(() => setSelected(id)); else setSelected(id); };
+  const select = (id: string) => { requestFormExit(leaveForm, () => setSelected(id)); };
   const query = props.api.useRead<Page<BaselineRow>>('baselines', { datasetRevisionId: props.revisionId });
   const [selected, setSelected] = useState('');
   const { tx } = useHostText();
@@ -20,11 +20,11 @@ export function BaselinePanel(props: ScreenProps & { dataset: Dataset; revisionI
     return <div className="space-y-3 break-keep">{data.rows.length > 1 ? <div className="max-w-sm"><Choice label={tx(m.selectBaseline)} value={id ?? ''} onChange={select} options={data.rows.map(b => [b.id, `b${b.seq} · ${tx(baselineStatus(b.status))}`])} /></div> : null}{id ? <BaselineContent key={id} {...props} leaveForm={leaveForm} baselineId={id} approvedBaseline={data.rows.find(b => b.status === 'approved') ?? null} /> : <p role="status" className="text-sm text-text-secondary">{tx(m.noDraft)}</p>}</div>;
   }}</ReadView>;
 }
-function BaselineContent(props: ScreenProps & { leaveForm: LeaveForm; dataset: Dataset; baselineId: string; approvedBaseline: BaselineRow | null }) {
+function BaselineContent(props: ScreenProps & { leaveForm: FormExitRef; dataset: Dataset; baselineId: string; approvedBaseline: BaselineRow | null }) {
   const query = props.api.useRead<Baseline>('baselineDetail', { baselineId: props.baselineId });
   return <ReadView query={query}>{baseline => <BaselineBody key={baseline.id} {...props} baseline={baseline} completedAt={query.completedAt ?? null} />}</ReadView>;
 }
-function BaselineBody(props: ScreenProps & { leaveForm: LeaveForm; dataset: Dataset; baseline: Baseline; approvedBaseline: BaselineRow | null; completedAt?: number | null }) {
+function BaselineBody(props: ScreenProps & { leaveForm: FormExitRef; dataset: Dataset; baseline: Baseline; approvedBaseline: BaselineRow | null; completedAt?: number | null }) {
   const { baseline: b, dataset, ui, leaveForm } = props;
   const { lang, tx } = useHostText();
   const [reason, setReason] = useState('');

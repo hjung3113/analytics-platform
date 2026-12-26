@@ -107,6 +107,10 @@ export function ComposerSection({
   const [activeTab, setActiveTab] = React.useState<ComposerSurface>(getDefaultTab);
   const effectiveActiveTab = isSurfaceVisible(activeTab) ? activeTab : getDefaultTab();
   const [dirtyConfirmOpen, setDirtyConfirmOpen] = React.useState(false);
+  const [publicExtraDirty, setPublicExtraDirty] = React.useState(false);
+  const [replyExtraDirty, setReplyExtraDirty] = React.useState(false);
+  const [internalExtraDirty, setInternalExtraDirty] = React.useState(false);
+  const [discardGeneration, setDiscardGeneration] = React.useState(0);
   const sectionRef = React.useRef<HTMLDivElement>(null);
   const focusWasInActiveSurfaceRef = React.useRef(false);
 
@@ -139,13 +143,19 @@ export function ComposerSection({
   const isDirty =
     !isTipTapDocStructurallyEmpty(draft.state.public) ||
     !isTipTapDocStructurallyEmpty(draft.state.reply) ||
-    !isTipTapDocStructurallyEmpty(draft.state.internal);
+    !isTipTapDocStructurallyEmpty(draft.state.internal) ||
+    publicExtraDirty ||
+    replyExtraDirty ||
+    internalExtraDirty;
 
   // Reset tab when VOC changes (drafts auto-clear via useComposerDraft).
   const prevVocIdRef = React.useRef(voc.id);
   if (prevVocIdRef.current !== voc.id) {
     prevVocIdRef.current = voc.id;
     setActiveTab(getDefaultTab());
+    setPublicExtraDirty(false);
+    setReplyExtraDirty(false);
+    setInternalExtraDirty(false);
   }
 
   // REV-1 #6: notify parent panel whenever dirty state changes.
@@ -159,7 +169,13 @@ export function ComposerSection({
   const { clearAll } = draft;
   React.useEffect(() => {
     if (!onRegisterDiscard) return;
-    onRegisterDiscard(clearAll);
+    onRegisterDiscard(() => {
+      clearAll();
+      setPublicExtraDirty(false);
+      setReplyExtraDirty(false);
+      setInternalExtraDirty(false);
+      setDiscardGeneration((n) => n + 1);
+    });
     return () => onRegisterDiscard(null);
   }, [clearAll, onRegisterDiscard]);
 
@@ -178,6 +194,10 @@ export function ComposerSection({
     setDirtyConfirmOpen(false);
     // Clear all drafts so the next render's isDirty derivation flips to false.
     draft.clearAll();
+    setPublicExtraDirty(false);
+    setReplyExtraDirty(false);
+    setInternalExtraDirty(false);
+    setDiscardGeneration((n) => n + 1);
     onCloseRequest?.();
   }
 
@@ -233,10 +253,13 @@ export function ComposerSection({
         {visibility.showPublic && (
           <div data-composer-surface="public" hidden={effectiveActiveTab !== 'public'}>
             <PublicUpdateComposer
+              discardGeneration={discardGeneration}
               voc={voc}
               me={me}
               draftDoc={draft.state.public}
               onDraftChange={(doc) => draft.setDraft('public', doc)}
+              guardedByParent
+              onExtraDirtyChange={setPublicExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>
@@ -244,10 +267,13 @@ export function ComposerSection({
         {visibility.showReply && (
           <div data-composer-surface="reply" hidden={effectiveActiveTab !== 'reply'}>
             <ReporterReplyComposer
+              discardGeneration={discardGeneration}
               voc={voc}
               me={me}
               draftDoc={draft.state.reply}
               onDraftChange={(doc) => draft.setDraft('reply', doc)}
+              guardedByParent
+              onExtraDirtyChange={setReplyExtraDirty}
               {...(onConversationPosted ? { onPosted: onConversationPosted } : {})}
             />
           </div>
@@ -255,10 +281,13 @@ export function ComposerSection({
         {visibility.showInternal && (
           <div data-composer-surface="internal" hidden={effectiveActiveTab !== 'internal'}>
             <InternalCommentComposer
+              discardGeneration={discardGeneration}
               voc={voc}
               me={me}
               draftDoc={draft.state.internal}
               onDraftChange={(doc) => draft.setDraft('internal', doc)}
+              guardedByParent
+              onExtraDirtyChange={setInternalExtraDirty}
               {...(onConversationPosted
                 ? { onCommentAdded: () => onConversationPosted('internal') }
                 : {})}

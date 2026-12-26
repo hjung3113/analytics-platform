@@ -160,7 +160,7 @@ export const uploadedFileSchema = z.strictObject({
     then: { required: ['sha256'], properties: { size: { maximum: LOG_ARCHIVE_MAX_BYTES } } },
   });
 
-/** What the HTTP adapter accepts as the answer of each upload profile. `satisfies` makes a profile without a schema a type error. */
+/** The strict answer of each upload profile, as the server must send it. The HTTP adapter applies the same fields and limits but drops an unknown key instead of refusing it. `satisfies` makes a profile without a schema a type error. */
 export const uploadedFileSchemaByProfile = {
   default: z.strictObject({ ...uploadedFileFields(UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default), sha256: sha256Schema.optional() }),
   'data-file': z.strictObject({ ...uploadedFileFields(UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file']), sha256: sha256Schema }),

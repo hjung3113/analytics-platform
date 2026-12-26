@@ -4,7 +4,7 @@ import {
   createTaskRequestRequestSchema,
 } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, FieldLabel, Textarea, useFormSurface } from '@ap/ui';
+import { Button, FieldLabel, type FormExitRef, Textarea, useFormSurface } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Check, ClipboardList, X } from 'lucide-react';
@@ -15,7 +15,6 @@ import { fetchAllTaskRequests } from '../../../lib/api/list-all';
 import { TASK_REQUEST_COPY } from '../../../lib/copy/task-requests';
 import { koreanZodErrorMap } from '../../../lib/forms/zodIssueMessage';
 import { HostLink } from '../../../lib/host/host-seam';
-import type { LeaveDraft } from './leave-draft';
 
 export interface TaskRequestDraftCardProps {
   sourceKind: 'VOC' | '반복 VOC' | 'Finding';
@@ -26,7 +25,7 @@ export interface TaskRequestDraftCardProps {
   onSubmit: (values: CreateTaskRequestRequest) => void;
   source?: { type: TaskRequestSourceType; id: string } | undefined;
   /** Holds the draft's exit request while the draft is open. */
-  leave?: LeaveDraft | undefined;
+  leave?: FormExitRef | undefined;
   /** Releases and clears this draft when its parent surface has already confirmed a discard. */
   discard?: { current: (() => void) | null } | undefined;
 }

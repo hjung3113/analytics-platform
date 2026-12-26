@@ -120,7 +120,7 @@ it('puts results before the grant table and keeps the failed grant ready to retr
   expect(table.contains(results)).toBe(false);
   expect(results.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(list.getAllByRole('checkbox', { checked: true })).toHaveLength(1);
-  expect(list.getByRole('listitem').textContent).toMatch(/VOC 분류.*일시적 오류/);
+  expect(list.getByRole('listitem').textContent).toMatch(/VOC 분류.*저장됐는지 확인하지 못했습니다\. 결과를 확인해 주세요\./);
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: '사유' }).value).toBe('분기 점검');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: '1개 권한 회수' }).disabled).toBe(false);
   await user.click(list.getByRole('button', { name: '실패한 행만 다시 시도' }));
@@ -800,4 +800,87 @@ it('clears the revoke wait and selection when a new session replaces the adminis
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('#4801 4 & 5: separates unknown rows in the leave-during-wait notice (실패 0, 미확정 1) and uses unconfirmed wording only for unknown rows', async () => {
+  const { start } = await mountBatch(grants, id => {
+    if (id === grants[0]!.id) return Response.json({ code: 'internal.unexpected', message: 'boom' }, { status: 503 });
+    if (id === grants[1]!.id) return Response.json({}, { status: 429, headers: { 'Retry-After': '3' } });
+    return revokeSuccess(id);
+  }, [], url => mountAt(url, { extra: <RevokeNotices /> }));
+  vi.useFakeTimers();
+  try {
+    start(0, 1);
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(screen.getByText('3초 뒤 이어서 처리합니다')).toBeTruthy();
+    openDenies();
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    const notice = within(screen.getByRole('list', { name: '회수 알림' })).getByRole('listitem');
+    expect(notice.textContent).toContain('권한 회수 · 0개 완료 · 0개 실패 · 1개 미확정');
+    expect(notice.textContent).toContain('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
+    expect(notice.textContent).not.toContain('일시적 오류가 발생했습니다.');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('#4801 5: keeps mapped error for confirmed 4xx refusal and unconfirmed wording for 5xx in grants batch', async () => {
+  const { start, list } = await mountBatch(grants, id => {
+    if (id === grants[0]!.id) return Response.json({ code: 'conflict.permission_not_active', message: 'not active' }, { status: 409 });
+    return Response.json({ code: 'internal.unexpected', message: 'boom' }, { status: 500 });
+  });
+  start(0, 1);
+  await waitFor(() => expect(list.getByText('0개 완료 · 2개 실패')).toBeTruthy());
+  const items = list.getAllByRole('listitem').map(item => item.textContent ?? '');
+  expect(items[0]).not.toContain('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
+  expect(items[1]).toContain('저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.');
+});
+
+it('C4: asks before switching to the denies tab or Back/Forward over it when a kept reason survives unticking the last box, but never asks on filters', async () => {
+  const { list } = await mountBatch(
+    grants,
+    revokeSuccess,
+    [],
+    url => mountAt(url, { leaveGuard: true }),
+  );
+  const user = userEvent.setup();
+
+  // Visit denies then return to grants so browser history has a Kernel-stamped tab entry behind us.
+  await user.click(screen.getByRole('tab', { name: /차단/ }));
+  await screen.findByRole('tab', { name: /차단/, selected: true });
+  await user.click(screen.getByRole('tab', { selected: false }));
+  await screen.findByRole('tab', { name: /차단/, selected: false });
+
+  // Select a grant, type a revoke reason, then untick the last checkbox so tabs return while reason is kept.
+  const boxes = await list.findAllByRole('checkbox');
+  await user.click(boxes[0]!);
+  await user.type(screen.getByRole('textbox', { name: '사유' }), '보관된 회수 사유');
+  await user.click(boxes[0]!);
+  expect(screen.getAllByRole('tab')).toHaveLength(2);
+
+  // Clicking the denies tab must ask before dropping the kept reason.
+  await user.click(screen.getByRole('tab', { name: /차단/ }));
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: '계속 작성' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(screen.getByRole('tab', { name: /차단/, selected: false })).toBeTruthy();
+
+  // Filters/searches on the grants tab that keep the bar must never ask.
+  const searchBox = screen.queryByRole('searchbox');
+  if (searchBox) {
+    await user.type(searchBox, 'voc');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.clear(searchBox);
+  }
+
+  // Re-ticking restores the kept reason.
+  await user.click(list.getAllByRole('checkbox')[0]!);
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '사유' }).value).toBe('보관된 회수 사유');
+  await user.click(list.getAllByRole('checkbox')[0]!);
+
+  // Back/Forward over the tab change must also ask; confirming discard moves to denies.
+  act(() => { window.history.back(); });
+  const historyDialog = await screen.findByRole('alertdialog');
+  await user.click(within(historyDialog).getByRole('button', { name: '버리기' }));
+  await screen.findByRole('tab', { name: /차단/, selected: true });
 });

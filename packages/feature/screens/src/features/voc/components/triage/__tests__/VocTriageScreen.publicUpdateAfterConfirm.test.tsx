@@ -506,4 +506,84 @@ describe('VOC triage confirm and Public Update', () => {
     expect(noticeMessages('error')).toHaveLength(0);
     toast.unmount();
   });
+
+  it.each([
+    { label: 'status unchanged (received)', keepReceivedStatus: true },
+    { label: 're-read VOC status moved to reviewing', keepReceivedStatus: false },
+  ])(
+    'C5: keeps triage dialog, newer draft B, and its guard when A succeeds while B is typed ($label)',
+    async ({ keepReceivedStatus }) => {
+      const { requests } = setup();
+      confirmTriage();
+      await waitForPublicUpdateDialog();
+
+      if (keepReceivedStatus) {
+        fireEvent.click(screen.getByRole('combobox', { name: '다음 공개 상태 선택' }));
+        fireEvent.click(await screen.findByRole('option', { name: '접수됨 (현재)' }));
+      }
+
+      // Intercept the POST so we can type B while A is in flight, and have subsequent GET reflect the new status.
+      let resolvePost!: (response: Response) => void;
+      let postedStatus: 'received' | 'reviewing' = 'received';
+      const origFetch = globalThis.fetch;
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (method === 'POST' && url.includes('/public-updates')) {
+            const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+            requests.push({
+              url,
+              method,
+              body,
+              ifMatch: new Headers(init?.headers).get('If-Match'),
+            });
+            postedStatus = (body.next_reporter_facing_status as 'received' | 'reviewing') ?? 'received';
+            return new Promise<Response>((resolve) => { resolvePost = resolve; });
+          }
+          if (method === 'GET' && url.includes(`/vocs/${VOC_ID}`)) {
+            return jsonResponse(makeDetail(postedStatus, VOC_ID, 'VOC-PU-1', '2026-05-03T00:00:00.000Z'));
+          }
+          return origFetch(input, init);
+        }),
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '답변 공개' }));
+      await waitFor(() => expect(resolvePost).toBeDefined());
+
+      // Type newer text B while A is in flight.
+      const editor = screen.getByTestId('editor-public-update');
+      fireEvent.change(editor, { target: { value: '전송 중 새로 쓴 답변 B' } });
+
+      // Complete A.
+      await act(async () => {
+        resolvePost(
+          jsonResponse({
+            public_update: {
+              id: '10000000-0000-4000-8000-000000000041',
+              voc_id: VOC_ID,
+              body_rich_content: { type: 'doc', content: [{ type: 'paragraph' }] },
+              reporter_facing_status_before: 'received',
+              reporter_facing_status_after: postedStatus,
+              skip_public_update: false,
+              skip_reason: null,
+              created_at: '2026-05-03T00:00:00.000Z',
+            },
+            voc: makeDetail(postedStatus, VOC_ID, 'VOC-PU-1', '2026-05-03T00:00:00.000Z'),
+          }),
+        );
+        await new Promise((r) => setTimeout(r, 20));
+      });
+
+      // Dialog, B, and its discard guard must all stay intact.
+      expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+      expect(screen.getByTestId('editor-public-update')).toHaveValue('전송 중 새로 쓴 답변 B');
+      expect(noticeHost.dismiss).toHaveBeenCalledWith('triage-public-update-toast');
+
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(await screen.findByRole('alertdialog')).toBeInTheDocument();
+      expect(screen.getByTestId('triage-public-update-dialog')).toBeInTheDocument();
+    },
+  );
 });

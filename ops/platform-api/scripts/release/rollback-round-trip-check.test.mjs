@@ -49,11 +49,15 @@ case "$1 $2" in
     esac
     ;;
   "tag platform-release-backend:prev") [ "$SCENARIO" != install-tag-fails ] || exit 17 ;;
-  "inspect --format") echo sha256:fixture ;;
+  "inspect --format")
+    case "$*" in
+      *.State.Health*) echo running healthy ;;
+      *) echo sha256:fixture ;;
+    esac ;;
+  "ps -a") case "$*" in *"service="*"oneoff=False --format {{.ID}} {{.Names}} {{.State}}") echo fixture-container fixture-1 running ;; esac ;;
   compose\\ *)
     case "$*" in
       *"select hash from drizzle"*) echo fixture-hash ;;
-      *" ps -a -q "*) echo fixture-container ;;
     esac
     ;;
   run\\ *)

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { canAcceptAdminWrite } from '../../../lib/api/admin-read-denial';
@@ -6,7 +6,7 @@ import { useMeBridge } from '../../../lib/api/me';
 import { useIdempotencyKey } from '../../../lib/api/useIdempotencyKey';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostSeam } from '../../../lib/host/host-seam';
-import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea } from '@ap/ui';
+import { Button, DecisionImpactConfirmDialog, PanelSectionTitle, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
 
 import { useWorkspaceSettings } from '../settings/use-workspace-settings.js';
 import { useRevokePermission } from './useRevokePermission.js';
@@ -18,6 +18,7 @@ export function PermissionGrantActionForm({
   impactText,
   onGrantRevoked,
   onSuccess,
+  exitRef,
 }: {
   kind: 'grants' | 'denies';
   id: string;
@@ -25,6 +26,7 @@ export function PermissionGrantActionForm({
   impactText: string;
   onGrantRevoked: (id: string) => void;
   onSuccess: () => void;
+  exitRef?: FormExitRef;
 }) {
   const client = useQueryClient();
   const { lang = 'ko' } = useHostSeam();
@@ -48,6 +50,24 @@ export function PermissionGrantActionForm({
   ];
   const blockedReason = blockers.find(([blocking]) => blocking)?.[1];
   const canSubmit = blockedReason === undefined && !mutation.isPending;
+  const surface = useFormSurface({
+    values: { reason },
+    dirty: reason.trim().length > 0 && !mutation.isSuccess,
+    active: true,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => setReason(''),
+  });
+  const requestExitRef = useRef(surface.requestExit);
+  useLayoutEffect(() => {
+    requestExitRef.current = surface.requestExit;
+  });
+  useLayoutEffect(() => {
+    if (!exitRef) return;
+    exitRef.current = (proceed) => requestExitRef.current(proceed);
+    return () => { exitRef.current = null; };
+  }, [exitRef]);
 
   function submit() {
     if (!canSubmit) return;
@@ -56,6 +76,7 @@ export function PermissionGrantActionForm({
       {
         onSuccess: (_result, _args, boundary) => {
           if (!canAcceptAdminWrite(client, boundary)) return;
+          surface.markSaved();
           markConsumed();
           onSuccess();
         },
@@ -100,6 +121,7 @@ export function PermissionGrantActionForm({
           cancelLabel={copy.cancel}
         />
       ) : submitButton}
+      {surface.confirmation}
     </section>
   );
 }

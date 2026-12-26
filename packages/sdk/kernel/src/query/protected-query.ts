@@ -3,6 +3,7 @@ import { screenReadRoute, useScreenRefusalPending } from '../platform/hierarchy-
 import { jsonHash } from '../json-hash';
 import { useHostPlatform, useQueryEngine } from '../platform/platform';
 import { useActivationRead } from './activation-read';
+import { useReportedRead } from './stale-declarations';
 import { errorEnvelope, type PlatformQueryOptions, type QueryState } from './query';
 
 export type ProtectedPlatformQueryOptions = PlatformQueryOptions & {
@@ -46,11 +47,12 @@ export function useProtectedPlatformQuery<T>(
   const identityHash = jsonHash([gen, identity === 'session' ? null : serializeGlobal(global), pageInputs]);
 
   const requestRoute = screenReadRoute(route);
+  const reportedRun = useReportedRead(run);
   const read = useActivationRead({
     identityHash,
     enabled,
     refreshEpoch,
-    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null; endpointMenuId?: string }> => ({ response: await run(signal), requestRoute, endpointMenuId }),
+    run: async (signal): Promise<{ response: ApiResponse<T>; requestRoute: string | null; endpointMenuId?: string }> => ({ response: await reportedRun(signal), requestRoute, endpointMenuId }),
     onError: error => ({ response: errorEnvelope(error), requestRoute, endpointMenuId }),
   });
 

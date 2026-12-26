@@ -38,20 +38,24 @@
 //   conflict.idempotency_key_reuse      → lock Submit + Preview until VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
+import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
 import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMutation';
 import { vocPrefix } from '../../../../lib/cross-system/vocReadState';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import type { ApiError } from '../../../../lib/api/types';
-import { uploadRichEditorAttachment } from '../../../../lib/attachments/rich-editor-upload';
+import {
+  isDiscardedEditorUpload,
+  useRichEditorUpload,
+} from '../../../../lib/attachments/rich-editor-upload';
 import { VOC_REPLY_COPY } from '../../../../lib/copy/voc';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { type VocDetailEnvelope, isTipTapDocBlank } from '@ap/feature-shared';
-import { Callout, PreviewModal, RichEditor, personFallbackLabel } from '@ap/ui';
+import { Callout, PreviewModal, RichEditor, personFallbackLabel, useFormSurface } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle } from 'lucide-react';
-import { type ReactElement, useRef, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { mergeAttachmentIds, normalizeAttachmentRefs } from '../compose/attachment-refs';
 import { ComposerAttachmentDropzone } from './ComposerAttachmentDropzone';
 import { ComposerFooter } from './ComposerFooter';
@@ -69,6 +73,12 @@ export interface ReporterReplyComposerProps {
   onDraftChange?: (doc: TipTapDoc | null) => void;
   /** Select the public conversation timeline after a successful post. */
   onPosted?: (tab: 'public') => void;
+  /** True when ComposerSection / useDetailCloseGuard owns the single detail guard. */
+  guardedByParent?: boolean;
+  /** Reports non-body edits (attachments) to a parent composer guard. */
+  onExtraDirtyChange?: (dirty: boolean) => void;
+  /** Incremented by a parent guard on confirmed discard to reset non-body state in place. */
+  discardGeneration?: number;
 }
 
 // Maps ApiError code to Callout tone for the inline error surface.
@@ -90,6 +100,9 @@ export function ReporterReplyComposer({
   draftDoc: controlledDraftDoc,
   onDraftChange,
   onPosted,
+  guardedByParent = false,
+  onExtraDirtyChange,
+  discardGeneration = 0,
 }: ReporterReplyComposerProps): ReactElement {
   const queryClient = useQueryClient();
   const { notifyError, notifySuccess } = useHostSeam();
@@ -113,14 +126,41 @@ export function ReporterReplyComposer({
   // PLAN-22 C7a: composer-level attachment dropzone state.
   const [attachmentIds, setAttachmentIds] = useState<string[]>([]);
   const [attachmentsUploading, setAttachmentsUploading] = useState(false);
-  // #354: bumped on send success so the dropzone drops the rows the server
+  // #354: bumped on send success so the dropzone drops only the rows the server
   // has now linked to the sent reply.
-  const [attachmentResetToken, setAttachmentResetToken] = useState(0);
+  const [attachmentReset, setAttachmentReset] = useState<{ token: number; serverIds: readonly string[] }>({
+    token: 0,
+    serverIds: [],
+  });
+  const sentAttachmentIdsRef = useRef<readonly string[]>([]);
+  // #4801: bumped on confirmed discard so the dropzone aborts running uploads
+  // and drops all rows (kept separate from send-success resetToken).
+  const [attachmentDiscardToken, setAttachmentDiscardToken] = useState(0);
+  const scopeKey = `${voc.id}:${discardGeneration}`;
+  const editorUpload = useRichEditorUpload(scopeKey, {
+    onUploadingChange: (uploading) => {
+      draftRevision.update({ editorUploading: uploading });
+    },
+  });
+  const draftRevision = useDraftSendRevision(scopeKey, {
+    body: draftDoc,
+    attachmentIds,
+    uploading: attachmentsUploading,
+    editorUploading: editorUpload.isUploading,
+  });
+  const [seenDiscardGeneration, setSeenDiscardGeneration] = useState(discardGeneration);
+  if (seenDiscardGeneration !== discardGeneration) {
+    setSeenDiscardGeneration(discardGeneration);
+    setAttachmentDiscardToken((n) => n + 1);
+    setAttachmentIds([]);
+    setAttachmentsUploading(false);
+    setPreviewOpen(false);
+  }
 
   // Reset state when VOC changes (preview; draft reset handled by parent for controlled).
-  const prevVocIdRef = useRef(voc.id);
-  if (prevVocIdRef.current !== voc.id) {
-    prevVocIdRef.current = voc.id;
+  const [seenVocId, setSeenVocId] = useState(voc.id);
+  if (seenVocId !== voc.id) {
+    setSeenVocId(voc.id);
     if (!isControlled) {
       setLocalDraftDoc(null);
     }
@@ -128,17 +168,62 @@ export function ReporterReplyComposer({
   }
 
   const isEmpty = isTipTapDocBlank(draftDoc);
+  const extraDirty = attachmentIds.length > 0 || attachmentsUploading || editorUpload.isUploading;
+  const onExtraDirtyChangeRef = useRef(onExtraDirtyChange);
+  useLayoutEffect(() => {
+    onExtraDirtyChangeRef.current = onExtraDirtyChange;
+  });
+  useEffect(() => {
+    onExtraDirtyChangeRef.current?.(extraDirty);
+  }, [extraDirty, discardGeneration]);
+
+  const handleAttachmentIdsChange = useCallback(
+    (ids: string[]) => {
+      draftRevision.update({ attachmentIds: ids });
+      setAttachmentIds(ids);
+    },
+    [draftRevision],
+  );
+  const handleAttachmentsUploadingChange = useCallback(
+    (uploading: boolean) => {
+      draftRevision.update({ uploading });
+      setAttachmentsUploading(uploading);
+    },
+    [draftRevision],
+  );
+
+  const surface = useFormSurface({
+    values: { draftDoc, attachmentIds },
+    dirty: !isEmpty || extraDirty,
+    active: !guardedByParent,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onRouteDiscard: () => {
+      draftRevision.markDiscarded();
+      editorUpload.discard();
+      setDraftDoc(null);
+      setAttachmentDiscardToken((n) => n + 1);
+      setAttachmentIds([]);
+      setAttachmentsUploading(false);
+      setPreviewOpen(false);
+    },
+  });
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: vocPrefix(voc.id) });
-      setDraftDoc(null); // calls onDraftChange?.(null) when controlled
-      // #354: linked to the sent reply now — re-sending would be already_linked.
-      // attachmentIds clears through the dropzone's onChange, not from here.
-      setAttachmentResetToken((n) => n + 1);
+      const linkedIds = sentAttachmentIdsRef.current;
+      if (linkedIds.length > 0) {
+        setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
+      }
+      if (draftRevision.isSentCurrent()) {
+        surface.markSaved();
+        setDraftDoc(null); // calls onDraftChange?.(null) when controlled
+        focusEditor();
+      }
       notifySuccess('답글이 등록되었습니다.');
       onPosted?.('public');
-      focusEditor();
     },
     onError: (error) => {
       if (getComposerErrorTone(error.code) == null) {
@@ -149,6 +234,8 @@ export function ReporterReplyComposer({
 
   function handleSubmit() {
     if (!draftDoc) return;
+    draftRevision.markSending({ body: draftDoc, attachmentIds });
+    sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
     mutation.mutate({
@@ -201,21 +288,26 @@ export function ReporterReplyComposer({
         ariaLabel="신고자 답글 내용"
         // REV-3 Cluster Z: explicit value (null = clear).
         value={draftDoc}
-        onChange={(doc) => setDraftDoc(doc)}
+        onChange={(doc) => {
+          draftRevision.update({ body: doc });
+          setDraftDoc(doc);
+        }}
         placeholder={
           me?.actor.id === voc.reporter_id
             ? VOC_REPLY_COPY.reporterPlaceholder
             : '신고자에게 보낼 답글 내용을 입력하세요...'
         }
         minHeight={84}
-        onAttach={uploadRichEditorAttachment}
+        onAttach={editorUpload.onAttach}
         toolbar={(editor, api) => (
           <>
             {editorHandle(editor)}
             <ReporterReplyToolbar
               editor={editor}
               onAttach={(file) => api.attach(file)}
-              onAttachError={(e) => notifyError(mapUnknownError(e).message)}
+              onAttachError={(e) => {
+                if (!isDiscardedEditorUpload(e)) notifyError(mapUnknownError(e).message);
+              }}
             />
           </>
         )}
@@ -224,9 +316,11 @@ export function ReporterReplyComposer({
       {/* PLAN-22 C7a: composer-level attachment dropzone (compact). */}
       <ComposerAttachmentDropzone
         testId="reporter-reply-attachment-dropzone"
-        onChange={setAttachmentIds}
-        onUploadingChange={setAttachmentsUploading}
-        resetToken={attachmentResetToken}
+        onChange={handleAttachmentIdsChange}
+        onUploadingChange={handleAttachmentsUploadingChange}
+        resetToken={attachmentReset.token}
+        resetServerIds={attachmentReset.serverIds}
+        discardToken={attachmentDiscardToken}
       />
 
       {/* Inline error Callout — reporter_facing_status.gate_blocked (amber)
@@ -250,7 +344,7 @@ export function ReporterReplyComposer({
         onSubmit={handleSubmit}
         isEmpty={isEmpty}
         isSubmitting={mutation.isPending}
-        isSubmitDisabled={isIdempotencyLocked || attachmentsUploading}
+        isSubmitDisabled={isIdempotencyLocked || attachmentsUploading || editorUpload.isUploading}
         isPreviewDisabled={isIdempotencyLocked}
         statusHint={statusHint}
       />
@@ -263,6 +357,7 @@ export function ReporterReplyComposer({
       >
         <ComposerReplyPreview voc={voc} owner={owner} reporter={reporter} draftDoc={draftDoc} />
       </PreviewModal>
+      {surface.confirmation}
     </div>
   );
 }
