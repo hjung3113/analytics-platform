@@ -115,9 +115,12 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     }
     settle?.resolve(settle.ok);
   }, []);
+  const pendingOverwrite = useRef<{ attempt: SaveShareAttempt | null; cancel: () => void } | null>(null);
   useLayoutEffect(() => {
     alive.current = true;
     return () => {
+      pendingOverwrite.current?.cancel();
+      pendingOverwrite.current = null;
       // A switch that waits for an open attempt ends here: it never happens (#4755).
       const { current } = latestSaveShare;
       if (current.kind !== 'idle') dispatchSaveShare({ type: 'leave', attempt: current.attempt });
@@ -129,7 +132,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const saveOpen = saveShare.kind === 'saving';
   const handoffAttempt = saveShare.kind === 'handing-off' ? saveShare.attempt : null;
   const closeSave = () => {
-    if (dialogAttempt !== null) dispatchSaveShare({ type: 'close-save', attempt: dialogAttempt });
+    if (dialogAttempt !== null) {
+      if (pendingOverwrite.current?.attempt === dialogAttempt) pendingOverwrite.current.cancel();
+      dispatchSaveShare({ type: 'close-save', attempt: dialogAttempt });
+    }
   };
   const shareOpen = saveShare.kind === 'sharing' || saveShare.kind === 'shared';
   const shareError = saveShare.kind === 'sharing' ? saveShare.error : null;
@@ -159,7 +165,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : code === 'saving' ? m('savedViewSaving') : code === 'list-unread' ? m('savedViewListUnread') : shellMessage('savedViewStaleSchema');
   const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string, { overwrite = false } = {}): boolean => {
     if (result.ok) toast(done);
-    else toast(result.code ? refusal(result.code) : overwrite && result.reason === 'conflict' ? m('savedViewOverwriteConflict') : fail(result.reason), { tone: 'warning' });
+    else toast(result.code ? refusal(result.code) : failureText(result, tx, { overwrite }), { tone: 'warning' });
     return result.ok;
   };
   const pickFailed = useSavedViewPickWarning(toast);
@@ -331,22 +337,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const discards = modified || unapplied || views.unsavedPanels !== null || (unsaved && (baseline.kept || appliedNow !== baseline.key));
   const updatable = choices.update && saving?.view?.capabilities.canEdit ? { name: saving.view.view.name, unit: saving.view.view.kind } : undefined;
 
-  // A save holds the applied conditions only; with an unapplied draft the user is told the draft is lost, and cancelling saves nothing.
-  const confirmDraft = () => new Promise<boolean>(resolve => { setDraftAsk(() => resolve); });
-  useEffect(() => () => draftAsk?.(false), [draftAsk]);
   const [overwriteAsk, setOverwriteAsk] = useState<{ open: boolean; attempt: SaveShareAttempt | null; loss: OverwriteLoss; resolve: (ok: boolean) => void } | null>(null);
-  // One question for everything an overwrite would lose or replace: a newer stored copy (#4745), Site-bound values saved in another Scope (#2175) and changed panels over unreadable ones (#4493).
-  const confirmOverwrite = (loss: OverwriteLoss, attempt: SaveShareAttempt | null): Promise<boolean> =>
-    new Promise(resolve => { setOverwriteAsk({ open: true, attempt, loss, resolve }); });
-  const answerOverwrite = (ok: boolean) => { overwriteAsk?.resolve(ok); setOverwriteAsk(ask => ask && { ...ask, open: false }); };
-  // A closed dialog or ended surface answers any open overwrite question «no» so nothing is sent.
-  useEffect(() => () => overwriteAsk?.resolve(false), [overwriteAsk]);
-  useEffect(() => {
-    if (overwriteAsk?.open && overwriteAsk.attempt !== null && (!saveOpen || overwriteAsk.attempt !== dialogAttempt)) {
-      overwriteAsk.resolve(false);
-      setOverwriteAsk(ask => ask && { ...ask, open: false });
-    }
-  }, [overwriteAsk, saveOpen, dialogAttempt]);
+  const isOverwriteLive = (owner: { attempt: SaveShareAttempt | null }) => (owner.attempt !== null ? isCurrentAttempt(owner.attempt) : alive.current);
   // Context keys read as condition names; panel input keys (#2862) read as the menu's declared selection label, the key only
   // when none is declared (#3139, ADR-0034); any other key stays as declared.
   const panelText = (key: string) => { const label = selectionLabel(key); return label ? tx(label) : key; };
@@ -376,34 +368,49 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     return facts.join(' ');
   };
   const runOverwrite = async (start: SaveStart, { fromDialog, attempt }: { fromDialog: boolean; attempt: SaveShareAttempt | null }): Promise<Awaited<ReturnType<Overwrite['save']>> | 'cancelled'> => {
-    const stillLive = () => (attempt !== null ? isCurrentAttempt(attempt) : alive.current);
-    let over = start.overwrite();
-    if (over.refused) return over.refused;
-    if (!fromDialog && unapplied) {
-      if (!(await confirmDraft())) return 'cancelled';
-      if (!stillLive()) return 'cancelled';
-      over = start.overwrite();
-      if (over.refused) return over.refused;
+    const existing = pendingOverwrite.current;
+    if (existing) {
+      if (isOverwriteLive(existing)) return { ok: false, reason: 'unavailable', code: 'saving' } as const;
+      existing.cancel();
     }
-    while (true) {
-      while (over.waiting) {
-        over = await over.waiting;
-        if (!stillLive()) return 'cancelled';
-        if (over.refused) return over.refused;
-      }
-      if (over.loss) {
-        const accepted = await confirmOverwrite(over.loss, attempt);
-        if (!stillLive()) return 'cancelled';
-        if (!accepted) return 'cancelled';
-      }
-      const result = await over.save(over.loss?.newerCopy ? { confirmedVersion: over.loss.newerCopy.version } : undefined);
-      if (!stillLive()) return result;
-      if (!result.ok && 'code' in result && result.code === 'newer-copy') {
+    let cancelAsk: (() => void) | null = null;
+    const owner = { attempt, cancel: () => { cancelAsk?.(); cancelAsk = null; } };
+    const stillLive = () => isOverwriteLive(owner) && pendingOverwrite.current === owner;
+    const ask = (open: (finish: (ok: boolean) => void) => void, close: () => void) => new Promise<boolean>(resolve => {
+      let settled = false;
+      const finish = (ok: boolean) => { if (settled) return; settled = true; cancelAsk = null; close(); resolve(ok); };
+      cancelAsk = () => finish(false);
+      open(finish);
+    });
+    pendingOverwrite.current = owner;
+    try {
+      let over = start.overwrite();
+      if (over.refused) return over.refused;
+      if (!fromDialog && unapplied) {
+        if (!(await ask(finish => setDraftAsk(() => finish), () => setDraftAsk(null))) || !stillLive()) return 'cancelled';
         over = start.overwrite();
         if (over.refused) return over.refused;
-        continue;
       }
-      return result;
+      while (true) {
+        while (over.waiting) {
+          over = await over.waiting;
+          if (!stillLive()) return 'cancelled';
+          if (over.refused) return over.refused;
+        }
+        const { loss } = over;
+        if (loss && (!(await ask(finish => setOverwriteAsk({ open: true, attempt, loss, resolve: finish }), () => setOverwriteAsk(a => a && { ...a, open: false }))) || !stillLive())) return 'cancelled';
+        const result = await over.save(over.loss?.newerCopy ? { confirmedVersion: over.loss.newerCopy.version } : undefined);
+        if (!stillLive()) return result;
+        if (!result.ok && 'code' in result && result.code === 'newer-copy') {
+          over = start.overwrite();
+          if (over.refused) return over.refused;
+          continue;
+        }
+        return result;
+      }
+    } finally {
+      owner.cancel();
+      if (pendingOverwrite.current === owner) pendingOverwrite.current = null;
     }
   };
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
@@ -638,8 +645,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   const newerCopyMessage = !newerCopy ? '' : (() => {
     const parts: string[] = [];
     if (newerCopy.conditions) parts.push(m('savedViewNewerCopyConditions'));
+    if (newerCopy.page) parts.push(m('savedViewNewerCopyPage'));
     if (newerCopy.tables) parts.push(m('savedViewNewerCopyTables'));
     if (newerCopy.changedPanels.length > 0) parts.push(m('savedViewNewerCopyPanels', { panels: formatPanelList(newerCopy.changedPanels) }));
+    if (newerCopy.panelOrder) parts.push(m('savedViewNewerCopyPanelOrder'));
     return [
       m('savedViewNewerCopyLead', { name: newerCopy.name }),
       parts.length > 0 ? m('savedViewNewerCopyReplaced', { parts: parts.join(', ') }) : '',
@@ -731,7 +740,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       onMigrate={id => { void migrate(id); }}
     />
     <DirtyConfirmation
-      open={overwriteAsk?.open === true && (overwriteAsk.attempt === null || (saveOpen && overwriteAsk.attempt === dialogAttempt))} onCancel={() => answerOverwrite(false)} onConfirm={() => answerOverwrite(true)}
+      open={overwriteAsk?.open === true && (overwriteAsk.attempt === null || (saveOpen && overwriteAsk.attempt === dialogAttempt))} onCancel={() => overwriteAsk?.resolve(false)} onConfirm={() => overwriteAsk?.resolve(true)}
       title={overwriteTitle}
       message={overwriteMessage}
       confirmLabel={overwriteConfirm} cancelLabel={t('cancel')}
@@ -745,7 +754,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       confirmBlock={saveBlock}
     />
     <DirtyConfirmation
-      open={draftAsk !== null} onCancel={() => { draftAsk?.(false); setDraftAsk(null); }} onConfirm={() => { draftAsk?.(true); setDraftAsk(null); }}
+      open={draftAsk !== null} onCancel={() => draftAsk?.(false)} onConfirm={() => draftAsk?.(true)}
       title={m('savedViewDraftTitle')}
       message={m('savedViewDraftMessage')}
       confirmLabel={m('savedViewDraftConfirm')} cancelLabel={t('cancel')}

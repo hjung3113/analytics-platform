@@ -881,8 +881,14 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         const asked = views.startSave();
         await held.land();
         held.free();
+        // Under #4745 C1, `asked` was captured at v1 before `first` landed at v2: unconfirmed save refuses, confirmed save writes v3.
         let second!: Awaited<ReturnType<SavedViews['saveToSelected']>>;
-        await act(async () => { second = await asked.overwrite().save(); });
+        await act(async () => {
+          const over = asked.overwrite();
+          expect(over.loss?.newerCopy?.version).toBe(2);
+          expect(await over.save()).toMatchObject({ ok: false, reason: 'conflict' });
+          second = await over.save({ confirmedVersion: 2 });
+        });
         expect([first.result, second.ok, row(store)!.version, storedQ(store)]).toEqual(['saved', true, 3, '9']);
       });
 
@@ -1049,7 +1055,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         expect([await save(), storedPanels(store), storedQ(store)]).toEqual(['conflict', 2, '1']);
       });
 
-      it.each([['before', true], ['after', false]])('a save pressed after a renewed session, answered %s the one that was on its way: only confirmation writes over the newer copy', async (_name, _first) => {
+      it('a save pressed after a renewed session while an earlier overwrite is on its way: only confirmation writes over the newer copy', async () => {
         const store = await mount();
         await edit('8');
         const write = store.update.bind(store), answers: (() => void)[] = [];
@@ -1546,7 +1552,8 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         held.free();
         store.list = list;
         await edit('9');
-        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['conflict', X, '1']);
+        // Under #4745 Rule 1 (C3), the store already observed v2 while the stale list returned v1: direct saveToSelected does not dispatch at v1 and returns list-unread (unavailable).
+        expect([await save(), row(store)!.panels, storedQ(store)]).toEqual(['unavailable', X, '1']);
       });
 
       it('F7: two renewals during one save end in a conflict until confirmed', async () => {

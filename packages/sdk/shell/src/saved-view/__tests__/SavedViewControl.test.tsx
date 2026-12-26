@@ -1746,7 +1746,11 @@ it.each(['현재 뷰에 저장', '새 뷰로 저장'].flatMap(item => (['menu-vi
   expect([sent, platform.global.roomNames]).toEqual([1, ['CMP']]);
   await act(async () => { answer(); });
   await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 2, context: { roomNames: ['ETCH'] } }));
-  if (dialog) await user.click(dialog.getByRole('button', { name: '저장' })); else await press(item);
+  if (dialog) {
+    await user.click(dialog.getByRole('button', { name: '저장' }));
+    // Under #4745 C1, a dialog opened at v1 before the in-flight save landed at v2 asks before overwriting v2.
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '덮어쓰기' }));
+  } else await press(item);
   await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ version: 3, context: { roomNames: ['CMP'] } }));
 });
 

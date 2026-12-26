@@ -258,8 +258,9 @@ it('while a save has no answer, «현재 뷰에 저장» from the menu and from 
   answer();
   await settle();
   expect([sent, store.rows.get('Chart')!.version]).toEqual([1, 2]);
-  // The same dialog saves what it was opened with.
+  // Under #4745 C1, the dialog opened at v1 before the in-flight save landed at v2 asks before overwriting v2.
   await click(dialog.getByRole('button', { name: '저장' }));
+  await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '덮어쓰기' }));
   await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
   expect([sent, store.rows.get('Chart')!.version, await seen()]).toEqual([2, 3, { ...kept, changed: false, stored: 2 }]);
 });

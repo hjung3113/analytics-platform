@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MenuViewPanels, PanelDeclaration, TableViewState } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
-import { useHostPlatform, useMainTabOptional, useSavedViewTableState } from '@ap/kernel/host';
+import { useHostPlatform, useMainTabOptional, useSavedViewTableState, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { ToastProbe, testAdapter, testSavedView as viewOf } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { GROUPS, L1, baseSupport, holdableStore, menu, period, pick, prepareScreen, registry, resetScreen, selector, session, settle, toasts } from './test-support';
@@ -17,7 +17,7 @@ beforeEach(prepareScreen);
 afterEach(resetScreen);
 
 const TIMEOUT = 15_000;
-const OVERWRITE_CONFLICT = '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 바꾼 내용은 화면에 그대로 있습니다. 다시 저장하면 무엇이 바뀌는지 먼저 묻습니다.';
+const OVERWRITE_CONFLICT = '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 다시 저장하면 바뀐 저장본을 먼저 확인합니다.';
 const LIST_UNREAD = '바뀐 저장본을 읽지 못해 저장하지 않았습니다. 다시 시도하세요.';
 
 const DECLARED_PANELS: PanelDeclaration[] = [
@@ -37,17 +37,23 @@ const viewWith = (over: Partial<MenuView> = {}) => viewOf({
 
 let platform: ReturnType<typeof useHostPlatform>;
 let tabs: ReturnType<typeof useMainTabOptional>;
+let savedViews: SavedViews;
 let setTableState: (value: TableViewState) => void;
+let setPanelsState: (value: MenuViewPanels | null, made?: boolean) => void;
+
+const tableSupport = { ...baseSupport, pageKeys: ['pin'] };
 
 function ScreenBody() {
-  useSavedViewSupport(baseSupport);
+  useSavedViewSupport(tableSupport);
   platform = useHostPlatform();
   tabs = useMainTabOptional();
+  savedViews = useSavedViews();
   const { revision } = platform;
   const start = (value: MenuViewPanels | null) => ({ value, made: false, revision, lifetime: {} });
   const [state, setState] = useState(() => start(null));
   const [table, setTable] = useState<TableViewState>({ groups: { basis: 'b', items: [{ id: 'u:1', label: '원본', members: ['m'] }] } });
   setTableState = setTable;
+  setPanelsState = (value, made = true) => setState(now => ({ ...now, made, value }));
   if (state.revision !== revision) setState(start(null));
   useSavedViewPanels({
     value: state.value, lifetime: state.lifetime, unsaved: state.made ? 'easy' : null,
@@ -74,7 +80,7 @@ async function openScreen(initial = viewWith(), { scopeId = 'MEM', mainTabs = fa
     spaces: registry.spaces,
     groups: registry.groups,
     menus: [
-      menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, panels: DECLARED_PANELS, query: { mode: 'apply', autoApplyDefault: true } }),
+      menu('home', '/', { savedViews: undefined, savedViewSupport: tableSupport, pageKeys: ['pin'], panels: DECLARED_PANELS, query: { mode: 'apply', autoApplyDefault: true } }),
       menu('other', '/other', { primary: false, savedViews: undefined, savedViewSupport: { ...baseSupport, menuId: 'other' }, query: { mode: 'apply', autoApplyDefault: true } }),
     ],
   });
@@ -291,21 +297,32 @@ describe('CHECK2 Table 1: state at the press (menu and dialog)', () => {
     }
   }, TIMEOUT);
 
-  it('row 8: view denied / not editable -> refuses without question and sends nothing', async () => {
+  it.each(['denied', 'missing', 'not-editable'] as const)('row 8: list brings %s row -> refuses without question, shows reason, sends nothing', async kind => {
     const mine = viewWith();
     const other = viewWith({ id: 'l2', name: '둘째 뷰' });
-    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    const { user, store, sent, stored } = await openScreen(mine, { extraViews: [other] });
     await addPanel(user, 'trend');
-    // Open dialog while editable, then revoke edit rights in list.
+    // Open Save View dialog while editable.
     await user.click(await openSaveMenu(user, '새 뷰로 저장'));
     await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('radio', { name: /현재 뷰 갱신/ }));
-    store.denied.add(mine.id);
-    await act(async () => { await store.update(other.id, { myMenu: true }, { expectedVersion: other.version }); });
-    // Trigger refresh by closing? No, click submit in dialog after list refreshed via renew? Even simpler: store.list returns denied on next read.
+    // Mutate the store so the list really brings the denied, missing or noneditable row, then refresh.
+    if (kind === 'denied') {
+      const origList = store.list.bind(store);
+      store.list = async key => (await origList(key)).map(item => (!item.denied && item.view.id === mine.id ? { id: mine.id, denied: true as const, reason: 'no-access' } : item));
+    } else if (kind === 'missing') {
+      store.rows.delete(mine.id);
+    } else {
+      store.caps.set(mine.id, { canView: true, canCopy: true, canEdit: false, canShare: false, canApprove: false, canRevoke: false });
+    }
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     await settle();
     expect(question()).toBeNull();
-    expect(sent()).toEqual([1]);
+    expect(sent()).toEqual([]);
+    expect(alertsAndToasts()).toMatch(kind === 'missing' ? /지금은 저장할 수 없습니다/ : /저장할 권한이 없습니다/);
+    if (kind !== 'missing') expect(stored().version).toBe(1);
   }, TIMEOUT);
 
   it('order of questions: unapplied draft asks first, then newer-copy overwrite question', async () => {
@@ -395,7 +412,7 @@ describe('CHECK2 Table 2: while the question is open', () => {
     expect(sent()).toEqual([]);
   }, TIMEOUT);
 
-  it('row 3: another overwrite of the record starts while the question is open -> says saving and sends nothing', async () => {
+  it('row 3: another overwrite of the record starts while the question is open -> says saving and sends nothing more', async () => {
     const mine = viewWith();
     const other = viewWith({ id: 'l2', name: '둘째 뷰' });
     const { user, store, net, sent } = await openScreen(mine, { extraViews: [other] });
@@ -407,15 +424,39 @@ describe('CHECK2 Table 2: while the question is open', () => {
     await user.keyboard('{Escape}');
     await settle();
 
-    // Open question from dialog, then start a second save from menu? Open question from menu, then while held start another save via store.
     await pressSave(user, 'dialog');
     expect(question()).not.toBeNull();
-    // Close dialog? No, test that if we cancel dialog while question is open, question closes too:
+    // Start and hold a real Kernel overwrite on the same record while the shell question is open.
+    net.hold('commit');
+    const heldWrite = savedViews.startSave().overwrite().save({ confirmedVersion: 2 });
+    await settle();
+    expect(sent()).toEqual([2]);
+
+    await answer(user, true);
+    expect(sent()).toEqual([2]);
+    expect(alertsAndToasts()).toContain('저장하는 중입니다');
+    await net.release('commit');
+    await heldWrite;
+  }, TIMEOUT);
+
+  it('row 2 (dialog close): closing the parent Save View dialog closes the overwrite question and sends nothing', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: `${other.name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: /내 메뉴/ }));
+    await user.keyboard('{Escape}');
+    await settle();
+
+    await pressSave(user, 'dialog');
+    expect(question()).not.toBeNull();
     await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '취소' }));
     await settle();
     expect(question()).toBeNull();
     expect(sent()).toEqual([]);
-    void net;
   }, TIMEOUT);
 });
 
@@ -646,5 +687,173 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     expect(stored().version).toBe(3);
     reloaded.unmount();
     void net;
+  }, TIMEOUT);
+});
+
+describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
+  it('C1: an older dialog capture cannot overwrite a newer successful save without asking', async () => {
+    const mine = viewWith();
+    const { user, store, net, sent, stored } = await openScreen(mine);
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await addPanel(user, 'trend');
+    net.hold('list');
+    await pressSave(user, 'menu');
+    expect(sent()).toEqual([1]);
+
+    // Second menu save waits on held list with `trend` panel captured.
+    await pressSave(user, 'menu');
+
+    // Remove `trend` panel and open Save View dialog while list is still held: dialog captures screen WITHOUT `trend`.
+    act(() => { setPanelsState(panelsOf('first'), true); });
+    await user.click(await openSaveMenu(user, '새 뷰로 저장'));
+    await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('radio', { name: /현재 뷰 갱신/ }));
+
+    // Release list with v2, accept menu overwrite question -> succeeds at v3 WITH `trend`.
+    await net.release('list');
+    expect(question()).toHaveTextContent('파레토');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().version).toBe(3);
+    expect(stored().panels?.instances.map(i => i.id)).toEqual(['first', 'trend']);
+
+    // Submit the already-opened dialog: must ask (naming removed panel `트렌드`), keeping `trend` in v3 until confirmed.
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    await settle();
+    expect(sent()).toEqual([1, 2]);
+    expect(stored().panels?.instances.map(i => i.id)).toEqual(['first', 'trend']);
+    expect(question()).toHaveTextContent('없어지는 패널: 트렌드.');
+
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2, 3]);
+    expect(stored().version).toBe(4);
+    expect(stored().panels?.instances.map(i => i.id)).toEqual(['first']);
+  }, TIMEOUT);
+
+  it.each(['failed-refresh', 'older-refresh'] as const)('C3: after V3 is observed, a %s does not let a V2 confirmation dispatch', async kind => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net, sent } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    // Open V2 overwrite question.
+    await pressSave(user, 'dialog');
+    expect(question()).toHaveTextContent('파레토');
+
+    // Observe V3 in the list while V2 question stays open.
+    store.rows.set(mine.id, viewWith({ version: 3, panels: panelsOf('first', 'dist') }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    // Then either a list refresh fails (and connectivity is restored) or an older list returns V2.
+    if (kind === 'failed-refresh') {
+      net.offline = true;
+      await act(async () => { savedViews.refresh(); });
+      await settle();
+      net.offline = false;
+    } else {
+      const origList = store.list.bind(store);
+      let serveStale = true;
+      store.list = async key => {
+        const rows = await origList(key);
+        if (serveStale && key.menuId !== null) {
+          return rows.map(r => (!r.denied && r.view.id === mine.id ? { ...r, view: viewWith({ version: 2, panels: panelsOf('first', 'pareto') }) } : r));
+        }
+        return rows;
+      };
+      await act(async () => { savedViews.refresh(); });
+      await settle();
+      serveStale = false;
+    }
+
+    await answer(user, true);
+    expect(sent()).toEqual([]);
+  }, TIMEOUT);
+
+  it('C5: switch-save waiting on a held list owns the surface; a second menu press says saving and the switch finishes once confirmed', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, net, sent } = await openScreen(mine, { extraViews: [other] });
+    await addPanel(user, 'trend');
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('first', 'pareto') }));
+    net.hold('list');
+    await pressSave(user, 'menu');
+    expect(sent()).toEqual([1]);
+
+    // Select `other` and choose «저장하고 이동» while list refresh is held.
+    await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: new RegExp(`^${other.name}(?! 동작)`) }));
+    await user.click(await screen.findByRole('button', { name: '저장하고 이동' }));
+    await settle();
+
+    // While switch-save waits for the list, press current-view save again from menu.
+    await pressSave(user, 'menu');
+    expect(alertsAndToasts()).toContain('저장하는 중입니다');
+
+    // Release list: one question opens, confirming finishes the save and completes the switch to `other`.
+    await net.release('list');
+    expect(question()).toHaveTextContent('파레토');
+    await answer(user, true);
+    expect(sent()).toEqual([1, 2]);
+    await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${other.name}`));
+  }, TIMEOUT);
+
+  it('C6: a newly created editable view opened via fresh lookup saves even while the picker list predates it, and a later confirmed removal still blocks', async () => {
+    const mine = viewWith();
+    const { user, store, net } = await openScreen(mine);
+    // Picker list is ready and does NOT contain `created`. Another client creates it now.
+    const created = viewWith({ id: 'created', name: '새로 만든 뷰', version: 1 });
+    store.rows.set(created.id, created);
+    await act(async () => { expect(await savedViews.select(created.id)).toMatchObject({ ok: true }); });
+    await settle();
+
+    await addPanel(user, 'trend');
+    await pressSave(user, 'dialog');
+    expect(net.updates.filter(u => u.id === created.id).map(u => u.expectedVersion)).toEqual([1]);
+    expect((store.rows.get(created.id) as MenuView).version).toBe(2);
+
+    // Later confirmed removal in a refreshed list prevents dispatch.
+    await user.click(await openSaveMenu(user, '새 뷰로 저장'));
+    await user.click(within(await screen.findByRole('dialog', { name: '뷰 저장' })).getByRole('radio', { name: /현재 뷰 갱신/ }));
+    store.rows.delete(created.id);
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
+    await settle();
+    expect(net.updates.filter(u => u.id === created.id).map(u => u.expectedVersion)).toEqual([1]);
+  }, TIMEOUT);
+
+  it('C8: question reports panel order as 패널 순서, page settings as 화면 설정 (not 조건), and ignores page form or undefined keys', async () => {
+    const mine = viewWith({ panels: panelsOf('first', 'trend') });
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store } = await openScreen(mine, { extraViews: [other] });
+
+    // 1. Swapped panel order only -> names 패널 순서, not 조건.
+    store.rows.set(mine.id, viewWith({ version: 2, panels: panelsOf('trend', 'first') }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, 'dialog');
+    expect(question()).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 패널 순서.');
+    expect(question()).not.toHaveTextContent('조건');
+    await answer(user, false);
+
+    // 2. Page setting change only -> names 화면 설정, not 조건.
+    store.rows.set(mine.id, viewWith({ version: 3, panels: panelsOf('first', 'trend'), page: [['pin', 'p1']] }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, 'dialog');
+    expect(question()).toHaveTextContent('저장하면 저장본의 다음 내용이 지금 화면의 내용으로 바뀝니다: 화면 설정.');
+    expect(question()).not.toHaveTextContent('조건');
+    await answer(user, false);
+
+    // 3. Same page values in map form vs pairs form + undefined key in context -> no change listed.
+    store.rows.set(mine.id, viewWith({ version: 4, panels: panelsOf('first', 'trend'), context: { ...mine.context, lineNames: undefined }, page: {} as never }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+    await pressSave(user, 'dialog');
+    expect(question()).not.toHaveTextContent('저장하면 저장본의 다음 내용이');
+    await answer(user, false);
   }, TIMEOUT);
 });

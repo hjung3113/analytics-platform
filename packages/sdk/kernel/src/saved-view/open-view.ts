@@ -120,9 +120,12 @@ function contentOf(view: OpenableView) {
   return rest;
 }
 
+/** Whether two views hold the same content (ignoring name, sharing, approval, version and myMenu). */
+export const sameContent = (a: OpenableView, b: OpenableView): boolean => jsonEqual(contentOf(a), contentOf(b));
+
 /** Whether the store's answer to a write of this screen, such as a new name, leaves the content the record's own, so the record may take its version. Never where only the version is known. */
 export const keepsContent = (open: OpenView, view: OpenableView): boolean =>
-  !open.onlyVersion && view.id === open.view.id && open.version === open.view.version && view.version > open.version && jsonEqual(contentOf(open.view), contentOf(view));
+  !open.onlyVersion && view.id === open.view.id && open.version === open.view.version && view.version > open.version && sameContent(open.view, view);
 
 /** Whether the store's copy has the panels, or the column groups, of the copy the screen came from. False where only the version of that one is known. */
 const sameParts = (part: 'panels' | 'tables') => (open: OpenView, view: OpenableView): boolean => {

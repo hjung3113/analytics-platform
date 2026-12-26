@@ -16,7 +16,7 @@ import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
 import { differs, judgeSelection, type SelectionState } from './selection-judgement';
-import { isOpenable, keepsContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
+import { isOpenable, keepsContent, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { memory, openVersionKey, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
@@ -45,9 +45,11 @@ type OverwriteNewerCopy = {
   readonly name: string;
   readonly version: number;
   readonly conditions: boolean;
+  readonly page: boolean;
   readonly tables: boolean;
   readonly changedPanels: readonly PanelInstance[];
   readonly removedPanels: readonly PanelInstance[];
+  readonly panelOrder: boolean;
 };
 /** What an overwrite would lose or replace from the stored view, for the shell to ask about first. */
 type OverwriteLoss = { crossScope: SavedViews['crossScopeSave']; unreadablePanels: boolean; newerCopy: OverwriteNewerCopy | null };
@@ -506,14 +508,18 @@ function useSavedViewController(
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);
-  const listSync = useRef<{ gen: object; status: 'loading' | 'ready' | 'unavailable'; items: readonly SavedViewListItem[]; waiters: Set<() => void> }>({ gen, status: 'loading', items: NO_ITEMS, waiters: new Set() });
-  const flushListWaiters = (sync: typeof listSync.current) => {
-    const pending = [...sync.waiters];
-    sync.waiters.clear();
+  const readSeq = useRef(0);
+  const listWaiters = useRef(new Set<() => void>());
+  const wakeListWaiters = useCallback(() => {
+    const pending = [...listWaiters.current];
+    listWaiters.current.clear();
     for (const wake of pending) wake();
-  };
+  }, []);
+  const listSync = useRef<{ screen: object; status: 'idle' | 'loading' | 'ready' | 'unavailable'; items: readonly SavedViewListItem[]; seq: number }>({
+    screen, status: 'idle', items: NO_ITEMS, seq: 0,
+  });
   const refresh = useCallback(() => {
-    if (live.current.listReading && listSync.current.gen === live.current.gen) listSync.current.status = 'loading';
+    if (live.current.listReading && listSync.current.screen === live.current.screen) listSync.current.status = 'loading';
     setTick(n => n + 1);
   }, []);
   const publishChange = useCallback(() => {
@@ -528,8 +534,14 @@ function useSavedViewController(
     }
     return defaultRead.current.result;
   }, [store, userId, menuId, screenOwned, gen, tick]);
-  // The view the last restore or save was accepted with: it is the selected view's snapshot until the next list answer replaces it.
+  // The view the last restore or save was accepted with: it is the selected view's snapshot until a newer list answer replaces it.
   const [fresh, setFresh] = useState<{ gen: object; entry: SavedViewEntry } | null>(null);
+  const freshRef = useRef<{ screen: object; entry: RestorableEntry; seq: number } | null>(null);
+  const recordFresh = useCallback((at: object, entry: SavedViewEntry) => {
+    const restorable = entryOf(entry);
+    if (restorable) freshRef.current = { screen: live.current.screen, entry: restorable, seq: ++readSeq.current };
+    setFresh({ gen: at, entry });
+  }, []);
   const [data, setData] = useState<{ gen: object; tick: number; status: 'ready' | 'unavailable'; menuViews: readonly SavedViewListItem[]; conditionSets: readonly SavedViewListItem[]; defaultId: string | null } | null>(null);
   const loaded = enabled && data !== null && data.gen === gen ? data : null;
   const status = !enabled ? 'disabled' : loaded?.status ?? 'loading';
@@ -583,14 +595,16 @@ function useSavedViewController(
   const listChanges = enabled && readLists ? changes : undefined;
   const listRevision = useSyncExternalStore(listChanges?.subscribe ?? NOOP_SUBSCRIBE, listChanges?.snapshot ?? ZERO_SNAPSHOT, ZERO_SNAPSHOT);
   useEffect(() => {
-    if (!enabled || !readLists) return;
-    let cancelled = false;
-    if (listSync.current.gen !== gen) {
-      flushListWaiters(listSync.current);
-      listSync.current = { gen, status: 'loading', items: NO_ITEMS, waiters: new Set() };
-    } else {
-      listSync.current.status = 'loading';
+    if (!enabled || !readLists) {
+      listSync.current = { screen, status: 'idle', items: NO_ITEMS, seq: 0 };
+      wakeListWaiters();
+      return;
     }
+    let cancelled = false;
+    const seq = ++readSeq.current;
+    listSync.current = listSync.current.screen === screen
+      ? { ...listSync.current, status: 'loading' }
+      : { screen, status: 'loading', items: NO_ITEMS, seq };
     const result = Promise.all([store.list({ userId, menuId }), store.list({ userId, menuId: null }), readDefault()]);
     sharedList.current = result;
     result.then(([menuViews, conditionSets, resolvedDefaultId]) => {
@@ -599,29 +613,28 @@ function useSavedViewController(
       releasePanels(holder => !menuViews.some(item => entryOf(item)?.view.id === holder));
       const mv = menuViews.filter(item => item.denied || item.view.kind === 'menu-view');
       const cs = conditionSets.filter(item => item.denied || item.view.kind === 'condition-set');
-      const sync = listSync.current;
-      if (sync.gen === gen) {
-        sync.status = 'ready';
-        sync.items = [...mv, ...cs];
-        flushListWaiters(sync);
+      if (listSync.current.screen === screen) {
+        listSync.current = { screen, status: 'ready', items: [...mv, ...cs], seq };
+        wakeListWaiters();
       }
       setData({ gen, tick, status: 'ready', menuViews: mv, conditionSets: cs, defaultId: resolvedDefaultId });
-      setFresh(null);
+      setFresh(prev => (prev && (freshRef.current?.seq ?? 0) > seq ? prev : null));
     }).catch(() => {
       if (cancelled) return;
-      const sync = listSync.current;
-      if (sync.gen === gen) {
-        sync.status = 'unavailable';
-        sync.items = NO_ITEMS;
-        flushListWaiters(sync);
+      if (listSync.current.screen === screen) {
+        listSync.current = { screen, status: 'unavailable', items: NO_ITEMS, seq };
+        wakeListWaiters();
       }
       setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
     });
     return () => { cancelled = true; sharedList.current = null; };
-  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest]);
-  useEffect(() => () => flushListWaiters(listSync.current), [gen]);
+  }, [enabled, readLists, screen, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest, wakeListWaiters]);
   useLayoutEffect(() => {
     live.current = latest;
+    if (listSync.current.screen !== screen) {
+      listSync.current = { screen, status: enabled && readLists ? 'loading' : 'idle', items: NO_ITEMS, seq: 0 };
+      wakeListWaiters();
+    }
     // A replacement adapter supplies a different revision counter.
     if (entry && app) entry.setRevisionReader(app.internal.currentRevision);
     entry?.send({ type: 'activate', key: entryKey, generation: gen });
@@ -635,9 +648,10 @@ function useSavedViewController(
     alive.current = true;
     return () => {
       alive.current = false;
+      wakeListWaiters();
       selectionRunner.send({ type: 'suspend' });
     };
-  }, [selectionRunner]);
+  }, [selectionRunner, wakeListWaiters]);
   const stale = (at: object) => !alive.current || live.current.gen !== at;
   const clearSelection = useCallback(() => {
     intent.current += 1;
@@ -751,7 +765,7 @@ function useSavedViewController(
     const sameAddress = (current.appliedUrl === current.url && result.href === current.url) || result.href === current.pathname + buildQuery(current.global, current.page, current.extras);
     const applySlots = () => deliverSelection({ kind: 'apply', view, source, scopeId: current.global.scopeId });
     const confirmSelection = () => {
-      setFresh({ gen: at, entry: found });
+      recordFresh(at, found);
       deliverSelection({ kind: 'select', id });
       fromSidebar?.accept?.();
     };
@@ -779,7 +793,7 @@ function useSavedViewController(
     confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, entry, selectionRunner, panelSlots, watchPanels, isNewest]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, entry, selectionRunner, panelSlots, watchPanels, isNewest, recordFresh]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -846,9 +860,27 @@ function useSavedViewController(
   const viewWritten = useCallback((entry: SavedViewEntry, at: object) => {
     const open = records.at(place);
     if (open && entry.view.kind !== 'custom-group' && keepsContent(open, entry.view)) records.move(open, entry.view);
-    if (isNewest(entry.view) && live.current.selectedId === entry.view.id) setFresh({ gen: at, entry });
+    if (isNewest(entry.view) && live.current.selectedId === entry.view.id) recordFresh(at, entry);
     refresh();
-  }, [records, place, refresh, isNewest]);
+  }, [records, place, refresh, isNewest, recordFresh]);
+  /** Rule 1: newest readable copy of `id` (list vs `fresh`), store high-water version, and any read-boundary refusal. */
+  const knownView = useCallback((id: string) => {
+    const sync = listSync.current;
+    const sameScreen = sync.screen === live.current.screen;
+    const ready = sameScreen && sync.status === 'ready';
+    const listItem = ready ? sync.items.find(row => (row.denied ? row.id : row.view.id) === id) ?? null : null;
+    const listEntry = entryOf(listItem);
+    const freshNow = freshRef.current?.screen === live.current.screen && freshRef.current.entry.view.id === id ? freshRef.current : null;
+    const listAfterFresh = !freshNow || sync.seq > freshNow.seq;
+    const entry = ready && listEntry && (!freshNow || listEntry.view.version > freshNow.entry.view.version || (listAfterFresh && listEntry.view.version === freshNow.entry.view.version))
+      ? listEntry : freshNow?.entry ?? null;
+    const highest = versions.get(id) ?? 0;
+    let refusal: Extract<SaveResult, { ok: false }> | null = null;
+    if (highest === Infinity || (ready && !listEntry && listAfterFresh && !listItem?.denied)) refusal = OFF;
+    else if ((ready && !listEntry && listAfterFresh && listItem?.denied) || (entry && !entry.capabilities.canEdit)) refusal = FORBIDDEN;
+    else if (entry && live.current.support && !isOpenable(entry.view, live.current.support)) refusal = STALE_SCHEMA;
+    return { status: sameScreen ? sync.status : 'idle', entry, highest, refusal };
+  }, [versions]);
   const startSave = useCallback((): SaveStart => {
     if (!enabled || !support) return NO_START;
     const { applied, selected: shown, host: { appliedUrl, scope } } = live.current;
@@ -892,16 +924,11 @@ function useSavedViewController(
       if (kind === 'menu-view') bind(id, created);
       else panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
     };
-    // The stored copy the overwrite goes over: the one this screen took, or a newer openable copy from the list once confirmed (#4725, #4745).
+    // The stored copy the overwrite goes over: the one this screen took, or a newer openable copy once confirmed (#4725, #4745).
     const open = live.current.readOpenView(shown?.view.id ?? null);
+    const base = open ? { version: open.version, view: structuredClone(open.view), onlyVersion: open.onlyVersion } : null;
     const notReopened = awaitsReopening();
     const unreadable = (view: RestorableEntry['view']) => view.kind === 'menu-view' && view.panelsUnreadable === true;
-    const inspectList = (id: string) => {
-      const sync = listSync.current;
-      if (sync.gen !== live.current.gen) return { status: 'loading' as const, item: null as SavedViewListItem | null, entry: null as RestorableEntry | null };
-      const item = sync.items.find(row => (row.denied ? row.id : row.view.id) === id) ?? null;
-      return { status: sync.status, item, entry: entryOf(item) };
-    };
     const buildPatch = (view: RestorableEntry['view']) => {
       const patch = overwritePatch(view, captured, support, anchor, scopeId, tables);
       // Unreadable panels open as `null`: unchanged ones are left out, so the store keeps what it holds (#4493).
@@ -913,73 +940,63 @@ function useSavedViewController(
     };
     const diffAgainst = (view: RestorableEntry['view']): OverwriteNewerCopy => {
       const { patch, panelsPatch } = buildPatch(view);
-      const conditions = !jsonEqual(patch.context, view.context)
-        || (view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), patch.page ?? []));
+      const conditions = !jsonEqual(patch.context, view.context);
+      const page = view.kind === 'menu-view' && !jsonEqual(pagePairs(view.page), pagePairs(patch.page ?? []));
       const tablesChanged = view.kind === 'menu-view' && !jsonEqual(view.tables ?? {}, patch.tables ?? {});
       const changedPanels: PanelInstance[] = [];
       const removedPanels: PanelInstance[] = [];
+      let panelOrder = false;
       if (view.kind === 'menu-view' && !view.panelsUnreadable && 'panels' in panelsPatch) {
+        const stored = view.panels?.instances ?? [];
         const written = panelsPatch.panels?.instances ?? [];
-        for (const inst of view.panels?.instances ?? []) {
+        for (const inst of stored) {
           const next = written.find(candidate => candidate.id === inst.id);
           if (!next) removedPanels.push(inst);
           else if (!jsonEqual(inst, next)) changedPanels.push(inst);
         }
+        const keptIds = stored.filter(inst => written.some(w => w.id === inst.id)).map(inst => inst.id);
+        const writtenKeptIds = written.filter(w => stored.some(inst => inst.id === w.id)).map(w => w.id);
+        panelOrder = keptIds.length > 1 && !jsonEqual(keptIds, writtenKeptIds);
       }
-      return { name: view.name, version: view.version, conditions, tables: tablesChanged, changedPanels, removedPanels };
+      return { name: view.name, version: view.version, conditions, page, tables: tablesChanged, changedPanels, removedPanels, panelOrder };
     };
     const refusedOverwrite = (why: Extract<SaveResult, { ok: false }>): Overwrite => ({
       refused: why, waiting: null, loss: null, save: async () => why,
     });
     const waitForList = (allowReread: boolean): Promise<Overwrite> => new Promise<Overwrite>(resolve => {
-      const sync = listSync.current;
-      if (sync.gen !== live.current.gen || left() || sync.status !== 'loading') {
+      if (left() || !live.current.listReading || listSync.current.screen !== screen || listSync.current.status !== 'loading') {
         resolve(evaluateOverwrite(allowReread));
         return;
       }
-      sync.waiters.add(() => resolve(evaluateOverwrite(allowReread)));
+      listWaiters.current.add(() => resolve(evaluateOverwrite(allowReread)));
     });
     const evaluateOverwrite = (allowReread: boolean): Overwrite => {
       if (refused || left()) return refusedOverwrite(refused ?? OFF);
-      if (!open) {
-        if (selected && !isOpenable(selected.view, support)) return refusedOverwrite(STALE_SCHEMA);
-        return refusedOverwrite(notReopened ? NOT_REOPENED : OFF);
-      }
+      if (!open || !base) return refusedOverwrite(selected && !isOpenable(selected.view, support) ? STALE_SCHEMA : notReopened ? NOT_REOPENED : OFF);
       if (open.running) return refusedOverwrite(SAVING);
 
       const id = open.view.id;
-      const { status: listStatus, item, entry } = inspectList(id);
-      if (listStatus === 'ready') {
-        if (!item) return refusedOverwrite(OFF);
-        if (item.denied || !entry || !entry.capabilities.canEdit) return refusedOverwrite(FORBIDDEN);
-      }
-      if (entry && !isOpenable(entry.view, support)) return refusedOverwrite(STALE_SCHEMA);
+      const known = knownView(id);
+      if (known.refusal) return refusedOverwrite(known.refusal);
 
-      const R = open.version;
-      const refusedVer = open.refusedVersion;
-      const N = entry?.view.version ?? 0;
-      if (refusedVer !== null && refusedVer >= R && N <= refusedVer) {
-        if (!live.current.listReading || listStatus === 'unavailable') return refusedOverwrite(LIST_UNREAD);
-        if (listStatus === 'loading') {
-          return { refused: null, waiting: waitForList(allowReread), loss: null, save: async () => LIST_UNREAD };
-        }
-        if (allowReread) {
-          refresh();
-          return { refused: null, waiting: waitForList(false), loss: null, save: async () => LIST_UNREAD };
-        }
+      const needed = Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, known.highest);
+      const newestView = known.entry && known.entry.view.version >= open.version ? known.entry.view : (!open.onlyVersion ? open.view : null);
+      const newestVersion = newestView?.version ?? 0;
+      if ((needed > open.version || (open.version > base.version && open.onlyVersion)) && newestVersion < needed) {
+        if (!live.current.listReading || known.status === 'unavailable' || known.status === 'idle') return refusedOverwrite(LIST_UNREAD);
+        if (known.status === 'loading') return { refused: null, waiting: waitForList(allowReread), loss: null, save: async () => LIST_UNREAD };
+        if (allowReread) { refresh(); return { refused: null, waiting: waitForList(false), loss: null, save: async () => LIST_UNREAD }; }
         return refusedOverwrite(LIST_UNREAD);
       }
 
-      const isNewer = entry !== null && N > R;
-      const held = isNewer
-        ? { view: structuredClone(entry.view), version: entry.view.version }
-        : { view: structuredClone(open.view), version: R };
+      const isNewer = newestVersion > open.version || (open.version > base.version && (base.onlyVersion || open.onlyVersion || !sameContent(base.view, open.view)));
+      const held = isNewer && newestView
+        ? { view: structuredClone(newestView), version: newestView.version }
+        : { view: structuredClone(open.view), version: open.version };
       const crossScope = crossScopeOf(held.view, scopeId);
       const unreadablePanels = unreadable(held.view) && (panels ?? null) !== null;
       const newerCopy = isNewer ? diffAgainst(held.view) : null;
-      const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy
-        ? { crossScope, unreadablePanels, newerCopy }
-        : null;
+      const loss: OverwriteLoss | null = crossScope || unreadablePanels || newerCopy ? { crossScope, unreadablePanels, newerCopy } : null;
 
       let used = false;
       const save = async (options?: { confirmedVersion?: number }): Promise<SaveResult> => {
@@ -988,16 +1005,10 @@ function useSavedViewController(
         if (open.running) return SAVING;
         if (isNewer && options?.confirmedVersion !== held.version) return { ok: false, reason: 'conflict' };
 
-        // Just before sending: compare again against the newest known copy (#4745).
-        const now = inspectList(id);
-        if (now.status === 'ready') {
-          if (!now.item) return OFF;
-          if (now.item.denied || !now.entry || !now.entry.capabilities.canEdit) return FORBIDDEN;
-        }
-        if (now.entry && !isOpenable(now.entry.view, support)) return STALE_SCHEMA;
-        if (open.version > held.version || (now.entry && now.entry.view.version > held.version)) return NEWER_COPY;
-        if (open.refusedVersion !== null && open.refusedVersion >= held.version) {
-          return now.status === 'unavailable' ? LIST_UNREAD : NEWER_COPY;
+        const now = knownView(id);
+        if (now.refusal) return now.refusal;
+        if (Math.max(open.version, open.refusedVersion !== null ? open.refusedVersion + 1 : 0, now.highest) > held.version) {
+          return now.status === 'unavailable' || !live.current.listReading ? LIST_UNREAD : NEWER_COPY;
         }
 
         used = true;
@@ -1054,7 +1065,7 @@ function useSavedViewController(
             isNewest(view);
             bindPanels(view, true);
             if (view.kind !== 'custom-group') takeContent(view, scopeId);
-            setFresh({ gen: at, entry: result.value });
+            recordFresh(at, result.value);
             deliverSelection({ kind: 'select', id: view.id });
           }
           refresh();
@@ -1062,7 +1073,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, isNewest, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records]);
+  }, [enabled, support, screen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, recordFresh, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
@@ -1072,7 +1083,11 @@ function useSavedViewController(
     let result: Awaited<ReturnType<SavedViews['remove']>>;
     try { result = await store.remove(id, opts); } catch { return OFF; }
     // Whatever was read before the delete is older than it. A restored view is newer than its receipt; without one nothing brings the view back (#4638).
-    if (result.ok) { isNewest(result.value ?? { id, version: Infinity }); publishChange(); }
+    if (result.ok) {
+      isNewest(result.value ?? { id, version: Infinity });
+      if (freshRef.current?.entry.view.id === id) freshRef.current = null;
+      publishChange();
+    }
     if (result.ok && !stale(at)) { if (live.current.selectedId === id) clearSelection(); releasePanels(holder => holder === id); refresh(); }
     return result;
   }, [enabled, store, gen, clearSelection, releasePanels, refresh, publishChange, isNewest]);
@@ -1081,11 +1096,12 @@ function useSavedViewController(
     let result: Awaited<ReturnType<SavedViews['restore']>>;
     try { result = await store.restore(id, opts); } catch { return OFF; }
     if (result.ok) {
+      isNewest(result.value);
       publishChange();
       refresh();
     }
     return result;
-  }, [enabled, host.screenMode, store, publishChange, refresh]);
+  }, [enabled, host.screenMode, store, publishChange, refresh, isNewest]);
   const setDefault = useCallback(async (id: string | null): Promise<Result<null>> => {
     const at = gen;
     if (!enabled || stale(at)) return OFF;

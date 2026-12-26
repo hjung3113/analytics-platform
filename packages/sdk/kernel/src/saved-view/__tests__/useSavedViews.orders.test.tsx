@@ -85,7 +85,7 @@ const stored = (store: Store): Record<Part, string> => {
 const madeIn = (panels: string) => (JSON.parse(panels) as string[]).filter(id => id.startsWith('made'));
 
 const ACTS = {
-  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'confirm', 'refuse', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
+  shown: ['edit', 'editToStored', 'editBack', 'regroup', 'make', 'save', 'confirm', 'refuse', 'holdStart', 'saveHeld', 'leave', 'pick', 'renew', 'read', 'rename', 'scope'],
   hidden: ['return', 'returnFirst', 'close'],
   always: ['stored', 'answer', 'lose', 'page', 'theirCondition', 'theirSameCondition', 'theirOldCondition', 'theirPanels', 'theirGroups', 'theirNoGroups', 'theirOldGroups', 'theirElsewhere', 'store', 'storedLast', 'answerLast'],
 } as const;
@@ -118,6 +118,7 @@ async function play(order: readonly Act[]): Promise<string[]> {
   const pressed: Press[] = [];
   /** The press that is being made, for the write it sends. */
   let making: Press | null = null;
+  let heldStart: ReturnType<SavedViews['startSave']> | null = null;
   let last = '' as string;
   /** The own overwrites without an answer, from the record the screen has or from another one. */
   const running = (from: 'this record' | 'another') => waiting.filter(({ press }) => press !== null && (press.record === record) === (from === 'this record'));
@@ -258,6 +259,23 @@ async function play(order: readonly Act[]): Promise<string[]> {
       // Opens the question (if any) and declines it: nothing is sent.
       const over = views.startSave().overwrite();
       void over.loss;
+    },
+    holdStart: () => { heldStart = views.startSave(); },
+    saveHeld: () => {
+      if (!heldStart) return undefined;
+      const start = heldStart;
+      heldStart = null;
+      const of = side, mine: Press = { panels: JSON.stringify(shown.panels?.instances.map(({ id }) => id) ?? []), known: of.known, record, visit, accepted: true, lost: false, confirmedVersion: null };
+      pressed.push(mine);
+      making = mine;
+      return move(() => {
+        const over = start.overwrite();
+        void over.save().then(result => {
+          pressed.splice(pressed.indexOf(mine), 1);
+          last = result.ok ? 'saved' : 'code' in result ? result.code : result.reason;
+          if (!['saved', 'conflict', 'saving', 'list-unread', 'unavailable'].includes(last)) wrong.push(`a held start ended as ${last}`);
+        });
+      }).finally(() => { making = null; });
     },
     stored: async () => { const next = waiting.find(sent => !sent.stored); if (next) await next.store(); },
     storedLast: async () => { const next = waiting.filter(sent => !sent.stored).at(-1); if (next) await next.store(); },
@@ -477,5 +495,16 @@ describe('an overwrite in generated orders (#4523)', () => {
 
   it.each([1000, 2000, 3000])('goes against none of the three in the orders drawn from %d', { timeout: LOADED }, async seed => {
     expect(await playAll(drawnOrders(seed, 200))).toEqual({ played: 200, failed: '' });
+  });
+
+  it('an older start answered after a newer save does not drop the newer saved chart (C1)', { timeout: LOADED }, async () => {
+    const orders: (readonly Act[])[] = [
+      ['holdStart', 'make', 'save', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'make', 'save', 'answer', 'read', 'saveHeld', 'answer'],
+      ['edit', 'holdStart', 'make', 'save', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'theirCondition', 'make', 'save', 'answer', 'read', 'confirm', 'answer', 'saveHeld', 'answer'],
+      ['holdStart', 'rename', 'answer', 'saveHeld', 'answer'],
+    ];
+    expect(await playAll(orders)).toEqual({ played: orders.length, failed: '' });
   });
 });

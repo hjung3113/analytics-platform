@@ -1170,8 +1170,8 @@ export const COMPONENTS_MESSAGES = {
     en: 'Changed elsewhere first. The latest saved version was loaded. Review it and save again.',
   },
   svFailureOverwriteConflict: {
-    ko: '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 바꾼 내용은 화면에 그대로 있습니다. 다시 저장하면 무엇이 바뀌는지 먼저 묻습니다.',
-    en: 'The stored view changed after this screen opened, so it was not saved. Your changes are still on screen. Saving again will ask what would change first.',
+    ko: '이 화면을 연 뒤 저장본이 바뀌어 저장하지 않았습니다. 다시 저장하면 바뀐 저장본을 먼저 확인합니다.',
+    en: 'The stored view changed after this screen opened, so it was not saved. Saving again checks the changed copy first.',
   },
   svFailureForbidden: { ko: '저장할 권한이 없습니다. 입력은 그대로입니다.', en: 'You cannot save this. Your input is kept.' },
   svFailureUnavailable: {
