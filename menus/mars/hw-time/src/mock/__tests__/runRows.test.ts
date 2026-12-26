@@ -206,8 +206,13 @@ describe('hwTime.runRows by runId (#4391)', () => {
     });
     expect(unknown).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
 
-    // Everything the answer tells except its request ID: an ID outside must not be told apart from an unknown one.
-    const told = ({ outcome, data, message, recovery }: typeof unknown) => ({ outcome, data, message, recovery });
+    // Compares the whole answer, except its request ID, with the answer to an unknown ID under the very same conditions.
+    const told = ({ correlationId: _correlationId, ...answer }: typeof unknown) => answer;
+    const expectSameAsUnknown = async (outside: typeof unknown, params: Record<string, unknown>, applied: Record<string, unknown> = {}) => {
+      expect(outside).toMatchObject({ outcome: 'empty', data: { rows: [], total: 0 } });
+      const same = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', { ...lkDrill, ...PAGE, ...params, runId: 'does-not-exist-run-id' }, applied);
+      expect(told(outside)).toStrictEqual(told(same));
+    };
 
     // 1. Outside applied room (CVD equipment queried under PHOTO room)
     const cvd = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
@@ -218,7 +223,7 @@ describe('hwTime.runRows by runId (#4391)', () => {
     const outsideRoom = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, runId: cvdRow.id,
     }, { roomNames: ['PHOTO'] });
-    expect(told(outsideRoom)).toEqual(told(unknown));
+    await expectSameAsUnknown(outsideRoom, {}, { roomNames: ['PHOTO'] });
 
     // 2. Outside motionEquipment
     const page0 = await rows(lkDrill);
@@ -227,7 +232,7 @@ describe('hwTime.runRows by runId (#4391)', () => {
     const outsideSelection = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, motionEquipment: otherPhoto, runId: target.id,
     });
-    expect(told(outsideSelection)).toEqual(told(unknown));
+    await expectSameAsUnknown(outsideSelection, { motionEquipment: otherPhoto });
 
     // 3. Outside day range
     const targetDay = target.at.slice(0, 10);
@@ -235,31 +240,31 @@ describe('hwTime.runRows by runId (#4391)', () => {
     const outsideDayRange = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, fromDate: otherDay, toDate: otherDay, runId: target.id,
     });
-    expect(told(outsideDayRange)).toEqual(told(unknown));
+    await expectSameAsUnknown(outsideDayRange, { fromDate: otherDay, toDate: otherDay });
 
     const otherDate = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, date: otherDay, runId: target.id,
     });
-    expect(told(otherDate)).toEqual(told(unknown));
+    await expectSameAsUnknown(otherDate, { date: otherDay });
 
     // 4. With another verdict
     const otherVerdict = target.judgement.status === 'over' ? 'normal' : 'over';
     const wrongVerdict = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, verdict: otherVerdict, runId: target.id,
     });
-    expect(told(wrongVerdict)).toEqual(told(unknown));
+    await expectSameAsUnknown(wrongVerdict, { verdict: otherVerdict });
 
     // 5. Outside applied period (outside synthetic fixture coverage -> empty)
     const outsidePeriod = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, ...PAGE, runId: target.id,
     }, { from: '2027-01-03T00:00:00', to: '2027-01-04T00:00:00' });
-    expect(told(outsidePeriod)).toEqual(told(unknown));
+    await expectSameAsUnknown(outsidePeriod, {}, { from: '2027-01-03T00:00:00', to: '2027-01-04T00:00:00' });
 
     // 6. Another Module (LK1 runId queried under LK2)
     const otherModule = await query<{ rows: HwTimeRunRow[]; total: number }>('hwTime.runRows', {
       ...lkDrill, drillModule: 'LK2', ...PAGE, runId: target.id,
     });
-    expect(told(otherModule)).toEqual(told(unknown));
+    await expectSameAsUnknown(otherModule, { drillModule: 'LK2' });
   });
 
   it.each(['', '   ', 42, null, ['PHOTO0103.LK1.Pump.0'], {}])('refuses malformed runId=%j', async (badRunId) => {

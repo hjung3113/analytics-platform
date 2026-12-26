@@ -275,7 +275,7 @@ export type HwTimeRunRow = Pick<HwTimeRunObservation, 'id' | 'equipmentId' | 'mo
  * ID outside it is an empty intersection, never extra data. `fromDate`/`toDate` are an inclusive wall-clock day range (D1, same
  * day rule as `date`) that must be given together and intersect the applied period; a range outside the synthetic coverage
  * answers empty like any other measurement read.
- * Shared rule: for equal run params, equipment set and range, the sum of `motionDays` equipment counts over the days in the
+ * Shared rule: for equal run params, equipment set and range, and no `runId`, the sum of `motionDays` equipment counts over the days in the
  * range equals `runRows.total`, because both read one unsampled run population. Over the full applied period for one equipment,
  * Module and Motion, without `verdict`, `date` or `runId`, `hwTime.matrix` `runCounts[motion].total` equals that same count and `runRows.total`, and
  * `runCounts[motion].sumSeconds` equals the sum of `motionDays` `sumSeconds` over all days (total time is `sumSeconds`, never

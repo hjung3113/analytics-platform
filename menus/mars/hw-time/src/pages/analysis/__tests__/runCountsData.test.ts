@@ -15,7 +15,7 @@ const first = cell('SYNTH0001', { Pump: { total: 24, sumSeconds: 74.5, over: 1, 
 describe('sumMotionRunCounts', () => {
   it('adds total and sumSeconds over every expected row', () => {
     expect(sum([first, cell('SYNTH0002', { Pump: { total: 12, sumSeconds: 36.5, over: 0, under: 2 } })]))
-      .toEqual({ total: 36, sumSeconds: 111, uncounted: 0 });
+      .toEqual({ total: 36, sumSeconds: 111 });
   });
 
   it('returns null, not 0, when the answer has no counts', () => {
@@ -28,13 +28,13 @@ describe('sumMotionRunCounts', () => {
     ['the cell was omitted', []],
     ['the cell has no counts', [cell('SYNTH0002')]],
     ['the cell has counts without the Motion', [cell('SYNTH0002', {})]],
-  ])('says how many rows are missing from the sum when %s', (_name, second) => {
-    expect(sum([first, ...second])).toEqual({ total: 24, sumSeconds: 74.5, uncounted: 1 });
+  ])('returns null, not the partial sum, when %s', (_name, second) => {
+    expect(sum([first, ...second])).toBeNull();
   });
 
   it('keeps a counted 0 as 0', () => {
     const none = { Pump: { total: 0, sumSeconds: 0, over: 0, under: 0 } };
-    expect(sum([cell('SYNTH0001', none), cell('SYNTH0002', none)])).toEqual({ total: 0, sumSeconds: 0, uncounted: 0 });
+    expect(sum([cell('SYNTH0001', none), cell('SYNTH0002', none)])).toEqual({ total: 0, sumSeconds: 0 });
   });
 
   it('does not read an inherited property for a Motion named like one', () => {
