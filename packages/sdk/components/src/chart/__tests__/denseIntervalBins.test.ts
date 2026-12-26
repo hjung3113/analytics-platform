@@ -1,15 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeDenseRow,
-  denseBinAt,
   denseBinWinner,
   formatDenseBinTooltip,
   formatUndeclaredStateNames,
   hitPaintedDenseRow,
   layoutDenseRow,
   paintDenseBins,
-  paintDenseRow,
   prepareDenseRowPieces,
+  type DenseRow,
 } from '../denseIntervalBins';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
@@ -24,6 +23,12 @@ function prep(segs: Seg[]) {
     (a, b) => (segs[a]!.depth ?? 0) - (segs[b]!.depth ?? 0) || a - b,
   );
 }
+
+/** The bin a pointer hits at an axis value of a row laid out 8 px per bin, as both charts read it. */
+const binAt = (row: DenseRow, value: number) => {
+  const x = (at: number) => (at - row.origin) * 8 / row.size;
+  return hitPaintedDenseRow(layoutDenseRow(row, { y: 0, height: 20, left: -Infinity, right: Infinity, x }), x(value), 10);
+};
 
 describe('denseIntervalBins', () => {
   // Outcome #1: Median width >= 4 px -> null (drawn one by one).
@@ -61,8 +66,8 @@ describe('denseIntervalBins', () => {
     // Pan right by 3 units (not a multiple of bin size 8) at the exact same zoom.
     const rowB = computeDenseRow(pieces, 2, [3, 403], 400, 0, [0, 500], 1)!;
 
-    const hitA = denseBinAt(rowA, 42)!;
-    const hitB = denseBinAt(rowB, 42)!;
+    const hitA = binAt(rowA, 42)!;
+    const hitB = binAt(rowB, 42)!;
     expect(hitA.range).toEqual([40, 48]);
     expect(hitB.range).toEqual([40, 48]);
     expect(denseBinWinner(rowA, hitA.binIndex)).toEqual(denseBinWinner(rowB, hitB.binIndex));
@@ -79,7 +84,7 @@ describe('denseIntervalBins', () => {
       ...Array.from({ length: 10 }, (_, i) => ({ start: 20 + i * 2, end: 20 + i * 2 + 1, state: 1 })),
     ];
     const row = computeDenseRow(prep(segs), 2, [0, 400], 400, 0, [0, 400], 1)!;
-    const hit = denseBinAt(row, 2)!;
+    const hit = binAt(row, 2)!;
     const winner = denseBinWinner(row, hit.binIndex);
     expect(winner.bestState).toBe(0);
     expect(winner.bestShare).toBeCloseTo(0.5);
@@ -94,7 +99,7 @@ describe('denseIntervalBins', () => {
       ...Array.from({ length: 10 }, (_, i) => ({ start: 20 + i * 2, end: 20 + i * 2 + 1, state: 0 })),
     ];
     const row = computeDenseRow(prep(segs), 2, [0, 400], 400, 0, [0, 400], 1)!;
-    const hit = denseBinAt(row, 1)!;
+    const hit = binAt(row, 1)!;
     expect(hit.coveredShare).toBeCloseTo(0.5);
     expect(hit.uncoveredShare).toBeCloseTo(0.5);
     const tipKo = formatDenseBinTooltip(row, hit, {
@@ -125,7 +130,7 @@ describe('denseIntervalBins', () => {
       ...Array.from({ length: 20 }, (_, i) => ({ start: 20 + i * 2, end: 20 + i * 2 + 1, state: 0, depth: 0 })),
     ];
     const row = computeDenseRow(prep(segs), 2, [0, 400], 400, 0, [0, 400], 1)!;
-    const hit = denseBinAt(row, 3)!;
+    const hit = binAt(row, 3)!;
     const s0 = row.shares[hit.binIndex * 2]!;
     const s1 = row.shares[hit.binIndex * 2 + 1]!;
     expect(s1).toBeCloseTo(0.75);
@@ -148,20 +153,12 @@ describe('denseIntervalBins', () => {
       { start: 84, end: 84, state: 0 },
     ];
     const row = computeDenseRow(prep(mixed), 1, [0, 400], 400, 0, [0, 400], 1)!;
-    const zeroHit = denseBinAt(row, 83)!;
+    const zeroHit = binAt(row, 83)!;
     expect(zeroHit.count).toBe(2);
     expect(zeroHit.coveredShare).toBe(0);
 
     const log: Op[] = [];
-    paintDenseRow(recordingContext(log), row, {
-      colors: ['#111'],
-      neutral: '#ccc',
-      y: 2,
-      height: 20,
-      left: 0,
-      right: 400,
-      x: (v) => v,
-    });
+    paintDenseBins(recordingContext(log), layoutDenseRow(row, { y: 2, height: 20, left: 0, right: 400, x: (v) => v }), ['#111'], '#ccc');
     const zeroBinRects = log.filter((op) => op[0] === 'fillRect' && op[1] === 80);
     expect(zeroBinRects).toHaveLength(1);
     // y = bottom - 2 = 20, height = 2 px neutral track.
@@ -184,7 +181,7 @@ describe('denseIntervalBins', () => {
       ...Array.from({ length: 10 }, (_, i) => ({ start: 20 + i * 2, end: 20 + i * 2 + 1, state: 0 })),
     ];
     const row = computeDenseRow(prep(segs), 2, [0, 400], 400, 0, [0, 400], 1)!;
-    const hit = denseBinAt(row, 4)!;
+    const hit = binAt(row, 4)!;
 
     const ko = formatDenseBinTooltip(row, hit, {
       laneName: 'L1',
@@ -212,7 +209,7 @@ describe('denseIntervalBins', () => {
       ...Array.from({ length: 10 }, (_, i) => ({ start: 20 + i * 2, end: 20 + i * 2 + 1, state: 0 })),
     ];
     const row = computeDenseRow(prep(segs), 1, [4, 404], 400, 0, [4, 404], 1)!;
-    const hit = denseBinAt(row, 5)!;
+    const hit = binAt(row, 5)!;
     expect(hit.range).toEqual([4, 8]);
     expect(hit.coveredShare).toBeCloseTo(0.5);
     expect(hit.uncoveredShare).toBeCloseTo(0.5);
@@ -237,15 +234,7 @@ describe('denseIntervalBins', () => {
     ];
     const row = computeDenseRow(prep(segs), 1, [0, 400], 400, 0, [0, 400], 1)!;
     const log: Op[] = [];
-    paintDenseRow(recordingContext(log), row, {
-      colors: ['#111'],
-      neutral: '#ccc',
-      y: 2,
-      height: 20,
-      left: 0,
-      right: 400,
-      x: (v) => v,
-    });
+    paintDenseBins(recordingContext(log), layoutDenseRow(row, { y: 2, height: 20, left: 0, right: 400, x: (v) => v }), ['#111'], '#ccc');
     const binRects = log.filter((op) => op[0] === 'fillRect' && op[1] === 80);
     expect(binRects.length).toBeGreaterThanOrEqual(1);
     const trackRect = binRects[0]!;
@@ -307,17 +296,17 @@ describe('denseIntervalBins', () => {
     ];
     const pieces = prep(segs);
     const rowBeforePan = computeDenseRow(pieces, 1, [0, 240], 240, 0, [0, 300], 1, 300)!;
-    expect(denseBinAt(rowBeforePan, 236)).toBeNull();
+    expect(binAt(rowBeforePan, 236)).toBeNull();
     const rowAfterPan = computeDenseRow(pieces, 1, [10, 250], 240, 0, [0, 300], 1, 300)!;
-    expect(denseBinAt(rowAfterPan, 236)).toBeNull();
-    const hitAfterPan = denseBinAt(rowAfterPan, 242)!;
+    expect(binAt(rowAfterPan, 236)).toBeNull();
+    const hitAfterPan = binAt(rowAfterPan, 242)!;
     expect(hitAfterPan).not.toBeNull();
     expect(hitAfterPan.range).toEqual([240, 248]);
     expect(hitAfterPan.count).toBe(1);
 
     // Zero-length interval at domainEnd = 240 (a bin edge): belongs to [232, 240) regardless of view.
     const rowAtDomainEnd = computeDenseRow(pieces, 1, [0, 240], 240, 0, [0, 240], 1, 240)!;
-    const hitDomainEnd = denseBinAt(rowAtDomainEnd, 236)!;
+    const hitDomainEnd = binAt(rowAtDomainEnd, 236)!;
     expect(hitDomainEnd).not.toBeNull();
     expect(hitDomainEnd.range).toEqual([232, 240]);
     expect(hitDomainEnd.count).toBe(1);
@@ -329,11 +318,61 @@ describe('denseIntervalBins', () => {
       { start: 16, end: 18, state: 0 },
     ];
     const rowClipped = computeDenseRow(prep(clippedSegs), 1, [4, 244], 240, 0, [4, 244], 1, 300)!;
-    expect(denseBinAt(rowClipped, 5)).toBeNull();
+    expect(binAt(rowClipped, 5)).toBeNull();
 
     // Bin wholly outside clip [16, 240] holds nothing and is not drawn.
     const rowOutside = computeDenseRow(prep(clippedSegs), 1, [0, 240], 240, 0, [16, 240], 1, 300)!;
-    expect(denseBinAt(rowOutside, 13)).toBeNull();
-    expect(denseBinAt(rowOutside, 17)?.count).toBe(1);
+    expect(binAt(rowOutside, 13)).toBeNull();
+    expect(binAt(rowOutside, 17)?.count).toBe(1);
+  });
+
+  // C1 (G5): Partly visible bottom row omits a bin whose entire track lies outside the viewport, while keeping visible bins hittable in the band.
+  it('omits bins whose track lies wholly outside the vertical viewport while keeping visible bins hittable (C1)', () => {
+    // 240 px plot, 240-unit view -> 1 unit = 1 px, bin size = 8.
+    // Row band starts at y = 25.2, height = 21.6 (bottom = 46.8), viewport is [0, 34].
+    // Bin [0, 8) has 25% coverage ([0, 2]) -> trackTop = 41.5 >= 34 (wholly below viewport).
+    // Bin [8, 16) has 100% coverage ([8, 16]) -> trackTop = 25 < 34 (intersects viewport).
+    const segs: Seg[] = [
+      { start: 0, end: 2, state: 0 },
+      { start: 8, end: 16, state: 0 },
+      { start: 20, end: 22, state: 0 },
+      { start: 30, end: 32, state: 0 },
+    ];
+    const row = computeDenseRow(prep(segs), 1, [0, 240], 240, 0, [0, 240], 1)!;
+    const painted = layoutDenseRow(row, { y: 25.2, height: 21.6, left: 0, right: 240, top: 0, bottom: 34, x: (v) => v });
+    expect(painted.bins.some((b) => b.range[0] === 0 && b.range[1] === 8)).toBe(false);
+    expect(hitPaintedDenseRow(painted, 2, 30)).toBeNull();
+    expect(hitPaintedDenseRow(painted, 10, 30)?.range).toEqual([8, 16]);
+  });
+
+  // C2 (G6): Declared partialGaps are neither covered nor uncovered; overlapping gaps count once; intervals inside gaps stay <= 100%.
+  it('excludes declared partialGaps from uncovered shares, deduplicates overlaps, and caps shares when intervals lie inside a gap (C2)', () => {
+    // Bin [0, 8): gaps [0, 4] and [2, 4] overlap -> [0, 4] (len 4); intervals [4, 6] + [6, 8] -> 100% known & covered, range stays [0, 8].
+    // Bin [16, 24): wholly inside gap [16, 24] with no interval -> empty.
+    // Bin [24, 32): wholly inside gap [24, 32] with interval [26, 28] -> 100% covered (not >100%), 0% uncovered.
+    const segs: Seg[] = [
+      { start: 4, end: 6, state: 0 },
+      { start: 6, end: 8, state: 0 },
+      { start: 26, end: 28, state: 1 },
+      ...Array.from({ length: 10 }, (_, i) => ({ start: 40 + i * 2, end: 40 + i * 2 + 1, state: 0 })),
+    ];
+    const gaps = [
+      { orderStart: 0, orderEnd: 4 },
+      { orderStart: 2, orderEnd: 4 },
+      { orderStart: 16, orderEnd: 32 },
+    ];
+    const row = computeDenseRow(prep(segs), 2, [0, 240], 240, 0, [0, 240], 1, 240, gaps)!;
+    const bin0 = binAt(row, 2)!;
+    expect(bin0.range).toEqual([0, 8]);
+    expect(bin0.coveredShare).toBeCloseTo(1);
+    expect(bin0.uncoveredShare).toBeCloseTo(0);
+
+    expect(binAt(row, 18)).toBeNull();
+
+    const binGapInterval = binAt(row, 27)!;
+    expect(binGapInterval.range).toEqual([24, 32]);
+    expect(binGapInterval.coveredShare).toBeCloseTo(1);
+    expect(binGapInterval.uncoveredShare).toBeCloseTo(0);
+    expect(row.shares[binGapInterval.binIndex * 2 + 1]).toBeLessThanOrEqual(1 + 1e-9);
   });
 });

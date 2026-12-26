@@ -1,5 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrderedIntervalTrack } from '../OrderedIntervalTrack';
 import type { OrderedTrackItem } from '../orderedIntervalTypes';
@@ -501,6 +502,8 @@ describe('OrderedIntervalTrack dense bins (#4560)', () => {
     // Observe the summary text: its DOM mutation fires on the microtask right after React commits the new view,
     // BEFORE the macrotask paint useEffect runs. Deliver pointerMove in that exact window.
     const summaryEl = screen.getByText(/0–1,000/);
+    const formatSpy = vi.spyOn(denseBins, 'formatDenseBinTooltip');
+    formatSpy.mockClear();
     const callsBefore = calls.length;
     let callsAtPointer = -1;
     const pointerDelivered = new Promise<void>((resolve) => {
@@ -522,10 +525,318 @@ describe('OrderedIntervalTrack dense bins (#4560)', () => {
     } finally {
       g.IS_REACT_ACT_ENVIRONMENT = prevAct;
     }
-    // Confirm the canvas had NOT repainted yet when pointerMove was delivered after the view commit.
+    // Confirm the canvas had NOT repainted yet when pointerMove was delivered after the view commit,
+    // and that before paint it read the old painted range.
+    expect(callsAtPointer).toBe(callsBefore);
+    expect(formatSpy).toHaveReturnedWith(paintedTip);
+    // After the paint effect flushes with the new view, the stale bin tooltip closes (G4 / C6).
+    await act(async () => {});
+    expect(screen.queryByText(/확대하면 하나씩 보임/)).not.toBeInTheDocument();
+  });
+
+  // C1 (G5): Partly visible bottom row in OrderedIntervalTrack exposes no target for a bin clipped below the viewport.
+  it('does not hover or zoom a bin whose track is wholly clipped below a partly visible bottom row (C1)', () => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const lanes = [
+      { laneKey: 'r0', label: 'Row 0' },
+      { laneKey: 'r1', label: 'Row 1' },
+    ];
+    const items: OrderedTrackItem[] = [
+      { id: 'r1-a', laneKey: 'r1', orderStart: 0, orderEnd: 2, state: 'active', label: 'A' },
+      { id: 'r1-b', laneKey: 'r1', orderStart: 12, orderEnd: 14, state: 'active', label: 'B' },
+    ];
+    render(
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={lanes} items={items} states={states} domain={[0, 240]} height={34} />
+      </I18nProvider>,
+    );
+    const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 352 }); // plotWidth = 240
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    const canvas = screen.getByRole('img', { name: 'Track' });
+
+    // Second row's [0, 8] bin has 25% coverage -> track starts at y=41.5, wholly below height=34.
+    fireEvent.pointerMove(canvas, { clientX: 114, clientY: 30 });
+    expect(screen.queryByText(/확대하면 하나씩 보임/)).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 114, clientY: 30, pointerId: 1 });
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 114, clientY: 30, pointerId: 1 });
+    expect(screen.getByText(/0–240/)).toBeInTheDocument();
+  });
+
+  // C2 (G6): Seed items with partialGaps through first pending, first rejected, then answered; and partialGaps without a loader.
+  it('excludes partialGaps from uncovered shares on seed items through first pending, rejected and answered, and without a loader (C2)', async () => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    let rejectFirst!: (err: Error) => void;
+    let callCount = 0;
+    const seedItems: OrderedTrackItem[] = [
+      { id: 's1', laneKey: 'dense', orderStart: 4, orderEnd: 6, state: 'active', label: 'S1' },
+      { id: 's2', laneKey: 'dense', orderStart: 6, orderEnd: 8, state: 'active', label: 'S2' },
+      ...makeDenseItems('dense', 20, 20, 10, 2, 'active'),
+    ];
+    const answeredItems: OrderedTrackItem[] = [
+      { id: 's0', laneKey: 'dense', orderStart: 0, orderEnd: 2, state: 'active', label: 'S0' },
+      ...seedItems,
+    ];
+    const loader = vi.fn(async () => {
+      callCount++;
+      if (callCount === 1) {
+        return new Promise<OrderedTrackItem[]>((_resolve, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return answeredItems;
+    });
+    const lanes = [{ laneKey: 'dense', label: 'Dense Lane' }];
+    const { rerender } = render(
+      <I18nProvider>
+        <OrderedIntervalTrack
+          ariaLabel="Track"
+          lanes={lanes}
+          items={seedItems}
+          states={states}
+          domain={[0, 480]}
+          initialView={[0, 240]}
+          partialGaps={[{ orderStart: 0, orderEnd: 4 }]}
+          onRangeRequest={loader}
+        />
+      </I18nProvider>,
+    );
+    const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 352 }); // plotWidth = 240
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    const canvas = screen.getByRole('img', { name: 'Track' });
+
+    // First request pending: [0, 4] is a declared partialGap -> bin [0, 8) is 100% active, no «구간 없음».
+    fireEvent.pointerMove(canvas, { clientX: 114, clientY: 12 });
+    let tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('Dense Lane · 0–8');
+    expect(tip).toContain('활성 100%');
+    expect(tip).not.toContain('구간 없음');
+
+    // First request rejected: still 100% active, no «구간 없음».
+    await act(async () => {
+      rejectFirst(new Error('network'));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument());
+    fireEvent.pointerMove(canvas, { clientX: 114, clientY: 12 });
+    tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('Dense Lane · 0–8');
+    expect(tip).toContain('활성 100%');
+    expect(tip).not.toContain('구간 없음');
+
+    // Retry succeeds and clears partialGaps -> bin [0, 8) now has [0, 2], [4, 6], [6, 8] = 75% active, 25% uncovered.
+    rerender(
+      <I18nProvider>
+        <OrderedIntervalTrack
+          ariaLabel="Track"
+          lanes={lanes}
+          items={seedItems}
+          states={states}
+          domain={[0, 480]}
+          initialView={[0, 240]}
+          partialGaps={[]}
+          onRangeRequest={loader}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(loader).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument());
+    fireEvent.pointerMove(canvas, { clientX: 114, clientY: 12 });
+    tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('Dense Lane · 0–8');
+    expect(tip).toContain('활성 75%');
+    expect(tip).toContain('구간 없음 25%');
+
+    // Without a loader: partialGaps on settled data still excludes gap length from «구간 없음».
+    rerender(
+      <I18nProvider>
+        <OrderedIntervalTrack
+          ariaLabel="Track"
+          lanes={lanes}
+          items={seedItems}
+          states={states}
+          domain={[0, 240]}
+          partialGaps={[{ orderStart: 0, orderEnd: 4 }]}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.pointerMove(canvas, { clientX: 114, clientY: 12 });
+    tip = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tip).toContain('Dense Lane · 0–8');
+    expect(tip).toContain('활성 100%');
+    expect(tip).not.toContain('구간 없음');
+  });
+
+  // C6 step 3 (G4): Changing only a lane label closes an open bin tooltip.
+  it('closes an open bin tooltip when only the lane label changes (C6)', () => {
+    const items = makeDenseItems('dense', 200, 0, 4, 2, 'active');
+    const { rerender } = render(
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={[{ laneKey: 'dense', label: 'Old lane' }]} items={items} states={states} domain={[0, 1000]} />
+      </I18nProvider>,
+    );
+    const canvas = screen.getByRole('img', { name: 'Track' });
+    fireEvent.pointerMove(canvas, { clientX: 130, clientY: 12 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/Old lane ·/);
+
+    rerender(
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={[{ laneKey: 'dense', label: 'New lane' }]} items={items} states={states} domain={[0, 1000]} />
+      </I18nProvider>,
+    );
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+  });
+
+  // C8 (G2): Data replaced at the same coordinates before repaint exposes neither bin nor incoming exact item on move or pointer-up.
+  it('hits neither bin nor incoming exact item during the committed-before-paint window after data replacement (C8)', async () => {
+    const onSelect = vi.fn();
+    const lanes = [{ laneKey: 'dense', label: 'Dense Lane' }];
+    const itemsA: OrderedTrackItem[] = Array.from({ length: 100 }, (_, i) => ({
+      id: `a-${i}`,
+      laneKey: 'dense',
+      orderStart: i * 4,
+      orderEnd: i * 4 + 2,
+      state: 'active',
+      label: `Old ${i}`,
+    }));
+    const itemsB: OrderedTrackItem[] = Array.from({ length: 100 }, (_, i) => ({
+      id: `b-${i}`,
+      laneKey: 'dense',
+      orderStart: i * 4,
+      orderEnd: i * 4 + 2,
+      state: 'waiting',
+      label: `Incoming ${i}`,
+    }));
+    let swap!: () => void;
+    function Harness() {
+      const [items, setItems] = useState(itemsA);
+      swap = () => setItems(itemsB);
+      return (
+        <OrderedIntervalTrack ariaLabel="Track" lanes={lanes} items={items} states={states} domain={[0, 488]} onSelect={onSelect} />
+      );
+    }
+    render(
+      <I18nProvider>
+        <Harness />
+      </I18nProvider>,
+    );
+    const canvas = screen.getByRole('img', { name: 'Track' });
+    const summaryEl = screen.getByRole('status');
+    const callsBefore = calls.length;
+    let callsAtPointer = -1;
+
+    // Press down on the painted dense row at x = 113 (order 1, inside item 0 [0, 2]).
+    fireEvent.pointerDown(canvas, { button: 0, clientX: 113, clientY: 12, pointerId: 1 });
+
+    // Trigger data replacement without act so we can fire pointerMove & pointerUp after commit and before paint useEffect.
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = g.IS_REACT_ACT_ENVIRONMENT;
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    const delivered = new Promise<void>((resolve) => {
+      const mo = new MutationObserver(() => {
+        mo.disconnect();
+        callsAtPointer = calls.length;
+        canvas.dispatchEvent(createEvent.pointerMove(canvas, { clientX: 113, clientY: 12 }));
+        canvas.dispatchEvent(createEvent.pointerUp(canvas, { button: 0, clientX: 113, clientY: 12, pointerId: 1 }));
+        resolve();
+      });
+      mo.observe(summaryEl, { characterData: true, childList: true, subtree: true });
+    });
+    try {
+      swap();
+      await delivered;
+    } finally {
+      g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
     expect(callsAtPointer).toBe(callsBefore);
     await act(async () => {});
-    expect(screen.getByText(/확대하면 하나씩 보임/).textContent).toBe(paintedTip);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+    // Neither bin nor exact item was hit: view must not have zoomed to a bin range.
+    expect(screen.getByText(/0–488/)).toBeInTheDocument();
+  });
+
+  // C9 (G3): A drag that starts between view commit and repaint keeps the pointer-down transform for pan and range selection.
+  it('keeps the pointer-down coordinate transform across a repaint for pan and range selection (C9)', async () => {
+    let resizeCb: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(cb: ResizeObserverCallback) { resizeCb = cb; }
+      observe() {}
+      disconnect() {}
+    });
+    const lanes = [{ laneKey: 'dense', label: 'Dense Lane' }];
+    const items = makeDenseItems('dense', 100, 0, 4, 2, 'active');
+    render(
+      <I18nProvider>
+        <OrderedIntervalTrack ariaLabel="Track" lanes={lanes} items={items} states={states} domain={[0, 480]} initialView={[0, 240]} />
+      </I18nProvider>,
+    );
+    const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 352 }); // plotWidth = 240
+    act(() => resizeCb?.([], {} as ResizeObserver));
+    const canvas = screen.getByRole('img', { name: 'Track' });
+
+    // 1. Pan: zoom in around left edge -> new view [0, 192] commits; press at plot x=100 (clientX=212) before paint,
+    // let repaint run, then release at plot x=120 (clientX=232). Must NOT pan right to [4, 196].
+    const summaryEl = screen.getByText(/0–240/);
+    const g = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const prevAct = g.IS_REACT_ACT_ENVIRONMENT;
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    const pressedBeforePaint = new Promise<void>((resolve) => {
+      const mo = new MutationObserver(() => {
+        mo.disconnect();
+        canvas.dispatchEvent(createEvent.pointerDown(canvas, { button: 0, clientX: 212, clientY: 12, pointerId: 1 }));
+        resolve();
+      });
+      mo.observe(summaryEl, { characterData: true, childList: true, subtree: true });
+    });
+    try {
+      canvas.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, clientX: 112, bubbles: true }));
+      await pressedBeforePaint;
+    } finally {
+      g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+    // Flush repaint to [0, 192], then release at plot x=120 (clientX=232).
+    await act(async () => {});
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 232, clientY: 12, pointerId: 1 });
+    expect(screen.queryByText(/4–196/)).not.toBeInTheDocument();
+    expect(screen.getByText(/0–240/)).toBeInTheDocument();
+
+    // 2. Range selection: enable brush mode, zoom around left edge, press at plot x=100 before paint,
+    // let repaint run, release at plot x=120 -> selects 100–120 (not 96–100).
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    const summaryEl2 = screen.getByText(/0–240/);
+    g.IS_REACT_ACT_ENVIRONMENT = false;
+    const brushPressedBeforePaint = new Promise<void>((resolve) => {
+      const mo = new MutationObserver(() => {
+        mo.disconnect();
+        canvas.dispatchEvent(createEvent.pointerDown(canvas, { button: 0, clientX: 212, clientY: 12, pointerId: 2 }));
+        resolve();
+      });
+      mo.observe(summaryEl2, { characterData: true, childList: true, subtree: true });
+    });
+    try {
+      canvas.dispatchEvent(new WheelEvent('wheel', { ctrlKey: true, deltaY: -100, clientX: 112, bubbles: true }));
+      await brushPressedBeforePaint;
+    } finally {
+      g.IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+    await act(async () => {});
+    fireEvent.pointerUp(canvas, { button: 0, clientX: 232, clientY: 12, pointerId: 2 });
+    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent(/100–120/);
   });
 
   // Review gap: front rule end-to-end in OrderedIntervalTrack (later item in start-sorted order wins overlap).

@@ -395,6 +395,49 @@ describe('LaneTimeline dense bins and legend (#4560)', () => {
     // Deliver pointerMove before rAF: must still read the painted frame (LaneZero at the old view/scroll).
     fireEvent.pointerMove(dataCanvas(), { clientX: 300, clientY: 12 });
     expect(screen.getByText(/확대하면 하나씩 보임/).textContent).toBe(paintedTip);
+
+    // C6 (G4): Let the scheduled frame run with the pointer still -> old lane/view tooltip must close.
+    flush();
+    expect(screen.queryByText(/확대하면 하나씩 보임/)).toBeNull();
+  });
+
+  // C10 (G1, G2, G4): Palette change before rAF keeps painted state names; after rAF closes old tooltip and resolves new palette.
+  it('resolves hover state names from the painted palette before repaint and closes stale hover after repaint (C10)', () => {
+    const lanes: TimelineLane[] = [
+      {
+        id: 'p',
+        label: 'PaletteLane',
+        segments: Array.from({ length: 250 }, (_, i) => ({
+          id: `p-${i}`,
+          start: i * 4,
+          end: i * 4 + 2,
+          rank: 'Active',
+        })),
+      },
+    ];
+    const { rerender } = render(
+      <I18nProvider>
+        <LaneTimeline ariaLabel="Timeline" lanes={lanes} />
+      </I18nProvider>,
+    );
+    flush();
+
+    // Change paletteTokens while keeping the lanes array reference stable; do NOT flush rAF yet.
+    rerender(
+      <I18nProvider>
+        <LaneTimeline ariaLabel="Timeline" lanes={lanes} paletteTokens={['chart-series-2']} />
+      </I18nProvider>,
+    );
+    fireEvent.pointerMove(dataCanvas(), { clientX: 140, clientY: 12 });
+    const tipBefore = screen.getByText(/확대하면 하나씩 보임/).textContent ?? '';
+    expect(tipBefore).toContain('Active');
+    expect(tipBefore).not.toMatch(/상태 \d+%/);
+
+    // After rAF repaints with the new palette, old tooltip closes; hovering again still resolves 'Active'.
+    flush();
+    expect(screen.queryByText(/확대하면 하나씩 보임/)).toBeNull();
+    fireEvent.pointerMove(dataCanvas(), { clientX: 140, clientY: 12 });
+    expect(screen.getByText(/확대하면 하나씩 보임/).textContent).toContain('Active');
   });
 
   // F6 (LaneTimeline): open bin tooltip closes on width/data repaint, stays on selection/theme/overlay repaint.

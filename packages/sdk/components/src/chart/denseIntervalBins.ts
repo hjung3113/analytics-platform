@@ -261,7 +261,38 @@ export type DenseRow = {
   shares: Float64Array;
   /** Known data range on the axis: the full domain, or the loaded view when range-loaded. */
   clip: [number, number];
+  /** Set per bin when non-gap known length is 0, so uncovered share is 0 rather than 100%. */
+  noKnown?: Uint8Array;
 };
+
+function mergeGaps(gaps: readonly { orderStart: number; orderEnd: number }[], c0: number, c1: number): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 0; i < gaps.length; i++) {
+    const g = itemAt(gaps, i);
+    if (!Number.isFinite(g.orderStart) || !Number.isFinite(g.orderEnd) || g.orderEnd <= g.orderStart) continue;
+    const a = Math.max(g.orderStart, c0), b = Math.min(g.orderEnd, c1);
+    if (b > a) out.push([a, b]);
+  }
+  if (out.length <= 1) return out;
+  out.sort((a, b) => a[0] - b[0]);
+  const merged: [number, number][] = [itemAt(out, 0)];
+  for (let i = 1; i < out.length; i++) {
+    const cur = itemAt(out, i), last = itemAt(merged, merged.length - 1);
+    if (cur[0] <= last[1]) last[1] = Math.max(last[1], cur[1]);
+    else merged.push(cur);
+  }
+  return merged;
+}
+
+function overlapWithGaps(gaps: readonly [number, number][], a: number, b: number): number {
+  let total = 0;
+  for (let i = 0; i < gaps.length; i++) {
+    const g = itemAt(gaps, i);
+    if (g[0] >= b) break;
+    if (g[1] > a) total += Math.min(b, g[1]) - Math.max(a, g[0]);
+  }
+  return total;
+}
 
 /** First index in `sorted` with `sorted[i] > value`. */
 function upperBound(sorted: Float64Array, length: number, value: number): number {
@@ -302,6 +333,7 @@ export function computeDenseRow(
   clip: readonly [number, number],
   minSpan: number,
   domainEnd: number = clip[1],
+  gaps?: readonly { orderStart: number; orderEnd: number }[],
 ): DenseRow | null {
   const span = view[1] - view[0];
   if (
@@ -352,6 +384,8 @@ export function computeDenseRow(
   const shares = new Float64Array(bins * stateCount);
   const c0 = clip[0];
   const c1 = clip[1];
+  const mergedGaps = gaps?.length && c1 > c0 ? mergeGaps(gaps, c0, c1) : [];
+  const covIn = mergedGaps.length ? new Float64Array(bins) : null;
 
   const binWindowStart = Math.max(c0, origin + k0 * size);
   const binWindowEnd = Math.min(c1, origin + (k0 + bins) * size);
@@ -413,20 +447,28 @@ export function computeDenseRow(
         const to = rawTo < bins - 1 ? rawTo : bins - 1;
         for (let k = from; k <= to; k++) {
           const lo = origin + (k0 + k) * size;
-          const covered = Math.min(b, lo + size) - Math.max(a, lo);
+          const p0 = Math.max(a, lo);
+          const p1 = Math.min(b, lo + size);
+          const covered = p1 - p0;
           if (covered > 0) {
             const slot = k * stateCount + st;
             shares[slot] = (shares[slot] ?? 0) + covered;
+            if (covIn) covIn[k] = (covIn[k] ?? 0) + overlapWithGaps(mergedGaps, p0, p1);
           }
         }
       }
     }
   }
 
-  // Normalize each bin by its known length inside `clip`.
+  // Normalize each bin by its effective known length inside `clip` minus uncovered declared gaps.
+  let noKnown: Uint8Array | undefined;
   for (let k = 0; k < bins; k++) {
     const lo = origin + (k0 + k) * size;
-    const knownLen = Math.min(lo + size, c1) - Math.max(lo, c0);
+    const b0 = Math.max(lo, c0);
+    const b1 = Math.min(lo + size, c1);
+    const rawLen = b1 - b0;
+    const uncovIn = covIn && rawLen > 0 ? Math.max(0, overlapWithGaps(mergedGaps, b0, b1) - (covIn[k] ?? 0)) : 0;
+    const knownLen = rawLen - uncovIn;
     const base = k * stateCount;
     if (knownLen > 0) {
       const invLen = 1 / knownLen;
@@ -435,10 +477,14 @@ export function computeDenseRow(
       }
     } else {
       for (let s = 0; s < stateCount; s++) shares[base + s] = 0;
+      if ((counts[k] ?? 0) > 0) {
+        noKnown ??= new Uint8Array(bins);
+        noKnown[k] = 1;
+      }
     }
   }
 
-  return { size, origin, k0, bins, stateCount, counts, shares, clip: [clip[0], clip[1]] };
+  return { size, origin, k0, bins, stateCount, counts, shares, clip: [clip[0], clip[1]], ...(noKnown ? { noKnown } : {}) };
 }
 
 export type DenseBinWinner = {
@@ -471,19 +517,6 @@ export type DenseBinHit = {
   coveredShare: number;
   uncoveredShare: number;
 };
-
-/** Returns the non-empty bin at `value`, or `null` if outside the bins or empty. */
-export function denseBinAt(row: DenseRow, value: number): DenseBinHit | null {
-  let k = Math.floor((value - row.origin) / row.size) - row.k0;
-  if (k === row.bins && value <= row.origin + (row.k0 + row.bins) * row.size + 1e-9) k = row.bins - 1;
-  if (k < 0 || k >= row.bins) return null;
-  const count = itemAt(row.counts, k);
-  if (count <= 0) return null;
-  const lo = row.origin + (row.k0 + k) * row.size;
-  const range: [number, number] = [Math.max(lo, row.clip[0]), Math.min(lo + row.size, row.clip[1])];
-  const { coveredShare } = denseBinWinner(row, k);
-  return { binIndex: k, range, count, coveredShare, uncoveredShare: Math.max(0, 1 - coveredShare) };
-}
 
 /** Formats undeclared colour-state names collected from a bin: 0 -> neutral wording, 1 -> A, 2 -> A, B, 3+ -> A, B 외 n. */
 export function formatUndeclaredStateNames(names: readonly string[], lang: Lang): string {
@@ -537,6 +570,8 @@ export type DenseRowLayout = {
   height: number;
   left: number;
   right: number;
+  top?: number;
+  bottom?: number;
   x: (value: number) => number;
 };
 
@@ -571,6 +606,8 @@ export function layoutDenseRow(row: DenseRow, layout: DenseRowLayout): PaintedDe
   const snap = (v: number) => Math.round(v * 2) / 2;
   const bottom = layout.y + layout.height;
   const snappedBottom = snap(bottom);
+  const viewTop = layout.top ?? -Infinity;
+  const viewBottom = layout.bottom ?? Infinity;
   const minTrackHeight = Math.min(DENSE_ZERO_TRACK_PX, layout.height);
   const minTrackTop = snap(bottom - minTrackHeight);
   const bins: PaintedDenseBin[] = [];
@@ -591,6 +628,7 @@ export function layoutDenseRow(row: DenseRow, layout: DenseRowLayout): PaintedDe
     const rawTrackTop = coveredShare > 0 ? snap(bottom - coveredShare * layout.height) : snappedBottom;
     const trackTop = Math.min(rawTrackTop, minTrackTop);
     const trackHeight = snappedBottom - trackTop;
+    if (snappedBottom <= viewTop || trackTop >= viewBottom) continue;
     const barTop = bestState >= 0 && bestShare > 0 ? snap(bottom - bestShare * layout.height) : snappedBottom;
     const barHeight = snappedBottom - barTop;
 
@@ -599,7 +637,7 @@ export function layoutDenseRow(row: DenseRow, layout: DenseRowLayout): PaintedDe
       range,
       count,
       coveredShare,
-      uncoveredShare: Math.max(0, 1 - coveredShare),
+      uncoveredShare: row.noKnown?.[k] ? 0 : Math.max(0, 1 - coveredShare),
       bestState,
       x: x0,
       width,
@@ -611,7 +649,7 @@ export function layoutDenseRow(row: DenseRow, layout: DenseRowLayout): PaintedDe
     });
   }
 
-  return { row, bandTop: layout.y, bandBottom: bottom, bins };
+  return { row, bandTop: Math.max(layout.y, viewTop), bandBottom: Math.min(bottom, viewBottom), bins };
 }
 
 /** Hit-tests a painted dense row anywhere in its row band (including the 1 px seam at a column's right). */
@@ -646,18 +684,4 @@ export function paintDenseBins(
       ctx.fillRect(bin.x, bin.barTop, bin.width, bin.barHeight);
     }
   }
-}
-
-export type DensePaintOptions = DenseRowLayout & {
-  colors: readonly string[];
-  neutral: string;
-};
-
-/**
- * Lays out and paints one dense row onto a 2D canvas (variant B), returning the painted geometry for hit testing.
- */
-export function paintDenseRow(ctx: CanvasRenderingContext2D, row: DenseRow, opts: DensePaintOptions): PaintedDenseRow {
-  const painted = layoutDenseRow(row, opts);
-  paintDenseBins(ctx, painted, opts.colors, opts.neutral);
-  return painted;
 }

@@ -78,7 +78,8 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         : (value: number) => formatNumber(value, lang, { maximumFractionDigits: domain.every(Number.isInteger) ? 0 : 2 })),
     [props.formatTick, props.axis, props.formatTime, lang, domain],
   );
-  const [viewState, setView] = useState(() => clampOrderView(props.initialView ?? domain, domain));
+  const [initialView] = useState(() => clampOrderView(props.initialView ?? domain, domain));
+  const [viewState, setView] = useState(initialView);
   const view = useMemo(() => clampOrderView(viewState, domain), [viewState, domain]);
   const [loaded, setLoaded] = useState<{ items: readonly OrderedTrackItem[]; range: [number, number] } | null>(null);
   const [request, setRequest] = useState<OrderedTrackLoadState>('ready');
@@ -270,15 +271,11 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
   }, [hover]);
-  const knownRange = useMemo<[number, number]>(
-    () =>
-      hasRangeLoader
-        ? loaded !== null
-          ? [Math.max(loaded.range[0], view[0]), Math.min(loaded.range[1], view[1])]
-          : [view[0], view[1]]
-        : domain,
-    [hasRangeLoader, loaded, view, domain],
-  );
+  const knownRange = useMemo<[number, number]>(() => {
+    if (!hasRangeLoader) return domain;
+    const accepted = loaded !== null ? loaded.range : clampOrderView(initialView, domain);
+    return [Math.max(accepted[0], view[0]), Math.min(accepted[1], view[1])];
+  }, [hasRangeLoader, loaded, initialView, view, domain]);
   const clearBinHover = useCallback(() => {
     setHover((prev) => (prev?.text !== undefined ? null : prev));
   }, []);
