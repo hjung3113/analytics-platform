@@ -1,11 +1,11 @@
 import { HeaderOverflowItem } from '@ap/components';
 import { usePlatform, type AnalysisActionsProps, type AnalysisActionsSlot } from '@ap/kernel';
-import { useCopy } from './messages';
+import { useStartCopy } from './start-text';
 import { IMPROVEMENT_ITEMS_MENU_ID, MANAGE_PERMISSION } from './endpoints';
 
 /** App-injected analysis action; source page keys never share the destination's control namespace. */
 export function ImprovementAnalysisActions({ menuId, global, page }: AnalysisActionsProps) {
-  const c = useCopy(), { resolveLink, navigate, can } = usePlatform();
+  const c = useStartCopy(), { resolveLink, navigate, can } = usePlatform();
   const sourcePage = Object.fromEntries(Object.entries(page).filter(([key]) => key !== 'returnTo'));
   const resolution = resolveLink(IMPROVEMENT_ITEMS_MENU_ID, { global, page: { focus: 'new', origin: menuId, originPage: JSON.stringify(sourcePage) } });
   // Not registered in this assembly: draw no entry (06 §22 `none`), not a permission reason.
