@@ -101,4 +101,38 @@ describe('command focus hand-offs respect user focus moves (#4831)', () => {
       expect(added.size).toBe(0);
     },
   );
+
+  it.each([
+    ['focused', true, 'focused'],
+    ['gave up', false, 'gave-up'],
+    ['interrupted', true, 'interrupted'],
+    ['stopped', true, 'stopped'],
+    ['cancelled', true, 'cancelled'],
+  ] as const)(
+    'focusSoon reports %s outcome to done and honors preventScroll',
+    (label, hasChip, expected) => {
+      vi.useFakeTimers();
+      const { root, other, chip } = mountTabs(['a']);
+      if (!hasChip) chip.remove();
+      const focusSpy = vi.spyOn(chip, 'focus');
+      const done = vi.fn();
+      let live = true;
+      const cancel = focusSoon(() => (chip.isConnected ? chip : null), undefined, () => live && root.isConnected, done, { preventScroll: true });
+      if (label === 'focused') {
+        vi.advanceTimersByTime(5);
+        expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true });
+      } else if (label === 'gave up') {
+        vi.advanceTimersByTime(350);
+      } else if (label === 'interrupted') {
+        other.focus();
+      } else if (label === 'stopped') {
+        live = false;
+        vi.advanceTimersByTime(5);
+      } else {
+        cancel();
+      }
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(done).toHaveBeenCalledWith(expected);
+    },
+  );
 });
