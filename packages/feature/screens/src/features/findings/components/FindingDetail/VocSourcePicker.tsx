@@ -1,4 +1,4 @@
-import { apiPath } from '../../../../lib/api/path';
+import { apiPath, withRequestedId } from '../../../../lib/api/path';
 import { apiRequest } from '../../../../lib/api/client';
 import { fetchNavResolve } from '../../../../lib/api/nav';
 import { ApiError } from '../../../../lib/api/types';
@@ -106,9 +106,12 @@ export function VocSourcePicker({
       if (displayId === null) return null;
       const resolved = await fetchNavResolve(displayId, { signal });
       if (resolved.entity_type !== 'voc') return null;
-      const detail = await apiRequest('GET', apiPath`/vocs/${resolved.id}`, resolvedVocScopeSchema, {
-        signal,
-      });
+      const detail = await apiRequest(
+        'GET',
+        apiPath`/vocs/${resolved.id}`,
+        withRequestedId(resolvedVocScopeSchema, resolved.id),
+        { signal },
+      );
       if (detail.data.primary_managed_system_id !== managedSystemId) return null;
       return { value: detail.data.id, label: `${detail.data.display_id} · ${detail.data.title}` };
     },

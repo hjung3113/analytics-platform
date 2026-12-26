@@ -145,7 +145,7 @@ const RailTools = memo(function RailTools() {
   <DropdownMenu>
     <DropdownMenuTrigger asChild>
       <button type="button" data-settings-opener aria-label={t('profile')} title={user.name} className="grid size-8 place-items-center rounded-pill hover:bg-surface-row-hover">
-        <span aria-hidden className="grid size-8 place-items-center rounded-pill bg-accent-primary-soft text-xs font-semibold text-accent-primary">{user.name.split(' ').map(w => w[0]).join('')}</span>
+        <span aria-hidden className="grid size-8 place-items-center rounded-pill bg-accent-primary-soft text-xs font-semibold text-accent-primary-label">{user.name.split(' ').map(w => w[0]).join('')}</span>
 
       </button>
     </DropdownMenuTrigger>
