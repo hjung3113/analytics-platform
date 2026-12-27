@@ -176,10 +176,12 @@ export function PermissionScopeTargetFields({
   }
 
   const sites = scopeSitesFor(readState.sites, draft.kind, mode);
-  const rooms = draft.site === '' ? [] : scopeRoomsFor(readState.sites, draft.site, mode);
+  // A chosen Site or 공정 that left the list shows as not chosen, so the field asks for another one.
+  const site = !showSite || sites.some((entry) => entry.site === draft.site) ? draft.site : '';
+  const rooms = site === '' ? [] : scopeRoomsFor(readState.sites, site, mode);
   const siteId = `${idPrefix}-site`;
   const roomId = `${idPrefix}-room`;
-  const noRooms = draft.site !== '' && rooms.length === 0;
+  const noRooms = site !== '' && rooms.length === 0;
 
   return (
     <>
@@ -189,7 +191,7 @@ export function PermissionScopeTargetFields({
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor={siteId} required requiredMark="text" requiredText={copy.requiredText}>{copy.site}</FieldLabel>
           <Select
-            value={draft.site}
+            value={site}
             onValueChange={(site) => onChange({ ...draft, site, room: '' })}
             disabled={disabled}
           >
@@ -227,9 +229,9 @@ export function PermissionScopeTargetFields({
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor={roomId} required requiredMark="text" requiredText={copy.requiredText}>{copy.room}</FieldLabel>
           <Select
-            value={draft.room}
+            value={rooms.includes(draft.room) ? draft.room : ''}
             onValueChange={(room) => onChange({ ...draft, room })}
-            disabled={disabled || draft.site === ''}
+            disabled={disabled || site === ''}
           >
             <SelectTrigger
               ref={roomRef}

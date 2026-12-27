@@ -55,8 +55,10 @@ import {
 } from '../../../lib/copy/permission-scope';
 import {
   PermissionScopeTargetFields,
+  evaluateScopeTarget,
   scopeTargetMissing,
 } from '../../../components/PermissionScopeTargetFields';
+import { usePermissionScopeCandidates } from '../../../lib/api/permission-scope-candidates';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { HostLink, useHostLang, useHostSeam, useOptionalHostNavigate } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
@@ -86,8 +88,13 @@ export type DirectGrantReadFollowUp = {
 type GrantLang = keyof typeof PERMISSION_GRANTS_COPY;
 type GrantCopy = (typeof PERMISSION_GRANTS_COPY)[GrantLang];
 
+/** Names the grant unit too: a right granted per Site or process is another choice than the same right workspace-wide. */
+function grantKey(capability: string, managedSystemId: string | null, perSite: boolean): string {
+  return `${capability}|${perSite ? 'scope' : managedSystemId ?? 'workspace'}`;
+}
+
 function candidateKey(candidate: DirectGrantCandidate): string {
-  return `${candidate.capability}|${candidate.managed_system_id ?? 'workspace'}`;
+  return grantKey(candidate.capability, candidate.managed_system_id, candidate.scope_kinds !== undefined);
 }
 
 function sameStringSet(a: readonly string[], b: readonly string[]): boolean {
@@ -562,7 +569,7 @@ export function PermissionDirectGrantForm({
               onLeaveLink={handleLeaveLink}
               {...(prefilledDraft
                 ? {
-                    initialCandidateKey: `${prefilledDraft.capability}|${prefilledDraft.managedSystemId ?? 'workspace'}`,
+                    initialCandidateKey: grantKey(prefilledDraft.capability, prefilledDraft.managedSystemId, prefilledDraft.scope !== undefined),
                     ...(prefilledDraft.scope ? { initialScope: prefilledDraft.scope } : {}),
                     initialReason: prefilledDraft.reason,
                     initialExpirationDate: prefilledDraft.expirationDate,
@@ -654,7 +661,6 @@ function DirectGrantFields({
   const scopeGrant = grantScopeKind !== 'managed_system' ? grantScopeKind : null;
   const scopeDraft =
     scopeGrant !== null ? { kind: scopeGrant, site: scopeSite, room: scopeRoom } : null;
-  const scopeReady = scopeDraft === null || scopeTargetMissing(scopeDraft) === null;
   const [reason, setReason] = React.useState(initialReason);
   const [expirationDate, setExpirationDate] = React.useState(initialExpirationDate);
   const [expirationDraftValid, setExpirationDraftValid] = React.useState(true);
@@ -702,14 +708,24 @@ function DirectGrantFields({
     return () => onDirtyChangeRef.current(false);
   }, [fieldsDirty]);
 
+  // What can be sent is what the present mode offers in the last read. A key that is no longer offered blocks sending
+  // until the next choice, which drops it.
+  const offeredCandidates = scopeGrant !== null ? scopeCandidates : systemCandidates;
+  const stillOffered = (keys: string[]) => keys.filter(key => offeredCandidates.some(item => candidateKey(item) === key));
   const selectedCandidates = selectedCandidateKeys.flatMap(key => {
-    const candidate = options.candidates.find(item => candidateKey(item) === key);
+    const candidate = offeredCandidates.find(item => candidateKey(item) === key);
     return candidate ? [candidate] : [];
   });
   const selectedCandidate = selectedCandidates[0];
   // With `scope.read` alone there is nothing to choose. A choice the server no longer offers must stay correctable.
   const showScopeCapabilities = scopeCandidates.some(candidate => candidate !== scopeReadCandidate) ||
     (scopeCandidates.length > 0 && selectedCandidate === undefined);
+  const showScopeTarget = scopeGrant !== null && !(showScopeCapabilities && !selectedCandidate);
+  const scopeCapability = selectedCandidate?.capability ?? 'scope.read';
+  const scopeCatalog = usePermissionScopeCandidates(scopeCapability, showScopeTarget);
+  // Until the catalog has been read once there is nothing to judge a linked target against; the server still decides.
+  const scopeReady = scopeDraft === null || (scopeTargetMissing(scopeDraft) === null && (scopeCatalog.data === undefined ||
+    evaluateScopeTarget({ isPending: false, isError: false, data: scopeCatalog.data }, scopeDraft, 'grant').kind === 'ready'));
   const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
   let selectedSummary: string | null = null;
   if (scopeDraft && scopeReady && selectedCandidate) {
@@ -733,7 +749,7 @@ function DirectGrantFields({
     (item) =>
       item.actor_id === options.recipient.id &&
       (item.expires_at === null || Date.parse(item.expires_at) > Date.now()) &&
-      `${item.capability}|${item.managed_system_id ?? 'workspace'}` === candidateKey(candidate),
+      grantKey(item.capability, item.managed_system_id, (item.scope_kind ?? 'managed_system') !== 'managed_system') === candidateKey(candidate),
   );
   const heldEntries = systemCandidates.flatMap((candidate) => {
     const grant = matchingGrants(candidate).find(item => item.authorizes !== false);
@@ -932,10 +948,10 @@ function DirectGrantFields({
               });
             }} />
         ) : null}
-        {scopeDraft !== null ? (showScopeCapabilities && !selectedCandidate ? null : (
+        {scopeDraft !== null ? (!showScopeTarget ? null : (
           <PermissionScopeTargetFields
             idPrefix="direct-grant-scope"
-            capability={selectedCandidate?.capability ?? 'scope.read'}
+            capability={scopeCapability}
             mode="grant"
             draft={scopeDraft}
             onChange={(next) =>
@@ -961,7 +977,7 @@ function DirectGrantFields({
             const group = groups.data?.find(item => item.id === presetOrigin);
             if (!group) return;
             const keys = presetScopeCandidates(systemCandidates, group.capabilities, system).filter(candidate => !heldEntries.some(entry => entry.candidate === candidate)).map(candidateKey);
-            setSelectedCandidateKeys(previous => [...new Set([...previous.filter(key => !group.capabilities.some(capability => key.startsWith(`${capability}|`))), ...keys])]);
+            setSelectedCandidateKeys(previous => [...new Set([...stillOffered(previous).filter(key => !group.capabilities.some(capability => key.startsWith(`${capability}|`))), ...keys])]);
           }}
           disabled={pending}
           placeholder={directGrant.systemPlaceholder}
@@ -986,7 +1002,7 @@ function DirectGrantFields({
           }), lang)}
           value={selectedCandidateKeys} onChange={value => { if (!pending) clearErrorAndUpdate(() => {
             setPresetOrigin(null);
-            setSelectedCandidateKeys(value);
+            setSelectedCandidateKeys(stillOffered(value));
             setGovernanceConfirmed(false);
             setPolicyCitation('');
             setPeerReviewerAbsence('');

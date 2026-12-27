@@ -13,6 +13,7 @@ import { errorMapper, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { fetchPermissionGrants, revokePermission } from '../../../lib/api/permission-admin';
 import { permissionScopeKey } from '../../../lib/api/permission-reads';
+import { permissionScopeCandidatesKey } from '../../../lib/api/permission-scope-candidates';
 import { BATCH_WRITE_UNCONFIRMED_COPY, PERMISSION_BATCH_REVOKE_COPY } from '../../../lib/copy/admin-permissions';
 import { PERMISSION_GRANTS_COPY } from '../../../lib/copy/permission-grants';
 import { useHostLang, useHostNotice } from '../../../lib/host/host-seam';
@@ -125,6 +126,7 @@ export function useRevokePermission(
         queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
         queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
         queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+        queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         queryClient.invalidateQueries({ queryKey: permissionCheckRootKey }),
       ]);
     },
@@ -142,6 +144,7 @@ export function useRevokePermission(
           queryClient.invalidateQueries({ queryKey: permissionGrantsListKey }),
           queryClient.invalidateQueries({ queryKey: permissionDeniesListKey }),
           queryClient.invalidateQueries({ queryKey: permissionScopeKey }),
+          queryClient.invalidateQueries({ queryKey: permissionScopeCandidatesKey }),
         ]);
       }
     },

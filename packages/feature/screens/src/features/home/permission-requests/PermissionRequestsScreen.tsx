@@ -9,7 +9,7 @@ import { PermissionGroupCatalog } from './PermissionGroupCatalog';
 import { PermissionRequestStatusBadge } from './PermissionRequestStatusBadge';
 import { PERMISSION_GROUP_TEXT } from '../../../lib/copy/permission-groups';
 import { submitMoreInfoPermissionRequestBatch } from '../../../lib/api/permission-groups';
-import { PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
+import { PermissionScopeCandidatesStatus, PermissionScopeTargetFields, evaluateScopeTarget } from '../../../components/PermissionScopeTargetFields';
 import { captureApiSession } from '../../../lib/api/client';
 import { mapHostedError, mapUnknownError } from '../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
@@ -40,7 +40,7 @@ import {
   type PermissionScopeTargetKind,
   requestedScopeTargetLabel,
 } from '../../../lib/copy/permission-scope';
-import { useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
+import { NO_DECLARED_CAPABILITIES, useDeclaredCapabilities, useDeclaredCapabilitiesQuery } from '../../../lib/api/declared-capabilities';
 import { permissionCheckQueryKey } from '../../../lib/cross-system/usePermissionCheckBridge';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { managedSystemLabels } from '../../../lib/format/managed-system-label';
@@ -228,7 +228,10 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
 
   // ADR-0157: the bundle's declared capabilities the reader's Role Level may request, after the platform ones. One
   // granted per Site or process (ADR-0192) is asked for in the Site modes only; the others are workspace-wide and take no Managed System.
-  const declared = useDeclaredCapabilities();
+  const declaredRead = useDeclaredCapabilitiesQuery();
+  const declared = declaredRead.data ?? NO_DECLARED_CAPABILITIES;
+  // Kept while a retry runs, so the pressed button stays in place until the read succeeds.
+  const declaredFailed = declaredRead.isError || (declaredRead.data === undefined && declaredRead.errorUpdateCount > 0);
   const requestableDeclared = declared.filter((item) => item.requestable && item.grant_scope !== 'site_room');
   const scopeDeclared = declared.filter((item) => item.requestable && item.grant_scope === 'site_room');
   // With no such capability the Site modes ask for `scope.read` alone and show no list.
@@ -240,6 +243,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const initialCapabilities = linkedGroup?.selected ?? (initialCapability && requestable.includes(initialCapability) ? [initialCapability] : []);
   // The linked response remains the reset baseline. Only an untouched selection follows it live.
   const capabilities = selection?.selected ?? initialCapabilities;
+  // A picked right that the last read no longer offers here (gone, or granted per process now) is never sent.
+  const capabilitiesOffered = capabilities.every(capability => requestable.includes(capability));
   const origin = selection === null ? linkedGroup?.origin : selection.origin;
   const showFindingRoleNote = !isScope && capabilities.some(requiresScreenRole);
   const takesManagedSystem = (capability: string) => managedSystemScope(capability) !== 'none';
@@ -343,10 +348,25 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     if (sent) capabilityRef.current?.focus();
   }, [sent]);
 
+  // The retry button leaves with the notice; focus then goes to the list it brought, or to the target kind when there is none.
+  const retriedDeclared = React.useRef(false);
+  React.useEffect(() => {
+    if (declaredFailed || !retriedDeclared.current) return;
+    retriedDeclared.current = false;
+    if (document.activeElement !== null && document.activeElement !== document.body) return;
+    (capabilityRef.current ?? document.getElementById('permission-request-target-kind'))?.focus();
+  }, [declaredFailed]);
+
+  const retryDeclared = async () => {
+    retriedDeclared.current = true;
+    const { isError } = await declaredRead.refetch();
+    if (isError) retriedDeclared.current = false;
+  };
+
   const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
   const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
-    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0) ? COPY.capabilityMissing : '',
+    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0 || !capabilitiesOffered) ? COPY.capabilityMissing : '',
     system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
     site: scopeState?.kind === 'missing-site' ? scopeState.notice : '',
     room: scopeState?.kind === 'missing-room' ? scopeState.notice : '',
@@ -418,7 +438,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const onManualCapabilityChange = (next: string[]) => {
     if (mutation.isPending) return;
     setSelectionVersion(version => version + 1);
-    onCapabilityChange(next, null);
+    // Choosing again drops a right that is no longer offered.
+    onCapabilityChange(next.filter(capability => requestable.includes(capability)), null);
   };
 
   // Held Sites differ per capability, so a chosen target never carries over to another one.
@@ -560,6 +581,14 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
         { ...permissionSelectionItem('scope.read', lang), capability: 'scope.read' as const },
         ...scopeDeclared.map(item => ({ ...declaredSelectionItem(item.id, declared, lang), capability: item.id as `ext.${string}` })),
       ], lang)} />,
+  ) : null;
+
+  // Which rights the Site modes offer is unknown while this read fails; `scope.read` can still be requested.
+  const flowCopy = PERMISSION_REQUEST_FLOW_COPY[lang];
+  const declaredNotice = declaredFailed ? (
+    <PermissionScopeCandidatesStatus id="permission-request-declared-status"
+      candidates={{ isPending: false, isError: true, refetch: retryDeclared }}
+      copy={{ loading: flowCopy.checkingEligibility, loadError: flowCopy.eligibilityCheckError, retry: flowCopy.retry }} />
   ) : null;
 
   const managedSystemField = showManagedSystem ? (
@@ -721,7 +750,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
     <>
       <form {...surface.formProps} ref={attachForm} aria-labelledby={labelledBy}>
         <FormLayout header={header} actions={actions} summary={summary}>
-          {isScope ? <>{scopeCapabilityField}{scopeFields}{reasonField}</> : capabilityField}
+          {isScope ? <>{declaredNotice}{scopeCapabilityField}{scopeFields}{reasonField}</> : capabilityField}
         </FormLayout>
       </form>
       {surface.confirmation}
