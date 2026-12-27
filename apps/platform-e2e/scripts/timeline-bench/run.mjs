@@ -28,12 +28,15 @@ for (const arg of args) {
 checkData();
 /** What the pages are built from: a build of other source would give its own numbers under this one's name. */
 const git = (...line) => execFileSync('git', line, { cwd: root, maxBuffer: 1 << 28 }), source = createHash('sha1');
+// Vite and React take their production code from NODE_ENV: whatever the shell has set, these pages are built as they ship.
+const BUILT_AS = { NODE_ENV: 'production' };
+source.update(JSON.stringify(BUILT_AS));
 for (const line of [['rev-parse', 'HEAD:packages', 'HEAD:apps/platform-web', 'HEAD:pnpm-lock.yaml'], ['diff', 'HEAD', '--', 'packages', 'apps/platform-web']]) source.update(git(...line));
 for (const file of String(git('ls-files', '-oz', '--exclude-standard', 'packages', 'apps/platform-web')).split('\0').filter(Boolean)) source.update(file).update(readFileSync(join(root, file)));
 const fingerprint = source.digest('hex'), stamp = join(dist, 'source.txt');
 const out = [], say = row => { out.push(row); console.log(JSON.stringify(row)); };
 
-if (!args.includes('--no-build')) execFileSync('pnpm', ['exec', 'vite', 'build', '--config', 'src/dev/fixtures/timeline-bench/vite.config.ts', '--logLevel', 'error'], { cwd: web, stdio: ['ignore', 'ignore', 'inherit'] }), writeFileSync(stamp, fingerprint);
+if (!args.includes('--no-build')) execFileSync('pnpm', ['exec', 'vite', 'build', '--config', 'src/dev/fixtures/timeline-bench/vite.config.ts', '--logLevel', 'error'], { cwd: web, env: { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith('VITE_'))), ...BUILT_AS }, stdio: ['ignore', 'ignore', 'inherit'] }), writeFileSync(stamp, fingerprint);
 else if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== fingerprint) throw new Error('--no-build: the kept build is of other source; run once without it');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2' };
 const serve = headers => new Promise(resolve => {
@@ -71,7 +74,7 @@ const draw = () => holding(async hold => {
     const { page } = await open(browser, `${url}/draw.html`, rate);
     await page.evaluate(value => window.bench.prepare(value), h);
     if (h === hours[0] && rate === rates[0]) say({ renderer: await page.evaluate(() => window.bench.renderer()), cpu: cpus()[0].model });
-    if (rate === rates[0]) say({ hours: h, 'percent of pixels that differ, scan and strip': await page.evaluate(value => window.bench.differs('scan', 'strip', value), h) });
+    if (rate === rates[0]) for (const scale of flag('scales', '2').map(Number)) say({ hours: h, scale, 'percent of pixels that differ, scan and strip': await page.evaluate(([v, s]) => window.bench.differs('scan', 'strip', v, s), [h, scale]) });
     for (const painter of flag('painters', 'scan,strip,gl')) for (const move of flag('moves', 'zoom,pan,scroll,dense,fit')) for (const scale of flag('scales', '2').map(Number)) say({ cpu: rate, ...await page.evaluate(([p, v, m, s]) => window.bench.run(p, v, m, 60, s), [painter, h, move, scale]) });
     await page.close();
   }
@@ -102,9 +105,12 @@ const worker = () => holding(async hold => {
   const child = spawn('pnpm', ['exec', 'tsx', fileURLToPath(new URL('./csp-server.ts', import.meta.url)), dist, '47931'], { cwd: join(root, 'apps/platform-api'), stdio: ['ignore', 'pipe', 'inherit'], detached: true });
   const ended = new Promise(resolve => { child.on('close', resolve); child.on('error', resolve); });
   hold(child, async () => {
-    // The group can be gone already, also when pnpm itself was ended by a signal.
-    try { if (child.pid) process.kill(-child.pid); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-    await ended;
+    // The group can be gone already, also when pnpm itself was ended by a signal. A stopped one does not hear SIGTERM, and must not keep the rest open.
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      try { if (child.pid) process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+      if (await Promise.race([ended.then(() => true), new Promise(resolve => { setTimeout(resolve, 5000, false).unref(); })])) return;
+    }
+    throw new Error(`the server group ${child.pid} did not end`);
   });
   await new Promise((resolve, reject) => { child.stdout.on('data', text => String(text).includes('ready') && resolve()); child.on('error', reject); child.on('exit', code => reject(Error(`server ended: ${code}`))); setTimeout(() => reject(Error('server did not start')), 40_000).unref(); });
   for (const [name, url] of [['platform server', 'http://127.0.0.1:47931'], ['edge nginx header', edge.url]]) {

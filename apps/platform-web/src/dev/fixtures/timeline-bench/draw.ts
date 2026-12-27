@@ -49,9 +49,9 @@ function renderer() {
   return gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'none';
 }
 /** The part of the pixels on which two painters differ, for one frame of each move: the same bars must give the same picture. */
-function differs(a: 'scan' | 'strip', b: 'scan' | 'strip', hours: number) {
+function differs(a: 'scan' | 'strip', b: 'scan' | 'strip', hours: number, scale: number) {
   const d = rowsOf(hours), shot = (kind: 'scan' | 'strip', view: View) => {
-    const canvas = document.createElement('canvas'), painter = painters[kind](canvas, d); painter.resize(WIDTH, HEIGHT, 2); painter.draw(view);
+    const canvas = document.createElement('canvas'), painter = painters[kind](canvas, d); painter.resize(WIDTH, HEIGHT, scale); painter.draw(view);
     return new Uint32Array(canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.buffer);
   };
   return Object.fromEntries((['zoom', 'pan', 'scroll', 'dense', 'fit'] as const).map(move => {
