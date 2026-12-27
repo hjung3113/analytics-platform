@@ -25,6 +25,11 @@ export type TabEntry =
 export type WorkPlace = { readonly tab: string; readonly place: 'main' | 'side'; readonly screen: string; readonly scopeId: string | null };
 /** The saved view that holds kept work, and whether a reload would lose something once that view is gone. */
 export type WorkHolder = { readonly viewId: string | null; readonly losesAlone: boolean };
+/**
+ * What a screen of the shown tab says of itself, while it is drawn: it has conditions that are not applied (told for the screen beside the first one),
+ * a saved view is open in it, and the person can use its «저장된 뷰».
+ */
+export type TabNote = 'unapplied' | 'viewOpen' | 'viewControl';
 type Work = WorkPlace & {
   readonly value: unknown;
   readonly unsaved: boolean;
@@ -54,6 +59,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   let release: (() => void) | null = null;
   let guardMode: 'none' | 'nav' | 'both' = 'none';
   let attached = false;
+  const listeners = new Set<() => void>();
+  const notes = new Set<string>();
+  const tell = () => { for (const listener of Array.from(listeners)) listener(); };
   /** What this window heard last of each view in the store of the host, and which of them it deleted (#4854). */
   const views = { store: null as unknown, versions: new Map<string, number>(), deleted: new Set<string>() };
   const forgetViews = () => { views.versions.clear(); views.deleted.clear(); };
@@ -73,6 +81,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     if (any) release ??= guard.register(() => (guardMode === 'both' ? {} : { unload: false }), 'away');
     else { release?.(); release = null; }
     guard.recheck();
+    tell();
   };
   /** Work whose screen or Scope `entry` leaves behind: removed on menu arrival. */
   const endedBy = (entry: TabEntry): readonly Work[] => {
@@ -191,6 +200,18 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             // The answer can have moved the work to another view without a `put`.
             if (taken) sync();
             return taken;
+          },
+        },
+        /** What the shown tab holds that its address does not: `made` is what the person made in that place and a reload would lose. Another generation is another `of`, so `enter` tells nobody. */
+        unsaved: {
+          subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+          read: (place: WorkPlace['place'], what: TabNote | 'made'): boolean => (what !== 'made' ? notes.has(`${place} ${what}`) : isCurrent() && shown !== null
+            && works.some(work => work.tab === shown?.tab && work.place === place && sameScreen(shown[place], work) && isUnsaved(work))),
+          note(place: WorkPlace['place'], what: TabNote, on: boolean) {
+            const key = `${place} ${what}`;
+            if (notes.has(key) === on) return;
+            if (on) notes.add(key); else notes.delete(key);
+            tell();
           },
         },
         /** The address shows `entry` now. Only a menu arrival ends work whose screen or Scope is gone; unread addresses, the board, and address-only changes keep work in memory. */

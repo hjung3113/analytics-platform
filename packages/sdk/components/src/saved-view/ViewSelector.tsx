@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
-import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
+import type { Result, SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -25,6 +25,8 @@ export type ViewFilter = 'all' | 'mine' | 'official' | `group:${string}`;
 export type ViewSelectorProps = {
   views: readonly SavedViewListItem[];
   currentId: string | null;
+  /** Selected view entry when it is known outside `views` (e.g. opened by ID before the list holds it); `views` stays the source for browsing. */
+  current?: SavedViewEntry | null;
   /** The user's personal default for this list; a mark apart from the current check. */
   defaultId: string | null;
   state: ViewSelectorState;
@@ -34,9 +36,10 @@ export type ViewSelectorProps = {
   discardsPanels?: boolean;
   /**
    * Whether the screen has yet to take the current view again, as after a session renewal, asked at the pick (#4733). While it is true the row of the current view
-   * is a pick like any other, and no question offers to save into that view. Left out: picking the current view does nothing.
+   * is a pick like any other, and no question offers to save into that view. When `id` is passed, true only if that ID is the open view awaiting reopening (#4745).
+   * Left out: picking the current view does nothing.
    */
-  awaitsReopening?: () => boolean;
+  awaitsReopening?: (id?: string) => boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -78,7 +81,7 @@ export type ViewSelectorProps = {
    * request was made. `focusOriginAfterDialog`, when given, replaces it only when the discard dialog this request opened has just closed
    * (focus has fallen to the page body there, and reclaiming it is the request's own business); without it `focusOrigin` runs there too.
    */
-  selectionRequest?: { take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
+  selectionRequest?: { viewId?: string; take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
@@ -132,7 +135,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const lastRow = useRef<{ id: string; index: number } | null>(null);
   const groupNames = Object.fromEntries(groups.map(g => [g.id, g.name]));
 
-  const current = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const listed = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const current = !error && props.current && props.current.view.id === currentId ? props.current : listed;
   const shown = views.filter(v => matches(v, query, filter, userId));
 
   useLayoutEffect(() => {
@@ -175,7 +179,10 @@ export function ViewSelector(props: ViewSelectorProps) {
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
-    if (selectionDisabled || loading || error) return;
+    if (selectionDisabled || loading) return;
+    // While the list failed only a request that names the open view goes on: reopening it reads by ID (#4745).
+    const requested = props.selectionRequest?.viewId;
+    if (error && !(requested !== undefined && props.awaitsReopening?.(requested))) return;
     const id = props.selectionRequest?.take();
     if (id != null) choose(id, props.selectionRequest);
   });
