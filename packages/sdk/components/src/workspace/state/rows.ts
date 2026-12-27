@@ -306,7 +306,7 @@ export function allocateStackRows(
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
-  const answers = viewport !== null || origin !== 'entry';
+  const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
   const waitsForShare = typeof waiting === 'function' ? waiting : () => waiting;
   const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(state, spec) : undefined);

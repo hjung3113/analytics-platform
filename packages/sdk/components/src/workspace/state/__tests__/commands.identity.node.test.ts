@@ -140,15 +140,11 @@ it('deleting the only unused receiver removes its empty memory entry', () => {
 });
 
 it('keeps canonical stack rows and replaces a repaired row without copying its neighbours', () => {
-  const canonical: WorkspaceState = { ...fit, layout: { mode: 'stack', rows: [
-    { node: p, px: 404 },
-    { node: a, px: 415 },
-  ] } };
   const dirty: WorkspaceState = { ...fit, layout: { mode: 'stack', rows: [
     { node: { ...p, panels: ['p', 'p'] }, px: 404 },
     { node: a, px: 415 },
   ] } };
-  expect(readWorkspace(canonical, ctx.spec, ctx)).toBe(canonical);
+  expect(readWorkspace(stack, ctx.spec, ctx)).toBe(stack);
   const result = readWorkspace(dirty, ctx.spec, ctx);
   expect(result.layout).toEqual({ mode: 'stack', rows: [{ node: p, px: 404 }, { node: a, px: 415 }] });
   if (result.layout.mode === 'stack' && dirty.layout.mode === 'stack') {
