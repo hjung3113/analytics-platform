@@ -322,7 +322,7 @@ Prototype hardcodes the matrix in `data.js · REPORTER_STATUS_TRANSITIONS`. Prod
 
 | Surface | Categories | Sort fields | URL sync |
 |---|---|---|---|
-| Inbox (`/flow/inbox`) | `severity` (low/medium/high/critical), `reporterStatus` (8 states), `owner` (assigned / unassigned) | `created_at` and `severity` (asc/desc), `reporter_facing_status` (asc) | `filter.severity=high,critical`, `filter.reporterStatus=received`, `filter.owner=unassigned`, `sort=severity:asc` |
+| Inbox (`/flow/inbox`) | `severity` (low/medium/high/critical), `reporterStatus` (8 states, option names equal the `<ReporterStatusBadge>` names, both from `REPORTER_STATUS_LABELS`), `owner` (assigned / unassigned) | `created_at` and `severity` (asc/desc), `reporter_facing_status` (asc) | `filter.severity=high,critical`, `filter.reporterStatus=received`, `filter.owner=unassigned`, `sort=severity:asc` |
 | Triage (`/flow/triage`) | inline filter on the toolbar mirrors Inbox categories; **no Sort popover** — queue is sorted server-side as `unassigned first → severity desc → created asc` | n/a | `tab=unassigned\|untriaged\|high\|waiting` (default `unassigned`; `untriaged` excludes postponed VOCs, which are in `waiting`; postponed VOCs stay in `미배정`/`높음` with a `보류` marker); tab change writes URL and drops `selected` (#922 clears the #383 deep-link pin — a pinned VOC must not union into every tab's list) |
 
 **Multi-value encoding:** comma-separated in URL (`filter.severity=high,critical`); parsed back into `Set<string>` in component state.

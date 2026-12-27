@@ -59,7 +59,7 @@ describe('which tab a pick leads to (#4523)', () => {
     await waitFor(() => { expect(title()).toBe('메뉴 news'); });
     await click(cards()[1].parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
     await goOn();
-    await waitFor(() => { expect(names()).toEqual(['메뉴 a', '메뉴 news', '*메뉴 a(3)']); });
+    await waitFor(() => { expect(names()).toEqual(['메뉴 a', '메뉴 news', '*메뉴 a(2)']); });
     expect(part()).toBe('2');
   });
 });

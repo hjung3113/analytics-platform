@@ -43,7 +43,7 @@ export const start = async (address: string) => { window.history.replaceState(nu
 export const strip = () => screen.queryByRole('tablist', { name: '열린 탭', hidden: true });
 export const cards = () => (strip() ? within(strip()!).getAllByRole('tab', { hidden: true }) : []);
 /** A full name ends with the period its screen shows. */
-export const withoutPeriod = (name: string | null) => name?.split(' · ')[0];
+export const withoutPeriod = (name: string | null) => name?.replace(/ · .*?(?=( \(\d+\))?$)/, '');
 export const names = () => cards().map(tab => (tab.getAttribute('aria-selected') === 'true' ? '*' : '') + tab.textContent);
 export const card = (name: string) => cards().find(tab => tab.textContent === name)!;
 export const title = () => screen.getByRole('main').querySelector('h1')?.textContent;

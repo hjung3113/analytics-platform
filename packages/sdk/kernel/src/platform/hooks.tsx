@@ -5,6 +5,7 @@ import type { MenuEntry } from '../registry/registry';
 import type { EquipmentAxisDescriptor, MainUsageVia } from '@ap/contracts';
 import type { FailurePlace, HostPlatform, MenuPlatform, Recent, Toast } from './types';
 import type { GuardOptions, LeaveRequest, UnsavedGuardOptions } from './navigationGuard';
+import { sidePlace, type Place } from './tab-stamp';
 import { AppContext, BoardFailureContext, IsolatedReadContext, LentPanelPlatformContext, OverlayContext, RecentContext, SideScreenContext, ToastsContext, type OverlayState } from './contexts';
 import { equipmentSelectionChange, equipmentSelectionNoticeKey, EquipmentSelectionNotice } from './equipment-selection-notice';
 import { LINK_PRELOAD_DELAY_MS, linkPreloadTarget, startMenuDownload, type DownloadAhead, type Timeout } from './link-preload';
@@ -212,8 +213,16 @@ export function useSelectionPortCache(): PortCache {
  */
 export function useScreenPlace(): 'main' | 'side' | 'pane' {
   const inPane = usePanePresent();
-  const beside = useContext(SideScreenContext);
-  if (beside) return 'side';
+  const sideId = useContext(SideScreenContext);
+  if (sideId !== null) return 'side';
+  return inPane ? 'pane' : 'main';
+}
+
+/** Internal: `'main'`, `'side:<id>'` inside `SideScreenProvider`, or `'pane'` in a board pane. */
+export function usePlace(): Place | 'pane' {
+  const inPane = usePanePresent();
+  const sideId = useContext(SideScreenContext);
+  if (sideId !== null) return sidePlace(sideId);
   return inPane ? 'pane' : 'main';
 }
 
@@ -231,7 +240,7 @@ export function useUnsavedGuard(dirty: boolean, options?: UnsavedGuardOptions): 
 /** `useUnsavedGuard` for the Kernel's own guards, which can say that the work stays in its live tab. */
 export function useLeaveGuard(dirty: boolean, options?: GuardOptions): () => void {
   const guard = useContext(AppContext)?.internal.guard;
-  const screen = useScreenPlace();
+  const screen = usePlace();
   const lent = useContext(LentPanelPlatformContext) !== null;
   const latest = useRef<GuardOptions>(options ?? {});
   const unregister = useRef<(() => void) | null>(null);

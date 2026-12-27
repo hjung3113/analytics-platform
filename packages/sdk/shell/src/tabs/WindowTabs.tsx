@@ -45,7 +45,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
   const { onReturn } = useTabScroll(shown, stacked);
-  const { registry, toast, navigate, pageNavigation } = useHostPlatformSelector(({ registry, toast, navigate, pageNavigation }) => ({ registry, toast, navigate, pageNavigation }), 'shallow');
+  const { registry, canOpen, toast, navigate, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, navigate, pageNavigation }) => ({ registry, canOpen, toast, navigate, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);
@@ -67,7 +67,12 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   useLayoutEffect(() => { update(held => held && showTab(held, shown)); }, [shown, tabs, update]);
   const count = tabs?.board.sheets.length ?? 1;
   useLayoutEffect(() => { setSeveral(count > 1); }, [count, setSeveral]);
-  useLayoutEffect(() => { if (tabs) holdTabs(tabs.board.sheets.map(({ id }) => id), tabs.closed.map(({ sheet }) => sheet.id)); }, [tabs, holdTabs]);
+  useLayoutEffect(() => {
+    // The list as it is by now: the effects above can have changed it since this render, and a tab told here and missing later counts as closed.
+    let now = tabs;
+    update(held => (now = held), { save: false });
+    if (now) holdTabs(now.board.sheets.map(({ id }) => id), now.closed.map(({ sheet }) => sheet.id));
+  }, [tabs, update, holdTabs]);
 
   const active = tabs?.board.sheets.find(({ id }) => id === shown.tab);
   const share = active ? shareOf(active) : 50;
@@ -91,7 +96,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
 
   // The one tab of a person without a list yet has a name too, for its layout.
   const named = useMemo(() => tabs ?? startTabs(null, shown), [tabs, shown]);
-  const names = useMemo(() => tabNames(registry, [...named.board.sheets, ...named.closed.map(({ sheet }) => sheet)], copies, { lang, tx, unknown: text.unknown }), [registry, named, copies, lang, tx, text]);
+  const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
   /** The address of a tab's first screen; the start screen where it has none any more. */

@@ -6,7 +6,7 @@ import { useThemeRevision } from '@ap/ui/theme';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { AnalysisSectionContext, FILL_CARD_CLASS, FILL_PLOT_CLASS, analysisChartHeight, fillChartHeight, resolveAnalysisChartSize } from '../archetypes/AnalysisSectionContext';
 import { useDockChartHead } from '../dock/DockChartHead';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { useCtrlPrimaryPress, type PointerGesture } from '../selectionGesture';
 import { useElementSize } from '../state/useElementSize';
 import { safeFileName } from '../table/download';
@@ -57,7 +57,7 @@ const shareOr = (value: number | undefined, fallback: number) => value !== undef
 /** `AnalysisChart` for `spec.kind: 'sankey'`. Loaded through `sankeyChunk`. */
 export function SankeyChart(p: AnalysisChartProps & { spec: SankeySpec }) {
   const { lang } = useI18n();
-  const c = useMessages(COMPONENTS_MESSAGES);
+  const c = useMessages(CHART_MESSAGES);
   const m = useMessages(SANKEY_MESSAGES);
   const platform = usePlatformOptional();
   const exportGate = useImageActionGate(p.exportActions);
