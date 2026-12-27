@@ -1,3 +1,4 @@
+import { useTriageOwnWrites } from '../useTriageOwnWrites';
 import { type VocListItem, vocListItemSchema } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -86,7 +87,7 @@ describe('Triage changes to a warm Inbox Mine queue', () => {
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     );
     const restored = vi.fn();
-    const command = renderHook(() => useTriageCommand({ voc, onOptimisticRestore: restored }), { wrapper });
+    const command = renderHook(() => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc, onOptimisticRestore: restored }), { wrapper });
     const openMine = () => renderHook(() => useVocListPages({ view: 'inbox', tab: 'mine' }), { wrapper });
     const commit = async () => {
       await act(async () => {

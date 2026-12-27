@@ -80,12 +80,12 @@ export function ColumnGroupRename({ name, onName, onSave, onCancel }: { name: st
       if (event.key === 'Enter') { event.preventDefault(); onSave(true); }
     }} />;
 }
-export function ColumnGroupRowMenu({ triggerId, name, onRename, onMembers, onUngroup }: { triggerId: string; name: string; onRename: () => void; onMembers: () => void; onUngroup: () => void }) {
+export function ColumnGroupRowMenu({ groupId, triggerId, name, onRename, onMembers, onUngroup }: { groupId: string; triggerId: string; name: string; onRename: () => void; onMembers: () => void; onUngroup: () => void }) {
   const m = useMessages(TABLE_MESSAGES);
   const editing = useRef(false);
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild><Button id={triggerId} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableGroupMenu', { name })}><MoreHorizontal className="size-3.5" aria-hidden /></Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className="break-keep" onCloseAutoFocus={event => { if (editing.current) { event.preventDefault(); editing.current = false; } }}>
+    <DropdownMenuContent data-column-pref-group={groupId} align="end" className="break-keep" onCloseAutoFocus={event => { if (editing.current) { event.preventDefault(); editing.current = false; } }}>
       <DropdownMenuItem onSelect={() => { editing.current = true; onRename(); }}>{m('tableGroupRename')}</DropdownMenuItem>
       <DropdownMenuItem onSelect={() => { editing.current = true; onMembers(); }}>{m('tableGroupMembers')}</DropdownMenuItem>
       {/* Ungroup removes this trigger; the table moves focus, so the menu must not return it. */}

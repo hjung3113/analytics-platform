@@ -506,6 +506,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       envFile,
       compose,
       configEnv: read('config.log'),
+      buckets: read('buckets').trimEnd().split('\n'),
       dc: `docker compose -p ${project} --env-file ${envFile} -f ${compose}`,
       targetCalls: composeCalls.some((c) => / up -d/.test(c)) ? targetCalls : [],
       pinFile,
@@ -763,7 +764,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 
       // Compose is asked about this installation with the operator's own shell values, and once more with the names it
       // reported, before the live stack stops.
-      const configs = ok.calls.filter((c) => c.endsWith(' config'));
+      const configs = ok.calls.filter((c) => /(?<!no-init\.override\.yml .*) config$/.test(c));
       const config = `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`;
       assert.deepEqual(configs, [config, config]);
       assert.ok(
@@ -816,6 +817,168 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     const other = restoreRun(made);
     assert.equal(other.code, 0, other.err);
   });
+
+  test('the storage account and the backend of the check use the bucket of the backup, whatever the environment names (#4896)', () => {
+    for (const env of [{}, { STORAGE_S3_BUCKET: 'other-bucket' }]) {
+      const r = restoreRun(env, {
+        envLines: 'STORAGE_S3_BUCKET=file-bucket\n',
+        backupOpts: { bucket: 'backed-up-bucket' },
+      });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(r.buckets, ['minio-bootstrap backed-up-bucket', 'backend backed-up-bucket']);
+    }
+  });
+
+  for (const [name, bucket] of [
+    ['only the start of the check', 'site-3001'],
+    ['only the start of the installation', 'site-13001'],
+  ])
+    test(`a bucket named after the port, so that ${name} would use another one: refused before anything stops (#4896)`, () => {
+      const r = restoreRun(
+        { ...confirm, STUB_TARGET_BY_PORT: '1' },
+        { ...live, backupOpts: { ...live.backupOpts, bucket } },
+      );
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /the target would not use .* Nothing was stopped or started/);
+      assert.equal(
+        r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+        -1,
+        r.calls.join('\n'),
+      );
+    });
+
+  test('the live stack stops with the override of the operator: a service that only it defines must stop too (#4896)', () => {
+    const override = join(tmp(), 'site.yml');
+    writeFileSync(override, 'services: {}\n');
+    for (const [env, files] of [
+      [{}, ''],
+      [{ BK_COMPOSE_OVERRIDE: override }, ` -f ${override}`],
+    ]) {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, 0, r.err);
+      const stop = r.calls.find((c) => c.endsWith(' stop'));
+      const [before, pins] = stop.split(` -f ${r.pinFile}.new-`);
+      assert.equal(before, `compose --env-file ${r.envFile} -f ${r.compose}${files}`);
+      assert.match(pins, /^\w+ -p platform-api stop$/);
+    }
+  });
+
+  test('the live stack stops with the port of the operator, not with the one of the check (#4896)', () => {
+    const file = join(tmp(), 'stop-env');
+    const stop = {
+      STUB_ON: ' stop',
+      STUB_DO: `echo "\${BACKEND_PORT-unset} \${BACKEND_BIND-unset}" >>'${file}'`,
+    };
+    for (const [env, want] of [
+      [{}, 'unset unset'],
+      [{ BACKEND_PORT: '3001', BACKEND_BIND: '0.0.0.0' }, '3001 0.0.0.0'],
+    ]) {
+      writeFileSync(file, '');
+      const r = restoreRun({ ...confirm, ...stop, ...env }, live);
+      assert.equal(r.code, 0, r.err);
+      assert.equal(readFileSync(file, 'utf8').split('\n')[0], want);
+    }
+  });
+
+  test('minio with the release volume at a path of its own is accepted, also with a read-only volume at /data (#4896)', () => {
+    const r = restoreRun({
+      STUB_TARGET_MINIO_PATH: '/objects',
+      STUB_TARGET_ASIDE_PATH: '/data',
+      STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /tmp',
+    });
+    assert.equal(r.code, 0, r.err);
+    const blank = restoreRun({
+      STUB_TARGET_MINIO_PATH: '/objects archive',
+      STUB_TARGET_ASIDE_PATH: '/objects',
+    });
+    assert.equal(blank.code, 0, blank.err);
+    const certs = restoreRun({
+      STUB_TARGET_MINIO_OPTION: '--certs-dir',
+      STUB_TARGET_MINIO_PATH: '/certs',
+      STUB_TARGET_MINIO_AT: '/data',
+    });
+    assert.equal(certs.code, 0, certs.err);
+  });
+
+  test('a storage account behind a profile that is off is found: the restore runs it by name (#4896)', () => {
+    const r = restoreRun({ STUB_TARGET_PROFILE: '1' });
+    assert.equal(r.code, 0, r.err);
+  });
+
+  for (const [name, env] of [
+    ['the backend on another bucket', { STUB_TARGET_BUCKET: 'platform-attachments-site' }],
+    ['the storage account on another bucket', { STUB_TARGET_ACCOUNT: 'other-bucket' }],
+    ['postgres on another volume', { STUB_TARGET_PG: 'site-postgres' }],
+    ['the data path of postgres on another volume', { STUB_TARGET_PG_MOUNT: 'site-data' }],
+    [
+      'the data path of minio on another volume, with the release volume beside it',
+      { STUB_TARGET_MINIO_MOUNT: 'site-objects', STUB_TARGET_ASIDE: 'release-minio-data' },
+    ],
+    [
+      'minio on another volume at a path of its own',
+      { STUB_TARGET_MINIO_MOUNT: 'site-objects', STUB_TARGET_MINIO_PATH: '/objects' },
+    ],
+    [
+      'minio on another volume at a path of its own, with the release volume beside it',
+      {
+        STUB_TARGET_MINIO_MOUNT: 'site-objects',
+        STUB_TARGET_MINIO_PATH: '/objects',
+        STUB_TARGET_ASIDE: 'release-minio-data',
+      },
+    ],
+    [
+      'a second writable volume into minio',
+      { STUB_TARGET_ASIDE: '/srv/site', STUB_TARGET_ASIDE_RO: 'false' },
+    ],
+    [
+      'the data path of minio on no volume, with the release volume beside it',
+      { STUB_TARGET_MINIO_AT: '/reference' },
+    ],
+    [
+      'the data path of minio on a tmpfs, with the release volume above it',
+      {
+        STUB_TARGET_MINIO_PATH: '/data/objects',
+        STUB_TARGET_MINIO_AT: '/data',
+        STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /data/objects:size=1g',
+      },
+    ],
+    [
+      'the first of two data paths of minio on no volume',
+      {
+        STUB_TARGET_MINIO_LINES: '      - /data',
+        STUB_TARGET_MINIO_PATH: '/second',
+        STUB_TARGET_MINIO_AT: '/data',
+      },
+    ],
+    [
+      'the data path of minio, written with .., on no volume',
+      { STUB_TARGET_MINIO_PATH: '/data/../scratch', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'the data path of postgres, with a blank in it, on no volume',
+      { STUB_TARGET_PGDATA: '/var/lib/postgresql/data archive/pgdata' },
+    ],
+    ['the data path of postgres on no volume', { STUB_TARGET_PGDATA: '/srv/pgdata' }],
+    [
+      'the volumes of another service into postgres',
+      { STUB_TARGET_LINES: '    volumes_from:\n      - other' },
+    ],
+  ])
+    test(`a compose file that puts ${name}: refused before anything stops, the check would not see the restored data (#4896)`, () => {
+      for (const [more, opts] of [
+        [{}, {}],
+        [confirm, live],
+      ]) {
+        const r = restoreRun({ ...more, ...env }, opts);
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, /the target would not use .* Nothing was stopped or started/);
+        assert.equal(
+          r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+          -1,
+          r.calls.join('\n'),
+        );
+      }
+    });
 
   for (const [name, env, code] of [
     ['fails', { STUB_STOP_RC: '1' }, 1],

@@ -31,8 +31,10 @@ export {
 
 export interface VocDetailCommandSnapshot {
   query: Query<VocDetailResult> | undefined;
+  statusAtSend: Query<VocDetailResult>['state']['status'] | undefined;
   dataAtSend: VocDetailResult | undefined;
   dataUpdateCountAtSend: number;
+  errorUpdateCountAtSend: number;
   pagesBefore: ReadonlySet<ConversationPage>;
 }
 
@@ -64,8 +66,10 @@ export function snapshotVocDetailForCommand(client: QueryClient, vocId: string):
   });
   return {
     query,
+    statusAtSend: query?.state.status,
     dataAtSend: query?.state.data,
     dataUpdateCountAtSend: query?.state.dataUpdateCount ?? 0,
+    errorUpdateCountAtSend: query?.state.errorUpdateCount ?? 0,
     pagesBefore: snapshotVocConversationPages(client, normalizedId),
   };
 }
@@ -87,9 +91,17 @@ export function applyVocDetailCommandAnswer(
   });
   if (!query || !snapshot || query !== snapshot.query) return false;
   const currentData = query.state.data;
-  if (currentData === undefined) return false;
   if (currentData !== snapshot.dataAtSend || query.state.dataUpdateCount !== snapshot.dataUpdateCountAtSend) {
     return false;
+  }
+  if (currentData === undefined) {
+    if ('title' in answer) return false;
+    if (
+      snapshot.statusAtSend !== 'pending' ||
+      query.state.errorUpdateCount !== snapshot.errorUpdateCountAtSend
+    ) {
+      return false;
+    }
   }
 
   void query.cancel({ silent: true });

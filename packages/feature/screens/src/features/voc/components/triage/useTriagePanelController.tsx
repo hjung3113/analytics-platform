@@ -1,10 +1,10 @@
 import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidates';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
-import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { normalizeVocId } from '../../../../lib/cross-system/vocQueryKeys';
 import { useHostNotice } from '../../../../lib/host/host-seam';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
-import type { FindingSeverity, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
+import type { FindingSeverity, VocDetailEnvelope, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -13,15 +13,28 @@ import {
   type TriagePanelDrafts,
   useTriagePanelState,
 } from '../../hooks/useTriagePanelState';
-import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
+import { type TriageOwnWrites, newerRecord, useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import type { CallToken } from '../../hooks/useUndoableMutation';
 import type { TriageInput } from '../../lib/triage-types';
 import type { OwnerCandidate } from './OwnerPicker';
 
+function isFullDetailForRow(
+  row: VocListItem,
+  detail: VocDetailResult | undefined,
+): detail is VocDetailEnvelope & { review_postponed_at: string | null } {
+  return (
+    detail !== undefined &&
+    'title' in detail &&
+    detail.id === row.id &&
+    'review_postponed_at' in detail &&
+    detail.review_postponed_at !== undefined
+  );
+}
+
 export function useTriagePanelController({
-  voc,
+  voc: row,
   panelDrafts,
-  serverReviewPostponedAt = null,
+  ownWrites: sharedOwnWrites,
   onAct,
   onOptimisticRemove,
   onOptimisticPostpone,
@@ -30,12 +43,12 @@ export function useTriagePanelController({
   onProcessed,
   onOptimisticRestore,
   onOptimisticRollback,
-  onQueueOutcome,
+  onArchived,
   onMutationFailure,
 }: {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
-  serverReviewPostponedAt?: string | null;
+  ownWrites?: TriageOwnWrites;
   onAct?: (
     kind: 'confirm' | 'finding' | 'skip',
     context?: {
@@ -46,17 +59,27 @@ export function useTriagePanelController({
       severity: FindingSeverity;
     },
   ) => void;
-  onOptimisticRemove?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticPostpone?: (vocId: string, input?: TriageInput) => void;
+  onOptimisticRemove?: (vocId: string) => void;
+  onOptimisticPostpone?: (vocId: string) => boolean | undefined;
   onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
   onUndoConfirm?: (vocId: string) => void;
   onProcessed?: (delta: 1 | -1) => void;
   onMutationFailure?: (vocId: string) => void;
-  onQueueOutcome?: (input: TriageInput, outcome: TriageQueueOutcome) => void;
-  onOptimisticRollback?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
+  onArchived?: (vocId: string) => void;
+  onOptimisticRollback?: (vocId: string) => void;
+  onOptimisticRestore?: (vocId: string) => void;
 }) {
   const { notify, dismiss } = useHostNotice();
+  const localOwnWrites = useTriageOwnWrites();
+  const ownWrites = sharedOwnWrites ?? localOwnWrites;
+  const vocDetailQuery = useVocDetail(row.id);
+  // One saved record: the newest of the queue row, the detail and what this screen's own write answered.
+  const detail = vocDetailQuery.data;
+  const voc = newerRecord(
+    newerRecord(row, isFullDetailForRow(row, detail) ? detail : undefined),
+    ownWrites.saved[row.id],
+  );
+  const running = voc.id in ownWrites.running;
   const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
     voc,
     panelDrafts,
@@ -68,7 +91,6 @@ export function useTriagePanelController({
     behavior: withdrawOnRefusal<VocOwnerCandidates>(),
   });
   const actors = ownerCandidatesQuery.data?.actors;
-  const vocDetailQuery = useVocDetail(voc.id);
   // Ref for the scrollable body — used by DetailPanelSectionNav to observe anchors
   const scrollRef = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
@@ -147,14 +169,14 @@ export function useTriagePanelController({
   // input assembly, and the toast UI.
   const { panelLocked, isSubmitting, commit, undoLast } = useTriageCommand({
     voc,
-    serverReviewPostponedAt,
+    ownWrites,
     onConfirmSuccess: handleConfirmSuccess,
     onProcessed,
     onOptimisticRestore,
     onOptimisticRollback,
     onDraftRollback: (input) => restore(input.vocId, input),
     onDraftDiscard: (input) => discard(input.vocId, input),
-    onQueueOutcome,
+    onArchived,
     onMutationFailure,
   });
 
@@ -173,7 +195,7 @@ export function useTriagePanelController({
 
   const handleConfirmOrFinding = React.useCallback(
     (kind: 'confirm' | 'finding') => {
-      if (panelLocked) return;
+      if (panelLocked || running) return;
       const input: TriageInput = {
         kind,
         vocId: voc.id,
@@ -185,9 +207,10 @@ export function useTriagePanelController({
       };
 
       take(input);
+      ownWrites.begin(input, voc, false, true);
 
       // Optimistic remove synchronously
-      onOptimisticRemove?.(voc.id, ...(onQueueOutcome ? [input] : []));
+      onOptimisticRemove?.(voc.id);
 
       // Fire the undoable mutation — error surfaces via mutationState+lastError.
       // REV-3 Cluster X: capture the per-call token so the toast we issue
@@ -231,16 +254,12 @@ export function useTriagePanelController({
     },
     [
       panelLocked,
-      voc.id,
-      voc.display_id,
-      voc.updated_at,
-      voc.primary_managed_system_id,
-      voc.title,
-      voc.severity,
+      running,
+      ownWrites,
+      voc,
       panelState,
       take,
       onOptimisticRemove,
-      onQueueOutcome,
       onUndoConfirm,
       onAct,
       commit,
@@ -251,7 +270,7 @@ export function useTriagePanelController({
   );
 
   const handleSkip = React.useCallback(() => {
-    if (panelLocked || voc.triage_state !== 'untriaged' || voc.review_postponed_at != null) return;
+    if (panelLocked || running || voc.triage_state !== 'untriaged' || voc.review_postponed_at != null) return;
     const input: TriageInput = {
       kind: 'skip',
       vocId: voc.id,
@@ -261,7 +280,11 @@ export function useTriagePanelController({
     take(input);
 
     // The active tab determines whether postponing removes or marks the row.
-    (onOptimisticPostpone ?? onOptimisticRemove)?.(voc.id, ...(onQueueOutcome ? [input] : []));
+    const excludes = onOptimisticPostpone
+      ? onOptimisticPostpone(voc.id) === true
+      : onOptimisticRemove !== undefined;
+    if (!onOptimisticPostpone) onOptimisticRemove?.(voc.id);
+    ownWrites.begin(input, voc, false, excludes);
 
     // REV-3 Cluster X: capture per-call token and bind the toast's undo to it.
     supersedeNotice();
@@ -288,15 +311,12 @@ export function useTriagePanelController({
     onAct?.('skip');
   }, [
     panelLocked,
-    voc.id,
-    voc.display_id,
-    voc.updated_at,
+    running,
+    ownWrites,
+    voc,
     take,
     onOptimisticRemove,
     onOptimisticPostpone,
-    onQueueOutcome,
-    voc.triage_state,
-    voc.review_postponed_at,
     onAct,
     commit,
     notify,
@@ -305,6 +325,8 @@ export function useTriagePanelController({
   ]);
 
   return {
+    voc,
+    running,
     panelState,
     baseline,
     dispatch,

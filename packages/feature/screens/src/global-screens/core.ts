@@ -24,7 +24,7 @@ export type { DraftJson } from '../lib/session-draft/registry';
 export { fetchNavCounts } from '../lib/api/nav';
 export { NAV_COUNTS_QUERY_KEY, invalidateNavCounts } from '../lib/query/navCounts';
 export { HostPrimaryAction } from '../lib/host/HostPrimaryAction';
-export { useHostSearch, useHostSeam } from '../lib/host/host-seam';
+export { setMountedHostNotice, useHostSearch, useHostSeam } from '../lib/host/host-seam';
 
 export { isRequestablePermissionState, permissionRequestProgress } from '../lib/api/permission-request-progress';
 export { permissionRequestsMineAllKey } from '../lib/api/permission-requests';

@@ -1210,34 +1210,21 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('gives nothing back when an older confirm is refused after a second confirm was accepted', async () => {
+  it('holds a second confirm on another tab while the first confirm has no answer yet, and discards its pick once accepted', async () => {
     const voc1 = listRow(VOC_1, '첫 번째 VOC', {
       severity: 'medium',
       owner_user_id: null,
       reporter_facing_status: 'reviewing',
     });
     let resolveFirstPatch!: (res: Response) => void;
-    let patchCount = 0;
 
     installTransport({
       triage: () => json({ items: [voc1], page: { has_more: false } }),
       detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
-      patch: (id, body) => {
-        patchCount += 1;
-        if (patchCount === 1) {
-          return new Promise<Response>((resolve) => {
-            resolveFirstPatch = resolve;
-          });
-        }
-        return json(
-          detailEnvelope(id, '첫 번째 VOC', {
-            ...voc1,
-            owner_user_id: (body.owner_user_id as string | null) ?? null,
-            triage_state: 'triaged',
-            updated_at: AT_2,
-          }),
-        );
-      },
+      patch: () =>
+        new Promise<Response>((resolve) => {
+          resolveFirstPatch = resolve;
+        }),
     });
 
     mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
@@ -1250,7 +1237,8 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
-    // Reopen the same VOC on another tab, pick a different field, and confirm again (accepted).
+    // Reopen the same VOC on another tab while the first confirm is unanswered:
+    // picks stay usable, but Confirm is held and sends no second PATCH.
     act(() => {
       setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
     });
@@ -1258,26 +1246,28 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await screen.findByText('첫 번째 VOC 본문');
     await within(secondPanel).findByRole('button', { name: /담당자 A/ });
     fireEvent.click(within(secondPanel).getByRole('button', { name: /담당자 A/ }));
-    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
-    await waitFor(() => expect(patchBodies).toHaveLength(2));
-    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+    const confirmBtn = within(secondPanel).getByRole('button', { name: /확정/ });
+    expect(confirmBtn).toBeDisabled();
+    fireEvent.click(confirmBtn);
+    expect(patchBodies).toHaveLength(1);
 
-    // Now the first confirm is refused with 409: it must give nothing back.
-    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
-    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
-
-    // Reopen VOC_1: saved values show, neither the first nor second pick leaks back.
-    act(() => {
-      setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
-    });
-    const reopenedPanel = await screen.findByTestId('triage-panel-column');
-    await screen.findByText('첫 번째 VOC 본문');
-    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
-    expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'false');
+    // Accept the first confirm: the hold ends and the first confirm's taken severity is discarded.
+    resolveFirstPatch(
+      json(
+        detailEnvelope(VOC_1, '첫 번째 VOC', {
+          ...voc1,
+          severity: 'critical',
+          triage_state: 'triaged',
+          updated_at: AT_2,
+        }),
+      ),
+    );
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    expect(within(secondPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(secondPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('gives back only what the second confirm took when both older and newer confirms are refused', async () => {
+  it('keeps a field picked while a first confirm is held, then restores untouched taken fields on 409 so a second confirm can run', async () => {
     const voc1 = listRow(VOC_1, '첫 번째 VOC', {
       severity: 'medium',
       owner_user_id: null,
@@ -1313,7 +1303,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
-    // Reopen VOC_1, pick owner, confirm again; hold second answer too.
+    // Reopen VOC_1, pick owner while Confirm is held.
     act(() => {
       setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
     });
@@ -1321,50 +1311,45 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await screen.findByText('첫 번째 VOC 본문');
     await within(secondPanel).findByRole('button', { name: /담당자 A/ });
     fireEvent.click(within(secondPanel).getByRole('button', { name: /담당자 A/ }));
+    expect(within(secondPanel).getByRole('button', { name: /확정/ })).toBeDisabled();
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
+    expect(patchBodies).toHaveLength(1);
+
+    // First confirm is refused with 409: hold ends, owner pick stays, taken severity comes back.
+    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    await waitFor(() =>
+      expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true),
+    );
+    await waitFor(() => expect(within(secondPanel).getByRole('button', { name: /확정/ })).toBeEnabled());
+    expect(within(secondPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(secondPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Second confirm can now run and when refused with 409 restores its own taken picks.
     fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
     await waitFor(() => expect(patchBodies).toHaveLength(2));
-
-    // Both commands are refused with 409.
-    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
     resolveSecondPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
     await waitFor(() =>
       expect(notices.filter((n) => n.tone === 'error' || n.tone === 'warning').length).toBeGreaterThanOrEqual(2),
     );
-
     const reopenedPanel = await screen.findByTestId('triage-panel-column');
-    await screen.findByText('첫 번째 VOC 본문');
-    // Only the second command's owner pick comes back; the first command's severity stays gone.
     expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
   });
 
-  it('gives nothing back from an older refused confirm when a newer confirm took no kept values', async () => {
+  it('holds confirm on another tab with no new pick until the first confirm answers', async () => {
     const voc1 = listRow(VOC_1, '첫 번째 VOC', {
       severity: 'medium',
       reporter_facing_status: 'reviewing',
     });
     let resolveFirstPatch!: (res: Response) => void;
-    let patchCount = 0;
 
     installTransport({
       triage: () => json({ items: [voc1], page: { has_more: false } }),
       detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
-      patch: (id) => {
-        patchCount += 1;
-        if (patchCount === 1) {
-          return new Promise<Response>((resolve) => {
-            resolveFirstPatch = resolve;
-          });
-        }
-        return json(
-          detailEnvelope(id, '첫 번째 VOC', {
-            ...voc1,
-            triage_state: 'triaged',
-            updated_at: AT_2,
-          }),
-        );
-      },
+      patch: () =>
+        new Promise<Response>((resolve) => {
+          resolveFirstPatch = resolve;
+        }),
     });
 
     mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
@@ -1376,27 +1361,35 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
-    // Reopen VOC_1 and confirm with no picked values.
+    // Reopen VOC_1 with no new picks: Confirm stays held until the first confirm answers.
     act(() => {
       setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
     });
     const secondPanel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('첫 번째 VOC 본문');
+    expect(within(secondPanel).getByRole('button', { name: /확정/ })).toBeDisabled();
     fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
-    await waitFor(() => expect(patchBodies).toHaveLength(2));
-    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+    expect(patchBodies).toHaveLength(1);
 
-    // First confirm is refused with 409: must give nothing back.
-    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
-    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
+    // First confirm answers: reopening shows the answered saved severity without leaking kept picks.
+    resolveFirstPatch(
+      json(
+        detailEnvelope(VOC_1, '첫 번째 VOC', {
+          ...voc1,
+          severity: 'critical',
+          triage_state: 'triaged',
+          updated_at: AT_2,
+        }),
+      ),
+    );
+    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
 
     act(() => {
       setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
     });
     const reopenedPanel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('첫 번째 VOC 본문');
-    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it.each(['403', '404'] as const)(
@@ -1560,7 +1553,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     expect(within(panel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('does not let an older refused confirm restore a newer in-flight confirm’s taken pick', async () => {
+  it('prevents a second in-flight confirm while the first confirm has no answer, then accepts a subsequent confirm cleanly', async () => {
     const voc1 = listRow(VOC_1, '첫 번째 VOC', {
       severity: 'medium',
       owner_user_id: null,
@@ -1596,7 +1589,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await waitFor(() => expect(patchBodies).toHaveLength(1));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
-    // Reopen VOC_1, pick owner, confirm again; hold second answer too.
+    // Reopen VOC_1, pick owner: Confirm is held while the first confirm is unanswered.
     act(() => {
       setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
     });
@@ -1604,19 +1597,25 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     await screen.findByText('첫 번째 VOC 본문');
     await within(secondPanel).findByRole('button', { name: /담당자 A/ });
     fireEvent.click(within(secondPanel).getByRole('button', { name: /담당자 A/ }));
+    expect(within(secondPanel).getByRole('button', { name: /확정/ })).toBeDisabled();
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
+    expect(patchBodies).toHaveLength(1);
+
+    // First confirm fails with 409: hold ends so the second confirm can be sent.
+    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
+    await waitFor(() => expect(within(secondPanel).getByRole('button', { name: /확정/ })).toBeEnabled());
+
     fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
     await waitFor(() => expect(patchBodies).toHaveLength(2));
 
-    // First confirm fails with 409 while the second confirm is still in flight.
-    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
-    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
-
-    // Second confirm succeeds: neither the first nor second pick should be in drafts.
+    // Second confirm succeeds: reopening shows its saved values with no leftover kept picks.
     resolveSecondPatch(
       json(
         detailEnvelope(VOC_1, '첫 번째 VOC', {
           ...voc1,
           owner_user_id: OWNER_A,
+          severity: 'critical',
           triage_state: 'triaged',
           updated_at: AT_2,
         }),
@@ -1629,8 +1628,7 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
     });
     const reopenedPanel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('첫 번째 VOC 본문');
-    expect(within(reopenedPanel).getByRole('button', { name: '(미지정)' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'false');
-    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
   });
 });

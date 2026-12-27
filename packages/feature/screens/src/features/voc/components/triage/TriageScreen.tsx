@@ -39,6 +39,7 @@ import type * as React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTriageGate } from '../../hooks/useTriageGate';
 import { useTriagePages } from '../../hooks/useTriagePages';
+import { useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import { useTriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_GATE_ERROR_TITLES, VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
@@ -84,14 +85,18 @@ export function TriageScreen(): React.ReactElement {
   const queryClient = useQueryClient();
   const panelDrafts = useTriagePanelDrafts();
   const { dropAll: dropAllDrafts, dropVoc: dropVocDraft } = panelDrafts;
+  const ownWrites = useTriageOwnWrites();
+  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
   useEffect(() => {
     return queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated') return;
       const key = event.query.queryKey;
       if (key.length !== 2 || key[0] !== 'voc' || typeof key[1] !== 'string') return;
-      if (detailActionDropsKeptValues(event.action)) dropVocDraft(key[1]);
+      if (!detailActionDropsKeptValues(event.action)) return;
+      dropVocDraft(key[1]);
+      dropVocOwnWrite(key[1]);
     });
-  }, [queryClient, dropVocDraft]);
+  }, [queryClient, dropVocDraft, dropVocOwnWrite]);
   const [processedCount, setProcessedCount] = useState(0);
   const moreButtonRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
@@ -180,6 +185,10 @@ export function TriageScreen(): React.ReactElement {
   useEffect(() => {
     if (isBlocked) dropAllDrafts();
   }, [isBlocked, dropAllDrafts]);
+  // The refused queue took its rows with it. A blocked System keeps its cached rows, so the records that correct them stay too.
+  useEffect(() => {
+    if (queueDenied) dropAllOwnWrites();
+  }, [queueDenied, dropAllOwnWrites]);
   const missingRead = queueHint?.permission === 'voc.read';
   const queueRequest = missingRead || queueHint?.permission === 'voc.triage'
     ? deniedRequest ?? undefined
@@ -363,6 +372,7 @@ export function TriageScreen(): React.ReactElement {
   return (
     <VocTriageScreen
       panelDrafts={panelDrafts}
+      ownWrites={ownWrites}
       items={items}
       hasMore={hasMore}
       queueFooter={hasMore && !queuePending ? (

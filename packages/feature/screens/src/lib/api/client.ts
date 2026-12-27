@@ -73,9 +73,15 @@ function createTransport(config: {
 /** The mounted session's transport: what a new request, link or save binds to. */
 let mounted = createTransport({ basePath: '' });
 
-/** Bind a save's completion effects to the session hosting its screen. */
+/** Use for completion effects that belong to the exact session generation hosting the screen. */
 export function captureApiSession(): () => boolean {
   return mounted.isSessionCurrent;
+}
+
+/** Use for a command that may finish in a newer generation for the same user while both sessions remain open. */
+export function captureApiSessionUser(): () => boolean {
+  const origin = mounted;
+  return () => mounted.actorId === origin.actorId && !origin.isSessionOver() && !mounted.isSessionOver();
 }
 
 /** The bridge configures the transport for the mounted feature session. */
