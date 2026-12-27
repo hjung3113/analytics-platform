@@ -81,6 +81,8 @@ describe('the name of a tab', () => {
     expect(cards([tab('1', ['time', PUMP1], ['time', VENT1, LONGER])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호 09-19 → 09-27']);
     expect(cards([tab('1', ['time', PUMP1], ['plain', '', LONGER])])).toEqual(['메뉴 time 1호 09-19 → 09-25 | 메뉴 plain 09-19 → 09-27']);
     expect(cards([tab('1', ['time', PUMP1], ['gone'])])).toEqual(['메뉴 time 1호 | 없어진 화면']);
+    // One of two like screens has no period applied yet: the other says its own.
+    expect(cards([tab('1', ['time', PUMP1], ['time', PUMP1, ''])])).toEqual(['메뉴 time 1호 09-19 → 09-25 | 메뉴 time 1호']);
     expect(cards([one, tab('3', ['time', PUMP1, LONGER], ['time', VENT1])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호', '메뉴 time Pump › 1호 09-19 → 09-27 | 메뉴 time Vent › 1호 09-19 → 09-25']);
     expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
   });

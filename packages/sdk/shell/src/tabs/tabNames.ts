@@ -141,7 +141,7 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const told = screens.map(({ menu, title: name, steps, period, place }, part) => {
       /** The shortest text of the period that no other one of `from` reads as. */
       const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find((text, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at] === text));
-      const cards = [...onCard(one).map(other => other.screens[part]), ...screens.filter(other => other.period)];
+      const cards = [...onCard(one).map(other => other.screens[part]), ...screens.filter(other => other.period || (other.menu === menu && other.place === place))];
       return {
         part: { menu, title: name, place, period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
         placed: [name, steps && (steps.join(JOIN) || first)].filter(Boolean).join(' · '),

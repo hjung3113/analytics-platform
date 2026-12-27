@@ -5,7 +5,7 @@ import { HW_TIME_LABELS as HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_LABELS as HW_TIME
 import { TREND_RANGE_OUTPUT } from '../panels';
 import { CHART_MARK_PAGE_KEYS } from './chartMarkKeys';
 import { HW_TIME_FILTER_KEYS, HW_TIME_FILTER_NONE } from './useHwTimeFilter';
-import { DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
+import { DISTRIBUTION_LINK_KEY, isTrendTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
 
 export const MOTION_BASIS_KEY = 'motionBasis';
 export const DAY_BASIS_ID = 'day';
@@ -23,7 +23,7 @@ export const HW_TIME_DRILL = { levels: [
   return modules.length !== 1 || modules[0]?.[1] !== HW_TIME_FILTER_NONE;
 }, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY], viewKeys: [TABLE_VIEW_KEY],
   // The runs are those of the drilled Module or of the trend target (`panelRunTarget`): without either the page shows its own rows, whatever the address carries.
-  viewLabel: (page: readonly Pair[], lang: keyof Text) => page.some(([key, value]) => (key === 'drillModule' || key === 'trend') && value) && page.some(([key, value]) => key === TABLE_VIEW_KEY && value === TABLE_VIEW_RUNS) ? HW_TIME_VIEW_LABELS.runs[lang] : undefined } satisfies NonNullable<MenuMeta['drill']>;
+  viewLabel: (page: readonly Pair[], lang: keyof Text) => page.some(([key, value]) => key === 'drillModule' ? value : key === 'trend' && isTrendTarget(value)) && page.some(([key, value]) => key === TABLE_VIEW_KEY && value === TABLE_VIEW_RUNS) ? HW_TIME_VIEW_LABELS.runs[lang] : undefined } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 
