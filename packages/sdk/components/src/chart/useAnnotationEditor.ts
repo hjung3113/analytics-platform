@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObjec
 import { useMessages, usePlatform, type QueryState } from '@ap/kernel';
 import { useChartAnnotationList } from '@ap/kernel/host';
 import type { AnnotationQuery, PlatformAdapter } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { Selection } from './useChartRange';
 import { useContextState } from './useContextState';
 
@@ -42,7 +42,7 @@ export function useNoAnnotationEditor() {
 }
 
 function useEditorState(owner: string, target: AnnotationTarget | null, { query, refreshAfterWrite, adapter, toast }: AnnotationIo) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const enabled = target !== null;
   const annotations = useMemo(() => (enabled ? query.response?.data?.items ?? [] : []), [enabled, query.response]);
   const refetch = query.refetch;

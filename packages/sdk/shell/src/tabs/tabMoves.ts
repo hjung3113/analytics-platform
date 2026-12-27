@@ -1,7 +1,6 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Board, Sheet } from '../board/boardModel';
-import { sheetHref } from '../board/boardPresentation';
-import { closeTab, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, projectionOf, returnTab, screensOf, sheetOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
+import { boardVersionFor, samePane, type Board, type Sheet } from '../board/boardModel';
+import { closeTab, MAX_LIVE_TABS, openLinkTo, projectionOf, returnTab, screensOf, sheetFromLayout, sideIdsOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
@@ -33,8 +32,11 @@ export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: strin
  * left, as one Back step or in the place of the entry (`replace`). `none`: the history stays.
  */
 export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean };
-/** `caller`: it stays with who asked. `side`: the screen beside the first one. `tab`: the card of the shown tab, or the page's title where no strip is drawn. */
-export type FocusAim = 'caller' | 'side' | 'tab';
+/**
+ * `caller`: it stays with who asked. `{ side }`: the side screen with that pane id. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
+ * `cards`: the card of the first of these other tabs that is still there and still hidden, else as `tab`.
+ */
+export type FocusAim = 'caller' | { side: string } | 'tab' | { cards: readonly string[] };
 export type TabMove = {
   write: TabWrite;
   /** The list once the write is accepted, from the one there is by then. */
@@ -44,22 +46,26 @@ export type TabMove = {
   flash?: boolean;
   /** No more tabs may be opened. Nothing else happens. */
   full?: boolean;
-  /** A layout that only the board shows whole (`needsBoard`) opens at this address of it. Nothing else happens. */
-  boardHref?: string;
+  /** The app has the menu of no screen of the layout any more. Nothing else happens. */
+  removed?: boolean;
 };
 
 /** Whether the app still has the menu of a screen, with the params that the screen names. */
 export type HasMenu = (screen: PaneScreen) => boolean;
-/** One of the screens is of a menu that the app no longer has. No tab can show it. */
+/** One of the screens is of a menu that the app no longer has. */
 export const hasRemoved = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => !screens.every(hasMenu);
-/** A layout that only the board shows whole: it has more screens than a tab, or a removed one, which the board shows as unavailable beside the others. */
-export const needsBoard = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => screens.length > MAX_SCREENS || hasRemoved(screens, hasMenu);
+/** The removed screens of `held` that `kept` has not: another layout or tab in its place would drop them. */
+export const removedBeyond = (held: readonly PaneScreen[], kept: readonly PaneScreen[], hasMenu: HasMenu): boolean => !held.every(screen => hasMenu(screen) || kept.some(one => samePane(one, screen)));
 
-/** The open tab that has the layout `sheet` and can be shown. One whose own screens are of a removed menu cannot: the layout then opens in a new tab, which takes the link. */
-export const openTabOf = (tabs: LiveTabs, sheet: string, hasMenu: HasMenu): string | undefined => {
+/**
+ * The open tab that has the layout `sheet` and can be shown. One whose first screen is of a removed menu cannot, and one with such a screen that the
+ * layout has not gives way too: the layout then opens in a new tab, which takes the link.
+ */
+export const openTabOf = (tabs: LiveTabs, sheet: string, layout: readonly PaneScreen[], hasMenu: HasMenu): string | undefined => {
   const tab = openLinkTo(tabs, sheet)?.tab;
   const shows = tabs.board.sheets.find(({ id }) => id === tab);
-  return shows && !hasRemoved(screensOf(shows), hasMenu) ? tab : undefined;
+  const screens = shows ? screensOf(shows) : [];
+  return screens.length > 0 && hasMenu(screens[0]) && !removedBeyond(screens, layout, hasMenu) ? tab : undefined;
 };
 
 const same = (held: LiveTabs | null) => held;
@@ -73,13 +79,13 @@ export const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? s
  * The open tab that shows what was picked. The best match comes first; for one match the shown tab with both its screens comes before the others, and
  * of those a first screen before one beside another.
  */
-function findOpen({ board }: LiveTabs, shownId: string, matches: readonly ((screen: PaneScreen) => boolean)[]): { sheet: Sheet; side: boolean } | null {
-  const places = board.sheets.flatMap(sheet => screensOf(sheet).map((screen, at) => ({ sheet, screen, side: at > 0 })));
-  const rank = ({ sheet, side }: { sheet: Sheet; side: boolean }) => (sheet.id === shownId ? 0 : 2) + (side ? 1 : 0);
+function findOpen({ board }: LiveTabs, shownId: string, matches: readonly ((screen: PaneScreen) => boolean)[]): { sheet: Sheet; pane: string | null } | null {
+  const places = board.sheets.flatMap(sheet => sheet.panes.flatMap(({ id, screen }, at) => (screen ? [{ sheet, screen, pane: at > 0 ? id : null }] : [])));
+  const rank = ({ sheet, pane }: { sheet: Sheet; pane: string | null }) => (sheet.id === shownId ? 0 : 2) + (pane !== null ? 1 : 0);
   places.sort((a, b) => rank(a) - rank(b));
   for (const match of matches) {
     const found = places.find(({ screen }) => match(screen));
-    if (found) return found;
+    if (found) return { sheet: found.sheet, pane: found.pane };
   }
   return null;
 }
@@ -94,11 +100,11 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
   };
   const found = findOpen(now, shown.tab, Object.values(matches));
   if (found) {
-    const { sheet, side } = found;
-    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: side ? 'side' : 'caller', flash: true };
+    const { sheet, pane } = found;
+    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'caller', flash: true };
     // From an address of no menu, such as the board, the tab comes back with both its screens.
-    if (shown.screens.length === 0) return { ...showing(sheet), focus: side ? 'side' : 'tab', flash: true };
-    if (side) return stay('side');
+    if (shown.screens.length === 0) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'tab', flash: true };
+    if (pane !== null) return stay({ side: pane });
     // The menu the shown tab is on leads to its start, as in a shell without tabs. The address it is at leads nowhere.
     return action.do === 'pick' ? { write: { do: 'here' }, list: same, focus: 'caller' } : stay('caller');
   }
@@ -116,7 +122,12 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
 const showing = (sheet: Sheet, { replace, list = same }: { replace?: boolean; list?: TabMove['list'] } = {}): TabMove => ({
   write: { do: 'show', sheet, replace },
   // The screens are the ones the entry is given, so the card is there with them.
-  list: held => { const next = list(held); return next && showTab(next, { tab: sheet.id, screens: screensOf(sheet) }); },
+  list: held => {
+    const next = list(held);
+    if (!next) return next;
+    const sideIds = sideIdsOf(sheet);
+    return showTab(next, sideIds.length > 0 ? { tab: sheet.id, screens: screensOf(sheet), sideIds } : { tab: sheet.id, screens: screensOf(sheet) });
+  },
   focus: 'tab',
 });
 
@@ -136,7 +147,11 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       if (!sheet) return stay('tab');
       if (full) return { ...stay('caller'), full: true };
       const copy = { ...sheet, id: action.newId };
-      return showing(copy, { list: held => held && { ...held, board: { ...held.board, sheets: [...held.board.sheets, copy] } } });
+      return showing(copy, { list: held => {
+        if (!held) return held;
+        const sheets = [...held.board.sheets, copy];
+        return { ...held, board: { ...held.board, v: boardVersionFor(sheets), sheets } };
+      } });
     }
     case 'reopen': {
       const closed = now.closed.find(({ sheet }) => sheet.id === action.id);
@@ -149,22 +164,28 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const seen = saved && projectionOf(saved);
       if (!seen || seen.screens.length === 0) return stay('caller');
       const hasMenu: HasMenu = screen => facts.addressOf(screen) !== null;
-      if (needsBoard(seen.screens, hasMenu)) return { ...stay('caller'), boardHref: sheetHref(action.id) };
-      const linked = openTabOf(now, action.id, hasMenu);
+      const sheet = sheetFromLayout(saved, action.newId, hasMenu);
+      if (!sheet) return { ...stay('caller'), removed: true };
+      const linked = openTabOf(now, action.id, seen.screens, hasMenu);
       if (linked !== undefined) return planMove(state, { do: 'show', id: linked }, facts);
       if (full) return { ...stay('caller'), full: true };
-      const sheet = sheetOf(seen, action.newId);
       return showing(sheet, { list: held => {
         const { board, ...rest } = held ?? now;
         const links = rest.links?.filter(link => link.sheet !== action.id);
-        return withLink({ ...rest, links, board: { ...board, sheets: [...board.sheets, sheet] } }, sheet.id, { sheet: action.id, seen });
+        const sheets = [...board.sheets, sheet];
+        return withLink({ ...rest, links, board: { ...board, v: boardVersionFor(sheets), sheets } }, sheet.id, { sheet: action.id, seen });
       } });
     }
     case 'close': {
       const closed = closeTab(now, action.id);
       if (!closed) return stay('tab');
       const list = (held: LiveTabs | null) => (held && closeTab(held, action.id)?.tabs) ?? held;
-      return action.id === shown.tab ? showing(closed.next, { replace: true, list }) : { ...stay('tab'), list };
+      if (action.id === shown.tab) return showing(closed.next, { replace: true, list });
+      // Never the shown tab while another hidden one is left: one more Delete would close the screen the person is looking at (#4748).
+      const { sheets } = now.board;
+      const at = sheets.findIndex(({ id }) => id === action.id);
+      const cards = [...sheets.slice(at + 1), ...sheets.slice(0, at).reverse()].map(({ id }) => id).filter(id => id !== shown.tab);
+      return { ...stay({ cards }), list };
     }
   }
 }
@@ -172,8 +193,8 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
 /** The one card that Tab reaches, and that gets the focus meant for the shown tab: the first one while the list does not hold the tab of the entry, as on a board entry of a closed tab. */
 export const stopOf = (sheets: readonly Sheet[], entryId: string): string | undefined => (sheets.some(({ id }) => id === entryId) ? entryId : sheets.at(0)?.id);
 
-/** The place focus goes to: a card by its id, the side screen, the page's title, or null where it stays. */
-export type FocusSpot = { card: string } | 'side' | 'title' | null;
+/** The place focus goes to: a card by its id, a side screen by its pane id, the page's title, or null where it stays. */
+export type FocusSpot = { card: string } | { side: string } | 'title' | null;
 /**
  * The list and the place of focus once the write of `move` is done; `tab` is the one the entry then belongs to. `callerGone`: who asked cannot keep
  * focus, because a question about unsaved input took it first or, like a toast, it goes as it is pressed.
@@ -181,9 +202,11 @@ export type FocusSpot = { card: string } | 'side' | 'title' | null;
 export function landMove(move: TabMove, held: LiveTabs | null, tab: string, callerGone: boolean): { tabs: LiveTabs | null; focus: FocusSpot } {
   const tabs = move.list(held);
   if (move.write.do === 'here' || move.write.do === 'open') return { tabs, focus: null };
-  if (move.focus === 'side') return { tabs, focus: 'side' };
+  if (typeof move.focus === 'object' && 'side' in move.focus) return { tabs, focus: move.focus };
   if (move.focus === 'caller' && !callerGone) return { tabs, focus: null };
   const sheets = tabs?.board.sheets ?? [];
-  const card = sheets.length > 1 ? stopOf(sheets, tab) : undefined;
+  const { focus } = move;
+  const aimed = (typeof focus === 'object' && 'cards' in focus ? focus.cards.find(id => id !== tab && sheets.some(sheet => sheet.id === id)) : undefined) ?? stopOf(sheets, tab);
+  const card = sheets.length > 1 ? aimed : undefined;
   return { tabs, focus: card === undefined ? 'title' : { card } };
 }

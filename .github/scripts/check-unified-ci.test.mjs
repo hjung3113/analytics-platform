@@ -163,7 +163,6 @@ test('mock-dist readers precede real production build; folded feature coverage s
   }
   assert.match(staticJob, /fetch-depth: 0/);
   assert.match(staticJob, /FEATURE_LINT_BASE:.*pull_request.base.sha.*github.event.before/);
-  assert.match(staticJob, /gate.sh static-extra/);
   assert.match(workflow, /pnpm exec turbo run test \$SHARD_FILTER/);
   assert.match(workflow, /if:.*needs\.changes\.outputs\.code \|\| ''\) != 'false'/);
   assert.match(workflow, /image: mirror.gcr.io\/pgvector\/pgvector:pg16/);
@@ -788,6 +787,25 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
 });
 
+// #4917: the longest static step runs in the typecheck job. Once, and nothing may hide its failure; each of the two results shows when the other failed.
+test('static-extra runs once, after the typecheck in its job, and a failure of either is reported', () => {
+  const { jobs } = parse(workflow);
+  const callers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.includes('gate.sh static-extra')).map((step) => [id, step]));
+  assert.deepEqual(callers.map(([id]) => id), ['platform-typecheck']);
+  const [[, extra]] = callers;
+  const { steps } = jobs['platform-typecheck'];
+  assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
+  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
+  // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
+  assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
+  const install = steps.find((step) => step.id === 'install');
+  assert.deepEqual(steps.filter((step) => [install, typecheck, extra].includes(step)), [install, typecheck, extra]);
+  assert.equal(install.run, 'pnpm install --frozen-lockfile');
+  assert.equal(install.if, "${{ env.DOCS_ONLY != 'true' }}");
+  for (const owner of [jobs['platform-typecheck'], install, typecheck, extra]) assert.equal(owner['continue-on-error'], undefined);
+});
+
 test('SDK drift reports on PR; declared drift passes on main push and workflow_dispatch (#3489)', () => {
   const step = workflow.slice(workflow.indexOf('- name: SDK public API snapshots')).split('\n      # #430:')[0];
   assert.match(step, /if \[ "\$\{\{ github\.event_name == 'pull_request'/);
@@ -801,15 +819,70 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
   assert.doesNotMatch(step, /pnpm build|--update/);
 });
 
+// The test files a gate stage really runs: bash runs the stage with a `step` that only records its arguments, so comments, quotes
+// and continued lines are read as bash reads them. Then as node reads them: options end at the first file, and without --test
+// before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
+// NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
+const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
+function stageTestFiles(body, inherited = '') {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
+    const first = args.findIndex((arg) => !arg.startsWith('-'));
+    const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
+    assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
+    if (first < 0) return [];
+    return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
+}
+
+test('a test file that a stage names without running it does not count as listed', () => {
+  for (const [body, runs] of [
+    ['step node --test --test-concurrency="$(echo 4)" "$FEATURE_OPS/a.test.mjs" \\\n  "b.test.mjs"', ['ops/platform-api/a.test.mjs', 'b.test.mjs']],
+    [`step node --test 'a #1.test.mjs' b.test.mjs`, ['a #1.test.mjs', 'b.test.mjs']],
+    ['step node --test a.test.mjs # b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs;# a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs # \\\n#  b.test.mjs', ['a.test.mjs']],
+    ['# step node a.test.mjs', []],
+    ['step node a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node a.test.mjs b.test.mjs --test', ['a.test.mjs']],
+  ]) assert.deepEqual(stageTestFiles(body), runs, body);
+  for (const body of [
+    'step node --test --test-shard=1/2 a.test.mjs b.test.mjs',
+    'step node --test --test-name-pattern=x a.test.mjs',
+    'step node --test-concurrency 1 --test a.test.mjs',
+    'NODE_OPTIONS=--test-shard=1/2 step node --test a.test.mjs b.test.mjs',
+  ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
+});
+
 // New focused Node tests must enter static-extra even though these packages have no test script.
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  const stage = gate.split('stage_static_extra() {')[1].split('\n}')[0];
-  const listed = [...stage.matchAll(/step node (?:--test )?("[^"\n]+"|[^\s]+)/g)]
-    .map(([, path]) => path.replaceAll('"', '').replace('$FEATURE_OPS', 'ops/platform-api')).sort();
+  // A value that the CI step or the caller's shell hands down must not reach the tests either.
+  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
+});
+
+// static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
+test('the lint after static-extra still gets the NODE_OPTIONS of the caller', () => {
+  const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
+  const body = (name) => gate.split(`${name}() {\n`)[1].split('\n}\n')[0];
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `node() { :; }; feature_ops() { :; }
+step() { "$@"; }
+env() { printf '%s' "\${NODE_OPTIONS-unset}"; }
+stage_static_extra() { ${body('stage_static_extra')}
+}
+stage_static() { ${body('stage_static')}
+}
+stage_static`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '--max-old-space-size=4096' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, '--max-old-space-size=4096');
 });
 
 // GitHub rejects a whole workflow file (a push run with no jobs, "workflow file issue") when an `env` block uses a

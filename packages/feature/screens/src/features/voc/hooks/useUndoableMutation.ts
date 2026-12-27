@@ -2,7 +2,7 @@
 //
 // Signature:
 //   const { mutate, compensate, undoLast, state } = useUndoableMutation<TInput, TOutput>({
-//     mutationFn,   // (input: TInput) => Promise<TOutput>
+//     mutationFn,   // (input: TInput, snapshot: TSnapshot) => Promise<TOutput>
 //     snapshot,     // (input: TInput) => TSnapshot  — captures rollback data
 //     compensateFn, // (snapshot: TSnapshot) => Promise<unknown>  — compensating action
 //   });
@@ -15,7 +15,7 @@
 //                   The forward request is never aborted: an abort cannot
 //                   un-send it (#857). When it later resolves, run compensateFn.
 //                   When it fails, there is nothing to compensate.
-//     if settled  → call compensateFn(snapshot)
+//     if settled  → detach, reset to idle, and call compensateFn(snapshot)
 //     if error    → no-op
 //     → idle
 //
@@ -37,8 +37,10 @@ import { useCallback, useRef, useState } from 'react';
 export type MutationState = 'idle' | 'pending' | 'settled' | 'error';
 
 export interface UseUndoableMutationOptions<TInput, TOutput, TSnapshot = TInput> {
-  mutationFn: (input: TInput) => Promise<TOutput>;
+  mutationFn: (input: TInput, snapshot: TSnapshot) => Promise<TOutput>;
   snapshot: (input: TInput) => TSnapshot;
+  /** Whether the command user still has an active session. */
+  isCommandUserActive?: (snapshot: TSnapshot) => boolean;
   /**
    * Compensating action. Receives the snapshot captured at mutate() time AND
    * the resolved mutation output (or null if compensate fires before the
@@ -67,7 +69,7 @@ export interface UseUndoableMutationOptions<TInput, TOutput, TSnapshot = TInput>
    * returned an error). REV-4: prevents unhandled rejections from fire-and-forget
    * `void compensate()` in undoLast; callers use this to surface an error toast.
    */
-  onCompensateError?: (err: unknown) => void;
+  onCompensateError?: (err: unknown, snapshot: TSnapshot) => void;
 }
 
 /**
@@ -164,7 +166,7 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
     setState('pending');
 
     optsRef.current
-      .mutationFn(input)
+      .mutationFn(input, call.snapshot)
       .then((output) => {
         call.output = output;
         // Undo or preemption already restored the local row. The server still
@@ -174,13 +176,14 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
           // REV-4: attach .catch so compensation failures do not become
           // unhandled rejections. Surface via onCompensateError.
           void optsRef.current.compensateFn(call.snapshot, output).catch((err: unknown) => {
-            optsRef.current.onCompensateError?.(err);
+            optsRef.current.onCompensateError?.(err, call.snapshot);
           });
           // Don't touch phaseRef/state — undoLast or the new mutate already
           // moved the hook out of pending for THIS call's lifecycle.
           return;
         }
         // Normal happy path.
+        if (optsRef.current.isCommandUserActive?.(call.snapshot) === false) return;
         call.status = 'settled';
         // Only flip the hook state if this is still the current call.
         if (currentCallRef.current === call) {
@@ -189,6 +192,7 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
         }
       })
       .catch((err: unknown) => {
+        if (optsRef.current.isCommandUserActive?.(call.snapshot) === false) return;
         if (call.status === 'aborted-by-user' || call.status === 'preempted') {
           // Local row already restored by onAbort. The forward request failed,
           // so there is nothing to compensate.
@@ -211,8 +215,11 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
     if (!call || call.status !== 'settled') return;
     const snap = call.snapshot;
     const out = call.output;
-    // Clear so a double-click on undo cannot double-compensate.
+    // Detach the call and reset the phase together so a double-click cannot
+    // double-compensate and completion never clobbers a newer call's phase.
     currentCallRef.current = null;
+    phaseRef.current = 'idle';
+    setState('idle');
     await optsRef.current.compensateFn(snap, out);
   }, []);
 
@@ -231,6 +238,7 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
       if (callToken !== undefined && call.token !== callToken) return;
 
       if (phase === 'pending') {
+        if (optsRef.current.isCommandUserActive?.(call.snapshot) === false) return;
         // Mark the call so its .then() compensates if the server commits, and
         // restore the optimistic UI now. Do not abort the request (#857): the
         // closure on the pending promise still needs to inspect call.status.
@@ -246,19 +254,14 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
       }
 
       if (phase === 'settled') {
-        // Already resolved: fire compensate, then reset.
+        // Already resolved: detach and reset the phase now, then compensate.
+        // Completion touches neither phaseRef nor state so a later call keeps
+        // its own phase.
         // REV-4: attach .catch so compensation failures (refetch error, 409, etc.)
         // do not become unhandled rejections. Surface via onCompensateError.
-        void compensate()
-          .then(() => {
-            phaseRef.current = 'idle';
-            setState('idle');
-          })
-          .catch((err: unknown) => {
-            phaseRef.current = 'idle';
-            setState('idle');
-            optsRef.current.onCompensateError?.(err);
-          });
+        void compensate().catch((err: unknown) => {
+          optsRef.current.onCompensateError?.(err, call.snapshot);
+        });
         return;
       }
 

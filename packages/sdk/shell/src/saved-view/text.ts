@@ -27,6 +27,8 @@ export const SAVED_VIEW_MESSAGES = {
   savedViewSavedRequestFailed: { ko: '"{name}" 뷰는 저장했지만 공식 등록을 신청하지 못했습니다. {reason}', en: 'Saved "{name}" but could not ask for official publishing. {reason}' },
   savedViewRequestRejected: { ko: '"{name}" 뷰의 공식 등록 신청이 반려되었습니다.', en: 'The request to publish "{name}" as an official view was rejected.' },
   savedViewSaveFailed: { ko: '"{name}" 뷰를 저장하지 못했습니다. {reason}', en: 'Could not save "{name}". {reason}' },
+  savedViewSaveUnknown: { ko: '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.', en: 'Could not confirm whether it was saved. Your input is kept; try again.' },
+  savedViewRetryLater: { ko: '잠시 뒤 다시 시도하세요.', en: 'Try again shortly.' },
   savedViewSavedOfficialRequested: { ko: '"{name}" 뷰를 저장하고 공식 등록을 신청했습니다.', en: 'Saved "{name}" and asked for official publishing.' },
   savedViewSavedShared: { ko: '"{name}" 뷰를 저장하고 공유 대상을 정했습니다.', en: 'Saved "{name}" and set who can see it.' },
   savedViewSharingUnread: { ko: '"{name}" 뷰를 지금 누가 볼 수 있는지 확인하지 못했습니다. {reason}', en: 'Could not check who can see "{name}" now. {reason}' },

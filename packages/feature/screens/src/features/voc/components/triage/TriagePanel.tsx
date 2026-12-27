@@ -45,8 +45,8 @@ import {
   VOC_POSTPONE_INVALID_STATE_LABEL,
 } from '../../../../lib/copy/voc-views';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
-import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
-import type { TriageInput } from '../../lib/triage-types';
+import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
+import type { TriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { ClusterSectionReadOnly } from './ClusterSectionReadOnly';
 import { OwnerPicker } from './OwnerPicker';
@@ -59,7 +59,8 @@ import { useTriagePanelController } from './useTriagePanelController';
 
 export interface TriagePanelProps {
   voc: VocListItem;
-  serverReviewPostponedAt?: string | null;
+  panelDrafts?: TriagePanelDrafts;
+  ownWrites?: TriageOwnWrites;
   /**
    * Called when a triage action is triggered. For non-mutation side-effects.
    */
@@ -78,8 +79,8 @@ export interface TriagePanelProps {
    * C3.2: Optimistic remove — called synchronously on confirm/finding/skip
    * so the queue filters this VOC out immediately.
    */
-  onOptimisticRemove?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticPostpone?: (vocId: string, input?: TriageInput) => void;
+  onOptimisticRemove?: (vocId: string) => void;
+  onOptimisticPostpone?: (vocId: string) => boolean | undefined;
   /** Called after a successful, non-undone confirm for a received VOC. */
   onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
   /** Closes a matching Public Update editor before triage compensation starts. */
@@ -91,9 +92,9 @@ export interface TriagePanelProps {
    * the queue (stale_write, rate_limited, permission.denied paths).
    */
   onMutationFailure?: (vocId: string) => void;
-  onQueueOutcome?: (input: TriageInput, outcome: TriageQueueOutcome) => void;
-  onOptimisticRollback?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
+  onArchived?: (vocId: string) => void;
+  onOptimisticRollback?: (vocId: string) => void;
+  onOptimisticRestore?: (vocId: string) => void;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -110,8 +111,9 @@ function buildTriageSections() {
 }
 
 export function TriagePanel({
-  voc,
-  serverReviewPostponedAt = null,
+  voc: row,
+  panelDrafts,
+  ownWrites,
   onAct,
   onOptimisticRemove,
   onOptimisticPostpone,
@@ -120,10 +122,12 @@ export function TriagePanel({
   onProcessed,
   onOptimisticRestore,
   onOptimisticRollback,
-  onQueueOutcome,
+  onArchived,
   onMutationFailure,
 }: TriagePanelProps): React.ReactElement {
   const {
+    voc,
+    running,
     panelState,
     baseline,
     dispatch,
@@ -143,8 +147,9 @@ export function TriagePanel({
     handleConfirmOrFinding,
     handleSkip,
   } = useTriagePanelController({
-    voc,
-    serverReviewPostponedAt,
+    voc: row,
+    ...(panelDrafts !== undefined ? { panelDrafts } : {}),
+    ...(ownWrites !== undefined ? { ownWrites } : {}),
     ...(onAct !== undefined ? { onAct } : {}),
     ...(onOptimisticRemove !== undefined ? { onOptimisticRemove } : {}),
     ...(onOptimisticPostpone !== undefined ? { onOptimisticPostpone } : {}),
@@ -152,7 +157,7 @@ export function TriagePanel({
     ...(onUndoConfirm !== undefined ? { onUndoConfirm } : {}),
     ...(onProcessed !== undefined ? { onProcessed } : {}),
     ...(onMutationFailure !== undefined ? { onMutationFailure } : {}),
-    ...(onQueueOutcome !== undefined ? { onQueueOutcome } : {}),
+    ...(onArchived !== undefined ? { onArchived } : {}),
     ...(onOptimisticRollback !== undefined ? { onOptimisticRollback } : {}),
     ...(onOptimisticRestore !== undefined ? { onOptimisticRestore } : {}),
   });
@@ -237,7 +242,7 @@ export function TriagePanel({
               onChange={(sev) => {
                 dispatch({ type: 'set_severity', severity: sev });
               }}
-              disabled={panelLocked || isSubmitting}
+              disabled={panelLocked}
             />
           </div>
 
@@ -311,7 +316,7 @@ export function TriagePanel({
               : undefined
         }
         canConfirm={(dirty || voc.triage_state !== 'triaged') && !panelLocked}
-        submitting={isSubmitting}
+        submitting={isSubmitting || running}
         onConfirm={() => {
           handleConfirmOrFinding('confirm');
         }}

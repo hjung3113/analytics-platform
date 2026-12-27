@@ -1,5 +1,6 @@
 import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
+import { LazyApiParser } from './lazy-parser';
 import {
   ApiError,
   type ApiErrorEnvelope,
@@ -72,9 +73,15 @@ function createTransport(config: {
 /** The mounted session's transport: what a new request, link or save binds to. */
 let mounted = createTransport({ basePath: '' });
 
-/** Bind a save's completion effects to the session hosting its screen. */
+/** Use for completion effects that belong to the exact session generation hosting the screen. */
 export function captureApiSession(): () => boolean {
   return mounted.isSessionCurrent;
+}
+
+/** Use for a command that may finish in a newer generation for the same user while both sessions remain open. */
+export function captureApiSessionUser(): () => boolean {
+  const origin = mounted;
+  return () => mounted.actorId === origin.actorId && !origin.isSessionOver() && !mounted.isSessionOver();
 }
 
 /** The bridge configures the transport for the mounted feature session. */
@@ -122,9 +129,9 @@ async function sendRequest(
   method: string,
   path: string,
   opts: ApiClientOptions,
+  transport: Transport = mounted,
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
-  const transport = mounted;
   if (transport.isSessionOver()) {
     opts.signal?.throwIfAborted();
     throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
@@ -288,6 +295,28 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
   return out;
 }
 
+type LoadedParser<T> = { ok: true; parser: ApiParser<T> } | { ok: false; error: unknown };
+
+/** Never rejects: the request can fail first, and nobody reads the load then. */
+const settledLoad = <T>(source: LazyApiParser<T>): Promise<LoadedParser<T>> =>
+  source.load().then((parser) => ({ ok: true, parser }), (error: unknown) => ({ ok: false, error }));
+
+/** The wait of one caller: its abort ends it at once, while the file goes on loading for the others. */
+async function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  if (signal == null) return wait;
+  signal.throwIfAborted();
+  let stop!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([wait, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 /**
  * GET/POST/... with REQUIRED runtime validation of the success payload.
  * Performs the same request, headers, and error-envelope handling as
@@ -300,14 +329,38 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
  * `lib/api/api-unparsed-allowlist.txt` for the audited legacy exceptions).
  */
 export async function apiRequest<T>(
+  method: 'GET',
+  path: string,
+  parser: LazyApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
   method: string,
   path: string,
   parser: ApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
+  method: string,
+  path: string,
+  source: ApiParser<T> | LazyApiParser<T>,
   opts: ApiClientOptions = {},
 ): Promise<ApiResponse<T>> {
-  const raw = await sendRequest(method, path, opts);
+  const transport = mounted;
+  const loading = source instanceof LazyApiParser ? settledLoad(source) : undefined;
+  const raw = await sendRequest(method, path, opts, transport);
   if (raw.notModified) return rawToResponse(raw, undefined as T);
 
+  let parser = source as ApiParser<T>;
+  if (loading !== undefined) {
+    // The wait for the file is part of the read: a caller gone or a generation replaced meanwhile ends as it does during the request.
+    const loaded = await unlessAborted(loading, opts.signal);
+    // The file can win the race in the turn the caller aborts.
+    opts.signal?.throwIfAborted();
+    if (transport.isSuperseded()) return new Promise<never>(() => {});
+    if (!loaded.ok) throw loaded.error;
+    parser = loaded.parser;
+  }
   const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
   const endpoint = endpointOf(method.toUpperCase(), path);
   let json: unknown;

@@ -273,12 +273,12 @@ describe('the list', () => {
     write(sheet('s1', '아침', at('c', '&part=x'), at('b')));
     await two();
     await openPanel();
-    expect(rows()).toEqual([expect.stringMatching(/^아침, 메뉴 c \| 메뉴 b.*, 새 탭에서 열기$/)]);
+    expect(rows()).toEqual([expect.stringMatching(/^아침, 메뉴 c · x \| 메뉴 b.*, 새 탭에서 열기$/)]);
     await press(layoutRow(/^아침/));
     await waitFor(() => { expect(title()).toBe('메뉴 c'); });
-    expect([names(), host.pageParam('part'), main.side?.menuId]).toEqual([['메뉴 a', '메뉴 b', '*메뉴 c메뉴 b'], 'x', 'b']);
-    expect([panel(), labelOf('메뉴 c메뉴 b')]).toEqual([null, expect.stringMatching(/저장한 배치 «아침»$/)]);
-    expect(document.activeElement).toBe(card('메뉴 c메뉴 b'));
+    expect([names(), host.pageParam('part'), main.side?.menuId]).toEqual([['메뉴 a', '메뉴 b', '*메뉴 cx메뉴 b'], 'x', 'b']);
+    expect([panel(), labelOf('메뉴 cx메뉴 b')]).toEqual([null, expect.stringMatching(/저장한 배치 «아침»$/)]);
+    expect(document.activeElement).toBe(card('메뉴 cx메뉴 b'));
     await go(() => { window.history.back(); });
     expect(title()).toBe('메뉴 b');
   });
@@ -295,46 +295,44 @@ describe('the list', () => {
     expect([names(), host.pageParam('part'), mark('메뉴 b')]).toEqual([['메뉴 a', '*메뉴 b'], 'x', 'changed']);
   });
 
-  it('opens one of three screens on the board', async () => {
+  it('opens one of three screens in a new tab, one Back step from where the person was', async () => {
     write(sheet('s0', '시트 1'), sheet('s1', '셋', at('a'), at('b'), at('c')));
     await two();
     await openPanel();
-    await press(layoutRow(/^셋, .*화면 3개 · 분석 보드에서 열기$/));
-    await waitFor(() => { expect(window.location.pathname).toBe('/board'); });
-    expect([window.location.search, panel(), names()]).toEqual([expect.stringContaining('s1'), null, ['메뉴 a', '메뉴 b']]);
+    const before = localStorage.getItem(KEY);
+    await press(layoutRow(/^셋, .*, 새 탭에서 열기$/));
+    await waitFor(() => { expect(cards()).toHaveLength(3); });
+    expect([window.location.pathname, main.sides.map(one => one.screen.menuId), panel(), localStorage.getItem(KEY)]).toEqual(['/mars/a', ['b', 'c'], null, before]);
+    expect(cards()[2].querySelector('[data-tab-layout]')?.getAttribute('data-tab-layout')).toBe('saved');
     await go(() => { window.history.back(); });
     expect(title()).toBe('메뉴 b');
   });
 
-  it('opens one with a screen whose menu is gone on the board, which shows that pane as unavailable beside the other', async () => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  it('opens one with a screen whose menu is gone, which shows that one as unavailable beside the other', async () => {
     write(sheet('s0', '시트 1'), sheet('s1', '아침', at('a'), at('lost')));
     await two();
     await openPanel();
-    await press(layoutRow(/^아침, 메뉴 a \| 없어진 화면.*, 없어진 화면 포함 · 분석 보드에서 열기$/));
-    await waitFor(() => { expect(window.location.pathname).toBe('/board'); });
-    expect([window.location.search, names()]).toEqual([expect.stringContaining('s1'), ['메뉴 a', '메뉴 b']]);
-    expect(await screen.findAllByText('더는 보드에서 열 수 없는 화면')).toHaveLength(1);
-    expect(await screen.findByLabelText('a note')).toBeTruthy();
+    await press(layoutRow(/^아침, 메뉴 a \| 없어진 화면.*, 없어진 화면 포함 · 새 탭에서 열기$/));
+    await waitFor(() => { expect(document.querySelector('[data-side-screen]')).toBeTruthy(); });
+    expect([title(), document.querySelector('[data-side-screen]')!.textContent]).toEqual(['메뉴 a', expect.stringContaining('열 수 없는 화면')]);
     expect(saved()).toEqual(['아침: a+lost']);
   });
 
-  it('treats a screen that no longer fits the path of its menu as a removed one, in the row and on opening', async () => {
-    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  it('treats a screen that no longer fits the path of its menu as a removed one, and opens no layout of such screens only', async () => {
     write(sheet('s0', '시트 1'), sheet('s1', '낱개', { ...at('item'), params: { itemId: '7' } }), sheet('s2', '값 없음', at('item')), sheet('s3', '값 남음', { ...at('a'), params: { old: '1' } }));
     await two();
     await openPanel();
-    expect(rows().map(one => one?.replace(/^([^,]*),.*, /, '$1: '))).toEqual(['낱개: 새 탭에서 열기', '값 없음: 없어진 화면 포함 · 분석 보드에서 열기', '값 남음: 없어진 화면 포함 · 분석 보드에서 열기']);
+    expect(rows().map(one => one?.replace(/^([^,]*),.*, /, '$1: '))).toEqual(['낱개: 새 탭에서 열기', '값 없음: 열 수 있는 화면 없음', '값 남음: 열 수 있는 화면 없음']);
     await press(layoutRow(/^값 없음/));
-    await waitFor(() => { expect(window.location.pathname).toBe('/board'); });
-    expect([window.location.search, names()]).toEqual([expect.stringContaining('s2'), ['메뉴 a', '메뉴 b']]);
+    await settle();
+    expect([toasts(), names(), title()]).toEqual([expect.stringContaining('이 배치의 화면이 모두 없어져 열 수 없습니다.'), ['메뉴 a', '*메뉴 b'], '메뉴 b']);
   });
 
-  it('says both of a layout that has more screens than a tab and a removed one', async () => {
+  it('says of a layout of four screens only that one of them is removed', async () => {
     write(sheet('s1', '넷', at('a'), at('b'), at('c'), at('lost')));
     await two();
     await openPanel();
-    expect(rows()).toEqual([expect.stringMatching(/, 화면 4개, 없어진 화면 포함 · 분석 보드에서 열기$/)]);
+    expect(rows()).toEqual([expect.stringMatching(/, 없어진 화면 포함 · 새 탭에서 열기$/)]);
   });
 
   it('asks before it leaves unsaved input, and stays with it on «머무르기»', async () => {
@@ -477,18 +475,17 @@ describe('the list', () => {
     expect([saved(), document.activeElement]).toEqual([['아침: a', '저녁: news'], layoutRow(/^저녁/)]);
   });
 
-  it('gives the screens and the period a line of their own, and cuts the screens before the period', async () => {
+  it('gives the screens with their places and the period a line of their own, which wraps and is not cut', async () => {
     write(sheet('s1', '아침', at('a'), at('b'), at('c')));
     await two();
     await openPanel();
     const button = layoutRow(/^아침/);
     const [first, second] = [...button.querySelectorAll('[data-line]')];
-    const [screens, period] = [...second?.children ?? []];
-    expect([first?.textContent, screens?.textContent, period?.textContent]).toEqual(['아침화면 3개 · 분석 보드에서 열기', '메뉴 a | 메뉴 b | 메뉴 c', expect.stringMatching(/^ · 2026-09-25/)]);
-    expect([screens.classList.contains('truncate'), period.classList.contains('truncate'), period.classList.contains('shrink-0')]).toEqual([true, false, true]);
+    expect([first?.textContent, second?.textContent]).toEqual(['아침새 탭에서 열기', expect.stringMatching(/^메뉴 a \| 메뉴 b \| 메뉴 c · 전체 · 2026-09-25/)]);
+    expect(second.classList.contains('truncate')).toBe(false);
     // Both names still say it in one piece.
-    const about = `${screens.textContent}${period.textContent}`;
-    expect([button.getAttribute('aria-label'), button.title]).toEqual([`아침, ${about}, 화면 3개 · 분석 보드에서 열기`, `아침\n${about}`]);
+    const about = second.textContent;
+    expect([button.getAttribute('aria-label'), button.title]).toEqual([`아침, ${about}, 새 탭에서 열기`, `아침\n${about}`]);
   });
 
   it('has a search over names and screens for more than six, and tells two of one name apart', async () => {
@@ -509,11 +506,11 @@ describe('the list', () => {
     write(sheet('t1', '같은', at('a')), sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y')), sheet('u1', '다른', at('a')), sheet('u2', '같은', at('b')));
     await two();
     await openPanel();
-    const label = (name: string, number: string) => expect.stringMatching(new RegExp(`^${name}${number} · 2026`));
+    const label = (name: string, number: string) => expect.stringMatching(new RegExp(`^${name} · 2026[^()]*(\\(\\d+일\\))?${number}, `));
     const menus = () => [...panel()!.querySelectorAll('li [aria-haspopup="menu"]')].map(one => one.getAttribute('aria-label'));
     expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(1\\)'), label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)'), label('다른, 메뉴 a', ''), label('같은, 메뉴 b', '')]);
-    expect(menus().slice(0, 3)).toEqual([1, 2, 3].map(n => expect.stringMatching(new RegExp(`^같은 \\(메뉴 a \\(${n}\\) · 2026.*\\) 배치 메뉴$`))));
-    expect([layoutRow(/\(2\)/).textContent, layoutRow(/\(2\)/).title]).toEqual([expect.stringContaining('메뉴 a (2) · 2026'), expect.stringMatching(/^같은\n메뉴 a \(2\) · 2026/)]);
+    expect(menus().slice(0, 3)).toEqual([1, 2, 3].map(n => expect.stringMatching(new RegExp(`^같은 \\(메뉴 a · 2026.* \\(${n}\\)\\) 배치 메뉴$`))));
+    expect([layoutRow(/\(2\)/).textContent, layoutRow(/\(2\)/).title]).toEqual([expect.stringMatching(/메뉴 a · 2026.* \(2\)$/), expect.stringMatching(/^같은\n메뉴 a · 2026.* \(2\)$/)]);
     await elsewhere([sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y'))]);
     expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)')]);
   });

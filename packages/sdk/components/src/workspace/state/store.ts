@@ -1,3 +1,4 @@
+import { sameStored } from './sameState';
 import { applyWorkspaceCommands, isFitDrop, openScope, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
 import {
   browserWorkspaceStorage,
@@ -11,8 +12,7 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
-import type { RowCaps } from './rows';
-import type { Command, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import type { Command, Ctx, RowPlacement, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type Scope = string | null;
 
@@ -20,6 +20,9 @@ export type Declaration = Readonly<{
   identity: string;
   ids: readonly string[];
   defaultLayoutRevision?: string;
+  /** The minimums its rows are drawn with. */
+  rowMinimum?: WorkspaceSpec['rowMinimum'];
+  rowPlacement?: RowPlacement;
 }>;
 
 export type Opening = Readonly<{
@@ -27,7 +30,6 @@ export type Opening = Readonly<{
   opened: ScopeOpening;
   /** The scope has a record of its own, readable or not, and does not start from the unscoped one. */
   own?: boolean;
-  viewportSettled?: true;
   at: number;
 }>;
 
@@ -35,7 +37,6 @@ export type PaneView = Readonly<{
   rev: number;
   opening: Opening;
   state: WorkspaceState;
-  caps: RowCaps | null;
   edit: LocalEdit | null;
   declaration: Declaration;
   removedSeq: number | null;
@@ -69,9 +70,27 @@ type PaneState = {
   at: number;
   envIdentity: string | null;
   pendingRaw: PendingRawOpening | null;
+  /** The fit height of the last area seen in this opening (`Ctx.lastFit`). */
+  seenFit?: { scope: Scope; fit: number };
 };
 
 const paneStates = new WeakMap<PaneOwner, PaneState>();
+
+/** What commands run with on `viewport`, which the pane remembers for the current opening only. */
+function contextOf(pane: PaneState, scope: Scope, spec: WorkspaceSpec, viewport: Viewport | null): Ctx {
+  sawArea(pane, scope, viewport);
+  const lastFit = pane.seenFit?.scope === scope ? pane.seenFit.fit : undefined;
+  return { spec, viewport, ...(lastFit === undefined ? {} : { lastFit }) };
+}
+
+function sawArea(pane: PaneState, scope: Scope, viewport: Viewport | null): void {
+  if (viewport) pane.seenFit = { scope, fit: viewport.fitBaseline };
+}
+
+/** Whether `command` is a completed row drag or key resize. */
+export function isRowResize(command: Command): boolean {
+  return command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
+}
 
 function getOrCreatePaneState(owner: PaneOwner | undefined, key: string | null): PaneState {
   if (!owner) {
@@ -205,7 +224,6 @@ function reopenReader(
     // A sibling's edit is a record of this scope.
     opening: { scope, opened, own: scope !== null, at: stamp },
     state: opened.state,
-    caps: null,
     edit: null,
     declaration: options?.declaration ?? prevView.declaration,
     removedSeq: prevView.removedSeq,
@@ -213,6 +231,7 @@ function reopenReader(
   reader.pane.view = nextView;
   reader.pane.at = stamp;
   reader.pane.pendingRaw = options?.pendingRaw ?? null;
+  reader.pane.seenFit = env.viewport ? { scope, fit: env.viewport.fitBaseline } : undefined;
   reader.onView(nextView, true);
 }
 
@@ -327,7 +346,13 @@ function oweView(entry: Entry, scope: Scope, author: HandleState): void {
   const existing = entry.pending.get(scope);
   if (existing && existing.token === view.edit) {
     existing.keys = env.keys;
-    if (existing.sourceState !== view.state || !sameIds(existing.declaredIds, declaredIds)) {
+    const sameDeclared = sameIds(existing.declaredIds, declaredIds);
+    if (existing.sourceState !== view.state || !sameDeclared) {
+      // A row limit that was waiting is no edit: the same bytes are owed, at the same time.
+      if (sameDeclared && serializePreference(owedPreference(view.state, scope, declaredIds)) === serializePreference(existing.state)) {
+        existing.sourceState = view.state;
+        return;
+      }
       clearTimeout(existing.timer);
       const pending = schedulePending(entry, scope, view.edit, view.state, declaredIds, env.keys);
       const stamp = ++clock;
@@ -375,6 +400,19 @@ export function readWorkspaceRecord(
   }
 }
 
+/**
+ * The view once commands made `next` of its state, whether that stores anything else, and the token when it is an edit. Other row limits alone only draw
+ * the rows anew, except a completed row drag/key resize which still marks the arrangement as the person's.
+ */
+function viewAfter(base: PaneView, next: WorkspaceState, mint: MintPolicy, commands: readonly Command[]): { view: PaneView; storesOther: boolean; minted: LocalEdit | null } {
+  const storesOther = !sameStored(base.state, next);
+  const canOwn = mint === 'always' || base.edit !== null || base.opening.opened.hasStoredState;
+  const minted = storesOther && canOwn ? { consumed: false } : null;
+  const dragged = !storesOther && commands.some(isRowResize) && canOwn;
+  const edit = minted ?? base.edit ?? (dragged ? { consumed: true } : null);
+  return { view: { ...base, rev: ++nextRev, state: next, edit }, storesOther, minted };
+}
+
 export function createMemoryHandle(
   onView?: (view: PaneView, reopened: boolean) => void,
   owner?: PaneOwner,
@@ -384,11 +422,12 @@ export function createMemoryHandle(
   return {
     present(view, env) {
       currentEnv = env;
-      pane.envIdentity = view.declaration.identity;
       const prevView = pane.view;
-      if (!prevView || view.opening.scope !== prevView.opening.scope || view.rev === prevView.rev) {
-        pane.view = view;
-      }
+      const scopeChanged = !prevView || view.opening.scope !== prevView.opening.scope;
+      if (scopeChanged) pane.seenFit = undefined;
+      sawArea(pane, view.opening.scope, env.viewport);
+      pane.envIdentity = view.declaration.identity;
+      if (scopeChanged || view.rev === prevView.rev) pane.view = view;
     },
     dispatch(commands, measure, mint = 'always') {
       const base = pane.view;
@@ -398,25 +437,11 @@ export function createMemoryHandle(
         currentEnv = { ...currentEnv, spec };
       }
       const viewport = isFitDrop(base.state, commands) ? null : measure();
-      const next = applyWorkspaceCommands(
-        { state: base.state, caps: base.caps },
-        commands,
-        { spec, viewport },
-      );
-      if (next.state === base.state && next.caps === base.caps) return;
-      const changed = next.state !== base.state;
-      const shouldMint = changed && (mint === 'always'
-        || base.edit !== null
-        || base.opening.opened.hasStoredState);
-      const nextView: PaneView = {
-        ...base,
-        rev: ++nextRev,
-        state: next.state,
-        caps: next.caps,
-        edit: shouldMint ? { consumed: false } : base.edit,
-      };
-      pane.view = nextView;
-      onView?.(nextView, false);
+      const ctx = contextOf(pane, base.opening.scope, spec, viewport);
+      const next = applyWorkspaceCommands(base.state, commands, ctx);
+      if (next === base.state) return;
+      pane.view = viewAfter(base, next, mint, commands).view;
+      onView?.(pane.view, false);
     },
     newest: () => pane.view,
     retarget: () => {},
@@ -473,6 +498,8 @@ export function holdWorkspace(
       const scope = view.opening.scope;
       const prevView = pane.view;
       const samePaneScope = prevView !== null && prevView.opening.scope === scope;
+      if (!samePaneScope) pane.seenFit = undefined;
+      sawArea(pane, scope, env.viewport);
       const sameScope = state.scope === scope;
       if (!sameScope) {
         if (state.scope !== NOT_ENTERED) {
@@ -522,28 +549,14 @@ export function holdWorkspace(
         state.env = { ...env, spec };
       }
       const viewport = isFitDrop(base.state, commands) ? null : measure();
-      const next = applyWorkspaceCommands(
-        { state: base.state, caps: base.caps },
-        commands,
-        { spec, viewport },
-      );
-      if (next.state === base.state && next.caps === base.caps) return;
-      const changed = next.state !== base.state;
-      const shouldMint = changed && (mint === 'always'
-        || base.edit !== null
-        || base.opening.opened.hasStoredState);
-      const minted = shouldMint ? { consumed: false } : null;
-      const nextView: PaneView = {
-        ...base,
-        rev: ++nextRev,
-        state: next.state,
-        caps: next.caps,
-        edit: minted ?? base.edit,
-      };
-      pane.view = nextView;
-      pane.pendingRaw = null;
+      const ctx = contextOf(pane, base.opening.scope, spec, viewport);
+      const next = applyWorkspaceCommands(base.state, commands, ctx);
+      if (next === base.state) return;
+      const { view, storesOther, minted } = viewAfter(base, next, mint, commands);
+      pane.view = view;
+      if (storesOther) pane.pendingRaw = null;
       if (minted && env.writable && env.keys && state.scope !== NOT_ENTERED) {
-        announce(heldEntry, state.scope, minted, nextView.state, spec.panelIds, env.keys, state);
+        announce(heldEntry, state.scope, minted, next, spec.panelIds, env.keys, state);
       }
       state.onView(pane.view, false);
     },

@@ -1,0 +1,237 @@
+import type { Locator, Page } from '@playwright/test';
+import { PRODUCTIVITY } from './contract-helpers';
+import { expect, test } from './origin-guard';
+import { evidence, mainHeading } from './support';
+
+// A tab of three screens and more (#4523, 07 «옆 화면이 있을 때»): the browser owns what jsdom cannot see here — real places, scroll, the Tab key and dragging.
+type Node = { type: 'group'; panes: string[]; active: string } | { type: 'branch'; dir: 'row' | 'column'; sizes: number[]; children: Node[] };
+const PERIOD = 'from=2026-09-25T09:00:00&to=2026-09-26T09:00:00';
+const MENUS = ['productivity-overview', 'cycle-time'];
+const group = (...panes: string[]): Node => ({ type: 'group', panes, active: panes[0]! });
+const split = (dir: 'row' | 'column', ...children: Node[]): Node => ({ type: 'branch', dir, sizes: children.map(() => 100 / children.length), children });
+const THREE = split('row', group('p0'), split('column', group('p1'), group('p2')));
+
+/** The first screen of a layout is `''`; each other one keeps the id it was saved with. */
+const card = (page: Page, id: string) => page.locator(id === '' ? '#platform-main' : `#platform-side-${id}`);
+const dock = (page: Page) => page.locator('[data-pane-dock]');
+const paneTab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
+const loaded = (area: Locator) => expect(area.locator('[aria-busy="true"]')).toHaveCount(0);
+const box = async (area: Locator) => (await area.boundingBox())!;
+const heading = (page: Page, id: string) => card(page, id).getByRole('heading', { level: 2 }).first();
+
+/** Stores a layout of `count` screens and opens it from «탭 배치», as a second tab. */
+async function open(page: Page, count: number, tree: Node, menus = MENUS) {
+  const panes = Array.from({ length: count }, (_, i) => ({
+    id: `p${i}`, previous: null,
+    screen: { menuId: menus[i % menus.length], params: {}, query: `?v=1&scopeId=MEM&roomNames=${i % 4 < 2 ? 'PHOTO' : 'ETCH'}&${PERIOD}` },
+  }));
+  await page.addInitScript(board => { if (!localStorage.getItem('platform:board:v2:engineer')) localStorage.setItem('platform:board:v2:engineer', board); },
+    JSON.stringify({ v: count > 4 ? 3 : 2, activeSheetId: 's1', sheets: [{ id: 's1', name: '점검 배치', panes, selectedPaneId: 'p0', tree }] }));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(PRODUCTIVITY);
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await page.getByRole('button', { name: /^탭 배치 저장 및 열기/ }).click();
+  await page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true }).getByRole('button', { name: /^점검 배치,.*새 탭에서 열기$/ }).click();
+  await expect(paneTab(page, 'p1')).toBeAttached();
+  await loaded(page.locator('#platform-main'));
+  await loaded(page.locator('[data-side-screen]:not([hidden])').first());
+}
+
+/** Marks the elements of the panes, so that a later look tells whether they are the same ones. */
+const remember = (page: Page, ids: string[]) => page.evaluate(names => {
+  for (const name of names) (document.getElementById(name) as HTMLElement & { wasHere?: boolean }).wasHere = true;
+}, ids.map(id => (id === '' ? 'platform-main' : `platform-side-${id}`)));
+const same = (page: Page, id: string) => card(page, id).evaluate(element => (element as HTMLElement & { wasHere?: boolean }).wasHere === true);
+
+/** What scrolls in a side card, and where it is. */
+const scroller = (page: Page, id: string) => card(page, id).locator('[data-side-scroll]');
+const topOf = (page: Page, id: string) => scroller(page, id).evaluate(element => element.scrollTop);
+async function scrollTo(page: Page, id: string, value: number) {
+  await loaded(card(page, id));
+  await expect.poll(() => scroller(page, id).evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThanOrEqual(value);
+  await expect(async () => {
+    await scroller(page, id).evaluate((element, to) => { element.scrollTop = to; }, value);
+    await page.waitForTimeout(300);
+    expect(await topOf(page, id)).toBe(value);
+  }).toPass();
+}
+
+test('저장한 화면 셋이 저장한 자리에 카드로 놓이고, 한 화면을 닫고 뒤로 가도 남은 화면은 그대로이며 스크롤을 지킨다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE);
+  await expect(heading(page, 'p1')).toBeVisible();
+  await expect(heading(page, 'p2')).toBeVisible();
+  const [first, upper, lower] = [await box(card(page, '')), await box(card(page, 'p1')), await box(card(page, 'p2'))];
+  expect(first.x + first.width).toBeLessThan(upper.x);
+  expect(Math.abs(first.width - upper.width)).toBeLessThanOrEqual(2);
+  expect(upper.y + upper.height).toBeLessThan(lower.y);
+  expect(Math.abs(upper.x - lower.x)).toBeLessThanOrEqual(1);
+  // Every condition of a head is either whole on its line or behind «+N»: no chip is cut at the end of the room for them.
+  await expect.poll(() => page.locator('[data-context-chip-lane]').evaluateAll(lanes => lanes.map(lane => {
+    const end = lane.getBoundingClientRect().right;
+    return [...lane.lastElementChild!.children].every(chip => chip.getBoundingClientRect().right <= end + 1);
+  }))).toEqual([true, true, true]);
+  await evidence(page, testInfo, '화면 셋');
+
+  await remember(page, ['', 'p1', 'p2']);
+  await scrollTo(page, 'p2', 120);
+  await card(page, 'p1').getByRole('button', { name: '옆 화면 닫기', exact: true }).click();
+  await expect(card(page, 'p1')).toHaveCount(0);
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(upper.height + lower.height - 2);
+  expect([await same(page, ''), await same(page, 'p2'), await topOf(page, 'p2')]).toEqual([true, true, 120]);
+
+  await page.goBack();
+  await expect(heading(page, 'p1')).toBeVisible();
+  await expect.poll(async () => Math.abs((await box(card(page, 'p1'))).y - upper.y)).toBeLessThanOrEqual(1);
+  expect([await same(page, ''), await same(page, 'p2'), await topOf(page, 'p2')]).toEqual([true, true, 120]);
+});
+
+/** The parts of the area that focus visits in turn until it leaves it, one entry for each part however many controls it has. */
+async function walk(page: Page, key: 'Tab' | 'Shift+Tab') {
+  const parts: string[] = [];
+  for (let press = 0; press < 400; press += 1) {
+    const part = await page.evaluate(() => {
+      const at = document.activeElement;
+      const pane = at?.closest('#platform-main, [data-side-screen]');
+      if (pane) return `화면 ${pane.getAttribute('data-side-screen') ?? 'p0'}`;
+      if (!at?.closest('[data-pane-dock]')) return null;
+      const tab = at.closest('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
+      return tab ? `탭 ${tab}` : at.getAttribute('role') === 'separator' ? '경계' : '동작';
+    });
+    if (part === null) return parts;
+    if (parts.at(-1) !== part) parts.push(part);
+    await page.keyboard.press(key);
+  }
+  throw new Error(`Focus did not leave the panes: ${parts.join(' → ')}`);
+}
+
+test('Tab은 칸의 탭, 그 화면, 다음 칸 순서로 지나 영역을 떠나고, Shift+Tab은 거꾸로 지난다', async ({ page }) => {
+  await open(page, 4, split('row', group('p0'), split('column', group('p1', 'p3'), group('p2'))));
+  await loaded(card(page, 'p1'));
+  await loaded(card(page, 'p2'));
+  const order = (parts: string[]) => parts.filter(part => part.startsWith('탭') || part.startsWith('화면'));
+  await paneTab(page, 'p0').focus();
+  expect(order(await walk(page, 'Tab'))).toEqual(['탭 p0', '화면 p0', '탭 p1', '화면 p1', '탭 p2', '화면 p2']);
+
+  await card(page, 'p2').getByRole('button', { name: '옆 화면 닫기', exact: true }).focus();
+  expect(order(await walk(page, 'Shift+Tab'))).toEqual(['화면 p2', '탭 p2', '화면 p1', '탭 p1', '화면 p0', '탭 p0']);
+});
+
+test('칸을 최대화하면 영역을 혼자 쓰고, Esc와 단추가 되돌리며 포커스는 최대화 단추로 돌아온다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE);
+  const area = await box(dock(page));
+  const before = await box(card(page, 'p1'));
+  const maximize = card(page, 'p1').locator('[data-pane-maximize]');
+  for (const end of ['Escape', 'button'] as const) {
+    await maximize.click();
+    await expect.poll(async () => (await box(card(page, 'p1'))).width).toBeGreaterThan(area.width - 20);
+    await expect(card(page, '')).toHaveAttribute('inert', '');
+    await expect(card(page, 'p2')).toHaveAttribute('inert', '');
+    if (end === 'Escape') await evidence(page, testInfo, '최대화한 칸');
+    if (end === 'Escape') await page.keyboard.press('Escape');
+    else await card(page, 'p1').locator('[data-pane-maximize]').click();
+    await expect.poll(async () => (await box(card(page, 'p1'))).width).toBe(before.width);
+    await expect(maximize).toBeFocused();
+  }
+});
+
+test('바닥 가까이 스크롤한 칸을 최대화했다 되돌려도 스크롤 자리가 돌아오고, 최대화 중 스크롤하면 그 자리가 남는다', async ({ page }) => {
+  await open(page, 3, THREE);
+  await loaded(card(page, 'p2'));
+  const overflow = () => scroller(page, 'p2').evaluate(el => el.scrollHeight - el.clientHeight);
+  // Its content comes in parts after the first ones are drawn.
+  await expect.poll(overflow).toBeGreaterThan(80);
+  const maxBefore = await overflow();
+  await scrollTo(page, 'p2', maxBefore);
+  const maximize = card(page, 'p2').locator('[data-pane-maximize]');
+  await maximize.click();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(600);
+  await maximize.click();
+  await expect.poll(() => topOf(page, 'p2')).toBeGreaterThanOrEqual(maxBefore - 2);
+
+  await maximize.click();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(600);
+  await scroller(page, 'p2').evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    el.scrollTop = 40;
+  });
+  await maximize.click();
+  await expect.poll(() => topOf(page, 'p2')).toBe(40);
+});
+
+test('도크 탭에서 Delete로 닫아 두 화면이 되면 포커스가 body로 떨어지지 않고 남은 이웃 칸으로 간다', async ({ page }) => {
+  await open(page, 3, THREE);
+  await loaded(card(page, 'p2'));
+  await paneTab(page, 'p2').focus();
+  await page.keyboard.press('Delete');
+  await expect(dock(page)).toHaveCount(0);
+  await expect(card(page, 'p1')).toBeFocused();
+});
+
+test('탭을 다른 칸으로 끌어 옮겨도 화면은 같은 요소이고, 놓을 자리가 카드 위에 보인다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE);
+  await loaded(card(page, 'p2'));
+  await remember(page, ['', 'p1', 'p2']);
+  const [from, to] = [await box(paneTab(page, 'p2').locator('[data-dock-grip-icon]')), await box(card(page, 'p1'))];
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 40, from.y + 30, { steps: 5 });
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 10 });
+  await evidence(page, testInfo, '끄는 중');
+  await page.mouse.up();
+  await expect(card(page, 'p1')).toHaveAttribute('inert', '');
+  await expect(card(page, 'p2')).toBeVisible();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(to.height * 1.5);
+  await evidence(page, testInfo, '한 칸에 묶은 두 화면');
+
+  await paneTab(page, 'p1').click();
+  await expect(card(page, 'p1')).toBeVisible();
+  await expect(card(page, 'p2')).toBeHidden();
+  expect(await Promise.all(['', 'p1', 'p2'].map(id => same(page, id)))).toEqual([true, true, true]);
+});
+
+test('화면 여덟을 네 칸에 나눠 놓고, 뒤에 있던 화면은 탭을 고르면 그 자리에 나온다', async ({ page }, testInfo) => {
+  await open(page, 8, split('row', split('column', group('p0', 'p4'), group('p2', 'p6')), split('column', group('p1', 'p5'), group('p3', 'p7'))));
+  await expect(page.locator('[data-side-screen]')).toHaveCount(7);
+  await expect(page.locator('[data-side-screen]:not([hidden])')).toHaveCount(3);
+  await evidence(page, testInfo, '화면 여덟');
+  const place = await box(card(page, 'p3'));
+  await paneTab(page, 'p7').click();
+  await expect(heading(page, 'p7')).toBeVisible();
+  await expect(card(page, 'p3')).toBeHidden();
+  expect(await box(card(page, 'p7'))).toEqual(place);
+});
+
+test('창이 좁으면 화면이 한 칸에 탭으로 모이고, 넓히면 저장한 자리로 돌아온다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE);
+  const wide = await box(card(page, 'p2'));
+  await page.setViewportSize({ width: 740, height: 900 });
+  await expect(dock(page).getByRole('tablist')).toHaveCount(1);
+  await expect(page.locator('#platform-main:not([hidden]), [data-side-screen]:not([hidden])')).toHaveCount(1);
+  await evidence(page, testInfo, '좁은 창');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(dock(page).getByRole('tablist')).toHaveCount(3);
+  await expect.poll(async () => box(card(page, 'p2'))).toEqual(wide);
+});
+
+test('칸의 손잡이는 머리의 글자와 컨트롤을 가리지 않고, 최대화와 닫기 단추는 한 줄에 있다', async ({ page }, testInfo) => {
+  await open(page, 3, THREE, ['productivity-overview', 'cycle-time', 'equipment-master']);
+  await loaded(card(page, 'p2'));
+  await paneTab(page, 'p2').press('Tab');
+  await page.keyboard.press('Shift+Tab');
+  await expect(paneTab(page, 'p2')).toBeFocused();
+  await evidence(page, testInfo, '두 가지 머리');
+  for (const id of ['p1', 'p2']) {
+    const grip = await box(paneTab(page, id).locator('[data-dock-grip-icon]'));
+    const covered = await card(page, id).evaluate((element, right) => {
+      const top = element.getBoundingClientRect().top;
+      return [...element.querySelectorAll('button, a, h2')].flatMap(control => {
+        const at = control.getBoundingClientRect();
+        return at.width > 1 && at.top < top + 50 && at.left < right && !control.closest('[inert]') ? [control.textContent] : [];
+      });
+    }, grip.x + grip.width);
+    expect(covered, id).toEqual([]);
+    const [maximize, close] = [await box(card(page, id).locator('[data-pane-maximize]')), await box(card(page, id).getByRole('button', { name: '옆 화면 닫기', exact: true }))];
+    expect(Math.abs(maximize.y + maximize.height / 2 - close.y - close.height / 2), id).toBeLessThanOrEqual(1);
+    expect(maximize.x + maximize.width, id).toBeLessThanOrEqual(close.x);
+  }
+});

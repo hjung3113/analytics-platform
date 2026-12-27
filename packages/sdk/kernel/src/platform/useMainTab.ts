@@ -21,7 +21,8 @@ export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
  */
 export function useTabKey(): string {
   const tabs = useContext(MainTabContext);
-  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
+  const read = tabs?.screenKey ?? noTab;
+  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
 }
 
 const NO_TAB = { key: '', id: '' };
@@ -29,7 +30,8 @@ const NO_TAB = { key: '', id: '' };
 export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
   const tabs = useContext(MainTabContext);
   const key = useTabKey();
-  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  const readId = tabs?.tab ?? noTab;
+  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, readId, readId);
   return paneId === null ? { key, id } : NO_TAB;
 }
 
@@ -90,5 +92,9 @@ export function useMainTabOptional() {
     }
     return tabs.writeSide(screenKey, { do: 'open', over: firstId, screen }, { kind: 'navigate', replace, onWritten, opens: !replace });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide };
+  const closeSide = useCallback((id: string, { replace, onWritten }: SideWriteOptions = {}) => {
+    if (!tabs) return false;
+    return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
+  }, [tabs, screenKey]);
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide, closeSide };
 }

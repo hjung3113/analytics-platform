@@ -214,6 +214,8 @@ export type Plan =
     scroll: boolean;
     /** Whether this write is a confirmed leave whose accepted destination gives up hidden tab work. */
     giveUp?: boolean;
+    /** Asked once the calls are done: a push that the browser dropped wrote nothing, so there is no `onWritten`. */
+    dropped?: (written: BrowserEntry) => boolean;
     /** Asked once the calls are done: `same` also for a push that the browser dropped. */
     shows: (written: BrowserEntry) => Shows;
     nextEntry: (written: BrowserEntry, env: WrittenEnvironment) => Acceptance;
@@ -262,8 +264,9 @@ function planPosition(entry: MainAddressEntry, { browser, stamping, here, hereSe
   }) };
 }
 /** A write of the first screen and one of the side screen are judged alike. Only the entry's number tells a dropped push: a boundary without entry state numbers none, so each push counts there. */
-function showsAfter({ how, options }: WriteRequest, { idx }: PushedPosition) {
-  return ({ state }: BrowserEntry): Shows => (how === 'push' && readHistoryIdx(state) !== idx ? 'same' : SHOWS[options.kind]);
+const isDropped = ({ how }: WriteRequest, { idx }: PushedPosition, { state }: BrowserEntry) => how === 'push' && readHistoryIdx(state) !== idx;
+function showsAfter(request: WriteRequest, position: PushedPosition) {
+  return (written: BrowserEntry): Shows => (isDropped(request, position, written) ? 'same' : SHOWS[request.options.kind]);
 }
 const numbered = (state: unknown, { idx, seg }: PushedPosition, stamping: boolean) => (stamping && idx !== null ? withHistoryIdx(state, idx, seg) : state);
 
@@ -287,9 +290,13 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     const state = withTabStamp(declaresHidden ? withHiddenState(null, hidden) : undefined, stamp && { ...stamp, ...(step !== undefined && { step }) });
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
+  const dropped = (written: BrowserEntry) => stamping && isDropped(request, position, written);
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, scroll: false, ...(giveUp && { giveUp }), shows: showsAfter(request, position),
-    nextEntry: () => ({ entry: { ...entry, ...position }, memos: [], move: { kind: 'stamp' } }),
+    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: showsAfter(request, position),
+    // The number is the one of the entry the browser is on: a number ahead of it would make the next Forward look like no move, and no input would be asked about.
+    nextEntry: written => ({
+      entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp' },
+    }),
   };
 }
 
@@ -386,12 +393,15 @@ function planWritten(
   const sameArrival = options.kind === 'address-open' || rePresents;
   if (sameArrival) traversal = arrival.traversal;
   const resumed = target.changes === 'tab' || (sameArrival && arrival.resumed);
+  const picked = options.myMenuPick?.kind === 'arrival' || (sameArrival && arrival.picked);
   const continues = options.kind !== 'failed-pop' && !target.changes && !target.tabChanged && continuesVisit(from, to, arrival.url, url);
   const visitKey = continues ? arrival.visitKey : env.generation;
 
   const next = {
     entry: { idx, seg, arrival: {
-      url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal, ...(resumed && { resumed }),
+      url, hidden: target.hidden, rewrite: false, generation: env.generation, visitKey, origin, traversal,
+      ...(resumed && { resumed }),
+      ...(picked && { picked }),
       shareNotice: shareNotice?.pathname === pathname(url) ? shareNotice : undefined,
     } },
     memos,

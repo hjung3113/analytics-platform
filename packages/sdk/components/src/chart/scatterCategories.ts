@@ -18,7 +18,7 @@ import { distinctStatuses, statusBacking, statusBorderColor, statusFill, statusG
 import { CHART_BAND_OPACITY, chartSegmentedBoundsTheme, chartTheme, token } from './EChart';
 import { QUIET_SCATTER } from './scatterDensity';
 import { helperSeriesId } from './helperSeriesId';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 
 const DEFAULT_JITTER = 0.6;
 const MAX_JITTER = 0.9;
@@ -127,7 +127,7 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     return key === undefined ? undefined : pointByRowKey.get(key);
   };
   const statuses = distinctStatuses(points.map(point => point.status));
-  const m = (key: keyof typeof COMPONENTS_MESSAGES) => formatText(COMPONENTS_MESSAGES[key], lang);
+  const m = (key: keyof typeof CHART_MESSAGES) => formatText(CHART_MESSAGES[key], lang);
   const labels = boundLabelsOf(categories?.boundLabels, lang);
   const color = chartSegmentedBoundsTheme().lineStyle.color;
   const formatBound = (value: number) => referenceText(value, lang);
@@ -176,9 +176,9 @@ export function scatterExtras(spec: ScatterSpec, lang: Lang, unit: string, proje
     return detail.join(' · ');
   };
   const rows = base.rows.map((row, i) => ({ ...row, label: [row.label, pointDetails(itemAt(accepted, i))].filter(Boolean).join(' · ') }));
-  const summary = cells ? formatText(COMPONENTS_MESSAGES.chartScatterCategorySummary, lang, {
+  const summary = cells ? formatText(CHART_MESSAGES.chartScatterCategorySummary, lang, {
     total: points.length, unknown: points.filter(point => point.y === null).length,
-    legend: quiet ? formatText(COMPONENTS_MESSAGES.chartScatterGroupCount, lang, { count: base.legend.length }) : base.legend.map(item => item.label).join(', '), xLabel: spec.xLabel, yLabel: withUnit(spec.yLabel, unit),
+    legend: quiet ? formatText(CHART_MESSAGES.chartScatterGroupCount, lang, { count: base.legend.length }) : base.legend.map(item => item.label).join(', '), xLabel: spec.xLabel, yLabel: withUnit(spec.yLabel, unit),
   }) : base.summary;
   const statusOutlines = base.seriesKeys.flatMap((keys, groupIndex) => {
     const data = keys.flatMap(key => {

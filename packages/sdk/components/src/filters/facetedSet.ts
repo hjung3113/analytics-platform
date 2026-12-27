@@ -179,6 +179,9 @@ export function applyFacetedRuleGesture(
       const nextPicks = previousPicks.includes(gesture.value)
         ? previousPicks.filter(value => value !== gesture.value)
         : [...previousPicks, gesture.value];
+      if (nextPicks.length === 0 && defaultSelection === 'none') {
+        return omitFacet(rule, gesture.facet);
+      }
       return collapseCompleteFacet(index, rule, gesture.facet, previousPicks, nextPicks);
     }
     case 'add': {

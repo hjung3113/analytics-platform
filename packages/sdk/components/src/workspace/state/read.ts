@@ -4,9 +4,9 @@ import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
-import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
+import { allocateStackRows, fitRows, presetEnteringWeights } from './rows';
 import { reconcileStage } from './stage';
-import { agreesWithLayout, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
+import { agreesWithLayout, carryRaised, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
@@ -37,8 +37,14 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
     layout: mode === 'stack' ? { mode: 'stack', rows: fitRows(root) } : { mode: 'fit', root },
     ...(spec.features?.corners ? { shell: { align: spec.features.corners } } : {}),
   };
-  const stage = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { ...ctx, viewport: null });
-  return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
+  const stage = reconcileStage(raw, { ...ctx, viewport: null }, undefined, { origin: 'entry' });
+  return allocatePresetRows(stage, ctx);
+}
+
+/** Staging can add rows the preset never placed. Those start at their own heights. */
+export function allocatePresetRows(stage: WorkspaceState, ctx: Ctx): WorkspaceState {
+  const waiting = presetEnteringWeights(stage, ctx.spec) !== undefined;
+  return carryRaised(stage, allocateStackRows(stage, ctx, { waiting }), ctx, waiting);
 }
 
 /**
@@ -57,12 +63,14 @@ function withOwnWhole(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceStat
 /** `seen` is the layout the user was reading, when the caller has already taken panels out of `state`. */
 export function normalizeWorkspace(
   input: WorkspaceState,
-  ctx: Ctx,
+  given: Ctx,
   origin: RowHeightOrigin = 'live',
   seen?: Layout,
+  edited = false,
 ): WorkspaceState {
-  const { spec } = ctx;
-  const state = withoutDroppedPutAway(origin === 'stored' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
+  const { spec } = given;
+  const ctx: Ctx = origin === 'live' ? { ...given, before: given.before ?? { layout: seen ?? input.layout, rowMinimum: spec.rowMinimum } } : given;
+  const state = withoutDroppedPutAway(origin === 'stored' || origin === 'opened' || (spec.awayIds && input.hiddenLayout) ? withOwnWhole(input, spec) : input, spec);
   const preset = presetOf(spec, state.preset)?.id ?? spec.initialPreset;
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
@@ -81,7 +89,7 @@ export function normalizeWorkspace(
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, origin), spec);
+  const staged = withOwnFronts(reconcileStage(repaired, ctx, known, { origin, edited }), spec);
   // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
   // of its group left here. Otherwise the user's tab stays.
   const front = locatePanel(seen ?? layout, spec.primaryId)?.group.active;
@@ -104,10 +112,10 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
-export function restoreWorkspace(input: unknown, ctx: Ctx): { state: WorkspaceState; hasStoredState: boolean } {
+export function restoreWorkspace(input: unknown, ctx: Ctx, origin: 'stored' | 'opened' = 'stored'): { state: WorkspaceState; hasStoredState: boolean } {
   const saved = parseStoredWorkspace(input, ctx);
   if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
-  return { state: normalizeWorkspace(saved, ctx, 'stored'), hasStoredState: true };
+  return { state: normalizeWorkspace(saved, ctx, origin), hasStoredState: true };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {

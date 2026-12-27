@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FreeNode, StackRow } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { readWorkspace } from '../read';
+import { openScope } from '../scope';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readRawRecord, writeRawBaseRecord } from './seedStorage';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -34,8 +35,8 @@ function stage(state: WorkspaceState, ids: string[], declarations?: Partial<Work
   const storage = { getItem: (key: string) => wire.get(key) ?? null, setItem: (key: string, value: string) => { wire.set(key, value); } };
   writeRawBaseRecord(storage, keys, state);
   const live = applyCommand(state, { type: 'stage' }, ctx);
-  const stored = readWorkspace(readRawRecord(storage, keys), ctx.spec, ctx);
-  expect(stored).toEqual(live);
+  const stored = openScope(ctx, readRawRecord(storage, keys)).state;
+  expect(JSON.parse(JSON.stringify(stored))).toEqual(JSON.parse(JSON.stringify(live)));
   expect(applyCommand(live, { type: 'stage' }, ctx)).toEqual(live);
   return live;
 }

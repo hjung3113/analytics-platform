@@ -276,3 +276,10 @@ it('stacks the two screens without a splitter where a half would be too narrow',
   await open('live');
   expect([screen.queryByRole('separator', { name: '두 화면 너비 조절' }), main().parentElement!.classList.contains('flex-col')]).toEqual([null, true]);
 });
+
+it('draws the handle in the control border colour, which the frame of a card is too light for', async () => {
+  await mount();
+  await open('live');
+  const { classList } = screen.getByRole('separator', { name: '두 화면 너비 조절' }).querySelector('span')!;
+  expect(['bg-border-control', 'bg-border-pane'].map(name => classList.contains(name))).toEqual([true, false]);
+});

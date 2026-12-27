@@ -2,6 +2,7 @@ import { apiRequest } from '../../../lib/api/client';
 import { fetchEntityLinksByTarget } from '../../../lib/api/entity-links';
 import { apiPath, withRequestedId } from '../../../lib/api/path';
 import { ApiError, ApiParseError } from '../../../lib/api/types';
+import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
 import { type VocDetailResult, vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
 import type {
   EntityLinkDto,
@@ -82,7 +83,7 @@ export function useFindingEvidenceVocs(findingId: string): FindingEvidenceVocsRe
   const vocQueries = useQueries({
     queries: allowedVocIds.map((vocId) => ({
       // Own key: useVocDetail caches the raw response under ['voc', id].
-      queryKey: ['voc', vocId, 'evidence-ref'] as const,
+      queryKey: ['voc', normalizeVocId(vocId), 'evidence-ref'] as const,
       queryFn: async ({ signal }: { signal: AbortSignal }) => {
         const res = await apiRequest(
           'GET',

@@ -260,14 +260,20 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
       const firstBody = r1.json<Record<string, { id: string }>>();
       expect(await countRows(table, voc.id)).toBe(1);
 
-      // Unchanged replay matches a fresh GET /vocs/:id detail read and adds no row.
+      // Unchanged replay matches a fresh GET /vocs/:id detail read except for review_postponed_at,
+      // which is carried only on GET /vocs/:id and omitted from write answers.
       const r2 = await postCommand(devCookie, path(voc.id), body, key);
       const freshDetail = await getVocDetail(devCookie, voc.id);
       expect(r2.statusCode).toBe(201);
       expect(freshDetail.statusCode).toBe(200);
       const r2Json = r2.json<Record<string, unknown>>();
       expect((r2Json[entryKey] as { id: string } | undefined)?.id).toBe(firstBody[entryKey]?.id);
-      expect(r2Json.voc).toEqual(freshDetail.json());
+      const freshDetailJson = freshDetail.json<Record<string, unknown>>();
+      const { review_postponed_at: _freshPostponedAt, ...freshDetailWithoutPostponed } =
+        freshDetailJson;
+      expect('review_postponed_at' in freshDetailJson).toBe(true);
+      expect('review_postponed_at' in (r2Json.voc as Record<string, unknown>)).toBe(false);
+      expect(r2Json.voc).toEqual(freshDetailWithoutPostponed);
       expect(await countRows(table, voc.id)).toBe(1);
 
       // Status changed after first run: mere state change does not refuse replay.
@@ -428,13 +434,20 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     const firstId = r1.json<{ reporter_reply: { id: string } }>().reporter_reply.id;
     expect(await countRows('voc.voc_reporter_replies', voc.id)).toBe(1);
 
-    // Unchanged replay matches a fresh GET /vocs/:id detail read.
+    // Unchanged replay matches a fresh GET /vocs/:id detail read except for review_postponed_at,
+    // which is carried only on GET /vocs/:id and omitted from write answers.
     const r2 = await postCommand(devReporterCookie, `/vocs/${voc.id}/reporter-replies`, body, key);
     const freshDetail = await getVocDetail(devReporterCookie, voc.id);
     expect(r2.statusCode).toBe(201);
     expect(freshDetail.statusCode).toBe(200);
     expect(r2.json<{ reporter_reply: { id: string } }>().reporter_reply.id).toBe(firstId);
-    expect(r2.json<{ voc: unknown }>().voc).toEqual(freshDetail.json());
+    const freshDetailJson = freshDetail.json<Record<string, unknown>>();
+    const { review_postponed_at: _freshPostponedAt, ...freshDetailWithoutPostponed } =
+      freshDetailJson;
+    const replayedVoc = r2.json<{ voc: Record<string, unknown> }>().voc;
+    expect('review_postponed_at' in freshDetailJson).toBe(true);
+    expect('review_postponed_at' in replayedVoc).toBe(false);
+    expect(replayedVoc).toEqual(freshDetailWithoutPostponed);
     expect(await countRows('voc.voc_reporter_replies', voc.id)).toBe(1);
 
     // Withdraw voc.triage while voc.read stays, and revoke findings.read.

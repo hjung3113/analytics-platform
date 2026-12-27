@@ -1,25 +1,34 @@
-import { useSavedViewTableState } from '@ap/kernel/host';
-import { useMemo } from 'react';
+import { useSavedViewTableState, type SavedViewTableStateResult } from '@ap/kernel/host';
+import { useCallback, useMemo } from 'react';
 import type { StoredColumnGroups, TableViewState } from '@ap/contracts';
 import { columnGroupBasis, type ColumnGroups } from './columnGroups';
 import { materializeColumnGroups } from './columnGroupEdits';
 
-/** Mounted only for editable tables. The snapshot written to preferences contains only effective, known membership. */
-export function SavedTableState({ preferenceKey, columns, declared, groups, apply, ready, edit }: {
-  preferenceKey: string; columns: { id: string; columnGroup?: readonly string[] }[]; declared: ColumnGroups | undefined;
-  groups: StoredColumnGroups | undefined; apply: (groups: StoredColumnGroups | undefined) => void; ready: boolean; edit: object | undefined;
-}) {
+/** Derives shown column groups from the tab's active opening (or personal preferences in P) and registers the table slot (#4826). */
+export function useSavedTableState({ preferenceKey, columns, declared, groups, ready, edit, active }: {
+  preferenceKey: string;
+  columns: { id: string; columnGroup?: readonly string[] }[];
+  declared: ColumnGroups | undefined;
+  groups: StoredColumnGroups | undefined;
+  ready: boolean;
+  edit: object | undefined;
+  active: boolean;
+}): SavedViewTableStateResult {
   const basis = useMemo(() => columnGroupBasis(columns, declared), [columns, declared]);
-  const current = useMemo(() => groups?.basis === basis ? materializeColumnGroups(columns, declared, groups) : undefined, [columns, declared, groups, basis]);
-  const value = useMemo(() => current === undefined ? {} : { groups: current }, [current]);
-  const project = (entry: TableViewState): TableViewState => entry.groups === undefined ? {} : { groups: materializeColumnGroups(columns, declared, entry.groups) };
-  useSavedViewTableState(preferenceKey, {
-    value, basis, ready, edit, project,
-    apply(entry) {
-      if (entry.groups && entry.groups.basis !== basis) return;
-      const next = project(entry).groups;
-      if (JSON.stringify(current) !== JSON.stringify(next)) apply(next);
-    },
+  const personal = useMemo<TableViewState>(() => {
+    const current = groups?.basis === basis ? materializeColumnGroups(columns, declared, groups) : undefined;
+    return current === undefined ? {} : { groups: current };
+  }, [columns, declared, groups, basis]);
+  const project = useCallback(
+    (entry: TableViewState): TableViewState => (entry.groups === undefined ? {} : { groups: materializeColumnGroups(columns, declared, entry.groups) }),
+    [columns, declared],
+  );
+  return useSavedViewTableState(preferenceKey, {
+    personal,
+    personalReady: ready,
+    personalEdit: edit,
+    basis,
+    project,
+    active,
   });
-  return null;
 }

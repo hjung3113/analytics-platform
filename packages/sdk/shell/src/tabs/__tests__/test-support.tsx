@@ -36,14 +36,19 @@ export let recent: ReturnType<typeof useRecentScreens>;
 function Probe() { host = useHostPlatform(); main = useMainTab(); recent = useRecentScreens(); return null; }
 export const session = testSession(['platform:view']);
 export const otherPerson = { ...session, user: { ...session.user, id: 'another-person' } };
-export const app = (person = session) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person })} registry={registry} mainTabs><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider></StrictMode>;
+/** The errors that the app put on record. */
+export const reported = vi.fn(async () => ({ accepted: true }));
+const listeners = new Set<() => void>();
+/** The server says that its data changed. */
+export const publish = () => { act(() => { for (const listener of listeners) listener(); }); };
+export const app = (person = session) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person, reportClientError: reported, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={registry} mainTabs><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider></StrictMode>;
 export const mount = () => render(app());
 export const start = async (address: string) => { window.history.replaceState(null, '', address); const view = mount(); await screen.findAllByRole('heading', { level: 1 }); return view; };
 /** Also while a question covers the page and hides it from the accessibility tree. */
 export const strip = () => screen.queryByRole('tablist', { name: '열린 탭', hidden: true });
 export const cards = () => (strip() ? within(strip()!).getAllByRole('tab', { hidden: true }) : []);
 /** A full name ends with the period its screen shows. */
-export const withoutPeriod = (name: string | null) => name?.split(' · ')[0];
+export const withoutPeriod = (name: string | null) => name?.replace(/ · .*?(?=( \(\d+\))?$)/, '');
 export const names = () => cards().map(tab => (tab.getAttribute('aria-selected') === 'true' ? '*' : '') + tab.textContent);
 export const card = (name: string) => cards().find(tab => tab.textContent === name)!;
 export const title = () => screen.getByRole('main').querySelector('h1')?.textContent;
@@ -60,6 +65,7 @@ export const stored = () => (JSON.parse(sessionStorage.getItem(liveTabsKey(`${wi
 
 /** One tab and empty storage, until the function it gives is called. */
 export function setUpTabsApp() {
+  reported.mockClear();
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('innerWidth', 1440);

@@ -1,8 +1,9 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
+import { groupsOf, reconcileSelection } from '../board/boardDockTree';
+import { boardVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
-import { linkOf, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
-import { hasRemoved, listNow, needsBoard, openTabOf, type HasMenu, type TabsState } from './tabMoves';
+import { dockSheetOf, linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
+import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsState } from './tabMoves';
 
 /**
  * Saved layouts (#4523): a layout is a sheet of the saved Board, and a tab is linked to the one it was opened from or saved as (`LayoutLink`). This file
@@ -22,7 +23,7 @@ export type LayoutAction =
   | { do: 'undo'; step: LayoutUndo };
 /**
  * Why nothing was written. `needs-name`: the tab has no layout to save over. `conflict`: another window, or the board, changed the layout since the tab saw
- * it. `changed`: the same for an undo. `removed`: the layout has a screen whose menu the app no longer has, which a save over it would drop. `gone`: the
+ * it. `changed`: the same for an undo. `removed`: the layout has a screen whose menu the app no longer has, which the tab does not show and a save over it would drop. `gone`: the
  * sheet is no longer there. `nothing`: no menu is shown.
  */
 type Refusal = 'unchanged' | 'nothing' | 'needs-name' | 'blank' | 'duplicate' | 'full' | 'conflict' | 'removed' | 'gone' | 'changed';
@@ -37,7 +38,10 @@ const isStill = (board: Board, after: Sheet) => {
   const now = sheetIn(board, after.id);
   return now !== undefined && sameSheet(selectedAs(now, after), after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
 };
-const replaced = (board: Board, next: Sheet): Board => ({ ...board, sheets: board.sheets.map(sheet => (sheet.id === next.id ? next : sheet)) });
+const replaced = (board: Board, next: Sheet): Board => {
+  const sheets = board.sheets.map(sheet => (sheet.id === next.id ? next : sheet));
+  return { ...board, v: boardVersionFor(sheets), sheets };
+};
 
 /** The layout of an open tab; null without a link and when the sheet is gone. `elsewhere`: it is neither what the tab saw nor what the tab shows. */
 export function layoutOfTab(tabs: LiveTabs, id: string, board: Board): { sheet: Sheet; changed: boolean; elsewhere: boolean } | null {
@@ -45,25 +49,52 @@ export function layoutOfTab(tabs: LiveTabs, id: string, board: Board): { sheet: 
   const [tab, sheet] = [sheetIn(tabs.board, id), sheetIn(board, link?.sheet)];
   if (!link || !tab || !sheet) return null;
   const saved = projectionOf(sheet);
-  const changed = !sameProjection(saved, projectionOf(tab));
+  const changed = !sameProjection(saved, tabProjection(tab));
   return { sheet, changed, elsewhere: changed && !sameProjection(saved, link.seen) };
 }
 
-/** `before` with what the tab shows. The rest is only the board's and stays: its arrangement, unless the tab has another width or number of screens, and what each pane showed before. */
-function overwritten(before: Sheet, seen: Projection): Sheet {
+function mergeSlot(pane: PaneSlot, screen: PaneScreen, slot: PaneSlot | undefined): PaneSlot {
+  if (slot?.screen && samePane(slot.screen, screen)) return { ...pane, screen: slot.screen, previous: slot.previous };
+  return { ...pane, screen, previous: slot?.screen && slot.screen.menuId !== screen.menuId ? slot.screen : slot?.previous ?? null };
+}
+
+/** The ids of the panes that hold a screen, in the order the arrangement draws them. */
+const placesOf = ({ panes, tree }: Sheet) => groupsOf(tree).flatMap(group => group.panes).filter(id => panes.some(pane => pane.id === id && pane.screen)).join('\n');
+
+/** `before` with what the tab shows. One screen and a plain pair go into the stored panes by their order, any other arrangement by pane id. A stored empty pane stays only while the arrangement is unchanged. */
+function overwritten(before: Sheet, shown: Sheet, seen: Projection): Sheet {
   const was = projectionOf(before);
-  const kept = before.panes.filter(({ screen }) => screen);
-  const fits = was.screens.length === seen.screens.length && was.share === seen.share;
-  const after = fits ? before : sheetOf(seen, before.id, before.name);
-  let at = 0;
-  const selected = kept.findIndex(({ id }) => id === before.selectedPaneId);
-  return { ...after, selectedPaneId: fits ? before.selectedPaneId : after.panes.at(Math.max(selected, 0))?.id ?? after.selectedPaneId, panes: after.panes.map(pane => {
-    if (fits && !pane.screen) return pane;
-    const [screen, slot] = [seen.screens[at], kept.at(at)];
-    at += 1;
-    if (slot?.screen && samePane(slot.screen, screen)) return { ...pane, screen: slot.screen, previous: slot.previous };
-    return { ...pane, screen, previous: slot?.screen && slot.screen.menuId !== screen.menuId ? slot.screen : slot?.previous ?? null };
-  }) };
+  if (!was.tree && !seen.tree && dockSheetOf(before) === null && dockSheetOf(shown) === null) {
+    const kept = before.panes.filter(({ screen }) => screen);
+    const fits = was.screens.length === seen.screens.length && was.share === seen.share;
+    const after = fits ? before : sheetFromTab(shown, before.id, before.name);
+    let at = 0;
+    const selected = kept.findIndex(({ id }) => id === before.selectedPaneId);
+    return { ...after, selectedPaneId: fits ? before.selectedPaneId : after.panes.at(Math.max(selected, 0))?.id ?? after.selectedPaneId, panes: after.panes.map(pane => {
+      if (fits && !pane.screen) return pane;
+      const [screen, slot] = [seen.screens[at], kept.at(at)];
+      at += 1;
+      return mergeSlot(pane, screen, slot);
+    }) };
+  }
+
+  // The trees name panes by number, so the panes' ids say whether each one still has its place.
+  const next = sheetFromTab(shown, before.id, before.name);
+  if (sameTree(was.tree, seen.tree) && was.share === seen.share && placesOf(before) === placesOf(next)) {
+    const byId = new Map(next.panes.map(({ id, screen }) => [id, screen]));
+    return { ...before, panes: before.panes.map(pane => {
+      const screen = byId.get(pane.id);
+      return screen ? mergeSlot(pane, screen, pane) : pane;
+    }) };
+  }
+
+  const beforeById = new Map(before.panes.map(p => [p.id, p]));
+  const selectedPaneId = next.panes.some(p => p.id === before.selectedPaneId) ? before.selectedPaneId : next.panes[0].id;
+  return reconcileSelection({
+    ...next,
+    selectedPaneId,
+    panes: next.panes.map(pane => (pane.screen ? mergeSlot(pane, pane.screen, beforeById.get(pane.id)) : pane)),
+  });
 }
 
 function planSave(board: Board, state: TabsState, name: string | null, hasMenu: HasMenu): Change | Refusal {
@@ -71,24 +102,25 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
   const now = listNow(state);
   const shown = sheetIn(now.board, tab);
   if (!shown || screens.length === 0) return 'nothing';
-  const seen = projectionOf(shown);
+  const seen = tabProjection(shown);
   const link = linkOf(now, tab);
   const linked = (sheet: string): LayoutAnswer['list'] => held => withLink(held ?? now, tab, { sheet, seen });
   if (name === null) {
     const layout = layoutOfTab(now, tab, board);
     if (!link || !layout) return 'needs-name';
     if (!layout.changed) return 'unchanged';
-    if (hasRemoved(projectionOf(layout.sheet).screens, hasMenu)) return 'removed';
+    if (removedBeyond(projectionOf(layout.sheet).screens, seen.screens, hasMenu)) return 'removed';
     if (layout.elsewhere) return 'conflict';
     const { sheet: before } = layout;
-    const after = overwritten(before, seen);
+    const after = overwritten(before, shown, seen);
     return { board: replaced(board, after), list: linked(after.id), undo: { of: 'save', tab, link, before, after } };
   }
   if (name.trim() === '') return 'blank';
   if (named(board.sheets, name).length > 0) return 'duplicate';
   if (board.sheets.length >= MAX_SHEETS) return 'full';
-  const after = sheetOf(seen, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
-  return { board: { ...board, sheets: [...board.sheets, after] }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
+  const after = sheetFromTab(shown, newSheet('', new Set(board.sheets.map(({ id }) => id))).id, name.trim());
+  const sheets = [...board.sheets, after];
+  return { board: { ...board, v: boardVersionFor(sheets), sheets }, list: linked(after.id), undo: { of: 'save-as', tab, link: link ?? null, after } };
 }
 
 function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refusal {
@@ -149,14 +181,14 @@ export function changeLayouts({ userId, ...place }: Place & { userId: string }, 
   return typeof plan === 'string' ? refused(plan) : { answer: 'saved', list: plan.list ?? (held => held), undo: plan.undo ?? null };
 }
 
-/** `tab`: the open tab linked to it, and whether that one is `changed`. `opens`: on the board where a tab cannot show it whole (`needsBoard`). `removed`: one of its screens is of a menu that is gone. */
-export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: 'tab' | 'board'; removed: boolean };
+/** `tab`: the open tab linked to it, and whether that one is `changed`. `removed`: one of its screens is of a menu that is gone; `opens`: another one is not, so it can be opened. */
+export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: boolean; removed: boolean };
 /** The layouts of the Board in its order. A sheet without a screen is none. */
 export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
   const { screens } = projectionOf(sheet);
   if (screens.length === 0) return [];
-  const tab = tabs && openTabOf(tabs, sheet.id, hasMenu);
-  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: needsBoard(screens, hasMenu) ? 'board' : 'tab', removed: hasRemoved(screens, hasMenu) };
+  const tab = tabs && openTabOf(tabs, sheet.id, screens, hasMenu);
+  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: screens.some(hasMenu), removed: hasRemoved(screens, hasMenu) };
 });
 
 /** `name`, or with the smallest number that no sheet has yet: `name (2)`. */

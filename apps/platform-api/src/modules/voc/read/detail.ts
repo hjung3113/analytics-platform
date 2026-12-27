@@ -46,6 +46,96 @@ async function resolveErrorReport(
       };
 }
 
+function buildFullDetailEnvelope(args: {
+  row: VocReadRow;
+  primaryMs: string;
+  isReporterArm: boolean;
+  canReadPostponement: boolean;
+  followUp: VocDetailEnvelope['follow_up'] | undefined;
+  errorReport: VocDetailEnvelope['error_report'] | undefined;
+  similarCount: number;
+  similarItems: Parameters<typeof mapSimilarItems>[0];
+  vocAttRows: Parameters<typeof mapAttachmentRow>[0][];
+  nextStates: {
+    allowed: VocDetailEnvelope['next_reporter_states']['allowed'];
+    forbidden: Record<string, string>;
+  };
+  linkedExecution: VocDetailEnvelope['linked_execution'];
+  links: VocDetailEnvelope['links'];
+  conversationTimeline: VocDetailEnvelope['conversation_timeline'];
+  convNextCursor: string | undefined;
+  convHasMore: boolean;
+  permissionDecisions: Record<string, unknown>;
+}): VocDetailEnvelope {
+  const {
+    row,
+    primaryMs,
+    isReporterArm,
+    canReadPostponement,
+    followUp,
+    errorReport,
+    similarCount,
+    similarItems,
+    vocAttRows,
+    nextStates,
+    linkedExecution,
+    links,
+    conversationTimeline,
+    convNextCursor,
+    convHasMore,
+    permissionDecisions,
+  } = args;
+  return {
+    id: row.id,
+    display_id: row.displayId,
+    title: row.title,
+    primary_managed_system_id: primaryMs,
+    reporter_id: row.reporterId,
+    ...operatorOnlyVocFields(row, isReporterArm),
+    ...(canReadPostponement
+      ? { review_postponed_at: row.triageStateReviewPostponedAt?.toISOString() ?? null }
+      : {}),
+    ...(followUp ? { follow_up: followUp } : {}),
+    reporter_facing_status:
+      row.reporterFacingStatus as VocDetailEnvelope['reporter_facing_status'],
+    triage_state: row.triageState as VocDetailEnvelope['triage_state'],
+    source_context: row.sourceContext as VocDetailEnvelope['source_context'],
+    trace_id: row.traceId,
+    ...(errorReport !== undefined ? { error_report: errorReport } : {}),
+    created_at: row.createdAt.toISOString(),
+    updated_at: row.updatedAt.toISOString(),
+    ...(!isReporterArm
+      ? {
+          similar_count: similarCount,
+          similar: mapSimilarItems(similarItems),
+        }
+      : {}),
+    // PLAN-22 §Bug-1: detail row also carries attachment_count (matches the
+    // shared schema which extends vocListItemSchema).
+    attachment_count: vocAttRows.length,
+    description_rich_content: row.descriptionRichContent,
+    next_actions: [],
+    next_reporter_states: {
+      allowed: nextStates.allowed,
+      forbidden: nextStates.forbidden as Record<
+        VocDetailEnvelope['reporter_facing_status'],
+        string
+      >,
+    },
+    linked_execution: linkedExecution,
+    ...(links !== undefined ? { links } : {}),
+    conversation_timeline: conversationTimeline,
+    // conversation_page.cursor uses exactOptionalPropertyTypes: build without key when absent.
+    conversation_page:
+      convNextCursor !== undefined
+        ? { cursor: convNextCursor, has_more: convHasMore }
+        : { has_more: convHasMore },
+    permission_decisions: permissionDecisions,
+    // PLAN-22 §Bug-1: VOC-body linked attachments.
+    attachments: vocAttRows.map(mapAttachmentRow),
+  };
+}
+
 export function createVocDetailReaders(deps: VocReadServiceDeps) {
   // ── resolveVocAccess ──────────────────────────────────────────────────────
   //
@@ -92,7 +182,17 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
     const kind: 'full' | 'summary' =
       !msInReadScope && !isReporter && msInEffectiveScope ? 'summary' : 'full';
 
-    return { kind, row, readScope, canTriage, isReporter, isReporterArm, primaryMs, etag };
+    return {
+      kind,
+      row,
+      readScope,
+      msInReadScope,
+      canTriage,
+      isReporter,
+      isReporterArm,
+      primaryMs,
+      etag,
+    };
   }
 
   // ── buildSummaryEnvelope ──────────────────────────────────────────────────
@@ -188,8 +288,17 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
   > {
     const { actor, vocId } = args;
 
-    const { kind, row, readScope, canTriage, isReporter, isReporterArm, primaryMs, etag } =
-      await resolveVocAccess({ actor, vocId });
+    const {
+      kind,
+      row,
+      readScope,
+      msInReadScope,
+      canTriage,
+      isReporter,
+      isReporterArm,
+      primaryMs,
+      etag,
+    } = await resolveVocAccess({ actor, vocId });
 
     if (kind === 'summary') {
       return {
@@ -270,52 +379,25 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
       ? await readVocFollowUpState(deps.db, actor.workspace_id, vocId, canTriage)
       : undefined;
     const errorReport = await resolveErrorReport(deps.db, row, isReporterArm);
-    const envelope: VocDetailEnvelope = {
-      id: row.id,
-      display_id: row.displayId,
-      title: row.title,
-      primary_managed_system_id: primaryMs,
-      reporter_id: row.reporterId,
-      ...operatorOnlyVocFields(row, isReporterArm),
-      ...(followUp ? { follow_up: followUp } : {}),
-      reporter_facing_status:
-        row.reporterFacingStatus as VocDetailEnvelope['reporter_facing_status'],
-      triage_state: row.triageState as VocDetailEnvelope['triage_state'],
-      source_context: row.sourceContext as VocDetailEnvelope['source_context'],
-      trace_id: row.traceId,
-      ...(errorReport !== undefined ? { error_report: errorReport } : {}),
-      created_at: row.createdAt.toISOString(),
-      updated_at: row.updatedAt.toISOString(),
-      ...(!isReporterArm
-        ? {
-            similar_count: similarCount,
-            similar: mapSimilarItems(similarItems),
-          }
-        : {}),
-      // PLAN-22 §Bug-1: detail row also carries attachment_count (matches the
-      // shared schema which extends vocListItemSchema).
-      attachment_count: vocAttRows.length,
-      description_rich_content: row.descriptionRichContent,
-      next_actions: [],
-      next_reporter_states: {
-        allowed: nextStates.allowed,
-        forbidden: nextStates.forbidden as Record<
-          VocDetailEnvelope['reporter_facing_status'],
-          string
-        >,
-      },
-      linked_execution: await deps.entityLinksService.readVocFollowUp({ actor, vocId }),
+    const linkedExecution = await deps.entityLinksService.readVocFollowUp({ actor, vocId });
+    const envelope = buildFullDetailEnvelope({
+      row,
+      primaryMs,
+      isReporterArm,
+      canReadPostponement: msInReadScope && canTriage,
+      followUp,
+      errorReport,
+      similarCount,
+      similarItems,
+      vocAttRows,
+      nextStates,
+      linkedExecution,
       links,
-      conversation_timeline: conversationTimeline,
-      // conversation_page.cursor uses exactOptionalPropertyTypes: build without key when absent.
-      conversation_page:
-        convNextCursor !== undefined
-          ? { cursor: convNextCursor, has_more: convResult.hasMore }
-          : { has_more: convResult.hasMore },
-      permission_decisions: permissionDecisions,
-      // PLAN-22 §Bug-1: VOC-body linked attachments.
-      attachments: vocAttRows.map(mapAttachmentRow),
-    };
+      conversationTimeline,
+      convNextCursor,
+      convHasMore: convResult.hasMore,
+      permissionDecisions,
+    });
 
     return { kind: 'full', envelope, etag };
   }
@@ -439,48 +521,25 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
       ? await readVocFollowUpState(tx, actor.workspace_id, vocId, canTriage)
       : undefined;
     const errorReport = await resolveErrorReport(tx, row, isReporterArm);
-    return {
-      id: row.id,
-      display_id: row.displayId,
-      title: row.title,
-      primary_managed_system_id: primaryMs,
-      reporter_id: row.reporterId,
-      ...operatorOnlyVocFields(row, isReporterArm),
-      ...(followUp ? { follow_up: followUp } : {}),
-      reporter_facing_status:
-        row.reporterFacingStatus as VocDetailEnvelope['reporter_facing_status'],
-      triage_state: row.triageState as VocDetailEnvelope['triage_state'],
-      source_context: row.sourceContext as VocDetailEnvelope['source_context'],
-      trace_id: row.traceId,
-      ...(errorReport !== undefined ? { error_report: errorReport } : {}),
-      created_at: row.createdAt.toISOString(),
-      updated_at: row.updatedAt.toISOString(),
-      ...(!isReporterArm
-        ? {
-            similar_count: similarCount,
-            similar: mapSimilarItems(similarItems),
-          }
-        : {}),
-      attachment_count: vocAttRows.length,
-      description_rich_content: row.descriptionRichContent,
-      next_actions: [],
-      next_reporter_states: {
-        allowed: nextStates.allowed,
-        forbidden: nextStates.forbidden as Record<
-          VocDetailEnvelope['reporter_facing_status'],
-          string
-        >,
-      },
-      linked_execution: await deps.entityLinksService.readVocFollowUp({ actor, vocId, tx }),
+    const linkedExecution = await deps.entityLinksService.readVocFollowUp({ actor, vocId, tx });
+    return buildFullDetailEnvelope({
+      row,
+      primaryMs,
+      isReporterArm,
+      canReadPostponement: false,
+      followUp,
+      errorReport,
+      similarCount,
+      similarItems,
+      vocAttRows,
+      nextStates,
+      linkedExecution,
       links,
-      conversation_timeline: conversationTimeline,
-      conversation_page:
-        convNextCursor !== undefined
-          ? { cursor: convNextCursor, has_more: convResult.hasMore }
-          : { has_more: convResult.hasMore },
-      permission_decisions: permissionDecisions,
-      attachments: vocAttRows.map(mapAttachmentRow),
-    };
+      conversationTimeline,
+      convNextCursor,
+      convHasMore: convResult.hasMore,
+      permissionDecisions,
+    });
   }
   return {
     resolveVocAccess,

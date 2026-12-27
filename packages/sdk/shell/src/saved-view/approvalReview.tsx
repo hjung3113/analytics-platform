@@ -2,6 +2,7 @@ import { createContext } from 'react';
 import type { ApprovalRequestInfo, SavedView } from '@ap/contracts';
 import type { HostPlatform, ScreenVisit } from '@ap/kernel/host';
 import type { ApprovalReviewFrameProps } from './ApprovalReviewFrame';
+import type { REVIEW_PARTS } from './reviewParts';
 
 export type ReviewCopy = { view: Extract<SavedView, { kind: 'menu-view' }>; href: string };
 export type LiveRequester = {
@@ -24,6 +25,8 @@ export type ApprovalReview = {
   request?: ApprovalRequestInfo;
   requester: string | LiveRequester;
   origin: ApprovalReviewOrigin;
+  /** What draws the review. The opener brings it, so the shell has none of it before a review is open. */
+  parts: typeof REVIEW_PARTS;
   frame: Pick<ApprovalReviewFrameProps, 'scope' | 'canDecide' | 'canApprove' | 'canWithdraw' | 'onAction'>;
 };
 export const OpenApprovalReview = createContext<((review: ApprovalReview) => ReviewHandle | null) | null>(null);

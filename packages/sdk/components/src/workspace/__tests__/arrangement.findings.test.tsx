@@ -1331,23 +1331,60 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
   expect(JSON.parse(accessorResult.raw.find(([id]) => id === 'A')![1])).toMatchObject({ preset: 'edited' });
 });
 
+it.each([false, true])('C14: first measurement settles a waiting preset without another write (minimum changes: %s)', async changeMinimum => {
+  const observer = installResizeObserver();
+  observer.resize(1200, 0);
+  const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+  vi.stubGlobal('innerHeight', 0);
+  const key = `c14-first-measure-${changeMinimum}`;
+  const keys = standaloneWorkspaceKeys(key);
+  const storage = memoryStorage([[keys.current, JSON.stringify({
+    version: 2, preset: 'base', layout: { mode: 'stack', rows: [{ node: group(['a', 'c']), px: 302 }, { node: group(['b']) }] },
+    preferredSeen: { a: 262 },
+  })]]);
+  const preset = { ...stackPresetsForR[0]!, layout: column([3, 1], group(['a', 'c']), group(['b'])) };
+  function Fixture({ measuring }: { measuring: boolean }) {
+    const [minimum, setMinimum] = useState(160);
+    // The child's measurement and this declaration both update state in the same layout-effect pass.
+    useLayoutEffect(() => { if (measuring && changeMinimum) setMinimum(170); }, [measuring]);
+    const panels = allPanels.map(panel => panel.id === 'a' ? { ...panel, preferredHeight: 262 } : panel.id === 'b' ? { ...panel, minHeight: minimum } : panel);
+    return <I18nProvider><PanelWorkspace panels={panels} presets={[preset]} initialPreset="base" compactBelow={0}
+      label={{ ko: 'Stack', en: 'Stack' }} persistKey={key} persistence={{ key, storage }} /></I18nProvider>;
+  }
+  const view = render(<Fixture measuring={false} />);
+  try {
+    await screen.findByRole('tab', { name: 'b' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'c' }), { key: 'Enter' });
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(storage.map.get(keys.current)!).layout.rows.map((row: { px?: number }) => row.px)).toEqual([302, undefined]);
+    vi.stubGlobal('innerHeight', 908);
+    clientHeight.mockReturnValue(908);
+    act(() => {
+      observer.resize(1200, 908);
+      window.dispatchEvent(new Event('resize'));
+      view.rerender(<Fixture measuring />);
+    });
+    const heights = Array.from(view.container.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
+    expect(heights).toEqual([302, 215]);
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    clientHeight.mockRestore();
+    vi.unstubAllGlobals();
+    observer.restore();
+  }
+});
+
 it('P2: viewport settle replaces pending stack row heights before the deadline', async () => {
   const observer = installResizeObserver();
   observer.resize(1200, 0);
   const clientHeightSpy = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
   const storage = memoryStorage();
   const keys = standaloneWorkspaceKeys('p2-settle-replaces-pending');
-  writeRawBaseRecord(storage, keys, {
-    version: 2,
-    preset: 'base',
-    layout: {
-      mode: 'stack',
-      rows: [
-        { node: { type: 'group', panels: ['a', 'c'], active: 'a' }, px: 300 },
-        { node: { type: 'group', panels: ['b'], active: 'b' }, px: 300 },
-      ],
-    },
-  });
+  // Nothing is stored: the rows of the preset enter Stack, and their share of the fit height waits for the first measurement.
   storage.setItem.mockClear();
   vi.stubGlobal('innerHeight', 0);
   const panelsWithPref = allPanels.map(p => (p.id === 'a' ? { ...p, preferredHeight: 500 } : p));
@@ -1368,16 +1405,16 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
   try {
     await screen.findByRole('tab', { name: 'a' });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    // Height 0 kept viewport null; activate 'c' while viewport is still unsettled (preferredHeight 500 not applied yet).
+    // Height 0 kept viewport null; activate 'c' while viewport is still unsettled: the preference is answered, the entering row has no height yet.
     const tabC = screen.getByRole('tab', { name: 'c' });
     tabC.focus();
     fireEvent.keyDown(tabC, { key: 'Enter' });
-    const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px: number }[] } } | null;
-    expect(preSettle?.layout.rows[0]?.px).toBe(300);
+    const preSettle = readWorkspaceRecord(keys, storage, null).input as { layout: { rows: { px?: number }[] } } | null;
+    expect(preSettle?.layout.rows.map(({ px }) => px)).toEqual([540, undefined]);
     // Advance 200ms before settling so the original deadline (t=300) differs from the restarted deadline (t=500).
     act(() => vi.advanceTimersByTime(200));
     expect(storage.setItem).not.toHaveBeenCalled();
-    // Measure viewport so settleOpeningRows applies preferredHeight 500 and replaces the pending record.
+    // Measure viewport so that the entering row gets its height and the pending record is replaced.
     vi.stubGlobal('innerHeight', 900);
     clientHeightSpy.mockReturnValue(900);
     act(() => {
@@ -1391,8 +1428,8 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(storage.setItem.mock.calls[0]![1]) as { layout: { mode: string; rows: { px: number }[] } };
     expect(saved.layout.mode).toBe('stack');
-    // 500px preferred body height + 40px tab-group chrome = 540px settled row height.
-    expect(saved.layout.rows[0]!.px).toBe(540);
+    // 500px preferred body height + 40px tab-group chrome = 540px settled row height; second row settles to its preset share (426px).
+    expect(saved.layout.rows.map(({ px }) => px)).toEqual([540, 426]);
     expect(saved.layout.rows.map(r => r.px)).not.toEqual(preSettle!.layout.rows.map(r => r.px));
   } finally {
     view.unmount();

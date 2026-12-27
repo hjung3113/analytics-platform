@@ -849,6 +849,40 @@ describe.skipIf(!runIntegration)('PATCH /vocs/:id (#14)', () => {
     }
   });
 
+  it('PATCH { postpone_review: true } stores triage_state_review_postponed_at equal to the answered updated_at to the millisecond', async () => {
+    const admin = await loginAs(app, 'mock-admin-1');
+    const msId = await createMs(app, admin, 'it-patch-postpone-ms', 'Postpone MS Eq');
+    const reporter = await loginAs(app, 'mock-user-1');
+    const voc = await postVoc(
+      app,
+      reporter,
+      { primary_managed_system_id: msId, title: 'v', description_rich_content: paragraphDoc('x') },
+      randomUUID(),
+    );
+
+    const res = await patchVoc(
+      app,
+      admin,
+      voc.id,
+      { postpone_review: true },
+      { idempotencyKey: randomUUID(), ifMatch: voc.updated_at },
+    );
+
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { updated_at: string };
+    const dbRow = await dbHandle.pool.query<{ postponed_at: Date | string | null }>(
+      'select triage_state_review_postponed_at as postponed_at from voc.vocs where id = $1',
+      [voc.id],
+    );
+    const postponedAt = dbRow.rows[0]?.postponed_at;
+    expect(postponedAt).not.toBeNull();
+    const postponedIso =
+      postponedAt instanceof Date
+        ? postponedAt.toISOString()
+        : new Date(String(postponedAt)).toISOString();
+    expect(postponedIso).toBe(body.updated_at);
+  });
+
   // ── 9b. postpone + multi-field: combined audit order (F13) ────────────────
   // Spec §8.4: voc_triage_postponed must be first; subsequent field changes
   // (severity, owner, AA) emit their rows in deterministic order after.

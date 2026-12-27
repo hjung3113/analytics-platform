@@ -3,8 +3,9 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
-import { memoryStorage, testAdapter, testMenu, testSession, testSpace, ToastProbe } from '@ap/kernel/testing';
+import { I18nProvider, PlatformProvider, createRegistry, useSavedViewSupport } from '@ap/kernel';
+import { useSavedViews, type SavedViews } from '@ap/kernel/host';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testMenu, testSavedView, testSession, testSpace, ToastProbe } from '@ap/kernel/testing';
 import { groupId, spaceId } from '@ap/contracts';
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable, type PlatformColumn } from '../PlatformDataTable';
@@ -256,5 +257,70 @@ describe('editable column groups (#2481)', () => {
     act(() => vi.advanceTimersByTime(300));
     expect(stored().groups.items[0].width).toBeCloseTo(130);
     expect(stored().groups.items[0]).not.toHaveProperty('label');
+  });
+
+  it('C4: in an open editable view, an active pointer resize composes with a keyboard resize on another group instead of replaying the pointer-down snapshot', async () => {
+    const viewColumns: PlatformColumn<Row>[] = [
+      { id: 'c1', header: 'C1', size: 120, columnGroup: ['g1'] },
+      { id: 'c2', header: 'C2', size: 120, columnGroup: ['g1'] },
+      { id: 'c3', header: 'C3', size: 120, columnGroup: ['g2'] },
+      { id: 'c4', header: 'C4', size: 120, columnGroup: ['g2'] },
+    ];
+    const viewLabels = { g1: '묶음1', g2: '묶음2' };
+    const basis = columnGroupBasis(viewColumns, viewLabels);
+    const saved = testSavedView({
+      id: 'v1', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: {}, page: [], chartOptions: {}, layout: null, panels: null,
+      tables: {
+        'editable-groups': {
+          groups: {
+            basis,
+            items: [
+              { id: 'g1', members: ['c1', 'c2'], width: 200 },
+              { id: 'g2', members: ['c3', 'c4'], width: 200 },
+            ],
+          },
+        },
+      },
+    });
+    const viewRegistry = createRegistry({
+      spaces: [testSpace()],
+      groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
+      menus: [{ ...testMenu({ id: 'home', path: '/' }), context: { ...noContext, time: 'apply' as const }, savedViews: 'screen' as const, features: { export: false, savedView: true, annotate: false, compare: false, board: false }, query: { mode: 'apply' as const } }],
+    });
+    const viewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: [], pageKeys: [] };
+    const viewStore = createFakeSavedViewStore([saved]);
+    let views!: SavedViews;
+    function ViewHarness() {
+      useSavedViewSupport(viewSupport);
+      views = useSavedViews();
+      return <PlatformDataTable editableColumnGroups title="T" ariaLabel="editable" columns={viewColumns} columnGroups={viewLabels} rows={rows} getRowId={r => r.id} preferenceKey="editable-groups" height={300} rowAction={() => <button>ready</button>} />;
+    }
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={viewRegistry} savedViews={viewStore}>
+          <ViewHarness />
+          <ToastProbe />
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    await screen.findByRole('button', { name: 'ready' });
+    await act(async () => { expect(await views.select('v1')).toMatchObject({ ok: true }); });
+    expect(header('g1').closest('[data-column-group-clip]')).toHaveStyle({ width: '200px' });
+    expect(header('g2').closest('[data-column-group-clip]')).toHaveStyle({ width: '200px' });
+
+    const sep1 = () => within(header('g1')).getByRole('separator');
+    const sep2 = () => within(header('g2')).getByRole('separator');
+
+    // Focus g1's separator, then start pointer resize on g2 (pointerdown prevents default focus movement).
+    sep1().focus();
+    fireEvent.pointerDown(sep2(), { button: 0, pointerId: 1, clientX: 500 });
+    // Keyboard resize on still-focused g1 while holding pointer on g2 (+20px -> 220px).
+    fireEvent.keyDown(sep1(), { key: 'ArrowRight' });
+    expect(header('g1').closest('[data-column-group-clip]')).toHaveStyle({ width: '220px' });
+    // Pointer move on g2 (+50px -> 250px) must NOT revert g1 back to 200px.
+    fireEvent.pointerMove(window, { pointerId: 1, clientX: 550 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 550 });
+    expect(header('g1').closest('[data-column-group-clip]')).toHaveStyle({ width: '220px' });
+    expect(header('g2').closest('[data-column-group-clip]')).toHaveStyle({ width: '250px' });
   });
 });

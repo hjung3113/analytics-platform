@@ -5,7 +5,6 @@ import { useHostPlatformSelector, useMainTab, type TabNote } from '@ap/kernel/ho
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';
-import { MAX_SCREENS } from './liveTabs';
 import { FOCUS_RING, RAIL_BUTTON } from './railButton';
 import type { TabName } from './tabNames';
 import { tabsText } from './text';
@@ -226,26 +225,27 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   const { lang } = useI18n();
   const { layouts: text } = tabsText(lang);
   const { unsavedWork, sides } = useMainTab();
-  const beside = sides[0] ? (`side:${sides[0].id}` as const) : null;
-  const useHas = (place: Parameters<typeof unsavedWork.read>[0] | null, what: TabNote | 'made') =>
-    useSyncExternalStore(unsavedWork.subscribe, () => (place !== null && unsavedWork.read(place, what)));
-  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas(beside, 'made'), useHas(beside, 'unapplied')];
+  const beside = sides.map(({ id }) => `side:${id}` as const);
+  const useHas = (places: readonly Parameters<typeof unsavedWork.read>[0][], what: TabNote | 'made') =>
+    useSyncExternalStore(unsavedWork.subscribe, () => places.some(place => unsavedWork.read(place, what)));
+  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas(['main'], 'viewOpen'), useHas(['main'], 'viewControl'), useHas(['main'], 'made'), useHas(beside, 'made'), useHas(beside, 'unapplied')];
   const unapplied = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.length > 0);
   const alone = screens === 1;
   const left = [viewOpen && text.viewOpen(alone), made && (canSaveView ? text.panelsMain : text.panelsMainNoViews)(alone), madeBeside && text.panelsSide, unapplied && text.unappliedMain(alone), unappliedBeside && text.unappliedSide].filter(line => line !== false);
   return <div id={id} className="grid gap-1.5 text-caption text-text-secondary">
-    <p>{screens > 1 ? text.storesTwo : text.storesOne}</p>
+    <p>{screens > 2 ? text.storesMany(screens) : screens > 1 ? text.storesTwo : text.storesOne}</p>
     <p>{boardText(lang).browserOnly}</p>
     {left.map(line => <p key={line} data-not-stored className="flex gap-1.5 text-text-primary"><AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-accent-warn" aria-hidden />{line}</p>)}
   </div>;
 }
 
-function Row({ row: { id, name, about, titles, number, when, screens, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
   const helpId = useId();
-  const does = opens === 'board' ? text.opensBoard(screens.length > MAX_SCREENS ? screens.length : null, removed) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
+  const opening = tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
+  const does = !opens ? text.opensNone : removed ? `${text.hasRemoved} · ${opening}` : opening;
   const menuName = text.menuOf(twin ? `${name} (${about})` : name);
   return <li className="flex items-center gap-1">
     <button type="button" data-layout={id} aria-label={`${name}, ${about}, ${does}`} title={`${name}\n${about}`} onClick={onOpen}
@@ -253,8 +253,8 @@ function Row({ row: { id, name, about, titles, number, when, screens, tab, chang
       <PanelsTopLeft className="size-4 shrink-0 text-text-muted" aria-hidden />
       <span className="grid min-w-0 flex-1">
         <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
-        {/* The number and the period tell two layouts of the same screens apart, so the screens are cut first. */}
-        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{(number ?? when) && <span className="shrink-0 whitespace-pre">{`${number ? ` ${number}` : ''}${when ? ` · ${when}` : ''}`}</span>}</span>
+        {/* Nothing is cut: the places, the number and the period tell two layouts of the same menus apart. */}
+        <span data-line className="wrap-anywhere text-caption text-text-secondary">{about}</span>
       </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>

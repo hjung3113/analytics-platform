@@ -1,7 +1,7 @@
 import { ChevronDown, GripVertical } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
 import { useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { DOCK_MESSAGES } from './messages';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, useDockChartSlot } from './DockChartHead';
@@ -32,6 +32,8 @@ type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'
   pointerMove: boolean;
   peek: boolean;
   chartPanel?: string;
+  /** The element with a panel's content, where the host draws it. */
+  contentId?: (panelId: string) => string;
   register: (key: string, slot: HTMLElement | null) => void;
   beforeRemove: (group: HTMLElement) => void;
   activate: (id: string) => void;
@@ -41,7 +43,7 @@ type GroupProps = HeaderProps & Pick<DockEngineProps, 'renderTab' | 'instanceId'
 
 export const DockGroup = memo(function DockGroup({
   entry, title, source, a11y, focused, movable, floatMovable, pointerMove, peek, chartPanel, register, beforeRemove, activate, startDrag, startPointer,
-  instanceId, renderTab, renderGroupActions, renderGroupTabsEnd,
+  instanceId, contentId, renderTab, renderGroupActions, renderGroupTabsEnd,
 }: GroupProps) {
   const frame = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
@@ -77,7 +79,7 @@ export const DockGroup = memo(function DockGroup({
             const tab = (event.target as Element).closest<HTMLElement>('[data-tab-panel-id]');
             if (tab?.dataset.tabPanelId) startPointer(event, entry, tab.dataset.tabPanelId, tab);
           } : undefined}>
-          {group.panels.map(id => <DockTab key={id} id={id} title={title(id)} source={source(id)} instanceId={instanceId}
+          {group.panels.map(id => <DockTab key={id} id={id} title={title(id)} source={source(id)} instanceId={instanceId} controls={contentId?.(id) ?? `${instanceId}-panel-${id}`}
             active={id === group.active} focused={focused} movable={tabMove} draggable={nativeTabMove}
             description={a11y?.(id)?.description} keyShortcuts={a11y?.(id)?.keyShortcuts} renderTab={renderTab} />)}
         </div>
@@ -167,7 +169,7 @@ function TabOverflow({ group, title, activate, tabs }: {
   activate: (id: string) => void;
   tabs: React.RefObject<HTMLDivElement | null>;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DOCK_MESSAGES);
   const selected = useRef<string | undefined>(undefined);
   const label = m('dockMoreTabs');
   return <div data-dock-tab-overflow className="flex shrink-0 items-center">
@@ -190,14 +192,14 @@ function TabOverflow({ group, title, activate, tabs }: {
 }
 
 const DockTab = memo(function DockTab({
-  id, title, source, instanceId, active, focused, movable, draggable, description, keyShortcuts, renderTab,
+  id, title, source, instanceId, controls, active, focused, movable, draggable, description, keyShortcuts, renderTab,
 }: {
-  id: string; title: string; source: string; instanceId: string; active: boolean; focused: boolean; movable: boolean; draggable: boolean;
+  id: string; title: string; source: string; instanceId: string; controls: string; active: boolean; focused: boolean; movable: boolean; draggable: boolean;
   description?: string; keyShortcuts?: string; renderTab: DockEngineProps['renderTab'];
 }) {
   const highlighted = useAnalysisSelectionSourceHighlighted(source);
   return <div id={`${instanceId}-tab-${id}`} className={`dv-tab${active ? ' dv-active-tab' : ''}`} role="tab" tabIndex={active ? 0 : -1}
-    aria-label={title} aria-selected={active} aria-controls={`${instanceId}-panel-${id}`} aria-description={description} aria-keyshortcuts={keyShortcuts}
+    aria-label={title} aria-selected={active} aria-controls={controls} aria-description={description} aria-keyshortcuts={keyShortcuts}
     data-tab-panel-id={id} draggable={draggable}>
     <span data-dock-tab={id} data-dock-title={movable ? '' : undefined} data-analysis-source-highlighted={highlighted && !active ? '' : undefined}
       className="t-card-title flex min-w-0 items-center truncate">

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMessages, usePlatformOptional } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { displayFileName } from '../table/download';
 import type { CsvVerbatim } from '../table/tableExport';
 import { downloadChartCsv } from './analysisChartCsv';
@@ -22,7 +22,7 @@ export function useCanvasChartCsv({ title, fallbackName, exportActions, resetOn 
   /** What the CSV is made of (rows, lanes, range…); a notice alone should not be in it. */
   resetOn: readonly unknown[];
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const key = [...resetOn, title, exportActions?.exportAllowed];
   const [generation, setGeneration] = useState({ key, n: 0 });
   if (key.length !== generation.key.length || key.some((value, i) => !Object.is(value, generation.key[i]))) setGeneration({ key, n: generation.n + 1 });

@@ -173,6 +173,7 @@ fail_hint() {
   # A signal does not end the cleanup, but it does end a hung child: a handler, unlike '', is not inherited.
   trap : INT TERM HUP
   trap - EXIT ERR
+  trap '' PIPE XFSZ # a message that cannot be written must not end the cleanup before the lock release
   set +e # every step below is tried, whatever happened to the one before
   if [ "$rc" -ne 0 ]; then
     if [ "$TARGET_STARTED" -eq 1 ]; then
@@ -262,12 +263,6 @@ YAML
 
 
 
-if [ "$IS_LIVE" -eq 1 ]; then
-  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
-  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
-  bk_dc stop >/dev/null
-fi
-
 # Free port for the verification backend: never the live one.
 free_port() {
   local p=13001
@@ -277,9 +272,20 @@ free_port() {
   done
   return 1
 }
+# A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume. Asked
+# for both starts of the target, each with its own files and port: the switch-over, then the verification.
+BK_COMPOSE_OVERRIDE='' bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
+CHECK_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
+BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1 bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
+  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
+  # With the operator's files and values: a service that only the override defines must stop too.
+  BK_COMPOSE_OVERRIDE="$LIVE_OVERRIDE" bk_dc stop >/dev/null
+fi
+export BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1
 export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
-BACKEND_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
-export BACKEND_PORT BACKEND_BIND=127.0.0.1
+export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
@@ -295,7 +301,7 @@ nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname n
 bk_log 'applying globals.sql'
 grep -vE '^(CREATE|ALTER) ROLE postgres( |;)' "$BACKUP_DIR/globals.sql" | bk_dc exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -f - >/dev/null
 bk_psql -d postgres -c "CREATE DATABASE $DB OWNER platform_migrate" >/dev/null
-# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (backup.test.mjs pins this).
+# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (restore.test.mjs pins this).
 for ext in vector pg_trgm; do bk_psql -d "$DB" -c "CREATE EXTENSION $ext" >/dev/null; done
 bk_log 'pg_restore (owners and ACLs, exit on first error)'
 bk_dc cp "$BACKUP_DIR/platform.dump" postgres:/tmp/platform.dump
@@ -439,9 +445,4 @@ for f in "$PINS_NEW" "$TMP"; do
   rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
 done
 bk_lock_release
-# The release reports no error, so look at the lock itself; a directory that cannot be searched does not show it is gone.
-lock="$(bk_lock_path)"
-if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
-  bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
-fi
 exit "$result_rc"

@@ -42,12 +42,14 @@ type Work = WorkPlace & {
   readonly onMessage?: (message: unknown) => boolean | void;
   readonly holder?: () => WorkHolder;
 };
+type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
 export const screenName = (menuId: string, params: Record<string, string>) => routeKey({ menuId, params, query: '' });
 const samePlace = (a: WorkPlace, b: WorkPlace) => a.tab === b.tab && a.place === b.place && a.screen === b.screen && a.scopeId === b.scopeId;
 const sameScreen = (target: EntryPlace | null, at: WorkPlace): target is EntryPlace => target !== null && target.screen === at.screen && target.scopeId === at.scopeId;
 const placeOf = (entry: Extract<TabEntry, { kind: 'menu' }>, place: Place): EntryPlace | null => (place === 'main' ? entry.main : entry.sides.get(place) ?? null);
+const displayKey = (at: WorkPlace, key: string) => JSON.stringify([at.tab, at.place, at.screen, at.scopeId, key]);
 
 /**
  * The one owner of what the Kernel remembers per live tab, in memory only (#4523): which tab, which generation, and when a record retires. `of` gives it
@@ -55,7 +57,7 @@ const placeOf = (entry: Extract<TabEntry, { kind: 'menu' }>, place: Place): Entr
  */
 export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'recheck'>) {
   let current: TabGeneration | null = null;
-  const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces> }>();
+  const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces>; display: Map<string, DisplayEntry>; displayOwners: Map<object, WorkPlace> }>();
   let works: readonly Work[] = [];
   let closed: ReadonlySet<string> = new Set();
   let shown: Extract<TabEntry, { kind: 'menu' }> | null = null;
@@ -141,17 +143,41 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     },
     of(generation: TabGeneration) {
       const isCurrent = () => current?.renewal === generation.renewal;
+      const isSessionCurrent = () => current?.session === generation.session;
       let payloads = seen.get(generation.session);
       if (!payloads) {
-        payloads = { drafts: createTabDrafts(), recents: createRecentPlaces() };
+        payloads = { drafts: createTabDrafts(), recents: createRecentPlaces(), display: new Map(), displayOwners: new Map() };
         seen.set(generation.session, payloads);
       }
-      const { drafts, recents } = payloads;
+      const { drafts, recents, display: displayMap, displayOwners } = payloads;
       return {
         /** Unapplied conditions. Lives for the `session`. */
         drafts,
         /** «최근 본 화면». Lives for the `session`. */
         recents,
+        /** Presentation state an SDK piece leaves in its live tab (#4754). Lives for the `session`; never guards leaving and never shows in `unsaved`. */
+        display: {
+          read: (at: WorkPlace, key: string): unknown => (isSessionCurrent() ? displayMap.get(displayKey(at, key))?.value : undefined),
+          enter(at: WorkPlace, mount: object) {
+            if (seen.get(generation.session) !== payloads) return;
+            displayOwners.set(mount, at);
+          },
+          put(at: WorkPlace, mount: object, key: string, value: unknown): boolean {
+            if (!isSessionCurrent()) return false;
+            const owned = displayOwners.get(mount);
+            if (!owned || !samePlace(owned, at)) return false;
+            // The address moved on before the screen was taken down: what it showed is retired.
+            if (shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return false;
+            const id = displayKey(at, key);
+            if (value === undefined) displayMap.delete(id);
+            else displayMap.set(id, { ...at, key, value });
+            return true;
+          },
+          leave(at: WorkPlace, mount: object) {
+            const owned = displayOwners.get(mount);
+            if (owned && samePlace(owned, at)) displayOwners.delete(mount);
+          },
+        },
         /** What a person made in a screen. Lives for the `renewal`. */
         work: {
           read: (at: WorkPlace): unknown => (isCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
@@ -235,6 +261,12 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             .map(work => (work.tab === entry.tab && sameScreen(placeOf(entry, work.place), work) && work.givenUp
               ? { ...work, givenUp: false } : work));
           recents.keepSides(entry.tab, entry.sides);
+          for (const [id, item] of displayMap) {
+            if (item.tab === entry.tab && !sameScreen(placeOf(entry, item.place), item)) displayMap.delete(id);
+          }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab === entry.tab && !sameScreen(placeOf(entry, at.place), at)) displayOwners.delete(mount);
+          }
           sync();
         },
         /** Whether arriving at `entry` would end or hurt unsaved work the person does not see (open or recently closed). Drawn work asks for itself (and a Scope change on a shown screen does not). */
@@ -251,12 +283,24 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         /** The tab was closed: what was seen in it does not come back with it. */
         close(tab: string) {
           recents.close(tab);
+          for (const [id, item] of displayMap) {
+            if (item.tab === tab) displayMap.delete(id);
+          }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab === tab) displayOwners.delete(mount);
+          }
         },
         /** The person's tabs now. Work of a tab in neither list goes, unless it is drawn: the list can be a step behind the entry. */
         hold(tabs: { open: ReadonlySet<string>; closed: ReadonlySet<string> }) {
           if (!isCurrent()) return;
           closed = tabs.closed;
           works = works.filter(({ tab, drawn }) => drawn || tabs.open.has(tab) || tabs.closed.has(tab));
+          for (const [id, item] of displayMap) {
+            if (item.tab !== shown?.tab && !tabs.open.has(item.tab) && !tabs.closed.has(item.tab)) displayMap.delete(id);
+          }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab !== shown?.tab && !tabs.open.has(at.tab) && !tabs.closed.has(at.tab)) displayOwners.delete(mount);
+          }
           sync();
         },
       };

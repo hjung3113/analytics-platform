@@ -31,13 +31,16 @@ import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermis
 import { HostLink, useHostPermissionLinks, useHostSeam } from '../../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../../lib/host/useHostSearchWriter';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { Button, PermissionBlockedPanel } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
-import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTriageGate } from '../../hooks/useTriageGate';
 import { useTriagePages } from '../../hooks/useTriagePages';
+import { useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
+import { useTriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import { VOC_LIST_LOAD_ERROR_LABELS } from '../../../../lib/copy/voc';
 import { VOC_TRIAGE_GATE_ERROR_TITLES, VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import { validateVocSearch } from '../../routes/voc-search';
@@ -64,12 +67,36 @@ function triageTabCounts(
   return tabCounts;
 }
 
+function detailActionDropsKeptValues(
+  action: { type: string; data?: unknown; error?: unknown },
+): boolean {
+  if (action.type === 'success') {
+    return typeof action.data === 'object' && action.data !== null && !('title' in action.data);
+  }
+  return action.type === 'error' && !isCancelledError(action.error) && withdrawsRecord(action.error);
+}
+
 // ── Component ─────────────────────────────────────────────────────────────────
 
 export function TriageScreen(): React.ReactElement {
   const { search, write } = useHostSearchWriter('/vocs', validateVocSearch);
   const { canLink, lang = 'ko' } = useHostSeam();
   const { permissionHomeHref } = useHostPermissionLinks();
+  const queryClient = useQueryClient();
+  const panelDrafts = useTriagePanelDrafts();
+  const { dropAll: dropAllDrafts, dropVoc: dropVocDraft } = panelDrafts;
+  const ownWrites = useTriageOwnWrites();
+  const { dropAll: dropAllOwnWrites, dropVoc: dropVocOwnWrite } = ownWrites;
+  useEffect(() => {
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated') return;
+      const key = event.query.queryKey;
+      if (key.length !== 2 || key[0] !== 'voc' || typeof key[1] !== 'string') return;
+      if (!detailActionDropsKeptValues(event.action)) return;
+      dropVocDraft(key[1]);
+      dropVocOwnWrite(key[1]);
+    });
+  }, [queryClient, dropVocDraft, dropVocOwnWrite]);
   const [processedCount, setProcessedCount] = useState(0);
   const moreButtonRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
@@ -154,6 +181,14 @@ export function TriageScreen(): React.ReactElement {
     forbidden: 'permission',
     managedSystemId: search.managedSystem,
   });
+  const isBlocked = gate.state === 'blocked' || queueDenied;
+  useEffect(() => {
+    if (isBlocked) dropAllDrafts();
+  }, [isBlocked, dropAllDrafts]);
+  // The refused queue took its rows with it. A blocked System keeps its cached rows, so the records that correct them stay too.
+  useEffect(() => {
+    if (queueDenied) dropAllOwnWrites();
+  }, [queueDenied, dropAllOwnWrites]);
   const missingRead = queueHint?.permission === 'voc.read';
   const queueRequest = missingRead || queueHint?.permission === 'voc.triage'
     ? deniedRequest ?? undefined
@@ -336,6 +371,8 @@ export function TriageScreen(): React.ReactElement {
   const queuePending = unanswered || (items.length === 0 && queueReading);
   return (
     <VocTriageScreen
+      panelDrafts={panelDrafts}
+      ownWrites={ownWrites}
       items={items}
       hasMore={hasMore}
       queueFooter={hasMore && !queuePending ? (
@@ -360,6 +397,7 @@ export function TriageScreen(): React.ReactElement {
       selectedId={search.selected ?? null}
       activeTab={activeTab}
       queuePending={queuePending}
+      queueAnswered={data !== undefined}
       {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}

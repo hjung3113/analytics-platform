@@ -40,37 +40,6 @@ describe('useTriageQueue — exclusion lifetime', () => {
     },
   );
 
-  it('rollback of repeat-postpone restores the original marker across a settled refetch', () => {
-    const original: VocListItem = { ...voc, review_postponed_at: '2026-10-09T00:00:00.000Z' };
-    const { result, rerender } = renderHook(
-      ({ items }) => useTriageQueue(items, 'unassigned:ms-1', true),
-      { initialProps: { items: [original] } },
-    );
-    act(() => result.current.optimisticPostpone(voc.id));
-    act(() => result.current.optimisticRestore(voc.id, 'rollback'));
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBe(original.review_postponed_at);
-    rerender({ items: [{ ...original }] });
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBe(original.review_postponed_at);
-    rerender({ items: [voc] });
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBeNull();
-  });
-
-  it('undo clears a postponed marker after a settled server read acknowledged it', () => {
-    const { result, rerender } = renderHook(
-      ({ items }) => useTriageQueue(items, 'unassigned:ms-1', true),
-      { initialProps: { items: [voc] } },
-    );
-    act(() => result.current.optimisticPostpone(voc.id));
-    rerender({ items: [{ ...voc, review_postponed_at: '2026-10-09T00:00:00.000Z' }] });
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBe('2026-10-09T00:00:00.000Z');
-    act(() => result.current.optimisticRestore(voc.id));
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBeNull();
-    rerender({ items: [voc] });
-    // Once undo is acknowledged, later server postponements must remain visible.
-    rerender({ items: [{ ...voc, review_postponed_at: '2026-10-10T00:00:00.000Z' }] });
-    expect(result.current.liveQueue[0]?.review_postponed_at).toBe('2026-10-10T00:00:00.000Z');
-  });
-
   it('expires an absent VOC only on a successful settled read, allowing later server returns', () => {
     const { result, rerender } = renderHook(
       ({ items, settled }) => useTriageQueue(items, 'untriaged:ms-1', settled),

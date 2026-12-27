@@ -181,18 +181,78 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
-  local names
-  names="$(bk_dc config 2>/dev/null | awk '
+  # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
+  # the data must go into the two volumes: each is the only writable volume or bind mount of its service, and the
+  # data path (PGDATA; the path of `minio server`; without one the default of the image) lies on it, not on another mount in between.
+  # A path that is not written plainly (`..`, `//`, an escape, no leading /) is refused, not guessed.
+  local names account services=()
+  [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
+  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
+    function plain(s) { sub(/^["\047]/, "", s); sub(/["\047]$/, "", s); if (s != "/") sub(/\/$/, "", s); return s }
+    function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return plain(line) } # all of it: a path can hold a blank
+    function unclear(path) { return path !~ /^\// || path ~ /\/\.\.?(\/|$)|\/\/|["\047\\]/ }
+    function mount_end() {
+      if (type != "") {
+        n = ++mounts[service]; at[service, n] = target_path; mine[service, n] = (type == "volume" && source == own[service] && ro != "true")
+        if ((type == "volume" || type == "bind") && ro != "true" && !mine[service, n]) other[service] = 1
+        if (unclear(target_path)) other[service] = 1
+      }
+      type = source = target_path = ro = ""
+    }
+    function on_own_volume(service, path,   i, dir, best, ok) { # the innermost mount that holds the path decides
+      if (unclear(path)) return 0
+      for (i = 1; i <= mounts[service]; i++) {
+        dir = at[service, i]
+        if (dir != "/" && index(path "/", dir "/") != 1) continue
+        if (length(dir) > length(best)) { best = dir; ok = mine[service, i] } else if (dir == best) ok = ok && mine[service, i]
+      }
+      return ok
+    }
     function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
+    BEGIN { own["postgres:"] = "release-postgres-data"; own["minio:"] = "release-minio-data"; data["postgres:"] = "/var/lib/postgresql/data"; data["minio:"] = "/data" }
+    /^ ? ? ? ?[^ ]/ { mount_end() }
     /^[^ ]/ { top = $1; service = ""; part = "" }
     top == "volumes:" && /^  [^ ]/ { key = $1; name[key] = "" }
     top == "volumes:" && /^    name:/ { sub(/^    name: */, ""); name[key] = $0 }
     top == "services:" && /^  [^ ]/ { service = $1; part = "" }
     top == "services:" && /^    [^ ]/ { part = $1 }
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
-    END { names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket; gsub(/["\047]/, "", names); print names }')" || return 1
+    service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
+    service == "postgres:" && part == "environment:" && $1 == "PGDATA:" { data[service] = value($0) }
+    service == "minio:" && part == "command:" && $1 == "-" { # every word with a / in front is a data path, except after the options that take a path
+      word = value($0)
+      if (serving && word ~ /^\// && before !~ /^(--certs-dir|-S|--config-dir|-C|--config)$/) { words[++count] = data[service] = word }
+      if (word == "server") serving = 1
+      before = word
+    }
+    service in own && part == "tmpfs:" && $1 == "-" { mount_end(); type = "tmpfs"; target_path = value($0); sub(/:.*/, "", target_path); target_path = plain(target_path); mount_end() }
+    service in own && part == "volumes_from:" { other[service] = 1 }
+    service in own && part == "volumes:" && /^      - / { mount_end(); type = $3 }
+    service in own && part == "volumes:" && /^        source:/ { source = value($0) }
+    service in own && part == "volumes:" && /^        target:/ { target_path = value($0) }
+    service in own && part == "volumes:" && /^        read_only:/ { ro = $2 }
+    END {
+      mount_end()
+      if (target == "target") {
+        for (service in own) if (other[service] || !on_own_volume(service, data[service])) exit 1
+        for (i = 1; i <= count; i++) if (!on_own_volume("minio:", words[i])) exit 1 # `server` can have several paths
+      }
+      names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket " " account; gsub(/["\047]/, "", names); print names
+    }')" || return 1
+  account="${names##* }" # the bucket that minio-bootstrap creates and gives the backend's storage account
+  names="${names% *}"
   [[ "$names" =~ $BK_DATA_NAMES_RE ]] || return 1
+  [ "${1:-}" != target ] || [ "$account" = "${names##* }" ] || return 1
   printf '%s\n' "$names"
+}
+bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volume> <bucket>: refuses a restore target that would use others
+  local got
+  got="$(
+    export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2" STORAGE_S3_BUCKET="$3"
+    bk_data_names target
+  )" || got=''
+  [ "$got" = "$1 $2 $3" ] \
+    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio on \`release-postgres-data\` and \`release-minio-data\`, without another writable mount or volumes_from, then run this again."
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"
@@ -334,9 +394,11 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
     return 1
   fi
   # shellcheck disable=SC2016  # the container's shell expands these
-  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm -T --no-deps --entrypoint sh backend -c \
+  bk_volcheck_name menucheck
+  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm --name "$BK_VOLCHECK_CTR" -T --no-deps --entrypoint sh backend -c \
     '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node /app/dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
     </dev/null >&2 || rc=$?
+  case "$rc" in 0 | 3) BK_VOLCHECK_CTR='' ;; esac # the check itself ended, so --rm has removed its container
   case "$rc" in
     0) return 0 ;;
     3) bk_log "the target backend image refuses this menu bundle and snapshot and would not start with them (its message is above). When it refuses the snapshot, rebuild and stage the snapshot of the target release (MENU_DECLARATIONS_SNAPSHOT_FILE)." ;;
@@ -357,7 +419,9 @@ bk_mount_desc() {
 }
 BK_VOLCHECK_CTR='' # the check container running now; TERM leaves a one-off container running even with --rm
 BK_VOLCHECK_N=0
-bk_volcheck_name() { BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-volcheck-$$-$RANDOM$RANDOM-$BK_VOLCHECK_N"; } # random: a process id can come back, and cleanup removes by this name
+bk_volcheck_name() { # bk_volcheck_name [word]: names the check container about to run
+  BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-${1:-volcheck}-$$-$RANDOM$RANDOM-$BK_VOLCHECK_N" # random: a process id can come back, and cleanup removes by this name
+}
 bk_volcheck_cleanup() { # bk_volcheck_cleanup [exit-code]: removes a check container that may still exist; never changes exit code
   local rc="${1:-0}" max=1 try=1 removed=0 out listed
   [ -n "$BK_VOLCHECK_CTR" ] || return 0
@@ -743,10 +807,11 @@ bk_lock_acquire() { # bk_lock_acquire <operation name>
   old_umask="$(umask)"
   umask 077
   if mkdir -- "$path" 2>/dev/null; then
+    BK_LOCK_HELD=1 # before the owner is written: a failure there must give the lock back
     BK_LOCK_OWN_TOKEN="$$.$(date +%s).$RANDOM$RANDOM"
-    printf 'pid=%s\ntoken=%s\noperation=%s\nsince=%s\n' "$$" "$BK_LOCK_OWN_TOKEN" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$path/owner"
+    printf 'pid=%s\ntoken=%s\noperation=%s\nsince=%s\n' "$$" "$BK_LOCK_OWN_TOKEN" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$path/owner" \
+      || bk_die "could not write the owner of the maintenance lock $path. Nothing was stopped or started."
     umask "$old_umask"
-    BK_LOCK_HELD=1
     return 0
   fi
   umask "$old_umask"
@@ -761,13 +826,18 @@ bk_lock_acquire() { # bk_lock_acquire <operation name>
   bk_log 'Nothing was stopped or started. Wait for it to finish. A lock is never taken over automatically: only if you checked that no backup or upgrade is running, remove it with: rm -rf '"'$path'"
   exit 3
 }
-bk_lock_release() {
+bk_lock_release() { # 1, after a warning, when the lock may be left
   local path
   [ "$BK_LOCK_HELD" -eq 1 ] || return 0
   BK_LOCK_HELD=0
   path="$(bk_lock_path)"
   rm -f -- "$path/owner"
-  rmdir -- "$path" 2>/dev/null || true
+  rmdir -- "$path" 2>/dev/null && return 0 # released: a lock that is there from now on belongs to another run
+  # Look at the lock itself; a directory that cannot be searched does not show it is gone.
+  if [ -e "$path" ] || [ ! -d "$(dirname "$path")/." ]; then
+    bk_log "WARNING: the maintenance lock $path may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$path")"
+    return 1
+  fi
 }
 bk_psql() { # superuser psql through the socket inside the postgres container (trust auth; no password anywhere)
   bk_dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -tA -F '|' "$@"
