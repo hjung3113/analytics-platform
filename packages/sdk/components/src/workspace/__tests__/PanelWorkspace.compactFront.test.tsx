@@ -3,8 +3,11 @@
 import { useState } from 'react';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { I18nProvider } from '@ap/kernel';
-import { memoryStorage } from '@ap/kernel/testing';
+import { House } from 'lucide-react';
+import { groupId, spaceId, type Session } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
+import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
+import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
@@ -361,5 +364,203 @@ describe('PanelWorkspace compact front tab carry-over (#4754 A)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'switch and reveal detail' }));
     await shows(['overview', 'notes', 'trend'], ['detail', 'extra']);
     await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'detail']); });
+  });
+});
+
+describe('PanelWorkspace compact front tab survival across tab switches (#4754 B)', () => {
+  const menu = (id: string) => ({
+    id, path: `/mars/${id}`, pageKeys: [], group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
+    permission: 'platform:view' as const, requiresScope: false, context: { ...noContext, time: 'apply' as const }, savedViews: 'screen' as const, query: { mode: 'apply' as const }, pageType: 'analysis' as const,
+    features: { export: false, savedView: true, annotate: false, compare: false, board: true },
+  });
+  const registry = createRegistry({
+    spaces: [testSpace({ homeMenuId: 'first' })],
+    groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
+    menus: [{ ...menu('first'), primary: true }, menu('second')],
+  });
+  const sessionA = testSession(['platform:view']);
+  const sessionB = testSession(['platform:view'], { user: { id: 'other-user', name: 'Other' } });
+  const HOPS = 6;
+  const settle = (move: () => void) => act(async () => {
+    move();
+    for (let i = 0; i < HOPS; i += 1) await new Promise(done => setTimeout(done, 0));
+  });
+
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', memoryStorage());
+    vi.stubGlobal('sessionStorage', memoryStorage());
+    sessionStorage.setItem(`platform:tab:${sessionA.user.id}`, 'a');
+    window.history.replaceState(null, '', '/mars/first?v=1');
+    observer.resize(700, 700);
+  });
+
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('shows the chosen tab at the first commit on return to the same tab and mounts the panel body once', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let extraMounts = 0;
+    function TrackedExtra() {
+      useState(() => { extraMounts += 1; return 0; });
+      return <span>extra-body</span>;
+    }
+    const workspaceProps = (): PanelWorkspaceProps => ({
+      ...withCompactLayout(FIVE, stackedTrend()),
+      panels: FIVE.map(id => id === 'extra'
+        ? { id, title: text(id), render: () => <TrackedExtra /> }
+        : { id, ...role(id), ...(id === 'overview' && { primary: true }) }),
+    });
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other screen</div>;
+      return <PanelWorkspace key={tabs.screenKey} {...workspaceProps()} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+    await shows(['overview', 'notes'], ['detail', 'extra'], ['trend']);
+    expect(activeTabs()).toEqual(['overview', 'detail', 'trend']);
+
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+
+    // Switch to another main tab (unmounts PanelWorkspace).
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    expect(screen.getByText('other screen')).toBeInTheDocument();
+
+    // Reset mount counter right before returning to tab `a`.
+    extraMounts = 0;
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+
+    // First commit already has `extra` active, and its body mounted exactly once.
+    expect(activeTabs()).toEqual(['overview', 'extra', 'trend']);
+    expect(extraMounts).toBe(1);
+  });
+
+  it('shows the declared first tab in another tab or another session', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return null;
+      return <PanelWorkspace key={tabs.screenKey} {...withCompactLayout(FIVE, stackedTrend())} />;
+    }
+    const renderApp = (currentSession: Session) => <I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => currentSession })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>;
+
+    const view = render(renderApp(sessionA));
+    await settle(() => {});
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+
+    // Another tab of the same menu starts at the declared first tab (`detail`).
+    await settle(() => { tabs.activate('b', '/mars/first?v=1', []); });
+    expect(activeTabs()).toEqual(['overview', 'detail', 'trend']);
+
+    // Return to tab `a` still has `extra`.
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(activeTabs()).toEqual(['overview', 'extra', 'trend']);
+
+    // Another session starts at the declared first tab (`detail`).
+    sessionStorage.setItem(`platform:tab:${sessionB.user.id}`, 'a');
+    view.rerender(renderApp(sessionB));
+    await settle(() => {});
+    expect(activeTabs()).toEqual(['overview', 'detail', 'trend']);
+  });
+
+  it('falls back to the declared first tab when the kept panel is absent on return', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let dropExtra = false;
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other</div>;
+      const props = dropExtra
+        ? withCompactLayout(['overview', 'detail', 'notes', 'trend'], branch('row', [50, group('overview', 'notes')], [50, group('trend', 'detail')]))
+        : withCompactLayout(['overview', 'detail', 'notes', 'extra'], branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')]));
+      return <PanelWorkspace key={tabs.screenKey} {...props} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra']); });
+
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    dropExtra = true;
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(activeTabs()).toEqual(['overview', 'trend']);
+  });
+
+  it('ends the kept front on reset and on widening', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other</div>;
+      return <PanelWorkspace key={tabs.screenKey} {...withCompactLayout(FIVE, stackedTrend())} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+
+    // 1. Reset ends it.
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+    await userEvent.click(screen.getByRole('button', { name: '기본 배치' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'detail', 'trend']); });
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(activeTabs()).toEqual(['overview', 'detail', 'trend']);
+
+    // 2. Widening ends it.
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+    act(() => { observer.resize(1200, 700); });
+    await shows(['overview', 'detail', 'notes', 'trend', 'extra']);
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    observer.resize(700, 700);
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(activeTabs()).toEqual(['overview', 'detail', 'trend']);
+  });
+
+  it('lets revealRequest win over the kept front on return', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let reveal: PanelWorkspaceProps['revealRequest'] = null;
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other</div>;
+      return <PanelWorkspace key={tabs.screenKey} {...withCompactLayout(FIVE, stackedTrend())} revealRequest={reveal} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+    await userEvent.click(await screen.findByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    let handled = 0;
+    reveal = { panelId: 'detail', seq: 1, onHandled: () => { handled += 1; } };
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(handled).toBe(1);
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'detail', 'trend']); });
   });
 });
