@@ -61,11 +61,13 @@ export function sharedDeclaration(node: FreeNode, declarations: readonly SharedR
 /** The shared row of `node`, also with panels that the menu splits into it. Those are no members, but the row keeps its remembered height. */
 function sharedWithSplits(node: FreeNode, spec: WorkspaceSpec): SharedRow | undefined {
   const members = rowMemberIds(node);
-  return spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every((id) => {
+  /** Whether `id` is one of `panels` or was split from one, also through other splits. */
+  const comesFrom = (id: string, panels: readonly string[], passed: readonly string[] = []): boolean => {
     if (panels.includes(id)) return true;
     const split = spec.panelSplits?.[id];
-    return split && 'before' in split && panels.includes(split.before);
-  }));
+    return !!split && 'before' in split && !passed.includes(id) && comesFrom(split.before, panels, [...passed, id]);
+  };
+  return spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every(id => comesFrom(id, panels)));
 }
 
 export function clampRow(px: number, node: FreeNode, ctx: Ctx): number {

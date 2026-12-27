@@ -1116,6 +1116,16 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX11:
     expect(rowsIn(settled.state.layout).map(({ px }) => px)).toEqual([302, 700]);
   });
 
+  it.each<Area>([null, 900])('a shared row that returns with a chain of two split panels has its remembered height, at %s', (at) => {
+    const d: Declared = { steps, shown: { low: true }, prefs: {}, minimum: 200, revision: 0 };
+    const opening = openScope(ctxOf(d, at), record([[upper, 400], [group('low'), 320]], memory(548)));
+    const base = specOf({ ...d, shown: { low: true, peer: true, extra: true } });
+    const spec: WorkspaceSpec = { ...base, panelIds: [...base.panelIds, 'last'], panelSplits: { extra: { before: 'peer', share: 500_000 }, last: { before: 'extra', share: 500_000 } } };
+    const declared = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: base.rowMinimum }, { spec, viewport: ctxOf(d, at).viewport });
+    const settled = settleWaitingRows(declared, { spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 300 } });
+    expect(rowsIn(settled.state.layout).find(({ panels }) => panels.includes('last'))).toMatchObject({ panels: ['last', 'extra', 'peer'], px: 548 });
+  });
+
   it.runIf(steps)('a height that only a past minimum gave does not come back after a tab choice and another step', () => {
     const at = (minimum: number, detail: boolean): Step => ({ declare: { shown: { detail, low: true }, minimum } });
     const start: Start = { shown: { detail: true, low: true }, minimum: 200, record: record([[upper, 400], [group('detail'), 300], [group('low'), 320]]), area: 900 };
