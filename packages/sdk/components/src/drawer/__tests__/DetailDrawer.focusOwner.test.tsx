@@ -163,4 +163,37 @@ describe('DetailDrawer focus ownership at close (#4819)', () => {
       expect(taken).not.toHaveBeenCalled();
     }
   });
+
+  it.each([
+    ['multiple tabs', true],
+    ['one tab', false],
+  ])('C21: outside wrapper inert while focused control goes (%s) recovers on release', async (_label, multiTab) => {
+    const build = (shown: boolean) => tree(
+      <DetailDrawer
+        title="상세"
+        onClose={() => {}}
+        focusOnOpen={false}
+        tabs={multiTab
+          ? [
+              { id: 'a', label: '속성', content: <>{shown && <button type="button">본문</button>}</> },
+              { id: 'b', label: '이력', content: <p>이력</p> },
+            ]
+          : [{ id: 'a', label: '속성', content: <>{shown && <button type="button">본문</button>}</> }]}
+      />,
+    );
+    const view = render(build(true));
+    const dialog = await screen.findByRole('dialog');
+    const wrapper = dialog.parentElement!;
+    const control = within(dialog).getByRole('button', { name: '본문' });
+    act(() => { control.focus(); });
+    wrapper.setAttribute('inert', '');
+    act(() => { control.blur(); });
+    view.rerender(build(false));
+    await settle();
+    expect(document.body).toHaveFocus();
+
+    wrapper.removeAttribute('inert');
+    const expected = multiTab ? within(dialog).getByRole('tab', { selected: true }) : dialog;
+    await waitFor(() => expect(expected).toHaveFocus());
+  });
 });

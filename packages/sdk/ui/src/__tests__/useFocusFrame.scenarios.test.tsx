@@ -566,4 +566,207 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     await settle();
     expect(active()).toBe(byName('탭'));
   });
+
+  it('C21: portaled inner frame with both frames inert hands off to the outer target when only the outer is released', async () => {
+    function Scene() {
+      const outerTarget = useRef<HTMLButtonElement>(null);
+      const innerTarget = useRef<HTMLButtonElement>(null);
+      return (
+        <Frame label="바깥 프레임" target={() => outerTarget.current}>
+          <button ref={outerTarget} type="button">바깥 대상</button>
+          {createPortal(
+            <Frame label="안쪽 프레임" target={() => innerTarget.current}>
+              <button ref={innerTarget} type="button">안쪽 대상</button>
+              <button type="button">안쪽 버튼</button>
+            </Frame>,
+            document.body,
+          )}
+        </Frame>
+      );
+    }
+    render(<Scene />);
+    const outer = frameOf('바깥 프레임');
+    const inner = frameOf('안쪽 프레임');
+    const control = byName('안쪽 버튼');
+    control.focus();
+    outer.setAttribute('inert', '');
+    inner.setAttribute('inert', '');
+    act(() => { nativeBlur(control, null); });
+    await settle();
+    expect(active()).toBe(document.body);
+
+    outer.removeAttribute('inert');
+    await waitFor(() => expect(active()).toBe(byName('바깥 대상')));
+  });
+
+  it.each([
+    ['inert', true, false],
+    ['hidden', false, true],
+    ['inert and hidden', true, true],
+  ])('C21: control removed under a shared wrapper recovers on %s release', async (_label, useInert, useHidden) => {
+    function Scene({ shown }: { shown: boolean }) {
+      const outerTarget = useRef<HTMLButtonElement>(null);
+      const innerTarget = useRef<HTMLButtonElement>(null);
+      return (
+        <div data-testid="shared-wrapper">
+          <Frame label="바깥 프레임" target={() => outerTarget.current}>
+            <button ref={outerTarget} type="button">바깥 대상</button>
+            <Frame label="안쪽 프레임" target={() => innerTarget.current}>
+              <button ref={innerTarget} type="button">안쪽 대상</button>
+              {shown && <button type="button">사라짐</button>}
+            </Frame>
+          </Frame>
+        </div>
+      );
+    }
+    const view = render(<Scene shown />);
+    const wrapper = screen.getByTestId('shared-wrapper');
+    const control = byName('사라짐');
+    control.focus();
+    if (useInert) wrapper.setAttribute('inert', '');
+    if (useHidden) wrapper.hidden = true;
+    act(() => { nativeBlur(control, null); });
+    view.rerender(<Scene shown={false} />);
+    await settle();
+    expect(active()).toBe(document.body);
+
+    if (useInert) wrapper.removeAttribute('inert');
+    if (useHidden) wrapper.hidden = false;
+    await waitFor(() => expect(active()).toBe(byName('안쪽 대상')));
+  });
+
+  it('C21: frame concealed by a CSS class with no attribute recovers on a later content change', async () => {
+    function Scene({ shown }: { shown: boolean }) {
+      const target = useRef<HTMLButtonElement>(null);
+      return (
+        <Frame label="패널" target={() => target.current}>
+          <button ref={target} type="button">대상</button>
+          {shown && <button type="button">사라짐</button>}
+        </Frame>
+      );
+    }
+    const view = render(<Scene shown />);
+    const frame = frameOf('패널');
+    const target = byName('대상');
+    const control = byName('사라짐');
+    let hiddenByCss = false;
+    const origFocus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
+      if (hiddenByCss && frame.contains(this)) return;
+      origFocus.call(this, options);
+    });
+    control.focus();
+    hiddenByCss = true;
+    frame.classList.add('is-hidden');
+    act(() => { nativeBlur(control, null); });
+    view.rerender(<Scene shown={false} />);
+    await settle();
+    expect(active()).toBe(document.body);
+
+    hiddenByCss = false;
+    frame.classList.remove('is-hidden');
+    const late = document.createElement('span');
+    frame.append(late);
+    await waitFor(() => expect(active()).toBe(target));
+  });
+
+  it('C21: extra waiting observer is off before loss, after recovery, after outside focus, after outside press, and after unmount', async () => {
+    const activeWaiting = new Set<MutationObserver>();
+    const origObserve = MutationObserver.prototype.observe;
+    const origDisconnect = MutationObserver.prototype.disconnect;
+    vi.spyOn(MutationObserver.prototype, 'observe').mockImplementation(function (this: MutationObserver, target, options) {
+      if (options?.subtree) activeWaiting.add(this);
+      return origObserve.call(this, target, options);
+    });
+    vi.spyOn(MutationObserver.prototype, 'disconnect').mockImplementation(function (this: MutationObserver) {
+      activeWaiting.delete(this);
+      return origDisconnect.call(this);
+    });
+
+    const scene = (mounted: boolean) => (
+      <>
+        <Frame label="다른 프레임"><button type="button">다른 버튼</button></Frame>
+        {mounted && <Frame label="패널"><button type="button">본문</button></Frame>}
+        <button type="button">바깥 버튼</button>
+        <p>바깥 여백</p>
+      </>
+    );
+    const view = render(scene(true));
+    const enterWaiting = async () => {
+      const frame = frameOf('패널');
+      const control = byName('본문');
+      control.focus();
+      expect(activeWaiting.size).toBe(0);
+      frame.setAttribute('inert', '');
+      act(() => { nativeBlur(control, null); });
+      await settle();
+      expect(active()).toBe(document.body);
+      expect(activeWaiting.size).toBe(1);
+      return { frame, control };
+    };
+
+    // 1. Off before loss and after focus comes back.
+    let state = await enterWaiting();
+    state.frame.removeAttribute('inert');
+    await waitFor(() => expect(active()).toBe(state.control));
+    expect(activeWaiting.size).toBe(0);
+
+    // 2. Off immediately after the person focuses another element.
+    state = await enterWaiting();
+    byName('바깥 버튼').focus();
+    expect(activeWaiting.size).toBe(0);
+    state.frame.removeAttribute('inert');
+
+    // 3. Off immediately after focus moves into an iframe without focusin.
+    state = await enterWaiting();
+    const iframe = document.createElement('iframe');
+    document.body.append(iframe);
+    const activeSpy = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(iframe);
+    window.dispatchEvent(new FocusEvent('blur'));
+    expect(activeWaiting.size).toBe(0);
+    activeSpy.mockRestore();
+    iframe.remove();
+    state.frame.removeAttribute('inert');
+
+    // 4. Off immediately after an outside press.
+    state = await enterWaiting();
+    fireEvent.pointerDown(screen.getByText('바깥 여백'));
+    expect(activeWaiting.size).toBe(0);
+    await settle();
+    state.frame.removeAttribute('inert');
+
+    // 5. Off immediately after the chain's last frame unmounts (even while another frame stays mounted).
+    await enterWaiting();
+    view.rerender(scene(false));
+    expect(activeWaiting.size).toBe(0);
+  });
+
+  it.each(['outside element', 'outside press'] as const)('C21: while waiting, %s keeps focus where the person put it across release and content change', async action => {
+    render(
+      <>
+        <Frame label="패널"><button type="button">본문</button></Frame>
+        <button type="button">바깥 버튼</button>
+        <p>바깥 여백</p>
+      </>,
+    );
+    const frame = frameOf('패널');
+    const control = byName('본문');
+    control.focus();
+    frame.setAttribute('inert', '');
+    act(() => { nativeBlur(control, null); });
+    await settle();
+    expect(active()).toBe(document.body);
+
+    if (action === 'outside element') {
+      byName('바깥 버튼').focus();
+    } else {
+      fireEvent.pointerDown(screen.getByText('바깥 여백'));
+      await settle();
+    }
+
+    frame.removeAttribute('inert');
+    frame.append(document.createElement('span'));
+    await settle();
+    expect(active()).toBe(action === 'outside element' ? byName('바깥 버튼') : document.body);
+  });
 });

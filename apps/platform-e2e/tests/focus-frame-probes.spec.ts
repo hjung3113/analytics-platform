@@ -34,6 +34,7 @@ async function openEquipmentSecondTab(page: Page) {
  * - Probe B: explicit `blur()` immediately before the same removal -> first tab still takes focus.
  * - Dialog in a drawer: closing a confirm dialog returns focus to its trigger without the drawer frame taking focus.
  * - `DeclaredNavigation`: widening the window until CSS hides the focused nav hands focus to the drawer's selected tab.
+ * - C21: whole drawer `inert` (or `inert`+`hidden`) from outside while focused control goes (React/DOM, before/after check) -> `BODY` while inert, selected tab focused right after release and after a later content change.
  */
 test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => {
   test('probe 1: Radix가 포커스된 탭 본문을 숨기면 선택된 탭으로 복구한다', async ({ page }, testInfo) => {
@@ -195,4 +196,58 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
     await expect(selectedTab).toBeVisible();
     await evidence(page, testInfo, 'focus-frame-declared-navigation-css-hide');
   });
+
+  for (const hide of ['inert', 'inert+hidden'] as const)
+    for (const removal of ['react', 'dom'] as const)
+      for (const order of ['after-check', 'same-task'] as const)
+        test(`C21: 서랍 바깥이 ${hide}인 동안 포커스된 요소가 ${removal}(${order})로 사라진 뒤 풀리면 선택된 탭으로 복구한다`, async ({ page }, testInfo) => {
+          await openEquipmentSecondTab(page);
+          const result = await page.evaluate(async ({ hide, removal, order }) => {
+            const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+            const host = document.querySelector<HTMLElement>('[aria-label="상세 패널"]');
+            const dialog = host?.querySelector<HTMLElement>('[role="dialog"]');
+            const wrapper = dialog?.parentElement;
+            const panel = dialog?.querySelector('[role="tabpanel"]:not([hidden])');
+            const node = [...(panel?.querySelectorAll<HTMLElement>('*') ?? [])].find(element => element.getClientRects().length > 0);
+            if (!dialog || !wrapper || !node) throw new Error('missing drawer wrapper or tabpanel child');
+
+            const isSelectedTab = () => {
+              const selected = dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+              return !!selected && document.activeElement === selected;
+            };
+
+            node.tabIndex = -1;
+            node.focus();
+            const focused = document.activeElement === node;
+            wrapper.inert = true;
+            if (hide === 'inert+hidden') wrapper.hidden = true;
+            if (order === 'after-check') await wait(500);
+            if (removal === 'react') {
+              dialog.querySelector('[role="tab"]')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+            } else {
+              node.remove();
+            }
+            await wait(500);
+            const connected = node.isConnected;
+            const whileInertOnBody = document.activeElement === document.body;
+
+            wrapper.inert = false;
+            wrapper.hidden = false;
+            await wait(500);
+            const selectedTabAfterRelease = isSelectedTab();
+
+            const late = document.createElement('span');
+            dialog.querySelector('[role="tabpanel"]:not([hidden])')?.append(late);
+            await wait(500);
+            const selectedTabAfterLaterChange = isSelectedTab();
+            return { focused, connected, whileInertOnBody, selectedTabAfterRelease, selectedTabAfterLaterChange };
+          }, { hide, removal, order });
+
+          expect(result.focused).toBe(true);
+          expect(result.connected).toBe(false);
+          expect(result.whileInertOnBody).toBe(true);
+          expect(result.selectedTabAfterRelease).toBe(true);
+          expect(result.selectedTabAfterLaterChange).toBe(true);
+          await evidence(page, testInfo, `focus-frame-c21-${hide.replace('+', '-')}-${removal}-${order}`);
+        });
 });

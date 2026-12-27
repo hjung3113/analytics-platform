@@ -43,6 +43,8 @@ class FocusTracker {
   private readonly frames = new Map<Element, Frame>();
   private claim: Claim | null = null;
   private watched: Node[] = [];
+  private waiting = false;
+  private watchedFrames: Element[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly observer = new MutationObserver(() => {
     const { claim } = this;
@@ -54,6 +56,13 @@ class FocusTracker {
     this.watch();
     if (removed || (this.timer === undefined && this.doc.activeElement !== control)) this.schedule();
   });
+  private readonly waitObserver = new MutationObserver(() => {
+    const { claim } = this;
+    if (!claim) { this.stopWaiting(); return; }
+    const active = this.doc.activeElement;
+    if (active && active !== this.doc.body) { this.land(active as HTMLElement); return; }
+    if (this.timer === undefined) this.schedule();
+  });
 
   constructor(private readonly doc: Document) {}
 
@@ -63,17 +72,25 @@ class FocusTracker {
     // `autoFocus`, or a ref attached again: focus came before the frame.
     const active = this.doc.activeElement;
     if (active && active !== this.doc.body && element.contains(active)) this.land(active as HTMLElement);
-    else if (this.claim?.chain.includes(frame)) { this.watch(); this.schedule(); }
+    else if (this.claim?.chain.includes(frame)) {
+      this.watch();
+      if (this.waiting) this.watchFrames();
+      this.schedule();
+    }
   }
 
   unregister(element: HTMLElement) {
     this.frames.delete(element);
-    if (this.frames.size > 0) return;
+    if (this.frames.size > 0) {
+      if (this.waiting) this.watchFrames();
+      return;
+    }
     this.listen('removeEventListener');
     clearTimeout(this.timer);
     this.timer = undefined;
     this.observer.disconnect();
     this.watched = [];
+    this.stopWaiting();
     // A new ref callback detaches and attaches in one commit, which may also be the one that takes the control.
     queueMicrotask(() => { if (this.frames.size === 0) this.claim = null; });
   }
@@ -81,6 +98,7 @@ class FocusTracker {
   /** React's path shows the frames that own a portal, which the document does not. Capture runs outer to inner. */
   adopt(frame: Frame, control: HTMLElement) {
     if (this.doc.activeElement !== control) return;
+    this.stopWaiting();
     if (this.claim?.control !== control) this.claim = { control, chain: [] };
     const { chain } = this.claim;
     if (!chain.includes(frame)) chain.splice(chain.filter(({ element }) => element?.contains(control)).length, 0, frame);
@@ -115,6 +133,7 @@ class FocusTracker {
 
   /** Focus is on `control`: start or keep its claim, or end the former one when no frame holds it. */
   private land(control: HTMLElement) {
+    this.stopWaiting();
     const around: Frame[] = [];
     for (let node: Element | null = control; node; node = node.parentElement) {
       const frame = this.frames.get(node);
@@ -140,23 +159,28 @@ class FocusTracker {
   private readonly check = () => {
     this.timer = undefined;
     const { claim, doc } = this;
-    if (!claim) return;
+    if (!claim) { this.stopWaiting(); return; }
     const active = doc.activeElement;
     // An iframe takes focus without a `focusin` here.
     if (active && active !== doc.body) { this.land(active as HTMLElement); return; }
     const { control, chain, moving, left, held } = claim;
     if (left) { this.end(); return; }
-    if (this.isHeld(claim)) return;
+    if (this.isHeld(claim)) { this.watchFrames(); return; }
     const shown = control.isConnected && !control.closest('[hidden], [inert]') && (typeof control.checkVisibility !== 'function' || control.checkVisibility());
     if (shown && !moving) {
       // Disabled: wait until it goes. Usable: somebody put focus on `BODY`, unless the frame was holding it.
-      if (!canHoldFocus(control)) return;
+      if (!canHoldFocus(control)) { this.watchFrames(); return; }
       if (!held) { this.end(); return; }
-      if (this.take(control)) return;
+      if (this.take(control)) { this.stopWaiting(); return; }
     }
     for (const { element, options } of chain) {
-      if (canHoldFocus(element) && (this.take(options.target?.()) || this.take(element))) return;
+      if (canHoldFocus(element) && (this.take(options.target?.()) || this.take(element))) {
+        this.stopWaiting();
+        return;
+      }
     }
+    claim.held = true;
+    this.watchFrames();
   };
 
   /** Whether focus is off `BODY` after the attempt, on `element` or wherever its focus handler sent it. */
@@ -168,6 +192,7 @@ class FocusTracker {
   private end() {
     this.claim = null;
     this.watch();
+    this.stopWaiting();
   }
 
   /** Watch removal from the parent path and visibility attributes on the control and its ancestors. */
@@ -184,14 +209,52 @@ class FocusTracker {
     }
   }
 
+  /** While waiting on `BODY`, also watch mounted frames' content and `inert`/`hidden` on them and their ancestors. */
+  private watchFrames() {
+    const frames: Element[] = [];
+    for (const { element } of this.claim?.chain ?? []) {
+      if (element?.isConnected && !frames.includes(element)) frames.push(element);
+    }
+    if (frames.length === 0) { this.stopWaiting(); return; }
+    const nodes: Element[] = [...frames];
+    for (const frame of frames) {
+      for (let node = frame.parentElement; node; node = node.parentElement) {
+        if (!nodes.includes(node)) nodes.push(node);
+      }
+    }
+    if (this.waiting && nodes.length === this.watchedFrames.length && nodes.every((node, index) => node === this.watchedFrames[index])) return;
+    this.waiting = true;
+    this.watchedFrames = nodes;
+    this.waitObserver.disconnect();
+    for (const [index, node] of nodes.entries()) {
+      this.waitObserver.observe(node, index < frames.length
+        ? { childList: true, subtree: true, attributeFilter: ['inert', 'hidden'] }
+        : { attributeFilter: ['inert', 'hidden'] });
+    }
+  }
+
+  private stopWaiting() {
+    if (!this.waiting) return;
+    this.waiting = false;
+    this.watchedFrames = [];
+    this.waitObserver.disconnect();
+  }
+
   private listen(method: 'addEventListener' | 'removeEventListener') {
     // Capture on the document: nobody below can stop these, and they run before React's own listeners.
     this.doc[method]('focusin', this.onFocusIn, true);
     this.doc[method]('blur', this.onBlur, true);
     this.doc[method]('pointerdown', this.onPointerDown, true);
+    this.doc.defaultView?.[method]('blur', this.onWindowBlur);
   }
 
   private readonly onFocusIn = (event: Event) => { this.land(event.target as HTMLElement); };
+
+  private readonly onWindowBlur = () => {
+    if (!this.waiting) return;
+    const active = this.doc.activeElement;
+    if (active && active !== this.doc.body) this.land(active as HTMLElement);
+  };
 
   private readonly onBlur = (event: Event) => {
     if (!this.claim || event.target !== this.claim.control) return;
@@ -204,6 +267,7 @@ class FocusTracker {
     const target = event.target as Node;
     this.claim.left = !this.claim.control.contains(target)
       && !this.claim.chain.some(({ element }) => element?.contains(target));
+    if (this.claim.left) this.stopWaiting();
     this.schedule();
   };
 }
@@ -229,6 +293,7 @@ export function focusFrameOwnsFocus(frame: HTMLElement | null): boolean {
  * The frame leaves focus on `BODY` when it ends there after an outside press or an empty-area press that closes an owned nonmodal overlay without returning focus.
  * If the control is still inert at the check, focus goes to the first eligible target or frame, from inner to outer, and stays there after the hold.
  * If the hold has already ended, focus returns to the usable control. A suspended frame or an entirely inert frame chain waits for the hold to end before recovering focus.
+ * While waiting on `BODY`, the tracker also watches mounted frames and their ancestors for `inert` and `hidden` changes and watches those frames' content, stopping as soon as focus recovers, the user moves focus elsewhere, the claim ends, or no frame stays mounted.
  * A disabled control that stays in place is not lost until it leaves. One document per frame: a portal into another document is not followed.
  * When a frame closes, focus inside an iframe in an owned portal does not count as the frame's focus.
  */
