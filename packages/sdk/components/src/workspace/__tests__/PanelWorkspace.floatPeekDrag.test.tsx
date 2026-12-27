@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -49,8 +48,7 @@ function pointer(type: string, target: EventTarget, clientX: number, clientY: nu
   });
 }
 
-function Harness({ edge }: { edge: 'left' | 'top' }) {
-  const [withFloat, setWithFloat] = useState(true);
+function Harness({ edge, withFloat = true }: { edge: 'left' | 'top'; withFloat?: boolean }) {
   if (storage.getItem(CURRENT_KEY) === null) {
     seedWorkspacePreference(
       { panelIds: ['trend', 'distribution', 'selector'], primaryId: 'trend', presets, initialPreset: 'base' },
@@ -67,7 +65,6 @@ function Harness({ edge }: { edge: 'left' | 'top' }) {
   const panels = withFloat ? [trend, distribution, selector] : [trend, selector];
   return (
     <I18nProvider>
-      <button type="button" onClick={() => setWithFloat(false)}>Remove float</button>
       <PanelWorkspace
         persistKey="float-peek-drag"
         persistence={{ key: KEY, storage }}
@@ -130,7 +127,7 @@ describe('PanelWorkspace: first floating drag survives closing a peek (#4957)', 
   });
 
   it('ends a floating drag without storing a box when the pressed window is removed mid-drag', async () => {
-    render(<Harness edge="left" />);
+    const view = render(<Harness edge="left" />);
     await screen.findAllByRole('tab');
 
     const floating = document.querySelector<HTMLElement>('[data-dock-floating="distribution"]')!;
@@ -142,12 +139,15 @@ describe('PanelWorkspace: first floating drag survives closing a peek (#4957)', 
     pointer('pointerdown', handle, 100, 20);
     pointer('pointermove', document, 180, 70);
 
-    await userEvent.click(screen.getByRole('button', { name: 'Remove float' }));
-    await waitFor(() => expect(document.querySelector('[data-dock-floating="distribution"]')).toBeNull());
+    const dock = floating.closest<HTMLElement>('[data-dock-layout]')!;
+    expect(dock).toHaveAttribute('data-dock-shield');
+
+    // Removed by the menu, not by a click: a click's own pointer events would release the drag first.
+    view.rerender(<Harness edge="left" withFloat={false} />);
+    expect(document.querySelector('[data-dock-floating="distribution"]')).toBeNull();
+    expect(dock).not.toHaveAttribute('data-dock-shield');
 
     pointer('pointerup', document, 180, 70);
-
-    const saved = preference();
-    expect(saved?.panels?.distribution).toBeUndefined();
+    expect(preference()?.panels?.distribution?.place).toEqual({ at: 'float', box: INITIAL_BOX });
   });
 });
