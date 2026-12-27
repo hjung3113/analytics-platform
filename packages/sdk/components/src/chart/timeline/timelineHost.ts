@@ -171,7 +171,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
   function pointerDown(event: PointerEvent) {
-    if (!drawn || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < GUTTER) return;
+    // Another finger does not take over a drag that is still held.
+    if (!drawn || (drag && drag.pointer !== event.pointerId) || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < GUTTER) return;
     drag = { pointer: event.pointerId, x: event.clientX, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false };
     canvas.setPointerCapture?.(event.pointerId); root.focus({ preventScroll: true });
   }
@@ -244,7 +245,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
     restart() {
-      view = whole(); drag = null; brushDraft = null; dropHover();
+      view = whole(); dropDrag(); dropHover();
       drawn = null; sizeKey = ''; resize();
     },
     /** Scrolls the least that shows a row of this height at this place, and centres the view on a time. */

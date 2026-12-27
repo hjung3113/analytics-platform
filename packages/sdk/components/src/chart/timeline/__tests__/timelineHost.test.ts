@@ -1,37 +1,41 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { TimelineFrame, TimelineScene } from '../timelineHost';
+import type { TimelineBrush, TimelineFrame, TimelineScene } from '../timelineHost';
 
 let color = 'rgb(1, 1, 1)';
 vi.mock('@ap/ui/theme', async original => ({ ...await original<object>(), readColorToken: () => color }));
 const { createTimelineHost } = await import('../timelineHost');
 
+/** Every tick label with the colour it was written in. */
+let written: string[];
 let queue: Map<number, FrameRequestCallback>; let counter: number; let themeChanged: () => void;
 const flush = () => { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => run(0)); };
 beforeEach(() => {
-  queue = new Map(); counter = 0; color = 'rgb(1, 1, 1)';
+  queue = new Map(); counter = 0; written = []; color = 'rgb(1, 1, 1)';
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('MutationObserver', class { constructor(run: () => void) { themeChanged = run; } observe() {} disconnect() {} });
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
-  const context = new Proxy({ measureText: () => ({ width: 10 }) } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}), set: () => true });
+  const context = new Proxy({ measureText: () => ({ width: 10 }), fillText: () => { written.push(String(context.fillStyle)); } } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}) });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 /** A timeline of 0–1000 whose scene only notes what it is asked. The plot is 600 px less the names. */
-function timeline() {
+function timeline(brush: TimelineBrush | null = null) {
   let domain: [number, number] = [0, 1000]; const frames: TimelineFrame[] = [], pressed = vi.fn();
   const scene: TimelineScene = {
-    domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: () => '', restyle: () => {},
+    domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
     drawHeader: () => {}, drawRows: (_, frame) => { frames.push(frame); return false; }, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {},
     hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {},
   };
   const canvas = document.createElement('canvas');
-  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip: document.createElement('div') }, scene, null);
+  const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis: document.createElement('canvas'), spacer: document.createElement('div'), tooltip: document.createElement('div') }, scene, brush);
+  const held = new Set<number>();
+  Object.assign(canvas, { setPointerCapture: (id: number) => held.add(id), hasPointerCapture: (id: number) => held.has(id), releasePointerCapture: (id: number) => held.delete(id) });
   const point = (type: string, clientX: number, pointerId = 1) => canvas.dispatchEvent(new PointerEvent(type, { clientX, clientY: 10, pointerId, button: 0 }));
   const wheel = (init: WheelEventInit) => { const event = new WheelEvent('wheel', { cancelable: true, clientX: 300, ...init }); canvas.dispatchEvent(event); return event; };
-  return { host, frames, pressed, point, wheel, setDomain: (next: [number, number]) => { domain = next; } };
+  return { host, frames, held, pressed, point, wheel, setDomain: (next: [number, number]) => { domain = next; } };
 }
 
 it('leaves a plain wheel to the page and zooms with Ctrl', () => {
@@ -57,9 +61,27 @@ it('follows only the pointer that started the drag', () => {
   point('pointermove', 200, 1); expect(host.view()[0]).toBeGreaterThan(before[0]);
 });
 
+it('keeps the range of the first finger when a second one comes down and lifts', () => {
+  const onSelect = vi.fn(), { point, held } = timeline({ mode: true, range: null, onSelect }); flush();
+  point('pointerdown', 200, 1); point('pointermove', 300, 1);
+  point('pointerdown', 500, 2); point('pointermove', 550, 2); point('pointerup', 550, 2);
+  expect(onSelect).not.toHaveBeenCalled(); expect([...held]).toEqual([1]);
+  point('pointerup', 300, 1);
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  const [from, to] = onSelect.mock.calls[0] as [number, number]; expect(from).toBeLessThan(to); expect(held.size).toBe(0);
+});
+
+it('lets go of the pointer when other data comes during a drag', () => {
+  const { host, held, point } = timeline(); flush();
+  point('pointerdown', 300); expect(held.size).toBe(1);
+  host.restart(); expect(held.size).toBe(0);
+});
+
 it('reads the colours again and draws once when the theme changes', () => {
   const { host, frames } = timeline(); flush();
   expect(host.color('text-secondary')).toBe('rgb(1, 1, 1)');
+  expect(new Set(written)).toEqual(new Set(['rgb(1, 1, 1)'])); written = [];
   color = 'rgb(2, 2, 2)'; const drawn = frames.length; themeChanged(); themeChanged();
   expect(host.color('text-secondary')).toBe('rgb(2, 2, 2)'); flush(); expect(frames).toHaveLength(drawn + 1);
+  expect(new Set(written)).toEqual(new Set(['rgb(2, 2, 2)']));
 });
