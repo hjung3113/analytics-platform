@@ -13,8 +13,14 @@ import type { AppConfig } from '../../config.js';
 import { HttpError } from '../../lib/errors.js';
 import { SESSION_COOKIE_NAME } from '../../middleware/require-session.js';
 import { VALIDATION_QUEUE_ROUTE_PREFIX, workerRoutes } from '../../modules/log-lifecycle/worker-routes.js';
+import {
+  MENU_QUERY_PREFIX,
+  createMenuDispatchRegistry,
+  menuQueryDispatchRoutes,
+} from '../../modules/menu-dispatch/index.js';
 import { DATA_FILE_BODY_TIMEOUT_MS } from '../../modules/platform-port/index.js';
 import {
+  SESSION_MENU_QUERY_SUFFIX,
   TOKEN_MUTATION_SUFFIX,
   createCoreFastifyApp,
   installCoreRequestGates,
@@ -310,5 +316,189 @@ describe('core-transport root Fastify setup (#4466 slice 1)', () => {
     });
     expect(res.statusCode).toBe(403);
     expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('gives authenticated sessions a separate 600/min bucket on POST /api/v1/menu-query without touching the 100/min ordinary bucket', async () => {
+    const actor2 = '10000000-0000-4000-8000-000000000002';
+    const sessions = new Map<string, { workspace_id: string; actor_id: string }>([
+      ['sess-1', { workspace_id: WORKSPACE_ID, actor_id: ACTOR_ID }],
+      ['sess-2', { workspace_id: WORKSPACE_ID, actor_id: actor2 }],
+    ]);
+    const built = await createTransportApp({
+      sessionLookup: async (tok) => sessions.get(tok) ?? null,
+    });
+    app = built.app as unknown as FastifyInstance;
+    app.get('/ordinary', { config: { public: true } }, async () => ({ ok: true }));
+    const loadSession = async (tok: string) => {
+      const hit = sessions.get(tok);
+      if (!hit) return null;
+      return {
+        session: { id: tok, workspaceId: hit.workspace_id, actorId: hit.actor_id, csrfToken: 'csrf' },
+        actor: { id: hit.actor_id, workspaceId: hit.workspace_id, roleLevel: 'user', actorType: 'internal_member' },
+      };
+    };
+    await app.register(menuQueryDispatchRoutes, {
+      prefix: MENU_QUERY_PREFIX,
+      workspaceId: WORKSPACE_ID,
+      registry: createMenuDispatchRegistry([]),
+      sessionService: {
+        loadActive: loadSession,
+        loadAndTouch: loadSession,
+      } as never,
+    });
+    await app.ready();
+
+    // Actor 1: 600 menu queries pass, #601 is 429 with retry_after_seconds; ordinary route still passes.
+    const sess1Headers = { cookie: `${SESSION_COOKIE_NAME}=sess-1` };
+    for (let i = 0; i < 600; i += 1) {
+      const r = await app.inject({
+        method: 'POST',
+        url: MENU_QUERY_PREFIX,
+        headers: sess1Headers,
+        payload: {},
+      });
+      expect(r.statusCode, `menu-query #${i + 1}`).toBe(200);
+    }
+    const over = await app.inject({
+      method: 'POST',
+      url: MENU_QUERY_PREFIX,
+      headers: sess1Headers,
+      payload: {},
+    });
+    expect(over.statusCode).toBe(429);
+    expect(over.json()).toMatchObject({
+      code: 'rate_limited.actor',
+      detail: { retry_after_seconds: 60 },
+    });
+    expect(over.headers['x-ratelimit-limit']).toBe('600');
+    expect(
+      built.rows.some((r) => r.routeGroup === 'global' && r.key === `${WORKSPACE_ID}:${ACTOR_ID}${SESSION_MENU_QUERY_SUFFIX}`),
+    ).toBe(true);
+
+    const ordinaryAfter = await app.inject({
+      method: 'GET',
+      url: '/ordinary',
+      headers: sess1Headers,
+    });
+    expect(ordinaryAfter.statusCode).toBe(200);
+
+    // Actor 2: 100 ordinary calls exhaust the general bucket without reducing menu queries.
+    const sess2Headers = { cookie: `${SESSION_COOKIE_NAME}=sess-2` };
+    for (let i = 0; i < 100; i += 1) {
+      const r = await app.inject({ method: 'GET', url: '/ordinary', headers: sess2Headers });
+      expect(r.statusCode).toBe(200);
+    }
+    expect((await app.inject({ method: 'GET', url: '/ordinary', headers: sess2Headers })).statusCode).toBe(429);
+
+    for (let i = 0; i < 600; i += 1) {
+      const r = await app.inject({
+        method: 'POST',
+        url: MENU_QUERY_PREFIX,
+        headers: sess2Headers,
+        payload: {},
+      });
+      expect(r.statusCode, `actor2 menu-query #${i + 1}`).toBe(200);
+    }
+    const actor2Over = await app.inject({
+      method: 'POST',
+      url: MENU_QUERY_PREFIX,
+      headers: sess2Headers,
+      payload: {},
+    });
+    expect(actor2Over.statusCode).toBe(429);
+  });
+
+  it('keeps token, no-cookie, unknown-session, and failed-lookup calls on POST /api/v1/menu-query in their shared bucket and limit', async () => {
+    const built = await createTransportApp({
+      sessionLookup: async (tok) => {
+        if (tok === 'sess-1') return { workspace_id: WORKSPACE_ID, actor_id: ACTOR_ID };
+        if (tok === 'failing-cookie') throw new Error('simulated lookup failure');
+        return null;
+      },
+      tokenAuth: async (bearer) =>
+        bearer === 'good-token'
+          ? {
+              ok: true,
+              workspaceId: WORKSPACE_ID,
+              tokenId: TOKEN_ID,
+              actorId: ACTOR_ID,
+              scopes: [],
+              session: {
+                session: { id: `token:${TOKEN_ID}`, workspaceId: WORKSPACE_ID, actorId: ACTOR_ID },
+                actor: { id: ACTOR_ID, workspaceId: WORKSPACE_ID, roleLevel: 'user', actorType: 'internal_member' },
+              } as never,
+              actor: {} as never,
+            }
+          : { ok: false, reason: 'invalid' },
+    });
+    app = built.app as unknown as FastifyInstance;
+    app.get('/ordinary', { config: { public: true, tokenCallable: true } }, async () => ({ ok: true }));
+    await app.register(menuQueryDispatchRoutes, {
+      prefix: MENU_QUERY_PREFIX,
+      workspaceId: WORKSPACE_ID,
+      registry: createMenuDispatchRegistry([]),
+      sessionService: { loadActive: async () => null, loadAndTouch: async () => null } as never,
+    });
+    await app.ready();
+
+    // Bearer token (even with a valid session cookie alongside): 50 menu-query + 50 ordinary = 100 in one bucket, #101 => 429.
+    const tokenHeaders = {
+      authorization: 'Bearer good-token',
+      cookie: `${SESSION_COOKIE_NAME}=sess-1`,
+    };
+    for (let i = 0; i < 50; i += 1) {
+      expect((await app.inject({ method: 'POST', url: MENU_QUERY_PREFIX, headers: tokenHeaders, payload: {} })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/ordinary', headers: tokenHeaders })).statusCode).toBe(200);
+    }
+    const tokenOver = await app.inject({
+      method: 'POST',
+      url: MENU_QUERY_PREFIX,
+      headers: tokenHeaders,
+      payload: {},
+    });
+    expect(tokenOver.statusCode).toBe(429);
+    expect(tokenOver.headers['x-ratelimit-limit']).toBe('100');
+    const tokenKey = `${WORKSPACE_ID}:token:${TOKEN_ID}`;
+    const tokenRows = built.rows.filter((r) => r.key.includes(`:token:${TOKEN_ID}`));
+    expect(new Set(tokenRows.map((r) => `${r.routeGroup}:${r.key}`))).toEqual(new Set([`global:${tokenKey}`]));
+    expect(tokenRows.at(-1)?.counter).toBe(101);
+
+    // No cookie, unknown/made-up cookie, failed lookup: each shares one 50/min IP bucket across menu-query and ordinary.
+    const ipCases: Array<{ name: string; ip: string; headers?: Record<string, string> }> = [
+      { name: 'no cookie', ip: '192.0.2.21' },
+      { name: 'unknown session', ip: '192.0.2.22', headers: { cookie: `${SESSION_COOKIE_NAME}=made-up-cookie` } },
+      { name: 'failed lookup', ip: '192.0.2.23', headers: { cookie: `${SESSION_COOKIE_NAME}=failing-cookie` } },
+    ];
+    for (const c of ipCases) {
+      for (let i = 0; i < 25; i += 1) {
+        const mq = await app.inject({
+          method: 'POST',
+          url: MENU_QUERY_PREFIX,
+          remoteAddress: c.ip,
+          ...(c.headers ? { headers: c.headers } : {}),
+          payload: {},
+        });
+        expect(mq.statusCode, `${c.name} menu-query #${i + 1}`).toBe(401);
+        const ord = await app.inject({
+          method: 'GET',
+          url: '/ordinary',
+          remoteAddress: c.ip,
+          ...(c.headers ? { headers: c.headers } : {}),
+        });
+        expect(ord.statusCode, `${c.name} ordinary #${i + 1}`).toBe(200);
+      }
+      const over = await app.inject({
+        method: 'POST',
+        url: MENU_QUERY_PREFIX,
+        remoteAddress: c.ip,
+        ...(c.headers ? { headers: c.headers } : {}),
+        payload: {},
+      });
+      expect(over.statusCode, `${c.name} #51`).toBe(429);
+      expect(over.headers['x-ratelimit-limit']).toBe('50');
+      const ipRows = built.rows.filter((r) => r.key.startsWith(c.ip));
+      expect(new Set(ipRows.map((r) => `${r.routeGroup}:${r.key}`))).toEqual(new Set([`global:${c.ip}`]));
+      expect(ipRows.at(-1)?.counter).toBe(51);
+    }
   });
 });
