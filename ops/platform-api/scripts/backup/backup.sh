@@ -99,7 +99,7 @@ restart_backend() {
   fi
 }
 cleanup() {
-  local rc=$?
+  local rc=$? lock_left=0
   # No second signal may cut the restart and the lock release short. No child is running here: bash runs a trap only
   # between commands, so an interrupt waits for the active docker call and this cleanup then restarts and releases.
   trap '' INT TERM HUP
@@ -109,12 +109,14 @@ cleanup() {
   set +e
   { [ "$rc" -eq 0 ] || [ "$NOTE_DUE" -eq 0 ]; } || bk_shell_note
   restart_backend
-  bk_lock_release
+  bk_lock_release || lock_left=1
   if [ -d "$WORK" ]; then
-    [ "$rc" -eq 0 ] || bk_log "failed; partial files removed: $WORK"
-    rm -rf -- "${WORK:?}"
+    if ! rm -rf -- "${WORK:?}"; then bk_log "WARNING: could not remove the partial files $WORK"
+    elif [ "$rc" -ne 0 ]; then bk_log "failed; partial files removed: $WORK"; fi
   fi
   [ "$rc" -eq 0 ] || { [ "$KEEP_STOPPED" -eq 0 ] || [ "$BACKEND_STOPPED" -eq 0 ] || bk_log 'backend left stopped (--keep-stopped)'; }
+  # The next scheduled backup would be refused: only a failure of this run is mailed.
+  [ "$rc" -ne 0 ] || rc="$lock_left"
   exit "$rc"
 }
 trap 'exit 130' INT

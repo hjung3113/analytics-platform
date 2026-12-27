@@ -110,7 +110,7 @@ const IMAGE_BLOCKS = {
 function makeBackup(
   root,
   stamp = '20260101T000000Z',
-  { project = 'platform-api', images = 'new' } = {},
+  { project = 'platform-api', images = 'new', bucket = 'platform-attachments' } = {},
 ) {
   const dir = join(root, stamp);
   mkdirSync(join(dir, 'objects', 'a'), { recursive: true, mode: 0o700 });
@@ -131,7 +131,7 @@ function makeBackup(
   "identity": "platform",
   "database": "platform",
   "project": "${project}",
-  "bucket": "platform-attachments",
+  "bucket": "${bucket}",
   "backendDowntimeSeconds": 3,
 ${IMAGE_BLOCKS[images]}
   "journal": {
@@ -349,7 +349,24 @@ test('#4792: the Compose version is compared by major, minor and patch, in every
 const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
 const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 const CONFIG_SECRET = 'config-secret-0123456789';
-const CONFIG_STUB = `case "$*" in *" config")
+const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config")
+  # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not.
+  cat <<YAML
+services:
+  minio-bootstrap:
+    environment:
+      STORAGE_S3_BUCKET: \${STUB_TARGET_ACCOUNT-\${STORAGE_S3_BUCKET:-}}
+  backend:
+    environment:
+      STORAGE_S3_BUCKET: \${STUB_TARGET_BUCKET-\${STORAGE_S3_BUCKET:-}}
+volumes:
+  release-minio-data:
+    name: \${RELEASE_MINIO_VOLUME:-}
+  release-postgres-data:
+    name: \${STUB_TARGET_PG-\${RELEASE_POSTGRES_VOLUME:-}}
+YAML
+  exit 0 ;;
+*" config")
   printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"\${STUB_CONFIG_LOG:-/dev/null}"
   cat <<YAML
 name: any
@@ -497,7 +514,7 @@ function writeStub(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
-case "$*" in *"\${STUB_FILL_ON:-@@none@@}"*) head -c 2000000 /dev/zero 2>/dev/null >>"\$STUB_FULL_LOG" ;; esac
+case "$*" in *"\${STUB_ON:-@@none@@}"*) eval "\$STUB_DO" ;; esac # STUB_DO runs at the call that STUB_ON names
 # Two calls of one pipe run at the same time. bash writes each line on its own, so a call with line breaks goes through cat, which appends it at once.
 case "$*" in
   *$'\\n'*) printf '%s\\n' "$*" >"${logFile}.$$"; cat "${logFile}.$$" >>"${logFile}"
@@ -3140,8 +3157,18 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.match(name, /^platform-api-menucheck-\d+-\d+-\d+$/);
       assert.equal(r.calls.at(-1), `rm -fv ${name}`);
       const kept = go({ STUB_MENU_CHECK_SIGNAL: sig, STUB_VOLCHECK_RM_RC: '1' });
-      assert.match(kept.err, /remove it with: docker rm -fv platform-api-menucheck-\d+-\d+-\d+$/m);
+      assert.equal(kept.code, code, kept.err);
+      const keptArgv = checkArgv(kept);
+      const keptName = keptArgv[keptArgv.indexOf('--name') + 1];
+      assert.ok(kept.err.trimEnd().endsWith(`remove it with: docker rm -fv ${keptName}`), kept.err);
     });
+
+  test('a bundle that the check refused leaves no container to look for (#4896)', () => {
+    const r = go({ ...REFUSED, STUB_VOLCHECK_RM_RC: '1', STUB_VOLCHECK_PS_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(idx(r.calls, /^rm /), -1, r.log);
+    assert.doesNotMatch(r.err, /may still exist/);
+  });
 
   test('the check gets the id of the target image last, also over an override that names another image', () => {
     const override = join(tmp(), 'override.yml');
@@ -3492,6 +3519,7 @@ function writeRestoreStubFile(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
+case "$*" in *"\${STUB_ON:-@@none@@}"*) eval "\$STUB_DO" ;; esac # STUB_DO runs at the call that STUB_ON names
 printf '%s\\n' "$*" >>"${logFile}"
 for a in "$@"; do case "$a" in *docker-compose.restore-*.yml|*docker-compose.restore-*.yml.new-*) if [ -f "$a" ]; then cp "$a" "\${STUB_CAPTURE_DIR:?}/pins.yml"; fi ;; *no-init.override.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/verify.yml" ;; esac; done
 case "$*" in "compose "*" -p "*)
@@ -3711,54 +3739,138 @@ function backupRun(
   return { ...r, root, calls: readCalls(log) };
 }
 
-// A disk that is full from one docker call on: the size limit of a file stands in for it, and every later message fails.
-describe('messages that cannot be written (stub docker)', () => {
-  for (const [script, path, args] of [
-    ['backup.sh', BACKUP, []],
-    ['upgrade.sh', UPGRADE, ['local']],
-  ])
-    for (const [at, env, restarts] of [
-      ['before the stop', { STUB_FILL_ON: '{{.State.Status}}', STUB_MINIO: 'unhealthy' }, false],
-      ['after the stop of the backend', { STUB_FILL_ON: ' stop backend' }, script === 'backup.sh'],
+describe('the end of a run releases the lock (stub docker, #4896)', () => {
+  const FILES = { 'backup.sh': BACKUP, 'upgrade.sh': UPGRADE, 'restore.sh': RESTORE };
+  const LOCK = 'platform-api.lock';
+  // `setup` is sourced by the script before its first line. `when`: the docker call at which the shell code `act` runs.
+  function runScript(script, { setup = '', when = '@@none@@', act = '', env = {}, tool } = {}) {
+    const bin = tmp();
+    const log = join(tmp(), 'calls.log');
+    (script === 'restore.sh' ? writeRestoreStubFile : writeStub)(bin, log);
+    if (tool) {
+      writeFileSync(join(bin, tool.name), `#!/usr/bin/env bash\n${tool.body}\n`);
+      chmodSync(join(bin, tool.name), 0o755);
+    }
+    const dir = tmp();
+    const envFile = join(dir, 'env');
+    writeFileSync(
+      envFile,
+      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+    );
+    const compose = join(dir, 'docker-compose.production.yml');
+    copyFileSync(COMPOSE, compose);
+    const setupFile = join(dir, 'setup.sh');
+    writeFileSync(setupFile, `unset BASH_ENV\n${setup}\n`);
+    const backup = makeBackup(tmp());
+    const maint = tmp();
+    const args = {
+      'backup.sh': [],
+      'upgrade.sh': ['local'],
+      'restore.sh': [backup, '--project', 'platform-api', '--replace-live'],
+    }[script];
+    const r = run(
+      'bash',
+      [FILES[script], ...args, '--env-file', envFile, '--compose-file', compose],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        BACKUP_ROOT: tmp(),
+        BACKUP_MAINTENANCE_DIR: maint,
+        BK_DATA_WAIT_SECONDS: '1',
+        RESTORE_CONFIRM: 'platform-api',
+        BASH_ENV: setupFile,
+        STUB_BACKUP_DIR: backup,
+        STUB_CAPTURE_DIR: tmp(),
+        STUB_ON: when,
+        STUB_DO: act,
+        ...env,
+      },
+    );
+    const calls = readCalls(log);
+    if (act)
+      assert.ok(
+        calls.some((c) => c.includes(when)),
+        calls.join('\n'),
+      );
+    return { ...r, calls, left: readdirSync(maint) };
+  }
+  // A disk that is full from one docker call on: the size limit of a file stands in for it, and every later message fails.
+  const full = () => {
+    const file = join(tmp(), 'stderr.log');
+    return {
+      setup: `ulimit -c 0 -f 1024\nexec 2>>'${file}'`,
+      act: `trap '' XFSZ; head -c 2000000 /dev/zero 2>/dev/null >>'${file}'`,
+    };
+  };
+  const RESTART = 'start platform-api-backend-1';
+
+  for (const script of ['backup.sh', 'upgrade.sh'])
+    for (const [at, when, env, restarts] of [
+      ['before the stop', '{{.State.Status}}', { STUB_MINIO: 'unhealthy' }, false],
+      ['after the stop of the backend', ' stop backend', {}, script === 'backup.sh'],
     ])
-      test(`${script}: messages that cannot be written ${at}: exit 1, and the lock is released (#4896)`, () => {
-        const bin = tmp();
-        const log = join(tmp(), 'calls.log');
-        writeStub(bin, log);
-        const envFile = join(tmp(), 'env');
-        writeFileSync(
-          envFile,
-          'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
-        );
-        const maint = tmp();
-        const full = join(tmp(), 'stderr.log');
-        const setup = join(tmp(), 'setup.sh');
-        writeFileSync(
-          setup,
-          `unset BASH_ENV\ntrap '' XFSZ\nulimit -c 0 -f 1024\nexec 2>>'${full}'\n`,
-        );
-        const r = run('bash', [path, ...args, '--env-file', envFile, '--compose-file', COMPOSE], {
-          PATH: `${bin}:${process.env.PATH}`,
-          BACKUP_ROOT: tmp(),
-          BACKUP_MAINTENANCE_DIR: maint,
-          BK_DATA_WAIT_SECONDS: '1',
-          BASH_ENV: setup,
-          STUB_FULL_LOG: full,
-          ...env,
-        });
-        const calls = readCalls(log);
-        assert.ok(
-          calls.some((c) => c.includes(env.STUB_FILL_ON)),
-          calls.join('\n'),
-        );
-        assert.equal(r.code, 1, calls.join('\n'));
-        assert.deepEqual(readdirSync(maint), [], 'lock released');
-        if (restarts)
-          assert.ok(
-            calls.some((c) => c === 'start platform-api-backend-1'),
-            calls.join('\n'),
-          );
+      test(`${script}: messages that cannot be written ${at}: exit 1, and the lock is released`, () => {
+        const { setup, act } = full();
+        const r = runScript(script, { setup: `trap '' XFSZ\n${setup}`, when, act, env });
+        assert.equal(r.code, 1, r.calls.join('\n'));
+        assert.deepEqual(r.left, []);
+        if (restarts) assert.ok(r.calls.includes(RESTART), r.calls.join('\n'));
       });
+
+  // The script is ended by a signal, and its first message after that would end the shell itself: XFSZ is not ignored here.
+  for (const [script, when] of [
+    ['backup.sh', ' stop backend'],
+    ['upgrade.sh', ' --entrypoint sh backend -c '],
+    ['restore.sh', ' --wait postgres'],
+  ])
+    test(`${script}: a signal, then a message over the size limit: the cleanup ends, the exit code stays`, () => {
+      const { setup, act } = full();
+      const r = runScript(script, { setup, when, act: `${act}; kill -TERM "$PPID"` });
+      assert.equal(r.code, 143, r.calls.join('\n'));
+      assert.deepEqual(r.left, []);
+      if (script === 'backup.sh') assert.ok(r.calls.includes(RESTART), r.calls.join('\n'));
+    });
+
+  for (const [script, when] of [
+    ['backup.sh', ' stop backend'],
+    ['upgrade.sh', ' stop backend'],
+  ])
+    test(`${script}: a lock that cannot be released is named, and the run does not end as a success`, () => {
+      const r = runScript(script, { when, act: `: >"$BACKUP_MAINTENANCE_DIR/${LOCK}/other"` });
+      assert.equal(r.code, 1, r.err);
+      assert.deepEqual(r.left, [LOCK]);
+      assert.match(
+        r.err,
+        /WARNING: the maintenance lock \S+\/platform-api\.lock may be left\..* rm -rf \S+\.lock$/m,
+      );
+    });
+
+  for (const script of Object.keys(FILES))
+    test(`${script}: a lock whose owner cannot be written is given back, and nothing is done`, () => {
+      const r = runScript(script, {
+        tool: {
+          name: 'mkdir',
+          body: `/bin/mkdir "$@" || exit; case "$*" in *${LOCK}) chmod 500 "\${!#}" ;; esac`,
+        },
+      });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /could not write the owner of the maintenance lock/);
+      assert.deepEqual(r.left, []);
+      assert.ok(!r.calls.some((c) => / (stop|up|run) |^(stop|start) /.test(c)), r.calls.join('\n'));
+    });
+
+  test('backup.sh: partial files that cannot be removed are named as left', () => {
+    const r = runScript('backup.sh', {
+      when: ' stop backend',
+      act: 'kill -TERM "$PPID"',
+      tool: {
+        name: 'rm',
+        body: 'case "$*" in *.tmp-*) case "$1" in -rf) exit 1 ;; esac ;; esac; exec /bin/rm "$@"',
+      },
+    });
+    assert.equal(r.code, 143, r.err);
+    assert.match(r.err, /WARNING: could not remove the partial files \S+\.tmp-/);
+    assert.doesNotMatch(r.err, /partial files removed/);
+  });
 });
 
 test('restore creates every extension the database bootstrap creates, because pg_restore skips extension entries', () => {
@@ -5046,7 +5158,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 
       // Compose is asked about this installation with the operator's own shell values, and once more with the names it
       // reported, before the live stack stops.
-      const configs = ok.calls.filter((c) => c.endsWith(' config'));
+      const configs = ok.calls.filter((c) => /(?<!no-init\.override\.yml .*) config$/.test(c));
       const config = `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`;
       assert.deepEqual(configs, [config, config]);
       assert.ok(
@@ -5102,14 +5214,35 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
 
   test('the storage account and the backend of the check use the bucket of the backup, whatever the environment names (#4896)', () => {
     for (const env of [{}, { STORAGE_S3_BUCKET: 'other-bucket' }]) {
-      const r = restoreRun(env, { envLines: 'STORAGE_S3_BUCKET=file-bucket\n' });
+      const r = restoreRun(env, {
+        envLines: 'STORAGE_S3_BUCKET=file-bucket\n',
+        backupOpts: { bucket: 'backed-up-bucket' },
+      });
       assert.equal(r.code, 0, r.err);
-      assert.deepEqual(r.buckets, [
-        'minio-bootstrap platform-attachments',
-        'backend platform-attachments',
-      ]);
+      assert.deepEqual(r.buckets, ['minio-bootstrap backed-up-bucket', 'backend backed-up-bucket']);
     }
   });
+
+  for (const [name, env] of [
+    ['the backend on another bucket', { STUB_TARGET_BUCKET: 'platform-attachments-site' }],
+    ['the storage account on another bucket', { STUB_TARGET_ACCOUNT: 'other-bucket' }],
+    ['postgres on another volume', { STUB_TARGET_PG: 'site-postgres' }],
+  ])
+    test(`a compose file that puts ${name}: refused before anything stops, the check would not see the restored data (#4896)`, () => {
+      for (const [more, opts] of [
+        [{}, {}],
+        [confirm, live],
+      ]) {
+        const r = restoreRun({ ...more, ...env }, opts);
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, /the target would not use .* Nothing was stopped or started/);
+        assert.equal(
+          r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+          -1,
+          r.calls.join('\n'),
+        );
+      }
+    });
 
   for (const [name, env, code] of [
     ['fails', { STUB_STOP_RC: '1' }, 1],

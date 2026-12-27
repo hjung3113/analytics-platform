@@ -419,7 +419,7 @@ confirm_data() { # after every `up` that can recreate postgres and minio, howeve
   return 1
 }
 on_exit() {
-  local rc=$? failed_late=0
+  local rc=$? failed_late=0 lock_left=0
   trap '' INT TERM HUP
   trap - EXIT
   # A message that cannot be written (a full disk, a reader that has gone) must not skip the lock release.
@@ -437,7 +437,7 @@ on_exit() {
     [ "$failed_late" -eq 0 ] || print_previous_start
     rm -rf -- "${tmp:?}"
     if [ "$BK_LOCK_HELD" -eq 1 ]; then
-      bk_lock_release
+      bk_lock_release || lock_left=1
       [ "$rc" -eq 0 ] || print_stopped "$rc"
     fi
   else
@@ -449,6 +449,7 @@ on_exit() {
     [ "$rc" -ne 0 ] || rc=1
   fi
   bk_volcheck_cleanup "$rc" # last: a docker that does not answer must not keep the lock
+  [ "$rc" -ne 0 ] || rc="$lock_left" # the upgrade is done, but the next backup would be refused
   exit "$rc"
 }
 # The backup of step 3 pairs this database with the installed backend image, and the way back relies on that pair. An earlier

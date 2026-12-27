@@ -181,7 +181,7 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
-  local names
+  local names account
   names="$(bk_dc config 2>/dev/null | awk '
     function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
     /^[^ ]/ { top = $1; service = ""; part = "" }
@@ -190,9 +190,22 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
     top == "services:" && /^  [^ ]/ { service = $1; part = "" }
     top == "services:" && /^    [^ ]/ { part = $1 }
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
-    END { names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket; gsub(/["\047]/, "", names); print names }')" || return 1
+    service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
+    END { names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket " " account; gsub(/["\047]/, "", names); print names }')" || return 1
+  account="${names##* }" # the bucket that minio-bootstrap creates and gives the backend's storage account
+  names="${names% *}"
   [[ "$names" =~ $BK_DATA_NAMES_RE ]] || return 1
+  [ "${1:-}" != same-account ] || [ "$account" = "${names##* }" ] || return 1
   printf '%s\n' "$names"
+}
+bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volume> <bucket>: refuses a restore target that would use others
+  local got
+  got="$(
+    export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2" STORAGE_S3_BUCKET="$3"
+    bk_data_names same-account
+  )" || got=''
+  [ "$got" = "$1 $2 $3" ] \
+    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, then run this again."
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"
@@ -338,7 +351,7 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm --name "$BK_VOLCHECK_CTR" -T --no-deps --entrypoint sh backend -c \
     '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node /app/dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
     </dev/null >&2 || rc=$?
-  [ "$rc" -ne 0 ] || BK_VOLCHECK_CTR=''
+  case "$rc" in 0 | 3) BK_VOLCHECK_CTR='' ;; esac # the check itself ended, so --rm has removed its container
   case "$rc" in
     0) return 0 ;;
     3) bk_log "the target backend image refuses this menu bundle and snapshot and would not start with them (its message is above). When it refuses the snapshot, rebuild and stage the snapshot of the target release (MENU_DECLARATIONS_SNAPSHOT_FILE)." ;;
@@ -747,10 +760,11 @@ bk_lock_acquire() { # bk_lock_acquire <operation name>
   old_umask="$(umask)"
   umask 077
   if mkdir -- "$path" 2>/dev/null; then
+    BK_LOCK_HELD=1 # before the owner is written: a failure there must give the lock back
     BK_LOCK_OWN_TOKEN="$$.$(date +%s).$RANDOM$RANDOM"
-    printf 'pid=%s\ntoken=%s\noperation=%s\nsince=%s\n' "$$" "$BK_LOCK_OWN_TOKEN" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$path/owner"
+    printf 'pid=%s\ntoken=%s\noperation=%s\nsince=%s\n' "$$" "$BK_LOCK_OWN_TOKEN" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$path/owner" \
+      || bk_die "could not write the owner of the maintenance lock $path. Nothing was stopped or started."
     umask "$old_umask"
-    BK_LOCK_HELD=1
     return 0
   fi
   umask "$old_umask"
@@ -765,13 +779,18 @@ bk_lock_acquire() { # bk_lock_acquire <operation name>
   bk_log 'Nothing was stopped or started. Wait for it to finish. A lock is never taken over automatically: only if you checked that no backup or upgrade is running, remove it with: rm -rf '"'$path'"
   exit 3
 }
-bk_lock_release() {
+bk_lock_release() { # 1, after a warning, when the lock may be left
   local path
   [ "$BK_LOCK_HELD" -eq 1 ] || return 0
   BK_LOCK_HELD=0
   path="$(bk_lock_path)"
   rm -f -- "$path/owner"
   rmdir -- "$path" 2>/dev/null || true
+  # Look at the lock itself; a directory that cannot be searched does not show it is gone.
+  if [ -e "$path" ] || [ ! -d "$(dirname "$path")/." ]; then
+    bk_log "WARNING: the maintenance lock $path may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$path")"
+    return 1
+  fi
 }
 bk_psql() { # superuser psql through the socket inside the postgres container (trust auth; no password anywhere)
   bk_dc exec -T postgres psql -X -v ON_ERROR_STOP=1 -U postgres -tA -F '|' "$@"

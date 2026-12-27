@@ -173,6 +173,7 @@ fail_hint() {
   # A signal does not end the cleanup, but it does end a hung child: a handler, unlike '', is not inherited.
   trap : INT TERM HUP
   trap - EXIT ERR
+  trap '' PIPE XFSZ # a message that cannot be written must not end the cleanup before the lock release
   set +e # every step below is tried, whatever happened to the one before
   if [ "$rc" -ne 0 ]; then
     if [ "$TARGET_STARTED" -eq 1 ]; then
@@ -262,6 +263,8 @@ YAML
 
 
 
+# A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume.
+bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
 if [ "$IS_LIVE" -eq 1 ]; then
   bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
   LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
@@ -440,9 +443,4 @@ for f in "$PINS_NEW" "$TMP"; do
   rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
 done
 bk_lock_release
-# The release reports no error, so look at the lock itself; a directory that cannot be searched does not show it is gone.
-lock="$(bk_lock_path)"
-if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
-  bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
-fi
 exit "$result_rc"
