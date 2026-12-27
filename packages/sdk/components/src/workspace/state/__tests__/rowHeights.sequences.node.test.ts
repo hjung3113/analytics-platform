@@ -1149,6 +1149,19 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX11:
     expect(rowsIn(layout).map(({ px }) => px)).toEqual(expected);
   });
 
+  it('a lower row the preset itself fills keeps the shares of the preset, also when split hints link its panels', () => {
+    const base = specOf({ steps: false, shown: {}, prefs: {}, minimum: 200, revision: 0 });
+    const lower = split('row', [1, 1, 1], group('peer'), group('extra'), group('last'));
+    const spec: WorkspaceSpec = {
+      ...base, panelIds: ['main', 'a', 'peer', 'extra', 'last'], sharedRows: [{ id: 'earlier', panels: ['a'] }, { id: 'details', panels: ['peer'] }],
+      presets: [{ id: 'base', layout: split('column', [3, 1], group('main', 'a'), lower) }],
+      panelSplits: { peer: { before: 'a', share: 500_000 }, extra: { before: 'peer', share: 500_000 }, last: { before: 'extra', share: 500_000 } }, ...(steps ? { awayIds: new Set<string>() } : {}),
+    };
+    const ctx = { spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 860 } };
+    const { layout } = applyWorkspaceCommands({ ...openScope(ctx, null).state, sharedRows: { earlier: { height: 548 } } }, [{ type: 'preset', id: 'base' }], ctx);
+    expect(rowsIn(layout).map(({ px }) => px)).toEqual([645, 215]);
+  });
+
   it.runIf(steps)('a height that only a past minimum gave does not come back after a tab choice and another step', () => {
     const at = (minimum: number, detail: boolean): Step => ({ declare: { shown: { detail, low: true }, minimum } });
     const start: Start = { shown: { detail: true, low: true }, minimum: 200, record: record([[upper, 400], [group('detail'), 300], [group('low'), 320]]), area: 900 };

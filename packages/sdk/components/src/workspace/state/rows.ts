@@ -185,7 +185,7 @@ export function automaticRows(state: WorkspaceState, spec: WorkspaceSpec): boole
     if (panels.includes(id)) return true;
     const split = spec.panelSplits?.[id];
     return split && 'before' in split && panels.includes(split.before);
-  })) ?? sharedWithSplits(companion.node, spec);
+  }));
   if (shared) return state.sharedRows?.[shared.id]?.height === undefined;
   const [id, ...others] = rowMemberIds(companion.node);
   return id !== undefined && others.length === 0 && (spec.below?.includes(id) ?? false);
