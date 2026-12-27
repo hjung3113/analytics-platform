@@ -1,8 +1,12 @@
 import { heightAt, isWaiting, LIMIT, resolveLimit, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
 import { roundProduct, sumWeights } from '../../dock/engine/shares';
+import { normalizeTree } from '../../dock/engine/normalize';
 import { isColumn, isStackRowNode, panelOrder, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { roundDockInput } from '../../dock/schema';
 import { removePanels, type Slot } from '../../dock/engine/edit';
+import { layoutPanelOrder } from './layoutPanels';
+import { sameStructure } from './placement';
+import { presetOf, presetRoot } from './preset';
 import type { Ctx, RowHeightOrigin, SharedRow, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 import { DOCK_GAP } from '../../dock/layoutGeometry';
@@ -12,6 +16,8 @@ export { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT };
 // Well above normal viewport heights and below unusable scroll extents.
 // The stored format must also read heights without the originating menu spec.
 export const MAX_STORED_ROW_PX = 1_000_000;
+/** In-memory entry weights for a non-preset Stack layout waiting on its first valid observation; never serialized. */
+const enteringWeights = new WeakMap<Layout, readonly number[]>();
 
 export function fitRows(root: FreeNode): StackRow[] {
   const nodes = isColumn(root) ? root.children : [root];
@@ -23,6 +29,30 @@ export function enteringStackWeights(layout: Layout, source: FreeNode): number[]
   if (layout.mode !== 'stack') return undefined;
   const weights = isColumn(source) ? source.sizes : undefined;
   return weights?.length === layout.rows.length ? weights : undefined;
+}
+
+/** Shares of the stored preset when `state.layout` still matches its row structure. */
+function presetEnteringWeights(state: WorkspaceState, spec: WorkspaceSpec): number[] | undefined {
+  if (state.layout.mode !== 'stack') return undefined;
+  const root = presetRoot(presetOf(spec, state.preset), layoutPanelOrder(state.layout), spec.primaryId);
+  const presetRows = fitRows(root);
+  if (state.layout.rows.length !== presetRows.length) return undefined;
+  const placed = new Set(panelOrder(root));
+  if (!state.layout.rows.every((row, index) => {
+    const target = presetRows[index];
+    const projected = target ? normalizeTree(row.node, placed) : null;
+    return target !== undefined && projected !== null && sameStructure(projected, target.node, { ignoreTabOrder: true });
+  })) return undefined;
+  return enteringStackWeights(state.layout, root);
+}
+
+/** Carries in-memory waiting weights from `from` onto `into` when both have the same waiting row count. */
+export function carryEnteringWeights(from: Layout, into: Layout): Layout {
+  if (from.mode !== 'stack' || into.mode !== 'stack') return into;
+  const weights = enteringWeights.get(from);
+  if (!weights || weights.length !== into.rows.length || !into.rows.some(({ px }) => px === undefined)) return into;
+  enteringWeights.set(into, weights);
+  return into;
 }
 
 export function layoutRows(layout: Layout): StackRow[] {
@@ -236,7 +266,7 @@ export function awaitsViewport(state: WorkspaceState, spec: WorkspaceSpec): bool
 
 /** The rows as drawn while `visible` px can be seen. */
 export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number): Layout {
-  const layout = layoutWithRowPx(state, ctx);
+  const layout = automaticRows(state, ctx.spec) ? layoutWithRowPx(state, ctx) : state.layout;
   return layout.mode === 'stack' ? { mode: 'stack', rows: drawnRows(layout.rows, ctx.spec, visible) } : layout;
 }
 
@@ -281,7 +311,7 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', idle = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; idle?: boolean } = {},
+  { entering, origin = 'live', idle = false, resolvePreset = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; idle?: boolean; resolvePreset?: boolean } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
@@ -289,9 +319,14 @@ export function allocateStackRows(
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
+  const hasWaiting = layout.rows.some(({ px }) => px === undefined);
+  const savedEntering = resolvePreset || idle ? enteringWeights.get(layout) : undefined;
+  const weights = entering
+    ?? (savedEntering?.length === layout.rows.length ? savedEntering : undefined)
+    ?? (resolvePreset && hasWaiting && !automatic ? presetEnteringWeights(state, spec) : undefined);
   const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
-  const allocations = entering && fit !== undefined ? entering.map(weight => roundProduct(extent, weight, sumWeights(entering))) : [];
-  const waits = viewport === null && (entering !== undefined || idle);
+  const allocations = weights && fit !== undefined ? weights.map(weight => roundProduct(extent, weight, sumWeights(weights))) : [];
+  const waits = viewport === null && (weights !== undefined || idle);
   let next = state;
   let sharedRows = state.sharedRows;
   const answersOf = new Map<string, number>();
@@ -329,19 +364,29 @@ export function allocateStackRows(
     }
     return raiseRow(row, height, layout.rows, ctx);
   });
-  const sized = rows.every((row, index) => row === layout.rows[index]) && sharedRows === state.sharedRows
-    ? next : { ...next, layout: { ...layout, rows }, ...(sharedRows ? { sharedRows } : {}) };
+  const rowsChanged = !rows.every((row, index) => row === layout.rows[index]);
+  const nextLayout: Layout = rowsChanged ? { mode: 'stack', rows } : layout;
+  if (viewport === null && !automatic && weights !== undefined && rows.some(({ px }) => px === undefined)) {
+    enteringWeights.set(nextLayout, weights);
+  }
+  const sized = nextLayout === layout && sharedRows === state.sharedRows
+    ? next : { ...next, layout: nextLayout, ...(sharedRows ? { sharedRows } : {}) };
   return answers ? withDeclaredPreferencesSeen(sized, spec) : sized;
 }
 
 /**
  * Record the declarations that a row now answers, and the end of those withdrawn, while retaining entries for panels outside the catalog. A panel without
- * a row has its answer still to come, also while the undo record of its hide holds one: the record can end before the panel returns.
+ * a sized row (including automatic or waiting rows without `px`) has its answer still to come, also while the undo record of its hide holds one: the
+ * record can end before the panel returns.
  */
 export function withDeclaredPreferencesSeen(state: WorkspaceState, spec: WorkspaceSpec): WorkspaceState {
   const previous = state.preferredSeen;
   const seen = new Map(Object.entries(previous ?? {}));
-  const held = new Set(layoutRows(state.layout).flatMap(({ node }) => panelOrder(node)));
+  const held = new Set(
+    state.layout.mode === 'stack'
+      ? state.layout.rows.flatMap(({ node, px }) => px === undefined ? [] : panelOrder(node))
+      : [],
+  );
   for (const id of spec.panelIds) {
     const asked = spec.preferredHeights?.get(id);
     if (!validPreferred(asked)) seen.delete(id);

@@ -2,9 +2,12 @@
 // `rowHeights.laws` holds for any order of events; these are the orders in which a height was once lost, cut or drawn too high.
 import { describe, expect, it } from 'vitest';
 import { LIMIT } from '../../../dock/engine/rowLimit';
+import { MAX_STORED_ROW_PX } from '../rows';
 import { sameStored } from '../sameState';
+import { openScope } from '../scope';
+import { serializePreference } from '../storage';
 import type { Command } from '../types';
-import { declare, dispatch, drawnHeights, enter, group, observe, open, rowsIn, split, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
+import { ctxOf, declare, dispatch, drawnHeights, enter, group, observe, open, rowsIn, split, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
 
 type Step =
   | { area: Area }
@@ -85,9 +88,11 @@ describe.each([['without steps', false], ['with steps', true]] as const)('sequen
     check(start, [act({ type: 'preset', id: 'base' })], { stored, drawn: [500, 500] });
     check(start, [act({ type: 'preset', id: 'base' }), { open: 'A', area: 900 }], { stored, drawn: [645, 500] });
   });
-  it('B2: a share that waited for a measurement until the next opening is gone', () => {
-    const start = { shown: { detail: true }, record: detailAt500, area: null };
-    check(start, [act({ type: 'preset', id: 'base' }), { open: 'A', area: 900 }], { stored: [['main', 360], ['detail', 500]], drawn: [360, 500] });
+  it('B2: a preset share survives reopen, while a Fit-to-Stack weight that is not in a preset falls back to 360 on reopen', () => {
+    const start = { shown: { detail: true }, record: detailAt500, area: 500 };
+    check(start, [area(null), act({ type: 'preset', id: 'base' }), { open: 'A', area: 900 }], { stored: [['main', 645], ['detail', 500]], drawn: [645, 500] });
+    const inFit = { version: 2, preset: 'base', layout: { mode: 'fit', root: split('column', [2, 3], upper, group('extra')) } };
+    check({ shown: { extra: true }, record: inFit, area: null }, [act({ type: 'mode', mode: 'stack' }), { open: 'A', area: 900 }], { stored: [['main', 360], ['extra', 360]], drawn: [360, 360] });
   });
   // The arriving member makes the row take the height the members share, which is that of the other row. #3647 owns that rule. With steps the
   // whole layout holds the height of the row.
@@ -652,5 +657,208 @@ describe('a limit of the whole layout after an event that arranges it anew (with
   it('is worked out from the rows left by a deletion', () => {
     const gone: Step[] = [area(600), act({ type: 'delete', panelId: 'peer' })];
     expect(rows(run(true, start, gone, 5000))).toEqual({ stored: [['main', 201], ['detail', 451], ['extra', 451]], drawn: [201, 300, 300] });
+  });
+});
+
+// ---- FIX5 regression tests (N1..N5, R3) ----------------------------------------------------------------------------------------------------
+describe.each([['without steps', false], ['with steps', true]] as const)('N1: waiting entry proportions survive until the first valid observation, %s', (_, steps) => {
+  const lower = group('third');
+  const seen = { preferredSeen: { main: 302 } };
+  const dragged = record([[upper, 302], [lower, 280]], seen);
+  const start: Start = { shown: { third: true }, prefs: { main: 302 }, record: dragged, area: null };
+
+  it('reset while narrow settles the 3:1 preset share to 215px on first observation and after reopen', () => {
+    // 860 * 1 / (3 + 1) = 215
+    expect(rows(run(steps, start, [act({ type: 'reset' }), area(600)]))).toEqual({
+      stored: [['main', 302], ['third', 215]], drawn: [302, 215],
+    });
+    // After seeing an area once, becoming narrow, resetting and serializing before widening: reopen in wide or narrow->wide still gets 215.
+    const wideFirst: Start = { ...start, area: 600 };
+    expect(rows(run(steps, wideFirst, [area(null), act({ type: 'reset' }), { open: 'A', area: 600 }]))).toEqual({
+      stored: [['main', 302], ['third', 215]], drawn: [302, 215],
+    });
+    expect(rows(run(steps, wideFirst, [area(null), act({ type: 'reset' }), { open: 'A', area: null }, area(600)]))).toEqual({
+      stored: [['main', 302], ['third', 215]], drawn: [302, 215],
+    });
+  });
+
+  it('preset wide (1:4) while narrow settles to 688px on first observation and after reopen', () => {
+    // 860 * 4 / (1 + 4) = 688
+    expect(rows(run(steps, start, [act({ type: 'preset', id: 'wide' }), area(600)]))).toEqual({
+      stored: [['main', 302], ['third', 688]], drawn: [302, 600],
+    });
+    expect(rows(run(steps, start, [act({ type: 'preset', id: 'wide' }), { open: 'A', area: 600 }]))).toEqual({
+      stored: [['main', 302], ['third', 688]], drawn: [302, 600],
+    });
+  });
+
+  it('Fit to Stack before measurement keeps its in-memory proportions until the first observation', () => {
+    // Fit column weights [2, 3] on fitBaseline 860 -> 344 and 516.
+    const inFit = { version: 2, preset: 'base', layout: { mode: 'fit', root: split('column', [2, 3], upper, group('extra')) } };
+    expect(rows(run(steps, { shown: { extra: true }, record: inFit, area: null }, [act({ type: 'mode', mode: 'stack' }), area(600)]))).toEqual({
+      stored: [['main', 344], ['extra', 516]], drawn: [344, 516],
+    });
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('N3: first switch from automatic rows to Fit uses drawn heights, %s', (_, steps) => {
+  it('uses 380:900 when half of oneRow falls below the 200px row minimum, and keeps automatic rows without px in otherMode', () => {
+    const start: Start = { shown: { low: true }, prefs: { low: 900 }, oneRow: 380, area: 1000 };
+    const opened = run(steps, start, []);
+    expect(opened.stored).toEqual([['main', undefined], ['low', undefined]]);
+    expect(opened.drawn).toEqual([380, 900]);
+
+    const inFit = run(steps, start, [act({ type: 'mode', mode: 'fit' })]);
+    expect(inFit.state.layout.mode).toBe('fit');
+    if (inFit.state.layout.mode === 'fit' && inFit.state.layout.root.type === 'branch') {
+      expect(inFit.state.layout.root.sizes).toEqual([380, 900]);
+    } else {
+      throw new Error('expected fit branch');
+    }
+    // Stack record in otherMode keeps automatic rows without px.
+    expect(rowsIn(inFit.state.otherMode?.layout).map(({ px }) => px)).toEqual([undefined, undefined]);
+
+    // Switching back to Stack restores automatic rows without px, and switching to Fit again restores the kept Fit layout.
+    const back = run(steps, start, [act({ type: 'mode', mode: 'fit' }), act({ type: 'mode', mode: 'stack' })]);
+    expect(back.stored).toEqual([['main', undefined], ['low', undefined]]);
+    const backToFit = run(steps, start, [act({ type: 'mode', mode: 'fit' }), act({ type: 'mode', mode: 'stack' }), act({ type: 'mode', mode: 'fit' })]);
+    expect(backToFit.state.layout).toEqual(inFit.state.layout);
+  });
+});
+
+describe('N4: joined wholeLayout row height respects MAX_STORED_ROW_PX across save and reopen (with steps)', () => {
+  const column = split('row', [1, 1], split('column', [1, 1], group('detail'), group('extra')), group('peer'));
+  const start: Start = { shown: { detail: true, extra: true }, prefs: { detail: 600_000, extra: 600_000 }, record: record([[upper, 201], [column, 902]]), area: 600 };
+
+  it('caps the joined wholeLayout row at 1,000,000, preserves drawn limit and survives serialize/reopen/return', () => {
+    const afterPref = run(true, start, [{ declare: { prefs: { detail: 600_000, extra: 600_000 } } }]);
+    const wholeRows = rowsIn(afterPref.state.wholeLayout);
+    expect(wholeRows[1]?.px).toBe(MAX_STORED_ROW_PX);
+    expect(afterPref.drawn).toEqual([201, 600, 600]);
+
+    // Serialize, reopen, and bring peer back: peer must stay beside column[detail, extra], not tabbed with detail.
+    const serialized = serializePreference(afterPref.state);
+    const d: Declared = { steps: true, shown: { detail: true, extra: true, peer: true }, prefs: { detail: 600_000, extra: 600_000 }, minimum: 200, revision: 0 };
+    const reopened = openScope(ctxOf(d, 600), JSON.parse(serialized));
+    expect(rowsIn(reopened.state.layout)).toHaveLength(2);
+    expect(reopened.state.layout.mode).toBe('stack');
+    if (reopened.state.layout.mode === 'stack') {
+      const secondRow = reopened.state.layout.rows[1]!.node;
+      expect(secondRow.type).toBe('branch');
+      if (secondRow.type === 'branch') {
+        expect(secondRow.dir).toBe('row');
+        expect(secondRow.children[0]?.type).toBe('branch');
+        expect(secondRow.children[1]).toMatchObject({ type: 'group', panels: ['peer'] });
+      }
+    }
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('R3: unfixed automatic rows do not record preferredSeen, %s', (_, steps) => {
+  it('omits preferredSeen on open and after tab activation, and records it only when a drag freezes the row', () => {
+    const opening: Start = { shown: { low: true }, prefs: { low: 900 }, oneRow: 600, area: 900 };
+    const initial = run(steps, opening, []);
+    expect(initial.stored).toEqual([['main', undefined], ['low', undefined]]);
+    expect(initial.drawn).toEqual([296, 296]);
+    expect(initial.state.preferredSeen).toBeUndefined();
+
+    // Tab switch only: still automatic without px, preferredSeen stays omitted in state and serialized form.
+    const switched = run(steps, opening, [act({ type: 'activate', panelId: 'tab' })]);
+    expect(switched.stored).toEqual([['main', undefined], ['low', undefined]]);
+    expect(switched.state.preferredSeen).toBeUndefined();
+    expect(JSON.parse(serializePreference(switched.state)).preferredSeen).toBeUndefined();
+
+    // Drag freezes the automatic rows: low stays at 296 and 900 is now recorded (law 5 precedence).
+    const dragged = run(steps, opening, [act({ type: 'resizeRow', index: 0, px: 290 })]);
+    expect(dragged.stored).toEqual([['main', 290], ['low', 296]]);
+    expect(dragged.state.preferredSeen).toEqual({ low: 900 });
+  });
+});
+
+// ---- FIX6 regression tests (A, B, C) -------------------------------------------------------------------------------------------------------
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-A: reset/preset before first measurement is an edit at once and survives reopen, %s', (_, steps) => {
+  it('keeps reset of stored 200px main row when leaving before any measurement (seed 3660)', () => {
+    const start: Start = { record: record([[upper, 200]]), area: null };
+    const afterReset = run(steps, start, [act({ type: 'reset' })]);
+    expect(afterReset.edited).toBe(true);
+    expect(afterReset.stored).toEqual([['main', undefined]]);
+    // Leave before any measurement and reopen at 600: single automatic row stays undefined (drawn at oneRow 300), not stale 200.
+    const reopened = run(steps, start, [act({ type: 'reset' }), { open: 'A', area: 600 }]);
+    expect(rows(reopened)).toEqual({ stored: [['main', undefined]], drawn: [300] });
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-B: preset clears stale preferredSeen when rows become automatic, %s', (_, steps) => {
+  it('gives equal stored state and undefined preferredSeen on measured and unmeasured histories (seed 90210)', () => {
+    const seq: Step[] = [
+      act({ type: 'move', panelId: 'detail', target: { panelId: 'main', position: 'center' } }),
+      act({ type: 'preset', id: 'base' }),
+    ];
+    const measured = run(steps, { shown: { detail: true, third: true }, prefs: { third: 301 }, area: 300 }, seq);
+    const unmeasured = run(steps, { shown: { detail: true, third: true }, prefs: { third: 301 }, area: null }, seq);
+    expect(measured.stored).toEqual([['main', undefined], ['detail', undefined]]);
+    expect(unmeasured.stored).toEqual([['main', undefined], ['detail', undefined]]);
+    expect(measured.state.preferredSeen).toBeUndefined();
+    expect(unmeasured.state.preferredSeen).toBeUndefined();
+  });
+
+  it('clears preferredSeen after declare + preset on measured and unmeasured histories (seed 8675309)', () => {
+    const seq: Step[] = [
+      act({ type: 'move', panelId: 'detail', target: { panelId: 'main', position: 'center' } }),
+      { declare: { prefs: { third: 301 }, revision: 1 } },
+      { declare: { shown: { detail: true, third: true }, revision: 2 } },
+      act({ type: 'preset', id: 'base' }),
+    ];
+    const measured = run(steps, { shown: { detail: true }, area: 300 }, seq);
+    const unmeasured = run(steps, { shown: { detail: true }, area: null }, seq);
+    expect(measured.state.preferredSeen).toBeUndefined();
+    expect(unmeasured.state.preferredSeen).toBeUndefined();
+  });
+});
+
+describe('FIX6-C: unmeasured panel arrival and withdrawal with steps does not send a sized row back to waiting (seed 4242)', () => {
+  const start: Start = { shown: { third: true }, prefs: { main: 301 }, area: null };
+
+  it('keeps third at 360px when low arrives and leaves while unmeasured', () => {
+    const afterArrival = run(true, start, [{ declare: { shown: { third: true, low: true } } }]);
+    expect(afterArrival.stored).toEqual([['main', 301], ['third', 360], ['low', 360]]);
+    const afterWithdrawal = run(true, start, [
+      { declare: { shown: { third: true, low: true } } },
+      { declare: { shown: { third: true } } },
+    ]);
+    expect(afterWithdrawal.stored).toEqual([['main', 301], ['third', 360]]);
+  });
+
+  it('keeps third at 360px when observed before low leaves', () => {
+    const afterWithdrawal = run(true, start, [
+      { declare: { shown: { third: true, low: true } } },
+      area(300),
+      { declare: { shown: { third: true } } },
+    ]);
+    expect(rows(afterWithdrawal)).toEqual({ stored: [['main', 301], ['third', 360]], drawn: [300, 300] });
+  });
+});
+
+describe('FIX6-D: seed 8675309 and seed 57721 counterexamples', () => {
+  it('seed 8675309: dragged third stays 200 after extra leaves with revise', () => {
+    const res = run(true, { shown: { peer: true, third: true, extra: true }, area: 301 }, [
+      { declare: { shown: { third: true, extra: true }, prefs: { third: 302 } } },
+      act({ type: 'resizeRow', index: 1, px: 200 }),
+      { declare: { shown: { third: true }, revision: 1 } },
+    ]);
+    expect(rows(res)).toEqual({ stored: [['main', 300], ['third', 200]], drawn: [300, 200] });
+  });
+
+  it('seed 57721: reopen after hide tab and resize row 0 keeps wholeLayout in both histories', () => {
+    const stepsSeq = (a2: Area): Step[] => [
+      { open: 'B', area: 301 },
+      act(hide('tab')),
+      area(a2),
+      act({ type: 'resizeRow', index: 0, px: 249 }),
+      { open: 'B', area: a2 },
+    ];
+    const h0 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(null));
+    const h1 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(303));
+    expect(rowsIn(h0.state.wholeLayout).map(({ panels }) => panels)).toEqual(rowsIn(h1.state.wholeLayout).map(({ panels }) => panels));
   });
 });

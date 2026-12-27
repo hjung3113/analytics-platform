@@ -6,6 +6,7 @@ import { automaticRows, layoutForDisplay } from '../rows';
 import { sameStored } from '../sameState';
 import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
 import { serializePreference } from '../storage';
+import { isRowResize } from '../store';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 export const MEMBERS = ['detail', 'peer', 'third'] as const;
@@ -66,7 +67,7 @@ export type Session = {
   edited: boolean;
   scope: string;
   records: Readonly<Record<string, string>>;
-  /** The fit height of the last area the pane saw, as `store.ts` remembers it. */
+  /** The fit height of the last area this opening saw, as `store.ts` remembers it. */
   lastFit?: number;
 };
 
@@ -79,15 +80,15 @@ export function observe(s: Session, d: Declared, area: Area): Session {
   return viewport ? { ...s, lastFit: viewport.fitBaseline, ...settleWaitingRows(s, { spec: ctx.spec, viewport }) } : s;
 }
 
-export function open(scope: string, records: Session['records'], d: Declared, area: Area, lastFit?: number): Session {
+export function open(scope: string, records: Session['records'], d: Declared, area: Area): Session {
   const input = records[scope];
   const opened = openScope(ctxOf(d, area), input === undefined ? null : JSON.parse(input));
-  return observe({ state: opened.state, opened, edited: false, scope, records, lastFit }, d, area);
+  return observe({ state: opened.state, opened, edited: false, scope, records }, d, area);
 }
 
 /** Leaves the scope, which saves an edit, and opens `scope`: the same one again after a reload. */
 export function enter(s: Session, scope: string, before: Declared, d: Declared, area: Area): Session {
-  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area, s.lastFit);
+  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area);
 }
 
 /** Whether the declaration replaces the arrangement: a new default layout for one the person never touched. */
@@ -99,7 +100,9 @@ export function declare(s: Session, before: Declared, d: Declared, area: Area): 
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
   const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit });
-  return observe({ ...s, state, edited: s.edited || !sameStored(s.state, state) }, d, area);
+  const storesOther = !sameStored(s.state, state);
+  const dragged = !storesOther && state !== s.state && commands.some(isRowResize);
+  return observe({ ...s, state, edited: s.edited || storesOther || dragged }, d, area);
 }
 
 /** The heights PanelWorkspace gives the dock while the visible height is `visible`. */

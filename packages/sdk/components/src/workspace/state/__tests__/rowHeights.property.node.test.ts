@@ -76,10 +76,12 @@ const layoutIds = (state: WorkspaceState): string[] => state.layout.mode === 'st
 const mem = (state: WorkspaceState) => state.sharedRows?.details?.height;
 const keep = (px: number, min = MIN) => Math.max(min, Math.min(px, 1_000_000));
 const seenOf = (state: WorkspaceState) => state.preferredSeen ?? {};
-/** A recording takes the declaration of every panel with a row in `after`, or with one kept by the undo record. The others keep the entry they had. */
-const recordedPrefs = (seen: Record<string, number>, d: Decl, after: WorkspaceState) => {
-  const answered = [...layoutIds(after), ...after.hiddenLayout?.hidden ?? []];
-  const kept = Object.entries(seen).filter(([id]) => !catalog(d).includes(id) || declaredPrefs(d)[id] !== undefined);
+/** A recording takes the declaration of every panel with a sized Stack row in `after`, or with one kept by the undo record. The others keep the entry they had. */
+const recordedPrefs = (seen: Record<string, number>, d: Decl, after: WorkspaceState, cleared?: ReadonlySet<string>) => {
+  const answered = after.layout.mode === 'stack'
+    ? [...after.layout.rows.flatMap(({ node, px }) => px === undefined ? [] : panelsOf(node as Node)), ...after.hiddenLayout?.hidden ?? []]
+    : [];
+  const kept = Object.entries(seen).filter(([id]) => !cleared?.has(id) && (!catalog(d).includes(id) || declaredPrefs(d)[id] !== undefined));
   return { ...Object.fromEntries(kept), ...Object.fromEntries(Object.entries(declaredPrefs(d)).filter(([id]) => answered.includes(id))) };
 };
 const newPref = (panels: readonly string[], seen: Record<string, number>, d: Decl) =>
@@ -392,15 +394,17 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
       && mem(after.state) === keep(r.pref));
     expect(byResize || cleared || byRaise, `${label}: memory ${memBefore} -> ${mem(after.state)} without a writer`).toBe(true);
   }
-  // S2: the preferences of all panels with a row are recorded together, also before the area is known.
-  if (law('S2') && JSON.stringify(seenOf(after.state)) !== JSON.stringify(seenBefore)) {
-    expect(seenOf(after.state), `${label}: recorded preferences`).toEqual(recordedPrefs(seenBefore, d, after.state));
+  const clearedByPreset = after.state.layout.mode === 'stack' && commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset')
+    ? new Set(after.state.layout.rows.flatMap(({ node, px }) => px === undefined ? panelsOf(node as Node) : [])) : undefined;
+  // S2: the preferences of all panels with a sized row are recorded together, also before the area is known.
+  if (law('S2') && single && JSON.stringify(seenOf(after.state)) !== JSON.stringify(seenBefore)) {
+    expect(seenOf(after.state), `${label}: recorded preferences`).toEqual(recordedPrefs(seenBefore, d, after.state, clearedByPreset));
   }
   if (after.state.layout.mode !== 'stack') return;
   if (after.state === before.state) return;
   // S2r: a replacement allocates from the current declarations, so it records them whether or not the viewport is known (P2).
   // An unmeasured return of the kept rows allocates nothing, so it may leave the declarations for the first measurement.
-  if (law('S2r') && single && replacing && (vis !== null || !keptRows.length)) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d, after.state));
+  if (law('S2r') && single && replacing && (vis !== null || !keptRows.length)) expect(seenOf(after.state), `${label}: a replacement consumes the declarations`).toEqual(recordedPrefs(seenBefore, d, after.state, clearedByPreset));
   // Activation, maximize, restore and the shell commands return before any sizing pass.
   const pureActivation = !sized;
   const first = commands[0];
@@ -429,8 +433,9 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     const pendingPref = r.pref !== undefined && newPref(r.panels, seenBefore, d);
     const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
 
-    // S3 (F1): a pass that consumes a new preference leaves the row at least at the preferred height.
-    if (law('S3') && !replacing && !pureActivation && r.px !== undefined && pendingPref
+    const frozenAuto = current.k === 'cmd' && B.some(old => old.px === undefined && old.panels.some(id => r.panels.includes(id)));
+    // S3 (F1): a pass that consumes a new preference leaves the row at least at the preferred height (except a user action freezing an automatic row: law 5).
+    if (law('S3') && !replacing && !pureActivation && !frozenAuto && r.px !== undefined && pendingPref
       && JSON.stringify(seenOf(after.state)) === JSON.stringify(recordedPrefs(seenBefore, d, after.state))) {
       expect(r.px, `${label}: row ${r.panels.join('+')} consumed a new preference without the raise`).toBeGreaterThanOrEqual(keep(r.pref!, r.min));
     }

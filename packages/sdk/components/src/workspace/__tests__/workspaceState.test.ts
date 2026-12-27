@@ -484,7 +484,7 @@ describe('height mode and rows (#686)', () => {
     });
 
     it('a new workspace starts with the declarations seen, so a later shrink is not undone', () => {
-      expect(initialFixture(preferredSpec).preferredSeen).toEqual({ kpi: 480 });
+      expect(initialFixture({ ...preferredSpec, initialMode: 'stack' }).preferredSeen).toEqual({ kpi: 480 });
       expect(initialFixture(rowSpec).preferredSeen).toBeUndefined();
     });
 

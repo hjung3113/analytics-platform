@@ -436,7 +436,7 @@ export function reconcileStage(
     && layoutRows(layout).every(({ px }, index) => px === layoutRows(state.layout)[index]?.px)));
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, idle });
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, idle, resolvePreset: origin === 'opened' && layout === state.layout });
   const unanswered = layout;
   layout = sized.layout;
   for (const [id, split] of splits) {
