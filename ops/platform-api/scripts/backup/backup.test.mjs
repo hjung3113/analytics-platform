@@ -75,6 +75,7 @@ function run(cmd, args, env = {}, extra = {}) {
     },
     ...extra,
   });
+  printedStarts(r.stderr);
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 // Shell text for a stub tool: hangs until a signal ends it, and sends Ctrl-C to the whole process group as a terminal does.
@@ -815,9 +816,16 @@ function readArgv(logFile) {
     calls.push(words.slice(i + 1, i + 1 + Number(words[i])));
   return calls;
 }
-// Every compose start command in a script's output; its paths can be shell-escaped (`/a\;b/env`).
+// Every compose start command in a script's output; its paths can be shell-escaped (`/a\;b/env`). Compose 5.8.0 asks on
+// stdin whether to delete a volume with a changed definition, so each one must close it (#4787); returned without that ending.
+const STDIN_CLOSED = ' </dev/null';
 const printedStarts = (err) =>
-  err.match(/docker compose -p ((?!docker compose)(\\.|[^\\;&\n]))* up -d(\\.|[^\\;&\n])*/g) ?? [];
+  (
+    err.match(/docker compose -p ((?!docker compose)(\\.|[^\\;&\n]))* up -d(\\.|[^\\;&\n])*/g) ?? []
+  ).map((command) => {
+    assert.ok(command.replace(/\.$/, '').endsWith(STDIN_CLOSED), `stdin stays open: ${command}`);
+    return command.replace(STDIN_CLOSED, '');
+  });
 // How to stop backend and edge before a restore: never through compose, which reads its files again.
 const STOP_BY_NAME = 'docker stop platform-api-backend-1 platform-api-edge-1';
 const STOP_FIND =
@@ -1660,7 +1668,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.equal(r.code, 1, r.err);
       assert.match(r.err, /nothing proves which volume holds the data/i);
       assert.match(r.err, /REFUSING: .*Nothing was stopped or recreated/);
-      assert.match(r.err, /up -d --force-recreate --no-deps --wait minio$/m);
+      assert.match(r.err, /up -d --force-recreate --no-deps --wait minio <\/dev\/null$/m);
       assert.equal(idx(r.calls, / up -d|(^| )start | stop |^tag |pg_dump/), -1, r.log);
     });
     const applied = (r) => dcCmd(r.envFile, 'up -d --no-deps --wait postgres minio');
@@ -4363,11 +4371,11 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
   const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
   const wayBack = (pg, minio) =>
     new RegExp(
-      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate$`,
+      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate </dev/null$`,
       'gm',
     );
   const SWITCH_OVER = new RegExp(
-    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate$`,
+    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate </dev/null$`,
     'm',
   );
   // [case, shell, env file, names as compose reports them (YAML scalars), the same names in the command]
@@ -4494,7 +4502,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.doesNotMatch(ok.err, /old-pg/);
     assert.match(
       ok.err,
-      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate$/m,
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate <\/dev\/null$/m,
     );
     assert.match(ok.err, /exported in the shell .* change or unset them too/);
   });
@@ -4511,7 +4519,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       assert.deepEqual(
         wayBackLines(r),
         [
-          `[restore]   RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio ${r.dc}${pinArgs} up -d --force-recreate`,
+          `[restore]   RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio ${r.dc}${pinArgs} up -d --force-recreate </dev/null`,
         ],
         r.err,
       );
@@ -4975,7 +4983,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     return [
       `UPGRADE STOPPED (exit ${code}). The last \`up -d\`, on the new images after the migrate job, failed or was interrupted. ${state}`,
       ...(stop ? [`   ${stop} before starting a restore: ${command}`] : []),
-      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d --no-build`}`,
+      `   To go on with the new release, correct the cause, then ${again ? 'run upgrade.sh again with the same arguments.' : `start it: ${dc} up -d --no-build </dev/null`}`,
     ]
       .map((line) => `[upgrade] ${line}\n`)
       .join('');

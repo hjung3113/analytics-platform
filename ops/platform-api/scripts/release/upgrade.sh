@@ -268,7 +268,7 @@ print_start_unfinished() { # print_start_unfinished <rc> <restore advice>: the l
   bk_log "UPGRADE STOPPED (exit $1). The last \`up -d\`, on the new images after the migrate job, failed or was interrupted. $state"
   [ -z "$stop" ] || bk_log "   $stop $2"
   # The pin file still names the previous images, and a run that found the backend stopped prints no start command (#4731).
-  if [ "$HAS_PINS" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then go="start it: $(dc_hint) up -d --no-build"; fi
+  if [ "$HAS_PINS" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then go="start it: $(dc_hint) up -d --no-build </dev/null"; fi
   bk_log "   To go on with the new release, correct the cause, then $go"
 }
 print_stopped() { # the last lines of a failed run whose maintenance work has settled: what state the stack is in now
@@ -331,9 +331,9 @@ print_previous_start() { # print_previous_start [unsettled]; last, because the j
   # A start command only when the pin file still names the images this run found installed and it applied no migration.
   { [ "$PINS_MATCH" -eq 1 ] && [ "$PINS_SWAPPED" -eq 0 ] && [ "$MIGRATED" -eq 0 ]; } || return 0
   if [ "$MIGRATE_STARTED" -eq 1 ] && [ "$pending" != 0 ]; then
-    bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(dc_hint) up -d; otherwise restore the backup above into a new project."
+    bk_log "   $pins_kept. ${when}Start $PROJECT with it only if the migration journal shows none of the $pending pending migration(s) applied ($(dc_hint) exec -T postgres psql -U postgres -d platform -c 'select id, hash, created_at from drizzle.__drizzle_migrations order by id desc limit 5'): $(dc_hint) up -d </dev/null; otherwise restore the backup above into a new project."
   else
-    bk_log "   $pins_kept${when:+. }${when:-; }start the previous release with it: $(dc_hint) up -d"
+    bk_log "   $pins_kept${when:+. }${when:-; }start the previous release with it: $(dc_hint) up -d </dev/null"
   fi
 }
 print_data_unconfirmed() { # postgres or minio may be on other data than what was backed up: no start command and no rerun without its condition, for any state of the backend and the pin file

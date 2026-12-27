@@ -212,9 +212,10 @@ bk_service_image() { # bk_service_image <service>: the answers of bk_service_con
   esac
   return "$rc"
 }
+# Every printed `up` closes stdin: Compose 5.8.0 asks there whether to delete a volume whose definition changed.
 bk_data_up_cmd() { # bk_data_up_cmd [--force-recreate]: starts postgres and minio and applies their settings. Without the restore pin file, which names neither
   # The flag is for a way back to other volumes: before 2.32.0 compose does not see a changed volume `name:` as a change (restore.sh).
-  printf '%s up -d %s--no-deps --wait postgres minio\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
+  printf '%s up -d %s--no-deps --wait postgres minio </dev/null\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
 }
 bk_refuse_several_data() { # bk_refuse_several_data <service> <names>
   bk_die "there are several $1 containers ($2). Nothing was stopped or recreated. An interrupted \`up\` can leave two: find the one that is in use, remove the other (docker rm <name>, without -v), then run this again."
@@ -617,7 +618,7 @@ for (const svc of ["postgres", "minio"]) {
       fi
     done
     bk_log 'Start it with the volume settings, compose file and override of the installed version, not with changed ones:'
-    bk_log "   RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") up -d --force-recreate --no-deps --wait $no_started"
+    bk_log "   RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") up -d --force-recreate --no-deps --wait $no_started </dev/null"
     bk_log 'Look at the data before running this again: a start on a wrong volume makes that volume the installed one, and this check cannot tell.'
     bk_log 'After `docker compose down`, an unnamed volume is not found again.'
     bk_die "no started container for ${no_started/ / and }; nothing proves which volume holds the data. Nothing was stopped or recreated."

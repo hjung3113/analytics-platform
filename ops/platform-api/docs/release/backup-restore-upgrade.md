@@ -128,13 +128,13 @@ uses the operator's real settings** from `.env.production`. The verification sta
 The script prints the manifest's backup time (`createdAt`) and the count of active API tokens (unrevoked, with no expiry or an expiry still in the future), followed by a warning to reconcile access before switching traffic. Restore never revokes tokens automatically.
 
 **Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, before starting the serving backend/edge, with both compose files and the two target values in front of the command:
-`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres`.
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres </dev/null`.
 
 **Switch traffic.** Put the two printed lines `RELEASE_POSTGRES_VOLUME=…` and `RELEASE_MINIO_VOLUME=…` into
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 With a declaration bundle, also select the snapshot and bundle of the restored backend image ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
-`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate`
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate </dev/null`
 (the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
@@ -424,7 +424,7 @@ always about the volumes you are about to start:
    `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` still name these volumes. Start it with both files. The pin file is
    `docker-compose.restore-<project>.yml` in the directory of the compose file; give it with that path:
 
-       docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d
+       docker compose -p <project> --env-file <env> -f <compose> -f <pin file> up -d </dev/null
 
    If a Workspace row or the first Admin is still missing after that, follow [first-admin-bootstrap.md](first-admin-bootstrap.md)
    with both `-f` files in each command.
@@ -463,7 +463,7 @@ matches):
     docker compose -p <project> --env-file <env> -f <compose> stop backend
     docker compose -p <project> --env-file <env> -f <compose> exec -T postgres \
       psql -U postgres -d platform -c 'update pgboss.version set version = 30'
-    docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge
+    docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge </dev/null
 
 Jobs, queues and schedules stay as they are; the previous backend continues with the pending ones. Never change the number
 while a backend runs: a running backend does not notice, but it cannot restart.
@@ -486,7 +486,7 @@ that the backup holds a pair that can start. When they differ it refuses:
 
       docker tag platform-release-backend:<previous-tag> platform-release-backend:local
       docker tag platform-release-web:<previous-tag> platform-release-web:local
-      docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge
+      docker compose -p <project> --env-file <env> -f <compose> up -d --no-deps backend edge </dev/null
       BACKUP_ROOT=<backup-root> bash scripts/release/upgrade.sh <new-tag> \
         --project <project> --env-file <env> --compose-file <compose>
 
