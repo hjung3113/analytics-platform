@@ -19,8 +19,14 @@ export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
 /** What the tab list does for the shell around it. */
 export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; arrange: (tree: LayoutNode) => void; openLayouts: () => void; focusLayouts: () => void };
-/** How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is needed. */
-export type Arranged = { tab: string | null; share: number; dock: Sheet | null };
+/** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
+export type PanePlace = { visible: boolean; lone: boolean };
+export type PanePlaces = Readonly<Record<string, PanePlace>>;
+/**
+ * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
+ * needed. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
+ */
+export type Arranged = { tab: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;

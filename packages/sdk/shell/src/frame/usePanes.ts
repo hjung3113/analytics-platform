@@ -1,8 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createScreenModule, useScreenModule, type useMainTabOptional } from '@ap/kernel/host';
-import { GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
-import type { LayoutNode, Sheet } from '../board/boardModel';
-import type { Arranged } from '../tabs/menuPick';
+import type { Arranged, PanePlace, PanePlaces } from '../tabs/menuPick';
 import { MAIN_PANE, paneElementId } from './sideSplit';
 
 /** The dock and what places the cards over it. A tab of one screen, or of two side by side, never asks for it, so the start-up chunk has none of it. */
@@ -12,37 +10,17 @@ export const tabDockModule = createScreenModule(async () => {
   return part;
 });
 
-/** Below this width the dock puts every pane in one group: two panes at their narrowest and the space between them. */
-export const STACK_BELOW = 2 * PANE_MIN_WIDTH + GRID_GAP;
-/** What the dock says of a pane: whether it is in front, and whether it is alone in its group. */
-export type PanePlace = { visible: boolean; lone: boolean };
-/** How a tab is drawn: its first screen alone, with the side screen `side` in a plain pair, or by the dock, with `sheet` null when there is no list to keep it. */
-type View = { tab: string | null } & ({ kind: 'one' } | { kind: 'pair'; side: string } | { kind: 'dock'; sheet: Sheet | null });
+/** How a tab is drawn: its first screen alone, with the side screen `side` in a plain pair, or by the dock, with `dock` null when there is no list to keep it. */
+type View = { tab: string | null } & ({ kind: 'one' } | { kind: 'pair'; side: string } | { kind: 'dock'; dock: Arranged['dock'] });
 const sameView = (a: View | null, b: View) => a?.tab === b.tab && a.kind === b.kind
-  && (a.kind !== 'pair' || (b.kind === 'pair' && a.side === b.side)) && (a.kind !== 'dock' || (b.kind === 'dock' && a.sheet === b.sheet));
-
-/** Which panes are in front according to the tab's tree, available before the dock loads or measures. */
-function treePlaces(sheet: Sheet): Record<string, PanePlace> {
-  const first = sheet.panes[0]?.id;
-  const out: Record<string, PanePlace> = {};
-  const walk = (node: LayoutNode) => {
-    if (node.type === 'group') {
-      const active = node.panes.includes(sheet.selectedPaneId) ? sheet.selectedPaneId : node.active;
-      const lone = node.panes.length === 1;
-      for (const id of node.panes) out[id === first ? MAIN_PANE : id] = { visible: id === active, lone };
-    } else node.children.forEach(walk);
-  };
-  walk(sheet.tree);
-  return out;
-}
+  && (a.kind !== 'pair' || (b.kind === 'pair' && a.side === b.side)) && (a.kind !== 'dock' || (b.kind === 'dock' && a.dock === b.dock));
 
 /**
  * Which panes of the shown tab a person sees, and how. The arrangement comes from the tab list one commit after the screens, and the dock's code later still.
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
  */
-export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, gaveUp }: {
-  mainTab: ReturnType<typeof useMainTabOptional>; area: RefObject<HTMLElement | null>; /** A review has the whole area. */ covered: boolean;
-  arranged: Arranged; arrange: (tree: LayoutNode) => void; onWork: (pane: string) => void; /** The code of the tab list could not be loaded. */ gaveUp: boolean;
+export function usePanes({ mainTab, arranged, onWork, gaveUp }: {
+  mainTab: ReturnType<typeof useMainTabOptional>; arranged: Arranged; onWork: (pane: string) => void; /** The code of the tab list could not be loaded. */ gaveUp: boolean;
 }) {
   const tab = mainTab?.tab ?? null;
   const ids = (mainTab?.sides ?? []).map(({ id }) => id);
@@ -50,59 +28,40 @@ export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, ga
   const [first] = ids;
   let next: View | null = null;
   if (first === undefined) next = { tab, kind: 'one' };
-  else if (told && told.panes.length === ids.length + 1 && ids.every(id => told.panes.some(pane => pane.id === id))) next = { tab, kind: 'dock', sheet: told };
+  else if (told && told.sheet.panes.length === ids.length + 1 && ids.every(id => told.sheet.panes.some(pane => pane.id === id))) next = { tab, kind: 'dock', dock: told };
   else if (ids.length === 1 && !told && (arranged.tab === tab || arranged.tab === null || gaveUp)) next = { tab, kind: 'pair', side: first };
-  else if (gaveUp) next = { tab, kind: 'dock', sheet: null };
+  else if (gaveUp) next = { tab, kind: 'dock', dock: null };
   const snapshot = useScreenModule(next?.kind === 'dock' || (next === null && ids.length > 1) ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
-  const Dock = part?.TabDock ?? null;
 
-  const [front, setFront] = useState<{ tab: string | null; places: Readonly<Record<string, PanePlace>>; several: boolean } | null>(null);
-  const onPlaces = useCallback((places: Readonly<Record<string, PanePlace>>, several: boolean) => {
-    setFront(now => (now?.tab === tab && now.several === several && JSON.stringify(now.places) === JSON.stringify(places) ? now : { tab, places, several }));
+  const [front, setFront] = useState<{ tab: string | null; places: PanePlaces } | null>(null);
+  const onPlaces = useCallback((places: PanePlaces) => {
+    setFront(now => (now?.tab === tab && JSON.stringify(now.places) === JSON.stringify(places) ? now : { tab, places }));
   }, [tab]);
-  const placed = next?.kind !== 'dock' || (Dock !== null && front?.tab === tab);
+  /** Draws the maximize button of a pane, null while there is nothing to maximize. The function goes in as a value, not as an updater. */
+  const [corner, setCorner] = useState<((pane: string) => ReactNode) | null>(null);
+  const onCorner = useCallback((next: ((pane: string) => ReactNode) | null) => { setCorner(() => next); }, []);
+  const placed = next?.kind !== 'dock' || (part !== null && front?.tab === tab);
   const [last, setLast] = useState<View | null>(null);
   if (next && placed && !sameView(last, next)) setLast(next);
   const kept = last?.tab === tab ? last : null;
   const view = next && placed ? next : kept;
   /** Also before the first places are there: the dock says them as it is drawn. */
-  const sheet = next?.kind === 'dock' ? next.sheet : view?.kind === 'dock' ? view.sheet : undefined;
-  const fromTree = sheet ? treePlaces(sheet) : null;
+  const dock = next?.kind === 'dock' ? next.dock : view?.kind === 'dock' ? view.dock : undefined;
 
   const placeOf = (pane: string): PanePlace | undefined => {
-    if (view?.kind === 'dock') return front?.tab === tab ? front.places[pane] : fromTree?.[pane];
+    if (view?.kind === 'dock') return front?.tab === tab ? front.places[pane] : dock?.places[pane];
     if (view === null) {
       if (pane !== MAIN_PANE) return undefined;
-      return snapshot.status === 'failed' ? { visible: true, lone: true } : fromTree?.[MAIN_PANE];
+      return snapshot.status === 'failed' ? { visible: true, lone: true } : dock?.places[MAIN_PANE];
     }
     return { visible: pane === MAIN_PANE || (view.kind === 'pair' && view.side === pane), lone: true };
   };
   const inFront = [MAIN_PANE, ...ids].filter(pane => placeOf(pane)?.visible);
 
-  // It belongs to the window: no history step and no layout keeps it.
-  const [enlarged, setEnlarged] = useState<{ tab: string | null; pane: string } | null>(null);
-  const width = useElementWidth(area, sheet !== undefined && !covered);
-  const wide = view?.kind === 'dock' && !(width > 0 && width < STACK_BELOW);
-  const maximized = wide && enlarged?.tab === tab && (enlarged.pane === MAIN_PANE || ids.includes(enlarged.pane)) ? enlarged.pane : null;
-  if (enlarged && enlarged.pane !== maximized) setEnlarged(null);
-  const maximize = useCallback((pane: string | null) => { setEnlarged(pane === null ? null : { tab, pane }); }, [tab]);
-  const was = useRef<string | null>(null);
-  // Runs after the dock's own effect, which gives focus to the pane's tab.
-  useEffect(() => {
-    const before = was.current;
-    was.current = maximized;
-    if (before === null || maximized !== null) return;
-    const card = document.getElementById(paneElementId(before));
-    const { activeElement } = document;
-    if (!card || (activeElement !== document.body && !card.contains(activeElement) && !activeElement?.closest('[data-pane-dock]'))) return;
-    (card.querySelector<HTMLElement>('[data-pane-maximize]') ?? card).focus({ preventScroll: true });
-  }, [maximized]);
-
-  // F4: go to a pane by id — bring it to the front if behind another tab or maximized pane, then focus it.
+  // Go to a pane by its id. One that stands behind another waits here until the dock has brought it to the front.
   const [wanted, setWanted] = useState<{ tab: string | null; pane: string } | null>(null);
   const focusPane = useCallback((pane: string) => {
-    setEnlarged(now => (now && now.pane !== pane ? null : now));
     onWork(pane);
     setWanted({ tab, pane });
   }, [tab, onWork]);
@@ -110,34 +69,18 @@ export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, ga
   useLayoutEffect(() => {
     if (!wanted) return;
     if (wanted.tab !== tab || (wanted.pane !== MAIN_PANE && !ids.includes(wanted.pane))) { setWanted(null); return; }
-    if (sheet && !treePlaces(sheet)[wanted.pane]?.visible) {
-      const fronted = part?.withInFront(sheet, wanted.pane);
-      if (fronted) { arrange(fronted); return; }
-    }
     if (!wantedVisible) return;
     const card = document.getElementById(paneElementId(wanted.pane));
     if (!card || card.hidden) return;
     setWanted(null);
     card.focus({ preventScroll: true });
-  }, [wanted, wantedVisible, tab, ids, sheet, part, arrange]);
-
-  // F6: when the dock unmounts (e.g. Delete leaves a plain pair) while focus was on a dock tab, hand focus to the surviving neighbour pane.
-  const lostDockFocus = useRef<{ tab: string | null; nearest: readonly string[] } | null>(null);
-  const onFocusLost = useCallback((nearest: readonly string[]) => { lostDockFocus.current = { tab, nearest }; }, [tab]);
-  const hasDock = Dock !== null && sheet !== undefined;
-  useLayoutEffect(() => {
-    if (hasDock || !lostDockFocus.current) return;
-    const lost = lostDockFocus.current;
-    lostDockFocus.current = null;
-    if (lost.tab !== tab) return;
-    if (document.activeElement !== document.body && document.activeElement !== null) return;
-    document.getElementById(paneElementId(lost.nearest.find(pane => pane === MAIN_PANE || ids.includes(pane)) ?? MAIN_PANE))?.focus({ preventScroll: true });
-  }, [hasDock, tab, ids]);
+  }, [wanted, wantedVisible, tab, ids]);
 
   return {
     kind: view?.kind ?? 'one', placeOf, inFront, focusPane,
-    dock: part && sheet !== undefined ? { Dock: part.TabDock, SizeButton: part.PaneSizeButton, sheet, onPlaces, arrange, onFocusLost } : null,
+    dock: part && dock !== undefined ? { Dock: part.TabDock, sheet: dock?.sheet ?? null, wanted: wanted?.tab === tab ? wanted.pane : null, onPlaces, onCorner } : null,
+    /** Of the card of a pane that the dock places. */
+    cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',
-    maximized, maximize, canMaximize: wide && front?.several === true,
   };
 }

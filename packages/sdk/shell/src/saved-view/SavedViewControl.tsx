@@ -9,6 +9,7 @@ import { SHELL_MESSAGES } from '../messages';
 import { SAVED_VIEW_MESSAGES } from './text';
 import { QueryBarTools } from '../context/queryBarTools';
 import { OpenApprovalReview, type ReviewHandle } from './approvalReview';
+import { REVIEW_PARTS } from './reviewParts';
 import { savedViewDeleteResponse } from './saved-view-delete-response';
 import { isSaveShareAttempt, reduceSaveShare, type SaveShareAttempt, type SaveShareState } from './save-share-flow';
 
@@ -289,7 +290,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       const scope = host.session.scopes.find(option => option.id === host.scope.scopeId)?.label ?? host.scope.scopeId ?? t('scopeNone');
       const requesterId = item.view.ownerId;
       let handle: ReviewHandle | null = null;
-      handle = openReview({ origin, proposal: canApprove
+      handle = openReview({ origin, parts: REVIEW_PARTS, proposal: canApprove
         ? { view: item.view, href: proposal.href }
         : { view: item.view, reason: pickFailureText(proposal.reason) },
         ...(copy && previous && 'href' in previous ? { approved: { view: copy, href: previous.href } } : {}),

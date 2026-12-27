@@ -6,7 +6,7 @@ import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { useForPerson } from './forPerson';
-import { dockSheetOf, MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
+import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
 import type { Arranged, LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
@@ -97,7 +97,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
   // Of the list as the entry shows it, also in the commit before the list holds that itself: the screens are never drawn in the places of others.
   const active = useMemo(() => showTab(named, shown).board.sheets.find(({ id }) => id === shown.tab), [named, shown]);
-  useLayoutEffect(() => { if (active) onArranged({ tab: active.id, share: shareOf(active), dock: dockSheetOf(active) }); }, [active, onArranged]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const sheet = dockSheetOf(active);
+    onArranged({ tab: active.id, share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+  }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
   /** The address of a tab's first screen; the start screen where it has none any more. */

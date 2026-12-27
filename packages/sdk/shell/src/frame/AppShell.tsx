@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
-import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -12,7 +12,7 @@ import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
 import { ShellBoundary } from './ShellBoundary';
-import { GROUPED_CARD, LONE_CARD, MAIN_PANE, PLACED_CARD, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
+import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
@@ -30,7 +30,6 @@ import { useDocumentTitle } from './useDocumentTitle';
 import { expandedDetailClass } from './expandedDetailClass';
 import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
-import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
 import { ScreenOutlet } from '../routing/RouteOutlet';
 import { OpenApprovalReview, originLive, originShown, reviewShowable, type ApprovalReview, type ReviewHandle } from '../saved-view/approvalReview';
 import type { ToastBottom } from '../board/windowLayout';
@@ -239,7 +238,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, area: mainArea, covered: review !== null, arranged: menuTabs.arranged, arrange: menuTabs.arrange, onWork: setWorking, gaveUp: menuTabs.gaveUp });
+  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, onWork: setWorking, gaveUp: menuTabs.gaveUp });
   useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
@@ -251,13 +250,9 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
   if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
-  const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? LONE_CARD : GROUPED_CARD);
   const closePane = (id: string) => { mainTab?.closeSide(id); };
   /** The maximize button of a pane, at the end of its page's head. */
-  const cornerOf = (pane: string) => {
-    if (!docked || !panes.canMaximize) return null;
-    return panes.dock && <panes.dock.SizeButton pane={pane} on={panes.maximized === pane} onMaximized={panes.maximize} />;
-  };
+  const cornerOf = (pane: string) => (docked ? panes.corner?.(pane) : null);
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -293,7 +288,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     {navigation}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
-    {review && slot && <ApprovalReviewFrame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
+    {review && slot && <review.parts.Frame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
@@ -303,12 +298,12 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} sheet={panes.dock.sheet} hidden={!!review} working={working} maximized={panes.maximized} onMaximized={panes.maximize}
+        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} wanted={panes.dock.wanted}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
-          onPlaces={panes.dock.onPlaces} onArrange={panes.dock.arrange} onWork={setWorking} onClose={closePane} onFocusLost={panes.dock.onFocusLost} /></ShellBoundary>}
+          onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
           onFocus={beside ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={beside ? () => { setWorking(MAIN_PANE); } : undefined}
-          className={docked ? cn(SPLIT_CARD, placedCard(mainPlace?.lone), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
+          className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review && !mainHidden}>
@@ -327,7 +322,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {mainTab && sides.map(({ id, screen }) => {
           const place = several ? panes.placeOf(id) : undefined;
           return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of[id] ?? 0} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
-            className={docked ? placedCard(place?.lone) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
+            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>
@@ -339,7 +334,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
         detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
     {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
-      <ApprovalReviewPanel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
+      <review.parts.Panel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}

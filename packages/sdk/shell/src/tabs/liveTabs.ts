@@ -2,6 +2,8 @@ import { RETURN_TO_KEY } from '@ap/contracts';
 import type { PaneScreen } from '@ap/kernel/host';
 import { addPane, boardVersionFor, closePane, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setLayout, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { groupsOf, reinsertNear, reinsertPane, treeShape } from '../board/boardDockTree';
+import { MAIN_PANE } from '../frame/sideSplit';
+import type { PanePlaces } from './menuPick';
 
 /**
  * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet, its first pane (`panes[0]`) the first screen and the rest
@@ -301,6 +303,15 @@ export const withShare = (tabs: LiveTabs, id: string, share: number): LiveTabs =
 export function dockSheetOf(sheet: Sheet): Sheet | null {
   const pruned = pruneEmpty(sheet);
   return pruned && pruned.panes.length > 1 && !isPlainPair(pruned) ? pruned : null;
+}
+
+/** Where the tree of `sheet`, as the dock draws it, puts each pane: known before the dock is there. */
+export function placesOf(sheet: Sheet): PanePlaces {
+  const first = sheet.panes[0]?.id;
+  return Object.fromEntries(groupsOf(sheet.tree).flatMap(({ panes, active }) => {
+    const front = panes.includes(sheet.selectedPaneId) ? sheet.selectedPaneId : active;
+    return panes.map(id => [id === first ? MAIN_PANE : id, { visible: id === front, lone: panes.length === 1 }]);
+  }));
 }
 
 /**
