@@ -213,11 +213,11 @@ describe('VOC screen_context server unit contract (#4694)', () => {
     expect('screen_context' in txEnvelope && txEnvelope.screen_context).toEqual(SAMPLE_SCREEN_CONTEXT);
   });
 
-  it('returns screen_context to staff with voc.read on both getVocDetail and composeDetailEnvelope', async () => {
+  it('returns screen_context to staff with only voc.read on both getVocDetail and composeDetailEnvelope', async () => {
     repoReadMocks.selectVocByIdForRead.mockResolvedValue(makeVocRow());
     authzMocks.actorReadScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS_ID] });
     authzMocks.actorEffectiveScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS_ID] });
-    authzMocks.actorTriageScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS_ID] });
+    authzMocks.actorTriageScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [] });
 
     const readers = makeReaders();
     const actor = { actor_id: STAFF_ID, workspace_id: WS_ID, role_level: 'user' as const };

@@ -107,8 +107,8 @@ Dismiss, Recommendation confirm/dismiss, Cluster-suggestion confirm/discard/rest
 attachment metadata, or their target DTO) and keep their own read requirements.
 Similarity preview returns read-filtered candidates. The shared response schema
 `public_update.voc` accepts the detail-or-summary union. For the remaining
-commands outside the three conversation endpoints, replaying a cached envelope
-after access loss is the accepted limit of #1196.
+commands outside the three conversation endpoints and the two no-follow-up verbs,
+replaying a cached envelope after access loss is the accepted limit of #1196.
 
 ## VOC
 
@@ -867,7 +867,10 @@ and required to remain nonblank. `DELETE /vocs/:id/no-follow-up` has no body and
 withdraws the current decision; it never physically deletes it and needs no reopen reason.
 Both commands require a UUIDv4 `Idempotency-Key`, use the mutation rate tier,
 and return HTTP 200 with the existing detail-or-summary write-response matrix.
-Replay follows #1196; route, method, subject and parsed input distinguish intents.
+Route, method, subject and parsed input distinguish intents. A replay checks `voc.triage` and
+both archive guards again and answers with the detail or summary built under current access. The stored
+receipt is the first answer without `screen_context`, the shape the previous release replays (#4694); an
+answer over 16 KiB is not stored, so its retry returns `conflict.idempotency_key_reuse`.
 
 Both check workspace ownership and deny-first `voc.triage` inside the transaction.
 An Admin explicit deny returns `permission.denied`; Developer missing, expired or
