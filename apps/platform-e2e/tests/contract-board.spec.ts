@@ -2783,14 +2783,16 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     // that still has a range, or on the first one when none does.
     const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuemax')) - Number(item.getAttribute('aria-valuemin'))));
     const movable = Math.max(0, ranges.findIndex(range => range > 0));
-    await expect.poll(async () => (await stored(page))[0]?.rows?.length).toBe(3);
-    const storedBefore = (await stored(page))[0]?.rows;
+    // Nobody moved anything yet, so nothing is stored.
+    expect(await stored(page)).toEqual([]);
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
     // The moved row is stored as drawn; the others keep their whole height.
     await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
-    const storedAfter = (await stored(page))[0]?.rows;
-    expect(storedAfter?.filter((_, index) => index !== movable)).toEqual(storedBefore?.filter((_, index) => index !== movable));
+    // This pane is too short for the heights the other rows ask for: they are drawn lower than they are stored.
+    const drawn = await rowPx(page);
+    const lowered = (await stored(page))[0]?.rows?.map((px, index) => index !== movable && px > drawn[index]!);
+    expect(lowered).toEqual(drawn.map((_, index) => index !== movable));
     expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);
     expect(await boardKey()).toBe(board);
