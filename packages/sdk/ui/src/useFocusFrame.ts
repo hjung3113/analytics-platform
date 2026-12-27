@@ -45,8 +45,10 @@ class FocusTracker {
   private watched: Node[] = [];
   private timer: ReturnType<typeof setTimeout> | undefined;
   private readonly observer = new MutationObserver(() => {
-    const control = this.claim?.control;
-    if (!control) return;
+    const { claim } = this;
+    if (!claim) return;
+    const { control } = claim;
+    this.isHeld(claim);
     // The previous path reached the document. Only a new removal can restart a pending check.
     const removed = this.watched.at(-1) === this.doc && !control.isConnected;
     this.watch();
@@ -227,6 +229,7 @@ export function focusFrameOwnsFocus(frame: HTMLElement | null): boolean {
  * The frame acts two tasks after the last sign of a loss, and only if focus is still on `BODY`: a layout effect, a focus handler or a closing overlay goes first.
  * The frame leaves focus on `BODY` when it ends there after an outside press or an empty-area press that closes an owned nonmodal overlay without returning focus.
  * A disabled control that stays in place is not lost until it leaves. One document per frame: a portal into another document is not followed.
+ * When a frame closes, focus inside an iframe in an owned portal does not count as the frame's focus.
  */
 export function useFocusFrame<T extends HTMLElement>(options: FocusFrameOptions) {
   const frame = useRef<Frame>({ element: null, options });

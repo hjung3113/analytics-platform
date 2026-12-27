@@ -468,6 +468,34 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     expect(trail).not.toContain(frameOf('패널'));
   });
 
+  it.each(['short', 'long'])('C19: a %s inert hold started during blur gives focus back to the control', async duration => {
+    render(<Frame label="패널"><div><button type="button">남는 것</button></div></Frame>);
+    const control = byName('남는 것');
+    const wrapper = control.parentElement!;
+    const frame = frameOf('패널');
+    const standIn = document.createElement('p');
+    standIn.textContent = '읽는 중';
+    control.focus();
+    control.addEventListener('blur', () => {
+      wrapper.setAttribute('inert', '');
+      frame.append(standIn);
+    }, { once: true });
+    wrapper.hidden = true;
+    control.blur();
+    if (duration === 'long') {
+      await settle();
+    } else {
+      // Let the observer see the hold, then release it before either timer task.
+      await Promise.resolve();
+    }
+    expect(active()).toBe(document.body);
+    wrapper.removeAttribute('inert');
+    wrapper.hidden = false;
+    standIn.remove();
+    await waitFor(() => expect(control).toHaveFocus());
+    expect(trail).not.toContain(frame);
+  });
+
   it('C13: a hidden control hands over focus while sibling replacements continue', async () => {
     render(<Frame label="패널"><button type="button">접힘</button><p>행</p></Frame>);
     const control = byName('접힘');
