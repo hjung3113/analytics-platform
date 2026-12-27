@@ -324,21 +324,32 @@ describe('sumTimelineRange named cases (#4934)', () => {
     }
   });
 
+  it('keeps the owner of a carried bar when the range starts after the end of the first copy', () => {
+    const first = makeChunk('c1', 100, 200, [{ id: 'x', start: 50, end: 210, kind: 0, members: [0] }], 1);
+    const next = makeChunk('c2', 200, 300, [{ id: 'x', start: 50, end: 250, kind: 1, members: [1] }], 1);
+    const cols = new Map([['c1', first.columns], ['c2', next.columns]]);
+    for (const by of ['kind', 'member'] as const) {
+      expect([...sumTimelineRange([next.chunk, first.chunk], cols, { ...kindBasis, by }, [200, 240]).ms]).toEqual([10, 0]);
+      expect([...sumTimelineRange([next.chunk, first.chunk], cols, { ...kindBasis, by }, [220, 240]).ms]).toEqual([0, 0]);
+    }
+  });
+
   it('refuses chunks whose windows overlap', () => {
     const a = makeChunk('a', 0, 100, [], 0), b = makeChunk('b', 90, 200, [], 0);
-    expect(() => sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [0, 200])).toThrow('overlap');
+    expect(() => sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [0, 200])).toThrow(RangeError);
+    expect(() => sumTimelineRange([b.chunk, a.chunk], new Map(), { ...kindBasis, rowCount: 0 }, [0, 200])).toThrow(RangeError);
     // An empty range is answered before the chunks are looked at.
     expect([...sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [50, 50]).ms]).toEqual([0, 0]);
   });
 
   it('refuses a chunk whose window is empty', () => {
     const a = makeChunk('a', 0, 100, [], 0), b = makeChunk('b', 50, 50, [], 0);
-    expect(() => sumTimelineRange([a.chunk, b.chunk], new Map(), kindBasis, [0, 100])).toThrow('empty window');
+    expect(() => sumTimelineRange([a.chunk, b.chunk], new Map(), kindBasis, [0, 100])).toThrow(RangeError);
   });
 
   it('asks no barId of a chunk without columns for bars that start after the range', () => {
     const barId = vi.fn();
-    const { chunk } = makeChunk('c1', 200, 300, [{ id: 'late', start: 150, end: 250, kind: 0, members: [0] }], 1, barId);
+    const { chunk } = makeChunk('c1', 200, 300, [{ id: 'late', start: 100, end: 250, kind: 0, members: [0] }], 1, barId);
     sumTimelineRange([chunk], new Map(), kindBasis, [0, 100]);
     expect(barId).not.toHaveBeenCalled();
   });

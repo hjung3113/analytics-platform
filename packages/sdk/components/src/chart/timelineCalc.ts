@@ -164,6 +164,40 @@ function hasStartChunk(ordered: readonly TimelineChunk[], s: number): boolean {
   return false;
 }
 
+/** The chunks in time order. Throws when a window is empty or two of them overlap. */
+function orderChunks(chunks: readonly TimelineChunk[]): TimelineChunk[] {
+  const ordered = [...chunks].sort((a, b) => a.from - b.from || a.to - b.to);
+  let previous: TimelineChunk | undefined;
+  for (const chunk of ordered) {
+    if (!(chunk.from < chunk.to)) throw new RangeError(`sumTimelineRange: chunk '${chunk.key}' has an empty window`);
+    if (previous && chunk.from < previous.to) throw new RangeError(`sumTimelineRange: chunks '${previous.key}' and '${chunk.key}' overlap`);
+    previous = chunk;
+  }
+  return ordered;
+}
+
+/**
+ * For each ordered chunk, 1 at the carried bars it owns: those whose start chunk is not given and that no earlier chunk carries.
+ * Decided from the chunks alone, before columns, rows or the near end of the range, so none of those can move a bar to another chunk.
+ * Bars that start at or after `to` are left out; every copy of a bar has the same start.
+ */
+function ownedCarried(ordered: readonly TimelineChunk[], to: number): Uint8Array[] {
+  const seen = new Set<string>();
+  return ordered.map(chunk => {
+    const owned = new Uint8Array(chunk.carried);
+    for (let i = 0; i < owned.length; i++) {
+      const s = chunk.start[i] ?? to;
+      if (s >= to) break;
+      if (hasStartChunk(ordered, s)) continue;
+      const id = chunk.barId(i);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      owned[i] = 1;
+    }
+    return owned;
+  });
+}
+
 /**
  * Aggregates `started`, `carriedIn`, and clipped overlap `ms` per row over the half-open range `[from, to)`.
  * Counts each bar at most once per row across chunks regardless of chunk arrival order, without calling `barId`
@@ -184,41 +218,27 @@ export function sumTimelineRange(
   const carriedIn = new Uint32Array(maxRow);
   const ms = new Float64Array(maxRow);
 
-  if (!(from < to) || maxRow === 0 || chunks.length === 0) {
-    return { range: [from, to], started, carriedIn, ms };
-  }
+  if (!(from < to)) return { range: [from, to], started, carriedIn, ms };
 
-  const ordered = [...chunks].sort((a, b) => a.from - b.from || a.to - b.to);
+  const ordered = orderChunks(chunks);
+  const ownedByChunk = ownedCarried(ordered, to);
   const rowOf = basis.rowOf;
   const rowOfLen = rowOf.length;
   const byKind = basis.by === 'kind';
-  const seenCarried = new Set<string>();
   const seenRow = byKind ? null : new Uint32Array(maxRow);
   let stamp = 0;
 
   for (let c = 0; c < ordered.length; c++) {
     const chunk = ordered[c];
     if (!chunk) continue;
-    if (!(chunk.from < chunk.to)) throw new RangeError(`sumTimelineRange: chunk '${chunk.key}' has an empty window`);
-    const previous = ordered[c - 1];
-    if (previous && chunk.from < previous.to) throw new RangeError(`sumTimelineRange: chunks '${previous.key}' and '${chunk.key}' overlap`);
+    const owned = ownedByChunk[c];
+    const cols = columnsByKey.get(chunk.key);
+    if (!owned || !cols || (!byKind && !cols.members)) continue;
 
     const start = chunk.start;
     const end = chunk.end;
-    const cols = columnsByKey.get(chunk.key);
-    if (!cols || (!byKind && !cols.members)) {
-      // This chunk adds nothing yet, but the bars it carries first stay its own: a later chunk must not count them meanwhile.
-      for (let i = 0; i < chunk.carried; i++) {
-        const s = start[i] ?? 0;
-        if (s >= to) break;
-        if (!hasStartChunk(ordered, s)) seenCarried.add(chunk.barId(i));
-      }
-      continue;
-    }
-
     const kind = cols.kind;
     const barCount = Math.min(start.length, end.length, kind.length);
-    const carriedLimit = chunk.carried > 0 ? Math.min(chunk.carried, barCount) : 0;
 
     const members = cols.members;
     const at = members?.at;
@@ -235,12 +255,7 @@ export function sumTimelineRange(
       const isCarriedIn = s < from && e > from;
       if (!isStarted && !isCarriedIn) continue;
 
-      if (i < carriedLimit) {
-        if (hasStartChunk(ordered, s)) continue;
-        const barKey = chunk.barId(i);
-        if (seenCarried.has(barKey)) continue;
-        seenCarried.add(barKey);
-      }
+      if (i < owned.length && owned[i] === 0) continue;
 
       const clipStart = s > from ? s : from;
       const clipEnd = e < to ? e : to;
