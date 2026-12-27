@@ -163,7 +163,6 @@ test('mock-dist readers precede real production build; folded feature coverage s
   }
   assert.match(staticJob, /fetch-depth: 0/);
   assert.match(staticJob, /FEATURE_LINT_BASE:.*pull_request.base.sha.*github.event.before/);
-  assert.match(staticJob, /gate.sh static-extra/);
   assert.match(workflow, /pnpm exec turbo run test \$SHARD_FILTER/);
   assert.match(workflow, /if:.*needs\.changes\.outputs\.code \|\| ''\) != 'false'/);
   assert.match(workflow, /image: mirror.gcr.io\/pgvector\/pgvector:pg16/);
@@ -786,6 +785,25 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.match(typecheckJob, /- run: pnpm typecheck --concurrency=4/);
   assert.match(typecheckJob, /-typecheck-\$\{\{ github\.sha \}\}/);
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
+});
+
+// #4917: the longest static step runs in the typecheck job. Once, and nothing may hide its failure; each of the two results shows when the other failed.
+test('static-extra runs once, after the typecheck in its job, and a failure of either is reported', () => {
+  const { jobs } = parse(workflow);
+  const callers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.includes('gate.sh static-extra')).map((step) => [id, step]));
+  assert.deepEqual(callers.map(([id]) => id), ['platform-typecheck']);
+  const [[, extra]] = callers;
+  const { steps } = jobs['platform-typecheck'];
+  assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
+  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  assert.ok(steps.indexOf(typecheck) < steps.indexOf(extra));
+  assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
+  // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
+  assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
+  const install = steps.find((step) => step.id === 'install');
+  assert.equal(install.run, 'pnpm install --frozen-lockfile');
+  assert.equal(install.if, "${{ env.DOCS_ONLY != 'true' }}");
+  for (const owner of [jobs['platform-typecheck'], install, typecheck, extra]) assert.equal(owner['continue-on-error'], undefined);
 });
 
 test('SDK drift reports on PR; declared drift passes on main push and workflow_dispatch (#3489)', () => {

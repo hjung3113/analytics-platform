@@ -301,9 +301,6 @@ jobs:
           node --test tooling/architecture/owners.test.mjs tooling/architecture/gen-menu.test.mjs
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
-      - name: Additional feature static gates
-        if: ${{ env.DOCS_ONLY != 'true' }}
-        run: bash ops/platform-api/scripts/ci/gate.sh static-extra
       # A PR that changes SDK code may add no runtime import cycle to it. The gate of the `static-report` job alone, which main keeps; the exit codes mean the same.
       - name: SDK runtime import cycles
         if: ${{ env.DOCS_ONLY != 'true' && github.event_name == 'pull_request' && (needs.changes.result == 'success' && needs.changes.outputs.sdk || '') != 'false' }}
@@ -420,7 +417,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - id: install
+        run: pnpm install --frozen-lockfile
         if: ${{ env.DOCS_ONLY != 'true' }}
       # Same rule as the static cache: restored on every non-full run, saved only by a push to main.
       - uses: actions/cache/restore@v6
@@ -429,7 +427,7 @@ jobs:
           path: .turbo/cache
           key: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-${{ github.sha }}
           restore-keys: turbo-${{ runner.os }}-node${{ hashFiles('.nvmrc') }}-typecheck-
-      # The job runs nothing else, so it may use all 4 vCPUs (turbo.json keeps 2 for local runs and the vitest jobs).
+      # Nothing else runs beside it, so it may use all 4 vCPUs (turbo.json keeps 2 for local runs and the vitest jobs).
       - run: pnpm typecheck --concurrency=4
         if: ${{ env.DOCS_ONLY != 'true' }}
       # Typecheck runs on TypeScript 7 (#3029); editors, lint and SDK consumers stay on 5.9. The weekly full run checks with 5.9 too.
@@ -438,6 +436,11 @@ jobs:
         run: pnpm typecheck --concurrency=4
         env:
           AP_TSC: '5'
+      # #4917: here and not in Platform static, where it was the longest step (380-542 s of 19-25 min). A job of its own would pass the PR
+      # runner budget (.github/ci-budget.json). It also runs after a type error, so one run shows both results.
+      - name: Additional feature static gates
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bash ops/platform-api/scripts/ci/gate.sh static-extra
       - name: Prune turbo cache
         if: ${{ !cancelled() && github.event_name == 'push' && env.DOCS_ONLY != 'true' }}
         run: find .turbo/cache -type f -mtime +7 -delete || true
