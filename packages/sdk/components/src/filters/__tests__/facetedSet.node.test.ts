@@ -300,4 +300,65 @@ describe('canonicalizeFacetedRule, collapseCompleteFacet and applyFacetedRuleGes
     expect(Object.getPrototypeOf(canonical)).toBe(Object.prototype);
     expect(evaluateFacetedSet(index, canonical).matches).toEqual(expectedMatches);
   });
+
+  const toggleUntickCases: readonly {
+    label: string;
+    items: readonly FacetedSetItem[];
+    facets: readonly FacetedSetFacet[];
+    initial: FacetedSetValue['rule'];
+    gesture: FacetedRuleGesture;
+    expectedRule: FacetedSetValue['rule'];
+  }[] = [
+    {
+      label: 'default-none unticking the sole value removes the facet key',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }, { id: 'E2', facets: { group: ['g2'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'g2'], preservePicks: ['g1', 'g2'], defaultSelection: 'none' }],
+      initial: { group: ['g1'] },
+      gesture: { type: 'toggle', facet: 'group', value: 'g1' },
+      expectedRule: {},
+    },
+    {
+      label: 'default-none unticking the sole value leaves other facets untouched',
+      items: [{ id: 'E1', facets: { line: 'L1', group: ['g1'] } }, { id: 'E2', facets: { line: 'L2', group: ['g2'] } }],
+      facets: [
+        { id: 'line', label: 'Line' },
+        { id: 'group', label: 'Group', values: ['g1', 'g2'], preservePicks: ['g1', 'g2'], defaultSelection: 'none' },
+      ],
+      initial: { line: ['L1'], group: ['g1'] },
+      gesture: { type: 'toggle', facet: 'group', value: 'g1' },
+      expectedRule: { line: ['L1'] },
+    },
+    {
+      label: 'default-none unticking one of two values keeps the remaining value and other facets',
+      items: [{ id: 'E1', facets: { line: 'L1', group: ['g1'] } }, { id: 'E2', facets: { line: 'L2', group: ['g2'] } }],
+      facets: [
+        { id: 'line', label: 'Line' },
+        { id: 'group', label: 'Group', values: ['g1', 'g2'], preservePicks: ['g1', 'g2'], defaultSelection: 'none' },
+      ],
+      initial: { line: ['L1'], group: ['g1', 'g2'] },
+      gesture: { type: 'toggle', facet: 'group', value: 'g1' },
+      expectedRule: { line: ['L1'], group: ['g2'] },
+    },
+    {
+      label: 'default-all unticking the last value keeps the empty pick and other facets',
+      items: [{ id: 'E1', facets: { line: 'L1', size: 'S' } }, { id: 'E2', facets: { line: 'L2', size: 'L' } }],
+      facets: [{ id: 'line', label: 'Line', defaultSelection: 'all' }, { id: 'size', label: 'Size' }],
+      initial: { line: ['L1'], size: ['S'] },
+      gesture: { type: 'toggle', facet: 'line', value: 'L1' },
+      expectedRule: { line: [], size: ['S'] },
+    },
+    {
+      label: 'absent defaultSelection unticking the last value keeps the empty pick and other facets',
+      items: [{ id: 'E1', facets: { line: 'L1', size: 'S' } }, { id: 'E2', facets: { line: 'L2', size: 'L' } }],
+      facets: [{ id: 'line', label: 'Line' }, { id: 'size', label: 'Size' }],
+      initial: { line: ['L1'], size: ['S'] },
+      gesture: { type: 'toggle', facet: 'line', value: 'L1' },
+      expectedRule: { line: [], size: ['S'] },
+    },
+  ];
+
+  it.each(toggleUntickCases)('toggle untick follows defaultSelection ($label)', ({ items: fixture, facets, initial, gesture, expectedRule }) => {
+    const index = buildFacetedSetIndex(fixture, facets);
+    expect(applyFacetedRuleGesture(index, facets, initial, gesture)).toEqual(expectedRule);
+  });
 });

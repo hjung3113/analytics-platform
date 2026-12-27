@@ -562,7 +562,7 @@ it('shows the first narrowed value plus the remaining count and the count of an 
   fireEvent.click(group);
   expect(screen.getByRole('button', { name: 'Custom groups g1' })).toBeVisible();
   fireEvent.click(group);
-  expect(screen.getByRole('button', { name: 'Custom groups 0개' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Custom groups 2개' })).toBeVisible();
 });
 
 // #2181: the suggestion counts follow the screen language through formatNumber, never the browser locale.
