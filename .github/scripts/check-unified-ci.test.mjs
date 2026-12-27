@@ -805,8 +805,9 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
   const stage = gate.split('stage_static_extra() {')[1].split('\n}')[0];
-  const listed = [...stage.matchAll(/step node (?:--test )?("[^"\n]+"|[^\s]+)/g)]
-    .map(([, path]) => path.replaceAll('"', '').replace('$FEATURE_OPS', 'ops/platform-api')).sort();
+  // One step can name several files, on continued lines.
+  const listed = [...stage.replaceAll('\\\n', ' ').matchAll(/step node ([^\n]+)/g)]
+    .flatMap(([, args]) => [...args.matchAll(/[^\s"]+\.test\.(?:mjs|ts)/g)].map(([path]) => path.replace('$FEATURE_OPS', 'ops/platform-api'))).sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
