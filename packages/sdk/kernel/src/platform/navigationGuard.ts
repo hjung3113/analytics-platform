@@ -44,11 +44,11 @@ export type GuardedScreen = 'main' | 'side' | 'pane' | 'away';
 type Entry = { read: () => GuardOptions; seq: number; screen: GuardedScreen };
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
-/** `loses`: the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. */
+/** `loses`: whether the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. Asked again while the question is open (`recheck`). */
 /** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
 /** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: boolean; keepsTabWork?: 'all' | 'main'; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: () => boolean; keepsTabWork?: 'all' | 'main'; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -82,7 +82,7 @@ export type LeaveReleaseSnapshot = { released: (view: LeaveRequest) => boolean }
 export function createNavigationGuard() {
   const entries = new Set<Entry>();
   let seq = 0;
-  let request: { view: LeaveRequest; blockers: Entry[] } | null = null;
+  let request: { view: LeaveRequest; change: AddressChange; blockers: Entry[] } | null = null;
   const confirming = new Set<LeaveRequest>();
   const listeners = new Set<() => void>();
   const traversals = new Set<() => void>();
@@ -106,7 +106,7 @@ export function createNavigationGuard() {
   };
 
   const blocks = (entry: Entry, move: AddressChange): boolean => {
-    if (entry.screen === 'away') return move.loses === true;
+    if (entry.screen === 'away') return move.loses?.() === true;
     if (entry.read().staysInTab === true) {
       if (move.tabChanged || move.keepsTabWork === 'all') return false;
       if (entry.screen === 'main' && move.keepsTabWork === 'main') return false;
@@ -137,6 +137,12 @@ export function createNavigationGuard() {
         // A request whose every blocker is gone has nothing left to protect: dropped, never auto-confirmed.
         if (request !== null && !request.blockers.some(b => entries.has(b))) dropRequest();
       };
+    },
+    /** What a registration `away` answers has changed: the unload question follows, and an open question goes once its own move loses nothing any more. */
+    recheck(): void {
+      syncUnload();
+      const open = request;
+      if (open !== null && !open.blockers.some(b => entries.has(b) && (b.screen !== 'away' || blocks(b, open.change)))) dropRequest();
     },
     hasDirty: () => entries.size > 0,
     /** True when a dirty registrant would be left by `change`. */
@@ -172,7 +178,7 @@ export function createNavigationGuard() {
         cancel: () => { if (request?.view === view) dropRequest(); },
       };
       if (request !== null) release(request.view);
-      request = { view, blockers };
+      request = { view, change: info.change, blockers };
       for (const option of options) option.onRequest?.();
       notify();
       return view;
