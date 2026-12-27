@@ -135,7 +135,7 @@ export function MoveDialog({ item, move, compareLink, sourceRestricted = null, o
         {(move === 'dropped' || move === 'reopen') && <FormField id={`${uid}-reason`} label={c.reason} error={fieldErrors.reason}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" value={reason} maxLength={2000} onChange={e => { setReason(e.target.value); clearFieldError('reason'); }} />}</FormField>}
       </div>
       {/* Outside the scrolling fields, right above the buttons, so a failed save stays in view on a low window (#4889). */}
-      {failure && <div className="max-h-1/2 min-h-0 shrink-0 overflow-y-auto"><SaveFailureNotice key={attempt} tone="amber" title={failure.title}><p>{failure.body}</p>{conflict && <Button type="button" variant="secondary" disabled={busy} onClick={event => {
+      {failure && <div className="max-h-1/2 min-h-0 shrink-0 overflow-y-auto"><SaveFailureNotice key={attempt} tone={unconfirmed || conflict ? 'amber' : 'red'} title={failure.title}><p>{failure.body}</p>{conflict && <Button type="button" variant="secondary" disabled={busy} onClick={event => {
         if (holdsFocus(event)) confirmButton.current?.focus();
         setReviewing(true);
         void latest.fetch({ itemId: base.id }).then(r => { if (r.outcome === 'ok' && r.data) { setBase(r.data); setConflict(false); setReviewed(true); saveRequest.clear(); setFieldErrors({}); clear(); } else fail(unread); }).catch(() => fail(unread)).finally(() => setReviewing(false));

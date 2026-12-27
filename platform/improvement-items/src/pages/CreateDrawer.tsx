@@ -188,7 +188,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
       {(originTooLarge || failure) && <div className="max-h-1/2 min-h-0 overflow-y-auto px-1 py-3">
         <div key={attempt} role="alert" className="space-y-3">
           {originTooLarge && <Callout tone="red" title={c.origin}><p>{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={event => { excludedByFocus.current = holdsFocus(event); setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); clear(); saveRequest.clear(); }}>{c.excludeOrigin}</Button></Callout>}
-          {failure && <Callout tone="red" title={failure.title}><p>{failure.body}</p>{saveRequest.canRetry && <Button type="button" variant="secondary" disabled={create.pending} onClick={event => { if (holdsFocus(event)) saveButton.current?.focus(); saveRequest.retry(); }}>{c.retry}</Button>}</Callout>}
+          {failure && <Callout tone={unconfirmed ? 'amber' : 'red'} title={failure.title}><p>{failure.body}</p>{saveRequest.canRetry && <Button type="button" variant="secondary" disabled={create.pending} onClick={event => { if (holdsFocus(event)) saveButton.current?.focus(); saveRequest.retry(); }}>{c.retry}</Button>}</Callout>}
         </div>
       </div>}
       {/* While a save is on its way or not confirmed the button is marked, not natively disabled, so it keeps the focus; the form refuses a second submit. */}

@@ -1053,3 +1053,31 @@ describe('W-4889-FIX2 regressions (R1-R3)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('failure notice colour is the same in both windows (#4889)', () => {
+  const toneOf = async (title: string) => (await screen.findByText(title)).closest('[data-tone]')?.getAttribute('data-tone');
+  it.each([
+    ['invalid', '저장하지 못했습니다', 'red'],
+    ['unknown', '저장 여부를 확인하지 못했습니다', 'amber'],
+  ] as const)('%s answer', async (outcome, title, tone) => {
+    const menuAction = vi.fn(async () => outcome === 'invalid' ? invalid({ path: ['action'], code: 'malformed' }) : answer('unknown'));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem text' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expect(await toneOf(title)).toBe(tone);
+    cleanup();
+
+    mountDetail({ ...baseItem, status: 'open' }, { menuAction });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '상태 변경 확인' }));
+    expect(await toneOf(title)).toBe(tone);
+  });
+  it('keeps a version conflict amber: nothing failed, the item changed first', async () => {
+    mountDetail({ ...baseItem, status: 'open' }, { menuAction: vi.fn(async () => answer('conflict')) });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    const alert = await within(dialog).findByRole('alert');
+    expect(alert.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('amber');
+  });
+});
