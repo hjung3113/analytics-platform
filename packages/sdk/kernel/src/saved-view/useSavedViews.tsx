@@ -537,15 +537,22 @@ function useSavedViewController(
     if (holder !== null && isGone(holder)) panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null, null);
   }, [panelSlots]);
 
+  const tabWork = app?.internal.tabWork ?? null;
   // The newest version of each view an answer of this store has told, selected or not.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the store is a trigger only: versions of another store say nothing here
   const versions = useMemo(() => new Map<string, number>(), [store]);
   /** Whether an answer is no older than what is known of its view: the one check before a late answer reaches the panels or the snapshot (#4638). */
-  const isNewest = useCallback(({ id, version }: { id: string; version: number }) => {
+  const isNewestOf = useCallback((id: string, version: number) => {
     if (version < (versions.get(id) ?? version)) return false;
     versions.set(id, version);
     return true;
   }, [versions]);
+  /** The same for an answer that has the view, so it also brings back one this window deleted. */
+  const isNewest = useCallback(({ id, version }: { id: string; version: number }) => {
+    if (!isNewestOf(id, version)) return false;
+    tabWork?.viewRead(store, id, version);
+    return true;
+  }, [isNewestOf, tabWork, store]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
   const [tick, setTick] = useState(0);
@@ -1094,7 +1101,6 @@ function useSavedViewController(
             const selectedForTab = shownNow
               ? live.current.selectedId === view.id
               : key === null || readSelected(key, paneId, userId, menuId, live.current.host.registry, takesEarlier).id === view.id;
-            const tabWork = app?.internal.tabWork;
             const delivered = deliverPanels(receipt, {
               viewId: selectedForTab ? view.id : null,
               opens: false,
@@ -1184,7 +1190,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, paneId, tab.key, app, settleHandover, key, userId, menuId, takesEarlier]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSaveBlocks, watchPanels, takeContent, awaitsReopening, records, paneId, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
@@ -1195,13 +1201,15 @@ function useSavedViewController(
     try { result = await store.remove(id, opts); } catch { return OFF; }
     // Whatever was read before the delete is older than it. A restored view is newer than its receipt; without one nothing brings the view back (#4638).
     if (result.ok) {
-      isNewest(result.value ?? { id, version: Infinity });
+      const { version } = result.value ?? { version: Infinity };
+      // The panels a hidden tab keeps have lost their view too, also when this screen was left before the answer (#4854).
+      if (isNewestOf(id, version)) tabWork?.viewDeleted(store, id, version);
       if (freshRef.current?.entry.view.id === id) freshRef.current = null;
       publishChange();
     }
     if (result.ok && !stale(at)) { if (live.current.selectedId === id) clearSelection(); releasePanels(holder => holder === id); refresh(); }
     return result;
-  }, [enabled, store, gen, clearSelection, releasePanels, refresh, publishChange, isNewest]);
+  }, [enabled, store, gen, clearSelection, releasePanels, refresh, publishChange, isNewestOf, tabWork]);
   const restore = useCallback<SavedViews['restore']>(async (id, opts) => {
     if (!enabled || host.screenMode === 'pane' || !store.restore) return OFF;
     let result: Awaited<ReturnType<SavedViews['restore']>>;

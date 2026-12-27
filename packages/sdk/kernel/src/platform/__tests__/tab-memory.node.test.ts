@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyGlobal } from '@ap/contracts';
+import type { NavigationGuard } from '../navigationGuard';
 import { createTabMemory, screenName, type EntryPlace, type PlaceDestination, type TabEntry, type TabGeneration, type WorkLoses, type WorkPlace } from '../tab-memory';
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
@@ -19,18 +20,11 @@ const OWNER = { session, place: 'p' };
 
 /** Tab `a` holds work in both places, with a row each, and `b` is shown. */
 function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}) {
-  let unloadAsks = 0;
-  let navAsks = 0;
+  // Read when it is asked, as the real guard does.
+  const asked = new Set<Parameters<NavigationGuard['register']>[0]>();
   const store = createTabMemory({
-    register: read => {
-      const countsUnload = read().unload !== false;
-      if (countsUnload) unloadAsks += 1;
-      navAsks += 1;
-      return () => {
-        if (countsUnload) unloadAsks -= 1;
-        navAsks -= 1;
-      };
-    },
+    register: read => { asked.add(read); return () => { asked.delete(read); }; },
+    recheck: () => {},
   });
   store.enter(NOW);
   const detach = store.attach();
@@ -50,7 +44,7 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
     work: [of.work.read(MAIN), of.work.read(SIDE)].map(value => value !== undefined),
     seen: (['main', 'side'] as const).map(place => of.recents.of(place, 'a').read(OWNER).length > 0),
   });
-  return { store, memory, detach, main, side, kept, asks: () => unloadAsks > 0, navGuard: () => navAsks > 0 };
+  return { store, memory, detach, main, side, kept, asks: () => [...asked].some(read => read().unload !== false), navGuard: () => asked.size > 0 };
 }
 const ALL = [true, true], NONE = [false, false], MAIN_ONLY = [true, false], SIDE_ONLY = [false, true];
 
@@ -198,5 +192,74 @@ describe('the work of one mount', () => {
     memory.arrive({ ...LEFT_WITH, main: entryPlace(SECOND) });
     memory.work.put(MAIN, again, 'main work', true, true);
     expect(memory.work.read(MAIN)).toBeUndefined();
+  });
+});
+
+describe('kept work whose view was deleted (#4854)', () => {
+  const STORE = {}, NEXT = {};
+  function held(by: string | null = 'v', losesAlone = true) {
+    const tabs = left(false);
+    tabs.store.serve(STORE);
+    tabs.memory.work.attach(MAIN, () => {}, () => ({ viewId: by, losesAlone }));
+    return { ...tabs, work: tabs.memory.work };
+  }
+  it('asks until an answer newer than the delete has the view, and again once that one is deleted', () => {
+    const { work, asks } = held();
+    expect(asks()).toBe(false);
+    work.viewDeleted(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    work.viewRead(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(false);
+    work.viewDeleted(STORE, 'v', 5);
+    expect(asks()).toBe(true);
+  });
+  it('an older delete that is answered late changes nothing', () => {
+    const { work, asks } = held();
+    work.viewRead(STORE, 'v', 3);
+    work.viewDeleted(STORE, 'v', 2);
+    expect(asks()).toBe(false);
+    work.viewDeleted(STORE, 'v', 4);
+    work.viewDeleted(STORE, 'v', 2);
+    work.viewRead(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+  });
+  it('asks no more once a late save moved the work to another view', () => {
+    const { store, memory, asks } = left(false);
+    let by = 'v';
+    store.serve(STORE);
+    memory.work.attach(MAIN, () => { by = 'w'; return true; }, () => ({ viewId: by, losesAlone: true }));
+    memory.work.viewDeleted(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    memory.work.send(MAIN, 'saved');
+    expect(asks()).toBe(false);
+  });
+  it.each<[string, string | null, boolean]>([['another view holds it', 'w', true], ['no view holds it', null, true], ['nothing costly goes with the view', 'v', false]])('asks nothing where %s', (_name, by, losesAlone) => {
+    const { work, asks } = held(by, losesAlone);
+    work.viewDeleted(STORE, 'v', 3);
+    expect(asks()).toBe(false);
+  });
+  it('a delete in a store the host no longer reads from says nothing, and a new store starts without deletes', () => {
+    const { work, asks, store } = held();
+    work.viewDeleted(STORE, 'v', 3);
+    store.serve(NEXT);
+    store.reconcile();
+    expect(asks()).toBe(false);
+    work.viewDeleted(STORE, 'v', 3);
+    expect(asks()).toBe(false);
+  });
+  it('a renewed session starts without deletes', () => {
+    const { work, asks, store } = held();
+    work.viewDeleted(STORE, 'v', 3);
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    const next = store.of(renewed), mount = {};
+    next.arrive(LEFT_WITH);
+    next.work.put(MAIN, mount, 'again', false, true);
+    next.work.attach(MAIN, () => {}, () => ({ viewId: 'v', losesAlone: true }));
+    next.arrive(IN_B);
+    next.work.leave(MAIN, mount);
+    expect(asks()).toBe(false);
   });
 });
