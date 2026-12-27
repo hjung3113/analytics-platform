@@ -25,7 +25,7 @@ const registry = createRegistry({
     pageKeys: ['type', 'module', 'basis', 'source', 'picked'], repeatedPageKeys: ['picked'], contextResetKeys: ['type', 'module', 'basis'],
     drill: {
       levels: [step('type', '타입'), { ...step('module', '모듈'), basisKey: 'basis', bases: [{ id: 'day', label: () => '일별' }], valueLabel: value => { labelled.push(value); return `${value}호`; } }],
-      resetKeys: ['source', 'picked'], viewKeys: ['source'], isBasisAvailable: (_, id) => !refused.has(id),
+      resetKeys: ['source', 'picked'], viewKeys: ['source'], viewLabel: page => page.some(([key, value]) => key === 'source' && value === 'named') ? '선언한 보기' : undefined, isBasisAvailable: (_, id) => !refused.has(id),
     },
   }],
 });
@@ -148,6 +148,13 @@ describe('«최근 본 화면»', () => {
     expect(rows(list).map(([title]) => title)).toEqual(['PM › 1호 · 일별 › 원본 현재 화면', 'PM › 1호 · 일별 ', 'PM ', '전체 '].map(title => title.trimEnd()));
     expect(rows(list)[1]?.[1]).toBe('설비 2대');
     expect(list.getAllByRole('menuitem').map(item => item.getAttribute('aria-current'))).toEqual(['page', null, null, null]);
+  });
+
+  it('takes the name of a view from the declaration of the menu before the one a row gives (#4748)', async () => {
+    mount();
+    setPage({ type: 'PM' });
+    setPage({ source: 'named' });
+    expect(rows(await open()).map(([title]) => title)).toEqual(['PM › 선언한 보기 현재 화면', 'PM', '전체']);
   });
 
   it('tells the period of a row only where it differs from the one on view', async () => {

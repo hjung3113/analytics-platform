@@ -48,10 +48,12 @@ import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
+import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
 export interface VocTriageScreenProps {
+  panelDrafts?: TriagePanelDrafts;
   items: VocListItem[];
   queueFooter?: React.ReactNode;
   hasMore?: boolean;
@@ -127,6 +129,7 @@ function PanelContent({ children }: { children: React.ReactNode }): React.ReactE
 }
 
 export function VocTriageScreen({
+  panelDrafts,
   items,
   queueFooter,
   hasMore,
@@ -668,6 +671,7 @@ export function VocTriageScreen({
                   <PanelContent>
                     <TriagePanel
                       voc={panelVoc}
+                      {...(panelDrafts !== undefined ? { panelDrafts } : {})}
                       serverReviewPostponedAt={
                         panelVoc.id === selectedVoc?.id
                           ? serverReviewPostponedAt

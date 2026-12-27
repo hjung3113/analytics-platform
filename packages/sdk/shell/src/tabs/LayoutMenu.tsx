@@ -239,7 +239,7 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   </div>;
 }
 
-function Row({ row: { id, name, about, titles, number, when, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
@@ -253,8 +253,8 @@ function Row({ row: { id, name, about, titles, number, when, tab, changed, opens
       <PanelsTopLeft className="size-4 shrink-0 text-text-muted" aria-hidden />
       <span className="grid min-w-0 flex-1">
         <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
-        {/* The number and the period tell two layouts of the same screens apart, so the screens are cut first. */}
-        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{(number ?? when) && <span className="shrink-0 whitespace-pre">{`${number ? ` ${number}` : ''}${when ? ` · ${when}` : ''}`}</span>}</span>
+        {/* Nothing is cut: the places, the number and the period tell two layouts of the same menus apart. */}
+        <span data-line className="wrap-anywhere text-caption text-text-secondary">{about}</span>
       </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>

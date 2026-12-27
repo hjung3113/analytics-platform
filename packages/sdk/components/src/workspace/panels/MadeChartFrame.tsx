@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Inbox, TriangleAlert } from 'lucide-react';
 import { CHART_PANEL_OUTPUT_KEY, chartFieldMeta, type ChartConfig, type MenuChartFields, type PanelInstance, type ReadChartPanel } from '@ap/contracts';
 import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
@@ -16,9 +17,9 @@ export type MadeChartPanel = Pick<Extract<ReadChartPanel, { status: 'ok' }>, 'ki
 };
 
 /** Why a panel cannot be drawn, in its place. */
-export function PanelReason({ title, body }: { title: string; body?: string }) {
+export function PanelReason({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
   return <div className="min-w-0 break-keep wrap-anywhere">
-    <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4 shrink-0" aria-hidden />} title={title} body={body} />
+    <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4 shrink-0" aria-hidden />} title={title} body={body} action={action} />
   </div>;
 }
 

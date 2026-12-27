@@ -1,5 +1,5 @@
 import type { Text } from '@ap/kernel';
-import { HW_TIME_ANSWER_LABELS, HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS } from './manifestLabels';
+import { HW_TIME_ANSWER_LABELS, HW_TIME_LABELS, HW_TIME_CHART_LABELS, HW_TIME_NEW_PANEL_LABELS, HW_TIME_OVERVIEW_LABELS, HW_TIME_STEPPED_LABELS, HW_TIME_VIEW_LABELS } from './manifestLabels';
 
 export const HW_TIME_MESSAGES = {
   ...HW_TIME_LABELS,
@@ -301,7 +301,7 @@ export const HW_TIME_RUN_SOURCE_MESSAGES = {
   equipment: { ko: '설비 {count}대', en: '{count} equipment' },
   runCount: { ko: '{count}회차', en: '{count} runs' },
   rows: { ko: '회차 목록', en: 'Run list' },
-  source: { ko: '회차 원본', en: 'Source runs' },
+  source: HW_TIME_VIEW_LABELS.runs,
   open: { ko: '회차 원본 보기', en: 'View source runs' },
   back: { ko: '설비별 집계 보기', en: 'View equipment aggregates' },
   at: { ko: '회차 시각', en: 'Run time' },

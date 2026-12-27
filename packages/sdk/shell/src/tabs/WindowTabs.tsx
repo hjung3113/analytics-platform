@@ -46,7 +46,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
   const { onReturn } = useTabScroll(shown, stacked, inFront);
-  const { registry, toast, pageNavigation } = useHostPlatformSelector(({ registry, toast, pageNavigation }) => ({ registry, toast, pageNavigation }), 'shallow');
+  const { registry, canOpen, toast, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation }) => ({ registry, canOpen, toast, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);
@@ -94,7 +94,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   // The one tab of a person without a list yet has a name too, for its layout.
   const named = useMemo(() => tabs ?? startTabs(null, shown), [tabs, shown]);
-  const names = useMemo(() => tabNames(registry, [...named.board.sheets, ...named.closed.map(({ sheet }) => sheet)], copies, { lang, tx, unknown: text.unknown }), [registry, named, copies, lang, tx, text]);
+  const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
   // Of the list as the entry shows it, also in the commit before the list holds that itself: the screens are never drawn in the places of others.
   const active = useMemo(() => showTab(named, shown).board.sheets.find(({ id }) => id === shown.tab), [named, shown]);
   useLayoutEffect(() => { if (active) onArranged({ tab: active.id, share: shareOf(active), dock: dockSheetOf(active) }); }, [active, onArranged]);

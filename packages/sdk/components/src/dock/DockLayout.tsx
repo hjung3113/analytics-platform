@@ -440,8 +440,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       focusRevealing(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
       return true;
     }
-    // Content outside the layout can hold focus itself with stops of its own after it.
-    if (outside && !past && target === panel && items.length > 0) { focusContentStart(stop); return true; }
+    // Focus on the panel itself (content outside the layout that holds it, or a control in it went away) goes on to what the panel holds now.
+    if (!past && target === panel && items[0]) { focusRevealing(items[0], root, rowMode); return true; }
     if (!past && target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
     return after(at);
   };

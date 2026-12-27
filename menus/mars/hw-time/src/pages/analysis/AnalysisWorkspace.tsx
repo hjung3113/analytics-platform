@@ -21,7 +21,7 @@ import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeCheck, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { describeRecentScreen } from '../../shared/recentScreen';
-import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
+import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, isTrendTarget, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
@@ -523,10 +523,7 @@ export function AnalysisWorkspace() {
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
-    { key: 'trend', label: S.trend, valid: raw => {
-      const parts = raw.split('/');
-      return parts.length === 2 && parts.every(isHierarchyId);
-    } },
+    { key: 'trend', label: S.trend, valid: isTrendTarget },
     { key: MOTION_EQUIPMENT_KEY, label: S.selectionEquipment, repeated: true, valid: raw => !selectionRejected && HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;
@@ -952,6 +949,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const badges = [first && getAnalysisSelectionFilterBadge(first.filter, firstLevel, data => data.rows.length),
     second && getAnalysisSelectionFilterBadge(second.filter, secondLevel, data => data.rows.length)];
   const heldBadge = ({ held, problem }: OpenPanel) => {
+    if (problem === 'checking' || problem === 'unconfirmed' || problem === 'checkFailed') return undefined;
     const unread = problem !== null, selection = held[MOTION_EQUIPMENT_KEY]?.selection;
     const count = !unread && selection?.shape === 'set' ? selection.values.length : 0;
     const text = unread ? HW_TIME_WORKSPACE_MESSAGES.heldRejected : HW_TIME_WORKSPACE_MESSAGES.heldPanel;
@@ -1227,6 +1225,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     panels, away: panels.open.filter(isAway).map(({ slot }) => slot),
     bodies: Object.fromEntries(catalog.map(item => [item.id, (open: OpenPanel) => freshBody(catalogBody(item, open))])) as Record<CatalogId, (open: OpenPanel) => WorkspaceRole>,
     reason: (open: OpenPanel, sentence: string) => {
+      if (open.problem === 'checking' || open.problem === 'unconfirmed' || open.problem === 'checkFailed') return undefined;
       const item = itemOf(open);
       if (item && open.problem !== 'overflow') return fresh(drawCatalogPanel(item, open));
       const own = open.problem === 'overflow' ? workspaceText('samePanelMax', { max: SAME_PANEL_MAX }) : open.panel !== null && workspaceText('missingPanel', { id: open.panel });
