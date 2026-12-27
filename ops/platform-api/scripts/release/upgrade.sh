@@ -16,15 +16,13 @@
 #
 # Steps (stops at the first failure; the backend is NOT started again until the migration succeeded):
 #   0. the immutable ids of the three target images are read once; the checks, the :local tags and the pins below all use them.
-#      First, a read-only check verifies that every installed data mount of postgres and minio still points to the same
-#      underlying volume or folder without creating or starting any service container, volume, or folder (lib.sh
-#      bk_check_data_volumes): both services must each have one started container with at least one writable volume or bind
-#      data mount (image-only volumes in .Config.Volumes outside the default data directory are left out); each data mount
-#      must have a writable volume/bind entry in `volumes` whose source has the same `stat -L -c %d:%i` identity in one
-#      read-only reader container (or an unnamed volume entry with exact raw target and no installed subpath), and no new
-#      mount or tmpfs may lie at or below a data mount. Anything else (including copies, missing/never-started/several
-#      containers, missing volumes, `volumes_from`, or check errors) is refused before anything is stopped, started, or
-#      created (including backend bind folders in the menu check).
+#      First, upgrade only when the data that will be attached is the data attached now (lib.sh bk_check_data_volumes): for
+#      postgres and minio (each must have one started container with at least one writable data mount), Compose builds one
+#      one-off container per service with `--entrypoint sh` and `networks: !reset {}`, and its real stat identity and
+#      `/proc/self/mountinfo` at and below each data mount are compared with the installed container (stopped containers via
+#      `--volumes-from`). Any mismatch, unnamed volume, missing/never-started/several container, missing data mount, or check
+#      error is refused before anything stops (way out and limits: ops/platform-api/docs/release/backup-restore-upgrade.md,
+#      «Do not change the volume settings for an upgrade»).
 #      Then a one-off container of the backend service on the target image judges the menu bundle and snapshot (lib.sh
 #      bk_menu_check; it ends at once when MENU_DECLARATIONS_FILE is unset). What the new server would refuse, a check that
 #      cannot run, or a compose file that starts another backend image than :local (without a restore pin file) stops here.
@@ -496,7 +494,7 @@ for img in "$NEW_BACKEND" "$NEW_MIGRATE" "$NEW_WEB"; do
 done
 
 # Check data volumes before bk_menu_check: compose run for backend can create missing host folders of short binds.
-bk_check_data_volumes "${IMAGE_IDS[0]}" "$tmp"
+bk_check_data_volumes "$tmp"
 
 # Judge the selected menu bundle and snapshot while the old backend is still serving.
 bk_menu_check "${IMAGE_IDS[0]}" "$tmp" || bk_die 'menu bundle and snapshot check failed; nothing was stopped'

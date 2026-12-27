@@ -52,9 +52,14 @@ case "$1 $2" in
   "inspect --format")
     case "$*" in
       *.State.Health*) echo running healthy ;;
-      *'{{json .Mounts}}'*fixture-postgres) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[{"Type":"volume","Name":"fixture_postgres","Destination":"/var/lib/postgresql/data","RW":true}],"hostMounts":null,"tmpfs":null,"configVolumes":null}' ;;
-      *'{{json .Mounts}}'*fixture-minio) echo '{"status":"running","startedAt":"2026-01-01T00:00:00Z","mounts":[{"Type":"volume","Name":"fixture_minio","Destination":"/data","RW":true}],"hostMounts":null,"tmpfs":null,"configVolumes":null}' ;;
+      *'{{range .Mounts}}'*fixture-postgres) printf 'running\\0372026-01-01T00:00:00Z\\037true\\037sha256:fixture\\036M\\037volume\\037fixture_postgres\\037/var/lib/postgresql/data\\036' ;;
+      *'{{range .Mounts}}'*fixture-minio) printf 'running\\0372026-01-01T00:00:00Z\\037true\\037sha256:fixture\\036M\\037volume\\037fixture_minio\\037/data\\036' ;;
       *) echo sha256:fixture ;;
+    esac ;;
+  "exec -u")
+    case "$*" in
+      *"fixture-postgres sh -c "*) printf 'S\\t/var/lib/postgresql/data\\t10:1\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /pg /var/lib/postgresql/data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
+      *"fixture-minio sh -c "*) printf 'S\\t/data\\t10:2\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /minio /data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
     esac ;;
   "ps -a")
     case "$*" in
@@ -66,17 +71,13 @@ case "$1 $2" in
   compose\\ *)
     case "$*" in
       "compose version --short") echo 2.29.1 ;;
-      *" config --format json") echo '{"services":{"postgres":{"volumes":[{"type":"volume","source":"pg","target":"/var/lib/postgresql/data"}]},"minio":{"volumes":[{"type":"volume","source":"minio","target":"/data"}]}},"volumes":{"pg":{"name":"fixture_postgres"},"minio":{"name":"fixture_minio"}}}' ;;
+      *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh postgres -c "*) printf 'S\\t/var/lib/postgresql/data\\t10:1\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /pg /var/lib/postgresql/data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
+      *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh minio -c "*) printf 'S\\t/data\\t10:2\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /minio /data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
       *"select hash from drizzle"*) echo fixture-hash ;;
     esac
     ;;
   run\\ *)
     case "$*" in
-      *"--entrypoint node"*)
-        prev=''; s=''
-        for a in "$@"; do [ "$prev" != -e ] || s="$a"; prev="$a"; done
-        exec node -e "$s" ;;
-      *"--entrypoint stat"*) printf '10:1\\n10:1\\n' ;;
       *"--entrypoint cat"*) echo '{"entries":[{"tag":"0000_fixture"}]}' ;;
       *"--entrypoint sh"*) echo 'fixture-hash  0000_fixture.sql' ;;
     esac
