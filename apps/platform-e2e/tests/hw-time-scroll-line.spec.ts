@@ -104,38 +104,51 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
     await firstGroupTab.click();
     await scroller.evaluate(el => { el.scrollLeft = 0; });
     await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBe(0);
-    const bodyTarget = await lastGroup.evaluate((group, bounds) => {
-      const candidates = [...group.querySelectorAll<HTMLElement>('[data-dock-panel] button:not([disabled]), [data-dock-panel] [role="treeitem"], [data-dock-panel] [tabindex="0"]')];
-      for (const el of candidates) {
-        const b = el.getBoundingClientRect();
-        const left = Math.max(b.left + 2, bounds.left + 2);
-        const right = Math.min(b.right - 2, bounds.right - 4);
-        if (b.width > 4 && b.height > 4 && right > left + 4) {
-          (el as HTMLElement & { __bodyClicked?: number }).__bodyClicked = 0;
-          el.addEventListener('click', () => { (el as HTMLElement & { __bodyClicked?: number }).__bodyClicked! += 1; }, { once: true });
-          el.setAttribute('data-test-body-target', '1');
-          return { x: (left + right) / 2, y: b.top + b.height / 2, hasClick: true };
-        }
-      }
-      const panel = group.querySelector<HTMLElement>('[data-dock-panel]');
-      if (!panel) return null;
-      const b = panel.getBoundingClientRect();
-      const left = Math.max(b.left + 4, bounds.left + 4);
-      const right = Math.min(b.right - 4, bounds.right - 4);
-      return { x: (left + right) / 2, y: b.top + Math.min(b.height / 2, 80), hasClick: false };
+    const plot = lastGroup.locator('[data-dock-panel="previous"]').getByRole('group', { name: '차트 지점', exact: true });
+    await expect(plot).toBeVisible();
+    const bodyTarget = await plot.evaluate((el, bounds) => {
+      const b = el.getBoundingClientRect();
+      const left = Math.max(b.left + 2, bounds.left + 2);
+      const right = Math.min(b.right - 2, bounds.right - 4);
+      el.setAttribute('data-test-body-clicked', 'false');
+      el.addEventListener('click', () => { el.setAttribute('data-test-body-clicked', 'true'); }, { once: true });
+      return { x: (left + right) / 2, y: b.top + Math.min(32, b.height / 2), room: right - left };
     }, { left: lastGroupBox.x, right: scrollerBox.x + scrollerBox.width });
-    expect(bodyTarget).not.toBeNull();
-    await page.mouse.move(bodyTarget!.x, bodyTarget!.y);
+    expect(bodyTarget.room).toBeGreaterThan(4);
+    await page.mouse.move(bodyTarget.x, bodyTarget.y);
     await page.mouse.down();
     expect(await scroller.evaluate(el => el.scrollLeft)).toBe(0);
     await page.mouse.up();
-    if (bodyTarget!.hasClick) {
-      const bodyClicked = await lastGroup.locator('[data-test-body-target="1"]').evaluate(
-        el => (el as HTMLElement & { __bodyClicked?: number }).__bodyClicked ?? 0,
-      );
-      expect(bodyClicked).toBe(1);
-    }
+    await expect(plot).toHaveAttribute('data-test-body-clicked', 'true');
     expect(await scroller.evaluate(el => el.scrollLeft)).toBe(0);
+  });
+
+  test('selects the smaller tab on release without moving the line under the pointer (#4753)', async ({ page }) => {
+    const { sideWorkspace } = await openNarrowSideModuleStep(page);
+    const line = sideWorkspace.locator('[data-dock-split][data-dock-scrolls]').first();
+    const current = line.getByRole('tab', { name: '현재 단계', exact: true });
+    const previous = line.getByRole('tab', { name: '앞 단계', exact: true });
+    await current.click();
+    await expect(current).toHaveAttribute('aria-selected', 'true');
+    const end = await line.evaluate(el => {
+      el.scrollLeft = el.scrollWidth;
+      return el.scrollLeft;
+    });
+    expect(end).toBeGreaterThan(0);
+    await expect(previous).toBeVisible();
+    const tab = (await previous.boundingBox())!;
+    const view = (await line.boundingBox())!;
+    const x = (Math.max(tab.x, view.x) + Math.min(tab.x + tab.width, view.x + view.width)) / 2;
+    const y = tab.y + tab.height / 2;
+    const underPointer = () => previous.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), { x, y });
+    expect(await underPointer()).toBe(true);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    expect(await current.getAttribute('aria-selected')).toBe('true');
+    expect(await line.evaluate(el => el.scrollLeft)).toBe(end);
+    expect(await underPointer()).toBe(true);
+    await page.mouse.up();
+    await expect(previous).toHaveAttribute('aria-selected', 'true');
   });
 
   test('shows a real scrollbar only when overflowing, drags to the last panel, aligns height without jitter, and reaches by wheel and keyboard (#4753)', async ({ page }, testInfo) => {
@@ -188,11 +201,15 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
       overflowX: el.scrollWidth - el.clientWidth,
       offsetHeight: el.offsetHeight,
       clientHeight: el.clientHeight,
+      overflowY: el.scrollHeight - el.clientHeight,
     }));
     expect(barMetrics.barHeight).toBeGreaterThan(0);
     expect(barMetrics.overflowX).toBeGreaterThan(0);
+    expect(barMetrics.overflowY).toBeLessThanOrEqual(1);
 
     // Bar covers no panel content; drawn groups and vertical separators agree with clientHeight (height minus bar).
+    const columnSeparator = scroller.getByRole('separator', { name: '설비별 평균 · 설비 목록 사이 너비', exact: true });
+    await expect(columnSeparator).toBeVisible();
     const geometryCheck = await scroller.evaluate(el => {
       const rect = el.getBoundingClientRect();
       const visibleBottom = rect.top + el.clientHeight;
@@ -200,33 +217,22 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
         const b = g.getBoundingClientRect();
         return { bottomDelta: b.bottom - visibleBottom, heightDelta: b.height - el.clientHeight };
       });
-      const seps = [...el.querySelectorAll<HTMLElement>(':scope > [role="separator"]')].map(s => {
-        const b = s.getBoundingClientRect();
-        return { bottomDelta: b.bottom - visibleBottom, heightDelta: b.height - el.clientHeight };
-      });
-      return { groups, seps, rectBottom: rect.bottom };
+      return { groups, visibleBottom, clientHeight: el.clientHeight, rectBottom: rect.bottom };
     });
     expect(geometryCheck.groups.length).toBeGreaterThanOrEqual(2);
     for (const g of geometryCheck.groups) {
       expect(g.bottomDelta).toBeLessThanOrEqual(1);
       expect(Math.abs(g.heightDelta)).toBeLessThanOrEqual(1);
     }
-    for (const s of geometryCheck.seps) {
-      expect(s.bottomDelta).toBeLessThanOrEqual(1);
-      expect(Math.abs(s.heightDelta)).toBeLessThanOrEqual(2);
-    }
+    const separation = (await columnSeparator.boundingBox())!;
+    expect(separation.y + separation.height - geometryCheck.visibleBottom).toBeLessThanOrEqual(1);
+    expect(Math.abs(separation.height - geometryCheck.clientHeight)).toBeLessThanOrEqual(2);
 
-    // Row separator below the scrolling line (if any) is centered in the 8px gap below the full split (including scrollbar).
-    const rowSepBelow = await sideWorkspace.evaluate((ws, splitBottom) => {
-      const seps = [...ws.querySelectorAll<HTMLElement>('[role="separator"][aria-orientation="horizontal"]')];
-      return seps
-        .map(s => s.getBoundingClientRect())
-        .filter(b => (b.top + b.bottom) / 2 >= splitBottom)
-        .map(b => (b.top + b.bottom) / 2 - (splitBottom + 4));
-    }, geometryCheck.rectBottom);
-    for (const centerDelta of rowSepBelow) {
-      expect(Math.abs(centerDelta)).toBeLessThanOrEqual(1);
-    }
+    // The adjacent row boundary is centered in the gap below the scrolling split, including its bar.
+    const rowSeparator = sideWorkspace.getByRole('separator', { name: '설비별 평균 · HTM 추세 사이 높이', exact: true });
+    await expect(rowSeparator).toBeVisible();
+    const rowBounds = (await rowSeparator.boundingBox())!;
+    expect(Math.abs(rowBounds.y + rowBounds.height / 2 - geometryCheck.rectBottom - 4)).toBeLessThanOrEqual(1);
 
     // Height is stable over 10 consecutive animation frames (no layout jitter).
     const frameHeights = await scroller.evaluate((el: HTMLElement) => new Promise<Array<[number, number, number]>>(resolve => {

@@ -196,7 +196,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
         if (target === null) return;
         event.preventDefault();
         event.stopPropagation();
-        move((Math.min(bounds.max, Math.max(bounds.min, target)) / 100) * boundary.pairPercent);
+        if (bounds.min !== bounds.max) move((Math.min(bounds.max, Math.max(bounds.min, target)) / 100) * boundary.pairPercent);
       }}
       className={cn(
         'touch-none absolute left-(--dock-left) top-(--dock-top) z-20 h-(--dock-height) w-(--dock-width) rounded-xs outline-none',

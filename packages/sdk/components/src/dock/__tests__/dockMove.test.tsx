@@ -278,6 +278,15 @@ describe('fit workspace pointer move', () => {
     act(() => { strip.dispatchEvent(new Event('scroll')); });
     expect(root.querySelector(selector)).not.toBeNull();
 
+    const nestedDock = document.createElement('section');
+    nestedDock.setAttribute('data-dock-layout', '');
+    const nestedLine = document.createElement('div');
+    nestedLine.setAttribute('data-dock-scrolls', '');
+    nestedDock.append(nestedLine);
+    strip.parentElement!.append(nestedDock);
+    act(() => { nestedLine.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
     // Scrolling a [data-dock-scrolls] line inside the root ends the drag without committing.
     const line = document.createElement('div');
     line.setAttribute('data-dock-scrolls', '');

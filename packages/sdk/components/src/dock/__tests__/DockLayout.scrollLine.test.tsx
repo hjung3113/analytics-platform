@@ -1,14 +1,16 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { readFileSync } from 'node:fs';
 import { DockLayoutBase } from '../DockLayout';
 import { dockGeometry, drawDock, drawnLayout, measureDock } from '../layoutGeometry';
 import { moveTarget } from '../dockMoveGeometry';
 import { revealDockGroup } from '../../visibleArea';
 import { hasPressedPointer } from '../../workspace/pointerOwner';
 import { programmaticFocus } from '../programmaticFocus';
-import { column, fitFixture, group, installResizeObserver, mountDock, row } from './harness';
+import { column, fitFixture, group, installResizeObserver, mountDock, row, stackFixture } from './harness';
 
 const observer = installResizeObserver();
 beforeEach(() => { observer.resize(900, 600); });
@@ -453,4 +455,223 @@ describe('revealDockGroup horizontal reveal', () => {
     unmount();
     expect(hasPressedPointer(root)).toBe(false);
   });
+});
+
+function mousePress(target: HTMLElement, type = 'pointerdown') {
+  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true }), {
+    pointerId: 13, pointerType: 'mouse', isPrimary: true,
+  }));
+}
+
+function mockScrollLine(scroller: HTMLElement) {
+  Object.defineProperties(scroller, { clientWidth: { value: 306 }, scrollWidth: { value: 600 } });
+  vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 306, 400));
+  const nativeRect = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.parentElement === scroller && this.hasAttribute('data-dock-group')) {
+      const first = this.querySelector('[data-tab-panel-id]')?.getAttribute('data-tab-panel-id');
+      return new DOMRect((first === 'a' ? 0 : 324) - scroller.scrollLeft, 0, 220, 400);
+    }
+    return nativeRect.call(this);
+  });
+}
+
+describe('scrolling dock interactions', () => {
+  const twoGroups = row([30, 70], group(['a']), group(['b', 'c']));
+
+  it.each([306, 800])('activates a mouse tab at the expected time at %ipx', async width => {
+    const { calls } = mountDock({ layout: twoGroups, props: { minPanelSize: { width: 220, height: 150 } } });
+    const tab = await screen.findByRole('tab', { name: '패널 c' });
+    observer.resize(width, 400);
+    mousePress(tab);
+    expect(calls.activate).toEqual(width === 306 ? [] : ['c']);
+    mousePress(tab, 'pointerup');
+    fireEvent.click(tab, { detail: 1 });
+    expect(calls.activate).toEqual(['c']);
+  });
+
+  it('does not edit a locked separator with any of its resize keys', async () => {
+    const { calls } = mountDock({ layout: twoGroups, props: { minPanelSize: { width: 220, height: 150 } } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+    const separator = screen.getByRole('separator', { name: 'row:a|b,c' });
+    for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']) fireEvent.keyDown(separator, { key });
+    expect(calls.layout).toEqual([]);
+  });
+
+  it('reads a new reveal on maximize exit before restoring scroll or focus', async () => {
+    const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => null }));
+    const dock = (maximizedPanelId: string | null, reveal?: { panelId: string; seq: number }) => <I18nProvider>
+      <DockLayoutBase panels={panels} layout={fitFixture(twoGroups)} maximizedPanelId={maximizedPanelId} reveal={reveal}
+        onEdit={() => {}} label="배치" separatorLabel={() => '경계'} minPanelSize={{ width: 220, height: 150 }} />
+    </I18nProvider>;
+    const view = render(dock(null));
+    await screen.findByRole('tab', { name: 'a' });
+    observer.resize(306, 400);
+    const split = view.container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(split);
+    split.scrollLeft = 120;
+    fireEvent.scroll(split);
+    view.rerender(dock('a'));
+    split.scrollLeft = 0;
+    view.rerender(dock(null, { panelId: 'b', seq: 1 }));
+    expect(split.scrollLeft).toBe(238);
+    expect(document.activeElement === screen.getByRole('tab', { name: 'a' })).toBe(false);
+  });
+
+  it.each(['mouse', 'touch', 'pen'])('reveals the destination after a %s drop in Stack mode', async pointerType => {
+    const before = stackFixture(row([30, 70], group(['a', 'c']), group(['b'])));
+    const after = stackFixture(row([30, 70], group(['a']), group(['b', 'c'], 'c')));
+    const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => null }));
+    const dropped = vi.fn();
+    function Stack() {
+      const [layout, setLayout] = useState(before);
+      return <DockLayoutBase panels={panels} layout={layout} label="배치" separatorLabel={() => '경계'}
+        minPanelSize={{ width: 220, height: 150 }} rows={{ heights: [400], minimums: [150], maximum: 600 }}
+        onEdit={edit => { if (edit.kind === 'drop') { dropped(edit); setLayout(after); } }} />;
+    }
+    const { container } = render(<I18nProvider><Stack /></I18nProvider>);
+    const from = await screen.findByRole('tab', { name: 'c' });
+    observer.resize(306, 400);
+    const split = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(split);
+    const target = screen.getByRole('tab', { name: 'b' });
+    if (pointerType === 'mouse') {
+      mousePress(from);
+      expect(from).toHaveAttribute('aria-selected', 'false');
+      fireEvent.dragStart(from);
+      mousePress(from, 'pointercancel');
+      fireEvent.drop(target);
+    } else {
+      const hitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+      Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => target });
+      const pointer = (type: string, target: HTMLElement | Window, clientX: number) => fireEvent(target,
+        Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, clientX }), {
+          pointerId: 13, pointerType, isPrimary: true,
+        }));
+      try {
+        pointer('pointerdown', from, 50);
+        pointer('pointermove', window, 280);
+        pointer('pointerup', window, 280);
+      } finally {
+        if (hitTest) Object.defineProperty(document, 'elementFromPoint', hitTest);
+        else Reflect.deleteProperty(document, 'elementFromPoint');
+      }
+    }
+    expect(dropped).toHaveBeenCalledWith(expect.objectContaining({ panels: ['c'], target: { panelId: 'b', position: 'center' } }));
+    expect(screen.getByRole('tab', { name: 'c', selected: true })).toBeVisible();
+    expect(split.scrollLeft).toBe(238);
+  });
+
+  it('does not restore a saved position to a different line at the same path', async () => {
+    const { container, controls } = mountDock({ layout: twoGroups, ids: ['a', 'b', 'c', 'd'], props: { minPanelSize: { width: 220, height: 150 } } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+    const split = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    split.scrollLeft = 120;
+    fireEvent.scroll(split);
+    controls.setMaximized('a');
+    split.scrollLeft = 0;
+    controls.setLayout(row([30, 70], group(['a']), group(['d'])));
+    controls.setMaximized(null);
+    expect(split.scrollLeft).toBe(0);
+  });
+
+  it.each(['lostpointercapture', 'layoutScope', 'gestureScope'] as const)('releases the dock press on %s and keeps asynchronous reveal still during the press', async end => {
+    const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => null }));
+    const layout = fitFixture(twoGroups);
+    const scope = {};
+    const dock = (switched: boolean) => <I18nProvider>
+      <DockLayoutBase panels={panels} layout={layout} onEdit={() => {}} label="배치" separatorLabel={() => '경계'}
+        minPanelSize={{ width: 220, height: 150 }}
+        layoutScope={switched && end === 'layoutScope' ? 'other' : 'initial'}
+        gestureScope={switched && end === 'gestureScope' ? undefined : scope} />
+    </I18nProvider>;
+    const view = render(dock(false));
+    const tab = await screen.findByRole('tab', { name: 'b' });
+    observer.resize(306, 400);
+    const split = view.container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(split);
+    mousePress(tab);
+    revealDockGroup(tab);
+    const held = split.scrollLeft;
+    if (end === 'lostpointercapture') mousePress(tab, end);
+    else {
+      if (end === 'layoutScope') split.scrollLeft = 120;
+      view.rerender(dock(true));
+      expect(split.scrollLeft).toBe(0);
+    }
+    split.scrollLeft = 0;
+    revealDockGroup(tab);
+    expect({ held, released: split.scrollLeft }).toEqual({ held: 0, released: 238 });
+  });
+
+  it('reveals a nested dock tab only in its own line', async () => {
+    const innerPanels = ['x', 'y'].map(id => ({ id, title: id, render: () => null }));
+    const { container } = mountDock({ layout: twoGroups, props: { minPanelSize: { width: 220, height: 150 } },
+      inner: id => id === 'b' ? <DockLayoutBase panels={innerPanels} layout={fitFixture(group(['x', 'y']))}
+        label="안쪽 배치" separatorLabel={() => '경계'} onEdit={() => {}} /> : null,
+    });
+    const inner = await screen.findByRole('tab', { name: 'x' });
+    observer.resize(306, 400);
+    const split = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(split);
+    vi.spyOn(inner.closest('[data-dock-group]')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(324, 0, 220, 400));
+    revealDockGroup(inner);
+    expect(split.scrollLeft).toBe(0);
+  });
+
+  it('does not reveal when clicking an action inside a tab', async () => {
+    const { container } = mountDock({ layout: twoGroups, props: {
+      minPanelSize: { width: 220, height: 150 },
+      renderTab: id => id === 'b' ? <button type="button">패널 닫기</button> : null,
+    } });
+    const button = await screen.findByRole('button', { name: '패널 닫기' });
+    observer.resize(306, 400);
+    const split = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(split);
+    fireEvent.click(button);
+    expect(split.scrollLeft).toBe(0);
+  });
+
+  it('aligns the clipped left edge of an oversized group only on explicit reveal', () => {
+    const split = document.createElement('div');
+    split.dataset.dockScrolls = '';
+    const group = document.createElement('div');
+    group.dataset.dockGroup = '';
+    split.append(group);
+    mockScrollLine(split);
+    split.scrollLeft = 100;
+    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(new DOMRect(-10, 0, 316, 400));
+    revealDockGroup(group, { recovery: true });
+    expect(split.scrollLeft).toBe(100);
+    revealDockGroup(group);
+    expect(split.scrollLeft).toBe(90);
+  });
+
+  it('clamps projection to the right edge of nested tracks drawn outside their allocated width', () => {
+    const tree = fitFixture(row([50, 50], group(['a']), column([50, 50], group(['b']), row([50, 50], group(['c']), group(['d'])))));
+    const geometry = dockGeometry(tree, panelMap(['a', 'b', 'c', 'd'], 100), { width: 100, height: 100 });
+    const { groups } = measureDock(geometry, { width: 250, height: 400 }, { scrollLeft: new Map([['root', 100]]) });
+    const last = groups.at(-1)!.box;
+    expect(last.x + last.width).toBe(250);
+  });
+});
+
+it('keeps a nested column reachable when its minimum height exceeds the line client height', () => {
+  const geometry = dockGeometry(
+    fitFixture(row([50, 50], group(['a']), column([50, 50], group(['b']), group(['c'])))),
+    panelMap(['a', 'b', 'c']), { width: 220, height: 200 },
+  );
+  const viewport = { width: 306, height: 400 };
+  const end = measureDock(geometry, viewport, { scrollbarHeight: 12 }).groups.at(-1)!.box;
+  expect(end.y + end.height).toBe(400);
+  const scrolled = measureDock(geometry, viewport, {
+    scrollbarHeight: 12,
+    scrollbarWidth: 12,
+    lineScroll: new Map([[JSON.stringify(['root', ['a', 'b', 'c']]), { left: 500, top: 500 }]]),
+  }).groups.at(-1)!.box;
+  expect(scrolled.x + scrolled.width).toBe(294);
+  expect(scrolled.y + scrolled.height).toBe(388);
+  expect(readFileSync(`${process.cwd()}/src/dock/dock.css`, 'utf8')).toMatch(/\[data-dock-split\]\[data-dock-scrolls\] \{[^}]*overflow-y: auto/);
 });

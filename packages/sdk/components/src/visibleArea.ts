@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { motionScroll } from '@ap/ui';
+import { hasPressedPointer } from './workspace/pointerOwner';
 
 /** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
 export function isScrollable(element: Element): boolean {
@@ -223,6 +224,7 @@ export function revealFocused(element: HTMLElement, options?: {
   const pageContainer = page ? scrollContainerOf(page) : null;
   const chrome = stickyChromeOf(page).some(row => row.contains(element)) ? 0 : stickyChromeHeight(page);
   for (let container = scrollContainerOf(element); ; container = scrollContainerOf(container)) {
+    if (container?.hasAttribute('data-dock-scrolls') && hasPressedPointer(container.closest('[data-dock-layout]'))) continue;
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
     const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
@@ -244,7 +246,9 @@ export function revealFocused(element: HTMLElement, options?: {
 export function revealDockGroup(element: HTMLElement, options?: { recovery?: boolean }): void {
   const group = element.closest<HTMLElement>('[data-dock-group]');
   const scroller = group?.closest<HTMLElement>('[data-dock-scrolls]');
-  if (!group || !scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+  const root = element.closest<HTMLElement>('[data-dock-layout]');
+  if (!group || !scroller || scroller.closest('[data-dock-layout]') !== root
+    || hasPressedPointer(root) || scroller.scrollWidth <= scroller.clientWidth) return;
   const viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
   const viewWidth = scroller.clientWidth;
   const viewRight = viewLeft + viewWidth;
@@ -253,7 +257,7 @@ export function revealDockGroup(element: HTMLElement, options?: { recovery?: boo
   const fits = rect.width <= viewWidth;
   const inView = fits
     ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1
-    : rect.left <= viewLeft + 1 && rect.right >= viewRight - 1;
+    : Math.abs(rect.left - viewLeft) <= 1;
   if (inView) return;
   if (options?.recovery && rect.right > viewLeft + 1 && rect.left < viewRight - 1) return;
   let delta = 0;

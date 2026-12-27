@@ -15,10 +15,11 @@ function side(x: number, y: number, rect: DOMRect, dx: number, dy: number): Side
 }
 
 export function useNativeDockDrag({
-  surface, containerRef, layout, layoutScope, gestureScope, generation, floating, rows, canDropAt, onEdit, interactive,
-}: Pick<DockEngineProps, 'containerRef' | 'layout' | 'layoutScope' | 'gestureScope' | 'floating' | 'rows' | 'canDropAt' | 'onEdit' | 'interactive'> & {
+  surface, containerRef, layout, layoutScope, gestureScope, generation, floating, rows, canDropAt, onDrop: commitDrop, interactive,
+}: Pick<DockEngineProps, 'containerRef' | 'layout' | 'layoutScope' | 'gestureScope' | 'floating' | 'rows' | 'canDropAt' | 'interactive'> & {
   surface: RefObject<HTMLElement | null>;
   generation: string;
+  onDrop: (edit: Extract<DockEdit, { kind: 'drop' }>) => void;
 }) {
   const drag = useRef<{ origin: HTMLElement; frame: Element; panels: string[]; whole: boolean } | null>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -156,7 +157,7 @@ export function useNativeDockDrag({
     stop();
     if (!target) return;
     event.preventDefault();
-    onEdit(target.edit);
+    commitDrop(target.edit);
   };
   useLayoutEffect(() => {
     const element = strip.current;
@@ -176,8 +177,8 @@ export function useNativeDockDrag({
       element.removeEventListener('drop', drop);
     };
   });
-  const live = useRef({ begin, locate, paint, onEdit, stop });
-  useLayoutEffect(() => { live.current = { begin, locate, paint, onEdit, stop }; });
+  const live = useRef({ begin, locate, paint, commitDrop, stop });
+  useLayoutEffect(() => { live.current = { begin, locate, paint, commitDrop, stop }; });
   const startPointer = (event: ReactPointerEvent, entry: DrawnGroup, panelId?: string, origin = event.currentTarget as HTMLElement) => {
     if (event.pointerType !== 'touch' && event.pointerType !== 'pen') return;
     const root = containerRef.current;
@@ -198,7 +199,7 @@ export function useNativeDockDrag({
         return target ?? null;
       },
       onDrop: target => {
-        live.current.onEdit(target.edit);
+        live.current.commitDrop(target.edit);
         return undefined;
       },
       onEnd: () => { live.current.stop(); },

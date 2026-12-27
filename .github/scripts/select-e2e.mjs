@@ -69,6 +69,7 @@ const WATCHED = [
   { path: sdkSource('components/src/(?:chart|dock|drawer)'), specs: ['contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'] },
   // The longest spec by far, so only for the code it exercises: the board and the dock it is drawn with (and the workspace, below).
   { path: sdkSource('components/src/dock|shell/src/board'), specs: ['contract-board.spec.ts'] },
+  { path: /^packages\/sdk\/components\/src\/visibleArea\.ts$/, specs: ['hw-time-scroll-line.spec.ts'] },
   // #4493, #4753: workspace, dock and HW Time menu code can each break the HW Time workspace screen alone, so each runs the specs that open it.
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', 'hw-time-scroll-line.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   // #3660: a workspace PR that ran only those left four tests in these two specs failing on main. They check saved layouts and row heights on other menus.
@@ -312,6 +313,8 @@ function selfTest() {
   // #4493: workspace, dock (cases above) and HW Time code, also in nested folders, runs the HW Time workspace specs; every components source adds the two held-geometry specs.
   const W = `${C}workspace/`;
   const HW_TIME_SPECS = '4493-baseline-hwtime-geometry.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts';
+  check('watch: the horizontal reveal owner selects the scroll-line spec', pr([`${C}visibleArea.ts`], all),
+    sub(`hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));
   // #3660: workspace code also runs the board and baseline-host specs.
   for (const f of [`${W}PanelWorkspace.tsx`, `${W}state/placement.ts`]) check(`watch: PR ${f}`, pr([f], all),
     sub(`4493-baseline-hosts.spec.ts 4493-baseline-hwtime-geometry.spec.ts contract-board.spec.ts hw-time-motion-range.spec.ts hw-time-scroll-line.spec.ts ${HELD_SURFACES_SPEC} ${HELD_TABLE_SPEC}`));

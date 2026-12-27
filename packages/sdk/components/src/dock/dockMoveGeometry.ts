@@ -13,11 +13,23 @@ export const DOCK_MOVE_TAB = '[role="tab"][data-tab-panel-id]';
 export const DOCK_MOVE_POSITIONS = ['left', 'right', 'top', 'bottom', 'center'] as const;
 const CAPTION_GAP = 6;
 
-export function movableDockTab(target: EventTarget | null, root: HTMLElement | null) {
+export function ownedDockElements(root: HTMLElement, selector: string) {
+  return [...root.querySelectorAll<HTMLElement>(selector)].filter(element => element.closest('[data-dock-layout]') === root);
+}
+
+export function dockTabChoice(target: EventTarget | null, root: HTMLElement | null) {
   if (!(target instanceof Element) || target.closest('[data-dock-layout]') !== root
     || target.closest('button, a, input, [data-dock-tab-action]')) return null;
-  const tab = target.closest<HTMLElement>(DOCK_MOVE_TAB);
+  return target.closest<HTMLElement>(DOCK_MOVE_TAB);
+}
+
+export function movableDockTab(target: EventTarget | null, root: HTMLElement | null) {
+  const tab = dockTabChoice(target, root);
   return tab && !tab.closest('[data-dock-floating]') ? tab : null;
+}
+
+export function dockTabById(root: HTMLElement, panelId: string) {
+  return ownedDockElements(root, DOCK_MOVE_TAB).find(tab => tab.dataset.tabPanelId === panelId);
 }
 
 export const boxOf = (element: HTMLElement): MoveBox => {

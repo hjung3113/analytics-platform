@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
-import { canStartPointerPress, holdPointer } from './pointerOwner';
+import { canStartPointerPress, endPointerPress, holdPointer } from './pointerOwner';
 
 const START_DISTANCE = 5;
 const LAYOUT_ATTRIBUTES = ['class', 'style'];
@@ -311,6 +311,9 @@ export function usePointerDrag<Preview, Reason>() {
       up.preventDefault();
       armClick();
       if (!dropping) return;
+      // The press ended. Keep the drag shield for the drop hit test, but permit post-commit reveal.
+      releasePointer?.();
+      releasePointer = undefined;
       let applied = false;
       // Judge the drop while the drag surface is still as previewed (`onEnd` may un-fade a surface above the target).
       try {
@@ -334,7 +337,9 @@ export function usePointerDrag<Preview, Reason>() {
     }, capture);
     win.addEventListener('lostpointercapture', lost => {
       // Touch can transfer implicit capture from a child of the source when the drag starts.
-      if (lost.pointerId === pointerId && (lost.target === source || !drag.isSourceAvailable())) holdCancel(false, 'cancel', lost);
+      if (lost.pointerId !== pointerId || (lost.target !== source && drag.isSourceAvailable())) return;
+      if (drag.shield) endPointerPress(drag.shield, pointerId);
+      holdCancel(false, 'cancel', lost);
     }, capture);
     win.addEventListener('blur', blur => { if (blur.target === blur.currentTarget) holdCancel(false, 'cancel', blur); }, capture);
     win.addEventListener('keydown', key => {

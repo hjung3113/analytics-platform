@@ -3,10 +3,10 @@ import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
-import { revealDockGroup } from '../visibleArea';
+import { revealDockPanel } from './focusTab';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
-import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
+import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
 
 const LIFT_OPACITY = 0.8;
 const LIFT_LAYER = 22;
@@ -50,12 +50,8 @@ const cropTo = (from: MoveBox, to: MoveBox): Crop => ({
   bottom: Math.max(0, from.height - to.height),
 });
 
-function owned(root: HTMLElement, selector: string) {
-  return [...root.querySelectorAll<HTMLElement>(selector)].filter(element => element.closest('[data-dock-layout]') === root);
-}
-
 function surfacesOf(root: HTMLElement): Surface[] {
-  return owned(root, '[data-dock-group]:not([data-dock-floating],[hidden])').flatMap(frame => {
+  return ownedDockElements(root, '[data-dock-group]:not([data-dock-floating],[hidden])').flatMap(frame => {
     const header = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
     const active = header?.querySelector<HTMLElement>(`${TAB}[aria-selected="true"]`)?.dataset.tabPanelId;
     if (!header || !active) return [];
@@ -244,8 +240,8 @@ export function useDockMove(options: Options) {
     if (!setup.project || setup.root.current !== root) return false;
     if (setup.gridGeneration !== initial.gridGeneration) return false;
     // Activation or peek dismissal can replace the pressed node before the gesture starts.
-    const tab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
-    const surface = owned(root, '[data-panel-workspace-renderer]')[0];
+    const tab = ownedDockElements(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
+    const surface = ownedDockElements(root, '[data-panel-workspace-renderer]')[0];
     const win = tab?.ownerDocument.defaultView;
     if (!tab || !surface || !win) return false;
     const grid = surface;
@@ -466,7 +462,7 @@ export function useDockMove(options: Options) {
 
       function playGhost() {
         if (!pickup || !root) return [];
-        const target = owned(root, TAB).find(tab => tab.dataset.tabPanelId === id);
+        const target = ownedDockElements(root, TAB).find(tab => tab.dataset.tabPanelId === id);
         if (!target) { pickup.ghost.remove(); return []; }
         const to = boxOf(target);
         position(pickup.ghost, to, origin);
@@ -530,7 +526,7 @@ export function useDockMove(options: Options) {
         const nextSource = groups.find(group => group.tabs.some(tab => tab.id === id));
         if (!nextSource) return;
         source = nextSource;
-        geometry = { bounds: boxOf(grid), groups, floating: owned(root, '[data-dock-floating]').map(boxOf) };
+        geometry = { bounds: boxOf(grid), groups, floating: ownedDockElements(root, '[data-dock-floating]').map(boxOf) };
         origin = boxOf(root);
         surfaceBox = geometry.bounds;
         liftedPanel = source.tabs.length === 1;
@@ -558,7 +554,7 @@ export function useDockMove(options: Options) {
         const scrolled = (event: Event) => {
           // Revealing a focused tab can scroll its own strip without moving the dock.
           // Scrolling a dock line moves its groups, so end the drag.
-          if (!(event.target instanceof Element) || !root.contains(event.target) || event.target.hasAttribute('data-dock-scrolls')) changed();
+          if (!(event.target instanceof Element) || !root.contains(event.target) || (event.target.hasAttribute('data-dock-scrolls') && event.target.closest('[data-dock-layout]') === root)) changed();
         };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           if (clearHeld.current !== clear) return;
@@ -607,8 +603,7 @@ export function useDockMove(options: Options) {
         clear();
         // Commit before animating: the live chart observes the committed size at release.
         flushSync(() => live.current.onDrop(preview.edit));
-        const landedTab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id);
-        if (landedTab) revealDockGroup(landedTab);
+        revealDockPanel(root, id);
         if (boxes) transition(boxes, tabPickup, velocity, { afterDrop: true });
         return undefined;
       },

@@ -19,7 +19,7 @@ import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
-import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import { dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
@@ -190,6 +190,7 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   onEdit: (edit: DockEdit) => void;
   onTabActivate?: (id: string) => void;
   layoutScope?: string;
+  scrollScope?: object;
   gestureScope?: object;
   rows?: DockRows;
   reveal?: { panelId: string; seq: number } | null;
@@ -253,12 +254,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     setSeenReveal(reveal);
     if (reveal && known.has(reveal.panelId)) setChoice({ base: firstActive, id: reveal.panelId });
   }
-  useLayoutEffect(() => {
-    if (!reveal || narrow || !container.current) return;
-    const tab = Array.from(container.current.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]'))
-      .find(item => item.dataset.tabPanelId === reveal.panelId && tabOf(item, container.current));
-    if (tab) revealDockGroup(tab);
-  }, [reveal, narrow]);
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
   const projection = useMemo<Layout>(() => narrow
@@ -336,15 +331,6 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
   useEffect(() => () => { menuWork.cancel(); }, [menuWork]);
-  // After a maximize ends the restored panel's tab takes focus (when focus is not elsewhere on the page); the board composes its own contract on top.
-  const wasMaximized = useRef<string | null>(null);
-  useEffect(() => {
-    const previous = wasMaximized.current;
-    wasMaximized.current = maximized;
-    const focus = document.activeElement;
-    if (previous && !maximized && (focus === document.body || focus === null || container.current?.contains(focus))) focusTab(previous, 'recovery');
-  }, [maximized, focusTab]);
-
   /**
    * Tab order of a group: its active tab, the buttons of its header slots (`renderGroupTabsEnd` after the tabs, then `renderGroupActions`), then its visible panel's content; then the
    * next group's tab, groups in reading order (the engine's DOM puts every tab strip before every panel, in tree order). Only the steps between
@@ -491,10 +477,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
+  const scrollingPress = useRef<HTMLElement | null>(null);
   const deferredActivation = useRef<number | undefined>(undefined);
   const cancelActivation = useCallback(() => {
     if (deferredActivation.current !== undefined) cancelAnimationFrame(deferredActivation.current);
     deferredActivation.current = undefined;
+    scrollingPress.current = null;
   }, []);
   useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
   if (failed) {
@@ -510,10 +498,15 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
     onClickCapture={event => {
-      const tab = tabOf(event.target, container.current)
-        ?? (event.target instanceof Element
-          ? tabOf(event.target.closest('[role="tablist"]')?.querySelector('[role="tab"][aria-selected="true"]') ?? null, container.current)
-          : null);
+      const root = event.currentTarget;
+      const pending = scrollingPress.current;
+      scrollingPress.current = null;
+      const tab = dockTabChoice(event.target, root) ?? (pending?.parentElement === event.target
+        && pending.contains(root.ownerDocument.elementFromPoint(event.clientX, event.clientY)) ? pending : null);
+      const id = tab?.dataset.tabPanelId;
+      if (id && tab === pending && event.detail > 0) {
+        flushSync(() => activate(id));
+      }
       if (tab) revealDockGroup(tab);
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;
@@ -525,21 +518,24 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onPointerDownCapture={event => {
       const root = event.currentTarget;
-      const tab = tabOf(event.target, root);
+      cancelActivation();
+      const tab = dockTabChoice(event.target, root);
       const id = tab?.dataset.tabPanelId;
-      if (!id || !canStartPointerPress(event, root)) return;
+      if (!tab || !id || !canStartPointerPress(event, root)) return;
       const mouse = event.pointerType === 'mouse';
+      const scroller = tab.closest('[data-dock-scrolls]');
+      const activateOnClick = mouse && scroller?.closest('[data-dock-layout]') === root;
+      if (activateOnClick) scrollingPress.current = tab;
       let activated = false;
       const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
         // Reconcile selection and the outside press before the gesture reads the live tab and grid.
         flushSync(() => {
-          activate(id);
+          if (!activateOnClick) activate(id);
           if (mouse) floating?.onBeforeGridPress?.(nativeEvent);
         });
         activated = true;
       });
-      if (!activated) {
-        cancelActivation();
+      if (!activated && !activateOnClick) {
         if (mouse && tab?.draggable && !event.shiftKey && tab.ownerDocument.defaultView?.navigator.userAgent.includes('Firefox/')) {
           deferredActivation.current = requestAnimationFrame(() => {
             deferredActivation.current = undefined;
@@ -563,7 +559,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} gestureScope={props.gestureScope} />
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={narrow ? null : reveal} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

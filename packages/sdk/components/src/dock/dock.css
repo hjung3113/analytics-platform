@@ -1,7 +1,8 @@
 /* The renderer's layout and theme share the platform's surface and focus tokens. */
 .ap-dock { position: relative; isolation: isolate; }
 .ap-dock [data-dock-split] { position: absolute; }
-.ap-dock [data-dock-split][data-dock-scrolls] { overflow-x: auto; overflow-y: hidden; }
+.ap-dock [data-dock-split][data-dock-scrolls] { overflow-x: auto; overflow-y: auto; }
+.ap-dock [data-dock-scrollbar-probe] { position: fixed; width: 50px; height: 50px; visibility: hidden; overflow: scroll; }
 .ap-dock [data-dock-expanded] { display: contents; }
 .ap-dock .dv-groupview {
   position: absolute;

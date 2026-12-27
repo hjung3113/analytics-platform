@@ -22,7 +22,11 @@ function pointerTypeOf(event: Event): string {
   return 'pointerType' in event && typeof event.pointerType === 'string' ? event.pointerType : '';
 }
 
-/** Tracks active pointer presses inside `root` (mouse, touch, pen) until release, cancel, window blur or unmount. */
+export function endPointerPress(root: HTMLElement, id: number): void {
+  pressed.get(root)?.delete(id);
+}
+
+/** Track presses that originate in this dock, including controls that never start a drag. */
 export function trackPointerPress(root: HTMLElement): () => void {
   const win = root.ownerDocument.defaultView;
   if (!win) return () => {};
@@ -45,6 +49,13 @@ export function trackPointerPress(root: HTMLElement): () => void {
   const onEnd = (event: Event) => {
     active.delete(pointerIdOf(event));
   };
+  const onLostCapture = (event: Event) => {
+    // A drag owns capture after transferring it from an implicitly captured child.
+    if (owners.has(root)) return;
+    const target = event.target;
+    if (target instanceof ElementCtor && target.closest('[data-dock-layout]') !== root) return;
+    onEnd(event);
+  };
   const clear = () => { active.clear(); };
   const onWindowBlur = (event: Event) => {
     if (event.target === win) clear();
@@ -52,11 +63,13 @@ export function trackPointerPress(root: HTMLElement): () => void {
   root.addEventListener('pointerdown', onDown, true);
   win.addEventListener('pointerup', onEnd, true);
   win.addEventListener('pointercancel', onEnd, true);
+  win.addEventListener('lostpointercapture', onLostCapture, true);
   win.addEventListener('blur', onWindowBlur);
   return () => {
     root.removeEventListener('pointerdown', onDown, true);
     win.removeEventListener('pointerup', onEnd, true);
     win.removeEventListener('pointercancel', onEnd, true);
+    win.removeEventListener('lostpointercapture', onLostCapture, true);
     win.removeEventListener('blur', onWindowBlur);
     clear();
     if (pressed.get(root) === active) pressed.delete(root);
