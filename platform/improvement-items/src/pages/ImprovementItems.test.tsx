@@ -831,3 +831,106 @@ describe('stale menu declarations (#4459)', () => {
     expect(screen.getByText('알 수 없는 지표')).toBeTruthy();
   });
 });
+
+describe('a failed save stays in view (#4784)', () => {
+  const failed = () => vi.fn(async (_request: { idempotencyKey: string; input: unknown }) => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c' }));
+  /** jsdom has no layout, so the structure is asserted: outside the area that scrolls the fields, directly above the buttons. */
+  const expectAboveButtons = (alert: HTMLElement, recovery: string) => {
+    const form = alert.closest('form')!;
+    const fieldArea = [...form.children].find(part => part.contains(screen.getByLabelText('문제 · 필수')))!;
+    const notice = [...form.children].find(part => part.contains(alert))!;
+    const buttons = screen.getByRole('button', { name: '저장' }).parentElement!;
+    expect(fieldArea.classList.contains('overflow-y-auto')).toBe(true);
+    expect(fieldArea.contains(alert)).toBe(false);
+    expect(notice.contains(screen.getByRole('button', { name: recovery }))).toBe(true);
+    expect(notice.nextElementSibling === buttons).toBe(true);
+    expect(buttons.classList.contains('shrink-0')).toBe(true);
+  };
+
+  it('shows the failure and its retry above the buttons, and the retry sends the unchanged draft', async () => {
+    const menuAction = failed();
+    mount({ overrides: { menuAction }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'kept problem' } });
+    fireEvent.change(screen.getByLabelText('조치'), { target: { value: 'kept action' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    expectAboveButtons(await screen.findByRole('alert'), '다시 시도');
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
+    expect(menuAction.mock.calls[1]![0].input).toEqual(menuAction.mock.calls[0]![0].input);
+    expect((screen.getByLabelText('문제 · 필수') as HTMLTextAreaElement).value).toBe('kept problem');
+    expect((screen.getByLabelText('조치') as HTMLTextAreaElement).value).toBe('kept action');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+
+  it('shows an oversized analysis source and its way forward above the buttons', async () => {
+    mount({ children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { page: { q: '한'.repeat(3000) } } }} onClose={() => {}} /> });
+    expectAboveButtons(await screen.findByRole('alert'), '분석 출처 제외');
+  });
+});
+
+describe('zero rows name their reason (#4784)', () => {
+  const NONE = '아직 남긴 개선 아이템이 없습니다';
+  const NO_MATCH = '조건에 맞는 결과가 없습니다';
+  const base = '/improvement-items?v=1&scopeId=MEM';
+  /** The platform API answers zero rows with `ok`, not `empty`. */
+  const zero = (extra: Partial<ApiResponse<unknown>> = {}) => ({ menuQuery: vi.fn(async () => ({ ...response({ rows: [], total: 0 }), ...extra })) }) as Partial<PlatformAdapter>;
+  const createButtons = () => screen.queryAllByRole('button', { name: '개선 아이템 남기기' });
+
+  it.each([
+    ['the «내 담당» preset', '&view=mine'],
+    ['a column filter', '&view=all&filter=status:in:open'],
+    ['a search word', '&view=all&q=word'],
+    ['a Quest ID', '&view=all&filter=questId:in:Q-1'],
+  ])('with %s it says nothing matches and offers to clear the conditions', async (_name, query) => {
+    mount({ url: base + query, overrides: zero() });
+    await screen.findByText(NO_MATCH);
+    expect(screen.queryByText(NONE)).toBeNull();
+    expect(createButtons()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: '조건 지우기' }));
+    await screen.findByText(NONE);
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('all');
+    expect(new URLSearchParams(window.location.search).has('filter')).toBe(false);
+    expect(new URLSearchParams(window.location.search).has('q')).toBe(false);
+  });
+
+  it('with no condition it says there is none yet and opens the create drawer', async () => {
+    mount({ url: `${base}&view=all`, overrides: zero() });
+    const title = await screen.findByText(NONE);
+    expect(screen.getByText('분석에서 찾은 문제를 개선 아이템으로 남기세요.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '조건 지우기' })).toBeNull();
+    expect(createButtons()).toHaveLength(2);
+    fireEvent.click(createButtons().find(button => title.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)!);
+    await screen.findByRole('dialog', { name: '개선 아이템 남기기' });
+  });
+
+  it('without the permission it says there is none yet and neither offers nor suggests creating', async () => {
+    mount({ url: `${base}&view=all`, allowed: false, overrides: zero() });
+    await screen.findByText(NONE);
+    expect(screen.queryByText('분석에서 찾은 문제를 개선 아이템으로 남기세요.')).toBeNull();
+    expect(createButtons()).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: '조건 지우기' })).toBeNull();
+  });
+
+  it.each([
+    ['failed', { outcome: 'error', data: null }, '데이터를 불러오지 못했습니다'],
+    ['refused', { outcome: 'forbidden', data: null }, '권한'],
+    ['partial', { assessments: [{ kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', observedAt: '2026-12-01T00:00:00Z' }] }, '데이터를 불러오지 못했습니다'],
+    ['unchecked', { assessments: [{ kind: 'coverage', state: 'unknown', reason: 'check_failed' }] }, '데이터를 불러오지 못했습니다'],
+  ] as const)('a %s read never reads as none yet', async (_name, extra, text) => {
+    mount({ url: `${base}&view=all`, overrides: zero(extra as unknown as Partial<ApiResponse<unknown>>) });
+    await waitFor(() => expect(document.querySelector('.improvement-items-table')!.textContent).toContain(text));
+    expect(screen.queryByText(NONE)).toBeNull();
+    expect(createButtons()).toHaveLength(1);
+  });
+
+  it('says both states in English', async () => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', 'en');
+    vi.stubGlobal('localStorage', storage);
+    mount({ url: `${base}&view=all&q=word`, overrides: zero() });
+    await screen.findByText('No matching result');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear conditions' }));
+    await screen.findByText('No improvement items yet');
+    expect(screen.getByText('Record a problem you found in analysis as an improvement item.')).toBeTruthy();
+  });
+});

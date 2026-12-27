@@ -68,8 +68,6 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
     <form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={e => { e.preventDefault(); if (!create.pending) save(); }}>
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-1 py-3">
         <section aria-label={c.inherited} className="space-y-2 rounded-md border border-border-subtle bg-surface-sunken p-3"><h3 className="text-sm font-semibold">{c.inherited}</h3>{origin ? <OriginSummary origin={origin} /> : <p className="text-sm text-text-secondary">{c.sourceMissing}</p>}</section>
-        {originTooLarge && <Callout tone="red" title={c.origin}><p role="alert">{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={() => { setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); setError(''); setRetry(null); }}>{c.excludeOrigin}</Button></Callout>}
-        {error && <Callout tone="red" title={c.failed}><p role="alert">{error}</p>{retry && <Button type="button" variant="secondary" disabled={create.pending} onClick={retry}>{c.retry}</Button>}</Callout>}
         <FormField id={`${uid}-problem`} label={c.requiredProblem} hint={`${[...problem].length}/500`} error={fields.includes('problem') ? c.problemInvalid : undefined} errorRole="alert">{control => <Textarea {...control} autoFocus rows={2} maxLength={500} placeholder={c.problemHint} value={problem} onChange={e => setProblem(e.target.value)} />}</FormField>
         <FormField id={`${uid}-action`} label={c.action}>{control => <Textarea {...control} rows={2} maxLength={2000} value={action} onChange={e => setAction(e.target.value)} />}</FormField>
         <section aria-label={c.savedTargets} className="space-y-2"><h3 className="text-sm font-semibold">{c.savedTargets}</h3>
@@ -86,6 +84,11 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
         </section>
         <QuestPicker selected={quest} onSelect={setQuest} />
       </div>
+      {/* Outside the scrolling fields, so a failed save and its way forward show from any scroll position (#4784). On a low window this area scrolls before the buttons give way. */}
+      {(originTooLarge || error) && <div className="max-h-1/2 min-h-0 space-y-3 overflow-y-auto px-1 py-3">
+        {originTooLarge && <Callout tone="red" title={c.origin}><p role="alert">{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={() => { setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); setError(''); setRetry(null); }}>{c.excludeOrigin}</Button></Callout>}
+        {error && <Callout tone="red" title={c.failed}><p role="alert">{error}</p>{retry && <Button type="button" variant="secondary" disabled={create.pending} onClick={retry}>{c.retry}</Button>}</Callout>}
+      </div>}
       <div className="flex shrink-0 justify-end gap-2 border-t border-border-subtle pt-3"><Button type="button" variant="secondary" disabled={create.pending} onClick={requestClose}>{c.cancel}</Button><Button type="submit" disabled={create.pending || !create.ready}>{create.pending ? c.saving : c.save}</Button></div>
     </form>
   </SheetContent></Sheet>

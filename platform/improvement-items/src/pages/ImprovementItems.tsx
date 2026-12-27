@@ -11,7 +11,7 @@ import { parseOriginPage, snapshotOrigin } from '../origin';
 import { CreateDrawer } from './CreateDrawer';
 import { ItemStatus } from './parts';
 import { QuestReference } from './QuestReference';
-function ItemTable({ q, view, onClear }: { q: string; view: View; onClear: () => void }) {
+function ItemTable({ q, view, onClear, onCreate }: { q: string; view: View; onClear: () => void; /** Absent without the create permission. */ onCreate: (() => void) | undefined }) {
   const { tx } = useI18n();
   const c = useCopy(), { setPage, linkTo, registry, canOpen } = usePlatform();
   const origins = useMemo(() => registry.menus.filter(menu => canOpen(menu.id)).map(menu => ({ value: menu.id, label: tx(menu.label) })), [registry, canOpen, tx]);
@@ -82,8 +82,17 @@ function ItemTable({ q, view, onClear }: { q: string; view: View; onClear: () =>
       }} />
     <Button type="button" variant="secondary" size="toolbar" onClick={applyQuest}>{c.apply}</Button>
   </div>;
+  // What the read applies, not the tab: a blank search word is no condition on the server either.
+  const conditioned = q.trim() !== '' || (urlState?.filters ?? []).length > 0;
+  const empty = conditioned
+    ? { emptyText: c.noMatch, emptyBody: c.noMatchBody, emptyAction: <Button variant="secondary" size="sm" onClick={onClear}>{c.clear}</Button> }
+    : { emptyText: c.noItems, ...(onCreate ? { emptyBody: c.noItemsBody, emptyAction: <Button variant="secondary" size="sm" onClick={onCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> } : {}) };
   return <div className="improvement-items-table space-y-2">
-    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} loadPage={(query, signal) => pages.fetch({ ...query, q: q || null }, signal)} emptyAction={<Button variant="secondary" size="sm" onClick={onClear}>{c.clear}</Button>} />
+    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} loadPage={async (query, signal) => {
+      const response = await pages.fetch({ ...query, q: q || null }, signal);
+      // The server answers zero rows with `ok`; the table draws its empty state only for `empty`.
+      return response.outcome === 'ok' && response.data?.total === 0 ? { ...response, outcome: 'empty' } : response;
+    }} {...empty} />
   </div>;
 }
 export default function ImprovementItems() {
@@ -102,6 +111,7 @@ export default function ImprovementItems() {
   const chooseView = (value: View) => setPage({ view: value, filter: filtersForView(value).map(encodeFilterParam), q: null, page: null, sort: null });
   const clear = () => setPage({ view: 'all', filter: null, q: null, page: null, sort: null });
   const canWrite = can(MANAGE_PERMISSION), creating = pageParam('focus') === 'new';
+  const openCreate = () => setPage({ focus: 'new' });
   // The drawer is a controlled sheet with no Radix trigger, so every close path returns focus here (UX1).
   // An effect does it after the commit, so the unmounting sheet/dialog focus scopes cannot steal it back.
   const createButton = useRef<HTMLButtonElement>(null);
@@ -119,7 +129,7 @@ export default function ImprovementItems() {
   // Without originPage the origin carries global Context only (v0.28.0 shape); the destination's own keys are never source state.
   const sourcePage: Pair[] | null = separatePage === null ? [] : parseOriginPage(separatePage);
   const origin: Origin | null = source && validSource && sourcePage ? snapshotOrigin(registry.menuById(source), global, sourcePage) : null;
-  return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
+  return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={openCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
     {!canWrite && <p role="note" className="text-sm text-text-secondary">{c.denied}</p>}
     {!validView && <PageKeyWarning sentences={[c.unsupportedView]} onRecover={clear} />}
     {creating && source && (!validSource || !sourcePage) && <PageKeyWarning sentences={[c.invalidOrigin]} onRecover={() => setPage({ origin: null, originPage: null })} />}
@@ -127,7 +137,7 @@ export default function ImprovementItems() {
     <Tabs value={validView ? view : 'all'} onValueChange={value => chooseView(value as View)}>
       {/* The «mine» preset explanation is static (the active conditions stay visible on the table's filter line), so it sits behind ⓘ at the tab row end (#2306). */}
       <div className="flex items-center gap-1"><TabsList><TabsTrigger value="mine">{c.mine}</TabsTrigger><TabsTrigger value="all">{c.all}</TabsTrigger><TabsTrigger value="unlinked">{c.unlinked}</TabsTrigger></TabsList>{view === 'mine' && <InfoTip label={c.mineHintLabel}>{c.mineHint}</InfoTip>}</div>
-      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable q={q} view={validView ? (view as View) : 'all'} onClear={clear} />} />}</TabsContent>
+      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
     </Tabs>
   </PlatformPage>;
 }
