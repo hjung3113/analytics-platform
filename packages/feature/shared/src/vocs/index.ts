@@ -1,6 +1,7 @@
 export * from './cluster-suggestions.js';
 export * from './attachment.js';
 export * from './conversation-query.js';
+export * from './conversation-receipt.js';
 export * from './conversation.js';
 export * from './create-request.js';
 export * from './create-targets.js';

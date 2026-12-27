@@ -65,7 +65,7 @@ export const SAVED_VIEW_MESSAGES = {
   svDialogUpdateTitle: { ko: '현재 뷰에 저장', en: 'Save to current view' },
   svUnit: { ko: '저장 단위', en: 'Save as' },
   svUnitConditionSet: { ko: '조건 세트 · 조회 조건만, 다른 메뉴에서도 사용', en: 'Condition set · conditions only, usable in other menus' },
-  svUnitMenuView: { ko: '메뉴 뷰 · 이 메뉴의 조건·표·차트·배치', en: 'Menu view · this menu: conditions, table, chart, layout' },
+  svUnitMenuView: { ko: '메뉴 뷰 · 이 메뉴의 조건·표·차트·패널 배치', en: 'Menu view · this menu: conditions, table, chart, panel layout' },
   svMode: { ko: '저장 방식', en: 'Save mode' },
   svModeNew: { ko: '새 뷰로 저장', en: 'Save as new view' },
   svModeUpdate: { ko: '현재 뷰 갱신', en: 'Update current view' },

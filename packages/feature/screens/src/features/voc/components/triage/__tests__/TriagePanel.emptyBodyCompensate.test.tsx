@@ -11,10 +11,16 @@
 // `updated_at` from that envelope as the If-Match for the compensating PATCH.
 // Throwing on `undefined` (the old breakage) is not acceptable either.
 
-import { noticeHost, registerNoticeHost, undoNoticeRenderer } from '../../../../../test/notice-host';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  noticeHost,
+  noticeMessages,
+  registerNoticeHost,
+  undoNoticeRenderer,
+} from '../../../../../test/notice-host';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type * as React from 'react';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/registry-reads')>()),
@@ -22,20 +28,26 @@ vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
 }));
 
 let capturedToastRenderer: ((id: string | number) => React.ReactNode) | null = null;
+let toastHostEl: HTMLElement | null = null;
 
-noticeHost.notify.mockImplementation((notice) => {
-  capturedToastRenderer = undoNoticeRenderer(notice);
-  return 'toast-id-clusterY';
+beforeEach(() => {
+  noticeHost.notify.mockReset();
+  noticeHost.notify.mockImplementation((notice) => {
+    capturedToastRenderer = undoNoticeRenderer(notice);
+    return 'toast-id-clusterY';
+  });
 });
 beforeAll(registerNoticeHost);
 
 import type { VocListItem } from '@ap/feature-shared';
+import { REFETCH_FAILURE_TOAST } from '../../../lib/triage-error-policy';
 import { TriagePanel } from '../TriagePanel';
 import { jsonResponse } from '../../../../../test/json-response';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
 const ORIGINAL_UPDATED_AT = '2026-05-01T00:00:00.000Z';
 const REFETCHED_UPDATED_AT = '2026-05-02T12:00:00.000Z';
+const OTHER_VOC_ID = '00000000-0000-4000-8000-000000000098';
 
 const MOCK_VOC: VocListItem = {
   id: '00000000-0000-4000-8000-000000000021',
@@ -66,6 +78,7 @@ function renderCapturedToast(container: HTMLElement): HTMLElement | null {
   const toastEl = document.createElement('div');
   toastEl.setAttribute('data-testid', 'rev3-Y-toast-host');
   container.appendChild(toastEl);
+  toastHostEl = toastEl;
   const node = capturedToastRenderer('toast-id-clusterY');
   const { createRoot } = require('react-dom/client') as typeof import('react-dom/client');
   const root = createRoot(toastEl);
@@ -94,7 +107,12 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
     capturedToastRenderer = null;
-    vi.restoreAllMocks();
+    if (toastHostEl?.parentNode) {
+      toastHostEl.parentNode.removeChild(toastHostEl);
+    }
+    toastHostEl = null;
+    vi.clearAllMocks();
+    cleanup();
   });
 
   it('when PATCH success has empty body, compensate refetches the VOC and uses the fresh updated_at as If-Match (no throw)', async () => {
@@ -114,6 +132,14 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
             ...MOCK_VOC,
             triage_state: 'triaged',
             updated_at: REFETCHED_UPDATED_AT,
+            description_rich_content: null,
+            next_actions: [],
+            next_reporter_states: { allowed: [], forbidden: {} },
+            linked_execution: { findingRef: null, taskRef: null },
+            conversation_timeline: [],
+            conversation_page: { has_more: false },
+            permission_decisions: {},
+            attachments: [],
           });
         }
         return jsonResponse({ actors: [] });
@@ -191,5 +217,93 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
     await waitFor(() => {
       expect(onOptimisticRestore).toHaveBeenCalledWith(MOCK_VOC.id);
     });
+  });
+
+  it('when undo refetch returns another VOC id, neither caches it nor sends the second PATCH', async () => {
+    const patchIfMatchHeaders: string[] = [];
+    const otherEnvelope = {
+      ...MOCK_VOC,
+      id: OTHER_VOC_ID,
+      display_id: 'VOC-OTHER',
+      title: '다른 VOC',
+      triage_state: 'triaged',
+      updated_at: REFETCHED_UPDATED_AT,
+      description_rich_content: null,
+      next_actions: [],
+      next_reporter_states: { allowed: [], forbidden: {} },
+      linked_execution: { findingRef: null, taskRef: null },
+      conversation_timeline: [],
+      conversation_page: { has_more: false },
+      permission_decisions: {},
+      attachments: [],
+    };
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (method === 'GET') {
+        if (url.includes(`/vocs/${MOCK_VOC.id}`)) {
+          return jsonResponse(otherEnvelope);
+        }
+        return jsonResponse({ actors: [] });
+      }
+
+      if (method === 'PATCH') {
+        const ifMatch = readHeader(init, 'If-Match');
+        if (ifMatch !== undefined) patchIfMatchHeaders.push(ifMatch);
+        return emptyResponse();
+      }
+      return jsonResponse({});
+    }) as typeof globalThis.fetch;
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const onOptimisticRestore = vi.fn();
+
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <TriagePanel
+          voc={MOCK_VOC}
+          onAct={vi.fn()}
+          onOptimisticRemove={vi.fn()}
+          onOptimisticRestore={onOptimisticRestore}
+        />
+      </QueryClientProvider>,
+    );
+
+    clickSeverity();
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /분류 확정/i })).not.toBeDisabled();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /분류 확정/i }));
+    });
+
+    await waitFor(() => expect(patchIfMatchHeaders).toHaveLength(1));
+
+    renderCapturedToast(container);
+    const undoBtn = await waitFor(() => {
+      const el = container.querySelector('[data-testid="rev3-Y-toast-host"] button');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+
+    await act(async () => {
+      fireEvent.click(undoBtn);
+    });
+
+    await waitFor(
+      () => {
+        expect(noticeMessages('error')).toContain(REFETCH_FAILURE_TOAST);
+      },
+      { timeout: 3000 },
+    );
+
+    expect(queryClient.getQueryData(['voc', MOCK_VOC.id])).toBeUndefined();
+    expect(patchIfMatchHeaders).toHaveLength(1);
+    expect(onOptimisticRestore).not.toHaveBeenCalled();
   });
 });

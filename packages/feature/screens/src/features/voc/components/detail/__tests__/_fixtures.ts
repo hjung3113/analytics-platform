@@ -1,9 +1,12 @@
 // Shared test fixtures for VocDetailPanel C8 tests.
 
 import type { ConversationPage } from '../../../hooks/useVocConversation';
+import type { InternalCommentSuccess } from '../../../hooks/useVocInternalCommentMutation';
+import type { PublicUpdateSuccess } from '../../../hooks/useVocPublicUpdateMutation';
+import type { ReporterReplySuccess } from '../../../hooks/useVocReporterReplyMutation';
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailResult } from '../../../../../lib/cross-system/useVocDetail';
-import type { VocDetailEnvelope } from '@ap/feature-shared';
+import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import type { UseInfiniteQueryResult, UseQueryResult } from '@tanstack/react-query';
 import type { useVocDetailPanelController } from '../useVocDetailPanelController';
 
@@ -42,7 +45,7 @@ export const DETAIL_ENVELOPE: VocDetailEnvelope = {
   id: '00000000-0000-4000-8000-000000000011',
   display_id: 'VOC-0001',
   title: '테스트 VOC 제목',
-  primary_managed_system_id: 'ms-uuid-1111',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000001111',
   analytics_area_id: null,
   reporter_id: REPORTER_ID,
   owner_user_id: null,
@@ -168,4 +171,65 @@ export function makeConversationQuery(
       makeConversationQuery() as ReturnType<typeof import('@tanstack/react-query').useQuery>,
     ...overrides,
   } as unknown as UseInfiniteQueryResult<{ pages: ConversationPage[] }>;
+}
+
+// ── Conversation command receipt builders ────────────────────────────────────
+
+const EMPTY_RECEIPT_DOC = { type: 'doc', content: [] };
+
+export function makePublicUpdateReceipt(
+  voc: VocDetailEnvelope | VocSummaryEnvelope,
+  overrides: Partial<PublicUpdateSuccess['public_update']> = {},
+): PublicUpdateSuccess {
+  const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
+  return {
+    public_update: {
+      id: '00000000-0000-4000-8000-000000000031',
+      voc_id: voc.id,
+      body_rich_content: EMPTY_RECEIPT_DOC,
+      reporter_facing_status_before: voc.reporter_facing_status,
+      reporter_facing_status_after: voc.reporter_facing_status,
+      skip_public_update: false,
+      skip_reason: null,
+      created_at: createdAt,
+      ...overrides,
+    },
+    voc,
+  };
+}
+
+export function makeReporterReplyReceipt(
+  voc: VocDetailEnvelope | VocSummaryEnvelope,
+  overrides: Partial<ReporterReplySuccess['reporter_reply']> = {},
+): ReporterReplySuccess {
+  const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
+  return {
+    reporter_reply: {
+      id: '00000000-0000-4000-8000-000000000032',
+      voc_id: voc.id,
+      actor_id: 'reporter_id' in voc ? voc.reporter_id : REPORTER_ID,
+      body_rich_content: EMPTY_RECEIPT_DOC,
+      created_at: createdAt,
+      ...overrides,
+    },
+    voc,
+  };
+}
+
+export function makeInternalCommentReceipt(
+  voc: VocDetailEnvelope | VocSummaryEnvelope,
+  overrides: Partial<InternalCommentSuccess['internal_comment']> = {},
+): InternalCommentSuccess {
+  const createdAt = 'updated_at' in voc ? voc.updated_at : voc.created_at;
+  return {
+    internal_comment: {
+      id: '00000000-0000-4000-8000-000000000033',
+      voc_id: voc.id,
+      actor_id: OTHER_ACTOR_ID,
+      body_rich_content: EMPTY_RECEIPT_DOC,
+      created_at: createdAt,
+      ...overrides,
+    },
+    voc,
+  };
 }

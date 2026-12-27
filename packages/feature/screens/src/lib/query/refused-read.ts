@@ -1,4 +1,4 @@
-import type { Query, QueryKey, QueryOptions } from '@tanstack/react-query';
+import type { Query, QueryClient, QueryKey, QueryOptions } from '@tanstack/react-query';
 
 import { ApiError } from '../api/types';
 import { UnauthenticatedError } from '../api/unauthenticated';
@@ -32,6 +32,40 @@ type CachedAnswer = Pick<Query, 'state' | 'setState'>;
 /** Takes the answer out of a cached query and leaves the query to its observers. A success without data is no state, so it becomes pending. */
 export function dropAnswer(query: CachedAnswer): void {
   query.setState({ data: undefined, ...(query.state.status === 'success' ? { status: 'pending' as const } : {}) });
+}
+
+/**
+ * Clears a cached answer and ends any running or paused read on that query.
+ * Observed queries are reset in place; unobserved queries are dropped, destroyed and removed from the cache.
+ */
+export function clearAnswer(client: QueryClient, query: Query): void {
+  if (query.getObserversCount() > 0) {
+    query.reset();
+    return;
+  }
+  dropAnswer(query);
+  query.destroy();
+  client.getQueryCache().remove(query);
+}
+
+/**
+ * Ends the read of a query and writes the refusal as its outcome, in one step. Until a read has settled, TanStack Query can put back the
+ * state from before it (an observer that leaves cancels with `revert`), and that state holds the withdrawn answer. A silent cancel settles
+ * the read, so nothing is left to put back, whoever leaves, returns or asks next.
+ */
+export function settleRefused(query: Query, error: unknown): void {
+  const refusal = error instanceof Error ? error : new Error(String(error));
+  void query.cancel({ silent: true });
+  query.setState({
+    data: undefined,
+    status: 'error',
+    error: refusal,
+    errorUpdatedAt: Date.now(),
+    errorUpdateCount: query.state.errorUpdateCount + 1,
+    fetchStatus: 'idle',
+    fetchFailureCount: 0,
+    fetchFailureReason: null,
+  });
 }
 
 /**

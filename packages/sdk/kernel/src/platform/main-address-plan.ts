@@ -401,7 +401,7 @@ type Position = Pick<MainAddressEntry, 'idx' | 'seg'>;
 export type Traversal = { kind: 'idle' | 'undo' | 'closing' } | { kind: 'guarded'; compensating?: number; replaying?: number };
 type Shown = Pick<MainAddressEntry, 'stamp' | 'window' | 'over'>;
 /** `loses`: the entry ends unsaved work that its tab keeps. */
-export type BrowserPop = Position & Shown & { url: string; state: unknown; hiddenKeys: readonly string[]; loses?: boolean; keepsTabWork?: 'all' | 'main' };
+export type BrowserPop = Position & Shown & { url: string; state: unknown; hiddenKeys: readonly string[]; loses?: () => boolean; keepsTabWork?: 'all' | 'main' };
 export type RewriteOperation = { kind: 'rewrite-arrival' | 'rewrite-legacy'; arrival: Arrival };
 
 export function trackTraversal(traversal: Traversal, patch: { compensating?: number; replaying?: number }): Traversal {
@@ -422,7 +422,7 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: true }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: browser.loses }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
 }
 
 /**

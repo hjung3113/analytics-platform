@@ -19,6 +19,7 @@ vi.mock('../../../../lib/api/findings-comments', () => ({
 }));
 
 import { createFindingComment } from '../../../../lib/api/findings-comments';
+import * as idempotency from '../../../../lib/api/idempotency';
 import { ProgressNotesComposer } from '../ProgressNotesComposer';
 
 const NOTE = {
@@ -84,6 +85,18 @@ describe('<ProgressNotesComposer> submit outcomes (real editor)', () => {
     });
 
     expect(editor.getText()).toBe('진행 메모');
+  });
+
+  it('does not mint an idempotency key on submit', async () => {
+    vi.mocked(createFindingComment).mockResolvedValue({ comment: NOTE });
+    const mintSpy = vi.spyOn(idempotency, 'mintIdempotencyKey');
+    await mountWithNote();
+
+    fireEvent.click(screen.getByRole('button', { name: '메모 추가' }));
+    await waitFor(() => expect(createFindingComment).toHaveBeenCalledTimes(1));
+
+    expect(mintSpy).not.toHaveBeenCalled();
+    mintSpy.mockRestore();
   });
 
   it('a successful submit clears the note and focuses the editor', async () => {

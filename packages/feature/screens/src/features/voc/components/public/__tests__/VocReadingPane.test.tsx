@@ -149,8 +149,18 @@ describe('the own VOC', () => {
       if (path === `/vocs/${ID}`) {
         const { managed_system: _system, mine: _mine, entries: _entries, ...shared } = view;
         return json({
-          ...shared, primary_managed_system_id: MS, reporter_id: ME, triage_state: 'triaged', conversation_timeline: [],
-          conversation_page: { has_more: false }, linked_execution: { findingRef: null, taskRef: null, trails: [] }, permission_decisions: {},
+          ...shared,
+          primary_managed_system_id: MS,
+          reporter_id: ME,
+          triage_state: 'triaged',
+          source_context: 'direct_use',
+          attachment_count: 0,
+          next_actions: [],
+          next_reporter_states: { allowed: [], forbidden: {} },
+          conversation_timeline: [],
+          conversation_page: { has_more: false },
+          linked_execution: { findingRef: null, taskRef: null, trails: [] },
+          permission_decisions: {},
         });
       }
       if (path.startsWith(`/vocs/${ID}/conversation`)) return json({ items: [], page: { has_more: false } });

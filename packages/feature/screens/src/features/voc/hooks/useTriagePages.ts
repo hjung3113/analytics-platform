@@ -1,35 +1,36 @@
 import { useId, useState } from 'react';
 import { isPermissionDenied } from '../../../lib/api/types';
-import { withdrawAnswers } from '../../../lib/query/refused-read';
 import { hashKey, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
-import { fetchVocListPage, listsRefusedWith, useVocList, type UseVocListParams } from './useVocList';
+import { fetchVocListPage, useVocList, type UseVocListParams } from './useVocList';
+import { readVocList, useVocListRefusalEpoch } from './withdrawVocLists';
 
 /** Keep Triage's pin-only retention and permission gate, and append cursor pages on demand. */
 export function useTriagePages(params: UseVocListParams) {
   const first = useVocList(params);
   const { managedSystemId, tab, filters } = params;
   const client = useQueryClient();
+  const refusalEpoch = useVocListRefusalEpoch(client, 'triage');
   const scope = hashKey([managedSystemId, tab, filters]);
   const instance = useId();
-  const [paging, setPaging] = useState<{ scope: string; requested: boolean; chain: number; cursor: string | undefined }>({
-    scope, requested: false, chain: 0, cursor: undefined,
+  const [paging, setPaging] = useState<{ scope: string; requested: boolean; chain: number; refusalEpoch: number }>({
+    scope, requested: false, chain: 0, refusalEpoch,
   });
-  // A refusal of a later page drops the first page as well. The cursor stays, so that the refused read, and with it the denial, stays too.
-  const lastCursor = paging.scope === scope ? paging.cursor : undefined;
-  const cursor = first.data === undefined ? lastCursor : first.data.page?.cursor;
-  // A context return starts a new chain, including when the old tail was complete.
-  if (paging.scope !== scope) setPaging({ scope, requested: false, chain: paging.chain + 1, cursor });
-  else if (paging.cursor !== cursor) setPaging({ ...paging, cursor });
+  const cursor = first.data?.page?.cursor;
+  // A context return or family refusal starts a new chain with paging returned to not requested.
+  if (paging.scope !== scope || paging.refusalEpoch !== refusalEpoch) {
+    setPaging({ scope, requested: false, chain: paging.chain + 1, refusalEpoch });
+  }
+  const pagingActive = paging.scope === scope && paging.refusalEpoch === refusalEpoch && paging.requested;
   const more = useInfiniteQuery({
     queryKey: ['vocs', 'triage', 'more', { managedSystemId, tab, filters, cursor }, instance, paging.chain],
     gcTime: 0,
     // Once requested, loaded pages remain active so mutation invalidations refresh them too.
-    enabled: paging.scope === scope && paging.requested && params.enabled !== false && first.isSuccess && cursor !== undefined,
+    enabled: pagingActive && params.enabled !== false && first.isSuccess && cursor !== undefined,
     initialPageParam: cursor,
-    queryFn: ({ signal, pageParam }) => withdrawAnswers(() => fetchVocListPage({
+    queryFn: ({ signal, pageParam, queryKey }) => readVocList({ client, family: 'triage', queryKey, signal }, () => fetchVocListPage({
       view: 'triage', managedSystemId, tab, filters, q: undefined, sort: undefined,
       limit: 50, pinVocId: undefined,
-    }, { signal, cursor: pageParam }), (error) => listsRefusedWith(client, error)),
+    }, { signal, cursor: pageParam })),
     getNextPageParam: (last) => last.page.has_more ? last.page.cursor : undefined,
     retry: false,
   });
@@ -56,7 +57,7 @@ export function useTriagePages(params: UseVocListParams) {
     moreError: more.isError,
     loadMore: () => {
       if (params.enabled !== false && first.isSuccess && !first.isFetching && hasMore && cursor && !more.isFetching) {
-        setPaging({ scope, requested: true, chain: paging.chain, cursor });
+        setPaging({ scope, requested: true, chain: paging.chain, refusalEpoch });
         void more.fetchNextPage({ cancelRefetch: false });
       }
     },
