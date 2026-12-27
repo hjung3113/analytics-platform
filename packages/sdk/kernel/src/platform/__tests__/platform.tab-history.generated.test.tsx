@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useContext, useState, type ComponentProps } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
@@ -8,9 +8,11 @@ import { I18nProvider, PlatformProvider, createBasePathLocation, createRegistry,
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { withPersonalSettings } from '../../links/detail-expansion';
+import { MainTabContext, type MainTabs } from '../contexts';
+import type { SideScreen, SideScreenInput } from '../tab-stamp';
 import { useMainMetadata } from '../subscriptions';
 import { historyStack } from './history-stack';
-import { patched, tabHistoryModel, type At, type Attempt, type Content, type Menu, type Outcome, type Side, type TabHistoryModel } from './tab-history-model';
+import { patched, tabHistoryModel, type At, type Attempt, type Content, type Menu, type Outcome, type Side, type SideInput, type SideSlot, type TabHistoryModel } from './tab-history-model';
 
 const entry = (id: Menu, pageKeys: string[], extra: object = {}) => ({
   id, path: `/mars/${id}`, pageKeys, group: groupId('g'), label: { ko: id, en: id }, description: { ko: '', en: '' }, icon: House,
@@ -43,18 +45,25 @@ const modes: Record<string, { base: string; host: () => Host }> = {
 type Input = { value: string; watches: boolean };
 const none: Input = { value: '', watches: false };
 type Shown = { platform: ReturnType<typeof useHostPlatform>; draft: Input; setDraft: (value: Input) => void };
-const shown: Partial<Record<At, Shown>> = {};
+const shown: Record<string, Shown> = {};
 let tabs: ReturnType<typeof useMainTab> | null = null;
+let mainTabsApi: MainTabs | null = null;
 let leave: LeaveRequest | null = null;
 let arrived: unknown = null;
 let onDiscard: () => void = () => {};
+let goneDrawn = false;
 const left = () => shown.left!.platform;
-const right = () => shown.right!.platform;
+const clearShown = () => { for (const key of Object.keys(shown)) delete shown[key]; };
 
 function Probe({ at }: { at: At }) {
   const [draft, setDraft] = useState(none);
   useUnsavedGuard(draft.value !== '', { leaves: draft.watches ? 'address' : 'path', onDiscard: () => { flushSync(() => setDraft(none)); onDiscard(); } });
   shown[at] = { platform: useHostPlatform(), draft, setDraft };
+  return null;
+}
+/** Detects a provider whose side id is absent falling back to another screen. */
+function GoneProbe() {
+  goneDrawn = true;
   return null;
 }
 /** One screen per person, tab and menu, as a shell keys it. */
@@ -63,9 +72,26 @@ function Screen({ at, tab }: { at: At; tab: string }) {
   return <Probe key={JSON.stringify([user.id, tab, route?.menu.id])} at={at} />;
 }
 function Tabs() {
-  tabs = useMainTab();
-  if (!tabs.side) delete shown.right;
-  return <><Screen at="left" tab={tabs.screenKey} /><SideScreenProvider onLeave={() => {}}><Screen at="right" tab={tabs.screenKey} /></SideScreenProvider></>;
+  const current = useMainTab();
+  tabs = current;
+  mainTabsApi = useContext(MainTabContext);
+  const active = new Set(current.sides.map(item => item.id));
+  for (const id of Object.keys(shown)) {
+    if (id !== 'left' && !active.has(id)) delete shown[id];
+  }
+  return (
+    <>
+      <Screen at="left" tab={current.screenKey} />
+      {current.sides.map(({ id }) => (
+        <SideScreenProvider key={id} side={id} onLeave={() => {}}>
+          <Screen at={id} tab={current.screenKey} />
+        </SideScreenProvider>
+      ))}
+      <SideScreenProvider side="__gone__" onLeave={() => {}}>
+        <GoneProbe />
+      </SideScreenProvider>
+    </>
+  );
 }
 function Frame({ mainTabs }: { mainTabs: boolean }) {
   leave = useLeaveRequest();
@@ -83,6 +109,7 @@ type Move = { name: string; refusedMark?: boolean; run: () => { expected: Outcom
 type Late = { name: string; attempt: Attempt; call: (onWritten: () => void) => boolean | void };
 /** What a host callback does, in the model and through the API, and whether it lets the write go on. */
 type Callback = { name: string; effect: () => boolean; call: () => boolean };
+type SideListPair = { model: readonly SideInput[]; kernel: readonly SideScreenInput[]; label: string };
 
 function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: number; mode: string; mainTabs: boolean; only?: 'first' }) {
   let random = seed;
@@ -101,13 +128,15 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const adapter = testAdapter({ session: () => session, defaultRangeTo: () => '2026-10-02T05:00:00',
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   const load = () => {
-    delete shown.left; delete shown.right;
+    clearShown();
+    goneDrawn = false;
     return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs={mainTabs} {...host()}><Frame mainTabs={mainTabs} /></PlatformProvider></I18nProvider>);
   };
   let view = load();
   let late: Late[] = [];
   let counter = 0;
   const played: string[] = [];
+  const lastMultiByTab = new Map<string, { first: Content; modelSides: readonly SideSlot[]; kernelSides: readonly SideScreen[] }>();
 
   // Few values, so that different moves end at the same address.
   const value = () => pick(['x', 'y', 'z']);
@@ -117,10 +146,49 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     const written = below(2) === 0;
     return { menu, pairs: written ? [['q', value()]] : [], scope: null, written, settled: false };
   };
+  const menusLeft = ['select', 'second', 'hiding', 'timed', 'board', 'detail'] as const;
+  const menusSide = ['select', 'second', 'hiding', 'timed'] as const;
+  const explicitIds = ['side', 'p1', 'p2', 'p3'] as const;
+  /** Zero to three side screens for a tab write; one side screen stays common when non-empty. */
+  const sideListFor = (): SideListPair => {
+    const count = pick([0, 0, 0, 1, 1, 1, 1, 2, 2, 3]);
+    const modelItems: SideInput[] = [];
+    const kernelItems: SideScreenInput[] = [];
+    for (let i = 0; i < count; i++) {
+      const side = sideFor(pick(menusSide));
+      const screen = screenOf(side);
+      if (below(2) === 0) {
+        const id = pick(explicitIds);
+        modelItems.push({ id, side });
+        kernelItems.push({ id, screen });
+      } else {
+        modelItems.push({ side });
+        kernelItems.push(screen);
+      }
+    }
+    return {
+      model: modelItems,
+      kernel: kernelItems,
+      label: count === 0 ? 'nothing' : modelItems.map(item => `${item.id ?? 'auto'}:${item.side.menu}`).join(','),
+    };
+  };
+
   const board = () => model.shown().first.menu === 'board';
+  const currentSides = () => model.shown().sides;
+  const pickSideId = () => pick(currentSides()).id;
+  const dirtySideIds = () => currentSides().map(slot => slot.id).filter(id => model.drafts()[id] !== undefined);
+  const pickSideTarget = () => {
+    const dirty = dirtySideIds();
+    return dirty.length > 0 && below(2) === 0 ? pick(dirty) : pickSideId();
+  };
+  const otherSides = (exclude?: string) => currentSides().filter(slot => slot.id !== exclude);
   const tabOwner = () => { const { tab } = model.shown(), session = model.session(); return () => model.session() === session && model.shown().tab === tab; };
   const leftOwner = () => { const here = tabOwner(), { menu } = model.shown().first; return () => here() && model.shown().first.menu === menu; };
-  const sideOwner = () => { const mount = model.mount(), { side } = model.shown(); return () => model.mount() === mount && model.shown().side?.menu === side?.menu; };
+  const sideOwner = (id: string) => {
+    const mount = model.mount(id), menu = currentSides().find(slot => slot.id === id)?.side.menu;
+    return () => mount !== undefined && model.mount(id) === mount && currentSides().find(slot => slot.id === id)?.side.menu === menu;
+  };
+  const hasAnyDraft = () => Object.values(model.drafts()).some(Boolean);
 
   /** What another tab shows at the address of `first`, which does not say a page key kept out of it. */
   const atAddress = ({ menu, pairs }: Content): Content => ({ menu, pairs: menu === 'hiding' && mode !== 'short addresses' ? pairs.filter(([key]) => key !== 't') : pairs });
@@ -129,7 +197,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   /** Who may open `tab`: never the shown one. */
   const otherTab = (tab: string) => { const session = model.session(); return () => model.session() === session && model.shown().tab !== tab; };
 
-  /** One write through the public API, and what the model says it should do. `platform` and `tabs` are those of the render that made it. */
+  /** One write through the public or host-context API, and what the model says it should do. */
   const writes = {
     leftPage(key: string, next: string, how: 'push' | 'replace', { check, ...extra }: { select?: boolean; preserve?: boolean; check?: Callback } = {}): Late {
       const { setPage } = left();
@@ -143,46 +211,76 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
         attempt: { owns: tabOwner(), guarded: true, run: run?.effect, next: () => ({ first: content, linkedFrom, how }) },
         call: () => navigate(hrefOf(content), { run: run?.call, replace: how === 'replace' }) };
     },
-    sidePage(key: string, next: string, how: 'push' | 'replace', check?: Callback): Late {
-      const { setPage } = right();
-      return { name: `side page ${how} ${key}=${next}${check ? ` whose check ${check.name}` : ''}`,
-        attempt: { owns: sideOwner(), guarded: true, amends: true, run: check?.effect, next: () => { const side = model.shown().side!; return { side: { ...side, pairs: patched(side.pairs, key, next), written: true }, how }; } },
+    sidePage(id: string, key: string, next: string, how: 'push' | 'replace', check?: Callback): Late {
+      const { setPage } = shown[id]!.platform;
+      return { name: `side page ${id} ${how} ${key}=${next}${check ? ` whose check ${check.name}` : ''}`,
+        attempt: { owns: sideOwner(id), guarded: true, amends: true, run: check?.effect, next: () => {
+          const slot = currentSides().find(item => item.id === id)!;
+          return { sideChange: { kind: 'update', id, side: { ...slot.side, pairs: patched(slot.side.pairs, key, next), written: true } }, how };
+        } },
         call: onWritten => setPage({ [key]: next }, { replace: how === 'replace', canWrite: check?.call, onWritten }) };
     },
-    sideScope(scope: string): Late {
-      const { setGlobal } = right();
-      return { name: `side scope ${scope}`, attempt: { owns: sideOwner(), next: () => ({ side: { ...model.shown().side!, scope, written: true }, how: 'push' }) },
+    sideScope(id: string, scope: string): Late {
+      const { setGlobal } = shown[id]!.platform;
+      return { name: `side scope ${id} ${scope}`,
+        attempt: { owns: sideOwner(id), next: () => {
+          const slot = currentSides().find(item => item.id === id)!;
+          return { sideChange: { kind: 'update', id, side: { ...slot.side, scope, written: true } }, how: 'push' };
+        } },
         call: () => { setGlobal({ scopeId: scope }); } };
     },
-    sideGo(content: Content, run?: Callback): Late {
-      const { navigate } = right(), here = tabOwner(), { side } = model.shown();
-      return { name: `side go ${hrefOf(content)}${run ? ` whose host ${run.name}` : ''}`,
-        attempt: { owns: sideOwner(), stands: () => here() && model.shown().side?.menu === side?.menu, guarded: true, run: run?.effect, next: () => ({ side: { ...content, scope: null, written: true, settled: false }, how: 'push' }) },
+    sideGo(id: string, content: Content, run?: Callback): Late {
+      const { navigate } = shown[id]!.platform, here = tabOwner(), menu = currentSides().find(item => item.id === id)?.side.menu;
+      return { name: `side go ${id} ${hrefOf(content)}${run ? ` whose host ${run.name}` : ''}`,
+        attempt: { owns: sideOwner(id), stands: () => here() && currentSides().find(item => item.id === id)?.side.menu === menu, guarded: true, run: run?.effect,
+          next: () => ({ sideChange: { kind: 'update', id, side: { ...content, scope: null, written: true, settled: false } }, how: 'push' }) },
         call: () => navigate(hrefOf(content), { run: run?.call }) };
     },
+    /** Public `setSide` reaches only the first side screen. */
     host(side: Side | null, how: 'push' | 'replace'): Late {
       const { setSide } = tabs!, here = tabOwner();
       return { name: `host ${how} side ${side ? JSON.stringify(screenOf(side)) : 'closed'}`,
-        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ side, opens: true, how }) },
+        attempt: { owns: () => here() && !board() && (side !== null || currentSides().length > 0), guarded: true, next: () => {
+          const firstId = currentSides()[0]?.id ?? null;
+          if (side === null) return { sideChange: { kind: 'remove', id: firstId ?? '' }, how };
+          return { sideChange: { kind: 'insert', over: firstId, side, fallbackId: firstId === null ? 'side' : model.nextRandomId() }, opens: how === 'push', how };
+        } },
         call: onWritten => setSide(side && screenOf(side), { replace: how === 'replace', onWritten }) };
     },
-    activate(tab: string, content: Content | null, side: Side | null): Late {
+    /** Context-level close of any side id. */
+    closeSide(id: string, how: 'push' | 'replace'): Late {
+      const api = mainTabsApi!, key = tabs!.screenKey, here = tabOwner();
+      return { name: `close side ${how} ${id}`,
+        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({ sideChange: { kind: 'remove', id }, how }) },
+        call: onWritten => api.writeSide(key, { do: 'close', id }, { kind: 'navigate', replace: how === 'replace', onWritten, opens: false }) };
+    },
+    /** Context-level open at the end (`over: null`) or over a named id. */
+    openSide(over: string | null, side: Side, how: 'push' | 'replace'): Late {
+      const api = mainTabsApi!, key = tabs!.screenKey, here = tabOwner();
+      return { name: `open side ${how} ${over ? `over ${over}` : 'at end'} ${JSON.stringify(screenOf(side))}`,
+        attempt: { owns: () => here() && !board(), guarded: true, next: () => ({
+          sideChange: { kind: 'insert', over, side, fallbackId: currentSides().length === 0 ? 'side' : model.nextRandomId() },
+          opens: how === 'push', how,
+        }) },
+        call: onWritten => api.writeSide(key, { do: 'open', over, screen: screenOf(side) }, { kind: 'navigate', replace: how === 'replace', onWritten, opens: how === 'push' }) };
+    },
+    activate(tab: string, content: Content | null, sideList: SideListPair, tag = ''): Late {
       const { activate } = tabs!, href = content ? hrefOf(content) : left().url, here = model.shown().first;
-      return { name: `activate ${tab} ${href} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: awayTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, side, how: 'push' }) },
-        call: onWritten => activate(tab, href, side ? [screenOf(side)] : [], { onWritten }) };
+      return { name: `activate${tag ? ` ${tag}` : ''} ${tab} ${href} beside ${sideList.label}`,
+        attempt: { owns: awayTab(tab), guarded: true, next: () => ({ first: content ?? atAddress(here), linkedFrom: content ? here : undefined, tab, sides: sideList.model, how: 'push' }) },
+        call: onWritten => activate(tab, href, sideList.kernel, { onWritten }) };
     },
     /** Closing the shown tab gives its entry to another one. */
-    close(tab: string, content: Content, side: Side | null): Late {
+    close(tab: string, content: Content, sideList: SideListPair): Late {
       const { activate } = tabs!, linkedFrom = model.shown().first;
-      return { name: `activate in place ${tab} ${hrefOf(content)} beside ${side?.menu ?? 'nothing'}`,
-        attempt: { owns: awayTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, side, how: 'replace' }) },
-        call: onWritten => activate(tab, hrefOf(content), side ? [screenOf(side)] : [], { replace: true, onWritten }) };
+      return { name: `activate in place ${tab} ${hrefOf(content)} beside ${sideList.label}`,
+        attempt: { owns: awayTab(tab), guarded: true, closes: true, next: () => ({ first: content, linkedFrom, tab, sides: sideList.model, how: 'replace' }) },
+        call: onWritten => activate(tab, hrefOf(content), sideList.kernel, { replace: true, onWritten }) };
     },
     open(tab: string, content: Content): Late {
       const { open } = tabs!, linkedFrom = model.shown().first;
       return { name: `activate anew ${tab} ${hrefOf(content)}`,
-        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content, linkedFrom, tab, side: null, arrives: true, how: 'push' }) },
+        attempt: { owns: otherTab(tab), guarded: true, next: () => ({ first: content, linkedFrom, tab, sides: [], arrives: true, how: 'push' }) },
         call: onWritten => open(tab, hrefOf(content), { onWritten }) };
     },
   };
@@ -195,31 +293,45 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     return { expected, made: made!, written: onWritten.mock.calls.length };
   }
   const moveOf = (late: Late): Move => ({ name: late.name, run: () => make(late) });
-  const menusLeft = ['select', 'second', 'hiding', 'timed', 'board', 'detail'] as const;
-  const menusSide = ['select', 'second', 'hiding', 'timed'] as const;
   const leftTarget = () => contentOf(pick(menusLeft.filter(menu => menu !== 'detail' || !['board', 'detail'].includes(model.shown().first.menu))));
   /** The first screen's address again. */
   const sameAgain = () => (board() ? contentOf('second') : null);
-  const activation = () => writes.activate(pick(['a', 'b', 'c']), pick([sameAgain, sameAgain, () => contentOf(pick(['select', 'timed', 'board']))])(), below(2) ? null : sideFor(pick(menusSide)));
+  const activation = () => writes.activate(pick(['a', 'b', 'c']), pick([sameAgain, sameAgain, () => contentOf(pick(['select', 'timed', 'board']))])(), sideListFor());
+  const reorderTargets = () => [...lastMultiByTab.entries()].filter(([tab]) => tab !== model.shown().tab || board());
+  const reorderActivation = () => {
+    const [tab, saved] = pick(reorderTargets());
+    const rotatedModel = [...saved.modelSides.slice(1), saved.modelSides[0]!];
+    const rotatedKernel = [...saved.kernelSides.slice(1), saved.kernelSides[0]!];
+    return writes.activate(tab, saved.first, {
+      model: rotatedModel,
+      kernel: rotatedKernel,
+      label: rotatedModel.map(slot => `${slot.id}:${slot.side.menu}`).join(','),
+    }, 'reorder');
+  };
 
   type Effect = { name: string; effect: () => void; call: () => void };
   const effectOf = ({ name, attempt, call }: Late): Effect => ({ name, effect: () => { model.attempt(attempt); }, call: () => { call(() => {}); } });
-  /** Closes the side screen in place and opens the same menu there again: another screen, though a stamp names the same menu. */
-  function reopen(): Effect {
-    const { menu } = model.shown().side!, steps = [null, sideFor(menu)].map(side => effectOf(writes.host(side, 'replace')));
+  /** Closes a side screen in place and opens the same menu again: another screen, though a stamp may name the same menu and id. */
+  function reopen(id: string): Effect {
+    const { menu } = currentSides().find(slot => slot.id === id)!.side;
+    const steps = [writes.closeSide(id, 'replace'), writes.openSide(null, sideFor(menu), 'replace')].map(effectOf);
     return { name: steps.map(({ name }) => name).join(', then '), effect: () => { for (const { effect } of steps) effect(); }, call: () => { for (const { call } of steps) flushSync(call); } };
   }
 
   /** What a host does between allowing a move and its write, or a page write in its last check. */
-  function callbackOf(): Callback {
+  function callbackOf(subjectId?: string): Callback {
+    const neighbours = otherSides(subjectId);
     const nested = pick<() => Effect | null>([
       () => null,
-      () => effectOf(writes.activate('c', contentOf('second'), sideFor('second'))),
+      () => { const s = sideFor('second'); return effectOf(writes.activate('c', contentOf('second'), { model: [{ side: s }], kernel: [screenOf(s)], label: 'auto:second' })); },
       () => (board() ? null : effectOf(writes.host(sideFor(pick(menusSide)), 'push'))),
       () => (board() ? null : effectOf(writes.leftPage('q', value(), pick(['push', 'replace'])))),
       () => effectOf(writes.leftGo(contentOf(pick(['second', 'hiding'])), undefined, 'replace')),
-      () => (beside() ? effectOf(writes.sidePage('q', value(), pick(['push', 'replace']))) : null),
-      () => (beside() ? reopen() : null),
+      () => (beside() ? effectOf(writes.sidePage(pickSideId(), 'q', value(), pick(['push', 'replace']))) : null),
+      () => (beside() ? reopen(subjectId ?? pickSideId()) : null),
+      () => (neighbours.length > 0 ? effectOf(writes.closeSide(pick(neighbours).id, pick(['push', 'replace']))) : null),
+      () => (!board() && currentSides().length < 3 ? effectOf(writes.openSide(null, sideFor(pick(menusSide)), pick(['push', 'replace']))) : null),
+      () => (neighbours.length > 0 ? effectOf(writes.sidePage(pick(neighbours).id, 'q', value(), pick(['push', 'replace']))) : null),
     ])();
     if (!nested) return { name: 'refuses', effect: () => false, call: () => false };
     const { name, effect, call } = nested;
@@ -245,24 +357,30 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   type Choice = [weight: number, applies: () => unknown, move: () => Move];
   const pageLeft = () => !board();
   const tabbed = () => mainTabs && only !== 'first';
-  const beside = () => tabbed() && model.shown().side !== null;
+  const beside = () => tabbed() && currentSides().length > 0;
   const choices: Choice[] = [
     [3, pageLeft, () => moveOf(writes.leftPage(pick(['q', 't']), value(), 'push'))],
     [2, pageLeft, () => moveOf(writes.leftPage(pick(['q', 't']), value(), 'replace', { preserve: below(2) === 0 }))],
     [5, () => model.shown().first.menu === 'select', () => moveOf(writes.leftPage('pick', value(), 'push', { select: true }))],
     [4, () => true, () => moveOf(writes.leftGo(leftTarget()))],
-    [1, () => tabbed() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftGo(leftTarget(), callbackOf()))],
-    [5, () => tabbed() && !board(), () => moveOf(writes.host(sideFor(pick(menusSide)), pick(['push', 'push', 'replace'])))],
+    [1, () => tabbed() && !hasAnyDraft(), () => moveOf(writes.leftGo(leftTarget(), callbackOf()))],
+    // Keep one side screen common through the public first-slot `setSide`, alongside multi-side open/close.
+    [4, () => tabbed() && !board(), () => moveOf(writes.host(sideFor(pick(menusSide)), pick(['push', 'push', 'replace'])))],
     [2, beside, () => moveOf(writes.host(null, pick(['push', 'replace'])))],
-    [3, beside, () => moveOf(writes.sidePage(pick(['q', 't']), value(), 'push'))],
-    [3, beside, () => moveOf(writes.sidePage(pick(['q', 't']), value(), 'replace'))],
-    [2, beside, () => moveOf(writes.sideScope(pick(['S1', 'S2'])))],
-    [3, beside, () => moveOf(writes.sideGo(contentOf(pick(menusSide))))],
-    [1, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sideGo(contentOf(pick(menusSide)), callbackOf()))],
-    [2, () => tabbed() && !board() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.leftPage('q', value(), pick(['push', 'replace']), { check: callbackOf() }))],
-    [2, () => beside() && !model.drafts().left && !model.drafts().right, () => moveOf(writes.sidePage('q', value(), pick(['push', 'replace']), callbackOf()))],
+    [3, () => tabbed() && !board() && currentSides().length < 3, () => moveOf(writes.openSide(null, sideFor(pick(menusSide)), pick(['push', 'push', 'replace'])))],
+    [2, beside, () => moveOf(writes.openSide(pickSideTarget(), sideFor(pick(menusSide)), pick(['push', 'replace'])))],
+    [3, beside, () => moveOf(writes.closeSide(pickSideId(), pick(['push', 'replace'])))],
+    [4, () => tabbed() && !board() && dirtySideIds().length > 0, () => moveOf(writes.closeSide(pick(dirtySideIds()), 'push'))],
+    [4, beside, () => moveOf(writes.sidePage(pickSideId(), pick(['q', 't']), value(), 'push'))],
+    [3, beside, () => moveOf(writes.sidePage(pickSideId(), pick(['q', 't']), value(), 'replace'))],
+    [2, beside, () => moveOf(writes.sideScope(pickSideId(), pick(['S1', 'S2'])))],
+    [3, beside, () => moveOf(writes.sideGo(pickSideId(), contentOf(pick(menusSide))))],
+    [1, () => beside() && !hasAnyDraft(), () => { const id = pickSideId(); return moveOf(writes.sideGo(id, contentOf(pick(menusSide)), callbackOf(id))); }],
+    [2, () => tabbed() && !board() && !hasAnyDraft(), () => moveOf(writes.leftPage('q', value(), pick(['push', 'replace']), { check: callbackOf() }))],
+    [2, () => beside() && !hasAnyDraft(), () => { const id = pickSideId(); return moveOf(writes.sidePage(id, 'q', value(), pick(['push', 'replace']), callbackOf(id))); }],
     [3, tabbed, () => moveOf(activation())],
-    [2, tabbed, () => moveOf(writes.close(pick(['a', 'b', 'c']), contentOf(pick(['select', 'second', 'hiding', 'timed', 'board'])), below(2) ? null : sideFor(pick(menusSide))))],
+    [2, () => tabbed() && reorderTargets().length > 0, () => moveOf(reorderActivation())],
+    [2, tabbed, () => moveOf(writes.close(pick(['a', 'b', 'c']), contentOf(pick(['select', 'second', 'hiding', 'timed', 'board'])), sideListFor()))],
     [3, tabbed, () => moveOf(writes.open(`n${++counter}`, leftTarget()))],
     [9, () => model.size() > 1, () => {
       const delta = pick([-1, -1, -1, 1, 1, -2, 2, -3, 3].filter(by => model.cursor() + by >= 0 && model.cursor() + by < model.size()));
@@ -285,9 +403,12 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const next = model.who() === 'user' ? 'other' : 'user';
       act(() => { session = sessions[next]; for (const listener of [...listeners]) listener(); });
       model.become(next);
+      lastMultiByTab.clear();
     } })],
-    [4, () => true, () => {
-      const at = beside() ? pick(['left', 'right', 'right'] as const) : 'left', text = `draft ${++counter}`, watches = below(2) === 0;
+    [5, () => true, () => {
+      const sideIds = currentSides().map(slot => slot.id);
+      const at = sideIds.length > 0 ? pick(['left', ...sideIds, ...sideIds]) : 'left';
+      const text = `draft ${++counter}`, watches = below(2) === 0;
       return { name: `${at} draft${watches ? ' watching the address' : ''}`, run: () => { act(() => shown[at]!.setDraft({ value: text, watches })); model.draft(at, text, watches); } };
     }],
     [2, () => !model.entry().fragment, () => ({ name: 'fragment', run: () => {
@@ -295,29 +416,53 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       window.history.replaceState(state, '', `${href}#section`);
       model.fragment('#section');
     } })],
-    [3, () => true, () => ({ name: 'keep a writer', run: () => {
+    [4, () => true, () => ({ name: 'keep a writer', run: () => {
+      const id = beside() ? pickSideId() : null;
       late.push(pick<() => Late>([
         ...(pageLeft() ? [() => writes.leftPage('q', value(), 'push')] : []),
-        ...(tabbed() ? [() => writes.leftGo(contentOf('second')), () => writes.host(sideFor('second'), 'push')] : []),
-        ...(beside() ? [() => writes.sidePage('q', value(), 'push'), () => writes.sideGo(contentOf('hiding'))] : []),
+        ...(tabbed() ? [() => writes.leftGo(contentOf('second')), () => writes.host(sideFor('second'), 'push'), () => writes.openSide(null, sideFor(pick(menusSide)), 'push')] : []),
+        ...(id ? [
+          () => writes.sidePage(id, 'q', value(), 'push'),
+          () => writes.sideGo(id, contentOf('hiding')),
+          () => writes.sideScope(id, pick(['S1', 'S2'])),
+          () => writes.closeSide(id, 'push'),
+          () => writes.openSide(id, sideFor(pick(menusSide)), 'push'),
+        ] : []),
         ...(board() && !tabbed() ? [() => writes.leftGo(contentOf('second'))] : []),
       ])());
     } })],
-    [4, () => late.length, () => { const kept = pick(late); return { name: `late ${kept.name}`, run: () => make(kept) }; }],
+    [5, () => late.length, () => { const kept = pick(late); return { name: `late ${kept.name}`, run: () => make(kept) }; }],
   ];
 
   /** What the last screen that is asked does as it drops its input. It only writes where nobody else would be asked. */
   function discardOf(): Effect | null {
     const asked = model.held()!.blockers;
-    if ((['left', 'right'] as const).some(at => model.drafts()[at] && !asked.includes(at))) return null;
-    return pick<() => Effect | null>([
+    const askedSide = asked.find(at => at !== 'left');
+    const cleanNeighbours = otherSides(askedSide).filter(slot => !model.drafts()[slot.id]);
+    const unaskedDraft = Object.keys(model.drafts()).some(at => model.drafts()[at] && !asked.includes(at));
+    const options: (() => Effect | null)[] = [
       () => null,
-      () => (board() ? null : effectOf(writes.leftPage('q', value(), pick(['push', 'replace'])))),
-      () => effectOf(writes.leftGo(contentOf('hiding'), undefined, 'replace')),
-      () => (beside() ? effectOf(writes.sidePage('q', value(), pick(['push', 'replace']))) : null),
-      () => (beside() ? reopen() : null),
-      () => (tabbed() ? effectOf(writes.activate('c', contentOf('second'), null)) : null),
-    ])();
+      ...(cleanNeighbours.length > 0 ? [
+        () => effectOf(writes.closeSide(pick(cleanNeighbours).id, 'replace')),
+        () => effectOf(writes.sidePage(pick(cleanNeighbours).id, 'q', value(), 'replace')),
+      ] : []),
+      ...(!board() && tabbed() && currentSides().length < 3 ? [
+        () => effectOf(writes.openSide(null, sideFor(pick(menusSide)), 'replace')),
+      ] : []),
+      ...(unaskedDraft ? [] : [
+        ...(!board() ? [() => effectOf(writes.leftPage('q', value(), pick(['push', 'replace'])))] : []),
+        () => effectOf(writes.leftGo(contentOf('hiding'), undefined, 'replace')),
+        ...(beside() ? [
+          () => effectOf(writes.sidePage(pickSideId(), 'q', value(), pick(['push', 'replace']))),
+          () => reopen(askedSide && currentSides().some(slot => slot.id === askedSide) ? askedSide : pickSideId()),
+        ] : []),
+        ...(askedSide && currentSides().some(slot => slot.id === askedSide) ? [
+          () => effectOf(writes.closeSide(askedSide, pick(['push', 'replace']))),
+        ] : []),
+        ...(tabbed() ? [() => effectOf(writes.activate('c', contentOf('second'), { model: [], kernel: [], label: 'nothing' }))] : []),
+      ]),
+    ];
+    return pick(options)();
   }
   const answers: Choice[] = [
     [5, () => true, () => {
@@ -332,27 +477,60 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       } };
     }],
     [3, () => true, () => ({ name: 'cancel', run: () => { act(() => leave!.cancel()); model.cancel(); } })],
-    [1, beside, () => moveOf(writes.sidePage('t', value(), 'replace'))],
+    [1, beside, () => moveOf(writes.sidePage(pickSideId(), 't', value(), 'replace'))],
   ];
 
-  const observe = () => ({
-    url: left().url.split('?')[0], q: left().pageParam('q'), t: left().pageParam('t'), pick: left().pageParam('pick'), returns: left().pageParam('returnTo'),
-    period: left().global.from !== null, recorded: left().returnOrigin().recorded === true,
-    address: window.location.pathname, fragment: window.location.hash, position: browser.cursor(), length: browser.stack.length,
-    tab: tabs?.screenKey ?? '', window: left().settingsOpen,
-    side: shown.right ? { menu: right().route?.menu.id, q: right().pageParam('q'), t: right().pageParam('t'), scope: right().global.scopeId, period: right().global.from !== null } : null,
-    drafts: { left: shown.left!.draft.value, right: shown.right?.draft.value ?? '' }, asks: leave !== null,
-  });
+  /** Binds any placeholder id the model minted for a Kernel-chosen random id, checking it is non-empty and new to the entry. */
+  function bindNewSideIds() {
+    const modelSides = model.shown().sides;
+    const kernelSides = tabs?.sides ?? [];
+    if (modelSides.length !== kernelSides.length) return;
+    const taken = new Set(modelSides.filter(slot => !model.isPendingId(slot.id)).map(slot => slot.id));
+    for (let i = 0; i < modelSides.length; i++) {
+      const mId = modelSides[i]!.id;
+      const kId = kernelSides[i]!.id;
+      if (!model.isPendingId(mId)) continue;
+      expect(kId, 'Kernel-minted side id is non-empty').not.toBe('');
+      expect(taken.has(kId), `Kernel-minted side id ${kId} is not already in the entry`).toBe(false);
+      taken.add(kId);
+      model.bindSideId(mId, kId);
+    }
+  }
+
+  const observe = () => {
+    const sideList = tabs?.sides ?? [];
+    return {
+      url: left().url.split('?')[0], q: left().pageParam('q'), t: left().pageParam('t'), pick: left().pageParam('pick'), returns: left().pageParam('returnTo'),
+      period: left().global.from !== null, recorded: left().returnOrigin().recorded === true,
+      address: window.location.pathname, fragment: window.location.hash, position: browser.cursor(), length: browser.stack.length,
+      tab: tabs?.screenKey ?? '', window: left().settingsOpen,
+      sides: sideList.map(({ id }) => {
+        const p = shown[id]!.platform;
+        return { id, menu: p.route?.menu.id, q: p.pageParam('q'), t: p.pageParam('t'), scope: p.global.scopeId, period: p.global.from !== null };
+      }),
+      drafts: Object.fromEntries([
+        ['left', shown.left!.draft.value],
+        ...sideList.map(({ id }) => [id, shown[id]?.draft.value ?? ''] as const),
+      ]),
+      asks: leave !== null,
+      goneDrawn,
+    };
+  };
   function expectation(): ReturnType<typeof observe> {
-    const { first, side, tab } = model.shown();
+    const { first, sides, tab } = model.shown();
     const of = ({ pairs }: Content, key: string) => pairs.find(([name]) => name === key)?.[1] ?? null;
     const path = first.menu === 'board' ? '/board' : `/mars/${first.menu}`;
     return {
       url: path, q: of(first, 'q'), t: of(first, 't'), pick: of(first, 'pick'), returns: of(first, 'returnTo'), period: first.menu === 'timed', recorded: model.recorded(),
       address: base + path, fragment: model.entry().fragment, position: model.cursor(), length: model.size(),
       tab: tab === model.home() ? '' : tab, window: model.entry().window !== undefined,
-      side: side && { menu: side.menu, q: of(side, 'q'), t: of(side, 't'), scope: side.scope, period: side.menu === 'timed' },
-      drafts: { left: model.drafts().left?.value ?? '', right: model.drafts().right?.value ?? '' }, asks: model.held() !== null,
+      sides: sides.map(({ id, side }) => ({ id, menu: side.menu, q: of(side, 'q'), t: of(side, 't'), scope: side.scope, period: side.menu === 'timed' })),
+      drafts: Object.fromEntries([
+        ['left', model.drafts().left?.value ?? ''],
+        ...sides.map(({ id }) => [id, model.drafts()[id]?.value ?? ''] as const),
+      ]),
+      asks: model.held() !== null,
+      goneDrawn: false,
     };
   }
   /** Entries that say the same step show the same first screen, whatever window is over it. Without tabs a position is one too, unless the entry names another. */
@@ -383,7 +561,8 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     played.push(refused ? `${move.name} (the browser refuses the next ${refused})` : move.name);
     if (refused && move.name !== 'undo') { model.refuse(refused); if (refused === 'push') browser.failNextPush(); else browser.failNextGo(); }
     else if (refused === 'go') { model.refuse('go'); browser.failNextGo(); }
-    const visited = left().visit, visitBefore = model.visit(), sided = /^(late )?(side|host)(?!.*(left page|left go|activate))/.test(move.name), arrivedBefore = arrived, arrivalBefore = model.arrival();
+    const visited = left().visit, visitBefore = model.visit(), sided = /^(late )?(side|host|close side|open side)(?!.*(left page|left go|activate))/.test(move.name), arrivedBefore = arrived, arrivalBefore = model.arrival();
+    const prevTab = model.shown().tab, prevWho = model.who(), prevKernelSides = new Map((tabs?.sides ?? []).map(item => [item.id, item]));
     model.begin();
     act(() => { left().pageNavigation.requestReturn(left().url); });
     let result: ReturnType<Move['run']> | undefined;
@@ -395,8 +574,16 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
     browser.flush();
     const where = `seed ${seed} at ${mode}, tabs ${mainTabs ? 'on' : 'off'}:\n${played.map((name, i) => `${i + 1}. ${name}`).join('\n')}\n`;
     try {
+      bindNewSideIds();
       const seen = observe();
       expect(seen).toEqual(expectation());
+      if (mainTabs && move.name !== 'reload' && model.who() === prevWho && model.shown().tab === prevTab) {
+        for (const item of tabs!.sides) {
+          if (model.sideStayed(item.id)) {
+            expect(item.screen, `unchanged side ${item.id} keeps its screen object`).toBe(prevKernelSides.get(item.id)!.screen);
+          }
+        }
+      }
       checkSteps();
       if (result && !threw) {
         const landed = result.expected === 'landed';
@@ -408,6 +595,9 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       const focus = left().pageNavigation.consume(left().pathname);
       ahead = model.firstStayed() && (ahead || threw);
       if (sided && !ahead && !refused && model.firstStayed()) expect(focus, 'the focus request').toBe('return');
+      if (mainTabs && !board() && model.shown().sides.length >= 2) {
+        lastMultiByTab.set(model.shown().tab, { first: atAddress(model.shown().first), modelSides: model.shown().sides, kernelSides: tabs!.sides });
+      }
       trace.push({ ...seen, address: null });
     } catch (error) {
       (error as Error).message = where + (error as Error).message;
@@ -425,7 +615,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
 });
-afterEach(() => { cleanup(); tabs = null; leave = null; arrived = null; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); clearShown(); tabs = null; mainTabsApi = null; leave = null; arrived = null; goneDrawn = false; vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 /** More of them, for a change of the rules: raise the length for one local run. A failure prints its seed, mode and moves. */
 const seeds = Array.from({ length: 24 }, (_, i) => 45230 + i);
