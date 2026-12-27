@@ -14,6 +14,7 @@ import { PermissionRequestsScreen } from '@/features/home/permission-requests/Pe
 import { useSurveyBuilderController } from '@/features/surveys/components/builder/hooks/useSurveyBuilderController';
 import type { Survey } from '@/features/surveys/types';
 import { useTriageCommand } from '@/features/voc/hooks/useTriageCommand';
+import { useTriageOwnWrites } from '@/features/voc/hooks/useTriageOwnWrites';
 import { useVocCreateMutation } from '@/features/voc/hooks/useVocCreateMutation';
 import { apiClient } from '@/lib/api/client';
 import { fetchNavCounts } from '@/lib/api/nav';
@@ -1071,7 +1072,8 @@ describe('a feature 401 of an earlier sign-in (#4342)', () => {
 
     const VOC_ID = '22222222-2222-4222-8222-222222222222';
     function TriageScreen() {
-      const command = useTriageCommand({ voc: { id: VOC_ID, triage_state: 'untriaged', severity: null, owner_user_id: null, owner_team_id: null, analytics_area_id: null, updated_at: 'rev-1' } as never });
+      const ownWrites = useTriageOwnWrites();
+      const command = useTriageCommand({ ownWrites, voc: { id: VOC_ID, triage_state: 'untriaged', severity: null, owner_user_id: null, owner_team_id: null, analytics_area_id: null, updated_at: 'rev-1' } as never });
       return (
         <>
           <input aria-label="Draft" />

@@ -7,9 +7,11 @@ import { vocFollowUpStateSchema } from './follow-up-state.js';
 import { reporterFacingStatusEnumSchema, severityEnumSchema, vocListItemSchema } from './list-item.js';
 import { vocScreenContextSchema } from './screen-context.js';
 
-// Postponement is a list-only projection; preserve the existing detail read surface.
+// Triage readers (voc.read ∩ voc.triage) receive review_postponed_at (ISO timestamp or null);
+// other readers and older servers omit the key.
 const vocDetailBaseSchema = vocListItemSchema.omit({ review_postponed_at: true });
 export const vocDetailEnvelopeSchema = vocDetailBaseSchema.extend({
+  review_postponed_at: z.string().datetime().nullable().optional(),
   follow_up: vocFollowUpStateSchema.optional(),
   // Screen context captured at filing (#4694). Internal detail only (reporter and staff with voc.read);
   // null on legacy rows or VOCs filed without screen context. Never on public/summary/list responses.
