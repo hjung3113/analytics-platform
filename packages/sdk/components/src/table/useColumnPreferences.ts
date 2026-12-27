@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import type { ColumnPinningState, ColumnSizingState, OnChangeFn, VisibilityState } from '@tanstack/react-table';
 import { writeLocalStorage } from '@ap/ui';
 import type { JsonValue } from '@ap/contracts';
@@ -182,6 +182,94 @@ export function editSlot(slot: PreferenceSlot, edit: PreferenceEdit, editsGroups
   return { ...edited, value: applyEdit(slot.value, patch), preReadPatches: [...(slot.preReadPatches ?? []), patch] };
 }
 
+type ColumnStore = {
+  readonly owner: SlotOwner;
+  snapshot: () => PreferenceSlot;
+  subscribe: (listener: () => void) => () => void;
+  edit: (edit: PreferenceEdit, mode: 'now' | 'later', editsGroups?: boolean) => void;
+  arrive: (stored: JsonValue | undefined, fallback: Preferences) => void;
+  flush: () => void;
+  flushNow: () => void;
+};
+
+/**
+ * One store per owner (controller, localKey, preview) holds the current slot, pending write and timer.
+ * Handlers close over the store rather than a rendered value, so old-render drags always apply to the
+ * latest value of their own owner.
+ */
+function createColumnStore(
+  owner: SlotOwner,
+  writeKey: string,
+  initialValue: Preferences,
+  fallback: Preferences,
+): ColumnStore {
+  let slot = openSlot(owner, initialValue);
+  let pending: 'now' | 'later' | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let latestFallback = fallback;
+  const listeners = new Set<() => void>();
+
+  const notify = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const flush = () => {
+    const next = pending;
+    pending = null;
+    clearTimer();
+    if (!next) return;
+    const { value, preReadPatches } = slot;
+    if (owner.controller) {
+      if (preReadPatches && owner.controller.updateTable) {
+        owner.controller.updateTable(writeKey, current =>
+          applyEdits(sanitize(current as Parameters<typeof sanitize>[0] ?? null, latestFallback), preReadPatches) as unknown as JsonValue);
+      } else {
+        owner.controller.setTable(writeKey, value as unknown as JsonValue);
+      }
+    } else {
+      writeLocalStorage(writeKey, JSON.stringify(value));
+    }
+  };
+
+  return {
+    owner,
+    snapshot: () => slot,
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    edit: (edit, mode, editsGroups = false) => {
+      if (owner.preview) return;
+      const next = editSlot(slot, edit, editsGroups);
+      if (next === slot) return;
+      slot = next;
+      pending = mode;
+      clearTimer();
+      // `now` is sent after the commit (`flushNow`); its timer serves a handler whose component no longer renders.
+      timer = setTimeout(flush, mode === 'later' ? 300 : 0);
+      notify();
+    },
+    arrive: (stored, nextFallback) => {
+      latestFallback = nextFallback;
+      const adopted = adoptStored(slot, stored, nextFallback);
+      if (adopted === slot) return;
+      slot = adopted;
+      notify();
+    },
+    flush,
+    flushNow: () => {
+      if (pending === 'now') flush();
+    },
+  };
+}
+
 /**
  * Column visibility, width and left-pin preferences per `preferenceKey` (§15, ADR-0024): in the browser, or — when the Kernel
  * carries the server preference seam (ADR-0098) — on the server under a hashed table key, shown from the server only.
@@ -191,23 +279,28 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   const fallback = useMemo(() => initialLeft.length ? { ...defaults, pinning: { left: uniqueLeftPins(initialLeft), right: [] } } : defaults, [initialLeft]);
   const localKey = browserPreferenceKey('columns', useHostPlatformSelectorOptional(platform => platform.session.user.id) ?? undefined, preferenceKey);
   const controller = usePreferenceController();
-  const readSlot = () => openSlot(
+  const makeStore = () => createColumnStore(
     { controller, localKey, preview },
+    controller ? preferenceKey : localKey,
     controller ? fallback : readPreferences(localKey, preview ? undefined : preferenceKey, fallback),
+    fallback,
   );
-  // Render and edits replace the slot, and the hash effect replaces the hash record. Neither uses functional updates.
-  const [slot, setSlot] = useState(readSlot);
+  const [store, setStore] = useState(makeStore);
   const [tableKey, setTableKey] = useState<{ controller: PreferenceController; rawKey: string; hash: string | null } | null>(null);
   const watchedKey = tableKey?.controller === controller && tableKey?.rawKey === preferenceKey ? tableKey.hash : null;
   const controllerState = usePreferenceState(controller, watchedKey === null ? [] : [watchedKey]);
-  // The controller and local key own the slot. The raw key identifies the server hash record.
-  if (slot.owner.controller !== controller || slot.owner.localKey !== localKey || slot.owner.preview !== preview) {
-    setSlot(readSlot());
-  } else if (controller && controllerState.status === 'ready' && tableKey?.controller === controller && tableKey.rawKey === preferenceKey && tableKey.hash !== null) {
-    const adopted = adoptStored(slot, controller.get(tableKey.hash), fallback);
-    if (adopted !== slot) setSlot(adopted);
-  }
-  const preferences = slot.value;
+  // The controller, local key and preview flag own the store. The raw key identifies the server hash record.
+  const ownerMismatch =
+    store.owner.controller !== controller ||
+    store.owner.localKey !== localKey ||
+    store.owner.preview !== preview;
+  if (ownerMismatch) setStore(makeStore());
+  const snapshot = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  const storedReady = !ownerMismatch && controller !== null && controllerState.status === 'ready' && watchedKey !== null;
+  const storedValue = storedReady ? controller.get(watchedKey) : undefined;
+  const shownSlot = storedReady ? adoptStored(snapshot, storedValue, fallback) : snapshot;
+  const preferences = shownSlot.value;
+
   // The hash is computed outside render; WebCrypto answers asynchronously.
   useEffect(() => {
     if (!controller) return;
@@ -217,77 +310,42 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
     });
     return () => { live = false; };
   }, [controller, preferenceKey]);
+
+  // Render only shows the adopted value; the store takes it at the commit, so a dropped render changes nothing.
+  useLayoutEffect(() => {
+    if (storedReady) store.arrive(storedValue, fallback);
+  }, [store, storedReady, storedValue, fallback]);
+
   // Writes follow user changes only (#823): nothing on mount; a column width drag reports every move and is written
   // 300 ms after its last change, or on pagehide/unmount; visibility, pin and reset are written at once. Memory-only when storage refuses.
-  // The pending write remembers the controller (account generation) it was made under; a later generation never receives it.
-  const pending = useRef<{
-    key: string;
-    /** The slot after the gesture; its patches are the write until the first read arrives. */
-    slot: PreferenceSlot;
-    controller: PreferenceController | null;
-    mode: 'now' | 'later';
-    /** When a delayed write is due, counted from the last gesture. */
-    dueAt: number;
-    fallback: Preferences;
-  } | null>(null);
-  const flush = useCallback(() => {
-    const next = pending.current;
-    pending.current = null;
-    if (!next) return;
-    const { value, preReadPatches } = next.slot;
-    if (next.controller) {
-      if (preReadPatches && next.controller.updateTable) {
-        next.controller.updateTable(next.key, current =>
-          applyEdits(sanitize(current as Parameters<typeof sanitize>[0] ?? null, next.fallback), preReadPatches) as unknown as JsonValue);
-      } else next.controller.setTable(next.key, value as unknown as JsonValue);
-    } else writeLocalStorage(next.key, JSON.stringify(value));
-  }, []);
   useEffect(() => {
-    const intent = pending.current;
-    if (!intent) return;
-    // Flush the captured original intent at a boundary; reset state never becomes a new owner's write.
-    if (intent.key !== (controller ? preferenceKey : localKey) || intent.controller !== controller || intent.mode === 'now') {
-      flush();
-      return;
-    }
-    // The first read arrived while the write waited: the slot now holds the stored value with the patches on it.
-    if (intent.slot.baseline !== slot.baseline) intent.slot = slot;
-    const remaining = Math.max(0, intent.dueAt - Date.now());
-    const timer = setTimeout(flush, remaining);
-    return () => clearTimeout(timer);
-  }, [slot, preferenceKey, localKey, controller, flush]);
+    store.flushNow();
+  }, [store, snapshot]);
+
   useEffect(() => {
-    window.addEventListener('pagehide', flush);
-    return () => { window.removeEventListener('pagehide', flush); flush(); };
-  }, [flush]);
-  // A saved-view intent stays in the slot until both the controller read and this table's hash/baseline are ready.
-  const groupsReady = !controller || (controllerState.status === 'ready' && slot.baseline !== null);
-  return useMemo(() => {
-    // Capture owner and value together in the event, before a batched identity change can reset state.
-    const updatePreferences = (edit: PreferenceEdit, mode: 'now' | 'later', editsGroups = false) => {
-      if (preview) return;
-      const key = controller ? preferenceKey : localKey;
-      const previous = pending.current;
-      const sameOwner = previous?.key === key && previous.controller === controller;
-      if (previous && !sameOwner) flush();
-      // A write made before the read must not bring back its partial value once the stored value has arrived.
-      const base = sameOwner && previous.slot.baseline === slot.baseline ? previous.slot : slot;
-      const edited = editSlot(base, edit, editsGroups);
-      if (edited === base) return;
-      pending.current = { key, slot: edited, controller, mode, dueAt: Date.now() + 300, fallback };
-      setSlot(edited);
+    const onPageHide = () => store.flush();
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      store.flush();
     };
-    const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
-    const onColumnVisibilityChange: OnChangeFn<VisibilityState> = u => updatePreferences(pr => ({ ...pr, visibility: typeof u === 'function' ? u(pr.visibility) : u }), 'now');
+  }, [store]);
+
+  // A saved-view intent stays in the slot until both the controller read and this table's hash/baseline are ready.
+  const groupsReady = !controller || (controllerState.status === 'ready' && shownSlot.baseline !== null);
+
+  const handlers = useMemo(() => {
+    const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => store.edit(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
+    const onColumnVisibilityChange: OnChangeFn<VisibilityState> = u => store.edit(pr => ({ ...pr, visibility: typeof u === 'function' ? u(pr.visibility) : u }), 'now');
     // Only the user's left pins are stored: the merged state carries the derived right pin of `_action`.
-    const onColumnPinningChange = (actionPinned: boolean): OnChangeFn<ColumnPinningState> => u => updatePreferences(pr => {
+    const onColumnPinningChange = (actionPinned: boolean): OnChangeFn<ColumnPinningState> => u => store.edit(pr => {
       const next = typeof u === 'function' ? u({ left: pr.pinning.left ?? [], right: actionPinned ? ['_action'] : [] }) : u;
       return { ...pr, pinning: { left: uniqueLeftPins((next.left ?? []).filter(id => id !== '_action')), right: [] } };
     }, 'now');
-    const onColumnOrderChange = (order: string[]) => updatePreferences(pr => ({ ...pr, order }), 'now');
+    const onColumnOrderChange = (order: string[]) => store.edit(pr => ({ ...pr, order }), 'now');
     /** Membership and its gathered order are one intent; width uses the same delayed write as column widths. */
     const onColumnGroupsChange = (update: (previous: Preferences) => { groups: StoredColumnGroups; order?: string[] } | null, mode: 'now' | 'later') => {
-      updatePreferences(pr => {
+      store.edit(pr => {
         const next = update(pr);
         return next === null ? pr : { ...pr, ...next };
       }, mode, true);
@@ -295,8 +353,15 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
     /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. When `keepGroups` is true (open view), personal groups are kept. */
     const resetPreferences = (options?: { keepGroups?: boolean }) => {
       const keepGroups = options?.keepGroups ?? false;
-      updatePreferences({ kind: 'reset', keepGroups, fallback }, 'now', !keepGroups);
+      store.edit({ kind: 'reset', keepGroups, fallback }, 'now', !keepGroups);
     };
-    return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, resetPreferences };
-  }, [controller, fallback, flush, groupsReady, localKey, preferenceKey, preferences, preview, slot]);
+    return { onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, resetPreferences };
+  }, [store, fallback]);
+
+  return useMemo(() => ({
+    preferences,
+    groupsReady,
+    groupsEdit: shownSlot.groupsEdit,
+    ...handlers,
+  }), [preferences, groupsReady, shownSlot.groupsEdit, handlers]);
 }

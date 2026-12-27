@@ -612,4 +612,24 @@ describe('personal column write before the first read', () => {
     expect(api.preferences).toMatchObject({ sizing: { a: 220, b: 100 }, groups: newGroups });
     expect(api.groupsEdit).toBeDefined();
   });
+
+  it('C8: a drag that began before the read keeps the other width still waiting when the read arrives', async () => {
+    const key = await hashKey('t1');
+    const two = { basis: 'B1', items: [{ id: 'A', label: 'A', members: ['a'], width: 100 }, { id: 'B', label: 'B', members: ['b'], width: 100 }] };
+    const f = fixture({ 'user-a': { [key]: { sizing: {}, visibility: { d: false }, pinning: { left: [], right: [] }, order: [], groups: storedGroups } } });
+    const release = f.holdRead('user-a');
+    render(tree(f, 't1'));
+    act(() => { api.onColumnGroupsChange(() => ({ groups: two }), 'later'); });
+    const resize = (id: string, width: number) => (from: typeof api.preferences) => ({ groups: { basis: 'B1', items: (from.groups?.items ?? []).map(item => (item.id === id ? { ...item, width } : item)) } });
+    // The pointer goes down on A here; its listener keeps this handler.
+    const dragA = api.onColumnGroupsChange;
+    act(() => { api.onColumnGroupsChange(resize('B', 150), 'later'); });
+    await act(async () => { release(); });
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+    act(() => { dragA(resize('A', 180), 'later'); });
+    const widths = [180, 150];
+    expect(api.preferences.groups?.items.map(item => (item as { width?: number }).width)).toEqual(widths);
+    await waitFor(() => expect((f.accounts['user-a']![key] as unknown as typeof api.preferences).groups?.items.map(item => (item as { width?: number }).width)).toEqual(widths));
+    expect(api.preferences.visibility).toEqual({ d: false });
+  });
 });
