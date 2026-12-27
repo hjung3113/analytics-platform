@@ -99,7 +99,7 @@ export const UNDOING: UndoRow[] = [
   ['a delete, the write is refused', { saved: 'x Daily a | y Trend c', tabs: '*a=x' }, { do: 'delete', id: 'x' }, { storage: 'refuses' }, 'failed', 'y Trend c', '*a'],
 ];
 
-export type OpenRow = [name: string, given: Given, id: string, write: 'none' | 'show' | 'full' | 'board', tabs: string, focus: 'caller' | 'title' | `card ${number}`];
+export type OpenRow = [name: string, given: Given, id: string, write: 'none' | 'show' | 'full' | 'removed', tabs: string, focus: 'caller' | 'title' | `card ${number}`];
 const TABS_20 = ['*a', ...Array.from({ length: 19 }, (_, i) => `m${i}`)].join('|');
 export const OPENING: OpenRow[] = [
   ['no open tab is linked', { saved: 'x Daily a+b@30', tabs: '*a+b@30|c' }, 'x', 'show', 'a+b@30|c|*a+b@30=x', 'card 3'],
@@ -113,11 +113,12 @@ export const OPENING: OpenRow[] = [
   ['a grouped sheet', { saved: 'x Daily a&b', tabs: '*c' }, 'x', 'show', 'c|*a+b=x', 'card 2'],
   ['a partly empty sheet', { saved: 'x Daily _+a@30', tabs: '*c' }, 'x', 'show', 'c|*a=x', 'card 2'],
   ['a sheet of four panes with two screens', { saved: 'x Daily _+a+b+_', tabs: '*c' }, 'x', 'show', 'c|*a+b=x', 'card 2'],
-  ['a sheet of three screens', { saved: 'x Daily a+b+c+_', tabs: '*c' }, 'x', 'board', '*c', 'caller'],
-  ['a sheet with a screen whose menu is gone', { saved: 'x Daily a+lost', tabs: '*c' }, 'x', 'board', '*c', 'caller'],
-  ['a sheet with such a screen, 20 tabs', { saved: 'x Daily lost', tabs: TABS_20 }, 'x', 'board', TABS_20, 'caller'],
-  ['a sheet with such a screen, an open tab is linked', { saved: 'x Daily a+lost', tabs: 'a=x|*c' }, 'x', 'board', 'a=x!|*c', 'caller'],
-  ['a sheet with such a screen, the shown tab is linked', { saved: 'x Daily a+lost', tabs: 'c|*a=x' }, 'x', 'board', 'c|*a=x!', 'caller'],
+  ['a sheet of three screens', { saved: 'x Daily a+b+c+_', tabs: '*c' }, 'x', 'show', 'c|*a+b+c=x', 'card 2'],
+  ['a sheet with a screen whose menu is gone', { saved: 'x Daily a+lost', tabs: '*c' }, 'x', 'show', 'c|*a+lost=x', 'card 2'],
+  ['a sheet whose first screen is one', { saved: 'x Daily lost+a+b', tabs: '*c' }, 'x', 'show', 'c|*a+lost+b=x', 'card 2'],
+  ['a sheet of such screens only, 20 tabs', { saved: 'x Daily lost', tabs: TABS_20 }, 'x', 'removed', TABS_20, 'caller'],
+  ['a sheet with such a screen, an open tab is linked', { saved: 'x Daily a+lost', tabs: 'a=x|*c' }, 'x', 'show', '*a=x!|c', 'card 1'],
+  ['a sheet with such a screen, the shown tab is linked', { saved: 'x Daily a+lost', tabs: 'c|*a=x' }, 'x', 'none', 'c|*a=x!', 'card 2'],
   ['the linked tab shows a screen whose menu is gone', { saved: 'x Daily a', tabs: 'lost=x|*c' }, 'x', 'show', 'lost|c|*a=x', 'card 3'],
   ['the linked tab has such a screen beside the first one', { saved: 'x Daily a', tabs: 'a+lost=x|*c' }, 'x', 'show', 'a+lost|c|*a=x', 'card 3'],
   ['a sheet without a screen', { saved: 'x Daily _', tabs: '*c' }, 'x', 'none', '*c', 'caller'],

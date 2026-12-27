@@ -414,12 +414,16 @@ export const resetTree = (board: Board, sheetId: string): Board => mapSheet(boar
  * splits the largest group along its longer side. At `MAX_GROUPS` groups it is a tab of the selected pane's group instead (`addPaneInGroup`), so no
  * fifth group appears. Selected unless `select` is false. Unchanged at `MAX_TABS` panes.
  */
-export function addPane(board: Board, sheetId: string, select = true): Board {
+export function addPane(board: Board, sheetId: string, select = true, options?: { id?: string; screen?: PaneScreen | null; inLargest?: boolean }): Board {
   return mapSheet(board, sheetId, s => {
     if (s.panes.length >= MAX_TABS) return s;
-    if (groupsOf(s.tree).length >= MAX_GROUPS) return withNewPaneInGroup(s, s.selectedPaneId, null, select);
     const ids = s.panes.map(p => p.id);
-    const slot = newSlot(new Set(ids));
+    if (options?.id && ids.includes(options.id)) return s;
+    if (groupsOf(s.tree).length >= MAX_GROUPS) {
+      const anchor = options?.inLargest ? largestGroup(effectiveTree(s)).group.active : s.selectedPaneId;
+      return withNewPaneInGroup(s, anchor, options?.screen ?? null, select, options?.id);
+    }
+    const slot: PaneSlot = options?.id ? { id: options.id, screen: options.screen ?? null, previous: null } : { ...newSlot(new Set(ids)), screen: options?.screen ?? null };
     let tree: LayoutNode;
     if (JSON.stringify(s.tree) === JSON.stringify(defaultTree(ids))) tree = defaultTree([...ids, slot.id]);
     else {
@@ -430,9 +434,11 @@ export function addPane(board: Board, sheetId: string, select = true): Board {
   });
 }
 
-function withNewPaneInGroup(s: Sheet, anchorPaneId: string, screen: PaneScreen | null, select: boolean): Sheet {
+function withNewPaneInGroup(s: Sheet, anchorPaneId: string, screen: PaneScreen | null, select: boolean, id?: string): Sheet {
   if (s.panes.length >= MAX_TABS || !s.panes.some(p => p.id === anchorPaneId)) return s;
-  const slot: PaneSlot = { ...newSlot(new Set(s.panes.map(p => p.id))), screen };
+  const taken = new Set(s.panes.map(p => p.id));
+  if (id && taken.has(id)) return s;
+  const slot: PaneSlot = id ? { id, screen, previous: null } : { ...newSlot(taken), screen };
   const previousActive = groupHolding(s.tree, anchorPaneId)?.active;
   const inserted = fromDockTree(addPanel(toDockTree(s.tree), slot.id, { panelId: anchorPaneId, position: 'center' }));
   // The center insertion puts the new tab in front; without `select` the group keeps the tab it showed, so the selection stays where it was.

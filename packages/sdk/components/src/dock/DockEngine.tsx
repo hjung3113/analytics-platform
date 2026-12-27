@@ -9,6 +9,7 @@ import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
 import { DockSurface } from './DockSurface';
+import { useOutsidePlaces } from './outsideContent';
 import { PanelHost } from './PanelHost';
 import { RetainedPanel } from './RetainedPanel';
 import { DOCK_SURFACE_CLASS } from './dockPresentation';
@@ -28,7 +29,7 @@ import { useDockSash } from './useDockSash';
 import { useNativeDockDrag } from './useNativeDockDrag';
 import './dock.css';
 
-export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
+export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt' | 'outside'> & {
   layoutScope?: string;
   scrollScope?: object;
   gestureScope?: object;
@@ -79,7 +80,7 @@ const directions = {
 export default function DockEngine(props: DockEngineProps) {
   const { panels, drawing, display, layout, addressLayout, layoutScope, visible, maximizedPanelId, minPanelSize, containerRef, instanceId,
     mergeChartHead, rows, floating, interactive, pointerMove, canDropAt, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, tabA11y,
-    separatorLabel, reveal } = props;
+    separatorLabel, reveal, outside } = props;
   const m = useMessages(DOCK_MESSAGES);
   const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
@@ -115,6 +116,7 @@ export default function DockEngine(props: DockEngineProps) {
   const { groups, roots, separators } = useMemo(() => drawDock(drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels ?? [], floating?.peekId, geometry),
     [drawing, panelMap, minPanelSize, maximizedPanelId, floating?.panels, floating?.peekId, geometry]);
   const owners = useMemo(() => new Map(groups.flatMap(entry => entry.group.panels.map(id => [id, entry] as const))), [groups]);
+  useOutsidePlaces({ outside, slots, groups, visible });
   const title = (id: string) => panelMap.get(id)?.title ?? id;
   const source = (id: string) => panelMap.get(id)?.analysisSelectionSourceId ?? id;
   const movable = interactive && maximizedPanelId === null;
@@ -225,7 +227,7 @@ export default function DockEngine(props: DockEngineProps) {
         peek={entry.float?.panelId === floating?.peekId && entry.float !== undefined}
         chartPanel={mergeChartHead && entry.group.panels.length === 1 && visible.has(entry.group.active) ? entry.group.active : undefined}
         activate={props.onTabSelect}
-        register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId}
+        register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId} contentId={outside?.elementId}
         renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} />;
   const renderTree = (handles: ReadonlyMap<string, ReactNode>, scrollingKeys: ReadonlySet<string>) => {
     const renderNode = (entry: DrawnNode): ReactNode => {
@@ -292,7 +294,7 @@ export default function DockEngine(props: DockEngineProps) {
       }}>
       <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} afterDraw={afterDraw} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
-      {panels.map(panel => {
+      {!outside && panels.map(panel => {
         const owner = owners.get(panel.id);
         if (owner === undefined) return null;
         return <RetainedPanel key={panel.id} slot={() => slots.current.get(owner.key)}>
@@ -385,6 +387,6 @@ function MeasuredSeparators({ surface, size, committedSources, props, onEdit, on
   const splits = enabled ? measuredSplits : [];
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
-    panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
+    panelMinimums={minimums} contentId={id => props.outside?.elementId(id) ?? `${instanceId}-panel-${id}`} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
     onSash={onSash} onRow={onRow} separators={separators} render={handles => render(handles, scrollingKeys)} enabled={enabled} committedSources={committedSources} />;
 }

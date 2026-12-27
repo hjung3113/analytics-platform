@@ -69,12 +69,13 @@ async function openWhilePreferencesLoad(tableIds = ['table']) {
   // The row count: the table has its answer, so its header stays.
   await waitFor(() => expect(screen.getAllByText(/^\d+건 · /)).toHaveLength(tableIds.length));
   expect(screen.getAllByRole('columnheader', { name: /EquipmentID/ })).toHaveLength(tableIds.length);
-  expect(screen.queryByText(LABEL)).toBeNull();
+  expect(screen.getAllByRole('columnheader', { name: LABEL })).toHaveLength(tableIds.length);
   const tables = () => { const view = store.rows.get('A'); return view?.kind === 'menu-view' ? { version: view.version, tables: view.tables } : undefined; };
-  /** The read completes and the table takes the opened view's groups. */
+  /** The read completes; the table keeps the opened view's groups without writing personal preferences. */
   const load = async () => {
     await act(async () => { answer(); });
-    await waitFor(() => expect(JSON.stringify(patches)).toContain(LABEL));
+    await waitFor(() => expect(screen.getAllByRole('columnheader', { name: LABEL, hidden: true })).toHaveLength(tableIds.length));
+    expect(JSON.stringify(patches)).not.toContain(LABEL);
   };
   const saveMenu = async (item: string) => {
     await inBar('저장', control => { fireEvent.keyDown(control, { key: 'ArrowDown' }); });

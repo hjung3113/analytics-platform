@@ -76,3 +76,9 @@ it('a splitter removed mid-drag saves where the drag stopped (#823)', () => {
   unmount();
   expect(change.mock.calls).toEqual([[[54, 46], true]]);
 });
+
+it('shows its focus in forced colours too, where a ring is not drawn', () => {
+  render(<PaneSplitter label="columns" controls="pane" value={50} kept={[50, 50]} bounds={{ min: 34, max: 66 }} extent={1000} placement={{ left: 0, top: 0, width: 12, height: 600 }} onChange={vi.fn()} />);
+  const { classList } = screen.getByRole('separator');
+  expect(['forced-focus-outline', 'focus-visible:ring-2', 'outline-none', 'outline-hidden'].map(name => classList.contains(name))).toEqual([true, true, false, false]);
+});

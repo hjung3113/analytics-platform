@@ -6,11 +6,18 @@ import { useHostPlatformOptional, useScreenPlace } from './platform';
 import { useTabKey } from './useMainTab';
 
 const noSubscribe = () => () => {};
+/** At most seven side screens beside the first one (eight screens in a tab). */
+const MAX_SIDE_SCREENS = 7;
 
 type Period = { [K in 'from' | 'to']: NonNullable<GlobalContext[K]> };
 export type OpenBeside = {
-  /** Every menu a pane can hold that the person can open. `usesPeriod`: the menu applies a period, so a range opened with it takes effect. */
-  menus: readonly { menu: MenuEntry; usesPeriod: boolean }[];
+  /**
+   * Every menu a pane can hold that the person can open. `usesPeriod`: the menu applies a period, so a range opened with it takes effect.
+   * `full`: the tab is at its screen cap (`maxScreens`) and this menu has no side pane to replace, so `open` would refuse it.
+   */
+  menus: readonly { menu: MenuEntry; usesPeriod: boolean; full?: boolean }[];
+  /** The most screens a tab may hold (the first screen plus its side screens). */
+  maxScreens?: number;
   /**
    * Opens a menu of the list beside the first screen, or in place of the one already there, as one Back step. It gets the first screen's
    * conditions, with `period` in place of theirs where the menu uses one (`useCarriedPeriod`); it must lie inside the period applied there.
@@ -24,22 +31,39 @@ export function useOpenBeside(): OpenBeside | null {
   const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
   const { registry, canOpen, paneId, resolveLink, route, global } = useHostPlatformOptional() ?? {};
+  // Only changes at the screen cap, so opening/closing side panes below the cap does not churn `useOpenBeside()` identity.
+  const capKey = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => {
+    const current = tabs?.sides();
+    if (!current || current.length < MAX_SIDE_SCREENS) return '';
+    return [...new Set(current.map(item => item.screen.menuId))].sort().join('\n');
+  });
   const [menuId, from, to] = [route?.menu.id, global?.from ?? null, global?.to ?? null];
   return useMemo(() => {
     if (!tabs || !registry || !canOpen || !resolveLink || paneId !== null || menuId === undefined) return null;
-    const menus = placeableMenus(registry, canOpen).map(menu => ({ menu, usesPeriod: menu.context.time === 'apply' }));
+    const openMenuIds = capKey === '' ? null : new Set(capKey.split('\n'));
+    const menus = placeableMenus(registry, canOpen).map(menu => ({
+      menu,
+      usesPeriod: menu.context.time === 'apply',
+      ...(openMenuIds && !openMenuIds.has(menu.id) ? { full: true } : {}),
+    }));
     return {
       menus,
+      maxScreens: MAX_SIDE_SCREENS + 1,
       open: (targetId, period) => {
         const target = menus.find(({ menu }) => menu.id === targetId);
         const applied = target?.usesPeriod ? period : null;
         if (applied && !periodFromTimeRange(applied, { from, to })) return false;
         const link = target && resolveLink(targetId, applied ? { global: applied } : {});
         if (link?.kind !== 'link') return false;
+        const current = tabs.sides();
+        const over = current.length <= 1
+          ? current[0]?.id ?? null
+          : current.find(item => item.screen.menuId === targetId)?.id ?? null;
+        if (over === null && current.length >= MAX_SIDE_SCREENS) return false;
         const at = link.href.indexOf('?');
         return tabs.writeSide(screenKey, {
           do: 'open',
-          over: tabs.sides()[0]?.id ?? null,
+          over,
           screen: {
             menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
             ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
@@ -47,7 +71,7 @@ export function useOpenBeside(): OpenBeside | null {
         }, { kind: 'navigate', opens: true });
       },
     };
-  }, [tabs, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);
+  }, [tabs, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to, capKey]);
 }
 
 /**

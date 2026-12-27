@@ -376,6 +376,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         accept(plan.nextEntry(written, {
           ...env, currentGeneration: startedBy === env.originProofs && startedBy.isCurrentGeneration(), generation: Symbol(),
         }), env, { scroll: plan.scroll, giveUp: plan.giveUp });
+        if (plan.dropped?.(written)) return false;
         plan.onWritten?.();
         return true;
       }

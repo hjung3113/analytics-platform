@@ -14,6 +14,7 @@ export const NEXT_ANALYSIS_MESSAGES = {
   chartNextBeside: { ko: '옆에 열기', en: 'Open beside' },
   chartNextBesideApplies: { ko: '{range} 적용', en: 'Applies {range}' },
   chartNextBesideNotApplied: { ko: '구간을 쓰지 않는 화면', en: 'Does not use the range' },
+  chartNextBesideFull: { ko: '한 탭에 화면은 {max}개까지 열 수 있습니다. 쓰지 않는 화면을 닫은 뒤 다시 여세요.', en: 'You can open up to {max} screens in a tab. Close one you do not need, then try again.' },
   chartNextSingle: { ko: '값을 하나만 선택하세요', en: 'Select a single value' },
   chartNextCarriesObject: { ko: '전달: {value}', en: 'Carries: {value}' },
   chartNextDropped: { ko: '전달 안 됨: {keys}', en: 'Not carried: {keys}' },

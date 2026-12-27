@@ -74,6 +74,8 @@ export const SHELL_MESSAGES = {
   sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
   menuRowActions: { ko: '{menu} 메뉴 동작', en: 'Actions for {menu}' },
   openInNewTab: { ko: '새 탭으로 열기', en: 'Open in a new tab' },
+  paneMaximize: { ko: '최대화', en: 'Maximize' },
+  paneRestore: { ko: '원래 크기로', en: 'Restore size' },
   sideScreenResize: { ko: '두 화면 너비 조절', en: 'Resize the two screens' },
   sideScreenUnavailable: { ko: '열 수 없는 화면입니다', en: 'This screen cannot be opened' },
   sideScreenUnavailableBody: { ko: '메뉴가 없어졌거나 옆에 열 수 없는 메뉴입니다. 옆 화면을 닫으세요.', en: 'The menu was removed or cannot be opened beside another. Close the side screen.' },
