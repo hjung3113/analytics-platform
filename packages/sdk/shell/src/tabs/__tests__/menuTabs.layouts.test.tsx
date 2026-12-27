@@ -508,11 +508,11 @@ describe('the list', () => {
     write(sheet('t1', '같은', at('a')), sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y')), sheet('u1', '다른', at('a')), sheet('u2', '같은', at('b')));
     await two();
     await openPanel();
-    const label = (name: string, number: string) => expect.stringMatching(new RegExp(`^${name}${number} · 2026`));
+    const label = (name: string, number: string) => expect.stringMatching(new RegExp(`^${name} · 2026[^()]*(\\(\\d+일\\))?${number}, `));
     const menus = () => [...panel()!.querySelectorAll('li [aria-haspopup="menu"]')].map(one => one.getAttribute('aria-label'));
     expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(1\\)'), label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)'), label('다른, 메뉴 a', ''), label('같은, 메뉴 b', '')]);
-    expect(menus().slice(0, 3)).toEqual([1, 2, 3].map(n => expect.stringMatching(new RegExp(`^같은 \\(메뉴 a \\(${n}\\) · 2026.*\\) 배치 메뉴$`))));
-    expect([layoutRow(/\(2\)/).textContent, layoutRow(/\(2\)/).title]).toEqual([expect.stringContaining('메뉴 a (2) · 2026'), expect.stringMatching(/^같은\n메뉴 a \(2\) · 2026/)]);
+    expect(menus().slice(0, 3)).toEqual([1, 2, 3].map(n => expect.stringMatching(new RegExp(`^같은 \\(메뉴 a · 2026.* \\(${n}\\)\\) 배치 메뉴$`))));
+    expect([layoutRow(/\(2\)/).textContent, layoutRow(/\(2\)/).title]).toEqual([expect.stringMatching(/메뉴 a · 2026.* \(2\)$/), expect.stringMatching(/^같은\n메뉴 a · 2026.* \(2\)$/)]);
     await elsewhere([sheet('t2', '같은', at('a', '&part=x')), sheet('t3', '같은', at('a', '&part=y'))]);
     expect(rows()).toEqual([label('같은, 메뉴 a', ' \\(2\\)'), label('같은, 메뉴 a', ' \\(3\\)')]);
   });

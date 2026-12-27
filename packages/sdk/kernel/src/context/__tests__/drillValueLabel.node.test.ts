@@ -53,9 +53,9 @@ describe('drillValueLabel development warning (#2714)', () => {
 
 describe('the place a page shows (#4748)', () => {
   const drill: Parameters<typeof drillPlace>[0] = {
-    levels: [level('type', undefined), { ...level('module', value => `${value}호`), basisKey: 'basis', bases: [{ id: 'day', label: lang => ({ ko: '일별', en: 'By day' })[lang] }] }],
+    levels: [level('type', undefined), { ...level('module', value => `${value}호`), basisKey: 'basis', bases: [{ id: 'day', label: lang => ({ ko: '일별', en: 'By day' })[lang] }, { id: 'bad', label: () => { throw new Error('bad'); } }] }],
     viewKeys: ['view'],
-    viewLabel: (page, lang) => { const view = page.find(([key]) => key === 'view')?.[1]; if (view === 'bad') throw new Error('bad'); return view && { ko: '원본', en: 'Source' }[lang]; },
+    viewLabel: (page, lang) => { const view = page.find(([key]) => key === 'view')?.[1]; if (view === 'bad') throw new Error('bad'); if (view === 'blank') return ' '; return view && { ko: '원본', en: 'Source' }[lang]; },
   };
   it.each<[string, typeof drill | undefined, Pair[], string[] | null]>([
     ['the first step', drill, [], []],
@@ -65,6 +65,8 @@ describe('the place a page shows (#4748)', () => {
     ['its view after the steps', drill, [['type', 'PM'], ['view', 'x']], ['PM', '원본']],
     ['the view of the first step', drill, [['view', 'x']], ['원본']],
     ['a view whose name throws', drill, [['type', 'PM'], ['view', 'bad']], ['PM']],
+    ['a view whose name is blank', drill, [['type', 'PM'], ['view', 'blank']], ['PM']],
+    ['a basis whose name throws', drill, [['type', 'PM'], ['module', '1'], ['basis', 'bad'], ['view', 'x']], ['PM', '1호', '원본']],
     ['a path with a gap', drill, [['module', '1']], null],
     ['a menu without steps', undefined, [['type', 'PM']], null],
   ])('tells %s', (_, of, page, place) => { expect(drillPlace(of, page, 'ko')).toEqual(place); });

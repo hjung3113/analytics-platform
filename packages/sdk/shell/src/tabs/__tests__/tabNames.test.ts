@@ -69,7 +69,7 @@ describe('the name of a tab', () => {
     const copies = new Map<string, number>();
     const all = [tab('1', ['time', PUMP1]), tab('2', ['time', PUMP1, LONGER]), tab('3', ['time', PUMP1]), tab('4', ['time', VENT1])];
     expect(cards(all, { copies })).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25', '메뉴 time Pump › 1호 09-19 → 09-27', '메뉴 time Pump › 1호 09-19 → 09-25 (2)', '메뉴 time Vent › 1호']);
-    expect(fulls(all, { copies })[2]).toBe(`메뉴 time · PM › Pump › 1호 (2) · ${W}`);
+    expect(fulls(all, { copies })[2]).toBe(`메뉴 time · PM › Pump › 1호 · ${W} (2)`);
     // The number stays with its tab when the first one closes.
     expect(cards(all.slice(2, 3), { copies })).toEqual(['메뉴 time 1호 (2)']);
   });
@@ -80,6 +80,43 @@ describe('the name of a tab', () => {
     // Only the first screens differ in their period: the second ones say none.
     expect(cards([one, tab('3', ['time', PUMP1, LONGER], ['time', VENT1])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호', '메뉴 time Pump › 1호 09-19 → 09-27 | 메뉴 time Vent › 1호']);
     expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
+  });
+
+  it('goes on to the period and the number where two long places read the same on a card', () => {
+    const long = (middle: string) => `type=${'A'.repeat(24)}${middle}${'B'.repeat(24)}`;
+    const [x, y] = [long('X'), long('Y')];
+    const cut = `메뉴 time ${'A'.repeat(8)}…${'B'.repeat(11)}`;
+    expect(cards([tab('1', ['time', x]), tab('2', ['time', y, LONGER])])).toEqual([`${cut} 09-19 → 09-25`, `${cut} 09-19 → 09-27`]);
+    expect(cards([tab('1', ['time', x]), tab('2', ['time', y])])).toEqual([cut, `${cut} (2)`]);
+  });
+
+  it('tells the periods of two screens of one tab apart, to the hour in the full name too', () => {
+    const [early, late] = ['from=2026-09-19T08:00:00&to=2026-09-19T09:00:00', 'from=2026-09-19T10:00:00&to=2026-09-19T11:00:00'];
+    const [[card, full]] = named([tab('1', ['time', PUMP1, early], ['time', PUMP1, late])]);
+    for (const [text, start] of [[card, '메뉴 time 1호 '], [full, '메뉴 time · PM › Pump › 1호 · ']]) {
+      const [left, right] = text.split(' | ');
+      expect([left.startsWith(start), right.startsWith(start), left.includes('08:00'), right.includes('10:00')]).toEqual([true, true, true, true]);
+    }
+    expect(cards([tab('1', ['time', PUMP1], ['time', PUMP1])])).toEqual(['메뉴 time 1호 | 메뉴 time 1호']);
+  });
+
+  it('numbers the open tabs among themselves, and a closed one after them', () => {
+    const copies = new Map<string, number>();
+    const [one, two, three, vent] = [...['1', '2', '3'].map(id => tab(id, ['time', PUMP1])), tab('4', ['time', VENT1])];
+    expect(cards([two], { copies, closed: [one] })).toEqual(['메뉴 time 1호']);
+    expect(cards([three], { copies, closed: [two, one, vent] })).toEqual(['메뉴 time 1호']);
+    const names = tabNames(registry, [three], copies, { lang: 'ko', tx: text => text.ko, unknown: '', canOpen: () => true, closed: [two, one, vent] });
+    expect(['3', '2', '1', '4'].map(id => names.get(id)!.full.split('일)')[1])).toEqual(['', ' (2)', ' (3)', '']);
+  });
+
+  it('leaves the number with its tab over a move and a change of language, and gives no number twice', () => {
+    const copies = new Map<string, number>();
+    const [one, two, three] = ['1', '2', '3'].map(id => tab(id, ['time', `${PUMP1}&view=runs`]));
+    expect(cards([one, two], { copies })).toEqual(['메뉴 time 원본', '메뉴 time 원본 (2)']);
+    expect(cards([two, one], { copies, lang: 'en' })).toEqual(['Menu time Source (2)', 'Menu time Source']);
+    // The second one goes elsewhere, a third takes its number, and the second comes back.
+    cards([one, three], { copies });
+    expect(new Set(cards([one, two, three], { copies })).size).toBe(3);
   });
 
   it.each([['a menu without steps', 'plain', PUMP1, true], ['a path with a gap', 'time', 'type=PM&module=1', true], ['a menu the person may not open', 'time', PUMP1, false]])('tells no place of %s', (_, menuId, page, may) => {

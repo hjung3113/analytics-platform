@@ -66,6 +66,8 @@ describe('manifest', () => {
     expect(menu.drill?.levels.map(level => level.key)).toEqual(['moduleType', 'drillMotion', 'drillModule']);
     expect(menu.drill?.resetKeys).toEqual(['row', 'focus', 'sort', 'page', 'trend', 'trendRange', ...CHART_MARK_PAGE_KEYS, 'distributionLink', 'tableView']);
     expect(menu.drill?.viewKeys).toEqual(['tableView']);
+    // The runs are shown for a Module only, so an earlier step is not named after them (#4748).
+    expect([[], [['drillModule', '1']]].map(steps => menu.drill?.viewLabel?.([...steps, ['tableView', 'runs']] as [string, string][], 'ko'))).toEqual([undefined, '회차 원본']);
     expect(menu.savedViewSupport?.pageKeys).not.toContain('tableView');
     expect(menu.repeatedPageKeys).toContain('pins');
     expect(menu.hiddenPageKeys).toEqual(expect.arrayContaining(['pins', 'trend', 'barsSort', 'barsGroup', 'barsMinMax']));

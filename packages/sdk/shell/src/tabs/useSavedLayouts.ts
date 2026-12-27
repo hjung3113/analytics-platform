@@ -14,8 +14,8 @@ import { tabsText } from './text';
 /** Why a change was not made, in words. `retry`: the same change may go through the next time. */
 export type LayoutRefusal = { answer: Exclude<LayoutAnswer['answer'], 'saved' | 'unchanged'>; message: string; retry: boolean };
 /**
- * A layout in the list. `about` tells two of one name apart: its screens with their places, its number while another reads the same, and the period the
- * screens share; screens of different periods are each told with theirs. A screen that the person may not open gives neither its title nor its place or period.
+ * A layout in the list. `about` tells two of one name apart: its screens with their places, the period the screens share, and its number while another
+ * reads the same; screens of different periods are each told with theirs. A screen that the person may not open gives neither its title nor its place or period.
  */
 export type LayoutRow = LayoutItem & { about: string };
 /** The layout of an open tab, for its card: `name` is null where the tab says it already. */
@@ -49,7 +49,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.placed ?? ''}` })), copies, words);
     return layoutList(board, tabs, screen => hasAddress(registry, screen)).map((item): LayoutRow => {
       const name = names.get(item.id);
-      return { ...item, about: [[name?.placed, whole.get(item.id)?.twin].filter(Boolean).join(' '), name?.when].filter(Boolean).join(' · ') };
+      return { ...item, about: [[name?.placed, name?.when].filter(Boolean).join(' · '), whole.get(item.id)?.twin].filter(Boolean).join(' ') };
     });
   }, [registry, board, tabs, copies, words]);
 

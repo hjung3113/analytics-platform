@@ -33,13 +33,16 @@ export function drillValueLabel(level: DrillLevel, value: string | null, lang: L
 
 /** A step's value in words, with the basis it was opened by where that is not the default: `Pump · 일별`. */
 export function drillStepText(level: DrillLevel | undefined, { value, valueLabel, basis }: { value: string; valueLabel?: string; basis?: string }, lang: Lang): string {
-  const by = level?.bases?.find(({ id }) => id === basis)?.label;
-  return [valueLabel ?? value, typeof by === 'function' ? by(lang) : by].filter(Boolean).join(' · ');
+  const label = level?.bases?.find(({ id }) => id === basis)?.label;
+  let by: string | undefined;
+  // A basis the menu cannot name is left out, and the step keeps its value.
+  try { by = typeof label === 'function' ? label(lang) : label; } catch { by = undefined; }
+  return [valueLabel ?? value, by].filter(Boolean).join(' · ');
 }
 
-/** The name `drill.viewLabel` gives the view of `page`; none where the menu throws. */
+/** The name `drill.viewLabel` gives the view of `page`; none where the menu throws or gives a blank one. */
 export function drillViewLabel(drill: MenuMeta['drill'], page: readonly Pair[], lang: Lang): string | undefined {
-  try { return drill?.viewLabel?.(page, lang) || undefined; } catch { return undefined; }
+  try { const label = drill?.viewLabel?.(page, lang); return label?.trim() ? label : undefined; } catch { return undefined; }
 }
 
 /** The place `page` shows in its menu, in the words of «최근 본 화면»: its steps, then its view. Empty at the first step; null without `drill` or for a path with a gap. */

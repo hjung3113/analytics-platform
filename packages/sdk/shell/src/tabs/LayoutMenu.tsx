@@ -254,7 +254,7 @@ function Row({ row: { id, name, about, screens, tab, changed, opens, removed }, 
       <span className="grid min-w-0 flex-1">
         <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
         {/* Nothing is cut: the places, the number and the period tell two layouts of the same menus apart. */}
-        <span data-line className="break-words text-caption text-text-secondary">{about}</span>
+        <span data-line className="wrap-anywhere text-caption text-text-secondary">{about}</span>
       </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>
