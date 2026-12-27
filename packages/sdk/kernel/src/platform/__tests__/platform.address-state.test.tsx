@@ -548,6 +548,31 @@ it.each(['pushState', 'replaceState'] as const)('keeps the pending short address
   expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([path + '?v=1', accepted]);
 });
 
+it('keeps the departure\'s own address when the browser numbers it but ignores the push', async () => {
+  const start = path + '?v=1&tag=start';
+  const ignoredStart = vi.spyOn(window.history, 'replaceState');
+  window.history.replaceState(null, '', start);
+  ignoredStart.mockImplementation(() => {});
+  const { frame, store } = mount(start);
+  ignoredStart.mockRestore();
+  expect([visible(), window.history.state]).toEqual([start, null]);
+  vi.mocked(store.put).mockClear();
+  const onWritten = vi.fn();
+  const skip = vi.spyOn(window.history, 'pushState').mockImplementation(() => {});
+  act(() => { frame().setPage({ tag: 'ignored' }, { onWritten }); });
+  skip.mockRestore();
+  expect(window.history.state).not.toBeNull(); // The numbering landed.
+  expect([visible(), frame().pageParams('tag')]).toEqual([start, ['start']]);
+  expect(createAddressStateCache(frame().location.absoluteUrl('/'), session.user.id).get(addressStateId(start))?.pending ?? false).toBe(false);
+  expect(onWritten).not.toHaveBeenCalled();
+
+  const next = path + '?v=1&tag=next';
+  act(() => { frame().setPage({ tag: 'next' }, { onWritten }); });
+  expect([visible(), frame().pageParams('tag')]).toEqual([short(next), ['next']]);
+  expect(onWritten).toHaveBeenCalledOnce();
+  await waitFor(() => expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([next]));
+});
+
 it('reduces a 12-equipment logical address to a fixed-size visible address', () => {
   const ids = Array.from({ length: 12 }, (_, index) => 'eq-' + String(index).padStart(32, '0'));
   const logical = '/mars/hw-time?v=1' + ids.map(id => '&equipmentId=' + id).join('');

@@ -228,6 +228,15 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (idx !== null) memos.holdStamp(readHistorySeg(state), idx, entry.stamp, entry.over);
   }
 
+  /** Numbers or names the entry that the next push leaves. Its address is not written, so it is neither shortened nor stored. */
+  function prepareDeparture(location: PlatformLocation, call: HistoryWrite & { kind: 'replace' }) {
+    if (decorator?.location !== location) return executeHistory(location, call);
+    const state = withOver(call.state, call.over, false);
+    decorator.restamp(state);
+    const { url, window } = readEntry(location);
+    return { url, state: location.readState?.(), window, requestedState: state };
+  }
+
   /** Read back what the browser took before publishing the entry or committing its short address. */
   function executeHistory(location: PlatformLocation, call: HistoryWrite, dropped?: (written: BrowserEntry) => boolean) {
     const url = windowHref(call.url, call.window);
@@ -246,7 +255,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     return { ...written, accepted, requestedState: state };
   }
 
-  function holdWritten(location: PlatformLocation, call: HistoryWrite, written: ReturnType<typeof executeHistory>) {
+  function holdWritten(location: PlatformLocation, call: HistoryWrite, written: ReturnType<typeof prepareDeparture>) {
     holdStamp(location.readState ? written.state : written.requestedState, written.window,
       call.paired && (written.window === true) === (call.window === true));
   }
@@ -373,8 +382,9 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const call = plan.calls.at(-1);
         if (!call) throw new Error('A write makes at least one history call');
         for (const preliminary of plan.calls.slice(0, -1)) {
-          const written = executeHistory(location, preliminary);
-          const names = preliminary.kind === 'replace' ? preliminary.names : undefined;
+          if (preliminary.kind !== 'replace') throw new Error('Only the last history call can push');
+          const written = prepareDeparture(location, preliminary);
+          const { names } = preliminary;
           if (names !== undefined && readOver(written.state)?.step !== preliminary.over?.step) return false;
           // Accepted preparation still describes the departure if the following push is dropped.
           holdWritten(location, preliminary, written);

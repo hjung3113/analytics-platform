@@ -407,6 +407,11 @@ export function createAddressStateLocation(options: Options) {
   return {
     location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite,
     writeWithDeferredStore: (kind: 'push' | 'replace', href: string, options: { keepFragment?: boolean; state?: unknown }) => write(kind, href, options, true),
+    /** Gives the shown entry another state at the address the browser shows. */
+    restamp(state: unknown) {
+      const raw = base.read();
+      if (raw !== null) base.replace(raw, { keepFragment: true, state });
+    },
     readVisible: () => base.read(), clearCache: cache.clear,
     /** What is stored for the long address the browser shows of the screen at `url`; the settings window's key stays in it. */
     legacyHref(url: string): { href: string; isVisible: boolean } | undefined {
