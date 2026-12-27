@@ -50,7 +50,7 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
   test('probe A: 포커스된 탭 내부 요소가 같은 태스크에서 제거되면 첫 탭으로 복구한다', async ({ page }, testInfo) => {
     const { tabs } = await openEquipmentSecondTab(page);
     const connected = await page.evaluate(async () => {
-      const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]');
+      const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]:not([hidden])');
       const firstTab = document.querySelector('[aria-label="상세 패널"] [role="tab"]');
       const node = panel?.firstElementChild as HTMLElement | null;
       if (!node || !firstTab) throw new Error('missing tabpanel child or first tab');
@@ -69,7 +69,7 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
   test('probe B: blur() 직후 같은 태스크에서 제거돼도 첫 탭으로 복구한다', async ({ page }, testInfo) => {
     const { tabs } = await openEquipmentSecondTab(page);
     const connected = await page.evaluate(async () => {
-      const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]');
+      const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]:not([hidden])');
       const firstTab = document.querySelector('[aria-label="상세 패널"] [role="tab"]');
       const node = panel?.firstElementChild as HTMLElement | null;
       if (!node || !firstTab) throw new Error('missing tabpanel child or first tab');
