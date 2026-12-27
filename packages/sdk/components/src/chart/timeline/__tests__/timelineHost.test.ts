@@ -7,16 +7,18 @@ const { createTimelineHost } = await import('../timelineHost');
 
 /** Every tick label with the colour it was written in. */
 let written: string[];
+/** How many range bands were drawn since the last look. */
+let bands: number;
 let queue: Map<number, FrameRequestCallback>; let counter: number; let themeChanged: () => void;
 const flush = () => { const tasks = [...queue.values()]; queue.clear(); tasks.forEach(run => run(0)); };
 beforeEach(() => {
-  queue = new Map(); counter = 0; written = []; color = 'rgb(1, 1, 1)';
+  queue = new Map(); counter = 0; written = []; bands = 0; color = 'rgb(1, 1, 1)';
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => { queue.set(++counter, run); return counter; });
   vi.stubGlobal('cancelAnimationFrame', (id: number) => queue.delete(id));
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
   vi.stubGlobal('MutationObserver', class { constructor(run: () => void) { themeChanged = run; } observe() {} disconnect() {} });
   vi.stubGlobal('PointerEvent', class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0; } });
-  const context = new Proxy({ measureText: () => ({ width: 10 }), fillText: () => { written.push(String(context.fillStyle)); } } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}) });
+  const context = new Proxy({ measureText: () => ({ width: 10 }), fillText: () => { written.push(String(context.fillStyle)); }, strokeRect: () => { bands++; } } as Record<string, unknown>, { get: (target, name) => target[String(name)] ?? (() => {}) });
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never);
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -72,14 +74,15 @@ it('keeps the range of the first finger when a second one comes down and lifts',
 });
 
 it('ends a drag whose release went to another window, so the next press picks a range', () => {
-  const onSelect = vi.fn(), { point, held } = timeline({ mode: true, range: null, onSelect }); flush();
+  const onSelect = vi.fn(), { host, point, held } = timeline({ mode: true, range: null, onSelect }); flush();
   point('pointerdown', 200, 1); point('pointermove', 300, 1);
   window.dispatchEvent(new Event('blur')); expect(held.size).toBe(0);
   point('pointerdown', 200, 2); point('pointermove', 300, 2); point('pointerup', 300, 2);
   expect(onSelect).toHaveBeenCalledTimes(1);
   // The pointer can also be gone without a word: then the canvas no longer holds it.
-  point('pointerdown', 200, 3); held.clear();
-  point('pointerdown', 400, 4); point('pointermove', 500, 4); point('pointerup', 500, 4);
+  point('pointerdown', 200, 3); point('pointermove', 300, 3); bands = 0; flush(); expect(bands).toBe(1); held.clear();
+  point('pointerdown', 400, 4); bands = 0; host.schedule(); flush(); expect(bands, 'the band of the lost drag').toBe(0);
+  point('pointermove', 500, 4); point('pointerup', 500, 4);
   expect(onSelect).toHaveBeenCalledTimes(2);
 });
 

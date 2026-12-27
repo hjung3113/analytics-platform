@@ -173,6 +173,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function pointerDown(event: PointerEvent) {
     // Another finger does not take over a drag the canvas still holds.
     if (!drawn || (drag && drag.pointer !== event.pointerId && canvas.hasPointerCapture?.(drag.pointer) !== false) || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < GUTTER) return;
+    // A drag that ended without a word leaves its band behind.
+    dropDrag();
     drag = { pointer: event.pointerId, x: event.clientX, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false };
     canvas.setPointerCapture?.(event.pointerId); root.focus({ preventScroll: true });
   }
