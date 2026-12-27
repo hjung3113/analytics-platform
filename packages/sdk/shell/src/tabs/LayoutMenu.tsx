@@ -128,7 +128,8 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
     return refusal;
   };
   const remove = (row: LayoutRow) => {
-    const at = rows.indexOf(row);
+    // A row kept for another try may be older than the list.
+    const at = rows.findIndex(({ id }) => id === row.id);
     const refusal = layouts.remove(row);
     if (!refusal || refusal.answer === 'gone') next.current = { row: (rows.at(at + 1) ?? rows[at - 1])?.id };
     setProblem({ save: null, list: refusal && { ...refusal, tried: { remove: row } } });

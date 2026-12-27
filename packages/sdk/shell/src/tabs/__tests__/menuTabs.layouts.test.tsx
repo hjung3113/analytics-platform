@@ -393,6 +393,19 @@ describe('the list', () => {
     expect([saved(), inRow(), reason()]).toEqual([[expected], null, '']);
   });
 
+  it('«다시 시도» of a delete names the layout as another window renamed it, and goes to its neighbour', async () => {
+    const four = ['하나', '둘', '셋', '넷'].map((name, i) => sheet(`s${i}`, name, at('a')));
+    write(...four);
+    await two();
+    await openPanel();
+    const blocked = refusing();
+    await rowMenu('셋', '삭제');
+    blocked.mockRestore();
+    await elsewhere(four.map(one => (one.name === '셋' ? { ...one, name: '새 이름' } : one)));
+    await pressIn('다시 시도');
+    expect([saved(), toasts().includes('«새 이름» 배치를 삭제했습니다'), document.activeElement?.closest<HTMLElement>('[data-layout]')?.dataset.layout]).toEqual([['하나: a', '둘: a', '넷: a'], true, 's3']);
+  });
+
   it('keeps the row that is being renamed, with its text, while the person searches for another', async () => {
     write(...Array.from({ length: 7 }, (_, i) => sheet(`s${i}`, i === 5 ? '여섯째' : `배치 ${i}`, at('a'))));
     await two();

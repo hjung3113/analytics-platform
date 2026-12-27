@@ -107,7 +107,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     rename: (id: string, name: string) => change({ do: 'rename', id, name }).refusal,
     remove: ({ id, name }: LayoutRow) => {
       const { refusal, undo: step, done } = change({ do: 'delete', id });
-      if (done) say(text.removed(name), step);
+      if (done) say(text.removed(step?.of === 'delete' ? step.removed.sheet.name : name), step);
       return refusal;
     },
     /** The Board as it is stored now, for opening `id`. Null, and the person is told, when another window deleted it. */
