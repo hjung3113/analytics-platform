@@ -5,7 +5,7 @@ import { defaultTree, groupsOf } from '../../board/boardDockTree';
 import { MAX_TABS, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
 import { resetBoardSessionsForTests } from '../../board/boardSession';
 import { browserStorage, loadBoard } from '../../board/boardStore';
-import { DRAWN_SCREENS, MAX_SCREENS, projectionOf, sameProjection, screensOf, sheetFromLayout, showTab, startTabs, withLink, type LiveTabs } from '../liveTabs';
+import { MAX_SCREENS, projectionOf, sameProjection, screensOf, sheetFromLayout, showTab, startTabs, withLink, type LiveTabs } from '../liveTabs';
 import { resetLiveTabsForTests } from '../liveTabsSession';
 import { changeLayouts, layoutOfTab } from '../savedLayouts';
 import type { TabsState } from '../tabMoves';
@@ -28,8 +28,8 @@ beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal
 afterEach(() => { vi.restoreAllMocks(); resetBoardSessionsForTests(); resetLiveTabsForTests(); vi.unstubAllGlobals(); });
 
 describe('opening stored sheets of three to eight screens (#4523)', () => {
-  it('raises MAX_SCREENS to MAX_TABS while keeping DRAWN_SCREENS at 2', () => {
-    expect([MAX_SCREENS, DRAWN_SCREENS]).toEqual([MAX_TABS, 2]);
+  it('lets a tab show as many screens as a layout holds', () => {
+    expect(MAX_SCREENS).toBe(MAX_TABS);
   });
 
   const v1Raw = JSON.stringify({

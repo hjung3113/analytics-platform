@@ -2,11 +2,17 @@ import { useCallback, useLayoutEffect, useRef } from 'react';
 import { followScrollOffset } from '@ap/components';
 import { buildQuery, parseQuery, type Pair } from '@ap/contracts';
 import { motionScroll } from '@ap/ui';
+import { MAIN_PANE } from '../frame/sideSplit';
 import type { ShownTab } from './liveTabs';
 
-/** What scrolls in the content area, shared by all tabs: the first screen, the one beside it, and both together, only while they are stacked. */
-const PORTS = { main: '#platform-main', side: '[data-side-scroll]', both: '[data-board-window-area]' };
-type Port = keyof typeof PORTS;
+/** What scrolls in the content area: the first screen, each side screen by its id, and two together, only while they are stacked. */
+type Port = 'main' | 'both' | `side:${string}`;
+const portOf = (pane: string): Port => (pane === MAIN_PANE ? 'main' : `side:${pane}`);
+function elementOf(port: Port): HTMLElement | undefined {
+  if (port === 'main') return document.getElementById('platform-main') ?? undefined;
+  if (port === 'both') return document.querySelector<HTMLElement>('[data-board-window-area]') ?? undefined;
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-side-scroll]')).find(({ dataset }) => portOf(dataset.sideScroll ?? '') === port);
+}
 /** How far a scrollport stood. `due`: it was not back there yet, so where it stands now is not where the person left it. */
 type Spot = { top: number; due: boolean };
 /** `both` is missing until the screens were stacked. */
@@ -70,7 +76,7 @@ function onScrollGesture(element: HTMLElement, onGesture: () => void): () => voi
 
 /** Brings one scrollport to its place and writes down in `place` where it stands from then on. Gives what ends both. */
 function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
-  const element = document.querySelector<HTMLElement>(PORTS[port]);
+  const element = elementOf(port);
   if (!element) return () => {};
   const kept = place[port];
   const note = () => { place[port] = { top: element.scrollTop, due: false }; };
@@ -107,9 +113,9 @@ function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
  * Remembers where each tab was left, and brings it back there. The places live as long as the list is drawn. A place belongs to the tab and
  * the whole conditions of its screens. Another tab than the one drawn before goes to its place. From an address of no menu a tab does so only
  * when the list itself brought it back (`onReturn`), and by any other way it starts at its top. A move inside a tab is Kernel's and the
- * browser's.
+ * browser's. A pane that is not in front has no scrollport: it goes to its place as it first comes there (`inFront`).
  */
-export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (tab: string) => void } {
+export function useTabScroll(shown: ShownTab, stacked: boolean, inFront: readonly string[]): { onReturn: (tab: string) => void } {
   const { tab } = shown;
   const key = keyOf(shown);
   const places = useRef(new Map<string, Place>());
@@ -117,6 +123,9 @@ export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (ta
   const drawn = useRef<{ tab: string; key: string | null; away: boolean }>({ tab, key: null, away: key === null });
   const returned = useRef<string | null>(null);
   const arrival = useRef<Arrival>('stay');
+  const stackedArrival = useRef<Arrival>('stay');
+  /** The panes of the drawn screens that were brought to their place, with what ends it. */
+  const followed = useRef(new Map<string, () => void>());
 
   // Clean-ups run before any effect of the commit, so nothing of the new key is read or written while a follow of the old one goes on.
   useLayoutEffect(() => {
@@ -136,13 +145,25 @@ export function useTabScroll(shown: ShownTab, stacked: boolean): { onReturn: (ta
     places.current.set(key, place);
     // Also while the screens stand side by side: once they are stacked, they start at the top of both.
     if (arrival.current === 'top') place.both = { top: 0, due: false };
-    const ends = [keepPlace('main', place, arrival.current), keepPlace('side', place, arrival.current)];
-    return () => { for (const end of ends) end(); };
+    stackedArrival.current = arrival.current;
+    const ends = followed.current;
+    return () => {
+      for (const end of ends.values()) end();
+      ends.clear();
+    };
   }, [tab, key]);
+  const panes = JSON.stringify(inFront);
+  useLayoutEffect(() => {
+    const place = key === null ? undefined : places.current.get(key);
+    if (!place) return;
+    for (const pane of JSON.parse(panes) as string[]) {
+      if (!followed.current.has(pane) && elementOf(portOf(pane))) followed.current.set(pane, keepPlace(portOf(pane), place, arrival.current));
+    }
+  }, [tab, key, panes]);
   // Apart from the two inner ones, whose way to their place goes on when the layout changes.
   useLayoutEffect(() => {
-    const how = arrival.current;
-    arrival.current = 'restack';
+    const how = stackedArrival.current;
+    stackedArrival.current = 'restack';
     const place = key === null ? undefined : places.current.get(key);
     if (stacked && place) return keepPlace('both', place, how);
   }, [key, stacked]);

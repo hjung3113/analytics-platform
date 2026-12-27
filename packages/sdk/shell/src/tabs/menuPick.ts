@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
+import type { LayoutNode, Sheet } from '../board/boardModel';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 
@@ -17,7 +18,9 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
 /** What the tab list does for the shell around it. */
-export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; openLayouts: () => void; focusLayouts: () => void };
+export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; arrange: (tree: LayoutNode) => void; openLayouts: () => void; focusLayouts: () => void };
+/** How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is needed. */
+export type Arranged = { tab: string | null; share: number; dock: Sheet | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;

@@ -4,7 +4,7 @@ import { boardVersionFor, parseBoard, parseSheet, type Sheet } from '../board/bo
 import { createDocumentSessions, type DocumentUpdate } from '../board/boardSession';
 import type { KeyValueStore } from '../board/boardStore';
 import { parsePane } from '../board/boardTypes';
-import { linkOf, MAX_CLOSED, MAX_SCREENS, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
+import { isPlainPair, linkOf, MAX_CLOSED, MAX_SCREENS, withLink, type ClosedTab, type LayoutLink, type LiveTabs, type ProjectionTree } from './liveTabs';
 
 /** `owner` names a person in one deployment: two deployments of one origin share the window's storage, not their menus. */
 export const liveTabsKey = (owner: string) => `platform:tabs:${owner}`;
@@ -14,8 +14,8 @@ const VERSION = 1;
 const windowStorage: KeyValueStore = { getItem: key => sessionStorage.getItem(key), setItem: (key, value) => { sessionStorage.setItem(key, value); } };
 
 const readPane = (value: unknown) => (value === null ? null : readPaneScreen(value));
-/** A two-pane tab cannot have an empty side; a sheet of three or more panes keeps empty side panes while `panes[0]` holds a screen. */
-const isWhole = ({ panes }: Sheet) => (panes.length === 1 ? true : panes.length === 2 ? panes.every(({ screen }) => screen !== null) : panes[0].screen !== null);
+/** A tab shows its first screen. Its other panes may be empty, where a side screen that was closed keeps its place; two side by side keep none. */
+const isWhole = (sheet: Sheet) => sheet.panes.length === 1 || (sheet.panes[0].screen !== null && (sheet.panes[1].screen !== null || !isPlainPair(sheet)));
 
 function parseProjectionTree(node: unknown, count: number, seen: Set<number>): ProjectionTree | null {
   if (!isRecord(node)) return null;
@@ -65,9 +65,9 @@ function parseLink(value: unknown): LayoutLink | null {
   if (!Array.isArray(stored) || stored.length < 1 || stored.length > MAX_SCREENS || typeof share !== 'number' || !(share > 0 && share < 100)) return null;
   const screens = stored.flatMap(screen => parsePane(screen) ?? []);
   if (screens.length !== stored.length) return null;
-  if (screens.length <= 2) {
-    return storedTree === undefined ? { tab: value.tab, sheet: value.sheet, seen: { screens, share } } : null;
-  }
+  // Three or more screens always have one; two without are a plain pair, as a build before trees wrote every two.
+  if (storedTree === undefined) return screens.length <= 2 ? { tab: value.tab, sheet: value.sheet, seen: { screens, share } } : null;
+  if (screens.length === 1) return null;
   const seen = new Set<number>();
   const tree = parseProjectionTree(storedTree, screens.length, seen);
   return tree && seen.size === screens.length ? { tab: value.tab, sheet: value.sheet, seen: { screens, share, tree } } : null;

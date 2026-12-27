@@ -181,6 +181,8 @@ export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => Reac
 export const PlatformPageTitleLead = createContext<ReactNode>(null);
 /** Host decision while two screens stand side by side: a page with a conditions line puts its name, Scope and menus on that line and drops the title row. */
 export const PlatformPageOneLineHead = createContext(false);
+/** Host control at the end of the head of a page that stands beside others, such as the shell's maximize button. It keeps its place while the row scrolls. */
+export const PlatformPageHeadCorner = createContext<ReactNode>(null);
 /** Whether the page did so. The shell's query bar then sticks to the top of the screen, not under a title row. */
 export const PlatformPageHeadInLine = createContext(false);
 
@@ -251,6 +253,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const headerMenu = useRef<HTMLButtonElement>(null);
   const yieldFocus = useRef<HTMLElement | null>(null);
   const beside = useContext(PlatformPageOneLineHead);
+  const hostCorner = useContext(PlatformPageHeadCorner);
   const titleLeadElement = useRef<HTMLDivElement>(null);
   const breadcrumb = useRef<HTMLElement>(null);
   const descriptionText = useRef<HTMLDivElement>(null);
@@ -523,7 +526,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   }}><TooltipTrigger asChild>
     <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', squeeze ? 'min-w-0 shrink' : short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
-  const withCorner = (header: ReactNode) => place === 'side' ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
+  const cornered = !inPane && (place === 'side' || hostCorner !== null);
+  const withCorner = (header: ReactNode) => cornered ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
   // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
   const primaryFolded = headInLine || tight;
   const primaryInMenu = primaryFolded ? primaryAction : null;
@@ -534,9 +538,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     {!gate && !primaryFolded && primaryAction}
   </>;
   // The host draws the side screen's close button over the end of the head. Its room stands beside the scrolling row, so nothing can slide under it.
-  const corner = (className: string) => place === 'side' && <span ref={headerCorner} aria-hidden data-page-head-corner className={cn('w-9 shrink-0 border-b', className)} />;
+  const corner = (className: string) => cornered && <span ref={headerCorner} aria-hidden={hostCorner === null ? true : undefined} data-page-head-corner className={cn('flex shrink-0 items-center border-b', place === 'side' ? hostCorner === null ? 'w-9' : 'pr-10' : 'pr-2', className)}>{hostCorner}</span>;
   const lineHead = !oneLine ? null : {
-    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20')}>{titleLead}</div>}</>,
+    lead: (short: boolean, squeeze?: boolean) => headInLine && <>{headingNode(short, squeeze)}{titleLead !== null && <div data-title-lead className={cn('flex max-w-36 items-center empty:hidden', squeeze ? 'min-w-0 shrink' : 'min-w-20 shrink-[99]')}>{titleLead}</div>}</>,
     // On the line only what the person works with stays: the Trust summary goes into `⋯` with the tools.
     tail: (menuButton: RefObject<HTMLButtonElement | null>, tools: ReactNode) => headInLine && headActions(<>{!gate && dataTrustSummary}{tools}</>, menuButton),
     corner: corner('border-border-chrome'),
@@ -555,7 +559,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         // scrollLeft is whole pixels; round away from the edge so a fractional rect lands fully inside.
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
-      }} className={cn('flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4', place === 'side' && 'min-w-0 flex-1')}>
+      }} className={cn('flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4', cornered && 'min-w-0 flex-1')}>
         {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
