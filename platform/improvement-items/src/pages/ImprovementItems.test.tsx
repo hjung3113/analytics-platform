@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
+// eslint-disable-next-line no-restricted-imports -- the test stands in for the shell, which asks before a move that loses a draft
+import { useLeaveRequest } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, type ApiResponse, type PlatformAdapter } from '@ap/contracts';
 import * as components from '@ap/components';
@@ -1095,32 +1097,96 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     expect(document.activeElement === screen.getByPlaceholderText('문제·조치 검색')).toBe(true);
   });
 
-  /** Zero rows, then a create whose answer is lost; `after` is what the list reads from then on. `late`: the server stores it only after the list was read again. */
-  const loseTheAnswer = async (after: ApiResponse<unknown>, late = false) => {
-    let sent = false, reads = 0;
-    mount({ url: `${base}&view=all`, overrides: {
-      menuQuery: async request => request.endpoint !== 'improvement.items' ? response({ supported: false, items: [], page: 0, hasMore: false }) : (reads += 1, sent) ? after : response({ rows: [], total: 0 }),
-      menuAction: async () => { sent = !late; throw new Error('connection lost'); },
+  const LEFT = '남기던 개선 아이템이 저장됐는지 확인하지 못했습니다';
+  const lookUnderAll = () => fireEvent.click(screen.getByRole('button', { name: '«전체»에서 확인' }));
+  const back = async () => {
+    await act(async () => { window.history.back(); await new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); }); });
+    fireEvent.click(await screen.findByRole('button', { name: 'leave' }));
+  };
+  /** Stands in for the shell's question before a move that loses the draft. */
+  function Leave() { const request = useLeaveRequest(); return request && <button type="button" onClick={request.confirm}>leave</button>; }
+  /** Zero rows, then a create whose answer is lost and a drawer that is left. `commit` is the moment the server stores the item: the list answers `after` from then on. */
+  const loseTheAnswer = async (after: ApiResponse<unknown>, { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => void } = {}) => {
+    let stored = false;
+    const reads = vi.fn();
+    mount({ url: base + query, children: <><ImprovementItems /><Leave /></>, overrides: {
+      menuQuery: async request => {
+        if (request.endpoint !== 'improvement.items') return response({ supported: false, items: [], page: 0, hasMore: false });
+        reads();
+        return stored ? after : response({ rows: [], total: 0 });
+      },
+      menuAction: menuAction ?? (async () => { stored = commit === 'sent'; throw new Error('connection lost'); }),
     } });
-    await screen.findByText(NONE);
+    await screen.findByText(query.includes('q=') ? '조건에 맞는 결과가 없습니다' : NONE);
+    beforeOpen?.();
     fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
     fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'test problem' } });
     fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
     fireEvent.change(screen.getByLabelText('표시 이름'), { target: { value: 'EQ1' } });
     fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await screen.findByText('저장 여부를 확인하지 못했습니다');
-    await waitFor(() => expect(reads).toBe(2));
-    sent = true;
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    if (menuAction) await screen.findByRole('button', { name: '저장 중…' });
+    else {
+      await screen.findByText('저장 여부를 확인하지 못했습니다');
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+    }
+    expect(screen.queryByText(LEFT)).toBeNull();
+    if (leave === 'back') await back();
+    else {
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    }
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    return { reads, store: () => { stored = true; } };
   };
+  const drawRows = () => vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
 
-  it.each([['before', false], ['after', true]] as const)('shows the row a create with a lost answer left behind, stored %s the list was read again', async (_when, late) => {
-    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
+  it.each([['the close button', 'close'], ['the browser Back', 'back']] as const)('after %s the list keeps saying the save is not confirmed, and «전체»에서 확인 finds an item stored after both reads', async (_name, leave) => {
+    const height = drawRows();
     try {
-      await loseTheAnswer(response({ rows: [row], total: 1 }), late);
+      const { reads, store } = await loseTheAnswer(response({ rows: [row], total: 1 }), { commit: 'later', leave });
+      expect(await screen.findByText(LEFT)).toBeTruthy();
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+      expect(await screen.findByText(NONE)).toBeTruthy();
+      store();
+      lookUnderAll();
+      expect(await screen.findByText('test problem')).toBeTruthy();
+      expect(screen.queryByText(NONE)).toBeNull();
+      expect(screen.getByText(LEFT)).toBeTruthy();
+    } finally { height.mockRestore(); }
+  });
+
+  it('«전체»에서 확인 leaves the conditions that could hide the item', async () => {
+    await loseTheAnswer(response({ rows: [row], total: 1 }), { query: '&view=all&q=word' });
+    lookUnderAll();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBeNull());
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('all');
+  });
+
+  it('a save still on its way when the drawer is left is not confirmed either', async () => {
+    await loseTheAnswer(response({ rows: [], total: 0 }), { leave: 'back', menuAction: () => new Promise(() => {}) });
+    expect(await screen.findByText(LEFT)).toBeTruthy();
+  });
+
+  it('leaving the drawer keeps a Quest ID typed but not applied', async () => {
+    await loseTheAnswer(response({ rows: [], total: 0 }), { beforeOpen: () => fireEvent.change(screen.getByLabelText('과제(Quest) ID로 찾기'), { target: { value: 'Q-7' } }) });
+    await screen.findByText(LEFT);
+    expect((screen.getByLabelText('과제(Quest) ID로 찾기') as HTMLInputElement).value).toBe('Q-7');
+  });
+
+  it('opening the drawer again ends the notice', async () => {
+    await loseTheAnswer(response({ rows: [], total: 0 }));
+    await screen.findByText(LEFT);
+    fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
+    fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.queryByText(LEFT)).toBeNull();
+  });
+
+  it('shows the row a create with a lost answer left behind', async () => {
+    const height = drawRows();
+    try {
+      await loseTheAnswer(response({ rows: [row], total: 1 }));
       expect(await screen.findByText('test problem')).toBeTruthy();
       expect(screen.queryByText(NONE)).toBeNull();
     } finally { height.mockRestore(); }

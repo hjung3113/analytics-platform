@@ -12,7 +12,7 @@ import { QuestPicker, type PickedQuest } from './QuestReference';
 import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-failure';
 type CreateResult = Awaited<ReturnType<ReturnType<typeof useMenuAction<CreateInput, { itemId: string }>>['run']>>;
 type SentRequest = { sent: string; resend: (() => Promise<CreateResult>) | null; unconfirmed: boolean };
-export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: (unconfirmed?: boolean) => void }) {
+export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: { origin: Origin | null; onClose: () => void; /** Whether a request is out that may have been stored. The list says so after the drawer is gone, however it went. */ onUnconfirmed?: (unconfirmed: boolean) => void }) {
   const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const { navigate, linkTo, toast, registry } = usePlatform();
   const create = useMenuAction(itemCreate);
@@ -58,10 +58,12 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
   // A confirmed in-drawer discard turns the guard off first and closes after that commit, so the shell never asks a second time (UX-1).
   const [discarded, setDiscarded] = useState(false);
   useUnsavedGuard(dirty && createdId === null && !discarded, { leaves: 'address', ...(unconfirmed ? { message: c.createUnknownClose } : {}) });
-  const closeAfterDiscard = useEffectEvent(() => onClose(unconfirmed));
+  const closeAfterDiscard = useEffectEvent(onClose);
   useEffect(() => { if (discarded) closeAfterDiscard(); }, [discarded]);
   const openCreated = useEffectEvent((itemId: string) => navigate(linkTo('improvement-item', { params: { itemId } })));
   useEffect(() => { if (createdId) openCreated(createdId); }, [createdId]);
+  const reportUnconfirmed = useEffectEvent((unsettled: boolean) => onUnconfirmed?.(unsettled));
+  useEffect(() => { reportUnconfirmed(locked && createdId === null); }, [locked, createdId]);
   const [kindOpen, setKindOpen] = useState(false);
   const requestClose = () => { if (!create.pending) { if (dirty) setDiscard(true); else onClose(); } };
   /** `held`: the request whose outcome was unknown when this answer to its resend came. */

@@ -11,7 +11,8 @@ import { parseOriginPage, snapshotOrigin } from '../origin';
 import { CreateDrawer } from './CreateDrawer';
 import { ItemStatus } from './parts';
 import { QuestReference } from './QuestReference';
-function ItemTable({ q, view, onClear, onCreate }: { q: string; view: View; onClear: () => void; /** Absent without the create permission. */ onCreate: (() => void) | undefined }) {
+import { SaveFailureNotice } from './save-failure';
+function ItemTable({ q, view, readKey, onClear, onCreate }: { q: string; view: View; /** A new value reads the same page again. */ readKey: string | undefined; onClear: () => void; /** Absent without the create permission. */ onCreate: (() => void) | undefined }) {
   const { tx } = useI18n();
   const c = useCopy(), { setPage, linkTo, registry, canOpen } = usePlatform();
   const origins = useMemo(() => registry.menus.filter(menu => canOpen(menu.id)).map(menu => ({ value: menu.id, label: tx(menu.label) })), [registry, canOpen, tx]);
@@ -93,7 +94,7 @@ function ItemTable({ q, view, onClear, onCreate }: { q: string; view: View; onCl
     }}>{c.clear}</Button> }
     : { emptyText: c.noItems, ...(onCreate ? { emptyBody: c.noItemsBody, emptyAction: <Button variant="secondary" size="sm" onClick={onCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> } : {}) };
   return <div className="improvement-items-table space-y-2">
-    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} refreshOn={[itemsEndpoint]} loadPage={async (query, signal) => {
+    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} refreshOn={[itemsEndpoint]} cacheKey={readKey} loadPage={async (query, signal) => {
       const response = await pages.fetch({ ...query, q: q || null }, signal);
       // The server answers zero rows with `ok`; the table draws its empty state only for `empty`.
       return response.outcome === 'ok' && response.data?.total === 0 ? { ...response, outcome: 'empty' } : response;
@@ -121,9 +122,7 @@ export default function ImprovementItems() {
   // An effect does it after the commit, so the unmounting sheet/dialog focus scopes cannot steal it back.
   const createButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
-  // A lost answer rereads the list once, maybe before the server stored the item. The person is sent to this list to look for it, so closing reads it again (#4784).
-  const [rereads, setRereads] = useState(0);
-  const closeCreate = (unconfirmed = false) => { returnFocus.current = true; if (unconfirmed) setRereads(n => n + 1); setPage({ focus: null, origin: null, originPage: null }); };
+  const closeCreate = () => { returnFocus.current = true; setPage({ focus: null, origin: null, originPage: null }); };
   useEffect(() => {
     if (creating || !returnFocus.current) return;
     returnFocus.current = false;
@@ -136,15 +135,22 @@ export default function ImprovementItems() {
   // Without originPage the origin carries global Context only (v0.28.0 shape); the destination's own keys are never source state.
   const sourcePage: Pair[] | null = separatePage === null ? [] : parseOriginPage(separatePage);
   const origin: Origin | null = source && validSource && sourcePage ? snapshotOrigin(registry.menuById(source), global, sourcePage) : null;
+  const drawerOpen = creating && canWrite && (!source || (validSource && sourcePage !== null));
+  // The server may store the item after every read this page made by itself. So once the drawer is gone the list says the save is not confirmed and lets the person read again (#4784).
+  // The time makes each key new, also after a remount: the table keeps pages under earlier keys.
+  const [unconfirmedAt, setUnconfirmedAt] = useState<number | null>(null);
+  const saveUnconfirmed = unconfirmedAt !== null && !drawerOpen;
+  const lookUnderAll = () => { setUnconfirmedAt(Date.now()); clear(); };
   return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={openCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
     {!canWrite && <p role="note" className="text-sm text-text-secondary">{c.denied}</p>}
     {!validView && <PageKeyWarning sentences={[c.unsupportedView]} onRecover={clear} />}
     {creating && source && (!validSource || !sourcePage) && <PageKeyWarning sentences={[c.invalidOrigin]} onRecover={() => setPage({ origin: null, originPage: null })} />}
-    {creating && canWrite && (!source || (validSource && sourcePage)) && <CreateDrawer origin={origin} onClose={closeCreate} />}
+    {drawerOpen && <CreateDrawer origin={origin} onClose={closeCreate} onUnconfirmed={unconfirmed => setUnconfirmedAt(unconfirmed ? Date.now() : null)} />}
+    {saveUnconfirmed && <SaveFailureNotice tone="amber" title={c.leftUnconfirmed}><p>{c.leftUnconfirmedBody}</p><Button type="button" variant="secondary" size="sm" className="mt-2" onClick={lookUnderAll}>{c.lookUnderAll}</Button></SaveFailureNotice>}
     <Tabs value={validView ? view : 'all'} onValueChange={value => chooseView(value as View)}>
       {/* The «mine» preset explanation is static (the active conditions stay visible on the table's filter line), so it sits behind ⓘ at the tab row end (#2306). */}
       <div className="flex items-center gap-1"><TabsList><TabsTrigger value="mine">{c.mine}</TabsTrigger><TabsTrigger value="all">{c.all}</TabsTrigger><TabsTrigger value="unlinked">{c.unlinked}</TabsTrigger></TabsList>{view === 'mine' && <InfoTip label={c.mineHintLabel}>{c.mineHint}</InfoTip>}</div>
-      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable key={rereads} q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
+      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable readKey={saveUnconfirmed ? `improvement-items:unconfirmed:${unconfirmedAt}` : undefined} q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
     </Tabs>
   </PlatformPage>;
 }
