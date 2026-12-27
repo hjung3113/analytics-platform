@@ -1,7 +1,10 @@
 import type { RefObject } from 'react';
 import { drawnColumns, GRID_GAP, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
 
-export type WorkingScreen = 'main' | 'side';
+/** The first screen among the panes of a tab. Every other pane goes by its side id, which is never empty. */
+export const MAIN_PANE = '';
+/** The element of a pane, which keeps its place in the page whatever the arrangement is. */
+export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-main' : `platform-side-${pane}`);
 /**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
@@ -9,7 +12,7 @@ export type WorkingScreen = 'main' | 'side';
  */
 export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surface-canvas outline-none data-[working=true]:border-accent-primary data-[working=true]:ring-1 data-[working=true]:ring-accent-primary data-[working=true]:forced-active-outline';
 /** Space around and between the two cards, px: `p-2` and `gap-2` of `SPLIT_AREA`. */
-const GAP = 8;
+export const GAP = 8;
 export const SPLIT_AREA = 'flex gap-2 bg-surface-pane-floor p-2';
 /** The handle between two screens. It is a control, so it needs 3:1 on the floor, which `border-pane` and the default colour do not reach. */
 export const SPLIT_GRIP = 'bg-border-control';

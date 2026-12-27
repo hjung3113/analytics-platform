@@ -212,7 +212,7 @@ it('projects a selected view’s panels once when the new Scope list becomes rea
   await test.ready();
   test.selection('a');
   expect(test.calls.filter(([, , method]) => method === 'restore')).toEqual([
-    ['table', 'FDRY', 'restore', 'a'], ['panel', 'FDRY', 'restore', 'a'],
+    ['panel', 'FDRY', 'restore', 'a'],
   ]);
   expect(test.panelOpens.mock.calls).toEqual([[{
     ...heldPanels, instances: [heldPanels.instances[0], {
@@ -234,8 +234,8 @@ it('hands sidebar arrival to its pick without clearing or restoring the previous
   await act(async () => release());
   await waitFor(() => test.selection('b'));
   expect(test.calls.filter(([, , , id]) => id !== null)).toEqual([
-    ['table', 'MEM', 'apply', 'b'], ['panel', 'MEM', 'apply', 'b'],
-    ['table', 'MEM', 'select', 'b'], ['panel', 'MEM', 'select', 'b'],
+    ['panel', 'MEM', 'apply', 'b'],
+    ['panel', 'MEM', 'select', 'b'],
   ]);
   test.quiet({ addressWrites: ['push', 'replace', 'replace', 'push'] });
 });
@@ -256,8 +256,8 @@ it.each(['confirm', 'cancel'] as const)('delivers a held selection only if the g
   act(() => test.leave?.[answer]());
   await waitFor(() => test.selection(answer === 'confirm' ? 'b' : 'a'));
   expect(test.calls).toEqual(answer === 'confirm' ? [
-    ['table', 'MEM', 'apply', 'b'], ['panel', 'MEM', 'apply', 'b'],
-    ['table', 'MEM', 'select', 'b'], ['panel', 'MEM', 'select', 'b'],
+    ['panel', 'MEM', 'apply', 'b'],
+    ['panel', 'MEM', 'select', 'b'],
   ] : []);
   test.quiet({ addressWrites: answer === 'confirm' ? ['push'] : [] });
 });
@@ -318,8 +318,8 @@ it.each(['owner', 'legacy'] as const)('replays a held %s selection after onDisca
   test.selection('b');
   expect(window.sessionStorage.getItem(key)).toBe('b');
   expect(test.calls).toEqual([
-    ['table', 'MEM', 'apply', 'b'], ['panel', 'MEM', 'apply', 'b'],
-    ['table', 'MEM', 'select', 'b'], ['panel', 'MEM', 'select', 'b'],
+    ['panel', 'MEM', 'apply', 'b'],
+    ['panel', 'MEM', 'select', 'b'],
   ]);
   test.quiet({ addressWrites: ['push'] });
 });
@@ -344,7 +344,7 @@ it('waits without a deadline and retries a legacy default overtaken by a permiss
   expect(get).toHaveBeenCalledTimes(2);
   test.selection('a');
   expect(test.calls.filter(([, , method]) => method === 'restore')).toEqual([
-    ['table', null, 'restore', 'a'], ['panel', null, 'restore', 'a'],
+    ['panel', null, 'restore', 'a'],
   ]);
   test.quiet({ addressWrites: ['replace'] });
 });

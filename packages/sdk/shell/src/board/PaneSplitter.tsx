@@ -84,7 +84,7 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     }}
     onPointerCancel={finish} onLostPointerCapture={finish}
-    className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs outline-none focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
+    className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
     <span aria-hidden className={cn('rounded-full', grip, horizontal ? 'h-0.5 w-8' : 'h-8 w-0.5')} />
   </div>;
 }

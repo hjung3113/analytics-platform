@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
-import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -10,7 +10,10 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
-import { SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit, type WorkingScreen } from './sideSplit';
+import { ScreenPartBody } from './screenPart';
+import { ShellBoundary } from './ShellBoundary';
+import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
+import { tabDockModule, usePanes } from './usePanes';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
@@ -27,7 +30,6 @@ import { useDocumentTitle } from './useDocumentTitle';
 import { expandedDetailClass } from './expandedDetailClass';
 import { useSessionKey } from './sessionKey';
 import { SHELL_MESSAGES } from '../messages';
-import { ApprovalReviewFrame } from '../saved-view/ApprovalReviewFrame';
 import { ScreenOutlet } from '../routing/RouteOutlet';
 import { OpenApprovalReview, originLive, originShown, reviewShowable, type ApprovalReview, type ReviewHandle } from '../saved-view/approvalReview';
 import type { ToastBottom } from '../board/windowLayout';
@@ -45,6 +47,21 @@ const DOCKED_ASIDE_WIDTH = 'w-[clamp(360px,var(--detail-panel-width,440px),520px
 
 /** The analytics Scope selector a main screen draws at the start of its title row (#2727). */
 const SCOPE_CHIP = <PageScopeChip />;
+
+const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = [];
+
+/**
+ * Says that the code of the dock did not load, above the screens that are drawn without it. It comes with the first tab that needs the dock, so the
+ * report names that menu, and stays hidden on the others: a boundary that came back would report the one failure again. A new user or server
+ * revision, which clears a boundary, starts over the same way.
+ */
+function DockFailure({ shown }: { shown: boolean }) {
+  const failed = useSyncExternalStore(tabDockModule.subscribe, () => tabDockModule.status().status === 'failed');
+  const source = useHostPlatformSelector(({ session, revision }) => `${session.user.id}|${revision}`);
+  const [told, setTold] = useState({ source, here: false });
+  if (told.source !== source || (failed && shown && !told.here)) setTold({ source, here: failed && shown });
+  return failed && told.here && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
+}
 
 function bindMainScrollReset(main: HTMLElement | null) {
   if (main) return registerMainScrollReset(main, () => motionScroll(main, () => { main.scrollTo({ top: 0 }); }));
@@ -174,29 +191,38 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const showSidebar = sidebarSpace !== null && !globalScreen;
   // Registry screens outside every space (home, 내 활동, 공지) draw the platform sidebar; the board and unmatched paths do not (ADR-0070).
   const showPlatformSidebar = route !== null && registry.spaceOf(route.menu) === null;
-  // Two screens need the width: the sidebar starts folded while they are shown, and opening it then does not touch the stored choice.
+  // Several screens need the width: the sidebar starts folded while they are shown, and opening it then does not touch the stored choice.
   const mainTab = useMainTabOptional();
-  const side = mainTab?.side ?? null;
-  const split = side !== null && !review;
+  const sides = mainTab?.sides ?? NO_SIDES;
+  const beside = sides.length > 0;
   const [splitSidebar, setSplitSidebar] = useState(false);
-  if (!side && splitSidebar) setSplitSidebar(false);
-  const [working, setWorking] = useState<WorkingScreen>('main');
+  if (!beside && splitSidebar) setSplitSidebar(false);
+  const [working, setWorking] = useState(MAIN_PANE);
   const tab = mainTab?.tab ?? null;
   const [workingTab, setWorkingTab] = useState(tab);
-  if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
-  if (!side && working === 'side') setWorking('main');
+  if (tab !== workingTab) { setWorkingTab(tab); setWorking(MAIN_PANE); }
+  if (working !== MAIN_PANE && !sides.some(({ id }) => id === working)) setWorking(MAIN_PANE);
   // Back to a tab at the same address keeps the side card and the focus in it, and no focus event says so.
-  useLayoutEffect(() => { if (document.activeElement?.closest('[data-side-screen]')) setWorking('side'); }, [tab]);
+  useLayoutEffect(() => { setWorking(now => document.activeElement?.closest<HTMLElement>('[data-side-screen]')?.dataset.sideScreen ?? now); }, [tab]);
+  // The kernel counts the openings of a tab, and each card needs its own: the one that is new, or shows another address than before.
+  const opened = mainTab?.sideOpenings ?? 0;
+  const [openings, setOpenings] = useState<{ counted: number; sides: typeof sides; of: Readonly<Record<string, number>> }>({ counted: opened, sides, of: {} });
+  if (openings.counted !== opened || openings.sides !== sides) {
+    const id = openings.counted === opened ? undefined
+      : sides.find(({ id, screen }) => JSON.stringify(openings.sides.find(one => one.id === id)?.screen) !== JSON.stringify(screen))?.id;
+    setOpenings({ counted: opened, sides, of: id === undefined ? openings.of : { ...openings.of, [id]: (openings.of[id] ?? 0) + 1 } });
+  }
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
   useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
-  const focusSide = useCallback(() => { document.querySelector<HTMLElement>('[data-side-screen]')?.focus({ preventScroll: true }); }, []);
+  const focusPaneRef = useRef<(pane: string) => void>(() => {});
+  const focusSide = useCallback((pane: string) => { focusPaneRef.current(pane); }, []);
   const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
-  const collapsed = side ? !splitSidebar : stored.collapsed;
-  const setCollapsed = useCallback((next: boolean) => { if (side) setSplitSidebar(!next); else storeCollapsed(next); }, [side, storeCollapsed]);
+  const collapsed = beside ? !splitSidebar : stored.collapsed;
+  const setCollapsed = useCallback((next: boolean) => { if (beside) setSplitSidebar(!next); else storeCollapsed(next); }, [beside, storeCollapsed]);
   // The VOC drawer and the detail aside share one right position; a newly visible detail (activation) takes it from the drawer (06 §13).
   const axes = useEquipmentAxes();
   const freezeVoc = useCallback(() => {
@@ -219,7 +245,21 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const halves = useSideSplit(mainArea, split, menuTabs.share, menuTabs.resize);
+  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, onWork: setWorking, gaveUp: menuTabs.gaveUp });
+  useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
+  const split = panes.kind === 'pair' && !review;
+  const docked = panes.kind === 'dock' && !review;
+  /** Several cards on one floor. */
+  const several = split || docked;
+  const halves = useSideSplit(mainArea, split, menuTabs.arranged.share, menuTabs.resize);
+  const mainPlace = panes.placeOf(MAIN_PANE);
+  const mainHidden = !review && !mainPlace?.visible;
+  const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
+  if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
+  const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
+  const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
+  /** The maximize button of a pane, at the end of its page's head. */
+  const cornerOf = (pane: string) => (docked ? panes.corner?.(pane) : null);
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).
   const refocusRail = useRef(false);
@@ -255,21 +295,26 @@ function ShellLayout({ children }: { children: ReactNode }) {
     {navigation}
     {/* The column stays unpositioned: a `relative` column would become the containing block of every `absolute` element inside main (sr-only text, popovers) and let them overflow it unclipped. */}
     <div className={review ? 'flex min-w-0 flex-1 flex-col' : 'contents'}>
-    {review && slot && <ApprovalReviewFrame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
+    {review && slot && <review.parts.Frame key={slot.id} name={review.proposal.view.name} {...review.frame} reviewMode={reviewMode}
       activeCopy={copy && 'href' in copy ? (slot.approved ? 'approved' : 'proposal') : undefined} onClose={() => closeReview(slot.id)} />}
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
-      {menuTabs.strip(split && halves.stacked)}
+      {menuTabs.strip(split && halves.stacked, panes.inFront)}
+      <DockFailure shown={panes.dockFailed && !review} />
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
-        className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
-        <main id="platform-main" ref={bindMain} tabIndex={-1} aria-label={split && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={split ? working === 'main' : undefined}
-          onFocus={side ? () => { setWorking('main'); } : undefined} onPointerDownCapture={side ? () => { setWorking('main'); } : undefined}
-          className={split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
+        className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
+        {/* Before the cards, which stand over it. */}
+        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} wanted={panes.dock.wanted}
+          menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
+          onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
+        <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
+          onFocus={beside ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={beside ? () => { setWorking(MAIN_PANE); } : undefined}
+          className={docked ? cn(SPLIT_CARD, panes.cardOf(MAIN_PANE), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
-          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={split}><Suspense fallback={<ScreenLoading />}>
-            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
-              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
+          <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
+            <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review && !mainHidden}>
+              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{mainMounted ? children : null}</div>
             </TransientOverlayScope></OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy
@@ -278,11 +323,15 @@ function ShellLayout({ children }: { children: ReactNode }) {
                 </SavedViewPreview>
                 : <p role="status" className="p-4 text-sm text-text-muted">{copy.reason}</p>}
             </section>}
-          </Suspense></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
+          </Suspense></PlatformPageHeadCorner.Provider></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
-        {side && mainTab && <SideScreenCard screen={side} tab={mainTab.tab} drawnTab={drawnTab} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
-          onWork={() => { setWorking('side'); }} onClose={() => { mainTab.setSide(null); }} />}
+        {mainTab && sides.map(({ id, screen }) => {
+          const place = several ? panes.placeOf(id) : undefined;
+          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of[id] ?? 0} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
+            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
+        })}
+        {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>
       <BoardRestoreChip />
       {/* The toast anchor: a zero-height positioned strip at the column's bottom edge, so the stack centres on the content column and never reaches the detail aside or the VOC drawer (06 Toast). */}
@@ -292,7 +341,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       className={expanded && detailShown ? expandedDetailClass : cn('h-full max-w-[520px] shrink-0 overflow-hidden border-border-subtle bg-surface-detail',
         detailShown ? cn(DOCKED_ASIDE_WIDTH, 'relative z-30 min-w-[360px] border-l shadow-xl') : 'w-0 min-w-0 border-l-0')} />
     {review && <aside aria-label={m('savedViewReview')} className={cn(DOCKED_ASIDE_WIDTH, 'shrink-0 overflow-y-auto border-l border-border-subtle bg-surface-detail p-4')}>
-      <ApprovalReviewPanel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
+      <review.parts.Panel requester={reviewRequester} requestedAt={review.request?.requestedAt} audience={{ kind: 'official' }}
         changes={review.request?.changes} publicationRequest={reviewMode === 'publication'}
         metricVersion={typeof metric === 'number' || typeof metric === 'string' ? metric : undefined}
         approverSpaceName={approverSpace && tx(approverSpace.label)}
@@ -329,7 +378,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
     let header: HTMLElement | null = null;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
     const measure = () => {
-      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] > header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
+      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
       if (nextHeader !== header) { if (header) observer?.unobserve(header); header = nextHeader; if (header) observer?.observe(header); }
       const rect = areaNode.getBoundingClientRect();
       const top = Math.min(rect.bottom, Math.max(rect.top, header?.getBoundingClientRect().bottom ?? rect.top));

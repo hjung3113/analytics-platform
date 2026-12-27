@@ -92,5 +92,9 @@ export function useMainTabOptional() {
     }
     return tabs.writeSide(screenKey, { do: 'open', over: firstId, screen }, { kind: 'navigate', replace, onWritten, opens: !replace });
   }, [tabs, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide };
+  const closeSide = useCallback((id: string, { replace, onWritten }: SideWriteOptions = {}) => {
+    if (!tabs) return false;
+    return tabs.writeSide(screenKey, { do: 'close', id }, { kind: 'navigate', replace, onWritten, opens: false });
+  }, [tabs, screenKey]);
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide, closeSide };
 }

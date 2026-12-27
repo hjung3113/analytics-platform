@@ -10,6 +10,7 @@ import { memoryStorage, testAdapter, testSavedView, testSession, testSpace } fro
 import { AppShell } from '../AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 import { OpenApprovalReview } from '../../saved-view/approvalReview';
+import { REVIEW_PARTS } from '../../saved-view/reviewParts';
 
 const mounted = vi.fn();
 function Page({ name }: { name: string }) {
@@ -153,7 +154,7 @@ it('gives the whole area to an approval review and brings back the side screen w
   act(() => {
     review = openReview!({
       proposal: { view, reason: '열 수 없는 뷰' }, requester: 'u9', origin: { visit: host.visit, entry: host.appliedUrl },
-      frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
     });
   });
   expect([review!.isOpen(), side(), card!.hidden, main().hasAttribute('data-working')]).toEqual([true, null, true, false]);

@@ -6,7 +6,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; modified?: boolean | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply?: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -64,7 +64,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     const entries = fields.get(field)?.get(key);
     const values = applied.fields[field];
     if (!entries?.length || !values || !Object.hasOwn(values, key) || applied.consumed.has(tokenKey)) return;
-    const accepted = entries.filter(entry => !entry.accepts || entry.accepts(values[key] as never));
+    const accepted = entries.filter(entry => entry.apply !== undefined && (!entry.accepts || entry.accepts(values[key] as never)));
     if (!accepted.length) return;
     applied.consumed.add(tokenKey);
     const { viewId, reentry, handed } = applied;
@@ -72,7 +72,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     let kept = false;
     for (const entry of accepted) {
       if (reentry && keeps(entry, values[key], viewId)) { kept = true; entry.onViewIdChange?.(viewId); }
-      else entry.apply(values[key] as never, viewId);
+      else entry.apply?.(values[key] as never, viewId);
     }
     if (!handed) return;
     if (kept) { handed('kept'); return; }
@@ -88,8 +88,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     snapshot: () => revision,
     changed: emit,
-    retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; modified?: boolean | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply?: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -143,10 +142,12 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       return levels.includes('costly') ? 'costly' : levels[0] ?? null;
     },
     differs(field: string, saved: Record<string, unknown> | undefined): boolean {
-      if (!saved) return false;
       return [...(fields.get(field) ?? [])].some(([key, entries]) => {
         const entry = entries.at(-1);
-        return entry !== undefined && Object.hasOwn(saved, key) && (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, entry.project ? entry.project(saved[key] as never) : saved[key]);
+        if (entry === undefined) return false;
+        if (entry.modified === true) return true;
+        if (!saved || !Object.hasOwn(saved, key)) return false;
+        return (!entry.accepts || entry.accepts(saved[key] as never)) && !sameValue(entry.value, entry.project ? entry.project(saved[key] as never) : saved[key]);
       });
     },
     /** `handed` runs once a registration has given the handed value back as its registered value (or kept its own on re-entry). */
