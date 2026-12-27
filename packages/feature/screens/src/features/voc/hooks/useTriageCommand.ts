@@ -17,6 +17,11 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //     resolves.
 
 import { ApiError } from '../../../lib/api/types';
+import {
+  type VocDetailCommandSnapshot,
+  applyVocDetailCommandAnswer,
+  snapshotVocDetailForCommand,
+} from '../../../lib/cross-system/useVocDetail';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
@@ -87,9 +92,16 @@ export function useTriageCommand({
     boundary: 'forward' | 'compensate',
     input: TriageInput,
     output: TriageOutput | null | undefined,
-  ) => {
+    detailSnapshot?: VocDetailCommandSnapshot,
+  ): boolean => {
+    let summaryApplied = false;
     if (output != null && !isTriageFullOutput(output)) {
-      ownWrites.dropVoc(input.vocId);
+      summaryApplied = applyVocDetailCommandAnswer(
+        queryClient,
+        input.vocId,
+        output,
+        detailSnapshot,
+      );
       void queryClient.invalidateQueries({
         queryKey: vocDetailQueryKey(input.vocId),
         refetchType: 'active',
@@ -97,6 +109,7 @@ export function useTriageCommand({
     }
     if (boundary === 'forward') ownWrites.answer(input, output);
     else ownWrites.end(input, output);
+    return summaryApplied;
   };
   const recoverStaleWrite = (vocId: string, err: unknown): boolean => {
     if (!(err instanceof ApiError && err.code === 'conflict.stale_write')) return false;
@@ -154,8 +167,9 @@ export function useTriageCommand({
     // are likewise not tied to the forward call's lifetime.
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
+        const detailSnapshot = snapshotVocDetailForCommand(queryClient, input.vocId);
         const output = await patchVocTriage(input);
-        settleAnswer('forward', input, output);
+        const summaryApplied = settleAnswer('forward', input, output, detailSnapshot);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
@@ -169,7 +183,7 @@ export function useTriageCommand({
           }
         }
         void invalidateRecovery(queryClient);
-        invalidateNavCounts(queryClient);
+        if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();
         return output;
       } catch (err) {
@@ -201,10 +215,14 @@ export function useTriageCommand({
     compensateFn: async (snapshot, output: TriageOutput | null) => {
       ownWrites.begin(snapshot.input, snapshot.base, true);
       try {
+        let detailSnapshot: VocDetailCommandSnapshot | undefined;
         const compensated = await runTriageCompensation({
           queryClient,
           snapshot,
           output,
+          beforePatch: () => {
+            detailSnapshot = snapshotVocDetailForCommand(queryClient, snapshot.vocId);
+          },
           restore: (vocId: string) => {
             refreshInboxIfOwnerChanged(snapshot.input, snapshot);
             onOptimisticRestoreRef.current?.(vocId);
@@ -213,9 +231,9 @@ export function useTriageCommand({
             }
           },
         });
-        settleAnswer('compensate', snapshot.input, compensated);
+        const summaryApplied = settleAnswer('compensate', snapshot.input, compensated, detailSnapshot);
         void invalidateRecovery(queryClient);
-        invalidateNavCounts(queryClient);
+        if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();
       } catch (err) {
         ownWrites.end(snapshot.input);
