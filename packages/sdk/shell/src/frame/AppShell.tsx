@@ -52,13 +52,15 @@ const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = []
 
 /**
  * Says that the code of the dock did not load, above the screens that are drawn without it. It comes with the first tab that needs the dock, so the
- * report names that menu, and stays hidden on the others: a boundary that came back would report the one failure again.
+ * report names that menu, and stays hidden on the others: a boundary that came back would report the one failure again. A new user or server
+ * revision, which clears a boundary, starts over the same way.
  */
 function DockFailure({ shown }: { shown: boolean }) {
   const failed = useSyncExternalStore(tabDockModule.subscribe, () => tabDockModule.status().status === 'failed');
-  const [told, setTold] = useState(false);
-  if (told ? !failed : failed && shown) setTold(!told);
-  return failed && told && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
+  const source = useHostPlatformSelector(({ session, revision }) => `${session.user.id}|${revision}`);
+  const [told, setTold] = useState<string | null>(null);
+  if (failed && shown && told !== source) setTold(source);
+  return failed && told === source && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
 }
 
 function bindMainScrollReset(main: HTMLElement | null) {

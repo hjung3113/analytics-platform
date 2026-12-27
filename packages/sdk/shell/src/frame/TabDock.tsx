@@ -158,16 +158,19 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   }, [first, hidden, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
-  /** The pane whose tab has the focus, and after it is gone until its place is given on. */
-  const held = useRef<string | null>(null);
+  /**
+   * The pane that Delete on its tab is closing. A tab that takes the focus while the pane is still there ends it: a question that is refused
+   * gives the focus back to the tab, and one that is confirmed does not.
+   */
+  const closing = useRef<string | null>(null);
   const holds = (id: string | null) => id !== null && ids.includes(id);
   const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
   const drawn = useRef({ tree, first });
-  // However the pane of the focused tab went. After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
+  // After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
   useLayoutEffect(() => {
-    const gone = held.current;
+    const gone = closing.current;
     if (gone === null || holds(gone)) return;
-    held.current = null;
+    closing.current = null;
     if (document.activeElement !== document.body && !root.current?.contains(document.activeElement)) return;
     const next = nearestTo(drawn.current.tree, gone).find(holds);
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
@@ -193,9 +196,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   }, [isShown]);
 
   return <div ref={root} data-pane-dock
-    // The dock's recovery focuses another tab in the commit that takes the pane away: the pane that is gone is kept for the effect above.
-    onFocusCapture={({ target }) => { if (held.current === null || holds(held.current)) held.current = target.closest<HTMLElement>('[role="tab"][data-tab-panel-id]')?.dataset.tabPanelId ?? null; }}
-    onBlurCapture={({ relatedTarget }) => { if (relatedTarget && !root.current?.contains(relatedTarget)) held.current = null; }}
+    onFocusCapture={() => { if (holds(closing.current)) closing.current = null; }}
     hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
@@ -209,7 +210,11 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
-      onPanelDelete={id => { if (id !== first) onClose(id); }}
+      onPanelDelete={id => {
+        if (id === first) return;
+        closing.current = id;
+        onClose(id);
+      }}
       maximizedPanelId={maximized === null ? null : idOf(maximized)} onMaximizedChange={id => { setEnlarged(id === null || id !== first ? id : MAIN_PANE); }}
       renderTab={id => {
         const name = names.get(id);

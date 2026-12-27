@@ -232,6 +232,17 @@ describe('closing a side screen', () => {
     expect(document.activeElement).toBe(tabOf(next));
   });
 
+  it('Delete gives focus to the nearest tab as well once the question about the input is confirmed', async () => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
+    type('p2', 'dropped');
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+    await settle();
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
+    expect(document.activeElement).toBe(tabOf('p3'));
+  });
+
   it('a refused Delete leaves nothing behind: the close button of the card still goes to the first screen', async () => {
     await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
     type('p2', 'kept');

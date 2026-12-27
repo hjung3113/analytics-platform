@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { Board, LayoutNode } from '../../board/boardModel';
-import { cards, click, eachTabsApp, main, reported, session, start, title } from './test-support';
+import { cards, click, eachTabsApp, main, publish, reported, session, settle, start, title } from './test-support';
 
 /** The code of the dock cannot be had (#4523), as after a deploy. */
 const reload = vi.hoisted(() => vi.fn());
@@ -48,4 +48,18 @@ it('says nothing on a tab that needs no dock, and says it again on the one that 
   await waitFor(() => { expect([shownCards(), retries()]).toEqual([[false, false], 1]); });
   // The code was asked for once, so it is one error on record.
   expect(reported.mock.calls).toHaveLength(1);
+});
+
+it('reports nothing for a tab that needs no dock when the server data changes', async () => {
+  await start('/mars/b?v=1');
+  const retries = () => screen.queryAllByRole('button', { name: '다시 시도' }).length;
+  await openLayout('s1');
+  await waitFor(() => { expect(retries()).toBe(1); });
+  await openLayout('s2');
+  await waitFor(() => { expect([shownCards(), retries()]).toEqual([[true], 0]); });
+  publish();
+  await settle();
+  expect([retries(), reported.mock.calls.length]).toEqual([0, 1]);
+  await openLayout('s1');
+  await waitFor(() => { expect(retries()).toBe(1); });
 });
