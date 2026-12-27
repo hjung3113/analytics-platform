@@ -23,13 +23,14 @@ import type { ApiError } from '../../../lib/api/types';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { parseConversationReceipt } from './parseConversationReceipt';
+import { useVocConversationMutation } from './useVocConversationMutation';
 import type {
   ReporterFacingStatusEnum,
   VocDetailEnvelope,
   VocSummaryEnvelope,
 } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -85,9 +86,8 @@ export function useVocPublicUpdateMutation(
   args: UseVocPublicUpdateMutationArgs = {},
 ): VocPublicUpdateMutationResult {
   const { onSuccess, onError } = args;
-  const queryClient = useQueryClient();
 
-  return useMutation<PublicUpdateSuccess, ApiError, PublicUpdateVars>({
+  return useVocConversationMutation<PublicUpdateSuccess, PublicUpdateVars>({
     mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
       const res = await apiRequest(
         'POST',
@@ -101,13 +101,13 @@ export function useVocPublicUpdateMutation(
       );
       return res.data;
     },
-    onSuccess: (data, variables) => {
+    afterApply: (queryClient, _data, variables) => {
       void invalidateRecovery(queryClient);
       void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
       invalidateNavCounts(queryClient);
-      onSuccess?.(data, variables);
     },
+    ...(onSuccess ? { onSuccess } : {}),
     ...(onError ? { onError } : {}),
   });
 }

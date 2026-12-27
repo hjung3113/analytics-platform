@@ -1,5 +1,14 @@
-import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ConversationPage } from '@ap/feature-shared';
+import {
+  type Query,
+  type QueryClient,
+  type QueryFunctionContext,
+  type UseQueryResult,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
+import { isOlderUpdatedAt } from '../updated-at';
 import {
   clearVocConversations,
   resetNarrowedVocConversations,
@@ -21,6 +30,89 @@ export {
   vocPublicQueryKey,
 } from './vocQueryKeys';
 
+export interface VocDetailCommandSnapshot {
+  query: Query<VocDetailResult> | undefined;
+  dataAtSend: VocDetailResult | undefined;
+  pagesBefore: ReadonlySet<ConversationPage>;
+}
+
+/**
+ * Runs post-commit list and conversation reconciliation for a validated VOC detail answer.
+ * Shared by both detail reads and conversation commands so they follow the same rules.
+ */
+export function reconcileVocDetailAnswer(
+  client: QueryClient,
+  vocId: string,
+  answer: VocDetailResult,
+  pagesBefore: ReadonlySet<ConversationPage>,
+): void {
+  const normalizedId = normalizeVocId(vocId);
+  if ('title' in answer) {
+    resetNarrowedVocConversations(client, normalizedId, answer, pagesBefore);
+    return;
+  }
+  removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
+  clearVocConversations(client, normalizedId);
+}
+
+/** Captures the cached detail query and conversation pages at the moment a VOC command starts. */
+export function snapshotVocDetailForCommand(client: QueryClient, vocId: string): VocDetailCommandSnapshot {
+  const normalizedId = normalizeVocId(vocId);
+  const query = client.getQueryCache().find<VocDetailResult>({
+    queryKey: vocDetailQueryKey(normalizedId),
+    exact: true,
+  });
+  return {
+    query,
+    dataAtSend: query?.state.data,
+    pagesBefore: snapshotVocConversationPages(client, normalizedId),
+  };
+}
+
+const applyingCommandAnswer = new WeakSet<object>();
+
+/** Whether `applyVocDetailCommandAnswer` is currently committing a command's `voc` answer to `query`. */
+export function isApplyingVocCommandAnswer(query: object): boolean {
+  return applyingCommandAnswer.has(query);
+}
+
+/**
+ * Applies a command's validated `voc` answer to an existing `['voc', id]` query, using the same
+ * post-commit list and conversation reconciliation as a detail read.
+ */
+export function applyVocDetailCommandAnswer(
+  client: QueryClient,
+  vocId: string,
+  answer: VocDetailResult,
+  snapshot: VocDetailCommandSnapshot | undefined,
+): boolean {
+  const normalizedId = normalizeVocId(vocId);
+  const query = client.getQueryCache().find<VocDetailResult>({
+    queryKey: vocDetailQueryKey(normalizedId),
+    exact: true,
+  });
+  if (!query || !snapshot || query !== snapshot.query) return false;
+  const currentData = query.state.data;
+  if (currentData === undefined) return false;
+
+  if (currentData !== snapshot.dataAtSend) {
+    const bothFull = 'title' in currentData && 'title' in answer;
+    if (!bothFull || !isOlderUpdatedAt(currentData.updated_at, answer.updated_at)) {
+      return false;
+    }
+  }
+
+  applyingCommandAnswer.add(query);
+  try {
+    void query.cancel({ silent: true });
+    query.setData(answer);
+  } finally {
+    applyingCommandAnswer.delete(query);
+  }
+  reconcileVocDetailAnswer(client, normalizedId, answer, snapshot.pagesBefore);
+  return true;
+}
+
 /**
  * The options of `['voc', id]`, for the hook and for a `fetchQuery` on the same key. A query keeps the options of whoever asked last, so a
  * reader with options of its own would change what a refusal does for the others.
@@ -41,13 +133,7 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
       // summary view cannot trigger a last-observer cancel-with-revert or a transient fallback to a
       // sibling row, and a narrower full answer resets conversations after the new detail commits.
       if (!signal.aborted) {
-        const afterCommit =
-          'title' in answer
-            ? () => resetNarrowedVocConversations(client, normalizedId, answer, pagesBeforeFetch)
-            : () => {
-                removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
-                clearVocConversations(client, normalizedId);
-              };
+        const afterCommit = () => reconcileVocDetailAnswer(client, normalizedId, answer, pagesBeforeFetch);
         const query = client.getQueryCache().find({ queryKey, exact: true });
         if (query?.promise) {
           void query.promise.then(afterCommit, () => undefined);

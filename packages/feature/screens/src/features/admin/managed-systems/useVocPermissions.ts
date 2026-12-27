@@ -9,6 +9,7 @@ import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../lib/api/voc-create-target
 import type { ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { type UpdateManagedSystemBody, updateManagedSystem } from '../../../lib/api/registry-writes';
 import { ApiError, isRateLimited, rateLimitWaitSeconds } from '../../../lib/api/types';
+import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
 import { BATCH_WRITE_UNCONFIRMED_COPY } from '../../../lib/copy/admin-permissions';
@@ -53,12 +54,6 @@ const provedUnappliedOnConfirm = (error: unknown) =>
     error.code === 'not_found.record'
     || error.code === 'validation.failed'
   ));
-function isOlderUpdatedAt(incoming: string | undefined, existing: string | undefined): boolean {
-  if (!incoming || !existing) return false;
-  const inMs = Date.parse(incoming);
-  const exMs = Date.parse(existing);
-  return Number.isFinite(inMs) && Number.isFinite(exMs) && inMs < exMs;
-}
 
 /** A system the server gives no mode for is open to everyone. */
 const modeIn = (list: readonly ManagedSystemDto[] | undefined, id: string): VocMode => list?.find(s => s.id === id)?.voc_create_mode ?? 'open';
