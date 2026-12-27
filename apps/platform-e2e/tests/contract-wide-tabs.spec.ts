@@ -65,6 +65,11 @@ test('저장한 화면 셋이 저장한 자리에 카드로 놓이고, 한 화�
   expect(Math.abs(first.width - upper.width)).toBeLessThanOrEqual(2);
   expect(upper.y + upper.height).toBeLessThan(lower.y);
   expect(Math.abs(upper.x - lower.x)).toBeLessThanOrEqual(1);
+  // Every condition of a head is either whole on its line or behind «+N»: no chip is cut at the end of the room for them.
+  await expect.poll(() => page.locator('[data-context-chip-lane]').evaluateAll(lanes => lanes.map(lane => {
+    const end = lane.getBoundingClientRect().right;
+    return [...lane.lastElementChild!.children].every(chip => chip.getBoundingClientRect().right <= end + 1);
+  }))).toEqual([true, true, true]);
   await evidence(page, testInfo, '화면 셋');
 
   await remember(page, ['', 'p1', 'p2']);

@@ -479,7 +479,8 @@ function ContextLine(props: LineProps & {
       </>)}
     </div>;
   return <>
-    {head?.corner ? <div className="flex">{line}{head.corner}</div> : line}
+    {/* The wrapper stays without a corner, so the measured line keeps its elements when one comes or goes. */}
+    <div className={head?.corner ? 'flex' : 'contents'}>{line}{head?.corner}</div>
     {!pinnedTarget && <div ref={setFallbackPinnedTarget} className="empty:hidden" />}
   </>;
 }

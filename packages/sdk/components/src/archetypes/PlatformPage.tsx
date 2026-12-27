@@ -527,7 +527,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     <Heading ref={heading} data-platform-page-title tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className={cn('truncate text-text-primary', headInLine ? ['t-card-title max-w-40', squeeze ? 'min-w-0 shrink' : short ? 'min-w-12 shrink' : 'shrink-0'] : ['t-section-title shrink', short ? 'min-w-12' : ['min-w-28', headerYield.stages && 'max-w-0']])}>{titleResolved}</Heading>
   </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>;
   const cornered = !inPane && (place === 'side' || hostCorner !== null);
-  const withCorner = (header: ReactNode) => cornered ? <div className="flex">{header}{corner('border-border-subtle bg-surface-canvas')}</div> : header;
+  // The wrapper is there without a corner too: the head must keep its elements, which hold focus and are being measured, when a corner comes or goes.
+  const withCorner = (header: ReactNode) => <div className={cornered ? 'flex' : 'contents'}>{header}{corner('border-border-subtle bg-surface-canvas')}</div>;
   // The line, and a title row at its narrowest, have no room for a button with a text, so there the page's own action leads the `⋯`.
   const primaryFolded = headInLine || tight;
   const primaryInMenu = primaryFolded ? primaryAction : null;
