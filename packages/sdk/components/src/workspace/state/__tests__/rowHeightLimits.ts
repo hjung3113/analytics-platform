@@ -20,7 +20,7 @@ type Limit = (visible: number) => number;
 type Size = { px?: number; limit?: Limit };
 type Row = Size & { node: FreeNode; panels: string[] };
 /** `undo` is the record of a hide without steps, `left` holds the rows whose panels left with a record of their place. */
-export type History = { screen: Row[]; whole?: Row[]; undo?: { rows: Row[]; hidden: string[] }; left: ReadonlyMap<string, Size>; entering?: readonly number[] };
+export type History = { screen: Row[]; whole?: Row[]; undo?: { rows: Row[]; hidden: string[] }; left: ReadonlyMap<string, Size> };
 /** What the person did, or nothing for a declaration: the row and height of a drag, and the panels that were given a place. */
 export type Gesture = { command?: string; id?: string; dragged?: { row: number; px: number }; moved: string[]; asGroup: boolean };
 
@@ -82,26 +82,21 @@ function joined(row: Row, parts: Row[], d: Declared): Row {
   return { ...row, limit: visible => Math.max(isLimited(visible) ? 0 : row.px ?? 0, together(visible)) };
 }
 
-/** Independent entry weights for a waiting Stack layout: explicit Fit weights or the stored preset's weights. */
-export function expectedWaitingPx(s: Session, d: Declared, entering?: readonly number[]): (number | undefined)[] {
+/** Independent entry weights for a waiting Stack layout: the stored preset's weights. */
+export function expectedWaitingPx(s: Session, d: Declared): (number | undefined)[] {
   const { layout } = s.state;
   if (layout.mode !== 'stack' || isAutomatic(s, d)) return rowsOf(layout).map(({ px }) => px);
   const spec = specOf(d);
-  let weights = entering?.length === layout.rows.length ? entering : undefined;
-  if (!weights) {
-    const shown = layout.rows.flatMap(({ node }) => panelOrder(node));
-    const root = presetRoot(presetOf(spec, s.state.preset), shown, spec.primaryId);
-    const presetRows = fitRows(root);
-    const placed = new Set(panelOrder(root));
-    if (isColumn(root) && presetRows.length === layout.rows.length
-      && layout.rows.every((row, index) => {
-        const target = presetRows[index];
-        const projected = target ? normalizeTree(row.node, placed) : null;
-        return target !== undefined && projected !== null && sameStructure(projected, target.node, { ignoreTabOrder: true });
-      })) {
-      weights = root.sizes;
-    }
-  }
+  const shown = layout.rows.flatMap(({ node }) => panelOrder(node));
+  const root = presetRoot(presetOf(spec, s.state.preset), shown, spec.primaryId);
+  const presetRows = fitRows(root);
+  const placed = new Set(panelOrder(root));
+  const weights = isColumn(root) && presetRows.length === layout.rows.length
+    && layout.rows.every((row, index) => {
+      const target = presetRows[index];
+      const projected = target ? normalizeTree(row.node, placed) : null;
+      return target !== undefined && projected !== null && sameStructure(projected, target.node, { ignoreTabOrder: true });
+    }) ? root.sizes : undefined;
   const extent = Math.max(860, layout.rows.length * 360);
   const total = weights ? sumWeights(weights) : 0;
   return layout.rows.map((row, index) => {
@@ -122,20 +117,17 @@ export function expectedWaitingPx(s: Session, d: Declared, entering?: readonly n
 export function enteredAt(s0: Session, s: Session, area: Area, d: Declared, left: History['left']): History {
   const entered = anewAt(s, area, left);
   const kept = rowsOf(s0.state.otherMode?.layout);
-  const entering = area === null && s0.state.layout.mode === 'fit' && isColumn(s0.state.layout.root)
-    && s.state.layout.mode === 'stack' && s0.state.layout.root.sizes.length === s.state.layout.rows.length
-    ? s0.state.layout.root.sizes : undefined;
   const whole = entered.whole?.map(row => {
     const parts = entered.screen.filter(other => meet(other, row));
     return parts.length < 2 || kept.some(other => same(other, row) && other.px === row.px) ? row : joined(row, parts, d);
   });
-  return { ...entered, ...(whole ? { whole } : {}), ...(entering ? { entering } : {}) };
+  return { ...entered, ...(whole ? { whole } : {}) };
 }
 
 /** A limit that waits is settled by the first valid observation, and a row that waited for its entry proportion is given its independent share now. */
-export function observedAt({ screen, whole, undo, left, entering }: History, before: Session, s: Session, d: Declared, area: Area): History {
-  if (area === null) return { screen, whole, undo, left, entering };
-  const expected = expectedWaitingPx(before, d, entering);
+export function observedAt({ screen, whole, undo, left }: History, before: Session, s: Session, d: Declared, area: Area): History {
+  if (area === null) return { screen, whole, undo, left };
+  const expected = expectedWaitingPx(before, d);
   const seen = (rows: Row[], layout: Layout | undefined, useExpected: boolean): Row[] => rowsOf(layout).map((row, at) => {
     const old = rows[at];
     const px = useExpected && old?.px === undefined && row.px !== undefined ? expected[at] : row.px;

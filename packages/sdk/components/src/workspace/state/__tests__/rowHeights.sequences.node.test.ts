@@ -692,11 +692,39 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N1: wa
     });
   });
 
-  it('Fit to Stack before measurement keeps its in-memory proportions until the first observation', () => {
-    // Fit column weights [2, 3] on fitBaseline 860 -> 344 and 516.
+  it('C10: preset waiting row keeps its share (215 at 860) after a tab choice before the measurement', () => {
+    expect(rows(run(steps, start, [act({ type: 'reset' }), act({ type: 'activate', panelId: 'tab' }), area(600)]))).toEqual({
+      stored: [['main', 302], ['third', 215]], drawn: [302, 215],
+    });
+  });
+
+  it('C10: own Fit 2:3 unmeasured -> Stack stores 360/360 at once, unchanged by tab choice and reopen before/after measurement', () => {
     const inFit = { version: 2, preset: 'base', layout: { mode: 'fit', root: split('column', [2, 3], upper, group('extra')) } };
-    expect(rows(run(steps, { shown: { extra: true }, record: inFit, area: null }, [act({ type: 'mode', mode: 'stack' }), area(600)]))).toEqual({
-      stored: [['main', 344], ['extra', 516]], drawn: [344, 516],
+    const ownStart: Start = { shown: { extra: true }, record: inFit, area: null };
+    // Immediate 360/360 without waiting.
+    expect(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' })]).stored).toEqual([['main', 360], ['extra', 360]]);
+    // Unchanged by measurement.
+    expect(rows(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' }), area(600)]))).toEqual({
+      stored: [['main', 360], ['extra', 360]], drawn: [360, 360],
+    });
+    // Unchanged by a tab choice before measurement, then measurement.
+    expect(rows(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' }), act({ type: 'activate', panelId: 'tab' }), area(600)]))).toEqual({
+      stored: [['main', 360], ['extra', 360]], drawn: [360, 360],
+    });
+    // Unchanged by reopening before measurement (narrow -> wide) and after measurement.
+    expect(rows(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' }), { open: 'A', area: null }, area(600)]))).toEqual({
+      stored: [['main', 360], ['extra', 360]], drawn: [360, 360],
+    });
+    expect(rows(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' }), { open: 'A', area: 600 }]))).toEqual({
+      stored: [['main', 360], ['extra', 360]], drawn: [360, 360],
+    });
+    expect(rows(run(steps, ownStart, [act({ type: 'mode', mode: 'stack' }), area(600), { open: 'A', area: 600 }]))).toEqual({
+      stored: [['main', 360], ['extra', 360]], drawn: [360, 360],
+    });
+    // Own Fit matching the preset's panel structure (non-automatic) also stores 360 at once instead of waiting for preset 215.
+    const sameShapeFit = { version: 2, preset: 'base', layout: { mode: 'fit', root: split('column', [2, 3], upper, lower) } };
+    expect(rows(run(steps, { shown: { third: true }, prefs: { main: 302 }, record: sameShapeFit, area: null }, [act({ type: 'mode', mode: 'stack' }), area(600)]))).toEqual({
+      stored: [['main', 302], ['third', 360]], drawn: [302, 360],
     });
   });
 });

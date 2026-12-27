@@ -239,10 +239,10 @@ function checkOpened(s: Session, d: Declared, area: Area, label: string): void {
     if (px !== undefined) expect(drawn[at], `law 3, ${label}: ${panels.join('+')} holds ${px}`).toBe(Math.max(minimumOf(d, panels), Math.min(px, area)));
   });
 }
-function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string, entering?: readonly number[]): void {
+function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string): void {
   if (!law(4)) return;
   const waits = area === null ? [] : waitingIn(before, d);
-  const expected = area === null ? [] : expectedWaitingPx(before, d, entering);
+  const expected = area === null ? [] : expectedWaitingPx(before, d);
   const screenAfter = rowsOf(after);
   const expectedFor = (panels: readonly string[]): number | undefined => {
     const index = rowsOf(before).findIndex(row => samePanels(row, { panels: [...panels] }));
@@ -467,15 +467,10 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         const area = e.areas[at as 0 | 1];
         side.area = area;
         side.s = observe(before, d, area);
-        checkObserved(before, side.s, d, area, label, side.history.entering);
+        checkObserved(before, side.s, d, area, label);
         side.history = observedAt(side.history, before, side.s, d, area);
         checkDrawn(side.s, side.history, d, area, label);
         checkDragged(side.drags, side.s, d, area, label);
-        // Only a Fit-to-Stack proportion whose weights were lost on reopen is not recoverable from the preset (law 1 named exception).
-        if (area !== null && before.opened.hasStoredState && side.history.entering === undefined && waitingIn(before, d).length > 0) {
-          const expected = expectedWaitingPx(before, d);
-          if (rowsOf(side.s).some((row, at) => row.px !== expected[at])) end('proportion used up while unmeasured', waitingIn(before, d));
-        }
       });
       compare(label);
       return;
@@ -523,10 +518,10 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         if (a.do === 'mode' && a.mode === 'stack' && before.some(s => s.state.layout.mode === 'fit')) {
           const sizes = before.map(({ state }) => JSON.stringify(state.layout.mode === 'fit' && state.layout.root.type === 'branch' ? state.layout.root.sizes : []));
           const [mine, theirs] = sides.map(({ s }) => JSON.stringify(rowsOf(s)));
-          // With steps, a row of the whole that shows some of its parts needs a height at once, so the proportion cannot wait.
+          // Without a measurement, an own Fit-to-Stack switch does not wait for Fit weights and answers at 360px (floored by minimum) at once.
           const [left, right] = sides.map(({ s }) => rowsOf(s).map(({ px }) => px));
-          const at360 = (own: Side, px?: number, other?: number) => own.area === null && px === 360 && other !== px;
-          if (d.steps) end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => at360(sides[0], left?.[at], right?.[at]) || at360(sides[1], right?.[at], left?.[at]) ? [{ panels }] : []));
+          const atPlain = (own: Side, panels: readonly string[], px?: number, other?: number) => own.area === null && px === Math.max(360, minimumOf(d, panels)) && other !== px;
+          end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => atPlain(sides[0], panels, left?.[at], right?.[at]) || atPlain(sides[1], panels, right?.[at], left?.[at]) ? [{ panels }] : []));
           if (sizes[0] !== sizes[1] && mine !== theirs) end('proportion as seen in Fit', sides.flatMap(({ s }) => rowsOf(s)));
         }
         compare(label);
