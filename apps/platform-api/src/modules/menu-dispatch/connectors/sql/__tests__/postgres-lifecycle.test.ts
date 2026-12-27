@@ -101,3 +101,82 @@ it('C4 owned judgment mechanism produces TargetJudgmentTimeout with no driver te
   await vi.advanceTimersByTimeAsync(11100);
   expect(await result).toEqual(new TargetJudgmentTimeout());
 });
+function batchFixture(rowCap: number, stallFetchNumber = 0) {
+  vi.useFakeTimers();
+  let busy = false;
+  let fetchNumber = 0;
+  let emitted = 0;
+  const client = Object.assign(new EventEmitter(), {
+    processID: 123,
+    release: vi.fn(),
+    query: vi.fn(async ({ text }: { text: string }) => {
+      if (busy) return new Promise<pg.QueryResult>(() => {});
+      if (text.startsWith('FETCH')) {
+        fetchNumber += 1;
+        if (fetchNumber === stallFetchNumber) { busy = true; return new Promise<pg.QueryResult>(() => {}); }
+        const asked = Number(/^FETCH FORWARD (\d+) FROM ap_rows$/.exec(text)?.[1] ?? 1);
+        return { rows: Array.from({ length: asked }, () => ({ value: ++emitted })) };
+      }
+      return { rows: [] };
+    }),
+  });
+  const cancel = Object.assign(new EventEmitter(), {
+    connect: vi.fn(async () => {}), query: vi.fn(async () => ({ rows: [{ cancelled: true }] })), end: vi.fn(async () => {}),
+  });
+  const pool = { on: vi.fn(), connect: vi.fn(async () => client) };
+  vi.spyOn(pg, 'Pool').mockImplementation(function () { return pool as unknown as pg.Pool; });
+  vi.spyOn(pg, 'Client').mockImplementation(function () { return cancel as unknown as pg.Client; });
+  const controller = new AbortController();
+  const connector = createPostgresConnector(target, secret);
+  const iterator = connector.query(leg, { signal: controller.signal, deadlineMs: 10000, rowCap })[Symbol.asyncIterator]();
+  return { client, cancel, controller, connector, iterator, pool };
+}
+it.each(['abort', 'deadline', 'return'] as const)('cancels pending second batch on %s, releases once and restores capacity', async (cause) => {
+  const f = batchFixture(600, 2);
+  for (let i = 0; i < 500; i++) expect(await f.iterator.next()).toEqual({ done: false, value: { value: i + 1 } });
+  const pending = f.iterator.next().catch((error: unknown) => error);
+  await flush();
+  let returned: Promise<IteratorResult<unknown>> | undefined;
+  if (cause === 'abort') { f.controller.abort(); await flush(); }
+  else if (cause === 'deadline') { await vi.advanceTimersByTimeAsync(10000); }
+  else { returned = f.iterator.return?.(); await flush(); }
+  expect(f.cancel.query).toHaveBeenCalledWith({ text: 'SELECT pg_cancel_backend($1)', values: [123], queryMode: 'extended' });
+  expect(f.cancel.query).toHaveBeenCalledOnce();
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(f.client.release).toHaveBeenCalledOnce();
+  if (cause === 'abort') expect(await pending).toEqual(new MenuUpstreamError('timeout'));
+  else if (cause === 'deadline') expect(await pending).toEqual(new TargetJudgmentTimeout());
+  else {
+    expect(await returned).toEqual({ done: true, value: undefined });
+    expect(await pending).toEqual({ done: true, value: undefined });
+    expect(f.controller.signal.aborted).toBe(false);
+  }
+  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: vi.fn(async () => ({ rows: [] })) });
+  f.pool.connect.mockResolvedValueOnce(freshClient);
+  const next = f.connector.query(leg, { signal: new AbortController().signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]().next();
+  await flush();
+  expect(await next).toEqual({ done: true, value: undefined });
+});
+it.each(['abort', 'deadline', 'client-error', 'return'] as const)('stops mid-batch on %s with no further row, cancels and releases once', async (cause) => {
+  const f = batchFixture(10, 0);
+  expect(await f.iterator.next()).toEqual({ done: false, value: { value: 1 } });
+  if (cause === 'abort') { f.controller.abort(); await flush(); }
+  else if (cause === 'deadline') { await vi.advanceTimersByTimeAsync(10000); }
+  else if (cause === 'client-error') { expect(() => f.client.emit('error', privateError())).not.toThrow(); await flush(); }
+  else { expect(await f.iterator.return?.()).toEqual({ done: true, value: undefined }); }
+  await vi.advanceTimersByTimeAsync(1100);
+  if (cause === 'abort') await expect(f.iterator.next()).rejects.toEqual(new MenuUpstreamError('timeout'));
+  else if (cause === 'deadline') await expect(f.iterator.next()).rejects.toEqual(new TargetJudgmentTimeout());
+  else if (cause === 'client-error') await expect(f.iterator.next()).rejects.toEqual(new MenuUpstreamError('unavailable'));
+  else expect(await f.iterator.next()).toEqual({ done: true, value: undefined });
+  if (cause !== 'client-error') {
+    expect(f.cancel.query).toHaveBeenCalledWith({ text: 'SELECT pg_cancel_backend($1)', values: [123], queryMode: 'extended' });
+    expect(f.cancel.query).toHaveBeenCalledOnce();
+  }
+  expect(f.client.release).toHaveBeenCalledOnce();
+  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: vi.fn(async () => ({ rows: [] })) });
+  f.pool.connect.mockResolvedValueOnce(freshClient);
+  const next = f.connector.query(leg, { signal: new AbortController().signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]().next();
+  await flush();
+  expect(await next).toEqual({ done: true, value: undefined });
+});

@@ -152,7 +152,7 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 ### 연결기의 구체 모양 (1839b)
 
 - PostgreSQL 대상별 기본 풀 상한 4, 동시 조회 2(실효값은 풀 상한 이하). 운영 중인 DB 부담을 작게 두면서 한 조회의 대기가 다른 조회를 모두 막지 않게 한다. 취소는 조회별 별도 제어 연결 하나(기본 최대 2개)를 쓰며 즉시 닫는다. 기본 `application_name`에 시스템 이름을 추측하지 않으며 배포자가 `applicationName`을 정한다.
-- 설치된 `pg`의 확장 프로토콜로 `DECLARE … NO SCROLL CURSOR` / `FETCH FORWARD 1` / `CLOSE`를 실행한다. 추가 커서 의존성 없이 서버 커서로 행 상한에서 읽기를 멈추며, 중단·iterator 반환은 별도 연결의 `pg_cancel_backend`와 롤백·연결 해제로 이어진다. 원래 문장에는 값·정렬·행 제한을 삽입하지 않는다.
+- 설치된 `pg`의 확장 프로토콜로 `DECLARE … NO SCROLL CURSOR` / `FETCH FORWARD N` / `CLOSE`를 실행한다. 한 번에 최대 500행까지, 남은 행 상한을 넘지 않는 수만 요청해 커서 왕복 횟수를 줄이면서 배치 메모리를 작게 유지한다. 추가 커서 의존성 없이 서버 커서로 행 상한에서 읽기를 멈추며, 중단·iterator 반환은 별도 연결의 `pg_cancel_backend`와 롤백·연결 해제로 이어진다. 원래 문장에는 값·정렬·행 제한을 삽입하지 않는다.
 - 풀에만 적용한 text parser로 `int8`·`numeric`·`timestamp`·`date`를 원문 문자열로 받는다. 전역 parser는 바꾸지 않으며 벽시계 투영은 기존 `fields.type: wallclock`이 맡는다.
 
 ### 연결기의 구체 모양 (1839b2)

@@ -28,7 +28,9 @@ export function rewriteStatement(statement: string, params: Readonly<Record<stri
   return { text: template.text, values: template.names.map((name) => params[name]) };
 }
 
-/** Native DECLARE/FETCH is a server cursor; FETCH 1 bounds pulls without altering the source SQL. */
+// Cap each cursor fetch at 500 rows to cut round-trip overhead while bounding in-flight batch memory.
+const FETCH_BATCH_SIZE = 500;
+/** Native DECLARE/FETCH is a server cursor; batched FETCH (up to 500, bounded by remaining rowCap) cuts round trips without altering the source SQL. */
 export function createPostgresConnector(target: SqlTarget, secrets: TargetSecrets | undefined): Connector {
   if (secrets?.kind !== 'sql') throw new MenuUpstreamError('unavailable');
   const connectionString = secrets.connection.reveal().trim();
@@ -190,11 +192,18 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
         await run(`SET LOCAL statement_timeout = ${remaining}`);
         const statement = rewriteStatement(leg.call.statement, leg.bindings.params ?? {});
         await run(`DECLARE ap_rows NO SCROLL CURSOR FOR ${statement.text}`, statement.values); cursor = true;
-        for (let count = 0; count < rowCap; count++) {
-          const result = await run('FETCH FORWARD 1 FROM ap_rows');
+        for (let received = 0; received < rowCap;) {
+          const batch = Math.min(FETCH_BATCH_SIZE, rowCap - received);
+          const result = await run(`FETCH FORWARD ${batch} FROM ap_rows`);
           if (failure) throw failure;
           if (!result.rows.length) break;
-          yield result.rows[0];
+          for (const row of result.rows) {
+            if (failure) throw failure;
+            yield row;
+            received += 1;
+            if (received >= rowCap) break;
+          }
+          if (result.rows.length < batch) break;
         }
         if (failure) throw failure;
         completed = true;
