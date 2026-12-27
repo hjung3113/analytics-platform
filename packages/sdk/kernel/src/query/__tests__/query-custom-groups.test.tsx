@@ -428,3 +428,74 @@ it('rechecks revoked A after remembering unrelated saved B (#2470 FIX1)', async 
   expect(list).toHaveBeenCalledTimes(initialReads + 1);
   expect(menuQuery).not.toHaveBeenCalled();
 });
+
+it.each(['refresh', 'remember'] as const)(
+  'expansion awaits the replacement read when %s retires an in-flight list read',
+  async action => {
+    window.history.replaceState(null, '', queryAddress({ customGroup: ['v1'] }, null));
+    const store = createFakeSavedViewStore();
+    const realList = store.list.bind(store);
+    let releaseFirstList: (() => void) | null = null;
+    let listCall = 0;
+    const list = vi.spyOn(store, 'list').mockImplementation(async input => {
+      const call = ++listCall;
+      const snapshot = await realList(input);
+      if (call === 1) {
+        await new Promise<void>(resolve => { releaseFirstList = resolve; });
+      }
+      return snapshot;
+    });
+    const menuQuery = menuQuerySpy();
+    let groups: ReturnType<typeof useCustomGroupList> | undefined;
+    function Groups() { groups = useCustomGroupList('MEM', true); return null; }
+    render(tree({ session: () => session, menuQuery, listEquipmentFacts: async () => facts }, store, <><Groups /><QueryProbe /></>));
+    await waitFor(() => expect(releaseFirstList).not.toBeNull());
+    expect(menuQuery).not.toHaveBeenCalled();
+
+    const saved = await store.save({ schemaVersion: 1, kind: 'custom-group', name: 'New', savedScopeId: 'MEM', target: { fixed: ['E1'] } });
+    if (!saved.ok) throw new Error('save failed');
+    act(() => {
+      if (action === 'refresh') groups?.refresh();
+      else groups?.remember(saved.value);
+    });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await act(async () => { releaseFirstList!(); });
+
+    await waitFor(() => expect(state?.response?.outcome).toBe('ok'));
+    expect(menuQuery).toHaveBeenCalledTimes(1);
+    expect(menuQuery.mock.calls[0]?.[0].context.selection).toEqual(['E1']);
+  },
+);
+
+it('keeps status loading when remember runs while the first list read is still out', async () => {
+  const store = createFakeSavedViewStore([testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing', savedScopeId: 'MEM', target: { fixed: ['E1'] } })]);
+  const realList = store.list.bind(store);
+  let releaseFirst: (() => void) | null = null;
+  let releaseSecond: (() => void) | null = null;
+  let listCall = 0;
+  vi.spyOn(store, 'list').mockImplementation(async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 1) await new Promise<void>(resolve => { releaseFirst = resolve; });
+    if (call === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+    return snapshot;
+  });
+  let groups: ReturnType<typeof useCustomGroupList> | undefined;
+  function Groups() { groups = useCustomGroupList('MEM', true); return null; }
+  render(tree({ session: () => session, menuQuery: menuQuerySpy(), listEquipmentFacts: async () => facts }, store, <Groups />));
+  await waitFor(() => expect(releaseFirst).not.toBeNull());
+  expect(groups?.status).toBe('loading');
+
+  const saved = await store.save({ schemaVersion: 1, kind: 'custom-group', name: 'New', savedScopeId: 'MEM', target: { fixed: ['E2'] } });
+  if (!saved.ok) throw new Error('save failed');
+  act(() => groups?.remember(saved.value));
+  await waitFor(() => expect(releaseSecond).not.toBeNull());
+  await act(async () => { releaseFirst!(); });
+
+  expect(groups?.status).toBe('loading');
+  expect(groups?.items).toEqual([]);
+
+  await act(async () => { releaseSecond!(); });
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  expect(groups?.items).toHaveLength(2);
+});

@@ -525,3 +525,95 @@ it('finishes the share of a save whose dialog was closed, and its late answer ch
   expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'groups', groupIds: ['ops'] });
   expect(store.rows.get('v2')?.visibility).toEqual({ kind: 'groups', groupIds: ['eng'] });
 });
+
+it('offers the committed group when the initial list read was in flight before an unknown save and settles late', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let releaseFirstList: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 1) {
+      await new Promise<void>(resolve => { releaseFirstList = resolve; });
+    }
+    return snapshot;
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  await waitFor(() => expect(releaseFirstList).not.toBeNull());
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  expect(store.rows.size).toBe(1);
+
+  releaseFirstList!();
+  await waitFor(() => expect(listCall).toBeGreaterThanOrEqual(2));
+
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  expect(await within(dialog).findByRole('checkbox', { name: 'Photo shared' })).toBeVisible();
+});
+
+it('keeps both groups offered when a post-unknown refresh settles after a later successful save', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let releaseRefreshList: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 2) {
+      await new Promise<void>(resolve => { releaseRefreshList = resolve; });
+    }
+    return snapshot;
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  await waitFor(() => expect(listCall).toBe(1));
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(releaseRefreshList).not.toBeNull());
+
+  store.loseSave = false;
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Photo second' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+
+  releaseRefreshList!();
+  await waitFor(() => expect(listCall).toBeGreaterThanOrEqual(3));
+
+  expect(await within(dialog).findByRole('checkbox', { name: 'Photo shared' })).toBeVisible();
+  const second = await within(dialog).findByRole('checkbox', { name: 'Photo second' });
+  expect(second).toBeVisible();
+  expect(second).toBeChecked();
+});
+
+it('reserves one message line directly under the input row in the open save form', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.loseSave = true;
+
+  const { dialog } = await openPhotoSaveForm(store);
+  const nameInput = within(dialog).getByRole('textbox', { name: '이름' });
+  const form = nameInput.closest('form');
+  expect(form).not.toBeNull();
+  const children = Array.from(form!.children);
+  expect(children).toHaveLength(2);
+  expect(children[0]?.tagName).toBe('FIELDSET');
+  const messageLine = children[1] as HTMLElement;
+  expect(messageLine.textContent).toBe('');
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  const alert = await within(dialog).findByRole('alert');
+  expect(messageLine.contains(alert)).toBe(true);
+
+  store.loseSave = false;
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  const status = await within(dialog).findByText('그룹을 저장했습니다.');
+  expect(messageLine.contains(status)).toBe(true);
+});

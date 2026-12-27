@@ -1,5 +1,5 @@
 import { readSharedQuery } from '../query/shared-query-read';
-import type { QueryClient } from '@tanstack/react-query';
+import { isCancelledError, type QueryClient } from '@tanstack/react-query';
 import type { SavedViewListItem, SavedViewStore } from '@ap/contracts';
 
 export const customGroupListQueryKey = (gen: string, userId: string) => ['request', gen, 'shared', ['custom-groups', userId]] as const;
@@ -26,12 +26,22 @@ export function customGroupListQueryOptions(client: QueryClient, gen: string, st
 }
 
 export async function readCustomGroupList(client: QueryClient, gen: string, store: SavedViewStore, userId: string, signal?: AbortSignal): Promise<readonly SavedViewListItem[]> {
-  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-  const result = await readSharedQuery(client, customGroupListQueryOptions(client, gen, store, userId), signal);
-  if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-  if (!result.ok) {
-    client.removeQueries({ queryKey: customGroupListQueryKey(gen, userId), exact: true });
-    throw result.error;
+  const options = customGroupListQueryOptions(client, gen, store, userId);
+  for (;;) {
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    let result: GroupListResult;
+    try {
+      result = await readSharedQuery(client, options, signal);
+    } catch (error) {
+      if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      if (isCancelledError(error)) continue;
+      throw error;
+    }
+    if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
+    if (!result.ok) {
+      client.removeQueries({ queryKey: customGroupListQueryKey(gen, userId), exact: true });
+      throw result.error;
+    }
+    return result.items;
   }
-  return result.items;
 }

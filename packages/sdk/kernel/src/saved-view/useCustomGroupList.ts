@@ -14,6 +14,13 @@ export type CustomGroupList = {
 };
 const EMPTY_ITEMS: readonly SavedViewListItem[] = [];
 
+function mergeGroupEntry(previous: GroupListResult | undefined, entry: SavedViewListItem): GroupListResult {
+  return {
+    ok: true,
+    items: [...(previous?.ok ? previous.items : []).filter(item => customGroupItemId(item) !== customGroupItemId(entry)), entry],
+  };
+}
+
 /** Host observer of the same saved-group request awaited by menu expansion. */
 export function useCustomGroupList(scopeId: string | null, enabled: boolean): CustomGroupList {
   const { savedViewStore: store, session, scope } = useHostPlatformSelector(({ savedViewStore, session, scope }) => ({ savedViewStore, session, scope }), 'shallow');
@@ -37,17 +44,36 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
     if (active) void refetch({ cancelRefetch: false });
     return () => { identity.live = false; };
   }, [identity, active, refetch]);
+  const rereadAfterWrite = useCallback((entry?: SavedViewListItem) => {
+    if (!identity.live || !active) return;
+    const queryKey = customGroupListQueryKey(gen, userId);
+    const state = client.getQueryState<GroupListResult>(queryKey);
+    const inFlight = state !== undefined && state.fetchStatus !== 'idle';
+    if (entry && !inFlight) {
+      if (state?.data !== undefined && observed.previous !== state.data) {
+        client.setQueryData<GroupListResult>(queryKey, previous => mergeGroupEntry(previous, entry));
+      }
+      return;
+    }
+    const filters = { queryKey, exact: true };
+    // Cancel any pre-write read first so its late reply cannot overwrite the list, then settle with a read started now.
+    void client.cancelQueries(filters).then(() => {
+      if (!identity.live || !active) return;
+      if (entry) {
+        const current = client.getQueryData<GroupListResult>(queryKey);
+        if (current?.ok && observed.previous !== current) {
+          client.setQueryData<GroupListResult>(queryKey, previous => mergeGroupEntry(previous, entry));
+        }
+      }
+      return client.invalidateQueries(filters, { cancelRefetch: false });
+    });
+  }, [identity, active, client, gen, userId, observed.previous]);
   const remember = useCallback((entry: SavedViewListItem) => {
-    if (!identity.live || !active) return;
-    client.setQueryData<GroupListResult>(customGroupListQueryKey(gen, userId), previous => ({
-      ok: true,
-      items: [...(previous?.ok ? previous.items : []).filter(item => customGroupItemId(item) !== customGroupItemId(entry)), entry],
-    }));
-  }, [identity, active, client, gen, userId]);
+    rereadAfterWrite(entry);
+  }, [rereadAfterWrite]);
   const refresh = useCallback(() => {
-    if (!identity.live || !active) return;
-    void refetch({ cancelRefetch: false });
-  }, [identity, active, refetch]);
+    rereadAfterWrite();
+  }, [rereadAfterWrite]);
   let status: CustomGroupList['status'] = 'ready';
   let items = EMPTY_ITEMS;
   if (requested) {

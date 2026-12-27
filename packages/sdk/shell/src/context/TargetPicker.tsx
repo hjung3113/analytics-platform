@@ -454,15 +454,17 @@ function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, s
     <Button type="button" variant="secondary" disabled={!ready || invalid || !!disabledReason} onClick={() => setState('editing')}>{m('targetGroupSaveAction')}</Button>
     {disabledReason && <span role="note" className="text-xs text-text-secondary">{disabledReason}</span>}
   </span>;
-  return <form aria-busy={pending} className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void submit(); }}>
+  return <form aria-busy={pending} className="flex min-w-0 flex-col gap-1" onSubmit={event => { event.preventDefault(); void submit(); }}>
     <fieldset disabled={pending || state === 'saved'} className="flex flex-wrap items-end gap-2">
       <div className="space-y-1"><Label htmlFor={`${id}-name`}>{m('targetGroupName')}</Label><Input id={`${id}-name`} value={name} onChange={event => setName(event.target.value)} required /></div>
       <VisibilityOptionsPicker label={m('targetGroupVisibility')} value={share} onChange={setShare} options={shareOptions} />
       <Button type="submit" disabled={!canSubmit}>{pending ? m('targetGroupSaving') : m('targetGroupSubmit')}</Button>
     </fieldset>
-    {disabledReason && state !== 'saved' && <span role="note" className="text-xs text-text-secondary">{disabledReason}</span>}
-    {failure && <span role="alert" className="text-xs text-text-danger-label">{m(GROUP_SAVE_FAILURE_MESSAGE[failure])}</span>}
-    {state === 'saved' && <span role="status" className="text-xs">{m('targetGroupSaved')}</span>}
+    <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 text-xs leading-4">
+      {disabledReason && state !== 'saved' && <span role="note" className="text-text-secondary">{disabledReason}</span>}
+      {failure && <span role="alert" className="text-text-danger-label">{m(GROUP_SAVE_FAILURE_MESSAGE[failure])}</span>}
+      {state === 'saved' && <span role="status">{m('targetGroupSaved')}</span>}
+    </div>
   </form>;
 }
 
