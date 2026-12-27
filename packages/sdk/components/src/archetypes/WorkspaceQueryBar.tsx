@@ -559,7 +559,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const body = <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+  const body = <div ref={state === 'popover' ? extension?.watchPopover : undefined} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
     <div ref={extension?.adopt ?? adopt} className="min-w-0" />
     <div className="flex items-center gap-1">
       <FocusTooltip label={pinLabel} onEscapeKeyDown={event => {
