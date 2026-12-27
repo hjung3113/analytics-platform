@@ -22,8 +22,8 @@ export const HW_TIME_DRILL = { levels: [
   // An explicit empty Module selection returns to the previous step (#3347).
   return modules.length !== 1 || modules[0]?.[1] !== HW_TIME_FILTER_NONE;
 }, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY], viewKeys: [TABLE_VIEW_KEY],
-  // The runs are those of a Module: at an earlier step the address may carry the key, and the page shows its own rows.
-  viewLabel: (page: readonly Pair[], lang: keyof Text) => page.some(([key, value]) => key === 'drillModule' && value) && page.some(([key, value]) => key === TABLE_VIEW_KEY && value === TABLE_VIEW_RUNS) ? HW_TIME_VIEW_LABELS.runs[lang] : undefined } satisfies NonNullable<MenuMeta['drill']>;
+  // The runs are those of the drilled Module or of the trend target (`panelRunTarget`): without either the page shows its own rows, whatever the address carries.
+  viewLabel: (page: readonly Pair[], lang: keyof Text) => page.some(([key, value]) => (key === 'drillModule' || key === 'trend') && value) && page.some(([key, value]) => key === TABLE_VIEW_KEY && value === TABLE_VIEW_RUNS) ? HW_TIME_VIEW_LABELS.runs[lang] : undefined } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 

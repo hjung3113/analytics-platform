@@ -6,8 +6,8 @@ import { screensOf } from './liveTabs';
 
 /**
  * One screen of a tab. `place`: where in the menu it is, on the card. The last step of its path, with the ones before it as far as they tell it
- * from another open screen of the menu; the first step is named only where that is needed. `period`: only where a screen that reads the same, on
- * another tab or beside it, has another.
+ * from another open screen of the menu; the first step is named only where that is needed. `period`: only where a screen that reads the same on
+ * another tab, or any screen beside it, has another.
  */
 export type TabPart = { menu: MenuEntry | null; title: string; place: string | null; period: string | null };
 /**
@@ -76,11 +76,10 @@ function placeOf(steps: readonly string[] | null, others: readonly (readonly str
   return shortPlace(last(steps, count), others.map(other => last(other, count)));
 }
 
-/** A number for each of `keys` that is not in `used`: the one it `had` where that is free, or the lowest free one. */
+/** A number for each of `keys` that is not in `used`: the one it `had` where that is free, or the lowest free one. Of two that had one number, the last in `had` keeps it. */
 function numbersFor(keys: readonly string[], had: ReadonlyMap<string, number>, used: Set<number>): [key: string, copy: number][] {
-  const kept = keys.flatMap((key): [string, number][] => {
-    const copy = had.get(key);
-    if (copy === undefined || used.has(copy)) return [];
+  const kept = [...had].reverse().flatMap(([key, copy]): [string, number][] => {
+    if (used.has(copy) || !keys.includes(key)) return [];
     used.add(copy);
     return [[key, copy]];
   });
@@ -95,7 +94,7 @@ function numbersFor(keys: readonly string[], had: ReadonlyMap<string, number>, u
 
 /**
  * The names of `sheets` and of `closed`, by tab id. `copies` keeps the number each open copy got, so it does not change when its twin closes or moves; the
- * caller holds it as long as the page.
+ * caller holds it as long as the page. The ones in use are its last ones, so a tab that comes back does not take a number given on meanwhile.
  */
 export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: Map<string, number>, words: Words): Map<string, TabName> {
   const first = words.tx({ ko: '전체', en: 'All' });
@@ -128,7 +127,9 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const given = numbersFor(keys, copies, new Set(one.open ? [] : alike.flatMap(({ open, key }) => (open ? numbers.get(key) ?? [] : []))));
     for (const [key, copy] of given) {
       numbers.set(key, copy);
-      if (one.open && keys.length > 1) copies.set(key, copy);
+      if (!one.open || (keys.length === 1 && !copies.has(key))) continue;
+      copies.delete(key);
+      copies.set(key, copy);
     }
   }
 
@@ -140,7 +141,7 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const told = screens.map(({ menu, title: name, steps, period, place }, part) => {
       /** The shortest text of the period that no other one of `from` reads as. */
       const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find((text, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at] === text));
-      const cards = [...onCard(one).map(other => other.screens[part]), ...screens.filter(other => other.menu === menu && other.place === place)];
+      const cards = [...onCard(one).map(other => other.screens[part]), ...screens.filter(other => other.period)];
       return {
         part: { menu, title: name, place, period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
         placed: [name, steps && (steps.join(JOIN) || first)].filter(Boolean).join(' · '),

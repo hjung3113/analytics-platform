@@ -77,9 +77,12 @@ describe('the name of a tab', () => {
   it('gives each of two screens its own place and period', () => {
     const [one, two] = [tab('1', ['time', PUMP1], ['time', `${VENT1}`]), tab('2', ['time', PUMP1], ['time', VENT1, LONGER])];
     expect(cards([one])).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호']);
-    // Only the first screens differ in their period: the second ones say none.
-    expect(cards([one, tab('3', ['time', PUMP1, LONGER], ['time', VENT1])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호', '메뉴 time Pump › 1호 09-19 → 09-27 | 메뉴 time Vent › 1호']);
-    expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
+    // Two periods in one tab are both told, also of two places. A screen without a period has none to tell.
+    expect(cards([tab('1', ['time', PUMP1], ['time', VENT1, LONGER])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호 09-19 → 09-27']);
+    expect(cards([tab('1', ['time', PUMP1], ['plain', '', LONGER])])).toEqual(['메뉴 time 1호 09-19 → 09-25 | 메뉴 plain 09-19 → 09-27']);
+    expect(cards([tab('1', ['time', PUMP1], ['gone'])])).toEqual(['메뉴 time 1호 | 없어진 화면']);
+    expect(cards([one, tab('3', ['time', PUMP1, LONGER], ['time', VENT1])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호', '메뉴 time Pump › 1호 09-19 → 09-27 | 메뉴 time Vent › 1호 09-19 → 09-25']);
+    expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
   });
 
   it('goes on to the period and the number where two long places read the same on a card', () => {
@@ -114,9 +117,13 @@ describe('the name of a tab', () => {
     const [one, two, three] = ['1', '2', '3'].map(id => tab(id, ['time', `${PUMP1}&view=runs`]));
     expect(cards([one, two], { copies })).toEqual(['메뉴 time 원본', '메뉴 time 원본 (2)']);
     expect(cards([two, one], { copies, lang: 'en' })).toEqual(['Menu time Source (2)', 'Menu time Source']);
-    // The second one goes elsewhere, a third takes its number, and the second comes back.
+    // The second one goes elsewhere or closes, a third takes its number, and the second comes back: the one that stayed keeps the number.
     cards([one, three], { copies });
-    expect(new Set(cards([one, two, three], { copies })).size).toBe(3);
+    for (let time = 0; time < 2; time += 1) expect(cards([one, two, three], { copies })).toEqual(['메뉴 time 원본', '메뉴 time 원본 (3)', '메뉴 time 원본 (2)']);
+    // The same where the one that stayed is the one that had the number first.
+    const again = new Map<string, number>();
+    for (const row of [[one, two], [one, three], [one, two]]) cards(row, { copies: again });
+    expect(cards([one, three, two], { copies: again })).toEqual(['메뉴 time 원본', '메뉴 time 원본 (3)', '메뉴 time 원본 (2)']);
   });
 
   it.each([['a menu without steps', 'plain', PUMP1, true], ['a path with a gap', 'time', 'type=PM&module=1', true], ['a menu the person may not open', 'time', PUMP1, false]])('tells no place of %s', (_, menuId, page, may) => {
