@@ -58,10 +58,10 @@ function Rows({ open, closed, shownId, names, text, onPick }: {
       {groups.map(({ key, label, ids }) => <div key={key} role="group" aria-label={label}>
         <p role="presentation" className="px-2 pb-1 pt-1.5 t-nav-group text-text-muted">{label}</p>
         {ids.map(id => <div key={id} id={`${base}-${id}`} role="option" aria-selected={id === current?.id} aria-current={id === shownId || undefined} title={names.get(id)?.full}
-          // The row a key moved to, and the shown tab once the list opens.
+          // The row a key moved to, and the shown tab once the list opens. It wraps, so that a long name is read in full without a pointer.
           ref={id === current?.id ? row => { row?.scrollIntoView({ block: 'nearest' }); } : undefined}
           onClick={() => { onPick(id, key === 'open'); }}
-          className={cn('cursor-pointer truncate rounded-md px-2 py-1.5 text-sm hover:bg-surface-row-hover', id === current?.id && 'popup-search-option-active forced-active-outline', id === shownId && 'font-semibold')}>{names.get(id)?.full}</div>)}
+          className={cn('cursor-pointer rounded-md px-2 py-1.5 text-sm hover:bg-surface-row-hover', id === current?.id ? 'popup-search-option-active forced-active-outline break-words' : 'truncate', id === shownId && 'font-semibold')}>{names.get(id)?.full}</div>)}
       </div>)}
     </div>
   </>;
