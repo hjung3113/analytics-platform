@@ -31,8 +31,9 @@ function left(unsaved = true, loses: { main?: WorkLoses; side?: WorkLoses } = {}
   const detach = store.attach();
   const memory = store.of(NOW), main = {}, side = {};
   memory.arrive(LEFT_WITH);
-  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main);
-  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side);
+  const facts = { made: unsaved ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+  memory.work.put(MAIN, main, 'main work', unsaved, true, loses.main, facts);
+  memory.work.put(SIDE, side, 'side work', unsaved, true, loses.side, facts);
   for (const place of ['main', 'side:side'] as const) {
     const rows = memory.recents.of(place, 'a');
     rows.own(OWNER);
@@ -229,74 +230,76 @@ describe('the work of one mount', () => {
 
 describe('kept work whose view was deleted (#4854)', () => {
   const STORE = {}, NEXT = {};
+  const factsOf = (heldBy: string | null, losesAlone = true) => {
+    const alone = { made: losesAlone ? 'costly' as const : null, heldBy: null, graph: null, lifetime: {} };
+    return { ...alone, made: null, heldBy, alone: { value: 'main work', unsaved: losesAlone, facts: alone } };
+  };
   function held(by: string | null = 'v', losesAlone = true) {
     const tabs = left(false);
     tabs.store.serve(STORE);
-    tabs.memory.work.attach(MAIN, () => {}, () => ({ viewId: by, losesAlone }));
+    tabs.memory.work.put(MAIN, tabs.main, 'main work', false, true, undefined, factsOf(by, losesAlone));
+    tabs.memory.work.leave(MAIN, tabs.main);
     return { ...tabs, work: tabs.memory.work };
   }
   it('asks until an answer newer than the delete has the view, and again once that one is deleted', () => {
     const { work, asks } = held();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
     work.viewRead(STORE, 'v', 4);
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 5);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 5 } });
     expect(asks()).toBe(true);
   });
   it('an older delete that is answered late changes nothing', () => {
     const { work, asks } = held();
     work.viewRead(STORE, 'v', 3);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 4);
-    work.viewDeleted(STORE, 'v', 2);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 4 } });
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 2 } });
     work.viewRead(STORE, 'v', 3);
     expect(asks()).toBe(true);
   });
   it('asks no more once a late save moved the work to another view', () => {
-    const { store, memory, asks } = left(false);
-    let by = 'v';
-    store.serve(STORE);
-    memory.work.attach(MAIN, () => { by = 'w'; return true; }, () => ({ viewId: by, losesAlone: true }));
-    memory.work.viewDeleted(STORE, 'v', 3);
+    const { memory, asks, main } = held();
+    memory.work.attach(MAIN, () => memory.work.put(MAIN, main, 'main work', false, false, undefined, factsOf('w')));
+    memory.work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     memory.work.send(MAIN, 'saved');
     expect(asks()).toBe(false);
   });
   it.each<[string, string | null, boolean]>([['another view holds it', 'w', true], ['no view holds it', null, true], ['nothing costly goes with the view', 'v', false]])('asks nothing where %s', (_name, by, losesAlone) => {
     const { work, asks } = held(by, losesAlone);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a delete in a store the host no longer reads from says nothing, and a new store starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     store.serve(NEXT);
     store.reconcile();
     expect(asks()).toBe(false);
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(false);
   });
   it('a renewed session starts without deletes', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     const renewed = { ...NOW, renewal: 's1:1' };
     store.enter(renewed);
     const next = store.of(renewed), mount = {};
     next.arrive(LEFT_WITH);
-    next.work.put(MAIN, mount, 'again', false, true);
-    next.work.attach(MAIN, () => {}, () => ({ viewId: 'v', losesAlone: true }));
+    next.work.put(MAIN, mount, 'again', false, true, undefined, factsOf('v'));
     next.arrive(IN_B);
     next.work.leave(MAIN, mount);
     expect(asks()).toBe(false);
   });
   it('hidden work whose view this window deleted keeps the leave warning and its value across a renewal, while untouched work does not (#4746)', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     expect(asks()).toBe(true);
     const renewed: TabGeneration = { ...NOW, renewal: 's1:1' };
     const next = store.of(renewed);
@@ -325,9 +328,9 @@ describe('kept work whose view was deleted (#4854)', () => {
     expect(asks()).toBe(false);
     expect(store.of(otherPerson).work.read(MAIN)).toBeUndefined();
   });
-  it.each(['restore', 'store replacement'])('retiring a lost holder after renewal: %s', end => {
+  it.each(['restore', 'store replacement'])('settled work stays Mine after: %s', end => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     const renewed = { ...NOW, renewal: 's1:1' };
     store.enter(renewed);
     store.reconcile();
@@ -340,15 +343,47 @@ describe('kept work whose view was deleted (#4854)', () => {
       store.serve(NEXT);
       store.reconcile();
     }
-    expect(asks()).toBe(false);
+    expect(asks()).toBe(true);
     expect(next.work.read(MAIN)).toBe('main work');
     store.enter({ ...renewed, renewal: 's1:2' });
-    expect(store.of({ ...renewed, renewal: 's1:2' }).work.read(MAIN)).toBeUndefined();
+    expect(store.of({ ...renewed, renewal: 's1:2' }).work.read(MAIN)).toBe('main work');
+  });
+
+  it('clears an unanswered delete only on a read started after the delete ended', () => {
+    const { work, asks, store } = held();
+    work.viewRead(STORE, 'v', 1);
+    const end = work.startDelete(STORE, 'v');
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    const next = store.of(renewed).work;
+    const early = next.readStarted(STORE);
+    expect(end({ ok: false, reason: 'unavailable' })).toBe(true);
+    next.viewRead(STORE, 'v', 1, early);
+    expect(asks()).toBe(true);
+    next.viewRead(STORE, 'v', 1, next.readStarted(STORE));
+    expect(asks()).toBe(false);
+  });
+
+  it('late deletes cannot affect another person’s or another store’s arrangements', () => {
+    const { work, asks, store } = held();
+    const end = work.startDelete(STORE, 'v');
+    store.serve(NEXT);
+    expect(end({ ok: true, value: { version: 2 } })).toBe(false);
+    const endNext = work.startDelete(NEXT, 'v');
+    const firstUserAgain = { ...NOW, session: 's3', renewal: 's3:0' };
+    store.enter({ user: 'u2', session: 's2', renewal: 's2:0' });
+    store.enter(firstUserAgain);
+    expect(endNext({ ok: true, value: { version: 2 } })).toBe(false);
+    const next = store.of(firstUserAgain).work;
+    expect(next.isDeleted('v')).toBe(false);
+    expect(next.read(MAIN)).toBeUndefined();
+    expect(asks()).toBe(false);
   });
 
   it('an undone delete before a renewal leaves the work held by the view', () => {
     const { work, asks, store } = held();
-    work.viewDeleted(STORE, 'v', 3);
+    work.startDelete(STORE, 'v')({ ok: true, value: { version: 3 } });
     work.viewRead(STORE, 'v', 4);
     expect(asks()).toBe(false);
     const renewed = { ...NOW, renewal: 's1:1' };

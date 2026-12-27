@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 // Unsaved panels outliving a renewal of the same person's session (#4746, PR B).
-// Covers every row of Design §4 (state table + event table), security/logout boundaries, and §7 random walk oracles (a), (b), (c).
+// Exercises renewal states, security boundaries and ownership of charts, warnings and writes.
 import { act } from 'react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -14,6 +15,7 @@ import {
   createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace,
   useLeaveRequest, useSavedViews, type SavedViews,
 } from '@ap/kernel/testing';
+import { ViewSelector } from '../../../saved-view/ViewSelector';
 import { PlatformPage } from '../../../archetypes/PlatformPage';
 import { panelSlots } from '../model';
 import type { OpenPanel } from '../projection';
@@ -54,6 +56,7 @@ const registry = createRegistry({
 
 const RANGE = { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' } as const;
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
+const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 const BASE_FAB = '/mars/demo?v=1&scopeId=FAB&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
 
 const plain = (id: string, panel = id): PanelInstance => ({ id, source: { kind: 'declared', panel }, inputs: [], outputs: [] });
@@ -102,7 +105,7 @@ interface HarnessEnv {
   setMountMain: (mounted: boolean) => Promise<void>;
   unmountAll: () => Promise<void>;
   remountAll: (nextSession?: Session, nextStore?: ReturnType<typeof createFakeSavedViewStore>) => Promise<void>;
-  holdStore: (method: 'list' | 'update' | 'save') => { release: () => Promise<void>; fail: () => Promise<void>; resolveWith: (value: unknown) => Promise<void> };
+  holdStore: (method: 'list' | 'update' | 'save' | 'remove') => { release: () => Promise<void>; fail: () => Promise<void>; resolveWith: (value: unknown) => Promise<void> };
   holdScopeCheck: (result?: ScopeCheck) => { release: (next?: ScopeCheck) => Promise<void> };
   setScopeCheckResult: (result: ScopeCheck) => void;
 }
@@ -119,6 +122,8 @@ async function setup(options: {
   withPane?: boolean;
   withPreview?: boolean;
   withScopeGate?: boolean;
+  outsideReader?: boolean;
+  picker?: boolean;
   initialUrl?: string;
 } = {}): Promise<HarnessEnv> {
   const {
@@ -129,6 +134,8 @@ async function setup(options: {
     withPane = false,
     withPreview = false,
     withScopeGate = false,
+    outsideReader = false,
+    picker = false,
     initialUrl = BASE,
   } = options;
   window.history.replaceState(null, '', initialUrl);
@@ -274,6 +281,15 @@ async function setup(options: {
     return <div data-testid="preview">{ws.open.map(p => p.slot).join(',')}</div>;
   }
 
+  function ListReader() {
+    const views = useSavedViews();
+    env.views = views;
+    return picker ? <ViewSelector views={views.menuViews} currentId={views.selected?.view.id ?? null} current={views.selected}
+      defaultId={views.defaultId} state="clean" discardsChanges={views.unsavedPanels !== null}
+      query="" onQuery={() => {}} filter="all" onFilter={() => {}} userId="u1"
+      onSelect={id => { void views.select(id); }} /> : null;
+  }
+
   const previewView = viewOf('pv', VIEW_V_GRAPH) as MenuView;
 
   function Shell({ depth: currentDepth }: { depth: number }) {
@@ -292,6 +308,7 @@ async function setup(options: {
       : null;
     return (
       <>
+        {outsideReader && permitted && <ListReader />}
         {mainBody}
         {withSide && tabs ? (
           <SideScreenProvider onLeave={() => {}}>
@@ -460,6 +477,7 @@ describe('§4 state table: a renewal', () => {
     const list = env.holdStore('list');
     await env.renew();
     // List pending: Mine stays!
+    expect(reloadAsks()).toBe(true);
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'saved-instance-chart-mine']);
     expect(env.views.startSave().overwrite().refused).toMatchObject({ ok: false, code: 'not-reopened' });
     expect(env.views.saveBlocked).toEqual([]);
@@ -476,8 +494,23 @@ describe('§4 state table: a renewal', () => {
     await env.renew();
     await failList.fail();
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'table']);
+    expect(reloadAsks()).toBe(false);
     expect(env.views.startSave().overwrite().refused).toMatchObject({ ok: false, code: 'not-reopened' });
     expect(env.views.saveBlocked).toEqual([]);
+  });
+
+  it('row 4: a failed list still warns before reloading costly edits', async () => {
+    const env = await setup();
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const list = env.holdStore('list');
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await list.fail();
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(env.views.startSave().overwrite().refused).toMatchObject({ ok: false, code: 'not-reopened' });
   });
 
   it('row 4: Mine, held by V + list ready (V as before) -> Mine stays, Save over V allowed (as after a tab return), Save as new allowed', async () => {
@@ -519,6 +552,7 @@ describe('§4 state table: a renewal', () => {
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'saved-instance-chart-mine']);
     expect(env.views.selected).toBeNull();
     expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
     expect(env.views.saveBlocked).toEqual([]);
     await act(async () => {
       expect(await env.views.saveAs({ name: 'rescued', kind: 'menu-view' })).toMatchObject({ ok: true });
@@ -536,6 +570,7 @@ describe('§4 state table: a renewal', () => {
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'saved-instance-chart-mine']);
     expect(env.views.selected).toBeNull();
     expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
     expect(env.views.saveBlocked).toEqual([]);
     await act(async () => {
       expect(await env.views.saveAs({ name: 'rescued-denied', kind: 'menu-view' })).toMatchObject({ ok: true });
@@ -561,8 +596,41 @@ describe('§4 state table: a renewal', () => {
     expect(slotsOf(env)).toEqual(['saved-instance-chart-denied']);
   });
 
+  it.each(['slow', 'failed'])('keeps the deleted view’s panels and reload warning across two renewals with a %s list', async outcome => {
+    const env = await setup();
+    await openView(env, 'v');
+    const expectedPanels = ['saved-instance-chart-v', 'bars'];
+
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    expect(reloadAsks()).toBe(false);
+    await act(async () => { expect(await env.views.remove('v')).toMatchObject({ ok: true }); });
+    expect(reloadAsks()).toBe(true);
+
+    const list = env.holdStore('list');
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    expect(slotsOf(env)).toEqual(expectedPanels);
+    expect(reloadAsks(), 'reload warning after the first return with the list pending').toBe(true);
+    expect(env.views.selected).toBeNull();
+    if (outcome === 'failed') await list.fail();
+    expect(slotsOf(env)).toEqual(expectedPanels);
+    expect(reloadAsks()).toBe(true);
+
+    await act(async () => { env.tabs?.activate('b', BASE); });
+    expect(reloadAsks()).toBe(true);
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    expect(slotsOf(env)).toEqual(expectedPanels);
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.selected).toBeNull();
+    if (outcome === 'slow') await list.release();
+  });
+
   it.each(['another person', 'another adapter'])('row 6 (hidden tab whose view this window deleted): warning and panels survive renewal, then %s clears them', async boundary => {
-    const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     const env = await setup();
     await openView(env, 'v');
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars']);
@@ -612,6 +680,219 @@ describe('§4 state table: a renewal', () => {
     expect(reloadAsks()).toBe(false);
     await act(async () => { env.tabs?.activate('a', BASE); });
     expect(slotsOf(env)).toEqual([]);
+  });
+
+  it.each(['clean', 'edited', 'mine'] as const)('rows 3, 9, 11 and 12: %s panels return after the body was down through two renewals', async kind => {
+    const env = await setup({ outsideReader: true });
+    if (kind !== 'mine') await openView(env, 'v');
+    if (kind !== 'clean') act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    const list = env.holdStore('list');
+    await env.renew(undefined, { mountMain: false });
+    expect(host.querySelector('[data-testid="main"]')).toBeNull();
+    expect(reloadAsks()).toBe(kind !== 'clean');
+    await env.renew();
+    expect(reloadAsks()).toBe(kind !== 'clean');
+    await list.release();
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toEqual(expected);
+    expect(reloadAsks()).toBe(kind !== 'clean');
+    expect(env.views.unsavedPanels).toBe(kind === 'clean' ? null : 'costly');
+    if (kind === 'mine') expect(env.views.selected).toBeNull();
+    else {
+      const over = env.views.startSave().overwrite();
+      expect([over.refused, over.loss]).toEqual([null, null]);
+      await act(async () => { expect(await over.save()).toMatchObject({ ok: true }); });
+      expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1]);
+    }
+  });
+
+  it.each(['edited', 'mine'] as const)('rows 8, 11 and 12: %s panels stay through two renewals while another tab is shown', async kind => {
+    const env = await setup();
+    if (kind === 'edited') await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', '/mars/other'); });
+    const list = env.holdStore('list');
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    expect(slotsOf(env)).toEqual(expected);
+    expect(reloadAsks()).toBe(true);
+    await list.release();
+    if (kind === 'mine') expect(env.views.selected).toBeNull();
+    else {
+      const over = env.views.startSave().overwrite();
+      expect([over.refused, over.loss]).toEqual([null, null]);
+      await act(async () => { expect(await over.save()).toMatchObject({ ok: true }); });
+      expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1]);
+    }
+  });
+
+  it.each(['slow', 'failed'])('row 10: a missing holder releases kept panels while the next list is %s', async outcome => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    env.store.rows.delete('v');
+    await env.renew(undefined, { mountMain: false });
+    expect(env.views.status).toBe('ready');
+    expect(reloadAsks()).toBe(true);
+    const list = env.holdStore('list');
+    await env.renew();
+    await env.setMountMain(true);
+    if (outcome === 'failed') await list.fail();
+    expect(slotsOf(env)).toEqual(expected);
+    expect(env.views.selected).toBeNull();
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+    if (outcome === 'slow') await list.release();
+  });
+
+  it.each(['shown', 'gated', 'edited hidden'] as const)('rows 15–17: confirmed deletion settles the %s holder at renewal', async body => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    if (body === 'edited hidden') act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    await act(async () => { expect(await env.views.remove('v')).toMatchObject({ ok: true }); });
+    const list = env.holdStore('list');
+    if (body !== 'edited hidden') await act(async () => { env.tabs?.activate('a', BASE); });
+    await env.renew(undefined, { mountMain: body !== 'gated' });
+    expect(reloadAsks()).toBe(true);
+    if (body === 'gated') {
+      await env.renew();
+      expect(reloadAsks()).toBe(true);
+      await env.setMountMain(true);
+    } else if (body === 'edited hidden') await act(async () => { env.tabs?.activate('a', BASE); });
+    if (body === 'shown') expect(env.firstRenderSnapshots.at(-1)?.slots).toEqual(expected);
+    expect(slotsOf(env)).toEqual(expected);
+    expect(env.views.selected).toBeNull();
+    expect(env.views.unsavedPanels).toBe('costly');
+    await list.release();
+  });
+
+  it.each(['before renewal', 'after renewal', 'after renewal with an edit'] as const)('rows 18–20: undo %s', async when => {
+    const env = await setup();
+    await openView(env, 'v');
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    const original = env.store.rows.get('v')!;
+    env.store.remove = async id => {
+      env.store.rows.delete(id);
+      return { ok: true, value: { id, version: original.version + 1 } };
+    };
+    await act(async () => { expect(await env.views.remove('v')).toMatchObject({ ok: true }); });
+    if (when !== 'before renewal') {
+      await env.renew();
+      expect(reloadAsks()).toBe(true);
+    }
+    if (when === 'after renewal with an edit') {
+      const list = env.holdStore('list');
+      await act(async () => { env.tabs?.activate('a', BASE); });
+      act(() => { env.panels.addChart(madeChart('chart-mine')); });
+      await act(async () => { env.tabs?.activate('b', BASE); });
+      await list.release();
+    }
+    const restored = { ...original, version: original.version + 2 };
+    env.store.rows.set('v', restored);
+    await act(async () => { env.views.refresh(); });
+    expect(env.views.menuViews).toContainEqual(expect.objectContaining({ view: expect.objectContaining({ id: 'v', version: restored.version }) }));
+    if (when === 'before renewal') await env.renew();
+    expect(reloadAsks()).toBe(when !== 'before renewal');
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    const changed = when === 'after renewal with an edit';
+    expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', ...(changed ? ['saved-instance-chart-mine'] : [])]);
+    expect(reloadAsks()).toBe(changed);
+    const over = env.views.startSave().overwrite();
+    expect(over.refused).toBeNull();
+    const version = env.store.rows.get('v')!.version;
+    if (changed) expect(over.loss?.newerCopy).toMatchObject({ version });
+    else expect(over.loss).toBeNull();
+    await act(async () => { expect(await over.save(changed ? { confirmedVersion: version } : undefined)).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.at(-1)?.expectedVersion).toBe(version);
+  });
+
+  it.each(['fresh read', 'older read', 'shown', 'before renewal', 'late success'] as const)('rows 24–28: a delete ends with %s', async outcome => {
+    const env = await setup();
+    await openView(env, 'v');
+    const expected = slotsOf(env);
+    if (outcome !== 'shown') {
+      act(() => { env.tabs?.setSeveral(true); });
+      await act(async () => { env.tabs?.open('b', BASE); });
+    }
+    const remove = env.holdStore('remove');
+    let pending!: ReturnType<SavedViews['remove']>;
+    await act(async () => { pending = env.views.remove('v'); });
+    expect(reloadAsks()).toBe(false);
+    const firstList = env.holdStore('list');
+    if (outcome !== 'before renewal') {
+      await env.renew();
+      expect(reloadAsks()).toBe(true);
+    }
+    if (outcome === 'shown') expect(slotsOf(env)).toEqual(expected);
+    if (outcome === 'late success') {
+      await remove.release();
+      expect(await pending).toMatchObject({ ok: true });
+      await env.renew();
+    } else {
+      await remove.resolveWith({ ok: false, reason: 'unavailable' });
+      expect(await pending).toMatchObject({ ok: false, reason: 'unavailable' });
+    }
+    if (outcome !== 'shown') await act(async () => { env.tabs?.activate('a', BASE); });
+    if (outcome === 'before renewal') {
+      expect(slotsOf(env)).toEqual(expected);
+      expect(reloadAsks()).toBe(false);
+    } else {
+      expect(slotsOf(env)).toEqual(expected);
+      expect(reloadAsks()).toBe(true);
+    }
+    await firstList.release();
+    if (outcome === 'fresh read' || outcome === 'before renewal') {
+      expect(env.views.unsavedPanels).toBeNull();
+      expect(reloadAsks()).toBe(false);
+    }
+  });
+
+  it('row 25: a list that started before the pending delete ended cannot clear the warning', async () => {
+    const env = await setup();
+    await openView(env, 'v');
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    const remove = env.holdStore('remove');
+    let pending!: ReturnType<SavedViews['remove']>;
+    await act(async () => { pending = env.views.remove('v'); });
+    const read = env.store.list.bind(env.store);
+    let finishEarly!: () => void, finishFresh!: () => void;
+    const early = new Promise<void>(resolve => { finishEarly = resolve; });
+    const fresh = new Promise<void>(resolve => { finishFresh = resolve; });
+    let afterEnd = false;
+    env.store.list = async key => {
+      const wait = afterEnd ? fresh : early;
+      const items = await read(key);
+      await wait;
+      return items;
+    };
+    await env.renew();
+    expect(reloadAsks()).toBe(true);
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    await act(async () => { finishEarly(); });
+    expect(env.views.menuViews).toContainEqual(expect.objectContaining({ view: expect.objectContaining({ id: 'v', version: 1 }) }));
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(env.views.startSave().overwrite().refused).not.toBeNull();
+    afterEnd = true;
+    await remove.resolveWith({ ok: false, reason: 'unavailable' });
+    expect(await pending).toMatchObject({ ok: false, reason: 'unavailable' });
+    expect(reloadAsks()).toBe(true);
+    await act(async () => { finishFresh(); });
+    expect(reloadAsks()).toBe(false);
+    expect(env.views.unsavedPanels).toBeNull();
   });
 
   it('row 7: Mine, no view + any list -> Mine stays, no overwrite, Save as new allowed', async () => {
@@ -749,7 +1030,6 @@ describe('§4 event table: saves & renewals', () => {
   });
 
   it('event 1c (real tab transition): renewal while shown, hide, then overwrite answer while hidden -> next overwrite sends version 2 with no conflict question', async () => {
-    const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
     const env = await setup({ initialViews: [viewOf('v', null)] });
     await openView(env, 'v');
     act(() => { env.panels.addChart(madeChart('chart-1')); });
@@ -895,6 +1175,271 @@ describe('§4 event table: saves & renewals', () => {
     expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'saved-instance-chart-mine']);
     expect(env.views.unsavedPanels).toBe('costly');
     expect(storedIds(env, 'v')).toEqual(['chart-v', 'bars']);
+  });
+
+  it('row 31: the outer list does not displace a pending overwrite while Scope checks', async () => {
+    const env = await setup({ withScopeGate: true, outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    await env.renew(undefined, { mountMain: false });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    expect(host.querySelector('[data-testid="main"]')).toBeNull();
+    await env.setMountMain(true);
+    await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(env.views.unsavedPanels).toBeNull();
+    const next = env.views.startSave().overwrite();
+    expect(next.loss).toBeNull();
+    await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1, 2]);
+  });
+
+  it('row 35: the outer list releases a holder credited while Scope checks', async () => {
+    const env = await setup({ withScopeGate: true, outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    const list = env.holdStore('list');
+    await env.renew(undefined, { mountMain: false });
+    await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    await list.resolveWith([]);
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    const nextList = env.holdStore('list');
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await nextList.release();
+  });
+
+  it('row 33: the returning body waits for a list that includes its own overwrite', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    await env.renew(undefined, { mountMain: false });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    const later = env.holdStore('list');
+    await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(env.views.unsavedPanels).toBeNull();
+    await later.release();
+    const next = env.views.startSave().overwrite();
+    expect(next.loss).toBeNull();
+    await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1, 2]);
+  });
+
+  it('row 41: the picker asks before replacing kept panels outside the body', async () => {
+    const env = await setup({ withScopeGate: true, outsideReader: true, picker: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    await env.renew(undefined, { mountMain: false });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    expect(host.querySelector('[data-testid="main"]')).toBeNull();
+    expect(env.views.unsavedPanels).toBe('costly');
+    const click = (button: HTMLElement) => act(async () => { fireEvent.click(button); });
+    const pickW = async () => {
+      await click(screen.getByRole('button', { name: /^저장된 뷰:/ }));
+      await click(screen.getByRole('button', { name: 'w 메뉴 뷰 나만' }));
+      return screen.getByRole('dialog', { name: '변경한 내용을 어떻게 할까요?' });
+    };
+
+    await click(within(await pickW()).getByRole('button', { name: '취소' }));
+    expect(env.views.selected?.view.id).toBe('v');
+    expect(reloadAsks()).toBe(true);
+    await click(within(await pickW()).getByRole('button', { name: '버리고 이동' }));
+    expect(env.views.selected?.view.id).toBe('w');
+    await env.setMountMain(true);
+    await vi.waitFor(() => expect(slotsOf(env)).toEqual(['saved-instance-chart-w', 'bars']));
+    expect(reloadAsks()).toBe(false);
+  });
+
+  it.each(['list first', 'answer first'] as const)('rows 35–36: a holder is missing while the body is down, %s', async order => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    const list = env.holdStore('list');
+    await env.renew(undefined, { mountMain: false });
+    if (order === 'answer first') await update.release();
+    const later = env.store.list;
+    env.store.list = async () => [];
+    await list.resolveWith([]);
+    env.store.list = async () => [];
+    if (order === 'list first') await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.selected).toBeNull();
+    env.store.list = later;
+  });
+
+  it.each(['shown', 'hidden'] as const)('row 35: the returning list releases a holder credited by an overwrite in a %s tab', async body => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    if (body === 'hidden') {
+      act(() => { env.tabs?.setSeveral(true); });
+      await act(async () => { env.tabs?.open('b', BASE); });
+    }
+    const list = env.holdStore('list');
+    await env.renew();
+    await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    const original = env.store.list;
+    env.store.list = async () => [];
+    await list.resolveWith([]);
+    env.store.list = async () => [];
+    if (body === 'hidden') await act(async () => { env.tabs?.activate('a', BASE); });
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    expect(slotsOf(env)).toContain('saved-instance-chart-mine');
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(env.views.selected).toBeNull();
+    expect(env.views.startSave().overwrite().refused).not.toBeNull();
+    env.store.list = original;
+  });
+
+  it('row 42: clearing while the body is down keeps the panels', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    await env.renew(undefined, { mountMain: false });
+    act(() => { env.views.clearSelection(); });
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toEqual(expected);
+    expect(reloadAsks()).toBe(true);
+    expect(env.views.selected).toBeNull();
+    expect(env.views.unsavedPanels).toBe('costly');
+  });
+
+  it('row 37: an overwrite receipt cannot bind panels released at renewal', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const original = env.store.rows.get('v')!;
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    await act(async () => { expect(await env.views.remove('v')).toMatchObject({ ok: true }); });
+    const list = env.holdStore('list');
+    await env.renew();
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    await update.resolveWith({ ok: true, value: { view: { ...original, version: 2 } } });
+    expect(await pending).toMatchObject({ ok: true });
+    expect(slotsOf(env)).toEqual(['saved-instance-chart-v', 'bars', 'saved-instance-chart-mine']);
+    expect(env.views.selected).toBeNull();
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+    await list.release();
+  });
+
+  it('row 39: an edit made after renewal stays unsaved when the earlier overwrite answers', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-sent')); });
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    await env.renew();
+    await vi.waitFor(() => expect(env.views.status).toBe('ready'));
+    act(() => { env.panels.addChart(madeChart('chart-after-renewal')); });
+    await update.release();
+    expect(await pending).toMatchObject({ ok: true });
+    expect(slotsOf(env)).toContain('saved-instance-chart-after-renewal');
+    expect(storedIds(env, 'v')).not.toContain('chart-after-renewal');
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+
+    const next = env.views.startSave().overwrite();
+    expect([next.refused, next.loss]).toEqual([null, null]);
+    await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1, 2]);
+  });
+
+  it.each(['hidden', 'gated'] as const)('row 40: a save-as answer leaves %s panels unchanged', async body => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    const save = env.holdStore('save');
+    let pending!: ReturnType<SavedViews['saveAs']>;
+    await act(async () => { pending = env.views.saveAs({ name: 'Test Copy', kind: 'menu-view' }); });
+    if (body === 'hidden') {
+      act(() => { env.tabs?.setSeveral(true); });
+      await act(async () => { env.tabs?.open('b', '/mars/other'); });
+    }
+    await env.renew(undefined, { mountMain: body !== 'gated' });
+    expect(reloadAsks()).toBe(true);
+    await save.release();
+    expect(await pending).toMatchObject({ ok: true });
+    if (body === 'gated') await env.setMountMain(true);
+    else await act(async () => { env.tabs?.activate('a', BASE); });
+    expect(slotsOf(env)).toEqual(expected);
+    expect(env.views.menuViews).toContainEqual(expect.objectContaining({ view: expect.objectContaining({ name: 'Test Copy' }) }));
+    expect(env.views.selected?.view.id).toBe('v');
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it('row 43: a default cannot replace kept edits while the body is down', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    env.store.getDefaultId = async key => key.menuId === 'demo' ? 'w' : null;
+    await env.renew(undefined, { mountMain: false });
+    expect(env.views.defaultId).toBe('w');
+    expect(reloadAsks()).toBe(true);
+    await env.setMountMain(true);
+    expect(slotsOf(env)).toEqual(expected);
+    expect(env.views.selected?.view.id).toBe('v');
+    expect(env.views.unsavedPanels).toBe('costly');
+    const next = env.views.startSave().overwrite();
+    expect([next.refused, next.loss]).toEqual([null, null]);
+    await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1]);
+  });
+
+  it('row 46: kept work comes back when access to the menu returns', async () => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-mine')); });
+    const expected = slotsOf(env);
+    await env.renew(testSession(['other:view'], { user: { id: 'u1' } }));
+    expect(host.querySelector('[data-testid="main"]')).toBeNull();
+    expect(reloadAsks()).toBe(true);
+    await env.renew(testSession(['analytics:view', 'other:view'], { user: { id: 'u1' } }));
+    expect(slotsOf(env)).toEqual(expected);
+    expect(env.views.unsavedPanels).toBe('costly');
+    expect(reloadAsks()).toBe(true);
+    const next = env.views.startSave().overwrite();
+    expect([next.refused, next.loss]).toEqual([null, null]);
+    await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+    expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1]);
   });
 
   it('event 6: another renewal before list was read -> Mine stays, judged anew for newest arrival', async () => {
@@ -1310,5 +1855,134 @@ describe('§7 random walk with oracles (a), (b), (c)', () => {
       await pendingUpdate.release();
       await act(async () => { await pendingUpdate!.promise; });
     }
+  });
+});
+
+describe('renewal walk with the list reader outside the body', () => {
+  it.each([
+    { seed: 21, answer: 'lost', checks: 2, listFailure: true },
+    { seed: 53, answer: 'confirmed', checks: 1, listFailure: false },
+    { seed: 85, answer: 'refused', checks: 2, listFailure: true },
+  ] as const)('seed $seed: $answer delete, $checks renewals, then return', async ({ answer, checks, listFailure }) => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    const chart = 'chart-v';
+    const startingView = env.store.rows.get('v')!;
+    let shown = true;
+    let stored = true;
+    let warn = false;
+    const check = () => {
+      expect(storedIds(env, 'v')?.includes(chart) ?? false, 'stored copy of the chart').toBe(stored);
+      if (shown) expect(slotsOf(env), 'returned chart').toContain(`saved-instance-${chart}`);
+      expect(reloadAsks(), 'reload warning').toBe(warn);
+      expect(env.updateVersions).toEqual([]);
+    };
+    check();
+
+    act(() => { env.tabs?.setSeveral(true); });
+    await act(async () => { env.tabs?.open('b', BASE); });
+    shown = false;
+    check();
+
+    const remove = env.holdStore('remove');
+    let pending!: ReturnType<SavedViews['remove']>;
+    await act(async () => { pending = env.views.remove('v'); });
+    if (answer !== 'refused') {
+      stored = false;
+      env.store.rows.delete('v');
+    }
+    check();
+
+    const list = env.holdStore('list');
+    for (let renewal = 0; renewal < checks; renewal += 1) {
+      await env.renew();
+      warn = true;
+      check();
+    }
+
+    await remove.resolveWith(answer === 'confirmed'
+      ? { ok: true, value: { id: 'v', version: 2 } }
+      : { ok: false, reason: 'unavailable' });
+    expect(await pending).toMatchObject({ ok: answer === 'confirmed' });
+    check();
+    await act(async () => { env.tabs?.activate('a', BASE); });
+    shown = true;
+    check();
+
+    if (listFailure) {
+      await list.fail();
+      check();
+      await act(async () => { env.views.refresh(); });
+    } else await list.release();
+    warn = !stored;
+    check();
+
+    if (answer !== 'refused') {
+      env.store.rows.set('v', { ...startingView, version: 3 });
+      stored = true;
+      await act(async () => { env.views.refresh(); });
+      check();
+    }
+  });
+
+  it.each([
+    { seed: 31, answerFirst: false, readable: true, returnFirst: true },
+    { seed: 63, answerFirst: true, readable: true, returnFirst: false },
+    { seed: 35, answerFirst: true, readable: false, returnFirst: false },
+    { seed: 67, answerFirst: false, readable: false, returnFirst: false },
+  ] as const)('seed $seed: an overwrite and list reach the absent body in either order', async ({ answerFirst, readable, returnFirst }) => {
+    const env = await setup({ outsideReader: true });
+    await openView(env, 'v');
+    act(() => { env.panels.addChart(madeChart('chart-walk')); });
+    const chart = 'chart-walk';
+    let drawn = true;
+    let committed = false;
+    let missing = false;
+    const check = () => {
+      expect(storedIds(env, 'v')?.includes(chart) ?? false, 'only the overwrite writes the chart').toBe(committed);
+      if (drawn) expect(slotsOf(env), 'the chart stays drawn').toContain(`saved-instance-${chart}`);
+      else expect(host.querySelector('[data-testid="main"]')).toBeNull();
+      expect(reloadAsks(), 'reload warns when there is no readable stored copy').toBe(!committed || missing);
+    };
+    check();
+    const update = env.holdStore('update');
+    let pending!: Promise<unknown>;
+    await act(async () => { pending = env.views.saveToSelected(); });
+    const firstList = env.holdStore('list');
+    await env.renew(undefined, { mountMain: false });
+    drawn = false;
+    check();
+
+    const answer = async () => {
+      await update.release();
+      expect(await pending).toMatchObject({ ok: true });
+      committed = true;
+      check();
+    };
+    if (answerFirst) await answer();
+    if (!readable) missing = true;
+    if (readable) await firstList.release();
+    else {
+      await firstList.resolveWith([]);
+      env.store.list = async () => [];
+    }
+    check();
+
+    const showBody = async () => {
+      await env.setMountMain(true);
+      drawn = true;
+      check();
+    };
+    if (returnFirst) await showBody();
+    if (!answerFirst) await answer();
+    if (!returnFirst) await showBody();
+
+    if (readable) {
+      const next = env.views.startSave().overwrite();
+      expect([next.refused, next.loss]).toEqual([null, null]);
+      await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+      expect(env.updateVersions.map(write => write.expectedVersion)).toEqual([1, 2]);
+      check();
+    } else expect(env.views.unsavedPanels).toBe('costly');
   });
 });

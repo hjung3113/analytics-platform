@@ -161,7 +161,7 @@ describe('#4746 PR B shell verification (state row 8 & real Scope gate)', () => 
     expect(within(dialog).queryByText(/막대 차트/)).toBeNull();
   });
 
-  it('Scope gate behind real RouteOutlet + PlatformPage: nothing is read, drawn or named while Scope is pending or refused, and work returns once valid', async () => {
+  it.each([false, true])('Scope gate behind real RouteOutlet + PlatformPage retains work without drawing or reading it (costly chart: %s)', async costly => {
     const { store } = holdableStore([]);
     let panels: WorkspacePanels<undefined> | null = null;
     let platform!: ReturnType<typeof useHostPlatform>;
@@ -251,6 +251,7 @@ describe('#4746 PR B shell verification (state row 8 & real Scope gate)', () => 
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await waitFor(() => expect(panels).not.toBeNull());
 
+    if (costly) act(() => { panels!.addChart(madeChart('chart-mine')); });
     // Add held equipment EQ-GATE and confirm it.
     act(() => { panels!.add('table', { eq: { shape: 'set', values: ['EQ-GATE'] } }); });
     await waitFor(() => expect(pendingResolve).not.toBeNull());
@@ -276,6 +277,7 @@ describe('#4746 PR B shell verification (state row 8 & real Scope gate)', () => 
     expect(platform.scope.status).toBe('validating');
     expect(bodyMounts).toBe(mountsBeforePending);
     expect(screen.queryByTestId('workspace-body')).toBeNull();
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(!costly);
     expect(dataReads).toEqual([]);
     expect(resolveCalls).toEqual([]);
     expect(document.body.textContent ?? '').not.toContain('EQ-GATE');
@@ -291,6 +293,7 @@ describe('#4746 PR B shell verification (state row 8 & real Scope gate)', () => 
     await waitFor(() => expect(platform.scope.status).toBe('forbidden'));
     expect(bodyMounts).toBe(mountsBeforePending);
     expect(screen.queryByTestId('workspace-body')).toBeNull();
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(!costly);
     expect(dataReads).toEqual([]);
     expect(resolveCalls).toEqual([]);
     expect(document.body.textContent ?? '').not.toContain('EQ-GATE');
@@ -302,7 +305,7 @@ describe('#4746 PR B shell verification (state row 8 & real Scope gate)', () => 
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await waitFor(() => expect(screen.getByTestId('workspace-body')).toBeTruthy());
     expect(bodyMounts).toBe(mountsBeforePending + 1);
-    expect(panels!.open.map(p => p.slot)).toEqual(['table']);
+    expect(panels!.open.map(p => p.slot).sort()).toEqual(costly ? ['saved-instance-chart-mine', 'table'] : ['table']);
     expect(panels!.open.find(p => p.slot === 'table')?.problem).toBe('checking');
     expect(dataReads).toEqual([]);
     expect(document.body.textContent ?? '').not.toContain('EQ-GATE');

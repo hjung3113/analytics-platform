@@ -7,6 +7,7 @@ import { bootstrapHttpAdapter } from '@ap/http-adapter';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { testMenu, testSavedView, testSession, testSpace, testViewCapabilities } from '@ap/kernel/testing';
+import { useMainTabOptional } from '@ap/kernel/host';
 import { RouteOutlet } from '@ap/shell';
 
 const range = { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' };
@@ -23,9 +24,19 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
 });
 
-async function setup({ selected = true } = {}) {
+async function setup({ selected = true, edit = true, outside = false } = {}) {
   let views!: SavedViews;
   let panels!: WorkspacePanels<undefined>;
+  let tabs: ReturnType<typeof useMainTabOptional>;
+  let barViews!: SavedViews;
+  function OutsideReader() {
+    barViews = useSavedViews();
+    return null;
+  }
+  function TabProbe() {
+    tabs = useMainTabOptional();
+    return null;
+  }
   function Workspace() {
     views = useSavedViews();
     panels = useWorkspacePanels(rules);
@@ -47,10 +58,11 @@ async function setup({ selected = true } = {}) {
   });
   const view = testSavedView({
     id: 'v', ownerId: 'u1', kind: 'menu-view', name: 'Test View V', menuId: 'home', menuSchemaVersion: 1,
-    context: range, savedScopeId: site.id, page: [], chartOptions: {}, layout: null, panels: null,
+    context: range, savedScopeId: site.id, page: [], chartOptions: {}, layout: null, panels: edit ? null : { version: 1, instances: [chart('test-chart')] },
   });
   const rows = new Map<string, SavedViewEntry>([['v', { view, capabilities: testViewCapabilities }]]);
   let revision = 1;
+  let viewReadable = true;
   let denied: 'menu' | 'scope' | undefined;
   const lists: { revision: number; ids: string[] }[] = [];
   const versions: number[] = [];
@@ -82,12 +94,18 @@ async function setup({ selected = true } = {}) {
         case 'getDefaultId': return Response.json(null);
         case 'get': return Response.json(denied ? null : rows.get(id) ?? null);
         case 'list': {
-          const entries = denied || key.menuId !== 'home' ? [] : [...rows.values()];
+          const entries = denied || !viewReadable || key.menuId !== 'home' ? [] : [...rows.values()];
           if (key.menuId === 'home') {
             lists.push({ revision, ids: entries.map(({ view: row }) => row.id) });
             await heldList;
           }
           return Response.json(entries);
+        }
+        case 'remove': {
+          const entry = rows.get(id)!;
+          rows.delete(id);
+          await held;
+          return Response.json({ ok: true, value: { id, version: entry.view.version } });
         }
         case 'update': {
           versions.push(expectedVersion);
@@ -113,17 +131,19 @@ async function setup({ selected = true } = {}) {
   window.history.replaceState(null, '', `/?scopeId=TEST&from=${range.from}&to=${range.to}`);
   render(<I18nProvider>
     <PlatformProvider registry={registry} adapter={boot.adapter} savedViews={boot.store} mainTabs>
+      <TabProbe />
+      {outside && <OutsideReader />}
       <RouteOutlet />
     </PlatformProvider>
   </I18nProvider>);
   await waitFor(() => expect(views?.status).toBe('ready'));
   if (selected) await act(async () => { expect(await views.select('v')).toMatchObject({ ok: true }); });
-  act(() => { panels.addChart(chart('test-chart')); });
+  if (edit) act(() => { panels.addChart(chart('test-chart')); });
   expect(await screen.findByText('test-chart')).toBeVisible();
-  expect(views.unsavedPanels).toBe('costly');
+  expect(views.unsavedPanels).toBe(edit ? 'costly' : null);
 
   return {
-    current: () => views, versions, lists, releaseWrite,
+    current: () => views, bar: () => barViews, hideView: () => { viewReadable = false; }, versions, lists, releaseWrite, rows, tabs: () => tabs,
     addChart(id: string) { act(() => { panels.addChart(chart(id)); }); },
     holdScope() {
       let release!: () => void;
@@ -244,4 +264,77 @@ it.each([
     }
   }
   await waitFor(absent);
+});
+
+it('rows 21–22: a committed HTTP delete with its reply held keeps hidden panels through renewals', async () => {
+  const env = await setup({ edit: false });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const original = env.tabs()!.tab;
+  const address = window.location.pathname + window.location.search;
+  act(() => { env.tabs()!.setSeveral(true); });
+  await act(async () => { env.tabs()!.open('other', address); });
+  await waitFor(() => expect(env.current().status).toBe('ready'));
+  expect(reloadAsks()).toBe(false);
+  let pending!: ReturnType<SavedViews['remove']>;
+  await act(async () => { pending = env.current().remove('v'); });
+  expect(env.rows.has('v')).toBe(false);
+  const list = env.holdList();
+  await env.renew();
+  expect(reloadAsks(), 'reload warning after the HTTP delete committed and its reply is still held').toBe(true);
+  await act(async () => {
+    env.releaseWrite();
+    expect(await pending).toMatchObject({ ok: false, reason: 'unavailable' });
+  });
+  await env.renew();
+  await act(async () => { env.tabs()!.activate(original, address); });
+  expect(await screen.findByText('test-chart')).toBeVisible();
+  expect(reloadAsks()).toBe(true);
+  await list();
+  expect(screen.getByText('test-chart')).toBeVisible();
+  expect(env.current().unsavedPanels).toBe('costly');
+});
+
+it.each(['before admission', 'after admission'] as const)('rows 31–32: the outer reader keeps the running overwrite when the answer comes %s', async order => {
+  const env = await setup({ outside: true });
+  const gate = env.holdScope();
+  let pending!: ReturnType<SavedViews['saveToSelected']>;
+  act(() => { pending = env.current().saveToSelected(); });
+  await env.renew();
+  await waitFor(() => expect(env.bar().status).toBe('ready'));
+  expect(screen.queryByRole('region', { name: 'Test workspace' })).toBeNull();
+  expect(env.bar().unsavedPanels).toBe('costly');
+  if (order === 'after admission') await gate();
+  await act(async () => {
+    env.releaseWrite();
+    expect(await pending).toMatchObject({ ok: true });
+  });
+  if (order === 'before admission') await gate();
+  expect(await screen.findByText('test-chart')).toBeVisible();
+  expect(env.current().unsavedPanels).toBeNull();
+  const next = env.current().startSave().overwrite();
+  expect([next.refused, next.loss]).toEqual([null, null]);
+  await act(async () => { expect(await next.save()).toMatchObject({ ok: true }); });
+  expect(env.versions).toEqual([1, 2]);
+});
+
+it('row 35: the outer reader releases an unreadable holder before Scope admission', async () => {
+  const env = await setup({ outside: true });
+  let pending!: ReturnType<SavedViews['saveToSelected']>;
+  act(() => { pending = env.current().saveToSelected(); });
+  const gate = env.holdScope();
+  await env.renew();
+  await waitFor(() => expect(env.bar().status).toBe('ready'));
+  await act(async () => {
+    env.releaseWrite();
+    expect(await pending).toMatchObject({ ok: true });
+  });
+  env.hideView();
+  await act(async () => { env.bar().refresh(); });
+  expect(env.bar().menuViews).toEqual([]);
+  const next = env.holdList();
+  await gate();
+  expect(await screen.findByText('test-chart')).toBeVisible();
+  expect(env.current().unsavedPanels).toBe('costly');
+  expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+  await next();
 });

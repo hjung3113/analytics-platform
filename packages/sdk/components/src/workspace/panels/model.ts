@@ -135,7 +135,7 @@ export interface PanelState {
   /** The user's panels a drill or a query closed, whose place in the layout on screen goes. Empty once another layout is on screen. */
   readonly dropped: { readonly ids: readonly string[]; readonly seq: number };
 }
-export type KeptPanelWork = Omit<PanelState, 'reveal'>;
+export type KeptPanelWork = Omit<PanelState, 'reveal'> & { readonly awaits?: readonly string[] };
 
 export type PanelEvent =
   /** `pin` also writes the panel's pin, in the same address change. */
@@ -455,7 +455,13 @@ const addressItems = (panels: PanelSlotRules['panels'], now: PanelNow) =>
 
 /** A remount already shows its address. Only subsequent changes ask to bring a panel forward. */
 export function resumePanelWork(rules: PanelSlotRules, work: KeptPanelWork, now: PanelNow): PanelState {
-  return { ...work, reveal: { seq: 0, queue: [], items: addressItems(ownAddressPanels(rules), now) } };
+  const { awaits, ...state } = work;
+  const queue = (awaits ?? []).flatMap(slot => {
+    const panel = byKey(rules, slot);
+    const waits = panel && itemOf(panel, now.page);
+    return waits ? [{ slot, waits }] : [];
+  });
+  return { ...state, reveal: { seq: 0, queue, items: addressItems(ownAddressPanels(rules), now) } };
 }
 
 function settleReveal(rules: PanelSlotRules, { reveal, entries }: PanelState, now: PanelNow): PanelState['reveal'] {
