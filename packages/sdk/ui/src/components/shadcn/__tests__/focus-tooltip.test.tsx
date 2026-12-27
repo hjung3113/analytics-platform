@@ -241,11 +241,11 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
 
   it('reaches the button inside an `asChild` trigger: its handlers, every description and its native title', async () => {
     const user = userEvent.setup();
-    const [click, key] = [vi.fn(), vi.fn((event: React.KeyboardEvent) => event.key)];
+    const [click, up, key] = [vi.fn(), vi.fn(), vi.fn((event: React.KeyboardEvent) => event.key)];
     render(<>
       <DropdownMenu modal={false}>
         <FocusTooltip label="묶기" hover="instant" describedBy="given" disabledReason="지금은 고를 수 없음">
-          <DropdownMenuTrigger asChild><button type="button" title="원래 이름" aria-describedby="own" onClickCapture={click} onKeyDownCapture={key}><svg /></button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild onClickCapture={click} onKeyDownCapture={key}><button type="button" title="원래 이름" aria-describedby="own" onClickCapture={click} onKeyDownCapture={key} onKeyUp={up}><svg /></button></DropdownMenuTrigger>
         </FocusTooltip>
         <DropdownMenuContent><DropdownMenuItem>Module</DropdownMenuItem></DropdownMenuContent>
       </DropdownMenu>
@@ -257,11 +257,13 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(trigger).not.toHaveAttribute('title');
     await user.click(trigger);
     act(() => { trigger.focus(); });
-    await user.keyboard('{Enter}{ArrowDown}{Tab}');
+    await user.keyboard('{Enter}{ }{ArrowDown}');
+    expect(up).not.toHaveBeenCalled();
+    await user.keyboard('{Tab}');
     expect(screen.queryByRole('menu')).toBeNull();
     expect(click).not.toHaveBeenCalled();
-    // A key that does not press the control still reaches its own handler.
-    expect(key.mock.results.map(result => result.value as string)).toEqual(['Tab']);
+    // A key that does not press the control still reaches the handlers of both elements.
+    expect(key.mock.results.map(result => result.value as string)).toEqual(['Tab', 'Tab']);
   });
 
   it('holds its own capture handler and the form it would submit', async () => {

@@ -185,12 +185,13 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
   });
 
   it('lets the held row go as soon as focus moves to the pinned row or out of the table', async () => {
-    const props = { onSelectCell: () => {}, pinnedRowId: 'r0' } as Given;
+    // The pinned row's own button keeps its focus event to itself.
+    const props = { onSelectCell: () => {}, pinnedRowId: 'r0', rowAction: (row: Row) => <button type="button" onFocus={event => event.stopPropagation()}>{`동작 ${row.id}`}</button> } as Given;
     const view = render(<><button type="button">밖</button>{ui(props)}</>);
     const show = async (id: string) => { view.rerender(<><button type="button">밖</button>{ui({ ...props, revealRowId: id })}</>); await settle(); };
     const cellOf = (row: string) => document.querySelector<HTMLElement>(`[data-row-id="${row}"] [data-table-focus-column]`)!;
     await screen.findByText('row 1');
-    for (const [target, leave] of [['r40', () => cellOf('r0')], ['r41', () => screen.getByRole('button', { name: '밖' })]] as const) {
+    for (const [target, leave] of [['r40', () => cellOf('r0')], ['r42', () => screen.getByRole('button', { name: '동작 r0' })], ['r41', () => screen.getByRole('button', { name: '밖' })]] as const) {
       await act(async () => { port().scrollTop = 0; fireEvent.scroll(port()); });
       act(() => { cellOf('r1').focus(); });
       await show(target);

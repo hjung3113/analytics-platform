@@ -96,16 +96,25 @@ const hold = (event: React.SyntheticEvent) => { event.preventDefault(); event.st
 const activates = ({ key, currentTarget }: React.KeyboardEvent) => key === 'Enter' || key === ' '
   || ((key === 'ArrowDown' || key === 'ArrowUp') && currentTarget.hasAttribute('aria-haspopup'));
 
-type Control = React.ReactElement<React.HTMLAttributes<HTMLElement> & { asChild?: boolean }>;
+type ControlProps = React.HTMLAttributes<HTMLElement>;
+type Control = React.ReactElement<ControlProps & { asChild?: boolean }>;
+/** Holds every way to press a control, and passes the other events to its own handlers. */
+const held = (own: ControlProps): ControlProps => ({
+  onClickCapture: hold,
+  onKeyDownCapture: event => { if (activates(event)) hold(event); else own.onKeyDownCapture?.(event); },
+  onKeyUpCapture: event => { if (activates(event)) hold(event); else own.onKeyUpCapture?.(event); },
+  // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
+  onPointerDownCapture: event => { event.preventDefault(); own.onPointerDownCapture?.(event); },
+});
 /**
- * Changes the element that ends up on the page: through `asChild` an outer element only adds to an inner one, whose own values win.
- * `change` receives that element's props and the descriptions declared at every level.
+ * Changes the elements that end up as one control: `asChild` merges an outer element into an inner one. Both elements' handlers run, so
+ * `every` applies to each; of the other values the innermost wins, so `last` applies to it, with the descriptions declared at every level.
  */
-function changeControl(element: Control, change: (own: React.HTMLAttributes<HTMLElement>, descriptions: string[]) => React.HTMLAttributes<HTMLElement>, outer: string[] = []): Control {
+function changeControl(element: Control, every: (own: ControlProps) => ControlProps, last: (own: ControlProps, descriptions: string[]) => ControlProps, outer: string[] = []): Control {
   const { asChild, children } = element.props, descriptions = [...outer, element.props['aria-describedby'] ?? ''];
   return asChild && React.isValidElement(children)
-    ? React.cloneElement(element, {}, changeControl(children as Control, change, descriptions))
-    : React.cloneElement(element, change(element.props, descriptions));
+    ? React.cloneElement(element, every(element.props), changeControl(children as Control, every, last, descriptions))
+    : React.cloneElement(element, { ...every(element.props), ...last(element.props, descriptions) });
 }
 
 /**
@@ -136,20 +145,13 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
       {disabledReason && <span className="block text-xs text-text-secondary">{disabledReason}</span>}
     </>
     : label;
-  const control = changeControl(children as Control, (own, descriptions) => {
+  const control = changeControl(children as Control, own => (disabledReason ? held(own) : {}), (own, descriptions) => {
     const described = [...new Set([...descriptions, describedBy ?? '', disabledReason ? reasonId : ''].flatMap(ids => ids.split(' ')).filter(Boolean))].join(' ');
     return {
       ...(described && { 'aria-describedby': described }),
       ...(instant && { title: undefined }),
-      ...(disabledReason && {
-        'aria-disabled': true,
-        // The look of a `disabled` button, which this one cannot be.
-        className: cn(own.className, 'cursor-default opacity-50'),
-        onClickCapture: hold,
-        onKeyDownCapture: event => { if (activates(event)) hold(event); else own.onKeyDownCapture?.(event); },
-        // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
-        onPointerDownCapture: event => { event.preventDefault(); own.onPointerDownCapture?.(event); },
-      }),
+      // The look of a `disabled` button, which this one cannot be.
+      ...(disabledReason && { 'aria-disabled': true, className: cn(own.className, 'cursor-default opacity-50') }),
     };
   });
   const tooltip = (trigger: React.ReactElement) => <TooltipProvider delayDuration={0}>
