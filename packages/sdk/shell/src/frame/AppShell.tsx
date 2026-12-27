@@ -1,9 +1,9 @@
-import { AlertTriangle, Info, Maximize2, Minimize2, X, XCircle } from 'lucide-react';
+import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, memo, useCallback, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { registerMainScrollReset, SavedViewPreview, useMainTabOptional, useHostPlatformSelector, useReadHostPlatform, useReadLiveScreenScope, useSubscribeScreen, useToastList, type HostPlatform } from '@ap/kernel/host';
 import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageHeadCorner, PlatformPageOneLineHead, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
-import { Button, cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
+import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, motionScroll, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
@@ -256,10 +256,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   /** The maximize button of a pane, at the end of its page's head. */
   const cornerOf = (pane: string) => {
     if (!docked || !panes.canMaximize) return null;
-    const on = panes.maximized === pane;
-    const name = m(on ? 'paneRestore' : 'paneMaximize');
-    return <Button type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={() => { panes.maximize(on ? null : pane); }}>
-      {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
+    return panes.dock && <panes.dock.SizeButton pane={pane} on={panes.maximized === pane} onMaximized={panes.maximize} />;
   };
   const board = useBoardPresentation();
   // Collapsing unmounts the sidebar: when focus was in it (its «사이드바 접기», a menu row), it moves to the rail button that reopens it (#2727).

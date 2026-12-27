@@ -1,11 +1,13 @@
+import { Maximize2, Minimize2 } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
-import { cn } from '@ap/ui';
+import { Button, cn } from '@ap/ui';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import { PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
+import { SHELL_MESSAGES } from '../messages';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
@@ -19,6 +21,40 @@ const TEXT = {
   ko: { panes: '한 탭의 화면', between: (a: string, b: string) => `${a} · ${b} 크기 조절` },
   en: { panes: 'Screens of this tab', between: (a: string, b: string) => `Resize ${a} and ${b}` },
 };
+
+const toId = (sheet: Sheet, pane: string) => (pane === MAIN_PANE ? sheet.panes[0].id : pane);
+/** The arrangement of `sheet` with `pane` in front in its group; null where it is so already. */
+export function withInFront(sheet: Sheet, pane: string): LayoutNode | null {
+  const tree = effectiveTree(sheet);
+  const next = activateInTree(tree, toId(sheet, pane));
+  return next === tree ? null : next;
+}
+
+/** The other panes of `node`, the nearest to `id` first: of its group, then of the groups beside it, those that follow it first. */
+function nearestTo(node: LayoutNode, id: string): string[] {
+  const parts = node.type === 'group' ? node.panes.map(pane => [pane]) : node.children.map(child => groupsOf(child).flatMap(({ panes }) => panes));
+  const at = parts.findIndex(panes => panes.includes(id));
+  if (at === -1) return [];
+  return [...node.type === 'group' ? [] : nearestTo(node.children[at], id), ...parts.flatMap((_, i) => [...parts[at + i + 1] ?? [], ...parts[at - i - 1] ?? []])];
+}
+
+/** Maximizes `pane`, or puts it back. Its page draws it, and draws another one where its head changes its form, before or as this one goes: the focus moves to that. */
+export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: boolean; onMaximized: (pane: string | null) => void }) {
+  const { lang } = useI18n();
+  const name = SHELL_MESSAGES[on ? 'paneRestore' : 'paneMaximize'][lang];
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const element = button.current;
+    return () => {
+      if (element !== document.activeElement) return;
+      queueMicrotask(() => {
+        if (document.activeElement === document.body) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+      });
+    };
+  }, [pane]);
+  return <Button ref={button} type="button" variant="ghost" size="icon-sm" data-pane-maximize aria-label={name} title={name} onClick={() => { onMaximized(on ? null : pane); }}>
+    {on ? <Minimize2 className="size-3.5" aria-hidden /> : <Maximize2 className="size-3.5" aria-hidden />}</Button>;
+}
 
 /**
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
@@ -35,7 +71,8 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
   onArrange: (tree: LayoutNode) => void;
   onWork: (pane: string) => void;
   onClose: (pane: string) => void;
-  onFocusLost?: (pane: string) => void;
+  /** The dock went away with the focus on the tab of a pane: that pane and the ones `nearest` to it. */
+  onFocusLost: (nearest: readonly string[]) => void;
 }) {
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
@@ -77,12 +114,8 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
   }, [first, hidden, several, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
-  const focusLost = useRef(onFocusLost);
-  const firstRef = useRef(first);
-  useLayoutEffect(() => {
-    focusLost.current = onFocusLost;
-    firstRef.current = first;
-  }, [onFocusLost, first]);
+  const drawn = useRef({ onFocusLost, tree, first });
+  useLayoutEffect(() => { drawn.current = { onFocusLost, tree, first }; });
   // Before React detaches the dock, record which dock tab held focus so the host can hand it to the surviving pane.
   useLayoutEffect(() => {
     const el = root.current;
@@ -90,7 +123,8 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
       const at = document.activeElement;
       if (!(at instanceof HTMLElement) || !el?.contains(at)) return;
       const panelId = at.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId;
-      if (panelId !== undefined) focusLost.current?.(panelId === firstRef.current ? MAIN_PANE : panelId);
+      const { onFocusLost, tree, first } = drawn.current;
+      if (panelId !== undefined) onFocusLost([panelId, ...nearestTo(tree, panelId)].map(id => (id === first ? MAIN_PANE : id)));
     };
   }, []);
 

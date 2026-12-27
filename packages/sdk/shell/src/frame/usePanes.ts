@@ -36,62 +36,6 @@ function treePlaces(sheet: Sheet): Record<string, PanePlace> {
   return out;
 }
 
-/** The sheet's tree with `pane` active in its group; null if `pane` is not in the tree or already active. */
-function activatePaneInTree(sheet: Sheet, pane: string): LayoutNode | null {
-  const target = pane === MAIN_PANE ? sheet.panes[0]?.id : pane;
-  if (!target) return null;
-  let changed = false;
-  const walk = (node: LayoutNode): LayoutNode => {
-    if (node.type === 'group') {
-      if (!node.panes.includes(target) || node.active === target) return node;
-      changed = true;
-      return { ...node, active: target };
-    }
-    return { ...node, children: node.children.map(walk) };
-  };
-  const next = walk(sheet.tree);
-  return changed ? next : null;
-}
-
-/** The surviving pane left where `closedPane` stood in `sheet`, else `MAIN_PANE`. */
-function neighbourPane(sheet: Sheet | null, closedPane: string, surviving: ReadonlySet<string>): string {
-  if (surviving.has(closedPane)) return closedPane;
-  if (!sheet) return MAIN_PANE;
-  const first = sheet.panes[0]?.id;
-  const toPane = (id: string) => (id === first ? MAIN_PANE : id);
-  const target = closedPane === MAIN_PANE ? first : closedPane;
-  if (!target) return MAIN_PANE;
-  const panesIn = (node: LayoutNode): string[] => (node.type === 'group' ? node.panes : node.children.flatMap(panesIn));
-  const find = (node: LayoutNode): string | null | undefined => {
-    if (node.type === 'group') {
-      const at = node.panes.indexOf(target);
-      if (at === -1) return undefined;
-      for (let d = 1; d < node.panes.length; d += 1) {
-        for (const i of [at + d, at - d]) {
-          const id = node.panes[i];
-          if (id !== undefined && surviving.has(toPane(id))) return toPane(id);
-        }
-      }
-      return null;
-    }
-    const childIdx = node.children.findIndex(child => panesIn(child).includes(target));
-    if (childIdx === -1) return undefined;
-    const inner = find(node.children[childIdx]);
-    if (typeof inner === 'string') return inner;
-    for (let d = 1; d < node.children.length; d += 1) {
-      for (const i of [childIdx + d, childIdx - d]) {
-        const sibling = node.children[i];
-        if (!sibling) continue;
-        const hit = panesIn(sibling).map(toPane).find(id => surviving.has(id));
-        if (hit !== undefined) return hit;
-      }
-    }
-    return null;
-  };
-  const found = find(sheet.tree);
-  return typeof found === 'string' ? found : MAIN_PANE;
-}
-
 /**
  * Which panes of the shown tab a person sees, and how. The arrangement comes from the tab list one commit after the screens, and the dock's code later still.
  * Until both are there the same tab stays as it was drawn before, and another one is `loading`: nothing is drawn in a place it does not have.
@@ -110,7 +54,8 @@ export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, ga
   else if (ids.length === 1 && !told && (arranged.tab === tab || arranged.tab === null || gaveUp)) next = { tab, kind: 'pair', side: first };
   else if (gaveUp) next = { tab, kind: 'dock', sheet: null };
   const snapshot = useScreenModule(next?.kind === 'dock' || (next === null && ids.length > 1) ? tabDockModule : undefined);
-  const Dock = snapshot.status === 'ready' ? snapshot.value.TabDock : null;
+  const part = snapshot.status === 'ready' ? snapshot.value : null;
+  const Dock = part?.TabDock ?? null;
 
   const [front, setFront] = useState<{ tab: string | null; places: Readonly<Record<string, PanePlace>>; several: boolean } | null>(null);
   const onPlaces = useCallback((places: Readonly<Record<string, PanePlace>>, several: boolean) => {
@@ -166,23 +111,19 @@ export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, ga
     if (!wanted) return;
     if (wanted.tab !== tab || (wanted.pane !== MAIN_PANE && !ids.includes(wanted.pane))) { setWanted(null); return; }
     if (sheet && !treePlaces(sheet)[wanted.pane]?.visible) {
-      const activated = activatePaneInTree(sheet, wanted.pane);
-      if (activated) { arrange(activated); return; }
+      const fronted = part?.withInFront(sheet, wanted.pane);
+      if (fronted) { arrange(fronted); return; }
     }
     if (!wantedVisible) return;
     const card = document.getElementById(paneElementId(wanted.pane));
     if (!card || card.hidden) return;
     setWanted(null);
     card.focus({ preventScroll: true });
-  }, [wanted, wantedVisible, tab, ids, sheet, arrange]);
+  }, [wanted, wantedVisible, tab, ids, sheet, part, arrange]);
 
   // F6: when the dock unmounts (e.g. Delete leaves a plain pair) while focus was on a dock tab, hand focus to the surviving neighbour pane.
-  const lostDockFocus = useRef<{ tab: string | null; pane: string; sheet: Sheet | null } | null>(null);
-  const sheetRef = useRef<Sheet | null>(null);
-  useLayoutEffect(() => { sheetRef.current = sheet ?? null; }, [sheet]);
-  const onFocusLost = useCallback((pane: string) => {
-    lostDockFocus.current = { tab, pane, sheet: sheetRef.current };
-  }, [tab]);
+  const lostDockFocus = useRef<{ tab: string | null; nearest: readonly string[] } | null>(null);
+  const onFocusLost = useCallback((nearest: readonly string[]) => { lostDockFocus.current = { tab, nearest }; }, [tab]);
   const hasDock = Dock !== null && sheet !== undefined;
   useLayoutEffect(() => {
     if (hasDock || !lostDockFocus.current) return;
@@ -190,13 +131,12 @@ export function usePanes({ mainTab, area, covered, arranged, arrange, onWork, ga
     lostDockFocus.current = null;
     if (lost.tab !== tab) return;
     if (document.activeElement !== document.body && document.activeElement !== null) return;
-    const target = neighbourPane(lost.sheet, lost.pane, new Set([MAIN_PANE, ...ids]));
-    (document.getElementById(paneElementId(target)) ?? document.getElementById(paneElementId(MAIN_PANE)))?.focus({ preventScroll: true });
+    document.getElementById(paneElementId(lost.nearest.find(pane => pane === MAIN_PANE || ids.includes(pane)) ?? MAIN_PANE))?.focus({ preventScroll: true });
   }, [hasDock, tab, ids]);
 
   return {
     kind: view?.kind ?? 'one', placeOf, inFront, focusPane,
-    dock: Dock && sheet !== undefined ? { Dock, sheet, onPlaces, arrange, onFocusLost } : null,
+    dock: part && sheet !== undefined ? { Dock: part.TabDock, SizeButton: part.PaneSizeButton, sheet, onPlaces, arrange, onFocusLost } : null,
     loading: view === null && snapshot.status !== 'failed',
     maximized, maximize, canMaximize: wide && front?.several === true,
   };
