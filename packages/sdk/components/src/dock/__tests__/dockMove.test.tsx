@@ -268,4 +268,24 @@ describe('fit workspace pointer move', () => {
     expect(animations.length).toBeGreaterThan(0);
     for (const animation of animations) expect(animation.cancel).toHaveBeenCalled();
   });
+
+  it('ends the drag when a scrolling dock line scrolls inside the root, but ignores tab-strip scroll (#4753)', () => {
+    const { move, onDrop, unmount } = setup();
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+    // Scrolling a tab strip inside the root keeps the drag alive.
+    const strip = root.querySelector('.dv-tabs-and-actions-container')!;
+    act(() => { strip.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Scrolling a [data-dock-scrolls] line inside the root ends the drag without committing.
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
+  });
 });

@@ -96,13 +96,15 @@ export function dockTrackBoxes(tracks: readonly number[]) {
 
 function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handlers: {
   group: (node: Extract<NodeGeometry, { group: FreeGroup }>, box: Box<T>) => void;
-  split?: (split: Split, edges: T[]) => void;
+  split?: (split: Split, edges: T[], scrolls: boolean) => void;
   separator?: (split: Split, index: number, box: Box<T>) => void;
   /** On screen, each split owns a positioned containing block. */
   open?: (split: Split, box: Box<T>) => { box: Box<T>; close: () => void };
+  /** Called for the outermost horizontal split when its minimums exceed its width; returns adjusted child height and horizontal scroll offset. */
+  scroll?: (split: Split, box: Box<T>, minTotal: number, contentWidth: T) => { height: T; offset: T } | null;
 }) {
   const { px, add, subtract, proportional, min, max, store } = ops;
-  function walk(node: NodeGeometry, box: Box<T>) {
+  function walk(node: NodeGeometry, box: Box<T>, inHorizontalScroll: boolean) {
     if ('group' in node) {
       handlers.group(node, box);
       return;
@@ -129,34 +131,54 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
       const offset = max(px(minimum), min(prefix, subtract(extent, px(minTotal - minimum))));
       edges.push(store(offset));
     }
-    handlers.split?.(node, edges);
+    const scrolled = !inHorizontalScroll && axis === 'width'
+      ? handlers.scroll?.(node, box, minTotal, edges[edges.length - 1] ?? extent) ?? null
+      : null;
+    const scrolls = scrolled !== null;
+    const childBox = scrolled
+      ? { ...box, left: subtract(box.left, scrolled.offset), height: scrolled.height }
+      : box;
+    handlers.split?.(node, edges, scrolls);
     children.forEach((child, index) => {
       const { offset, extent: trackExtent, separator } = trackBox(edges[index] ?? px(0), edges[index + 1] ?? extent, index, count, ops);
       if (index > 0) {
-        handlers.separator?.(node, index - 1, { ...box, [start]: add(box[start], separator), [axis]: px(HIT) });
+        handlers.separator?.(node, index - 1, { ...childBox, [start]: add(childBox[start], separator), [axis]: px(HIT) });
       }
       walk(child, {
-        ...box,
-        [start]: store(add(box[start], offset)),
+        ...childBox,
+        [start]: store(add(childBox[start], offset)),
         [axis]: store(trackExtent),
-      });
+      }, inHorizontalScroll || scrolls);
     });
     scope?.close();
   }
   let top = 0;
   for (const { node, height } of rows) {
-    walk(node, { ...whole, top: px(top), height: height === undefined ? whole.height : px(height) });
+    walk(node, { ...whole, top: px(top), height: height === undefined ? whole.height : px(height) }, false);
     top += (height ?? 0) + DOCK_GAP;
   }
 }
 
-export function measureDock(rows: RowGeometry[], { width, height }: Dimensions) {
+export type MeasureDockOptions = {
+  scrollbarHeight?: number;
+  scrollLeft?: ReadonlyMap<string, number>;
+};
+
+export function measureDock(rows: RowGeometry[], { width, height }: Dimensions, options?: MeasureDockOptions) {
+  const scrollbarHeight = Math.max(0, options?.scrollbarHeight ?? 0);
+  const scrollLeft = options?.scrollLeft;
   const groups: { group: FreeGroup; box: { x: number; y: number; width: number; height: number } }[] = [];
-  const splits: { path: number[]; axis: Axis; tracks: number[]; minimums: number[] }[] = [];
+  const splits: { key: string; path: number[]; axis: Axis; tracks: number[]; minimums: number[]; scrolls: boolean }[] = [];
   project(rows, { left: 0, top: 0, width, height }, pixels, {
     group: ({ group }, { left: x, top: y, width, height }) => groups.push({ group, box: { x, y, width, height } }),
-    split: ({ path, axis, minimums }, edges) => {
-      splits.push({ path, axis, minimums, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
+    scroll: (split, box, minTotal, contentWidth) => {
+      if (minTotal <= box.width) return null;
+      const maxScroll = Math.max(0, contentWidth - box.width);
+      const offset = Math.max(0, Math.min(scrollLeft?.get(split.key) ?? 0, maxScroll));
+      return { height: Math.max(0, box.height - scrollbarHeight), offset };
+    },
+    split: ({ key, path, axis, minimums }, edges, scrolls) => {
+      splits.push({ key, path, axis, minimums, scrolls, tracks: edges.slice(1).map((end, index) => end - (edges[index] ?? 0)) });
     },
   });
   return { groups, splits };

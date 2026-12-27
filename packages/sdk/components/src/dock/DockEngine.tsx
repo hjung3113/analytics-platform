@@ -2,6 +2,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { observe, observing } from '../observation';
+import { revealDockGroup } from '../visibleArea';
+import { isRecoveryFocus } from './programmaticFocus';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -67,6 +69,11 @@ export default function DockEngine(props: DockEngineProps) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
   const size = useRef<{ width: number; height: number } | null>(null);
+  const scrollbarHeightRef = useRef(0);
+  const onDimensionsRef = useRef<((next: { width: number; height: number }) => void) | null>(null);
+  const liveSplitScrolls = useRef(new Map<string, number>());
+  const savedSplitScrolls = useRef<Map<string, number> | null>(null);
+  const wasMaximized = useRef<string | null>(maximizedPanelId);
   const slots = useRef(new Map<string, HTMLElement>());
   const committedSources = useRef(new Map<HTMLElement, SeparatorDescriptor>());
   const [focusedGroup, setFocusedGroup] = useState<string>();
@@ -134,8 +141,13 @@ export default function DockEngine(props: DockEngineProps) {
   );
   useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
   const native = useNativeDockDrag({ ...props, surface, onEdit: edit, interactive: movable, generation: nativeGeneration });
+  useLayoutEffect(() => {
+    liveSplitScrolls.current.clear();
+    savedSplitScrolls.current = null;
+  }, [layoutScope, props.gestureScope]);
+
   const { pressSash, pressRow } = useDockSash({
-    root: containerRef, surface, committedSources, size, geometry, addressLayout, rows,
+    root: containerRef, surface, committedSources, size, scrollbarHeight: scrollbarHeightRef, geometry, addressLayout, rows,
     scope: layoutScope, gestureScope: props.gestureScope, generation: sashGeneration, rowGeneration,
     enabled: movable, visible, onEdit: edit,
   });
@@ -152,7 +164,18 @@ export default function DockEngine(props: DockEngineProps) {
       const next = pointerMove.project(drop);
       if (!next) return null;
       const box = size.current ?? surface.current?.getBoundingClientRect();
-      return box ? measureDock(dockGeometry(next, panelMap, minPanelSize), box).groups : null;
+      if (!box) return null;
+      const scrollLeft = new Map<string, number>();
+      if (surface.current) {
+        for (const el of surface.current.querySelectorAll<HTMLElement>('[data-dock-split][data-dock-scrolls]')) {
+          const key = el.dataset.dockSplit;
+          if (key && el.scrollLeft > 0) scrollLeft.set(key, el.scrollLeft);
+        }
+      }
+      return measureDock(dockGeometry(next, panelMap, minPanelSize), box, {
+        scrollbarHeight: scrollbarHeightRef.current,
+        scrollLeft,
+      }).groups;
     }),
     title, label, captionText: pointerMove ? DOCK_MOVE_POSITIONS.map(side => label(side, '')).join(' ') : undefined,
     judge: canDropAt, onDrop: edit,
@@ -175,10 +198,15 @@ export default function DockEngine(props: DockEngineProps) {
         activate={props.onTabSelect}
         register={register} beforeRemove={beforeGroupRemove} startDrag={native.startDrag} startPointer={native.startPointer} instanceId={instanceId}
         renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} />;
-  const renderTree = (handles: ReadonlyMap<string, ReactNode>) => {
+  const renderTree = (handles: ReadonlyMap<string, ReactNode>, scrollingKeys: ReadonlySet<string>) => {
     const renderNode = (entry: DrawnNode): ReactNode => {
       if ('group' in entry) return renderGroup(entry);
-      return <div key={entry.key} data-dock-split data-dock-expanded={maximizedPanelId === null ? undefined : ''}
+      const scrolls = scrollingKeys.has(entry.key);
+      return <div key={entry.key} data-dock-split={entry.key}
+        data-dock-expanded={maximizedPanelId === null ? undefined : ''}
+        data-dock-scrolls={scrolls ? '' : undefined}
+        className={scrolls ? 'scrollbar-panel' : undefined}
+        onScroll={scrolls ? event => { liveSplitScrolls.current.set(entry.key, event.currentTarget.scrollLeft); } : undefined}
         style={{
           '--dock-group-left': entry.box.left, '--dock-group-top': entry.box.top,
           '--dock-group-width': entry.box.width, '--dock-group-height': entry.box.height,
@@ -191,6 +219,53 @@ export default function DockEngine(props: DockEngineProps) {
     };
     return roots.map(renderNode);
   };
+  useLayoutEffect(() => {
+    const previous = wasMaximized.current;
+    wasMaximized.current = maximizedPanelId;
+    if (previous === null && maximizedPanelId !== null) {
+      savedSplitScrolls.current = new Map(liveSplitScrolls.current);
+      return;
+    }
+    if (previous !== null && maximizedPanelId === null) {
+      const saved = savedSplitScrolls.current;
+      savedSplitScrolls.current = null;
+      if (saved && surface.current) {
+        for (const el of surface.current.querySelectorAll<HTMLElement>('[data-dock-split][data-dock-scrolls]')) {
+          const key = el.dataset.dockSplit;
+          if (key === undefined) continue;
+          const left = saved.get(key);
+          if (left !== undefined && left > 0) {
+            el.scrollLeft = left;
+            liveSplitScrolls.current.set(key, el.scrollLeft);
+          }
+        }
+      }
+    }
+  }, [maximizedPanelId]);
+  useLayoutEffect(() => {
+    const element = surface.current;
+    if (!element) return;
+    const root = element.closest<HTMLElement>('[data-dock-layout]');
+    // A held separator keeps its surface's size and its own range. The new box gives the range when the hold ends.
+    const publish = () => {
+      const next = size.current;
+      if (!next || root?.hasAttribute('data-dock-resizing')) return;
+      onDimensionsRef.current?.(next);
+    };
+    const observer = new ResizeObserver(entries => {
+      const entry = entries.at(-1);
+      if (!entry) return;
+      const { width, height } = entry.contentRect;
+      size.current = { width, height };
+      publish();
+    });
+    observer.observe(rows ? element : root ?? element);
+    root?.addEventListener(RESIZE_END, publish);
+    return () => {
+      observer.disconnect();
+      root?.removeEventListener(RESIZE_END, publish);
+    };
+  }, [rows]);
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
       className={`${DOCK_SURFACE_CLASS} ${rows ? 'h-(--dock-rows-box)' : 'h-full'} w-full`}
@@ -198,7 +273,9 @@ export default function DockEngine(props: DockEngineProps) {
       {...native.events}
       onFocus={event => {
         if (!ownsDockFocus(event.target, containerRef.current)) return;
-        setFocusedGroup(event.target.closest<HTMLElement>('[data-dock-group]')?.dataset.dockGroup);
+        const group = event.target.closest<HTMLElement>('[data-dock-group]');
+        setFocusedGroup(group?.dataset.dockGroup);
+        if (group) revealDockGroup(group, { recovery: isRecoveryFocus() });
       }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;
@@ -206,7 +283,7 @@ export default function DockEngine(props: DockEngineProps) {
         if (event.relatedTarget === null && event.target instanceof Element && event.target.matches(':disabled')) return;
         setFocusedGroup(undefined);
       }}>
-      <MeasuredSeparators surface={surface} size={size} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} separators={separators} geometry={geometry} render={renderTree} />
+      <MeasuredSeparators surface={surface} size={size} onDimensionsRef={onDimensionsRef} scrollbarHeightRef={scrollbarHeightRef} committedSources={committedSources} props={props} onEdit={edit} onSash={pressSash} onRow={pressRow} enabled={movable} maximizedPanelId={maximizedPanelId} separators={separators} geometry={geometry} render={renderTree} />
       {!!floating?.panels.length && <div data-dock-floats>{groups.filter(entry => entry.float).map(renderGroup)}</div>}
       {panels.map(panel => {
         const owner = owners.get(panel.id);
@@ -226,48 +303,57 @@ export default function DockEngine(props: DockEngineProps) {
 
 /** The visual groups use CSS lengths. The observer supplies pixel values for
  * separator limits and gesture projection without re-rendering those groups. */
-function MeasuredSeparators({ surface, size, committedSources, props, onEdit, onSash, onRow, enabled, separators, geometry, render }: {
+function MeasuredSeparators({ surface, size, onDimensionsRef, scrollbarHeightRef, committedSources, props, onEdit, onSash, onRow, enabled, maximizedPanelId, separators, geometry, render }: {
   surface: RefObject<HTMLElement | null>;
   size: RefObject<{ width: number; height: number } | null>;
+  onDimensionsRef: RefObject<((next: { width: number; height: number }) => void) | null>;
+  scrollbarHeightRef: RefObject<number>;
   committedSources: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
   props: DockEngineProps;
   onEdit: DockEngineProps['onEdit'];
   onSash: ReturnType<typeof useDockSash>['pressSash'];
   onRow: ReturnType<typeof useDockSash>['pressRow'];
   enabled: boolean;
+  maximizedPanelId: string | null;
   separators: readonly DrawnSeparator[];
   geometry: ReturnType<typeof dockGeometry>;
-  render: (separators: ReadonlyMap<string, ReactNode>) => ReactNode;
+  render: (separators: ReadonlyMap<string, ReactNode>, scrollingKeys: ReadonlySet<string>) => ReactNode;
 }) {
-  const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, rows, containerRef } = props;
+  const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, rows } = props;
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
-  useEffect(() => {
-    const element = surface.current;
-    if (!element) return;
-    const root = element.closest<HTMLElement>('[data-dock-layout]');
-    // A held separator keeps its surface's size and its own range. The new box gives the range when the hold ends.
-    const publish = () => {
-      const next = size.current;
-      if (!next || !enabled || root?.hasAttribute('data-dock-resizing')) return;
+  const [scrollbarHeight, setScrollbarHeight] = useState(0);
+  useLayoutEffect(() => {
+    const update = (next: { width: number; height: number }) => {
       setDimensions(before => before?.width === next.width && before.height === next.height ? before : next);
     };
-    const observer = new ResizeObserver(entries => {
-      const entry = entries.at(-1);
-      if (!entry) return;
-      const { width, height } = entry.contentRect;
-      size.current = { width, height };
-      publish();
-    });
-    observer.observe(props.rows ? element : containerRef.current ?? element);
-    root?.addEventListener(RESIZE_END, publish);
+    onDimensionsRef.current = update;
+    if (size.current) update(size.current);
     return () => {
-      observer.disconnect();
-      root?.removeEventListener(RESIZE_END, publish);
+      if (onDimensionsRef.current === update) onDimensionsRef.current = null;
     };
-  }, [surface, size, enabled, containerRef, props.rows]);
-  const splits = useMemo(() => dimensions && enabled ? measureDock(geometry, dimensions).splits : [], [dimensions, enabled, geometry]);
+  }, [onDimensionsRef, size]);
+  const measuredSplits = useMemo(
+    () => dimensions ? measureDock(geometry, dimensions, { scrollbarHeight }).splits : [],
+    [dimensions, geometry, scrollbarHeight],
+  );
+  const scrollingKeys = useMemo(
+    () => maximizedPanelId === null
+      ? new Set(measuredSplits.filter(split => split.scrolls).map(split => split.key))
+      : new Set<string>(),
+    [measuredSplits, maximizedPanelId],
+  );
+  useLayoutEffect(() => {
+    const element = surface.current;
+    if (scrollingKeys.size === 0 || !element) return;
+    const scroller = element.querySelector<HTMLElement>('[data-dock-split][data-dock-scrolls]');
+    if (!scroller) return;
+    const nextBar = Math.max(0, scroller.offsetHeight - scroller.clientHeight);
+    scrollbarHeightRef.current = nextBar;
+    setScrollbarHeight(before => before === nextBar ? before : nextBar);
+  }, [scrollingKeys, dimensions, surface, scrollbarHeightRef]);
+  const splits = enabled ? measuredSplits : [];
   const minimums = useMemo(() => new Map(panels.map(panel => [panel.id, panel])), [panels]);
   return <DockSeparators layout={layout} addressLayout={addressLayout} splits={splits} minPanelSize={minPanelSize}
     panelMinimums={minimums} instanceId={instanceId} label={separatorLabel} onEdit={onEdit} readPx={Math.round} rows={rows}
-    onSash={onSash} onRow={onRow} separators={separators} render={render} enabled={enabled} committedSources={committedSources} />;
+    onSash={onSash} onRow={onRow} separators={separators} render={handles => render(handles, scrollingKeys)} enabled={enabled} committedSources={committedSources} />;
 }

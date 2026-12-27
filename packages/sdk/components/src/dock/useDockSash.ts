@@ -44,6 +44,7 @@ type Settings = {
   rowGeneration: string;
   enabled: boolean;
   size: RefObject<Box | null>;
+  scrollbarHeight?: RefObject<number>;
   geometry: ReturnType<typeof dockGeometry>;
   addressLayout: Layout;
   rows?: DockRows;
@@ -296,6 +297,7 @@ export function useDockSash(settings: Settings) {
         descriptor: resolved,
         origin: press,
         dimensions: postFocus.size.current ?? root.getBoundingClientRect(),
+        scrollbarHeight: postFocus.scrollbarHeight?.current,
         geometry: postFocus.geometry,
         generation: postFocus.generation,
         revision: splitRevRef.current,

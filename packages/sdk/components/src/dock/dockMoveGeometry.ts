@@ -6,7 +6,7 @@ export type MoveEdit = Extract<DockEdit, { kind: 'drop' }>;
 export type Point = { x: number; y: number };
 export type MoveBox = Point & { width: number; height: number };
 export type TabBox = { id: string; box: MoveBox };
-export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[] };
+export type GroupBox = { box: MoveBox; header: MoveBox; tabs: TabBox[]; clip?: MoveBox };
 export type MoveGeometry = { bounds: MoveBox; groups: GroupBox[]; floating: MoveBox[] };
 
 export const DOCK_MOVE_TAB = '[role="tab"][data-tab-panel-id]';
@@ -58,7 +58,7 @@ const contains = (box: MoveBox, point: Point) => point.x >= box.x && point.x < b
   && point.y >= box.y && point.y < box.y + box.height;
 
 export const groupAt = <Group extends GroupBox>(point: Point, groups: readonly Group[]) =>
-  groups.find(group => contains(group.box, point));
+  groups.find(group => contains(group.box, point) && (!group.clip || contains(group.clip, point)));
 
 function sideAt(point: Point, box: MoveBox, band: { width: number; height: number }): Exclude<DockDrop['position'], 'center'> | undefined {
   const { x, y } = offsetFrom(point, box);

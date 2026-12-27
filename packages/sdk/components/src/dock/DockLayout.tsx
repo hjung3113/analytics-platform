@@ -13,6 +13,7 @@ import { groupOf, preparePercentDockLayout } from './percent';
 import { stackedTree, visiblePanelIds } from './displayModel';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
+import { revealDockGroup } from '../visibleArea';
 import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
@@ -252,6 +253,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     setSeenReveal(reveal);
     if (reveal && known.has(reveal.panelId)) setChoice({ base: firstActive, id: reveal.panelId });
   }
+  useLayoutEffect(() => {
+    if (!reveal || narrow || !container.current) return;
+    const tab = Array.from(container.current.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]'))
+      .find(item => item.dataset.tabPanelId === reveal.panelId && tabOf(item, container.current));
+    if (tab) revealDockGroup(tab);
+  }, [reveal, narrow]);
   // The host's current panel wins over the display-only choice: it is the panel the host works on, so it is the one shown.
   const shown = currentPanelId !== undefined && known.has(currentPanelId) ? currentPanelId : stackedChoice;
   const projection = useMemo<Layout>(() => narrow

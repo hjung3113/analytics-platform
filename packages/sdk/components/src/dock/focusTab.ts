@@ -1,10 +1,11 @@
-import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
+import { alignUnderChrome, revealDockGroup, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
-/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
+/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`), and any horizontally scrolling dock line reveals its group. */
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
   element.focus({ preventScroll: true });
   if (rowMode && layout) revealInScrollContainer(element, layout, placement);
+  revealDockGroup(element, { recovery: isRecoveryFocus() });
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
@@ -134,8 +135,11 @@ export function focusRevealedTab(root: HTMLElement, panelId: string) {
   }, tab => {
     tab.focus({ preventScroll: true });
     const row = tab.closest<HTMLElement>('.dv-groupview');
-    if (row && root.isConnected && root.dataset.workspaceMode === 'stack') {
-      disposeMotion = alignUnderChrome(row, root, () => root.isConnected && root.dataset.workspaceMode === 'stack');
+    if (row && root.isConnected) {
+      revealDockGroup(row);
+      if (root.dataset.workspaceMode === 'stack') {
+        disposeMotion = alignUnderChrome(row, root, () => root.isConnected && root.dataset.workspaceMode === 'stack');
+      }
     }
   }, () => root.isConnected, stop);
   return {

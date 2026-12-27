@@ -233,6 +233,34 @@ export function revealFocused(element: HTMLElement, options?: {
     if (!container) break;
   }
   revealHorizontally(element, getRect);
+  revealDockGroup(element);
+}
+
+/**
+ * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
+ * Shows the whole group when it fits in the view, or its left edge when wider than the view.
+ * A programmatic recovery never moves a line whose group is already in view.
+ */
+export function revealDockGroup(element: HTMLElement, options?: { recovery?: boolean }): void {
+  const group = element.closest<HTMLElement>('[data-dock-group]');
+  const scroller = group?.closest<HTMLElement>('[data-dock-scrolls]');
+  if (!group || !scroller || scroller.scrollWidth <= scroller.clientWidth) return;
+  const viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
+  const viewWidth = scroller.clientWidth;
+  const viewRight = viewLeft + viewWidth;
+  const rect = group.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  const fits = rect.width <= viewWidth;
+  const inView = fits
+    ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1
+    : rect.left <= viewLeft + 1 && rect.right >= viewRight - 1;
+  if (inView) return;
+  if (options?.recovery && rect.right > viewLeft + 1 && rect.left < viewRight - 1) return;
+  let delta = 0;
+  if (!fits) delta = rect.left - viewLeft;
+  else if (rect.left < viewLeft) delta = rect.left - viewLeft;
+  else if (rect.right > viewRight) delta = rect.right - viewRight;
+  if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 
 /** Reveals an element within its opted-in horizontal strip only. */

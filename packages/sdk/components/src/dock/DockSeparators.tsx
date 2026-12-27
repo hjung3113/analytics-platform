@@ -165,7 +165,8 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
     });
     const split = byPath.get(separatorKey(boundary.path, 0));
     const pairPx = (split?.tracks[boundary.index] ?? 0) + (split?.tracks[boundary.index + 1] ?? 0);
-    const bounds = pairBounds(boundary, pairPx, split?.tracks[boundary.index]);
+    const rawBounds = pairBounds(boundary, pairPx, split?.tracks[boundary.index]);
+    const bounds = split?.scrolls ? { min: rawBounds.now, max: rawBounds.now, now: rawBounds.now } : rawBounds;
     const row = boundary.dir === 'row';
     const move = (to: number) => {
       const minBefore = (bounds.min / 100) * boundary.pairPercent;

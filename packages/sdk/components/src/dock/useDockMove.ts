@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
+import { revealDockGroup } from '../visibleArea';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
 import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
@@ -58,8 +59,14 @@ function surfacesOf(root: HTMLElement): Surface[] {
     const header = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
     const active = header?.querySelector<HTMLElement>(`${TAB}[aria-selected="true"]`)?.dataset.tabPanelId;
     if (!header || !active) return [];
+    const scroller = frame.closest<HTMLElement>('[data-dock-scrolls]');
+    let clip: MoveBox | undefined;
+    if (scroller && scroller.closest('[data-dock-layout]') === root) {
+      const rect = scroller.getBoundingClientRect();
+      clip = { x: rect.left + scroller.clientLeft, y: rect.top + scroller.clientTop, width: scroller.clientWidth, height: scroller.clientHeight };
+    }
     return [{
-      frame, active, box: boxOf(frame), header: boxOf(header),
+      frame, active, box: boxOf(frame), header: boxOf(header), clip,
       tabs: [...header.querySelectorAll<HTMLElement>(TAB)].flatMap(tab => {
         const id = tab.dataset.tabPanelId;
         return id === undefined ? [] : [{ id, box: boxOf(tab) }];
@@ -550,7 +557,8 @@ export function useDockMove(options: Options) {
         const changed = () => cancel();
         const scrolled = (event: Event) => {
           // Revealing a focused tab can scroll its own strip without moving the dock.
-          if (!(event.target instanceof Node) || !root.contains(event.target)) changed();
+          // Scrolling a dock line moves its groups, so end the drag.
+          if (!(event.target instanceof Element) || !root.contains(event.target) || event.target.hasAttribute('data-dock-scrolls')) changed();
         };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           if (clearHeld.current !== clear) return;
@@ -599,6 +607,8 @@ export function useDockMove(options: Options) {
         clear();
         // Commit before animating: the live chart observes the committed size at release.
         flushSync(() => live.current.onDrop(preview.edit));
+        const landedTab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id);
+        if (landedTab) revealDockGroup(landedTab);
         if (boxes) transition(boxes, tabPickup, velocity, { afterDrop: true });
         return undefined;
       },
