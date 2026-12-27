@@ -1146,6 +1146,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     try {
       const { reads, store } = await loseTheAnswer(response({ rows: [row], total: 1 }), { commit: 'later', leave });
       expect(await screen.findByText(LEFT)).toBeTruthy();
+      await waitFor(() => expect(document.activeElement?.textContent).toBe('개선 아이템 남기기'));
       await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
       expect(await screen.findByText(NONE)).toBeTruthy();
       store();
@@ -1168,10 +1169,36 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     expect(await screen.findByText(LEFT)).toBeTruthy();
   });
 
+  it('while the notice shows, going back to a page asks the server again, and every check is a new read', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    try {
+      const { reads } = await loseTheAnswer(response({ rows: Array.from({ length: 25 }, (_, i) => ({ ...row, id: `13280000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, itemNo: 100 + i })), total: 30 }));
+      await screen.findByText(LEFT);
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+      const step = async (press: () => void) => { const before = reads.mock.calls.length; press(); await waitFor(() => expect(reads.mock.calls.length).toBe(before + 1)); await screen.findByText(/^30건/); };
+      await step(() => fireEvent.click(screen.getByRole('button', { name: '다음' })));
+      await step(() => fireEvent.click(screen.getByRole('button', { name: '이전' })));
+      await step(lookUnderAll);
+      await step(lookUnderAll);
+    } finally { now.mockRestore(); }
+  });
+
   it('leaving the drawer keeps a Quest ID typed but not applied', async () => {
     await loseTheAnswer(response({ rows: [], total: 0 }), { beforeOpen: () => fireEvent.change(screen.getByLabelText('과제(Quest) ID로 찾기'), { target: { value: 'Q-7' } }) });
     await screen.findByText(LEFT);
     expect((screen.getByLabelText('과제(Quest) ID로 찾기') as HTMLInputElement).value).toBe('Q-7');
+  });
+
+  it('the notice stays through every check and ends when the person closes it, which hands its focus to the create button', async () => {
+    await loseTheAnswer(response({ rows: [row], total: 1 }));
+    await screen.findByText(LEFT);
+    lookUnderAll();
+    lookUnderAll();
+    const close = within(screen.getByText(LEFT).closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: '닫기' });
+    close.focus();
+    fireEvent.click(close);
+    expect(screen.queryByText(LEFT)).toBeNull();
+    expect(document.activeElement?.textContent).toBe('개선 아이템 남기기');
   });
 
   it('opening the drawer again ends the notice', async () => {
