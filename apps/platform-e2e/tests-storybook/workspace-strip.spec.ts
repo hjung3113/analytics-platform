@@ -95,6 +95,41 @@ test('the strip leaves with the workspace and never hangs below it', async ({ pa
   expect((await read(page)).scrollTop).toBe(end + 2);
 });
 
+test('a press held past the end of the workspace does not keep the strip', async ({ page }) => {
+  await open(page);
+  const start = await read(page);
+  const end = Math.round(start.scrollTop + start.workspace.bottom - start.cover);
+  await scrollTo(page, end - HEIGHT - 20);
+  await strip(page).getByRole('button').hover();
+  await page.mouse.down();
+  await expect(strip(page).getByRole('button')).toBeFocused();
+  await page.mouse.wheel(0, HEIGHT + 40);
+  await expect.poll(async () => (await read(page)).scrollTop).toBe(end + 20);
+  // The button is still down.
+  await expect(strip(page)).toHaveCount(0);
+  await expect(tab(page, 'util')).toBeFocused();
+  expect((await read(page)).scrollTop).toBe(end + 20);
+  await page.mouse.up();
+});
+
+test('a second mouse button ends the hold of a press whose pointerdown the content cancels', async ({ page }) => {
+  const edge = await open(page);
+  await scrollTo(page, edge + 5);
+  const button = strip(page).getByRole('button');
+  // Without the mouse events a browser derives from the press.
+  await button.evaluate(element => { element.addEventListener('pointerdown', event => { event.preventDefault(); }); });
+  await button.hover();
+  await page.mouse.down();
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await read(page)).scrollTop).toBe(edge - 95);
+  await scrollTo(page, edge - 95);
+  await expect(strip(page)).toBeVisible();
+  await page.mouse.down({ button: 'right' });
+  await expect(strip(page)).toHaveCount(0);
+  await page.mouse.up({ button: 'right' });
+  await page.mouse.up();
+});
+
 test('in a board pane it sticks to the top of the pane body and moves neither box', async ({ page }, testInfo) => {
   const edge = await open(page, 'primary-strip-in-pane');
   const outer = () => page.locator('[data-strip-pane]').evaluate(element => [element.scrollTop, element.scrollLeft]);

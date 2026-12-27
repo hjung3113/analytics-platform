@@ -111,6 +111,13 @@ const pointer = (type: string, target: EventTarget, pointerId = 1) => act(async 
   target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true }), { pointerId, pointerType: 'mouse', isPrimary: true }));
 });
 
+/** What a browser sends for a button pressed or released (`button`) or a plain move (-1) of a pointer that already has a button down. */
+const move = (button: number, pointerId = 1) => act(async () => {
+  window.dispatchEvent(Object.assign(new MouseEvent('pointermove', { bubbles: true, button }), { pointerId, pointerType: 'mouse' }));
+});
+/** Scrolls `port` so that the primary ends at `bottom`; no observer reports. */
+const scrollOnly = (port: EventTarget, bottom: number) => { place.bottom = bottom; return act(async () => { port.dispatchEvent(new Event('scroll')); }); };
+
 describe('PanelWorkspace: the strip above a primary panel that has scrolled away (#4934)', () => {
   it('row 1 and 2: crossing the edge 1px at a time shows it exactly when it covers the last of the primary, and takes it away again', async () => {
     await mount();
@@ -230,7 +237,7 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       { by: 'window blur', end: () => act(async () => { window.dispatchEvent(new Event('blur')); }) },
       { by: 'Escape', end: () => act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); }) },
       // A second button of a pressed mouse sends no pointerdown of its own.
-      { by: 'a press of another button', end: () => act(async () => { fireEvent.mouseDown(document.body, { button: 2 }); }) },
+      { by: 'a press of another button', end: () => move(2) },
     ])('keeps it until $by, then the geometry decides', async ({ end }) => {
       await mount();
       await scrollTo(EDGE);
@@ -255,6 +262,45 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       await scrollTo(400);
       await frame();
       expect(strip()).not.toBeNull();
+    });
+
+    it('ends with another button also when a child cancels its pointerdown, and not with a move or another pointer', async () => {
+      // The browser then sends no mouse events for this pointer.
+      await mount({ primaryStrip: { ...STRIP, render: () => <button type="button" onPointerDown={event => { event.preventDefault(); }}>되돌리기</button> } });
+      await scrollTo(EDGE);
+      await pointer('pointerdown', screen.getByRole('button', { name: '되돌리기' }));
+      await scrollTo(400);
+      await move(-1);
+      await move(2, 7);
+      await frame();
+      expect(strip()).not.toBeNull();
+      await move(2);
+      await frame();
+      expect(strip()).toBeNull();
+    });
+
+    it('does not keep it past the end of the workspace, and focus goes to the tab of the primary without scrolling', async () => {
+      const { main } = await mount();
+      place.end = COVER + 1;
+      await scrollTo(-900);
+      const button = screen.getByRole('button', { name: '되돌리기' });
+      await pointer('pointerdown', button);
+      act(() => { button.focus(); });
+      main.scrollTop = 500;
+      const focus = vi.spyOn(tab('trend'), 'focus');
+      place.end = COVER;
+      await frame();
+      await frame();
+      expect(strip()).toBeNull();
+      expect(tab('trend')).toHaveFocus();
+      expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+      expect(main.scrollTop).toBe(500);
+      // The press is over: the strip that shows again is not held by it.
+      place.end = 5000;
+      await scrollTo(EDGE);
+      expect(strip()).not.toBeNull();
+      await scrollTo(400);
+      expect(strip()).toBeNull();
     });
 
     it('stays when the primary is above again by the release', async () => {
@@ -374,6 +420,71 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
     }
   });
 
+  describe('scrolling alone', () => {
+    const LINE = COVER + 40.25;
+    it.each([
+      { name: 'an observer that reports nothing', stub: class { observe() {} disconnect() {} } },
+      { name: 'no IntersectionObserver', stub: undefined },
+    ])('decides a fractional line in both directions with $name', async ({ stub }) => {
+      vi.stubGlobal('IntersectionObserver', stub);
+      const { main } = await mount({ primaryStrip: { ...STRIP, height: 40.25 } });
+      expect(strip()).toBeNull();
+      for (const [bottom, shown] of [[LINE + 0.25, false], [LINE, true], [LINE + 0.25, false], [LINE - 0.1, true], [-900, true], [LINE + 0.1, false], [LINE + 300, false]] as const) {
+        await scrollOnly(main, bottom);
+        expect(strip() !== null, `primary ends at ${bottom}`).toBe(shown);
+      }
+      place.end = COVER + 0.25;
+      await scrollOnly(main, -900);
+      expect(strip()).not.toBeNull();
+      place.end = COVER;
+      await scrollOnly(main, -900);
+      expect(strip()).toBeNull();
+    });
+
+    it('listens to the container that scrolls now, and to none before it or after the end, also when queued reports run late', async () => {
+      const listening = new Map<EventTarget, Set<unknown>>();
+      const of = (target: EventTarget) => { const known = listening.get(target) ?? new Set(); listening.set(target, known); return known; };
+      const add = EventTarget.prototype.addEventListener;
+      const remove = EventTarget.prototype.removeEventListener;
+      vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<EventTarget['addEventListener']>) {
+        if (args[0] === 'scroll') of(this).add(args[1]);
+        add.apply(this, args);
+      });
+      vi.spyOn(EventTarget.prototype, 'removeEventListener').mockImplementation(function (this: EventTarget, ...args: Parameters<EventTarget['removeEventListener']>) {
+        if (args[0] === 'scroll') of(this).delete(args[1]);
+        remove.apply(this, args);
+      });
+      const queued = () => [...ScreenObserver.all].map(each => each.callback);
+      const { main, unmount } = await mount({ primaryStrip: { ...STRIP, height: 40.25 } });
+      expect(of(main).size).toBe(1);
+      const first = queued();
+      const page = document.querySelector<HTMLElement>('[data-platform-page]')!;
+      await act(async () => { page.style.overflowY = 'auto'; });
+      expect([of(main).size, of(page).size]).toEqual([0, 1]);
+      // Between the two whole px around the line.
+      place.bottom = LINE + 0.25;
+      await act(async () => { first.forEach(callback => { callback(); }); });
+      expect([of(main).size, of(page).size]).toEqual([0, 1]);
+      await scrollOnly(page, LINE);
+      expect(strip()).not.toBeNull();
+      const last = queued();
+      unmount();
+      place.bottom = LINE + 0.25;
+      last.forEach(callback => { callback(); });
+      expect([of(main).size, of(page).size]).toEqual([0, 0]);
+    });
+
+    it('draws nothing while the state stays the same', async () => {
+      const draw = vi.fn(() => <Content />);
+      const { main } = await mount({ primaryStrip: { ...STRIP, render: draw } });
+      await scrollOnly(main, EDGE);
+      expect(strip()).not.toBeNull();
+      const drawn = draw.mock.calls.length;
+      for (const bottom of [EDGE - 1, EDGE - 2, -300]) await scrollOnly(main, bottom);
+      expect(draw).toHaveBeenCalledTimes(drawn);
+    });
+  });
+
   describe('the declared height', () => {
     it.each([0, 0.5, -10, 200.5, Number.NaN, Number.POSITIVE_INFINITY])('%s px declares no strip and is reported once', async height => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -385,6 +496,20 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       const reports = error.mock.calls.filter(([message]) => String(message).includes('primaryStrip'));
       expect(reports).toHaveLength(1);
       expect(reports[0]![0]).toContain('between 1 and 200');
+    });
+
+    it('is reported once by a StrictMode mount, and again when it changes to another invalid one', async () => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const reports = () => error.mock.calls.map(([message]) => String(message)).filter(message => message.includes('primaryStrip'));
+      const element = (height: number) => <StrictMode><I18nProvider><PanelWorkspace {...PROPS} primaryStrip={{ ...STRIP, height }} /></I18nProvider></StrictMode>;
+      const view = render(element(Number.POSITIVE_INFINITY));
+      await screen.findAllByRole('tab');
+      expect(reports()).toHaveLength(1);
+      view.rerender(element(Number.POSITIVE_INFINITY));
+      expect(reports()).toHaveLength(1);
+      view.rerender(element(300));
+      expect(reports()).toHaveLength(2);
+      expect(reports()[1]).toContain('height 300');
     });
 
     it.each([1, 200])('%s px is a strip', async height => {
@@ -400,12 +525,19 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
 
   describe('scroll padding', () => {
     it('counts the strip on the container that scrolls now, and leaves nothing on the one before', async () => {
-      const { main, unmount } = await mount();
+      const { main, unmount, restyle } = await mount();
       expect(main.style.scrollPaddingTop).toBe(`${EDGE}px`);
       const page = document.querySelector<HTMLElement>('[data-platform-page]')!;
       await act(async () => { page.style.overflowY = 'auto'; });
       expect(page.style.scrollPaddingTop).toBe(`${EDGE}px`);
       expect(main.style.scrollPaddingTop).toBe(`${COVER}px`);
+      // Withdrawn: the workspace claims the chrome where it scrolls now.
+      await restyle({ primaryStrip: undefined });
+      expect(page.style.scrollPaddingTop).toBe(`${COVER}px`);
+      expect(main.style.scrollPaddingTop).toBe('');
+      await restyle({ primaryStrip: STRIP });
+      expect(page.style.scrollPaddingTop).toBe(`${EDGE}px`);
+      expect(main.style.scrollPaddingTop).toBe('');
       unmount();
       expect(page.style.scrollPaddingTop).toBe('');
       expect(main.style.scrollPaddingTop).toBe('');
@@ -523,14 +655,6 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       await frame();
       expect(strip()).toBeNull();
     });
-  });
-
-  it('never shows without IntersectionObserver', async () => {
-    vi.stubGlobal('IntersectionObserver', undefined);
-    await mount();
-    await scrollTo(-900);
-    await act(async () => { window.dispatchEvent(new Event('resize')); });
-    expect(strip()).toBeNull();
   });
 
   it('adds no height, and scrolling on renders neither the workspace nor the strip', async () => {

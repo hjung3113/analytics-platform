@@ -282,8 +282,8 @@ export type PanelWorkspaceProps = {
    */
   edges?: PanelEdge[];
   /**
-   * Stays under the page's sticky head once the group of the primary panel has scrolled away above, in Stack only and never while a panel is
-   * maximized. It covers `height` px, from 1 to 200, and adds none to the page. The menu owns what it draws and the state of it, which must live above the
+   * Stays under the page's sticky head once no more than its own height of the primary panel's group is left below that head, in Stack only and never
+   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page. The menu owns what it draws and the state of it, which must live above the
    * workspace: the content is mounted only while the strip shows. `label` names the region.
    */
   primaryStrip?: { label: Text; height: number; render: () => ReactNode };
@@ -337,8 +337,11 @@ function useDevChecks(props: PanelWorkspaceProps) {
   const stripHeight = props.primaryStrip?.height;
   const signature = JSON.stringify([panels.map(panel => [panel.id, panel.primary === true]), awayPanels, presets.map(preset => preset.id),
     initialPreset, compactPreset, hasCompactLayout, stackPreset, persistKey, String(stripHeight)]);
+  /** StrictMode runs the effect twice for one mount. */
+  const checked = useRef<string | null>(null);
   useEffect(() => {
-    if (process.env.NODE_ENV === 'production') return;
+    if (process.env.NODE_ENV === 'production' || checked.current === signature) return;
+    checked.current = signature;
     const problems: string[] = [];
     if (panels.filter(panel => panel.primary).length !== 1) problems.push('exactly one panel must be primary (the first is used)');
     if (!WORKSPACE_ID.test(persistKey)) problems.push(`persistKey "${persistKey}" must match ${String(WORKSPACE_ID)}`);
@@ -1181,13 +1184,13 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   }, []);
   // Passive: the strip's own clean-up may still ask for the focus while the workspace unmounts.
   useEffect(() => () => { cancelPrimaryFocus.current?.(); }, []);
-  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome; the strip claims its own. The CSS variable is defined below the scroll container, so px it is.
+  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome; the strip claims its own, and one that comes or goes has this claim look for the container again. The CSS variable is defined below the scroll container, so px it is.
   useLayoutEffect(() => {
     const element = root.current;
     const container = element && stackActive ? scrollContainerOf(element) : null;
     if (!element || !container) return;
     return claimScrollPadding(container, stickyChromeHeight(element.closest('[data-platform-page]')));
-  }, [stackActive, visible]);
+  }, [stackActive, visible, stripHeight]);
 
   // Maximize in stack mode (D7): the box is the visible height under the toolbar and above the bottom chips, and the workspace top goes under the sticky chrome; restoring returns the scroll position.
   const hasRows = rows !== undefined;

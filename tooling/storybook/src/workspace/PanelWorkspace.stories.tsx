@@ -64,7 +64,7 @@ function StripWorkspace(args: PanelWorkspaceProps) {
 }
 const STRIP_ARGS = { presets: STRIP_ROWS, initialMode: 'stack',
   panels: [...PANELS(), { id: 'output', title: { ko: '시간대별 산출', en: 'Output by hour' }, render: () => <p className="p-3 text-sm">시간대별 산출</p> }] } satisfies Partial<PanelWorkspaceProps>;
-/** `primaryStrip`: 기본 패널의 묶음이 위로 다 지나가면 메뉴가 그리는 띠가 페이지 머리 아래에 붙는다. 띠는 줄 높이와 스크롤 위치를 바꾸지 않고 작업 영역과 함께 사라진다. */
+/** `primaryStrip`: 페이지 머리 아래로 기본 패널의 묶음이 띠 높이만큼만 남으면 메뉴가 그리는 띠가 페이지 머리 바로 아래에 붙는다. 띠는 줄 높이와 스크롤 위치를 바꾸지 않고 작업 영역과 함께 사라진다. */
 export const PrimaryStrip: Story = {
   args: { ...STRIP_ARGS, persistKey: 'storybook.strip' },
   // The page hooks give the strip a sticky head to sit under.
