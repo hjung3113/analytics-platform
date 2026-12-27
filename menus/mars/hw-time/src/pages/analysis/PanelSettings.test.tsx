@@ -636,7 +636,8 @@ it('saves the active default publisher and can hold a selection from the chart a
     expect.objectContaining({ id: 'table', inputs: [{ key: MOTION_EQUIPMENT_KEY, from: `moduleMotions.${MOTION_EQUIPMENT_KEY}`, mode: 'follow' }] }),
   ]) } } } });
   fireEvent.click(within(settings).getByRole('radio', { name: '선택 유지' }));
-  expect(within(settings).getByText('PHOTO0103')).toBeTruthy();
+  // A held name is shown once the session confirms it.
+  expect(await within(settings).findByText('PHOTO0103')).toBeTruthy();
 });
 
 it('saves and reopens an untouched step-3 table following the URL equipment selection', async () => {

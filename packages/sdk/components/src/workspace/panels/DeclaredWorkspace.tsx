@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChartNoAxesCombined, TriangleAlert } from 'lucide-react';
 import { pageConditionKeys, readChartPanel, type ChartPermissionCheck, type MenuMeta, type PanelInstance, type Text } from '@ap/contracts';
 import { AnalysisSelectionInstances, HeldAnalysisSelections, holdsSelection, RETURN_CONTEXT_LABELS, useDrill, useI18n, useMessages, usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
@@ -81,14 +81,6 @@ type Base = Omit<WorkspaceSettings<OptionsRender>, 'key'> & CheckedWorkspaceRole
 export type DeclaredWorkspaceProps = Base & (PanelAbilities<PanelRules> | NoPanels);
 
 const NO_OPTIONS: readonly PanelOption[] = [];
-
-/** Package-internal seam for held-equipment confirmation actions until stage 2 adds them to `WorkspacePanels` (#4746). */
-export interface HeldConfirmationActions {
-  readonly retryConfirm?: () => void;
-  readonly keepConfirmed?: (slot: string) => void;
-}
-const HeldConfirmationActionsContext = createContext<HeldConfirmationActions | null>(null);
-export const HeldConfirmationActionsProvider = HeldConfirmationActionsContext.Provider;
 
 /** Checks a declaration's role names where it is written, as `workspace()` does, and returns the props of `DeclaredWorkspace`. */
 export function declaredWorkspace<const R extends Record<string, WorkspaceRoleEntry<OptionsRender>>, const P extends PanelRules = PanelRules>(
@@ -207,7 +199,6 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   const platform = usePlatform();
   const { can, route, registry } = platform;
   const selectionLabel = useAnalysisSelectionLabels(platform);
-  const confirmActions = useContext(HeldConfirmationActionsContext);
   const menu = route?.menu, fields = menu?.chartFields;
   if (charts && !fields) throw new Error('[DeclaredWorkspace] "charts" needs chartFields in the menu manifest');
   checkBodies(rules, bodies);
@@ -238,10 +229,10 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   };
   const problemAction = ({ slot, confirmAction }: OpenPanel): ReactNode => {
     if (confirmAction === 'retry') {
-      return <Button type="button" variant="secondary" size="sm" onClick={() => confirmActions?.retryConfirm?.()}>{m('workspacePanelRetryConfirm')}</Button>;
+      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.retryConfirm()}>{m('workspacePanelRetryConfirm')}</Button>;
     }
     if (confirmAction === 'keepConfirmed') {
-      return <Button type="button" variant="secondary" size="sm" onClick={() => confirmActions?.keepConfirmed?.(slot)}>{m('workspacePanelKeepConfirmed')}</Button>;
+      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.keepConfirmed(slot)}>{m('workspacePanelKeepConfirmed')}</Button>;
     }
     return undefined;
   };

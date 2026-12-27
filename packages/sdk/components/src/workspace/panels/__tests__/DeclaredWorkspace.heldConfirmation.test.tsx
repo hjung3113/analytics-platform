@@ -12,7 +12,6 @@ import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@a
 import { DetailPanelSlotProvider } from '@ap/ui';
 import { installResizeObserver } from '../../../dock/__tests__/harness';
 import { DeclaredWorkspace, declaredWorkspace, panelSlots, tabs, type MadeChartPanel, type OpenPanel, type WorkspacePanels } from '../../../index';
-import { HeldConfirmationActionsProvider } from '../DeclaredWorkspace';
 
 await vi.hoisted(async () => (await import('../../../testing-engines')).mockEchartsCanvas());
 
@@ -72,6 +71,8 @@ function fakePanels(open: readonly OpenPanel[]): WorkspacePanels<undefined, type
     retain: () => {},
     show: () => {},
     follow: () => {},
+    retryConfirm: () => {},
+    keepConfirmed: () => {},
     pin: () => {},
     edit: () => {},
     workspace: { reveal: null, addition: undefined, removed: null },
@@ -126,7 +127,7 @@ describe('DeclaredWorkspace held confirmation states', () => {
       inputs: [{ key: 'eq', from: 'held-source.eq', mode: 'hold', value: { shape: 'set', values: [] } }],
       outputs: [],
     };
-    const panels = fakePanels([makeOpenPanel({ slot: 'detail', panel: 'detail', instance: withheldInstance, problem, confirmAction })]);
+    const panels = { ...fakePanels([makeOpenPanel({ slot: 'detail', panel: 'detail', instance: withheldInstance, problem, confirmAction })]), retryConfirm, keepConfirmed };
     const props = declaredWorkspace({
       key: 'orders',
       label: text('주문'),
@@ -148,9 +149,7 @@ describe('DeclaredWorkspace held confirmation states', () => {
       <I18nProvider>
         <PlatformProvider adapter={testAdapter({ session: () => session })} registry={REGISTRY}>
           <DetailPanelSlotProvider>
-            <HeldConfirmationActionsProvider value={{ retryConfirm, keepConfirmed }}>
-              <DeclaredWorkspace {...props} />
-            </HeldConfirmationActionsProvider>
+            <DeclaredWorkspace {...props} />
           </DetailPanelSlotProvider>
         </PlatformProvider>
       </I18nProvider>,
@@ -182,13 +181,13 @@ describe('DeclaredWorkspace held confirmation states', () => {
       inputs: [{ key: 'eq', from: 'held-source.eq', mode: 'hold', value: { shape: 'set', values: [] } }],
       outputs: [],
     };
-    const panels = fakePanels([makeOpenPanel({
+    const panels = { ...fakePanels([makeOpenPanel({
       slot: 'saved-instance-chart-1',
       panel: null,
       instance: chartInstance,
       problem: 'unconfirmed',
       confirmAction: 'keepConfirmed',
-    })]);
+    })]), keepConfirmed };
     const props = declaredWorkspace({
       key: 'orders',
       label: text('주문'),
@@ -206,9 +205,7 @@ describe('DeclaredWorkspace held confirmation states', () => {
       <I18nProvider>
         <PlatformProvider adapter={testAdapter({ session: () => session })} registry={REGISTRY}>
           <DetailPanelSlotProvider>
-            <HeldConfirmationActionsProvider value={{ keepConfirmed }}>
-              <DeclaredWorkspace {...props} />
-            </HeldConfirmationActionsProvider>
+            <DeclaredWorkspace {...props} />
           </DetailPanelSlotProvider>
         </PlatformProvider>
       </I18nProvider>,

@@ -1,6 +1,6 @@
 import { panelOutputRef, PANEL_INSTANCES_MAX, type AnalysisSelection, type AnalysisSelectionUse, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput } from '@ap/contracts';
 import { followInput, resolveHeldInputs, type HeldAnalysisSelection } from '@ap/kernel';
-import { heldConfirmAction, heldConfirmationProblem, shownEntries, type HeldConfirmAction } from './heldConfirmation';
+import { heldConfirmAction, heldConfirmationProblem, shownEntries, type HeldConfirmAction, type HeldConfirmProblem } from './heldConfirmation';
 import {
   apply, atDepth, atRole, bare, byUser, connected, declOf, familyOf, freeId, graphOf, isAway, isRecord, isReserved, isRole, itemOf, listFollows, modeOf, notReady, pinOwner, pinsOf,
   problemOf, provides, publish, publishing, roleSlot, ruleOf, slotOf, standIn, storedPanel, withSource, without,
@@ -73,6 +73,8 @@ export interface PanelProjection {
   readonly graph: MenuViewPanels | null;
   /** Raw graph before withholding unconfirmed holds; only for saving and comparison. Same object as `graph` when nothing is withheld. */
   readonly stored: MenuViewPanels | null;
+  /** Why what these panels hold cannot be saved now, over all of them. `hidden`: only panels this step does not show hold it. */
+  readonly unconfirmed: { readonly problem: HeldConfirmProblem; readonly hidden: boolean } | null;
   readonly offers: { readonly chart: PanelRefusal | null; readonly panels: Readonly<Record<string, PanelOffer>> };
   readonly reveal: { readonly panelId: string; readonly seq: number } & RevealOptions | null;
   /** Pins of panels the opened view lists as missing, and the one replace that removes them. */
@@ -247,7 +249,7 @@ function openOf(rules: PanelSlotRules, state: PanelState, now: PanelNow) {
 export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow): PanelProjection {
   const { entries, reveal } = state;
   const { declaration } = rules;
-  const { page } = now;
+  const { page, confirm } = now;
   const { open, graph, stored, selection, pins } = openOf(rules, state, now);
   const offer = (panel: Declared): PanelOffer => {
     const added = apply(rules, state, now, { kind: 'add', panel: panel.key });
@@ -263,10 +265,19 @@ export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow)
       follow: usable && again && !modes.includes('follow') && (room || modes.includes('hold')),
     };
   };
+  const raw = entries.map(({ instance }) => instance);
+  const problems = confirm ? entries.flatMap(({ instance }) => {
+    const problem = heldConfirmationProblem(rules, raw, instance, confirm);
+    return problem ? [{ problem, hidden: !open.some(panel => panel.problem === problem && panel.instance.id === instance.id) }] : [];
+  }) : [];
+  const unconfirmed = (['unconfirmed', 'checkFailed', 'checking'] as const).flatMap(problem => {
+    const same = problems.filter(other => other.problem === problem);
+    return same.length ? [{ problem, hidden: same.every(({ hidden }) => hidden) }] : [];
+  })[0] ?? null;
   const missing = pins.filter(pin => !declaration.toleratedPins?.includes(pin) && open.some(({ panel, problem }) => problem === 'missing' && panel === pin));
   const [first] = reveal.queue;
   return {
-    open, graph, stored, selection,
+    open, graph, stored, selection, unconfirmed,
     away: [...entries.filter(entry => !isRecord(rules, entry) && isAway(declOf(rules, entry.instance), now)).map(({ instance }) => slotOf(rules, instance)),
       ...rules.panels.filter(panel => isAway(panel, now) && atRole(panel, now.depth)).map(roleSlot)],
     offers: {

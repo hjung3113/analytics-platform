@@ -140,6 +140,8 @@ export type PanelEvent =
   | { readonly kind: 'add'; readonly panel: string; readonly mode?: 'follow'; readonly pin?: boolean }
   | { readonly kind: 'add'; readonly panel: string; readonly mode: 'hold'; readonly held: Held }
   | { readonly kind: 'hold'; readonly slot: string; readonly held: Held }
+  /** Leaves fewer values in what the panel holds, and changes nothing else of it: not where the value came from, nor whether the panel can draw now. */
+  | { readonly kind: 'narrow'; readonly slot: string; readonly held: Held }
   | { readonly kind: 'follow' | 'close' | 'pin' | 'unpin' | 'retain'; readonly slot: string }
   | { readonly kind: 'openItem'; readonly panel: string; readonly item: string; readonly linked?: boolean }
   | { readonly kind: 'select'; readonly panel: string; readonly item: string; readonly linked: boolean }
@@ -573,7 +575,7 @@ function limitOf(rules: PanelSlotRules, state: PanelState, now: PanelNow): Panel
  * What each gesture leaves on the panel it adds or changes (#4638), the only list of them: `costly` is hard to make again, `easy` takes one gesture.
  * The other gestures leave nothing: the address keeps what they did, or nothing is lost.
  */
-const UNSAVED: { readonly [kind in PanelEvent['kind']]?: UnsavedPanels } = { chart: 'costly', edit: 'costly', add: 'easy', hold: 'easy', follow: 'easy' };
+const UNSAVED: { readonly [kind in PanelEvent['kind']]?: UnsavedPanels } = { chart: 'costly', edit: 'costly', add: 'easy', hold: 'easy', narrow: 'easy', follow: 'easy' };
 /** The level goes up only: a value held in a changed panel does not make the change easy. */
 const marked = (entry: PanelEntry, unsaved: UnsavedPanels | undefined): PanelEntry =>
   !unsaved || entry.unsaved === unsaved || entry.unsaved === 'costly' ? entry : { ...entry, unsaved };
@@ -832,7 +834,7 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     }
     case 'revealed':
       return reveal.queue[1] && reveal.queue[1].waits === undefined ? { state: { ...state, reveal: { ...reveal, seq: reveal.seq + 1, queue: reveal.queue.slice(1) } } } : { state };
-    case 'hold': case 'follow': case 'close': case 'pin': case 'unpin': case 'retain': return onSlot(event);
+    case 'hold': case 'narrow': case 'follow': case 'close': case 'pin': case 'unpin': case 'retain': return onSlot(event);
   }
 
   function add(event: Extract<PanelEvent, { kind: 'add' }>): PanelApplied {
@@ -911,6 +913,19 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
         if (notReady(now, panel.key)) return { refused: 'notReady' };
         const next = holdIn(rules, put(rules, entries, target), target.instance.id, panel.inputs, event.held, now, true);
         return done(next, { made: target.instance.id, patch: pinPatch(rules, next, panel, page) });
+      }
+      case 'narrow': {
+        const { instance } = target;
+        const left = (key: string, now: AnalysisSelection) => {
+          const next = Object.hasOwn(event.held, key) ? event.held[key] : undefined;
+          return next?.shape === 'set' && now.shape === 'set' && next.values.length > 0 && next.values.length < now.values.length && next.values.every(id => now.values.includes(id)) ? next : null;
+        };
+        const inputs = instance.inputs.map(input => {
+          const value = input.mode === 'hold' ? left(input.key, input.value) : null;
+          return input.mode === 'hold' && value ? { ...input, value } : input;
+        });
+        if (inputs.every((input, index) => input === instance.inputs[index])) return { refused: 'unchanged' };
+        return done(put(rules, entries, target, { ...target, by: 'user', instance: { ...instance, inputs } }), { made: instance.id });
       }
       case 'follow': return mode(target) === 'hold' ? done(followIn(rules, entries, target), { made: target.instance.id }) : { refused: 'unchanged' };
       case 'retain': return done(target.by === 'address' ? put(rules, entries, target) : entries);

@@ -5,7 +5,7 @@ import { stubCompactTableGeometry } from '@ap/components/testing';
 import { AnalysisSelectionChipZone } from '@ap/components';
 import { EQUIPMENT_SELECTION_DIMENSION, groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { testAdapter, testSession } from '@ap/kernel/testing';
+import { resolvesEveryEquipment, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { LayoutDashboard } from 'lucide-react';
 import { HW_TIME_MOTION_COLORS, MOTION_EQUIPMENT_KEY, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
@@ -138,7 +138,7 @@ function DetailSlot() {
 }
 export async function renderOverview(search = '', respond: (request: MenuQuery, signal?: AbortSignal) => ApiResponse<unknown> | Promise<ApiResponse<unknown>> = answer, { applied = true, targeted = true, waitForData = true, showSelectionChips = false, realWorkspace = false, realChart, showDetail = false, savedViews, slots, children, listEquipmentFacts, sessionAdapter, strict = false }: { applied?: boolean; targeted?: boolean; waitForData?: boolean; showSelectionChips?: boolean; realWorkspace?: boolean; realChart?: string; showDetail?: boolean; savedViews?: ComponentProps<typeof PlatformProvider>['savedViews']; slots?: ComponentProps<typeof PlatformProvider>['slots']; children?: ReactNode; listEquipmentFacts?: PlatformAdapter['listEquipmentFacts']; sessionAdapter?: Pick<PlatformAdapter, 'session' | 'subscribe'>; strict?: boolean } = {}) {
   const { default: HwTimePage } = await import('../../HwTimePage');
-  const adapter = testAdapter({ session: () => session, ...(listEquipmentFacts && { listEquipmentFacts }), ...sessionAdapter, menuQuery: async (request, signal) => { requests.push(request); return respond(request, signal); } });
+  const adapter = testAdapter({ session: () => session, resolveSelection: resolvesEveryEquipment, ...(listEquipmentFacts && { listEquipmentFacts }), ...sessionAdapter, menuQuery: async (request, signal) => { requests.push(request); return respond(request, signal); } });
   const conditions = `${applied ? '&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00' : ''}${targeted ? '&roomNames=PHOTO' : ''}`;
   window.history.replaceState(null, '', `/mars/hw-time?view=overview&v=1&scopeId=MEM${conditions}${search}`);
   const page = showDetail ? <DetailPanelSlotProvider><HwTimePage params={{}} /><DetailSlot /></DetailPanelSlotProvider> : <HwTimePage params={{}} />;
