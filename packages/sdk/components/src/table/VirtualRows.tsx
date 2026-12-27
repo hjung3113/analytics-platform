@@ -1,5 +1,6 @@
-import { useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react';
-import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from 'react';
+import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
+import { stickyRowsHeight } from './useRevealRow';
 
 export type VirtualRowsHandle = { scrollToIndex: (index: number) => void };
 
@@ -20,18 +21,40 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
   /** Renders the mounted items; `mounted` is their keys in this same render, so row state derived from the range is never a frame late. */
   renderItems: (items: VirtualItem[], measure: (node: Element | null) => void, mounted: readonly string[]) => ReactNode;
 }) {
-  const virtual = useVirtualizer({ count, getScrollElement: () => scrollElement.current, estimateSize: () => rowHeight, overscan: 8, getItemKey: getKey });
+  const [scrollPaddingStart, setScrollPaddingStart] = useState(0);
+  // A requested scroll keeps the row that has keyboard focus mounted for as long as it has focus, so asking for another row never moves focus.
+  const held = useRef<string | null>(null);
+  const focusedIndex = () => {
+    const port = scrollElement.current;
+    const item = port?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-index]') : null;
+    return item ? Number(item.dataset.index) : null;
+  };
+  const virtual = useVirtualizer({ count, scrollPaddingStart, rangeExtractor: range => {
+    const drawn = defaultRangeExtractor(range);
+    const focused = held.current === null ? null : focusedIndex();
+    if (focused === null || focused >= count || getKey(focused) !== held.current) { held.current = null; return drawn; }
+    return drawn.includes(focused) ? drawn : [...drawn, focused].sort((a, b) => a - b);
+  }, getScrollElement: () => scrollElement.current, estimateSize: () => rowHeight, overscan: 8, getItemKey: getKey });
   useLayoutEffect(() => { virtual.measure(); }, [rowHeight]); // eslint-disable-line react-hooks/exhaustive-deps -- `virtual` is stable; a size change re-measures the cached rows
   // In the commit that mounts the table the virtualizer has no scrollport yet (an ancestor's ref attaches after these effects) and drops
   // the request, so it waits for the render that attaches one.
   const waiting = useRef<number | null>(null);
+  // Centre in the part below the sticky rows: the virtualizer centres in the whole scrollport, so half their height moves the target up.
+  const centre = (index: number) => {
+    const padding = virtual.scrollElement instanceof HTMLElement ? -stickyRowsHeight(virtual.scrollElement) / 2 : 0;
+    const focused = focusedIndex();
+    held.current = focused === null || focused >= count ? null : getKey(focused);
+    setScrollPaddingStart(padding);
+    virtual.setOptions({ ...virtual.options, scrollPaddingStart: padding });
+    virtual.scrollToIndex(index, { align: 'center' });
+  };
   useImperativeHandle(handle, () => ({ scrollToIndex: index => {
-    if (virtual.scrollElement) virtual.scrollToIndex(index, { align: 'center' });
+    if (virtual.scrollElement) centre(index);
     else waiting.current = index;
-  } }), [virtual]);
+  } }));
   useLayoutEffect(() => {
     if (waiting.current === null || !virtual.scrollElement) return;
-    virtual.scrollToIndex(waiting.current, { align: 'center' });
+    centre(waiting.current);
     waiting.current = null;
   });
   const items = virtual.getVirtualItems();

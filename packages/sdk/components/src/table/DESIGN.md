@@ -30,7 +30,7 @@
 
 [Components §15 — Table size](../../../../../docs/contract/components/15-02-platformdatatable-toolbar-and-result-line.md#toolbar-line-and-result-line) · [Table size code](tableSize.ts) · [Header and body styles](TableBody.tsx)
 
-표가 컨테이너보다 좁으면 남는 폭을 사용자가 폭을 바꾸지 않은 일반 열에 기본 폭 비율로 나눠 컨테이너를 채운다(선택·동작 열, 왼쪽 고정 열, 사용자가 조절한 열은 그대로). 컨테이너보다 넓으면 가로로 스크롤한다. 오른쪽 고정 동작 열 왼쪽에는 `border-strong` 1px 선을 둔다. 고정 열의 불투명 표면을 유지하고 그림자와 배경 틴트를 쓰지 않는다. 가로 스크롤의 끝에 닿기 전에는 선 바깥으로 20px 페이드를 표시한다. 열 묶음 경계는 `border-control`로 구분한다. 헤더 글자는 줄바꿈하지 않고 한 줄에서 말줄임(…)하며 전체 이름은 `title`로 준다(정렬·크기 조절 표시는 그대로 보인다). 셀·헤더 좌우 여백은 16px다. 본문 셀은 기존대로 어디서나 줄바꿈한다(#1166).
+표가 컨테이너보다 좁으면 남는 폭을 사용자가 폭을 바꾸지 않은 일반 열에 기본 폭 비율로 나눠 컨테이너를 채운다(선택·동작 열, 왼쪽 고정 열, 사용자가 조절한 열은 그대로). 컨테이너보다 넓으면 가로로 스크롤한다. 오른쪽 고정 동작 열 왼쪽에는 `border-strong` 1px 선을 둔다. 고정 열의 불투명 표면을 유지하고 그림자와 배경 틴트를 쓰지 않는다. 가로 스크롤의 끝에 닿기 전에는 선 바깥으로 20px 페이드를 표시한다. 열 묶음 경계는 `border-control`로 구분한다. 헤더 글자는 줄바꿈하지 않고 한 줄에서 말줄임(…)하며 전체 이름은 `title`로 준다(정렬·크기 조절 표시는 그대로 보인다). 셀·헤더 좌우 여백은 16px다(`rowSize="dense"`는 12px). 본문 셀은 기존대로 어디서나 줄바꿈한다(#1166).
 
 - 헤더 sunken + secondary, 데이터 primary, 수치 우측 정렬+tabular, ID mono. 상태와 범주 label을 구별한다. 열 제목 case는 Typography roles를 따른다.
 - row divider는 border-subtle; checkbox·검색·filter 경계는 border-control. hover에서 focus와 selected checkbox/표식이 사라지지 않는다.<a name="rule-table-control-borders"></a><!-- cite: checkbox·검색·filter 경계는 --><a name="rule-row-focus-on-hover"></a><!-- cite: hover에서 focus와 selected checkbox/표식이 사라지지 않는다 -->

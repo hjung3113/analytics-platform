@@ -244,7 +244,7 @@ type TableBaseProps<T> = {
    * Bring this row into view when the id changes, e.g. the row of a bar pressed in a chart beside the table. Once per id: `null` in between
    * asks for the same row again. A row already in view does not move. With `rows` the table also goes to the row's page (the address is
    * replaced); it opens the collapsed group that holds the row. A row that filters hide, or that a server page lacks, does nothing.
-   * Focus, selection and the active row stay as they are.
+   * Focus, selection and the active row stay as they are, unless the page change removes the focused row.
    */
   revealRowId?: string | null;
   /** Passively emphasize rows by getRowId. Omit to leave all row surfaces at their defaults. */
@@ -717,6 +717,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   };
   useRevealRow({
     rowId: p.revealRowId, ready: !preview && !withholding && !loading && success && !outOfRange, page: shownPage,
+    scope: JSON.stringify([tableContext.contextIdentity, effectiveFilters, activeSorting, groupBy, pageSize]),
     show: id => {
       if (rowInView(viewport, id) || scrollRow(id)) return 'shown';
       const row = rows.find(candidate => candidate.id === id);

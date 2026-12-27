@@ -86,10 +86,15 @@ export interface FocusTooltipProps {
   shortcut?: string;
   /**
    * Why the control cannot act now, shown under the name and read as its description. The control stays focusable with `aria-disabled` and
-   * its click, Enter and Space do nothing. Do not also set `disabled`: a disabled button gets neither focus nor hover.
+   * neither a press nor Enter or Space acts, a menu trigger included. Do not also set `disabled`: a disabled button gets neither focus nor hover.
    */
   disabledReason?: string;
 }
+
+const hold = (event: React.SyntheticEvent) => { event.preventDefault(); event.stopPropagation(); };
+/** Enter and Space press a control; the arrows also open one that has a popup. */
+const activates = ({ key, currentTarget }: React.KeyboardEvent) => key === 'Enter' || key === ' '
+  || ((key === 'ArrowDown' || key === 'ArrowUp') && currentTarget.hasAttribute('aria-haspopup'));
 
 /**
  * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`), and closes on blur.
@@ -119,18 +124,28 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
       {disabledReason && <span className="block text-xs text-text-secondary">{disabledReason}</span>}
     </>
     : label;
+  // Set on the control itself: a value it declares would win over one passed through the trigger, and its handlers would run first.
+  const own = children as React.ReactElement<React.HTMLAttributes<HTMLElement>>;
+  const described = [...new Set([own.props['aria-describedby'], describedBy, disabledReason && reasonId].flatMap(ids => ids?.split(' ') ?? []))].join(' ');
+  const control = React.cloneElement(own, {
+    ...(described && { 'aria-describedby': described }),
+    ...(instant && { title: undefined }),
+    ...(disabledReason && {
+      'aria-disabled': true,
+      // The look of a `disabled` button, which this one cannot be.
+      className: cn(own.props.className, 'cursor-default opacity-50'),
+      onClickCapture: hold,
+      onKeyDownCapture: event => { if (activates(event)) hold(event); },
+      // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
+      onPointerDownCapture: event => { event.preventDefault(); },
+    }),
+  });
   const tooltip = (trigger: React.ReactElement) => <TooltipProvider delayDuration={0}>
     <Tooltip open={open === 'focus'} disableHoverableContent>
       <TooltipTrigger asChild title={instant ? undefined : title}
-        aria-describedby={[describedBy, disabledReason ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
+        aria-describedby={undefined}
         onFocus={event => setOpen(event.currentTarget.matches(':focus-visible') ? 'focus' : null)}
         onBlur={() => setOpen(current => (current === 'focus' ? null : current))}
-        {...(disabledReason && {
-          'aria-disabled': true,
-          // The look of a `disabled` button, which this one cannot be.
-          className: 'cursor-default opacity-50',
-          onClickCapture: (event: React.MouseEvent) => { event.preventDefault(); event.stopPropagation(); },
-        })}
         {...(instant && {
           'aria-label': label,
           onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType !== 'touch') setOpen(current => current ?? 'pointer'); },
@@ -144,9 +159,9 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
     </Tooltip>
     {disabledReason && <span id={reasonId} className="sr-only">{disabledReason}</span>}
   </TooltipProvider>;
-  if (!instant) return tooltip(children);
+  if (!instant) return tooltip(control);
   return <PopperPrimitive.Root>
-    {tooltip(<PopperPrimitive.Anchor asChild>{children}</PopperPrimitive.Anchor>)}
+    {tooltip(<PopperPrimitive.Anchor asChild>{control}</PopperPrimitive.Anchor>)}
     {pointerOpen && visible && createPortal(
       // The control already has this name and reason, so assistive technology does not read them twice.
       <PopperPrimitive.Content aria-hidden data-pointer-tooltip="" side="top" sideOffset={4} collisionPadding={8} className={cn(TOOLTIP_SURFACE, 'pointer-events-none')}>{content}</PopperPrimitive.Content>,

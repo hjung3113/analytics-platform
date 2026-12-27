@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import type * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../tooltip';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../dropdown-menu';
 import { Popover, PopoverContent, PopoverTrigger } from '../popover';
 import { TransientOverlayScope } from '../../TransientOverlayScope';
 
@@ -219,6 +220,46 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     await user.keyboard('{Enter}');
     await user.click(button);
     expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, '지금은 고를 수 없음'])('a menu trigger opens by press and key only without a reason (%s)', async disabledReason => {
+    const user = userEvent.setup();
+    render(<DropdownMenu modal={false}>
+      <FocusTooltip label="묶기" hover="instant" disabledReason={disabledReason}><DropdownMenuTrigger><svg /></DropdownMenuTrigger></FocusTooltip>
+      <DropdownMenuContent><DropdownMenuItem>Module</DropdownMenuItem></DropdownMenuContent>
+    </DropdownMenu>);
+    const trigger = screen.getByRole('button', { name: '묶기' });
+    const opened: string[] = [];
+    const tried = async (name: string, act_: () => Promise<void>) => {
+      await act_();
+      if (screen.queryByRole('menu')) { opened.push(name); await user.keyboard('{Escape}'); }
+    };
+    await tried('press', () => user.click(trigger));
+    for (const key of ['Enter', ' ', 'ArrowDown']) await tried(key, async () => { act(() => { trigger.focus(); }); await user.keyboard(`{${key}}`); });
+    expect(opened).toEqual(disabledReason ? [] : ['press', 'Enter', ' ', 'ArrowDown']);
+  });
+
+  it('holds its own capture handler and the form it would submit', async () => {
+    const user = userEvent.setup();
+    const [submit, capture] = [vi.fn((event: React.FormEvent) => event.preventDefault()), vi.fn()];
+    render(<form onSubmit={submit}>
+      <FocusTooltip label="저장" disabledReason="바뀐 것이 없음"><button type="submit" onClickCapture={capture}>저장</button></FocusTooltip>
+    </form>);
+    await user.click(screen.getByRole('button'));
+    act(() => { screen.getByRole('button').focus(); });
+    await user.keyboard('{Enter}');
+    expect(submit).not.toHaveBeenCalled();
+    expect(capture).not.toHaveBeenCalled();
+  });
+
+  it('reads its own description with the reason, and drops its own native title', () => {
+    render(<>
+      <FocusTooltip label="시간 확대" hover="instant" describedBy="own" disabledReason="끝까지 확대함"><button type="button" title="옛 이름" aria-describedby="own"><svg /></button></FocusTooltip>
+      <span id="own">Ctrl+휠</span>
+    </>);
+    const button = screen.getByRole('button', { name: '시간 확대' });
+    expect(button).toHaveAccessibleDescription('Ctrl+휠 끝까지 확대함');
+    expect(button).not.toHaveAttribute('title');
   });
 
   it('acts when no reason is given', async () => {

@@ -103,6 +103,77 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
     expect(drawn()).toContain('r5');
   });
 
+  // The address owner answers when the test says so.
+  function mountHeld(first: Given = {}) {
+    const asked: number[] = [];
+    let turn: (page: number) => void = () => {};
+    function Held(props: Given) {
+      const [page, setPage] = useState<number | null>(null);
+      turn = next => act(() => setPage(next));
+      return ui({ pageSize: 10, urlState: { page, sorting: [], onChange: next => { asked.push(next.page ?? 1); } }, ...props });
+    }
+    const view = render(<Held {...first} />);
+    return { asked, turn: (page: number) => turn(page), set: async (props: Given) => { view.rerender(<Held {...props} />); await settle(); } };
+  }
+
+  it('starts again for an id that comes back while another id waits for its page', async () => {
+    const { asked, turn, set } = mountHeld({ revealRowId: 'r35' });
+    await settle();
+    turn(4);
+    await settle();
+    expect(drawn()).toContain('r35');
+    await set({ revealRowId: 'r5' });
+    await set({ revealRowId: 'r35' });
+    // The first page was asked for in between, so the page of r35 is asked for again.
+    expect(asked).toEqual([4, 1, 4]);
+    turn(1);
+    turn(4);
+    await settle();
+    expect(drawn()).toContain('r35');
+  });
+
+  it('waits for the page it asked for and ignores another one that arrives first', async () => {
+    const { asked, turn, set } = mountHeld();
+    await set({ revealRowId: 'r35' });
+    turn(2);
+    await settle();
+    // Every row of a ten-row page is drawn, so the scroll itself shows that the wait went on.
+    const moved = vi.spyOn(port(), 'scrollTo');
+    turn(4);
+    await settle();
+    expect(asked).toEqual([4]);
+    expect(drawn()).toContain('r35');
+    expect(moved).toHaveBeenCalled();
+  });
+
+  it('gives up when the pages are cut another way while it waits', async () => {
+    const { asked, turn, set } = mountHeld();
+    await set({ revealRowId: 'r38' });
+    // Page 4 holds r38 in this cut too, but the reader asked for a new cut, not for the row.
+    await set({ revealRowId: 'r38', pageSize: 12 });
+    const moved = vi.spyOn(port(), 'scrollTo');
+    turn(4);
+    await settle();
+    expect(asked).toEqual([4]);
+    expect(moved).not.toHaveBeenCalled();
+  });
+
+  it('keeps keyboard focus on its cell when the revealed row is far away', async () => {
+    const view = render(ui({ onSelectCell: () => {} } as Given));
+    const cell = (await screen.findByText('row 0')).closest<HTMLElement>('[data-table-focus-column]')!;
+    act(() => { cell.focus(); });
+    expect(document.activeElement === cell).toBe(true);
+    view.rerender(ui({ onSelectCell: () => {}, revealRowId: 'r40' } as Given));
+    await settle();
+    expect(drawn()).toContain('r40');
+    expect(document.activeElement === cell).toBe(true);
+    // Once focus leaves, the held row goes with the next scroll.
+    act(() => { cell.blur(); });
+    view.rerender(ui({ onSelectCell: () => {}, revealRowId: 'r20' } as Given));
+    await settle();
+    expect(drawn()).not.toContain('r0');
+  });
+
   it('opens the collapsed group that holds the row', async () => {
     const view = render(ui({}));
     await screen.findByText('row 0');
