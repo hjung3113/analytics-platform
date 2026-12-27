@@ -153,6 +153,8 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     const previous = (sheet: Sheet) => sheet.panes.map(pane => pane.previous && textOf(pane.previous));
     expect(previous(savedOver(two, 'a+b@30'))).toEqual(['c', 'd']);
     expect(previous(savedOver(two, 'a'))).toEqual(['c']);
+    const chosen = (sheet: Sheet) => sheet.panes.findIndex(({ id }) => id === sheet.selectedPaneId);
+    expect(['a+b@30', 'a'].map(shown => chosen(savedOver({ ...two, selectedPaneId: two.panes[1].id }, shown)))).toEqual([1, 0]);
   });
 
   it('a layout whose write was refused is in no later write of the Board', () => {

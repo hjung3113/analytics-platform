@@ -56,7 +56,8 @@ function overwritten(before: Sheet, seen: Projection): Sheet {
   const fits = was.screens.length === seen.screens.length && was.share === seen.share;
   const after = fits ? before : sheetOf(seen, before.id, before.name);
   let at = 0;
-  return { ...after, panes: after.panes.map(pane => {
+  const selected = kept.findIndex(({ id }) => id === before.selectedPaneId);
+  return { ...after, selectedPaneId: fits ? before.selectedPaneId : after.panes.at(Math.max(selected, 0))?.id ?? after.selectedPaneId, panes: after.panes.map(pane => {
     if (fits && !pane.screen) return pane;
     const [screen, slot] = [seen.screens[at], kept.at(at)];
     at += 1;
@@ -100,7 +101,11 @@ function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refu
   if (!isStill(board, after)) return 'changed';
   // With the link comes what the tab had seen, so it can save over the earlier sheet again. A tab linked to another layout since keeps that one.
   const list: LayoutAnswer['list'] = held => (held && linkOf(held, tab)?.sheet === after.id ? withLink(held, tab, link) : held);
-  if (step.of === 'save') return { board: replaced(board, step.before), list };
+  if (step.of === 'save') {
+    const { before } = step;
+    const selected = sheetIn(board, after.id)?.selectedPaneId;
+    return { board: replaced(board, before.panes.some(({ id }) => id === selected) && selected ? { ...before, selectedPaneId: selected } : before), list };
+  }
   const without = removeSheet(board, after.id, prefix);
   return without ? { board: without.board, list } : 'changed';
 }

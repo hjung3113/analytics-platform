@@ -29,9 +29,9 @@ const one = (id: string, name: string, menuId: string, day: string) => ({ id, na
 
 const panel = () => screen.getByRole('dialog', { name: '탭 배치 저장 및 열기' });
 const rows = () => [...panel().querySelectorAll<HTMLElement>('[data-layout]')];
-async function openPanel(sheets: object[]) {
+async function openPanel(sheets: object[], at = '/mars/a?v=1') {
   localStorage.setItem(`platform:board:v2:${session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's0', sheets }));
-  window.history.replaceState(null, '', '/mars/a?v=1');
+  window.history.replaceState(null, '', at);
   render(<StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider></StrictMode>);
   await screen.findAllByRole('heading', { level: 1 });
   fireEvent.click(await screen.findByRole('button', { name: /^탭 배치 저장 및 열기/ }));
@@ -55,4 +55,9 @@ it('is found by those words, not by the name of the menu or its period', async (
   await openPanel([one('s0', '첫째', 'closed', '11'), ...Array.from({ length: 6 }, (_, i) => one(`s${i + 1}`, `배치 ${i}`, 'a', '12'))]);
   const find = (text: string) => { fireEvent.change(within(panel()).getByRole('textbox', { name: '배치 이름이나 화면 이름으로 찾기' }), { target: { value: text } }); return rows().map(row => row.dataset.layout); };
   expect(['closed', '09-11', '권한이 없는', '첫째'].map(find)).toEqual([[], [], ['s0'], ['s0']]);
+});
+
+it('is what the name of a new layout starts from, as the list shows that name later', async () => {
+  await openPanel([one('s0', '아침', 'a', '12')], '/mars/closed?v=1');
+  expect(within(panel()).getByRole<HTMLInputElement>('textbox', { name: '배치 이름' }).value).toBe('권한이 없는 화면');
 });

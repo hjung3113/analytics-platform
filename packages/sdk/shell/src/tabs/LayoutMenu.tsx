@@ -162,7 +162,7 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
   return <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden">
     {screens > 0 && <section aria-label={text.saveTitle} className="grid shrink-0 gap-2 border-b border-border-subtle p-4">
       {naming
-        ? <NameForm key={asNew ? 'new' : 'first'} spot="name" label={text.name} suggested={layouts.unused(mark?.name ?? name?.title ?? '')} submit={text.save} title={text.saveTitle} describedBy={`${base}-stores`}
+        ? <NameForm key={asNew ? 'new' : 'first'} spot="name" label={text.name} suggested={layouts.suggested()} submit={text.save} title={text.saveTitle} describedBy={`${base}-stores`}
           problem={problem.save} problemId={`${base}-save-problem`} onSubmit={save} onCancel={mark && leaveNaming} />
         : <div className="flex items-center gap-2">
           <div className="grid min-w-0 flex-1"><p className="truncate text-sm font-semibold text-text-primary" title={mark.name}>{mark.name}</p><p className="text-caption text-text-secondary">{mark.changed ? text.differs : text.same}</p></div>

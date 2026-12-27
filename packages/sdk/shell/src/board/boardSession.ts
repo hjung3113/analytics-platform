@@ -21,11 +21,16 @@ export type StoredDocument<D> = {
    * holds is the newest, so it stays as long as the page, also when storage can no longer be read.
    */
   keepingLive?: (stored: D, live: D) => D;
+  /**
+   * What is written for `next`, which a change made of `before`: this window shows a selection of its own, and the stored one may be another window's, so
+   * it is replaced only by a selection the change made. `yields`: not even by that one where another window has selected since.
+   */
+  keepingStored?: (next: D, before: D, stored: D, yields: boolean) => D;
 };
 export type DocumentUpdate<D> = (change: (board: D) => D, options?: { save?: boolean }) => void;
 export type BoardUpdate = DocumentUpdate<Board>;
 
-export function createDocumentSessions<D>({ storage, key, load, save, keepingLive }: StoredDocument<D>) {
+export function createDocumentSessions<D>({ storage, key, load, save, keepingLive, keepingStored }: StoredDocument<D>) {
   /** `raw`: the stored text this session last read or wrote (`undefined` when storage could not be read), so a save can tell that another tab wrote since. */
   type Session = { board: D; notice: StorageNotice | null; readOnly: boolean; unsaved: boolean; raw: string | null | undefined };
 
@@ -52,6 +57,13 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     let session = sessions.get(userId);
     if (!session) { session = { ...loadSession(userId, prefix), unsaved: false }; sessions.set(userId, session); }
     return session;
+  };
+  /** The one place that writes: `next`, made of `before`, on top of what is stored at this moment. */
+  const write = (userId: string, prefix: string, next: D, before: D, yields: boolean): 'saved' | 'newer' | 'failed' => {
+    if (!keepingStored) return save(storage, userId, next);
+    const { board, raw, notice, readOnly, unavailable } = read(userId, prefix, stored => stored);
+    // With nothing stored that can be read, there is no selection to keep.
+    return save(storage, userId, unavailable || readOnly || raw === null || notice ? next : keepingStored(next, before, board, yields));
   };
   /** Has another tab written the stored board since this session last read or wrote it? Unknown (storage unreadable) counts as no. */
   const storedChanged = (userId: string, session: Session) => {
@@ -124,7 +136,7 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
     if (!saves) session = { ...previous, board: next, unsaved: true };
     // A newer build may have written since the load: that refusal latches this session read-only, with the notice.
     else if (!previous.readOnly) {
-      const outcome = save(storage, userId, next);
+      const outcome = write(userId, prefix, next, previous.board, false);
       session = outcome === 'saved'
         ? { ...previous, board: next, notice: previous.notice === 'failed' ? null : previous.notice, unsaved: false, raw: readRaw(userId) }
         : { ...previous, board: next, notice: outcome, readOnly: outcome === 'newer', unsaved: outcome === 'failed' };
@@ -153,7 +165,7 @@ export function createDocumentSessions<D>({ storage, key, load, save, keepingLiv
       if (moved && base === live) return 'failed';
       const next = change(base.board);
       if (next === base.board) return 'unchanged';
-      const written = save(storage, userId, next);
+      const written = write(userId, prefix, next, base.board, true);
       if (written === 'saved') sessions.set(userId, { ...base, board: next, notice: base.notice === 'failed' ? null : base.notice, unsaved: false, raw: readRaw(userId) });
       return written;
     })();
@@ -212,7 +224,19 @@ const keepingLive = (stored: Board, live: Board): Board => {
   return { ...stored, activeSheetId: stored.sheets.some(s => s.id === live.activeSheetId) ? live.activeSheetId : stored.activeSheetId, sheets };
 };
 
-const boards = createDocumentSessions<Board>({ storage: browserStorage, key: boardStorageKey, load: loadBoard, save: saveBoardOutcome, keepingLive });
+/** `next` with the selected panes and the active sheet that are stored, except the ones the change from `before` selected itself; one that fell away with its sheet or pane is not selected by it. */
+const keepingStored = (next: Board, before: Board, stored: Board, yields: boolean): Board => {
+  const pick = (to: string, from: string | undefined, held: string | undefined, has: (id: string) => boolean) =>
+    (held !== undefined && has(held) && (to === from || (from !== undefined && !has(from)) || (yields && held !== from)) ? held : to);
+  const sheets = next.sheets.map(sheet => {
+    const [was, held] = [before, stored].map(board => board.sheets.find(s => s.id === sheet.id)?.selectedPaneId);
+    const selectedPaneId = pick(sheet.selectedPaneId, was, held, id => sheet.panes.some(p => p.id === id));
+    return selectedPaneId === sheet.selectedPaneId ? sheet : { ...sheet, selectedPaneId };
+  });
+  return { ...next, activeSheetId: pick(next.activeSheetId, before.activeSheetId, stored.activeSheetId, id => next.sheets.some(s => s.id === id)), sheets };
+};
+
+const boards = createDocumentSessions<Board>({ storage: browserStorage, key: boardStorageKey, load: loadBoard, save: saveBoardOutcome, keepingLive, keepingStored });
 
 /** The signed-in user's board, shared by every caller. */
 export const useBoardSession = boards.useSession;

@@ -42,8 +42,8 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     const layout = layoutOfTab(held, id, board);
     return layout ? [[id, { name: layout.sheet.name, changed: layout.changed }]] : [];
   })), [held, board]);
+  const words = useMemo(() => ({ lang, tx, unknown, denied: { text: denied, canOpen } }), [lang, tx, unknown, denied, canOpen]);
   const rows = useMemo(() => {
-    const words = { lang, tx, unknown, denied: { text: denied, canOpen } };
     const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), words);
     // Once more with the layout's own name, for the number of two that share the name, the screens and the period.
     const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.title ?? ''}` })), copies, words);
@@ -52,7 +52,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
       const number = whole.get(item.id)?.twin ?? null;
       return { ...item, titles, number, when, about: [[titles, number].filter(Boolean).join(' '), when].filter(Boolean).join(' · ') };
     });
-  }, [registry, canOpen, board, tabs, copies, lang, tx, unknown, denied]);
+  }, [registry, board, tabs, copies, words]);
 
   const reload = () => { reloadBoardSession(userId, prefix); };
   const messageOf = (answer: LayoutRefusal['answer'], of: keyof typeof text.failed): string => {
@@ -91,7 +91,12 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     rows, marks,
     /** Said in place of an empty list, which would be untrue. */
     notice: unreadable ? text.unreadable : storageNotice === 'newer' ? boardWords.storageNewer : storageNotice === 'corrupt' && rows.length === 0 ? boardWords.storageCorrupt : null,
-    unused: (name: string) => unusedName(board.sheets, name),
+    /** The name a new layout of the shown tab starts from. The list shows it later, so it names no screen that the list would not. */
+    suggested: () => {
+      const sheet = held.board.sheets.find(({ id }) => id === shown.tab);
+      const title = sheet && tabNames(registry, [sheet], new Map(), words).get(sheet.id)?.title;
+      return unusedName(board.sheets, marks.get(shown.tab)?.name ?? title ?? '');
+    },
     reload,
     /** `name` null saves over the layout the tab has. `done` false without a refusal: it is stored like that already. */
     save: (name: string | null) => {
