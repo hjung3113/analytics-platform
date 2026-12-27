@@ -124,12 +124,15 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
   const rowsRatio = () => resting !== null && scene.coarse?.() ? 1 : sharp();
-  function setup(target: HTMLCanvasElement, h: number, dpr: number) {
-    const [wide, high] = [Math.round(width * dpr), Math.round(h * dpr)], ctx = target.getContext('2d');
-    // A new size takes new memory for the canvas; the same size only clears it.
-    if (ctx && target.width === wide && target.height === high && typeof ctx.reset === 'function') ctx.reset();
-    else { target.width = wide; target.height = high; target.style.width = `${width}px`; target.style.height = `${h}px`; }
-    if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, h); }
+  /** An empty canvas of this size, or one full of `ground`. The whole surface is painted once, as that is most of what a frame costs without a graphics card. */
+  function setup(target: HTMLCanvasElement, h: number, dpr: number, ground?: ThemeColorToken) {
+    const [wide, high] = [Math.round(width * dpr), Math.round(h * dpr)], ctx = target.getContext('2d'), fits = target.width === wide && target.height === high;
+    if (!fits || (!ground && typeof ctx?.reset !== 'function')) {
+      target.width = wide; target.height = high; target.style.width = `${width}px`; target.style.height = `${h}px`;
+    } else if (!ground) ctx?.reset();
+    if (!ctx) return ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (ground) { ctx.fillStyle = color(ground); ctx.fillRect(0, 0, width, h); } else ctx.clearRect(0, 0, width, h);
     return ctx;
   }
   const nextFrame = (): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: scroll.scrollTop, ratio: rowsRatio() });
@@ -139,7 +142,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     else if (overlayDirty) { overlayDirty = false; drawOverlay(); }
   }
   function drawData() {
-    const next = nextFrame(); const header = setup(axis, HEADER_HEIGHT, sharp()); const ctx = setup(canvas, height, next.ratio);
+    const next = nextFrame(); const header = setup(axis, HEADER_HEIGHT, sharp()); const ctx = setup(canvas, height, next.ratio, scene.ground);
     const style = getComputedStyle(root);
     if (header) drawTicks(header, next);
     scene.drawHeader(header, next);
@@ -148,7 +151,6 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       if (hoverOfFrame) dropHover();
       return;
     }
-    if (scene.ground) { ctx.fillStyle = color(scene.ground); ctx.fillRect(0, 0, width, height); }
     let changed = false;
     inPlot(ctx, next, () => { changed = scene.drawRows(ctx, next, style); });
     const last = drawn; drawn = next;
