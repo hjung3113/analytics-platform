@@ -1163,6 +1163,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         const holdStorage = new Promise<void>(resolve => { releaseStorage = resolve; });
         const holdProbes = new Promise<void>(resolve => { finishProbes = resolve; });
         const requests: Promise<LightMyRequestResponse>[] = [];
+        const deadline = new AbortController();
         let server: FastifyInstance | undefined;
         const openObject = storage.get.bind(storage);
         const storageRead = vi.spyOn(storage, 'get');
@@ -1190,8 +1191,9 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           requests.push(otherPreview(), otherPreview());
           await vi.waitFor(() => expect(otherOpens).toBe(2), { timeout: CONDITION_WAIT_MS });
 
-          // The test ends the budget itself, so no assertion depends on how fast the machine runs.
-          const deadline = new AbortController();
+          // The test stops the clock and ends the budget itself, so no assertion depends on how fast the machine runs.
+          // At a whole number, because the service rounds the rest of the budget up.
+          const clock = vi.spyOn(performance, 'now').mockReturnValue(Math.round(performance.now()));
           const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
           let result: LightMyRequestResponse | undefined;
           try {
@@ -1203,11 +1205,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
               });
             requests.push(pending.then(response => { result = response; return response; }));
             await vi.waitFor(() => expect(timer).toHaveBeenCalledOnce(), { timeout: CONDITION_WAIT_MS });
-            const budgetMs = defined(timer.mock.calls[0])[0];
-            expect(budgetMs).toBeGreaterThan(0);
-            expect(budgetMs).toBeLessThanOrEqual(PREVIEW_BUDGET_MS);
+            expect(timer).toHaveBeenCalledWith(10_000);
           } finally {
             timer.mockRestore();
+            clock.mockRestore();
           }
 
           // The deadline set before the queue also covers the lock wait after it.
@@ -1234,6 +1235,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
         } finally {
           try {
+            // A test that failed before the deadline leaves its request waiting: end it, or the cleanup never does.
+            deadline.abort();
             releaseStorage();
             finishProbes();
             await blocker.query('rollback');
