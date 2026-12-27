@@ -11,7 +11,7 @@ import type { Plugin, Rollup } from 'vite';
  * The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. CI's Linux x64
  * reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64, so set the budget at least 2 KB above a reading taken there.
  */
-export const START_BUDGET_GZIP_KB = 504;
+export const START_BUDGET_GZIP_KB = 496;
 
 /** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
 export const START_TEXT_LIMIT_KB = 4;
