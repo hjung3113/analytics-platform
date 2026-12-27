@@ -280,9 +280,9 @@ BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1 bk_check_target_names "$PG_VOL
 if [ "$IS_LIVE" -eq 1 ]; then
   bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
   LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
-  bk_dc stop >/dev/null
+  # With the operator's files and values: a service that only the override defines must stop too.
+  BK_COMPOSE_OVERRIDE="$LIVE_OVERRIDE" bk_dc stop >/dev/null
 fi
-# After the live stop, which has to read the compose file with the operator's own values.
 export BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1
 export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
 export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file

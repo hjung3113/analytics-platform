@@ -432,7 +432,7 @@ read, each of the three scripts refuses before it stops anything, `restore.sh` a
 makes another name out of one of the three variables (`name: ${RELEASE_POSTGRES_VOLUME}-x`), it refuses as well. `restore.sh` asks this second time only with
 `--replace-live`, because only then it prints a command for the running installation.
 For every restore it asks for the names of the target, before it stops anything: the backend, `minio-bootstrap` and the two volumes must use the names the
-script gives them (the bucket of the backup), in the verification and in the start that follows it, and `postgres` and `minio` must keep their data in `release-postgres-data` and `release-minio-data`; otherwise it refuses, because the target would run without the restored data.
+script gives them (the bucket of the backup), in the verification and in the start that follows it, and `release-postgres-data` and `release-minio-data` must be the only writable volume or bind mount of `postgres` and `minio` (read-only ones may stay); otherwise it refuses, because the target would run without the restored data.
 **Any other value that you gave only in the shell (a password, a port) must be given again when you run a printed command in another shell.**
 
 ### The backend was not running when the script started

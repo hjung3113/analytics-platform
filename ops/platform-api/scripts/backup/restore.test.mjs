@@ -847,6 +847,22 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       );
     });
 
+  test('the live stack stops with the override of the operator: a service that only it defines must stop too (#4896)', () => {
+    const override = join(tmp(), 'site.yml');
+    writeFileSync(override, 'services: {}\n');
+    for (const [env, files] of [
+      [{}, ''],
+      [{ BK_COMPOSE_OVERRIDE: override }, ` -f ${override}`],
+    ]) {
+      const r = restoreRun({ ...confirm, ...env }, live);
+      assert.equal(r.code, 0, r.err);
+      const stop = r.calls.find((c) => c.endsWith(' stop'));
+      const [before, pins] = stop.split(` -f ${r.pinFile}.new-`);
+      assert.equal(before, `compose --env-file ${r.envFile} -f ${r.compose}${files}`);
+      assert.match(pins, /^\w+ -p platform-api stop$/);
+    }
+  });
+
   test('the live stack stops with the port of the operator, not with the one of the check (#4896)', () => {
     const file = join(tmp(), 'stop-env');
     const stop = {
@@ -864,8 +880,8 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     }
   });
 
-  test('minio with the release volume at a path of its own is accepted (#4896)', () => {
-    const r = restoreRun({ STUB_TARGET_MINIO_PATH: '/objects' });
+  test('minio with the release volume at a path of its own is accepted, also with a read-only volume at /data (#4896)', () => {
+    const r = restoreRun({ STUB_TARGET_MINIO_PATH: '/objects', STUB_TARGET_ASIDE_PATH: '/data' });
     assert.equal(r.code, 0, r.err);
   });
 
@@ -886,6 +902,22 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     [
       'minio on another volume at a path of its own',
       { STUB_TARGET_MINIO_MOUNT: 'site-objects', STUB_TARGET_MINIO_PATH: '/objects' },
+    ],
+    [
+      'minio on another volume at a path of its own, with the release volume beside it',
+      {
+        STUB_TARGET_MINIO_MOUNT: 'site-objects',
+        STUB_TARGET_MINIO_PATH: '/objects',
+        STUB_TARGET_ASIDE: 'release-minio-data',
+      },
+    ],
+    [
+      'a second writable volume into minio',
+      { STUB_TARGET_ASIDE: '/srv/site', STUB_TARGET_ASIDE_RO: 'false' },
+    ],
+    [
+      'the volumes of another service into postgres',
+      { STUB_TARGET_LINES: '    volumes_from:\n      - other' },
     ],
   ])
     test(`a compose file that puts ${name}: refused before anything stops, the check would not see the restored data (#4896)`, () => {
