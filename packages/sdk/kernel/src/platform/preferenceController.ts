@@ -419,8 +419,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   const schedule = (gen: number, wake?: Wake) => {
     if (!current(gen)) return;
     request(gen, wake);
-    if (current(gen) && status !== 'loading' && !writing && !refreshing && lane.writes === 0 &&
-      !(status === 'ready' && refreshRequested) && failure !== 'write' &&
+    if (current(gen) && status === 'ready' && !writing && !refreshing && lane.writes === 0 &&
+      !refreshRequested && failure !== 'write' &&
       (lane.tableEdits.size > 0 || lane.rawTable.size > 0)) setHealth(status, 'write');
   };
 
@@ -493,7 +493,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   const run = async (gen: number) => {
     if (!current(gen)) return;
     abort = new AbortController();
-    if (!loaded || !freshTableBase()) {
+    if (!loaded || (!freshTableBase() && (lane.tableEdits.size > 0 || lane.rawTable.size > 0))) {
       // A read is dispatched only after the account's earlier writes settled: its snapshot is then newer than every write that was in flight, and no arrival clock has to guess.
       while (lane.writes > 0) await lane.chain;
       if (!current(gen)) return;
