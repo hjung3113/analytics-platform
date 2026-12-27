@@ -54,7 +54,7 @@ async function openLayout(saved: Sheet) {
   await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });
   await click(document.querySelector<HTMLElement>('[data-layout="s1"]')!);
   await ready(saved.panes.length);
-  await waitFor(() => { for (const { id } of main.sides) if (!pane(id).hidden) expect(pane(id).textContent).not.toBe(''); });
+  await waitFor(() => { for (const { id } of main.sides) if (!pane(id).hidden) expect([pane(id).textContent === '', pane(id).querySelector('[aria-busy="true"]')]).toEqual([false, null]); });
   await settle();
 }
 const note = (id: string) => within(pane(id)).getByRole<HTMLInputElement>('textbox', { hidden: true });
@@ -90,6 +90,20 @@ describe('opening', () => {
     await openLayout(saved);
     expect([groupsNow(), mark()]).toEqual([groups, 'saved']);
     expect(seen().sort()).toEqual(groups.map(([first]) => (first === 'p0' ? '' : first)).sort());
+  });
+
+  it('tells the panes of one menu apart as tabs are: by place, then period, then a number, with the full name for a tooltip and a reader', async () => {
+    const of = (part: string, to = '2026-09-26') => ({ menuId: 'c', params: {}, query: `?v=1&from=2026-09-25T00%3A00%3A00&to=${to}T00%3A00%3A00${part && `&part=${part}`}` });
+    const saved = layout(['c', 'c', 'c', 'c', 'a'], row([50, 50], group('p0', 'p1', 'p2', 'p3'), group('p4')));
+    const screens = [of('x'), of(''), of('x', '2026-09-28'), of('x'), at('a')];
+    await openLayout({ ...saved, panes: saved.panes.map((one, i) => ({ ...one, screen: screens[i] })) });
+    const textOf = (id: string) => [...tabOf(id).querySelectorAll('[data-pane-tab] > *')].map(part => part.textContent);
+    expect(['p0', 'p1', 'p2', 'p3', 'p4'].map(textOf)).toEqual([['메뉴 c', 'x', '09-25 → 09-25'], ['메뉴 c', '전체'], ['메뉴 c', 'x', '09-25 → 09-27'], ['메뉴 c', 'x', '09-25 → 09-25', '(2)'], ['메뉴 a']]);
+    expect([tabOf('p2').getAttribute('aria-label'), tabOf('p2').querySelector('[data-pane-tab]')?.getAttribute('title')]).toEqual(Array(2).fill(expect.stringMatching(/^메뉴 c · x · 2026-09-25 → 2026-09-27/)));
+    // Only the name of the menu is cut.
+    expect([...tabOf('p2').querySelectorAll('[data-pane-tab] > *')].map(part => part.classList.contains('truncate'))).toEqual([true, false, false]);
+    // The card of the tab above says the first one and how many more there are.
+    expect(cards().at(-1)!.textContent).toMatch(/^메뉴 cx외 4개/);
   });
 
   it('says of a removed menu in its place that it cannot be opened', async () => {

@@ -6,6 +6,9 @@ import { cn } from '@ap/ui';
 import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, splitExceedsCap, toDockTree } from '../board/boardDockTree';
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import { PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH } from '../board/layout';
+import { PartName } from '../tabs/PartName';
+import { tabNames } from '../tabs/tabNames';
+import { tabsText } from '../tabs/text';
 import { GAP, MAIN_PANE, paneElementId } from './sideSplit';
 import { STACK_BELOW, type PanePlace } from './usePanes';
 
@@ -36,7 +39,7 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
 }) {
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
-  const registry = useHostPlatformSelector(platform => platform.registry);
+  const { registry, canOpen } = useHostPlatformSelector(({ registry, canOpen }) => ({ registry, canOpen }), 'shallow');
   // The list calls the first pane by an id of its own.
   const first = sheet?.panes[0].id ?? 'main';
   const idOf = (pane: string) => (pane === MAIN_PANE ? first : pane);
@@ -45,11 +48,13 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
   const ownFits = own !== null && JSON.stringify(groupsOf(own).flatMap(({ panes }) => panes).sort()) === JSON.stringify([...ids].sort());
   const tree = sheet ? effectiveTree(sheet) : own && ownFits ? own : defaultTree(ids);
   const arrange = sheet ? onArrange : setOwn;
-  const names = new Map(menus.map(({ pane, menuId }) => {
-    const menu = registry.menus.find(({ id }) => id === menuId);
-    return [idOf(pane), menu ? tx(menu.label) : menuId];
-  }));
-  const nameOf = (ids: readonly string[]) => names.get(ids[0] ?? '') ?? '';
+  // Each pane is named as a tab of its own among the others of this tab. Without a list only the menus are known.
+  const [copies] = useState(() => new Map<string, number>());
+  const names = useMemo(() => tabNames(registry, sheet?.panes.flatMap(pane => (pane.screen ? [{ ...sheet, id: pane.id, name: '', panes: [pane] }] : [])) ?? [], copies, { lang, tx, unknown: tabsText(lang).unknown, canOpen }),
+    [registry, canOpen, sheet, copies, lang, tx]);
+  const menuNames = new Map(menus.map(({ pane, menuId }) => [idOf(pane), registry.has(menuId) ? tx(registry.menuById(menuId).label) : menuId]));
+  const fullOf = (id: string) => names.get(id)?.full ?? menuNames.get(id) ?? id;
+  const nameOf = ([id = '']: readonly string[]) => { const name = names.get(id); return name ? [name.title, name.parts[0]?.place, name.parts[0]?.period, name.copy].filter(Boolean).join(' ') : menuNames.get(id) ?? ''; };
 
   const several = groupsOf(tree).length > 1;
   const outside = useMemo<DockOutside>(() => {
@@ -99,12 +104,18 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
     // Over the cards while a tab is dragged, with nothing of it but the places to drop on.
     'has-data-dock-dragging:z-5 has-data-dock-dragging:[&_.dv-groupview]:border-transparent! has-data-dock-dragging:[&_.dv-groupview]:bg-transparent! has-data-dock-dragging:[&_.dv-single-tab]:border-transparent! has-data-dock-dragging:[&_.dv-single-tab]:bg-transparent! has-data-dock-dragging:[&_.dv-single-tab_[data-dock-title]]:bg-transparent!')}>
     <DockLayout
-      panels={ids.map((id): DockPanel => ({ id, title: names.get(id) ?? id, render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
+      panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
       onPanelDelete={id => { if (id !== first) onClose(id); }}
       maximizedPanelId={maximized === null ? null : idOf(maximized)} onMaximizedChange={id => { onMaximized(id === null || id !== first ? id : MAIN_PANE); }}
-      renderTab={id => <span data-pane-tab data-pane-working={id === idOf(working) ? '' : undefined} title={names.get(id)} className="min-w-0 max-w-40 truncate">{names.get(id)}</span>}
+      renderTab={id => {
+        const name = names.get(id);
+        return <span data-pane-tab data-pane-working={id === idOf(working) ? '' : undefined} title={fullOf(id)} className="flex min-w-0 items-center gap-1.5">
+          {name ? name.parts.map((part, at) => <PartName key={at} part={part} width="max-w-40" />) : <span className="max-w-40 truncate">{menuNames.get(id)}</span>}
+          {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
+        </span>;
+      }}
       separatorLabel={({ before, after }) => text.between(nameOf(before), nameOf(after))}
       currentPanelId={idOf(working)} tabA11y={id => (id === first ? undefined : { keyShortcuts: 'Delete' })}
       canDropAt={({ panelId, position }) => !splitExceedsCap(tree, panelId, position)}
