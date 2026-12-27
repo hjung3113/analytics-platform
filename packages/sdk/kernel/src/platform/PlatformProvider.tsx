@@ -288,23 +288,42 @@ export function PlatformProvider({ adapter, registry, location: firstLocation = 
   const wasHidden = useRef(false);
   const preferenceState = usePreferenceState(preferences, ['lastScope']);
   // Another tab of the account may have changed a list since this tab's snapshot (#2033): coming back to the tab re-reads the server once,
-  // so the next change applies on top of the fresh value. The controller skips the read while any edit of this account is pending or in flight.
+  // so the next change applies on top of the fresh value. A return through the back/forward cache also resumes table edits.
   useEffect(() => {
     if (document.visibilityState === 'hidden') wasHidden.current = true;
-    const onVisible = () => {
+    let returnEvent: string | undefined;
+    let returnTimer: number | undefined;
+    const clearReturn = () => {
+      window.clearTimeout(returnTimer);
+      returnEvent = undefined;
+    };
+    const onVisible = (event: Event) => {
       if (document.visibilityState !== 'visible') {
         wasHidden.current = true;
+        clearReturn();
         return;
       }
       if (wasHidden.current) {
         wasHidden.current = false;
         hierarchyRefresh.publish({ reason: 'tab-return' });
       }
-      preferences?.refresh();
+      if (!preferences || (returnEvent !== undefined && returnEvent !== event.type)) return;
+      // Paired notifications in the same turn describe one return. Mark it before any later edit can send.
+      clearReturn();
+      returnEvent = event.type;
+      returnTimer = window.setTimeout(clearReturn, 0);
+      preferences.refresh();
     };
+    const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) onVisible(event); };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
-    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('focus', onVisible); };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      clearReturn();
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
+    };
   }, [hierarchyRefresh, preferences]);
   useEffect(() => onlineManager.subscribe(online => {
     if (online) hierarchyRefresh.publish({ reason: 'reconnect' });

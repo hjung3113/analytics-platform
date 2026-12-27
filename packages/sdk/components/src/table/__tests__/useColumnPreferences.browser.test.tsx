@@ -101,3 +101,23 @@ it.each(['width', 'visibility'] as const)('keeps a %s edit with its owner when a
   expect(result.current.preferences.sizing).toEqual({});
   expect(result.current.preferences.visibility).toEqual({});
 });
+
+it.each(['none', 'read', 'write'] as const)('row 26 and browser row: merges another window’s fields after %s refusal', refusal => {
+  const key = 'platform:columns:v1:alice:table';
+  const a = renderHook(() => useColumnPreferences('table'));
+  const b = renderHook(() => useColumnPreferences('table'));
+  act(() => b.result.current.onColumnVisibilityChange({ b: false }));
+  const method = refusal === 'read' ? 'getItem' : 'setItem';
+  const failure = refusal === 'none' ? undefined : vi.spyOn(localStorage, method).mockImplementationOnce(() => { throw new Error('refused'); });
+  act(() => a.result.current.onColumnSizingChange({ a: 170 }));
+  act(() => vi.advanceTimersByTime(300));
+  if (failure) {
+    failure.mockRestore();
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ sizing: {}, visibility: { b: false } });
+    act(() => a.result.current.onColumnVisibilityChange({ c: false }));
+  }
+  expect(a.result.current.preferences).toMatchObject({ sizing: { a: 170 }, visibility: refusal === 'none' ? {} : { c: false } });
+  const visibility = refusal === 'none' ? { b: false } : { b: false, c: false };
+  expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ sizing: { a: 170 }, visibility });
+  expect(renderHook(() => useColumnPreferences('table')).result.current.preferences).toMatchObject({ sizing: { a: 170 }, visibility });
+});

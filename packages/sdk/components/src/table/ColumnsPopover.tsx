@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { Column, Table } from '@tanstack/react-table';
 import { ArrowDown, ArrowUp, Columns3, GripVertical, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
@@ -44,9 +44,9 @@ function useColumnsPopoverState() {
   const [dragOver, setDragOver] = useState<{ id: string; index: number } | null>(null);
   const pendingFocus = useRef<Partial<Record<'group' | 'pin' | 'move', () => HTMLElement | null>>>({});
   useEffect(() => {
-    const { group, pin, move } = pendingFocus.current;
-    pendingFocus.current = {};
-    group?.()?.focus();
+    const { pin, move } = pendingFocus.current;
+    delete pendingFocus.current.pin;
+    delete pendingFocus.current.move;
     pin?.()?.focus();
     move?.()?.focus();
   });
@@ -82,6 +82,7 @@ export function ColumnsPopover<T>({
   const focusGroup = (id: string) => {
     pendingFocus.current.group = () => document.getElementById(id) ?? document.getElementById(groupNewId);
   };
+  const lastGroupFocus = useRef<{ id: string; control: HTMLElement } | null>(null);
   function closeGroupEditor(focus = true) {
     const draft = groupEditor.draft;
     if (focus && draft.kind !== 'idle') {
@@ -121,6 +122,27 @@ export function ColumnsPopover<T>({
   // row end; pinned columns sit in their own group on top. Width is set by dragging the header edge only.
   // #556a: every data column can be ordered (a non-hideable one shows no checkbox); moves stay inside the pinned / other group.
   const engineColumns = new Map(table.getAllFlatColumns().map(column => [column.id, column]));
+  useLayoutEffect(() => {
+    const exists = (id: string) => Boolean(engineColumns.get(id)?.columns.length);
+    const draft = groupEditor.draft;
+    const draftGone = draft.kind !== 'idle' && draft.id !== undefined && !exists(draft.id);
+    const focused = lastGroupFocus.current;
+    const focusedGroupGone = open && focused !== null && !exists(focused.id);
+    const bodyHasFocus = document.activeElement === document.body;
+
+    if (focusedGroupGone && !pendingFocus.current.group &&
+      ((bodyHasFocus && !focused.control.isConnected) || (draftGone && document.activeElement === focused.control))) {
+      pendingFocus.current.group = () => document.activeElement === document.body ? document.getElementById(groupNewId) : null;
+    }
+    if (focusedGroupGone || !open) lastGroupFocus.current = null;
+    if (open && draftGone) {
+      groupEditor.cancel();
+      if (draft.kind === 'choose') return;
+    }
+    const group = pendingFocus.current.group;
+    delete pendingFocus.current.group;
+    group?.()?.focus();
+  });
   const dataColumns = table.getAllLeafColumns().filter(c => c.id !== '_select' && c.id !== '_action');
   const pinnedPrefs = pinnedIds.flatMap(id => dataColumns.filter(c => c.id === id));
   const otherPrefs = dataColumns.filter(c => !pinnedIds.includes(c.id));
@@ -195,7 +217,7 @@ export function ColumnsPopover<T>({
     const editable = !!editableColumnGroups && isGroup && !c.parent;
     const canPin = !c.parent;
     const name = columnName(c);
-    return <li key={c.id} data-column-pref-row className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
+    return <li key={c.id} data-column-pref-row data-column-pref-group={editable ? c.id : undefined} className={cn('flex items-center gap-2', dragOver?.id === c.id && 'opacity-60', dragOver && dragOver.id !== c.id && dragOver.index === at && group.some(g => g.id === dragOver.id) && 'border-t border-t-border-control')}>
       <span ref={drag.handleRef} role="presentation" aria-hidden className="shrink-0 cursor-grab touch-none text-text-muted" onPointerDown={e => startDrag(e, c, group)}><GripVertical className="size-3.5" /></span>
       {!isGroup && c.getCanHide() ? <Checkbox id={`${columnPrefsId}-${c.id}-visible`} checked={c.getIsVisible()} onCheckedChange={v => c.toggleVisibility(v === true)} className="size-3.5" /> : <span className="size-3.5 shrink-0" aria-hidden />}
       <div className="min-w-0 flex-1">{editable && groupEditor.draft.kind === 'rename' && groupEditor.draft.id === c.id
@@ -229,7 +251,14 @@ export function ColumnsPopover<T>({
   // With 「컬럼」 in `⋯`, the popover anchors to the `⋯` button and is rendered last, so `⋯` ends the row.
   return <Popover open={open} onOpenChange={next => { if (!next) groupEditor.cancel(); onOpenChange(next); }}>
     {columnsIn ? <PopoverAnchor asChild><span className="inline-flex">{moreMenu}</span></PopoverAnchor> : <PopoverTrigger asChild>{columnsButton}</PopoverTrigger>}
-    <PopoverContent align="end" aria-labelledby={editableColumnGroups && groupEditor.draft.kind === 'choose' ? `${columnPrefsId}-choose-title` : `${columnPrefsId}-title`} className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto break-keep" onEscapeKeyDown={event => { if (groupEditor.draft.kind !== 'idle') { event.preventDefault(); closeGroupEditor(); } }} onInteractOutside={() => { columnsOutside.current = true; }} onCloseAutoFocus={columnsIn ? event => {
+    <PopoverContent align="end" onFocusCapture={event => {
+      if (!(event.target instanceof HTMLElement)) return;
+      const draft = groupEditor.draft;
+      const id = draft.kind === 'choose' ? draft.id : event.target.closest<HTMLElement>('[data-column-pref-group]')?.dataset.columnPrefGroup;
+      lastGroupFocus.current = id === undefined ? null : { id, control: event.target };
+    }} onBlurCapture={event => {
+      if (event.relatedTarget !== null && lastGroupFocus.current?.control === event.target) lastGroupFocus.current = null;
+    }} aria-labelledby={editableColumnGroups && groupEditor.draft.kind === 'choose' ? `${columnPrefsId}-choose-title` : `${columnPrefsId}-title`} className="max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto break-keep" onEscapeKeyDown={event => { if (groupEditor.draft.kind !== 'idle') { event.preventDefault(); closeGroupEditor(); } }} onInteractOutside={() => { columnsOutside.current = true; }} onCloseAutoFocus={columnsIn ? event => {
       event.preventDefault();
       if (!columnsOutside.current) moreButton.current?.focus();
       columnsOutside.current = false;

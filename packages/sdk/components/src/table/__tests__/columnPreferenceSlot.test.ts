@@ -76,10 +76,34 @@ describe('applyEdit and diffPreferences (C3)', () => {
   });
 
   it('adds and removes left pins while keeping stored order and putting added ids after', () => {
-    const patch: PreferencePatch = { kind: 'patch', pinning: { add: ['a', 'd'], remove: ['b'] } };
+    const patch: PreferencePatch = { kind: 'patch', pinning: { add: ['a', 'd'], remove: ['b'], after: ['c', 'a', 'd'], reordered: false } };
     const once = applyEdit(base, patch);
     expect(once.pinning).toEqual({ left: ['c', 'a', 'd'], right: [] });
     expect(applyEdit(once, patch)).toEqual(once);
+  });
+
+  it.each([
+    [['score', 'qty'], ['line', 'score', 'qty']],
+    [['score', 'other', 'qty'], ['line', 'score', 'other', 'qty']],
+  ])('keeps Line first when rebased over %j', (current, expected) => {
+    const patch = diffPreferences(
+      { ...base, pinning: { left: ['score', 'qty'], right: [] } },
+      { ...base, pinning: { left: ['line', 'score', 'qty'], right: [] } },
+    )!;
+    const once = applyEdit({ ...base, pinning: { left: current, right: [] } }, patch);
+    expect(once.pinning.left).toEqual(expected);
+    expect(applyEdit(once, patch)).toEqual(once);
+  });
+
+  it('applies a pure pin reorder among the slots of the pins the person saw', () => {
+    const patch = diffPreferences(
+      { ...base, pinning: { left: ['score', 'qty'], right: [] } },
+      { ...base, pinning: { left: ['qty', 'score'], right: [] } },
+    );
+    expect(patch).not.toBeNull();
+    const once = applyEdit({ ...base, pinning: { left: ['score', 'other', 'qty'], right: [] } }, patch!);
+    expect(once.pinning.left).toEqual(['qty', 'other', 'score']);
+    expect(applyEdit(once, patch!)).toEqual(once);
   });
 
   it('replaces column order and groups as a whole when changed, and clears groups on null', () => {

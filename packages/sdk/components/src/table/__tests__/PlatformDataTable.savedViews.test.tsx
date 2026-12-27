@@ -1,13 +1,16 @@
+import { createHash } from 'node:crypto';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type MenuView, type StoredColumnGroups } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider, useSavedViewSupport } from '@ap/kernel';
+import { groupId, spaceId, type JsonValue, type MenuView, type StoredColumnGroups } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController, useSavedViewSupport, type PreferenceController } from '@ap/kernel';
 import { useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSpace } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '../../testing';
 import { PlatformDataTable } from '../PlatformDataTable';
 import { columnGroupBasis } from '../columnGroups';
+import { useSavedTableState } from '../SavedTableState';
+import { useColumnPreferences } from '../useColumnPreferences';
 import userEvent from '@testing-library/user-event';
 
 const columns = [{ id: 'a', header: 'A' }, { id: 'b', header: 'B' }];
@@ -176,4 +179,86 @@ it('SavedViewPreview shows proposal groups in a read-only opening without touchi
   expect(screen.getByRole('columnheader', { name: 'ProposalGroup' })).toBeTruthy();
   expect(screen.queryByRole('columnheader', { name: 'Known' })).toBeNull();
   expect(write).not.toHaveBeenCalled();
+});
+
+it('row 18: resizing in an open view keeps its groups on screen and the other window’s groups in personal storage', async () => {
+  const hash = `columns:h1_${createHash('sha256').update('raw').digest('hex')}`;
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_name, data) =>
+    new Uint8Array(createHash('sha256').update(data as Uint8Array).digest()).buffer);
+  const viewGroups = { basis, items: [{ id: 'u:view', label: 'View Only', members: ['a', 'b'] }] };
+  let values: Record<string, JsonValue> = {};
+  const answer = () => ({ outcome: 'ok' as const, data: { values, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' });
+  const adapter = () => testAdapter({
+    readPreferences: async () => answer(),
+    patchPreferences: async patch => { values = { ...values, ...patch.set }; return answer(); },
+  });
+  const store = createFakeSavedViewStore([testSavedView({ id: 'v', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, context: {}, page: [], chartOptions: {}, layout: null, panels: null, tables: { raw: { groups: viewGroups } } })]);
+  let a!: ReturnType<typeof useColumnPreferences>;
+  let b!: ReturnType<typeof useColumnPreferences>;
+  let controller!: PreferenceController & { refresh(): void };
+  const viewColumns = [...columns, { id: 'c', header: 'C' }];
+  function A() {
+    a = useColumnPreferences('raw');
+    controller = usePreferenceController() as typeof controller;
+    useSavedViewSupport(support);
+    views = useSavedViews();
+    const view = useSavedTableState({ preferenceKey: 'raw', columns: viewColumns, declared: undefined, groups: a.preferences.groups, ready: a.groupsReady, edit: a.groupsEdit, active: true });
+    return <output>{view.shown.groups?.items[0]?.label}</output>;
+  }
+  function B() { b = useColumnPreferences('raw'); return null; }
+  render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter()} savedViews={store}><A /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter()}><B /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(a.groupsReady && b.groupsReady && views.status === 'ready').toBe(true));
+  await act(async () => { await views.select('v'); });
+  expect(screen.getByText('View Only')).toBeTruthy();
+  act(() => a.onColumnSizingChange({ c: 140 }));
+  await waitFor(() => expect(values[hash]).toMatchObject({ sizing: { c: 140 } }));
+  await act(async () => { b.onColumnGroupsChange(() => ({ groups }), 'now'); });
+  await waitFor(() => expect(values[hash]).toMatchObject({ groups }));
+  await act(async () => { controller.refresh(); });
+  act(() => a.onColumnSizingChange({ c: 170 }));
+  await waitFor(() => expect(values[hash]).toMatchObject({ sizing: { c: 170 } }));
+  expect(a.preferences.sizing).toEqual({ c: 170 });
+  expect(screen.getByText('View Only')).toBeTruthy();
+  expect(values[hash]).toMatchObject({ groups });
+});
+
+it.each(['menu', 'other control', 'rename editor', 'member editor'] as const)('V5: a group removed by another window preserves focus ownership on the %s', async focused => {
+  const hash = `columns:h1_${createHash('sha256').update('raw').digest('hex')}`;
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_name, data) =>
+    new Uint8Array(createHash('sha256').update(data as Uint8Array).digest()).buffer);
+  let values: Record<string, JsonValue> = { [hash]: { groups } };
+  const answer = () => ({ outcome: 'ok' as const, data: { values, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' });
+  const adapter = () => testAdapter({
+    readPreferences: async () => answer(),
+    patchPreferences: async patch => { values = { ...values, ...patch.set }; return answer(); },
+  });
+  let controller!: PreferenceController & { refresh(): void };
+  let b!: ReturnType<typeof useColumnPreferences>;
+  function A() {
+    controller = usePreferenceController() as typeof controller;
+    return <Probe enabled />;
+  }
+  function B() { b = useColumnPreferences('raw'); return null; }
+  render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter()}><A /></PlatformProvider></I18nProvider>);
+  render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter()}><B /></PlatformProvider></I18nProvider>);
+  await screen.findByRole('columnheader', { name: 'Known' });
+  await waitFor(() => expect(b.groupsReady).toBe(true));
+  await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+  const menu = screen.getByRole('button', { name: 'Known 메뉴' });
+  const other = screen.getByRole('button', { name: '기본값으로' });
+  let initial = focused === 'menu' ? menu : other;
+  if (focused === 'rename editor' || focused === 'member editor') {
+    await userEvent.click(menu);
+    await userEvent.click(screen.getByRole('menuitem', { name: focused === 'rename editor' ? '이름 바꾸기' : '열 넣고 빼기' }));
+    initial = screen.getByRole('textbox', { name: '묶음 이름' });
+  }
+  act(() => initial.focus());
+  expect(document.activeElement).toBe(initial);
+  await act(async () => b.onColumnGroupsChange(() => ({ groups: { basis, items: [] } }), 'now'));
+  expect(values[hash]).toMatchObject({ groups: { basis, items: [] } });
+  await act(async () => controller.refresh());
+  expect(screen.queryByRole('button', { name: 'Known 메뉴' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '묶음 이름' })).toBeNull();
+  expect(document.activeElement).toBe(focused === 'other control' ? other : screen.getByRole('button', { name: '묶음 만들기' }));
 });

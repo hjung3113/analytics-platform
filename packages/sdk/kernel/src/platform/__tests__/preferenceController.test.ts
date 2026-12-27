@@ -534,3 +534,33 @@ describe('intent order during a delayed refresh (C5)', () => {
     } finally { release(); active.stop(); }
   });
 });
+
+
+it('V1: a return after queueing and before dispatch guards the table edit', async () => {
+  const hash = `columns:h1_${await fakeSha('raw')}`;
+  const f = fixture({ importedAt: '2026-10-01T00:00:00Z', server: { [hash]: { width: 100 } } });
+  const c = make(f);
+  c.start();
+  await flushAll();
+  let release!: () => void;
+  f.gate.read = new Promise(resolve => { release = resolve; });
+  try {
+    const unsubscribe = c.subscribe(() => {
+      if ((c.get(hash) as { width: number }).width !== 180) return;
+      unsubscribe();
+      queueMicrotask(c.refresh);
+    });
+    c.updateTable?.('raw', value => ({ ...value as object, width: 180 }));
+    await flushAll();
+    expect(c.get(hash)).toEqual({ width: 180 });
+    expect(f.calls).toEqual(['read', 'read']);
+    expect(f.patches).toEqual([]);
+    release();
+    await flushAll();
+    expect(f.server()[hash]).toEqual({ width: 180 });
+    expect(f.patches).toHaveLength(1);
+  } finally {
+    release();
+    c.stop();
+  }
+});
