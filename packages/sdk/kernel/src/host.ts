@@ -36,6 +36,7 @@ export { ScreenContentLoading } from './saved-view/useSavedViews';
 export { useSavedViews, type SaveInput, type SavedViews, type SelectOutcome, type Unsupported, type ViewState } from './saved-view';
 export { type LeaveRequest } from './platform/navigationGuard';
 export { type ScopeSelectorRequest } from './scope/scopeSelectorRequest';
+export { useConfirmedSelections, type ConfirmedSelectionsResult, type SelectionConfirmation, type SelectionConfirmStatus } from './scope/selection-ports';
 export { useCustomGroupList, type CustomGroupList } from './saved-view/useCustomGroupList';
 export { useSavedViewTableState } from './saved-view/useSavedViewTableState';
 export { useHoldsPanels } from './saved-view/useSavedViewPanels';

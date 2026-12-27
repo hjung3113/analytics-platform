@@ -13,6 +13,14 @@ export type EquipmentSearchParams = { query?: string; pageSize?: number; enabled
 export type PortPageResult<T> = PortPageState<T> & { retry: () => void; loadMore: () => void };
 export type ResolvedSelectionParams = { enabled?: boolean; scopeId?: string };
 export type ResolvedSelectionResult = { status: PortStatus; byId: ReadonlyMap<string, 'ok' | 'forbidden' | 'not_found'>; summaries: ReadonlyMap<string, EquipmentSummary>; error: PortFailure | null; retry: () => void };
+export type SelectionConfirmStatus = 'ok' | 'checking' | 'unconfirmed' | 'failed';
+/** `retryable`: only on `failed`, when asking again can change the answer. */
+export type SelectionConfirmation = { readonly status: SelectionConfirmStatus; readonly confirmed: ReadonlySet<string>; readonly retryable?: boolean };
+export type ConfirmedSelectionsResult = {
+  readonly confirm: (ids: readonly string[]) => SelectionConfirmation;
+  readonly results: readonly SelectionConfirmation[];
+  readonly retry: () => void;
+};
 
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return [...new Set(value)].sort();
@@ -63,28 +71,87 @@ function gate(platform: ReturnType<typeof useHostPlatform>, scopeId: string, ena
   if (!scopeId || platform.contractError || platform.scope.status !== 'valid' || platform.scope.scopeId !== scopeId || platform.scope.validatedFor !== platform.session) return 'idle';
   return null;
 }
-function usePortPage<T>(port: string, input: unknown, enabled: boolean, error: PortFailure | null, send: (cursor: string | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor: string | null; total?: number }>, itemId: (item: T) => string): PortPageResult<T> {
+type PortPageRequest<T> = {
+  readonly key: string;
+  readonly enabled: boolean;
+  readonly error: PortFailure | null;
+  readonly send: (cursor: string | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor: string | null; total?: number }>;
+  readonly itemId: (item: T) => string;
+};
+const EMPTY_PORT_STATES: readonly PortPageState<never>[] = [];
+const EMPTY_CONFIRMED: ReadonlySet<string> = new Set();
+const OK_EMPTY: SelectionConfirmation = { status: 'ok', confirmed: EMPTY_CONFIRMED };
+const CHECKING_EMPTY: SelectionConfirmation = { status: 'checking', confirmed: EMPTY_CONFIRMED };
+const UNCONFIRMED_EMPTY: SelectionConfirmation = { status: 'unconfirmed', confirmed: EMPTY_CONFIRMED };
+const FAILED_EMPTY: SelectionConfirmation = { status: 'failed', confirmed: EMPTY_CONFIRMED };
+const FAILED_RETRYABLE: SelectionConfirmation = { ...FAILED_EMPTY, retryable: true };
+/** A list holds up to `CUSTOM_GROUP_FIXED_MAX` IDs and is asked for several times a render, so its key is made once per array. */
+const listKeyCache = new WeakMap<readonly string[], string>();
+/** The same for the same IDs in any order; empty for no ID. */
+function listKeyOf(ids: readonly string[]): string {
+  if (!ids.length) return '';
+  const known = listKeyCache.get(ids);
+  if (known !== undefined) return known;
+  const key = JSON.stringify([...new Set(ids)].sort());
+  listKeyCache.set(ids, key);
+  return key;
+}
+
+function usePortPages<T>(requests: readonly PortPageRequest<T>[]) {
   const { paneId } = useHostPlatform();
   const cache = useSelectionPortCache();
   const owner = paneId === null ? 'main' : `pane:${paneId}`;
-  const key = JSON.stringify([port, canonical(input)]);
+  const sig = JSON.stringify(requests.map(r => [r.key, r.enabled, r.error ? [r.error.code, r.error.message, r.error.retryable] : null]));
   // Parsing the canonical key gives effects stable closures without render-time ref writes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- `send` and `itemId` are fresh closures each render; the canonical `key` is what identifies the work, so depending on them would rebuild it every render
-  const work = useMemo(() => ({ send, itemId, active: false }), [cache, owner, key]);
+  const work = useMemo(() => ({
+    items: requests.map(r => ({ ...r, errorState: r.error ? ({ ...idlePage, status: 'error' as const, error: r.error }) : null })),
+    active: false,
+    last: null as readonly PortPageState<T>[] | null,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `send` and `itemId` are fresh closures each render; the canonical `sig` identifies the work
+  }), [cache, owner, sig]);
   const subscribe = useCallback((listener: () => void) => {
-    if (!enabled || error) return noop;
     work.active = true;
-    const unsubscribe = cache.ensure(owner, key, work.send, work.itemId).subscribe(listener);
-    return () => { work.active = false; unsubscribe(); };
-  }, [cache, owner, key, enabled, error, work]);
-  const snapshot = useCallback(() => enabled && !error ? cache.read<T>(owner, key)?.snapshot() ?? idlePage : idlePage, [cache, owner, key, enabled, error]);
-  const state = useSyncExternalStore(subscribe, snapshot, snapshot);
+    const unsubscribes = work.items.flatMap(item =>
+      item.enabled && !item.error ? [cache.ensure(owner, item.key, item.send, item.itemId).subscribe(listener)] : [],
+    );
+    return () => { work.active = false; unsubscribes.forEach(fn => fn()); };
+  }, [cache, owner, work]);
+  const snapshot = useCallback((): readonly PortPageState<T>[] => {
+    if (!work.items.length) return EMPTY_PORT_STATES;
+    const next = work.items.map(item =>
+      item.errorState ?? (item.enabled ? cache.read<T>(owner, item.key)?.snapshot() ?? idlePage : idlePage),
+    );
+    if (work.last && work.last.length === next.length && work.last.every((state, index) => state === next[index])) {
+      return work.last;
+    }
+    work.last = next;
+    return next;
+  }, [cache, owner, work]);
+  const states = useSyncExternalStore(subscribe, snapshot, snapshot);
   useEffect(() => {
-    if (enabled && !error) cache.ensure(owner, key, work.send, work.itemId).start();
-  }, [cache, owner, key, enabled, error, work]);
-  const retry = useCallback(() => { if (work.active && enabled && !error) cache.read<T>(owner, key)?.retry(); }, [cache, owner, key, enabled, error, work]);
-  const loadMore = useCallback(() => { if (work.active && enabled && !error) cache.read<T>(owner, key)?.loadMore(); }, [cache, owner, key, enabled, error, work]);
-  return { ...(error ? { ...idlePage, status: 'error' as const, error } : state), retry, loadMore };
+    for (const item of work.items) {
+      if (item.enabled && !item.error) cache.ensure(owner, item.key, item.send, item.itemId).start();
+    }
+  }, [cache, owner, work]);
+  const retry = useCallback(() => {
+    if (!work.active) return;
+    for (const item of work.items) {
+      if (item.enabled && !item.error) cache.read<T>(owner, item.key)?.retry();
+    }
+  }, [cache, owner, work]);
+  const loadMore = useCallback(() => {
+    if (!work.active) return;
+    for (const item of work.items) {
+      if (item.enabled && !item.error) cache.read<T>(owner, item.key)?.loadMore();
+    }
+  }, [cache, owner, work]);
+  return { states, retry, loadMore };
+}
+
+function usePortPage<T>(port: string, input: unknown, enabled: boolean, error: PortFailure | null, send: (cursor: string | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor: string | null; total?: number }>, itemId: (item: T) => string): PortPageResult<T> {
+  const key = JSON.stringify([port, canonical(input)]);
+  const { states, retry, loadMore } = usePortPages<T>([{ key, enabled, error, send, itemId }]);
+  return { ...(states[0] ?? idlePage), retry, loadMore };
 }
 
 /** Reads preserved global values from the nearest screen; a complete override never merges with that screen. */
@@ -125,4 +192,42 @@ export function useResolvedSelection(ids: readonly string[], params: ResolvedSel
     if (item) { byId.set(id, item.status); if (item.status === 'ok') summaries.set(id, item.summary); }
   }
   return { status: result.status, byId, summaries, error: result.error, retry: result.retry };
+}
+
+/** Confirms any number of held equipment ID lists on the shared resolveSelection cache and gate (#4746). */
+export function useConfirmedSelections(lists: readonly (readonly string[])[], params: ResolvedSelectionParams = {}): ConfirmedSelectionsResult {
+  const platform = useHostPlatform();
+  const scopeId = params.scopeId ?? platform.global.scopeId ?? '';
+  const hasScope = scopeId.length > 0;
+  const readiness = gate(platform, scopeId, params.enabled);
+  const count = lists.length;
+  // A list key is JSON, so it holds no raw line break.
+  const listsSig = lists.map(listKeyOf).join('\n');
+  const distinct = useMemo(() => [...new Set(listsSig.split('\n'))].filter(listKey => listKey !== '').map(listKey => {
+    const input = { scopeId, ids: JSON.parse(listKey) as string[] };
+    return { listKey, input, key: JSON.stringify(['resolve', canonical(input)]) };
+  }), [listsSig, scopeId]);
+  const requests = distinct.map(({ input, key }): PortPageRequest<SelectionResolution> => ({
+    key,
+    enabled: hasScope && readiness !== 'idle',
+    error: readiness === 'idle' ? null : readiness ?? (input.ids.some(id => typeof id !== 'string' || !id.trim()) ? invalid : null),
+    send: async (_cursor, signal) => ({ ...await platform.adapter.resolveSelection(input, signal), nextCursor: null }),
+    itemId: item => item.id,
+  }));
+  const { states, retry } = usePortPages<SelectionResolution>(requests);
+  const waitingScope = hasScope && readiness === 'idle';
+  return useMemo(() => {
+    const fallback = hasScope ? CHECKING_EMPTY : UNCONFIRMED_EMPTY;
+    const byListKey = new Map(distinct.map(({ listKey, input: { ids } }, index): [string, SelectionConfirmation] => {
+      const state = states[index] ?? idlePage;
+      if (!hasScope || waitingScope) return [listKey, fallback];
+      if (state.status === 'error') return [listKey, state.error?.retryable ? FAILED_RETRYABLE : FAILED_EMPTY];
+      if (state.status !== 'ready') return [listKey, CHECKING_EMPTY];
+      const ok = new Set(state.items.flatMap(item => item.status === 'ok' ? [item.id] : []));
+      const confirmed = new Set(ids.filter(id => ok.has(id)));
+      return [listKey, { status: confirmed.size === ids.length ? 'ok' : 'unconfirmed', confirmed }];
+    }));
+    const byKey = (listKey: string) => listKey === '' ? OK_EMPTY : byListKey.get(listKey) ?? fallback;
+    return { confirm: (ids: readonly string[]) => byKey(listKeyOf(ids)), results: count ? listsSig.split('\n').map(byKey) : [], retry };
+  }, [states, distinct, listsSig, count, hasScope, waitingScope, retry]);
 }

@@ -770,4 +770,12 @@ export const COMPONENTS_MESSAGES = {
   workspacePanelHeldSource: { ko: '이 차트의 선택을 유지 중인 패널이 있습니다', en: 'A panel holds this chart’s selection' },
   workspacePanelFollow: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
   workspacePanelsUnreadable: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
+  workspacePanelHeldChecking: { ko: '유지한 설비를 확인하는 중입니다.', en: 'Checking the held equipment.' },
+  workspacePanelHeldUnconfirmed: { ko: '유지한 설비 가운데 지금 확인할 수 없는 것이 있어 표시하지 않습니다.', en: 'Some held equipment cannot be confirmed right now, so this panel is not shown.' },
+  workspacePanelHeldCheckFailed: { ko: '유지한 설비를 확인하지 못했습니다.', en: 'Could not confirm the held equipment.' },
+  workspacePanelRetryConfirm: { ko: '다시 확인', en: 'Check again' },
+  workspacePanelKeepConfirmed: { ko: '확인된 설비만 유지', en: 'Keep confirmed equipment only' },
+  workspacePanelSaveBlockedChecking: { ko: '유지한 설비를 확인하는 중이라 아직 저장할 수 없습니다.', en: 'Cannot save yet while checking the held equipment.' },
+  workspacePanelSaveBlockedUnconfirmed: { ko: '확인할 수 없는 설비를 유지하는 패널이 있어 저장할 수 없습니다. 따라가기로 바꾸거나 패널을 닫으세요.', en: 'Cannot save while a panel holds unconfirmed equipment. Switch it to follow or close the panel.' },
+  workspacePanelSaveBlockedCheckFailed: { ko: '유지한 설비를 확인하지 못해 저장할 수 없습니다. 다시 확인하세요.', en: 'Cannot save because the held equipment could not be confirmed. Check again.' },
 } satisfies Record<string, Text>;

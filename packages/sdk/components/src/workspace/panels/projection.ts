@@ -1,5 +1,6 @@
 import { panelOutputRef, PANEL_INSTANCES_MAX, type AnalysisSelection, type AnalysisSelectionUse, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput } from '@ap/contracts';
 import { followInput, resolveHeldInputs, type HeldAnalysisSelection } from '@ap/kernel';
+import { heldConfirmAction, heldConfirmationProblem, shownEntries, type HeldConfirmAction } from './heldConfirmation';
 import {
   apply, atDepth, atRole, bare, byUser, connected, declOf, familyOf, freeId, graphOf, isAway, isRecord, isReserved, isRole, itemOf, listFollows, modeOf, notReady, pinOwner, pinsOf,
   problemOf, provides, publish, publishing, roleSlot, ruleOf, slotOf, standIn, storedPanel, withSource, without,
@@ -19,7 +20,9 @@ export interface OpenPanel {
   readonly mode: 'follow' | 'hold' | null;
   readonly held: Readonly<Record<string, HeldAnalysisSelection>>;
   readonly item: string | null;
-  readonly problem: 'unreadable' | 'missing' | 'overflow' | null;
+  readonly problem: 'unreadable' | 'missing' | 'overflow' | 'checking' | 'unconfirmed' | 'checkFailed' | null;
+  /** The way out of a confirmation problem that would change something now. */
+  readonly confirmAction: HeldConfirmAction | null;
   readonly index: number;
   /** The second of two in one mode. */
   readonly numbered: boolean;
@@ -68,6 +71,8 @@ export interface PanelProjection {
   readonly away: readonly string[];
   readonly selection: PanelSelection;
   readonly graph: MenuViewPanels | null;
+  /** Raw graph before withholding unconfirmed holds; only for saving and comparison. Same object as `graph` when nothing is withheld. */
+  readonly stored: MenuViewPanels | null;
   readonly offers: { readonly chart: PanelRefusal | null; readonly panels: Readonly<Record<string, PanelOffer>> };
   readonly reveal: { readonly panelId: string; readonly seq: number } & RevealOptions | null;
   /** Pins of panels the opened view lists as missing, and the one replace that removes them. */
@@ -138,14 +143,15 @@ function fixedIn(rules: PanelSlotRules, entries: Entries, now: PanelNow, slot: s
 }
 /** What a settings drawer shows of the panel in `slot`, and what each of its choices stores. `null`: the rules keep no such panel. */
 export function settingsOf(rules: PanelSlotRules, state: PanelState, now: PanelNow, slot: string, { uses, read }: SettingsFacts): PanelSettings | null {
-  const { entries } = state;
+  const entries = shownEntries(rules, state.entries, now.confirm);
   const target = entries.find(entry => !isRecord(rules, entry) && slotOf(rules, entry.instance) === slot);
   const fixed = fixedIn(rules, entries, now, slot, target);
   if (fixed !== undefined) return { panel: bare(slot, fixed), connections: [] };
   if (!target) return null;
   const own = declOf(rules, target.instance), name = storedPanel(target.instance), declared = name === null ? {} : uses(name);
   const list = target.draft ? listFollows(rules, entries, entries, target, now) : entries;
-  const panel = list.find(({ instance }) => instance.id === target.instance.id)?.instance ?? target.instance, { inputs } = panel;
+  const panel = list.find(({ instance }) => instance.id === target.instance.id)?.instance ?? target.instance;
+  const { inputs } = panel;
   const { open } = openOf(rules, state, now);
   // An input that reads the page without a connection has a row only while it holds.
   const connectable = Object.entries(own?.inputs ?? {}).flatMap(([key, { none }]) => none === 'page' ? [] : [key]);
@@ -180,14 +186,16 @@ export function settingsOf(rules: PanelSlotRules, state: PanelState, now: PanelN
 
 /** The panels a screen draws and where, with the graph and the selection they read. */
 function openOf(rules: PanelSlotRules, state: PanelState, now: PanelNow) {
-  const { entries } = state;
+  // The only place that withholds: everything below but `stored` and the problem reads the shown entries.
+  const entries = shownEntries(rules, state.entries, now.confirm);
   const { declaration } = rules;
-  const { page, depth } = now;
-  const graph = graphOf(rules, state, now);
+  const { page, depth, confirm } = now;
+  const stored = graphOf(rules, state, now), graph = entries === state.entries ? stored : graphOf(rules, { ...state, entries }, now);
+  const raw = state.entries.map(({ instance }) => instance);
   const { live, hosts: _hosts, ...selection } = selectionOf(rules, entries, now);
   const instances = entries.map(({ instance }) => instance);
   const pins = pinsOf(rules, page);
-  const open = entries.flatMap((entry): OpenPanel[] => {
+  const open = entries.flatMap((entry, at): OpenPanel[] => {
     const { instance, by } = entry;
     const panel = declOf(rules, instance);
     const item = panel ? itemOf(panel, page) : null;
@@ -201,11 +209,15 @@ function openOf(rules: PanelSlotRules, state: PanelState, now: PanelNow) {
       || instances.some(({ inputs }) => inputs.some(input => input.mode === 'hold' && input.from.startsWith(`${instance.id}.`))));
     const pinned = panel !== undefined && pins.includes(panel.key);
     const written = graph?.instances.find(({ id }) => id === instance.id) ?? instance;
+    const baseProblem = panel?.beside !== undefined && index > 1 ? 'overflow' : problem;
+    const own = raw[at];
+    const unconfirmed = !baseProblem && confirm && own ? heldConfirmationProblem(rules, raw, own, confirm) : null;
     return [{
       slot, panel: panel?.key ?? storedPanel(instance), by, mode, item, index,
       instance: written, ...(!readsDeclared(rules, entry) && { reads: [...written.inputs.map(live), ...pageReads(rules, entry, now, selection)] }),
-      held: resolveHeldInputs(instance, instances).held,
-      problem: panel?.beside !== undefined && index > 1 ? 'overflow' : problem,
+      held: resolveHeldInputs(written, instances).held,
+      problem: baseProblem ?? unconfirmed,
+      confirmAction: unconfirmed && confirm && own ? heldConfirmAction(rules, raw, own, confirm) : null,
       numbered: index === 1 && mode !== null && mode === modes[0],
       pin: declaration.pins !== undefined && panel && !atRole(panel, depth) && pinOwner(panel, family) === entry ? { pinned } : null,
       closable: !named && !(declaration.closePinned === false && by === 'address' && pinned && item === null), followable: mode === 'hold',
@@ -217,7 +229,7 @@ function openOf(rules: PanelSlotRules, state: PanelState, now: PanelNow) {
     if (!instance || typeof role !== 'object') continue;
     open.unshift({
       slot: role.slot, panel: key, instance,
-      by: 'role', mode: 'follow', held: {}, item: itemOf(panel, page), problem: null, index: 0, numbered: false,
+      by: 'role', mode: 'follow', held: {}, item: itemOf(panel, page), problem: null, confirmAction: null, index: 0, numbered: false,
       pin: declaration.pins === undefined ? null : { pinned: pins.includes(key) }, closable: false, followable: false, hideable: true, reason: null,
     });
   }
@@ -225,18 +237,18 @@ function openOf(rules: PanelSlotRules, state: PanelState, now: PanelNow) {
     const { beside } = panel;
     if (beside === undefined || !standIn(rules, state, beside)) continue;
     open.push({
-      slot: beside, panel: panel.key, instance: bare(beside, panel.source), by: 'user', mode: null, held: {}, item: itemOf(panel, page), problem: 'unreadable',
+      slot: beside, panel: panel.key, instance: bare(beside, panel.source), by: 'user', mode: null, held: {}, item: itemOf(panel, page), problem: 'unreadable', confirmAction: null,
       index: 1, numbered: false, pin: null, closable: true, followable: true, hideable: true, reason: null,
     });
   }
-  return { open, graph, selection, pins };
+  return { open, graph, stored, selection, pins };
 }
 
 export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow): PanelProjection {
   const { entries, reveal } = state;
   const { declaration } = rules;
   const { page } = now;
-  const { open, graph, selection, pins } = openOf(rules, state, now);
+  const { open, graph, stored, selection, pins } = openOf(rules, state, now);
   const offer = (panel: Declared): PanelOffer => {
     const added = apply(rules, state, now, { kind: 'add', panel: panel.key });
     const family = familyOf(rules, entries, panel), modes = family.slice(0, panel.room).map(entry => modeOf(rules, entries, entry));
@@ -254,7 +266,7 @@ export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow)
   const missing = pins.filter(pin => !declaration.toleratedPins?.includes(pin) && open.some(({ panel, problem }) => problem === 'missing' && panel === pin));
   const [first] = reveal.queue;
   return {
-    open, graph, selection,
+    open, graph, stored, selection,
     away: [...entries.filter(entry => !isRecord(rules, entry) && isAway(declOf(rules, entry.instance), now)).map(({ instance }) => slotOf(rules, instance)),
       ...rules.panels.filter(panel => isAway(panel, now) && atRole(panel, now.depth)).map(roleSlot)],
     offers: {

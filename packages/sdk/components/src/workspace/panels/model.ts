@@ -3,6 +3,7 @@ import {
   type AnalysisSelection, type MenuViewPanels, type PanelInstance, type PanelInstanceInput, type PanelInstanceOutput,
 } from '@ap/contracts';
 import { followInput, followInstead, freePanelId, holdInput, holdsSelection, resolveHeldInputs, type HeldAnalysisSelection, type SavedViewPanelsOutcome, type UnsavedPanels } from '@ap/kernel';
+import type { SelectionConfirmation } from '@ap/kernel/host';
 import type { CapturedLayout } from '../layoutHandover';
 
 /**
@@ -88,6 +89,8 @@ export interface PanelNow {
   readonly hold?: Readonly<Record<string, AnalysisSelection | null>>;
   /** By stored panel name and input key, how the panel receives an input that does not say so itself. Left out: it filters. */
   readonly uses?: Readonly<Record<string, Readonly<Record<string, PanelInstanceInput['use']>>>>;
+  /** Whether the current session has confirmed a held equipment ID set. Absent: nobody asked and held values pass through. */
+  readonly confirm?: (ids: readonly string[]) => SelectionConfirmation;
 }
 interface InView { readonly panel: PanelInstance; readonly place: number }
 export interface PanelEntry {
@@ -768,7 +771,19 @@ export function apply(rules: PanelSlotRules, given: PanelState | null, now: Pane
     case 'edit': {
       const edited = entries.find(entry => entry.instance.id === event.instance.id && !isRecord(rules, entry));
       if (!edited) return { refused: 'unknown' };
-      const { instance, connections } = event;
+      const { instance: rawInstance, connections } = event;
+      // Restore withheld held values from state so editing a title, use or another connection never overwrites them with [].
+      const instance: PanelInstance = {
+        ...rawInstance,
+        inputs: rawInstance.inputs.map(input => {
+          if (input.mode !== 'hold' || input.value.shape !== 'set' || input.value.values.length > 0) return input;
+          const kept = edited.instance.inputs.find(
+            (other): other is Extract<PanelInstanceInput, { mode: 'hold' }> =>
+              other.key === input.key && other.mode === 'hold' && other.value.shape === 'set' && other.value.values.length > 0,
+          );
+          return kept ? { ...input, value: kept.value } : input;
+        }),
+      };
       const value = (inputs: PanelInstance['inputs'], key: string) => JSON.stringify(inputs.flatMap(input => input.key === key && input.mode === 'hold' ? [input.value] : []));
       const taken = instance.inputs.filter(({ key, mode }) => mode === 'hold' && value(instance.inputs, key) !== value(edited.instance.inputs, key)).map(({ key }) => key);
       const from = takenFrom(rules, entries, edited, declOf(rules, instance)?.inputs ?? {}, taken, now);
