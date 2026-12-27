@@ -9,6 +9,7 @@ import { applyCommand } from '../commands';
 import { automaticRows, layoutForDisplay } from '../rows';
 import { applyWorkspaceCommands, filterScopedPreferredSeen, openScope, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
+import { drawnAt } from './rowHeightLimits';
 
 const only = (process.env.A3548_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: string) => only.length === 0 || only.includes(id);
@@ -25,6 +26,7 @@ const UNIVERSE = ['main', 'tab', 'detail', 'peer', 'third', 'extra', 'low', 'x']
 
 type Decl = {
   peer: boolean; third: boolean; extra: boolean; low: boolean; split: boolean; stackPreset: boolean; returnSlot: boolean;
+  extraSplit?: boolean;
   prefs: Partial<Record<(typeof PREF_IDS)[number], number>>; minimum: number;
 };
 const members = (d: Decl) => ['detail', ...(d.peer ? ['peer'] : []), ...(d.third ? ['third'] : [])];
@@ -46,7 +48,10 @@ function specOf(d: Decl): WorkspaceSpec {
       { id: 'side', layout: { type: 'branch', dir: 'row', sizes: [1, 1], children: [g('main', 'tab'), shared] } },
     ] as never,
     below: d.low ? ['low'] : [],
-    panelSplits: d.split ? { x: { before: 'detail', share: 300_000 } } : {},
+    panelSplits: {
+      ...(d.split ? { x: { before: 'detail', share: 300_000 } } : {}),
+      ...(d.extraSplit ? { extra: { before: 'detail', share: 500_000 } } : {}),
+    },
     features: { panels: { peer: { popout: true }, extra: { popout: true, autoHide: true, dock: 'left' } }, ...(d.returnSlot ? { returnTo: 'slot' } : {}) },
     rowMinimum: node => minimumFor(panelsOf(node as Node), d),
     sharedRows: [{ id: 'details', panels: members(d) }],
@@ -62,7 +67,10 @@ const tracksOf = (node: Node): string[][] =>
   (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelsOf);
 const ownTracks = (tracks: string[][], d: Decl, recorded: string[] = []) => {
   const declared = [...members(d), ...recorded];
-  if (d.split && tracks.some(track => track.includes('detail'))) declared.push('x');
+  if (tracks.some(track => track.includes('detail'))) {
+    if (d.split) declared.push('x');
+    if (d.extra && d.extraSplit) declared.push('extra');
+  }
   return tracks.filter(track => track.some(id => declared.includes(id)));
 };
 const oneToOne = (own: string[][], before: string[][], after: string[][]) => own.every(track => {
@@ -169,6 +177,7 @@ type Px = number | 'bad' | undefined;
 type Stored = {
   variant: 'absent' | 'broken' | 'empty' | 'none' | 'pair' | 'single' | 'gone' | 'triple' | 'apart' | 'tabbed' | 'placed'; mode: 'stack' | 'fit';
   primaryPx: Px; secondPx: Px; thirdPx: Px; mem: number | undefined; seen: Partial<Record<'detail' | 'peer', number>>;
+  widthAndMark?: boolean;
 };
 function storedState(s: Stored): unknown {
   if (s.variant === 'absent') return undefined;
@@ -184,18 +193,21 @@ function storedState(s: Stored): unknown {
     : s.variant === 'apart' ? [[g('detail'), s.secondPx], [g('peer'), s.thirdPx]] : [];
   const rows = [{ node: g('main', 'tab'), ...px(s.primaryPx) }, ...lower.map(([node, value]) => ({ node, ...px(value) }))];
   const seen = Object.fromEntries(Object.entries(s.seen).filter(([, value]) => value !== undefined));
+  const widths = s.variant === 'gone' ? { detail: 500_000, gone: 500_000 }
+    : s.variant === 'placed' && s.widthAndMark ? { detail: 500_000, extra: 500_000 } : undefined;
+  const marked = s.variant === 'placed' ? ['extra'] : s.variant === 'gone' && s.widthAndMark ? ['gone'] : undefined;
   return {
     version: 2, preset: 'base',
     layout: s.mode === 'stack' ? { mode: 'stack', rows }
       : { mode: 'fit', root: rows.length === 1 ? rows[0]!.node : { type: 'branch', dir: 'column', sizes: rows.map(() => 1), children: rows.map(({ node }) => node) } },
-    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem, ...(s.variant === 'gone' ? { widths: { detail: 500_000, gone: 500_000 } } : {}) } } }),
-    ...(s.variant === 'placed' ? { memory: { marked: ['extra'] } } : {}),
+    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem, ...(widths ? { widths } : {}) } } }),
+    ...(marked ? { memory: { marked } } : {}),
     ...(Object.keys(seen).length ? { preferredSeen: seen } : {}),
   };
 }
 
 // ---- O2: an opening keeps every value that has a stored source, whatever the viewport or the measurement timing.
-function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string) {
+function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string, expected?: [string[], number][]) {
   const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] } } & Pick<WorkspaceState, 'sharedRows' | 'preferredSeen' | 'memory'>;
   const coldFirst = settle(read(input, d, null), d, v1);
   const baselineRows = rowsOf(coldFirst.state, d);
@@ -207,12 +219,19 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
   const arrivingTabs = ['tab', 'extra'].filter(id => !savedIds.includes(id));
   const recorded = Object.keys(saved?.sharedRows?.details?.widths ?? {})
     .filter(id => !catalog(d).includes(id) && !saved?.memory?.marked?.includes(id));
-  const priorRows = storedRows.map(({ node, px }) => ({ tracks: tracksOf(node), px }));
+  const priorRows = storedRows.map(({ node, px }) => {
+    const tracks = tracksOf(node);
+    return { tracks, own: ownTracks(tracks, d, recorded), px };
+  });
   for (const [opening, visible] of [
     [coldFirst, v1], [openSession(input, d, v1), v1],
     [settle(read(input, d, null), d, v2), v2], [openSession(input, d, v2), v2],
   ] as const) {
     const rows = rowsOf(opening.state, d);
+    if (expected) {
+      expect(rows.map(r => [r.panels, r.px]), label).toEqual(expected);
+      expect(drawnRows(opening, d, visible), label).toEqual(expected.map(([panels, px]) => drawnAt({ px, limit: () => visible }, minimumFor(panels, d), visible)));
+    }
     if (law('O2')) expect(rows.map(r => r.panels), `${label} membership`).toEqual(baselineRows.map(r => r.panels));
     if (!raise && storedRows.length && law('O2')) {
       expect(mem(opening.state), `${label} opening must not write memory`).toBe(remembered);
@@ -224,8 +243,11 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
         });
         const own = ownTracks(r.tracks, d);
         const shared = own.length === r.tracks.length;
-        const storedPx = validPx ? priorRows.find(({ tracks, px }) => px !== undefined
-          && oneToOne(own, r.tracks, tracks) && oneToOne(ownTracks(tracks, d, recorded), tracks, r.tracks))?.px : undefined;
+        const sibling = rows.some(other => other !== r && ownTracks(other.tracks, d).length === other.tracks.length);
+        const storedPx = validPx ? priorRows.find(prior => prior.px !== undefined && (
+          oneToOne(own, r.tracks, prior.tracks) && oneToOne(prior.own, prior.tracks, r.tracks)
+          || sibling && prior.own.some(track => track.some(id => r.panels.includes(id)))
+        ))?.px : undefined;
         // Sizing a row without a stored height still follows the initial placement.
         const initialShared = shared && r.tracks.every(track => track.filter(id => !arrivingTabs.includes(id)).length === 1);
         if (shared && remembered !== undefined && (storedPx !== undefined || overlapping.length || initialShared)) {
@@ -331,6 +353,7 @@ const stored: fc.Arbitrary<Stored> = fc.record({
   mode: fc.constantFrom('stack', 'stack', 'stack', 'fit'),
   primaryPx: px, secondPx: px, thirdPx: px, mem: fc.option(height, { nil: undefined }),
   seen: fc.record({ detail: fc.constantFrom(undefined, 480, 900), peer: fc.constantFrom(undefined, 480, 900) }),
+  widthAndMark: fc.boolean(),
 });
 const decl: fc.Arbitrary<Decl> = fc.record({
   peer: fc.boolean(), third: fc.boolean(), extra: fc.boolean(), low: fc.boolean(), split: fc.boolean(), stackPreset: fc.boolean(), returnSlot: fc.boolean(),
@@ -602,6 +625,42 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
 
 // ---- examples: every reported case, in the step format ---------------------------------------------------------
 const none: Decl = { peer: false, third: false, extra: false, low: false, split: false, stackPreset: false, returnSlot: false, prefs: {}, minimum: 200 };
+it('O2 R1: serialized standing shared rows keep their own heights when peer leaves', () => {
+  const bytes = JSON.stringify({
+    version: 2, preset: 'base',
+    layout: { mode: 'stack', rows: [
+      { node: g('main'), px: 480 },
+      { node: row(g('detail', 'tab'), g('peer')), px: 400 },
+      { node: g('third'), px: 650 },
+    ] },
+    sharedRows: { details: { height: 650, widths: { detail: 500_000, peer: 500_000 } } },
+    memory: { marked: ['third', 'tab'] },
+  });
+  checkOpening(JSON.parse(bytes), { ...none, third: true }, 900, 600, 'R1 standing rows', [
+    [['main'], 480], [['detail', 'tab'], 400], [['third'], 650],
+  ]);
+});
+
+it.each([
+  { label: 'R2 retained split hint without width', hint: true, width: false, marked: false, height: 400 },
+  { label: 'R2 retained split hint with width and mark', hint: true, width: true, marked: true, height: 400 },
+  { label: 'R2 retained split hint with unmarked width', hint: true, width: true, marked: false, height: 840 },
+  { label: 'R4 width and mark without a split hint', hint: false, width: true, marked: true, height: 400 },
+])('O2 $label', ({ label, hint, width, marked, height }) => {
+  const bytes = JSON.stringify({
+    version: 2, preset: 'base',
+    layout: { mode: 'stack', rows: [
+      { node: g('main'), px: 480 },
+      { node: row(g('extra'), g('detail', 'tab')), px: 400 },
+    ] },
+    sharedRows: { details: { height: 840, ...(width ? { widths: { detail: 500_000, extra: 500_000 } } : {}) } },
+    memory: { marked: marked ? ['tab', 'extra'] : ['tab'] },
+  });
+  checkOpening(JSON.parse(bytes), { ...none, extraSplit: hint }, 900, 600, label, [
+    [['main'], 480], [['detail', 'tab'], height],
+  ]);
+});
+
 const pair: Decl = { ...none, peer: true };
 const base: Stored = { variant: 'pair', mode: 'stack', primaryPx: 400, secondPx: 400, thirdPx: undefined, mem: 840, seen: {} };
 const one: Stored = { ...base, variant: 'single' };

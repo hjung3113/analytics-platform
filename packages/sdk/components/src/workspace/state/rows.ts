@@ -61,10 +61,14 @@ export function sharedDeclaration(node: FreeNode, declarations: readonly SharedR
 }
 
 /** One member per track holding a declared panel or a panel split from it. */
-function sharedTracks(node: FreeNode, declaration: SharedRow, placement: RowPlacement, recorded?: ReadonlySet<string>) {
+function sharedTracks(node: FreeNode, declaration: SharedRow, placement: RowPlacement,
+  opening?: { catalog: ReadonlySet<string>; recorded: ReadonlySet<string> },
+) {
   const tracks = (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelOrder);
-  const ids = tracks.flat();
-  const held = new Set(ids.filter(id => declaration.panels.includes(id) || recorded?.has(id)));
+  const panels = tracks.flat();
+  // Both declared members and split hints draw from the same eligible panels.
+  const ids = opening ? panels.filter(id => opening.catalog.has(id) || opening.recorded.has(id)) : panels;
+  const held = new Set(ids.filter(id => declaration.panels.includes(id) || opening?.recorded.has(id)));
   // Each pass adds the panels split from those already found.
   for (let size = 0; size !== held.size;) {
     size = held.size;
@@ -421,17 +425,17 @@ export function restoreSharedRowHeights(layout: Layout, state: WorkspaceState, c
   const heights = new Map<StackRow, number>();
   if (layout.mode !== 'stack' || previous.mode !== 'stack' || !state.sharedRows) return { layout, heights };
   const previousPlacement = before?.rowPlacement ?? spec;
-  const opening = !before?.rowPlacement && (origin === 'stored' || origin === 'opened');
+  const catalog = !before?.rowPlacement && (origin === 'stored' || origin === 'opened') ? new Set(spec.panelIds) : undefined;
   const memberships = (spec.sharedRows ?? []).map(declaration => {
     const saved = state.sharedRows?.[declaration.id];
     const prior = previousPlacement.sharedRows?.find(({ id }) => id === declaration.id);
     // Width memory identifies a track once sized as a shared member. A manual
     // placement can put an old member in a different row.
-    const recorded = opening ? new Set(Object.keys(saved?.widths ?? {}).filter(id =>
-      !spec.panelIds.includes(id) && !state.memory?.marked?.includes(id))) : undefined;
+    const opening = catalog && { catalog, recorded: new Set(Object.keys(saved?.widths ?? {}).filter(id =>
+      !catalog.has(id) && !state.memory?.marked?.includes(id))) };
     return {
       height: saved?.height,
-      old: prior && saved?.height !== undefined ? previous.rows.map(({ node }) => sharedTracks(node, prior, previousPlacement, recorded)) : [],
+      old: prior && saved?.height !== undefined ? previous.rows.map(({ node }) => sharedTracks(node, prior, previousPlacement, opening)) : [],
       current: layout.rows.map(({ node }) => sharedTracks(node, declaration, spec)),
     };
   });
@@ -456,7 +460,7 @@ export function restoreSharedRowHeights(layout: Layout, state: WorkspaceState, c
     const ids = own.flat();
     const stands = membership.old.some(old => old.own.some(track => overlaps(track, ids)));
     const otherStands = membership.current.some((tracks, at) => at !== index && tracks.complete);
-    if (!opening && stands && otherStands) return row;
+    if (stands && otherStands) return row;
     const unsized = { node: row.node };
     heights.set(unsized, membership.height);
     return unsized;
