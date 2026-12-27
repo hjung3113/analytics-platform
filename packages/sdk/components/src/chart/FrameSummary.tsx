@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'rea
 import { wallClockEpochMs } from '@ap/contracts';
 import type { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn } from '@ap/ui';
-import type { COMPONENTS_MESSAGES } from '../messages';
+import type { CHART_MESSAGES } from './messages';
 import { releaseFocusLater } from '../state/releaseFocusLater';
 import type { AnalysisChartFrameProps, ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { ChartOverflowPopover } from './analysisChartFrameParts';
@@ -47,7 +47,7 @@ function AnnotationList({ measured = false, inPopover, compactChrome, hasSelecti
   xType: NonNullable<AnalysisChartFrameProps['xType']>;
   priorResult: boolean;
   t: ReturnType<typeof useI18n>['t'];
-  m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+  m: ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
 }) {
   return <ul hidden={measured} {...(!inPopover && (measured || editor.pendingDelete === null) && fillPart('extra'))} className={cn(inPopover ? 'space-y-1 text-tiny text-text-secondary' : 'mt-2 space-y-0.5 border-t border-border-subtle pt-1.5 text-tiny text-text-secondary', !inPopover && compactChrome && hasSelection && editor.note === null && 'max-h-16 overflow-y-auto')}>
     {editor.annotations.map(a => <li key={a.id} className="tabular flex flex-wrap items-center gap-x-1"><span className="mr-1 inline-block size-2 rounded-xs bg-chart-series-3/60 align-middle" aria-hidden />{xType === 'time' && wallClockEpochMs(a.from) !== null && wallClockEpochMs(a.to) !== null ? `${a.from.replace('T', ' ').slice(0, 16)}–${a.to.replace('T', ' ').slice(0, 16)}` : `${a.from}–${a.to}`}: {a.text}
@@ -124,7 +124,7 @@ export function FrameSummary({
   omittedAnnotations: number;
   priorResult: boolean;
   t: ReturnType<typeof useI18n>['t'];
-  m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+  m: ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
 }) {
   const { note, closeEditor, annotations } = editor;
   const [notesPopoverOpen, setNotesPopoverOpen] = useState(false);

@@ -61,6 +61,7 @@ stage_static() {
 # Unified root typecheck/lint/test already cover package suites and production boundaries.
 # This stage contains only additional gates required by CI.
 stage_static_extra() {
+  unset NODE_OPTIONS # an inherited value such as --test-shard would leave tests out without a failure
   step node "$FEATURE_OPS/scripts/test-integration.test.mjs"
   step node "$FEATURE_OPS/scripts/release/release-identity.test.mjs"
   step node "$FEATURE_OPS/scripts/release/production-preflight.test.mjs"
@@ -80,7 +81,20 @@ stage_static_extra() {
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
   step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
-  step node --test "$FEATURE_OPS/scripts/backup/backup.test.mjs"
+  # One process a file, as many at a time as this process has CPUs: in one file these tests run one after another (#4905).
+  step node --test --test-concurrency="$(node -p 'os.availableParallelism()')" \
+    "$FEATURE_OPS/scripts/backup/backup.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/maintenance-lock.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/restore.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-settings-stops.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-settings.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-volume-moves.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-data-volumes.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-installed-images.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-ordering.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-pins-edge.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-pins.test.mjs" \
+    "$FEATURE_OPS/scripts/backup/upgrade-stopped-backend.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/preview-fixtures.test.mjs"
   step node --test "$FEATURE_OPS/conductor/scripts/app-preview.test.mjs"
   step node apps/platform-e2e/tests-real/database-safety.test.ts
