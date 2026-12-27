@@ -15,6 +15,7 @@ import type { Recent } from './types';
 import { useMyMenuPick, type MyMenuPick, type OpenMyMenu } from '../saved-view/my-menus';
 import { MainScreenSavedViews } from '../saved-view/useSavedViews';
 import type { EntryKey } from '../saved-view/entry-decision';
+import { dropSelectionsOf } from '../saved-view/selection-storage';
 import { createOriginProofs } from './return-origin';
 
 import { useMainAddress, type MainTraversal } from './main-address';
@@ -134,7 +135,9 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, [mainTabs, mainAddress, entryOf, tabMemory]);
   /** The shown screen's own, as of the call: opening a tab leaves it as its links do. */
   const departBy = useRef<MainScreenState['state']['departBy']>(next => ({ next }));
-  const { openRecords } = app.internal;
+  const { openRecords, savedViewSlots } = app.internal;
+  /** Every tab a list of this document had, per owner: one that is in the list no more was closed here, and a late answer can still write for it. */
+  const knownTabs = useRef(new Map<string, Set<string>>());
   const tabs = useMemo<MainTabs | null>(() => {
     if (!mainTabs) return null;
     const keyOf = (tab: string) => mainAddress.screenKey(tabOwner, { stamp: { owner: tabOwner.id, tab, side: [] } });
@@ -155,13 +158,22 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         tabMemory.close(keyOf(tab));
         openRecords.close(tab);
       },
-      holdTabs: (open, closed) => { tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) }); },
+      holdTabs: (open, closed) => {
+        tabMemory.hold({ open: new Set(open.map(keyOf)), closed: new Set(closed.map(keyOf)) });
+        if (!isCurrentGeneration()) return;
+        // The list can be a step behind the entry, so the shown tab counts too.
+        const tabs = new Set([...open, ...closed, mainAddress.shownTab(tabOwner)]);
+        const known = new Set([...knownTabs.current.get(tabOwner.id) ?? [], ...tabs]);
+        knownTabs.current.set(tabOwner.id, known);
+        dropSelectionsOf(tabOwner.userId, new Set([...known].filter(tab => !tabs.has(tab))));
+        savedViewSlots.keepTabs(new Set([...tabs].map(keyOf)));
+      },
       unsavedWork: tabMemory.unsaved,
       writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
         ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
       }),
     };
-  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords]);
+  }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords, savedViewSlots]);
   const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);
   const draftStore = useCallback(() => drafts.of(screenKey()), [drafts, screenKey]);
   const draftView = useMemo(() => drafts.view(() => screenKey()), [drafts, screenKey]);

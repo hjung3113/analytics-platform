@@ -67,7 +67,12 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   useLayoutEffect(() => { update(held => held && showTab(held, shown)); }, [shown, tabs, update]);
   const count = tabs?.board.sheets.length ?? 1;
   useLayoutEffect(() => { setSeveral(count > 1); }, [count, setSeveral]);
-  useLayoutEffect(() => { if (tabs) holdTabs(tabs.board.sheets.map(({ id }) => id), tabs.closed.map(({ sheet }) => sheet.id)); }, [tabs, holdTabs]);
+  useLayoutEffect(() => {
+    // The list as it is by now: the effects above can have changed it since this render, and a tab told here and missing later counts as closed.
+    let now = tabs;
+    update(held => (now = held), { save: false });
+    if (now) holdTabs(now.board.sheets.map(({ id }) => id), now.closed.map(({ sheet }) => sheet.id));
+  }, [tabs, update, holdTabs]);
 
   const active = tabs?.board.sheets.find(({ id }) => id === shown.tab);
   const share = active ? shareOf(active) : 50;

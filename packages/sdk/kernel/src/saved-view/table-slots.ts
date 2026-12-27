@@ -197,6 +197,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored);
     },
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
+    /** Whether a table, a panel or a reader of a screen is still on it. */
+    inUse: () => listeners.size > 0 || [...fields.values()].some(keys => keys.size > 0),
   };
 }
 /** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
@@ -209,5 +211,12 @@ export function createViewSlotStore(generation?: string | object) {
     let slots = screens.get(key);
     if (!slots) { slots = createScreenSlots(endedEdits); screens.set(key, slots); }
     return slots;
+  },
+  /** Drops the slots of screens whose tab (as `useTabKey` says) is not in `tabs`: nothing opens it again. A drawn screen keeps its own. */
+  keepTabs(tabs: ReadonlySet<string>) {
+    for (const [key, slots] of screens) {
+      const { 3: tab = '' } = JSON.parse(key) as readonly (string | null | undefined)[];
+      if (!tabs.has(tab ?? '') && !slots.inUse()) screens.delete(key);
+    }
   } };
 }
