@@ -325,12 +325,22 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
   const { rows: earlier } = before.layout;
   const raised = layout.rows.flatMap((row, index): StackRow[] => {
     const old = itemAt(earlier, index);
+    const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
+    const sharedHeight = shared === undefined ? undefined : before.sharedRows?.[shared]?.height;
     const preferred = newlyAsked(before, row.node, spec);
-    // A returning panel can already have answered its preference. Give the unsized holder the height the screen uses now.
-    const first = preferred === undefined && row.px !== undefined && rowPreferred(row.node, spec) !== undefined
-      && whole.rows.some(other => other.px === undefined && samePanels(other.node, row.node));
-    const asked = first ? row.px : preferred;
-    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(old, asked, earlier, ctx)];
+    // A returning panel can already have answered its preference. Carry the answer before any temporary row minimum.
+    const unsizedWhole = whole.rows.some(other => other.px === undefined && sharePanels(other.node, row.node));
+    const exactUnsizedWhole = unsizedWhole && whole.rows.some(other => other.px === undefined && samePanels(other.node, row.node));
+    const prior = unsizedWhole
+      ? (old.px === undefined ? sharedHeight : old.px > keepRowPx(0, row.node, spec) ? old.px : undefined)
+      : undefined;
+    const answer = preferred !== undefined ? Math.max(prior ?? 0, preferred)
+      : exactUnsizedWhole && row.px !== undefined && rowPreferred(row.node, spec) !== undefined
+        ? (sharedHeight ?? rowPreferred(row.node, spec))
+        : undefined;
+    const asked = answer === undefined ? undefined : Math.min(answer, MAX_STORED_ROW_PX);
+    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined
+      ? [] : [row.px === asked ? row : raiseRow(old, asked, earlier, ctx)];
   });
   const settled = waiting && ctx.viewport !== null ? layout.rows.filter((row, at) => {
     const old = earlier[at];
@@ -344,8 +354,7 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
   const raisedSize = (part: FreeNode, size: RowSize): RowSize => {
     const answer = raised.find(({ node }) => panelOrder(node).some(id => locate(part, id)));
     if (answer?.px === undefined || answer.px <= (size.px ?? 0)) return size;
-    // A row that has no height here gets the one it has on screen, which can be higher than the answer.
-    return sizeOf((size.px === undefined && layout.rows.find(({ node }) => samePanels(node, part))) || answer);
+    return sizeOf(answer);
   };
   const rows = whole.rows.map((row): StackRow => {
     const measured = row.px === undefined && settled.find(({ node }) => samePanels(node, row.node));

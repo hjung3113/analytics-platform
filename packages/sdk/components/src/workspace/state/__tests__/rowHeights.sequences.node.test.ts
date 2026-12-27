@@ -6,10 +6,10 @@ import { MAX_STORED_ROW_PX, layoutWithRowPx } from '../rows';
 import { wholeOf } from '../wholeLayout';
 import { expectedWaitingPx } from './rowHeightLimits';
 import { sameStored } from '../sameState';
-import { openScope } from '../scope';
+import { openScope, reconcileWorkspaceDeclaration, settleWaitingRows } from '../scope';
 import { serializePreference } from '../storage';
-import type { Command } from '../types';
-import { ctxOf, declare, dispatch, drawnHeights, enter, group, observe, open, rowsIn, split, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
+import type { Command, Ctx, WorkspaceSpec } from '../types';
+import { ctxOf, declare, dispatch, drawnHeights, enter, group, observe, open, rowsIn, specOf, split, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
 
 type Step =
   | { area: Area }
@@ -967,5 +967,111 @@ describe('FIX6-D: seed 8675309 and seed 57721 counterexamples', () => {
     const h0 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(null));
     const h1 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(303));
     expect(rowsIn(h0.state.wholeLayout).map(({ panels }) => panels)).toEqual(rowsIn(h1.state.wholeLayout).map(({ panels }) => panels));
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX11: one rule for waiting rows and answer before minimum, %s', (_, steps) => {
+  it('narrow reset after declaring a preference on a nonpreset row creates no edit and reopens in the same row order as a measured window', () => {
+    const seq: Step[] = [
+      { declare: { prefs: { main: 302 } } },
+      act({ type: 'reset' }),
+    ];
+    const narrowReset = run(steps, { shown: { low: true }, area: null }, seq);
+    const wideReset = run(steps, { shown: { low: true }, area: 301 }, seq);
+    expect(narrowReset.edited).toBe(wideReset.edited);
+    if (!steps) expect(narrowReset.edited).toBe(false);
+    expect(narrowReset.stored).toEqual([['main', 302], ['low', 360]]);
+    expect(wideReset.stored).toEqual([['main', 302], ['low', 360]]);
+
+    const afterReopen: Step[] = [...seq, { declare: { shown: { low: true, detail: true } } }, { open: 'A', area: 301 }];
+    const narrowReopened = run(steps, { shown: { low: true }, area: null }, afterReopen);
+    const wideReopened = run(steps, { shown: { low: true }, area: 301 }, afterReopen);
+    expect(rows(narrowReopened)).toEqual(rows(wideReopened));
+    if (!steps) expect(narrowReopened.stored.map(([id]) => id)).toEqual(['main', 'detail', 'low']);
+  });
+
+  it('narrow reset after declaring a preference follows a new default revision in the same row order as a measured window', () => {
+    const seq: Step[] = [
+      { declare: { prefs: { main: 302 } } },
+      act({ type: 'reset' }),
+      { declare: { shown: { low: true, detail: true }, revision: 1 }, area: 301 },
+    ];
+    const narrow = run(steps, { shown: { low: true }, area: null }, seq);
+    const wide = run(steps, { shown: { low: true }, area: 301 }, seq);
+    expect(narrow.edited).toBe(wide.edited);
+    if (!steps) expect(narrow.edited).toBe(false);
+    expect(rows(narrow)).toEqual(rows(wide));
+    if (!steps) expect(narrow.stored.map(([id]) => id)).toEqual(['main', 'detail', 'low']);
+  });
+
+  it('a panel split into a waiting row gives the changed row 360 at once instead of the preset share', () => {
+    const d0: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const stored = record([[upper, 302], [group('third'), undefined]], { preferredSeen: { main: 302 } });
+    const opening = openScope(ctxOf(d0, null), stored);
+    expect(rowsIn(opening.state.layout).map(({ px }) => px)).toEqual([302, undefined]);
+
+    const d1: Declared = { ...d0, shown: { third: true, extra: true } };
+    const spec1: WorkspaceSpec = {
+      ...specOf(d1),
+      panelSplits: { extra: { before: 'third', share: 500_000 } },
+    };
+    const declared = reconcileWorkspaceDeclaration(
+      { state: opening.state, opened: opening },
+      { followsDefault: false, seen: opening.state.layout, rowMinimum: specOf(d0).rowMinimum },
+      { spec: spec1, viewport: null },
+    );
+    expect(rowsIn(declared.state.layout).map(({ panels, px }) => [[...panels].sort(), px])).toEqual([
+      [['main', 'tab'], 302],
+      [['extra', 'third'], 360],
+    ]);
+
+    const measured = settleWaitingRows(declared, { spec: spec1, viewport: { visible: 600, fitBaseline: 860, oneRow: 300 } });
+    expect(rowsIn(measured.state.layout).map(({ panels, px }) => [[...panels].sort(), px])).toEqual([
+      [['main', 'tab'], 302],
+      [['extra', 'third'], 360],
+    ]);
+  });
+
+  it('a preset that becomes a single group gives an old waiting row its 360 fallback at once', () => {
+    const d0: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const stored = record([[upper, 302], [group('third'), undefined]], { preferredSeen: { main: 302 } });
+    const opening = openScope(ctxOf(d0, null), stored);
+    expect(rowsIn(opening.state.layout).map(({ px }) => px)).toEqual([302, undefined]);
+
+    const baseSpec = specOf(d0);
+    const singleGroupSpec: WorkspaceSpec = {
+      ...baseSpec,
+      presets: [{ id: 'base', layout: group('main', 'tab', 'third') }],
+      initialPreset: 'base',
+    };
+    const ctx1: Ctx = { spec: singleGroupSpec, viewport: null };
+    const declared = reconcileWorkspaceDeclaration(
+      { state: opening.state, opened: opening },
+      { followsDefault: false, seen: opening.state.layout, rowMinimum: baseSpec.rowMinimum },
+      ctx1,
+    );
+    expect(rowsIn(declared.state.layout).map(({ px }) => px)).toEqual([302, 360]);
+  });
+
+  it.runIf(steps)('a returning row carries its 300 answer into the whole layout, not a temporary 700 row minimum', () => {
+    const stored = record([[upper, 302]], {
+      sharedRows: { details: { height: 300 } },
+      preferredSeen: { main: 302, third: 300 },
+      wholeLayout: record([[upper, 302], [group('third'), undefined], [group('peer'), 420]]).layout,
+    });
+    const baseStart: Start = { shown: {}, prefs: { main: 302, third: 300 }, record: stored, area: null };
+    const duringHighMin = run(true, baseStart, [
+      { declare: { shown: { third: true }, prefs: { main: 302, third: 300 }, thirdMinimum: 700 } },
+    ]);
+    expect(duringHighMin.stored).toEqual([['main', 302], ['third', 700]]);
+    expect(rowsIn(duringHighMin.state.wholeLayout).map(({ px }) => px)).toEqual([302, 300, 420]);
+
+    const afterLowMin = run(true, baseStart, [
+      { declare: { shown: { third: true }, prefs: { main: 302, third: 300 }, thirdMinimum: 700 } },
+      { declare: { shown: {}, prefs: { main: 302, third: 300 }, thirdMinimum: 200 } },
+      { declare: { shown: { third: true }, prefs: { main: 302, third: 300 }, thirdMinimum: 200 }, area: 600 },
+    ]);
+    expect(rows(afterLowMin)).toEqual({ stored: [['main', 302], ['third', 300]], drawn: [302, 300] });
+    expect(rowsIn(afterLowMin.state.wholeLayout).map(({ px }) => px)).toEqual([302, 300, 420]);
   });
 });

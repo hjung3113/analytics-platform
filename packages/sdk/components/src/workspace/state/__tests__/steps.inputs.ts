@@ -4,7 +4,7 @@ import { itemAt } from '../../../itemAt';
 import { removePanels, type Target } from '../../../dock/engine/edit';
 import { locatePanel, nodeAt, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
-import { readWorkspace } from '../read';
+import { restoreWorkspace } from '../read';
 import type { Command, Ctx, WorkspaceState } from '../types';
 
 export const group = (...panels: string[]) => ({ type: 'group' as const, panels, active: itemAt(panels, 0) });
@@ -18,7 +18,7 @@ export const nodesOf = (layout: Layout): FreeNode[] => layout.mode === 'fit' ? [
 export const panelsOf = (layout: Layout) => nodesOf(layout).flatMap(panelOrder);
 export const stage = (state: WorkspaceState, ctx: Ctx) => applyCommand(state, { type: 'stage' }, ctx);
 /** Stored and read again, as another mount does. */
-export const reload = (state: WorkspaceState, ctx: Ctx) => readWorkspace(JSON.parse(JSON.stringify(state)), ctx.spec, ctx);
+export const reload = (state: WorkspaceState, ctx: Ctx) => restoreWorkspace(JSON.parse(JSON.stringify(state)), ctx, 'opened').state;
 /** The step `ctx` with a reload on the way, from whatever step `state` was stored at. */
 export const visit = (state: WorkspaceState, ctx: Ctx) => reload(stage(state, ctx), ctx);
 

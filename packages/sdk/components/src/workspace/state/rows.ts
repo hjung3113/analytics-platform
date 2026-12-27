@@ -325,7 +325,7 @@ export function allocateStackRows(
       if ((origin === 'stored' || origin === 'opened') && sharedHeight !== undefined) height = sharedHeight;
       else if (!answers || automatic) return row;
       else {
-        const waits = waitsForShare(row);
+        const waits = weights !== undefined && waitsForShare(row);
         height = sharedHeight ?? asked ?? (entering || waits ? allocations[index] : undefined) ?? (unmeasured && waits ? undefined : NEW_ROW_HEIGHT);
       }
       if (height === undefined) return row;

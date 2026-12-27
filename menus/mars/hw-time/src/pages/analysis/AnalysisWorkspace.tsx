@@ -949,6 +949,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
   const badges = [first && getAnalysisSelectionFilterBadge(first.filter, firstLevel, data => data.rows.length),
     second && getAnalysisSelectionFilterBadge(second.filter, secondLevel, data => data.rows.length)];
   const heldBadge = ({ held, problem }: OpenPanel) => {
+    if (problem === 'checking' || problem === 'unconfirmed' || problem === 'checkFailed') return undefined;
     const unread = problem !== null, selection = held[MOTION_EQUIPMENT_KEY]?.selection;
     const count = !unread && selection?.shape === 'set' ? selection.values.length : 0;
     const text = unread ? HW_TIME_WORKSPACE_MESSAGES.heldRejected : HW_TIME_WORKSPACE_MESSAGES.heldPanel;
@@ -1224,6 +1225,7 @@ function Workspace(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotions' | 
     panels, away: panels.open.filter(isAway).map(({ slot }) => slot),
     bodies: Object.fromEntries(catalog.map(item => [item.id, (open: OpenPanel) => freshBody(catalogBody(item, open))])) as Record<CatalogId, (open: OpenPanel) => WorkspaceRole>,
     reason: (open: OpenPanel, sentence: string) => {
+      if (open.problem === 'checking' || open.problem === 'unconfirmed' || open.problem === 'checkFailed') return undefined;
       const item = itemOf(open);
       if (item && open.problem !== 'overflow') return fresh(drawCatalogPanel(item, open));
       const own = open.problem === 'overflow' ? workspaceText('samePanelMax', { max: SAME_PANEL_MAX }) : open.panel !== null && workspaceText('missingPanel', { id: open.panel });

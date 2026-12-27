@@ -35,9 +35,14 @@ export const CONDITION_MESSAGES = {
   targetGroupSubmit: { ko: '저장', en: 'Save' },
   targetGroupSaving: { ko: '저장 중…', en: 'Saving…' },
   targetGroupSaveFailed: { ko: '커스텀 조회 그룹을 저장하지 못했습니다.', en: 'Could not save the custom query group.' },
+  targetGroupSaveUnknown: { ko: '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.', en: 'Could not confirm whether it was saved. Your input is kept; try again.' },
+  targetGroupShareFailed: { ko: '그룹은 저장했지만 공유 대상은 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요.', en: 'Saved the group but could not change who can see it. Try again shortly.' },
+  targetGroupShareUnknown: { ko: '그룹은 저장했지만 공유 대상이 바뀌었는지 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.', en: 'Saved the group but could not confirm who can see it now. Try again shortly.' },
   targetGroupSharePrivate: { ko: '나만', en: 'Only me' },
   targetGroupShareGroup: { ko: '공유 그룹 · {name}', en: 'Share with {name}' },
   targetGroupSaved: { ko: '그룹을 저장했습니다.', en: 'Group saved.' },
+  targetGroupListStale: { ko: '커스텀 조회 그룹을 다시 읽지 못해 이전 목록을 보여 줍니다.', en: 'Could not refresh custom query groups; showing the previous list.' },
+  targetGroupListError: { ko: '커스텀 조회 그룹을 불러오지 못했습니다.', en: 'Could not load custom query groups.' },
   targetAsOfNote: { ko: '대수는 지금 소속 기준이며 최종 결과는 서버가 그 시점 소속으로 판정합니다.', en: 'Counts use current membership; the server judges historical membership for the final result.' },
 
   // Context bar
