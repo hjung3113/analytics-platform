@@ -8,19 +8,19 @@ import { TIMELINE_NO_ROW, type TimelineChunk, type TimelinePlacement } from './t
 /** Per-chunk integer columns describing each bar's kind and optional member list. */
 export type TimelineColumns = {
   /** One kind number per bar. */
-  kind: Uint16Array;
+  readonly kind: Uint16Array;
   /** Compressed sparse list of member numbers: bar `i` has members `id[at[i]] … id[at[i + 1] - 1]`. */
-  members?: { at: Uint32Array; id: Uint32Array };
+  readonly members?: { at: Uint32Array; id: Uint32Array };
 };
 
 /** Mapping from kind or member numbers to row numbers (`< TIMELINE_NO_ROW`, or `TIMELINE_NO_ROW` for unplaced). */
 export type TimelineRowBasis = {
   /** Whether to place bars by their `kind` column (short form) or `members` list (list form). */
-  by: 'kind' | 'member';
+  readonly by: 'kind' | 'member';
   /** Lookup table from kind or member number to row number or `TIMELINE_NO_ROW`. */
-  rowOf: Uint32Array;
+  readonly rowOf: Uint32Array;
   /** Total number of rows; valid row numbers are `0 .. rowCount - 1` (and below `TIMELINE_NO_ROW`). */
-  rowCount: number;
+  readonly rowCount: number;
 };
 
 /** Per-row aggregation totals for a half-open range `[from, to)`, indexed by row number. */
@@ -401,7 +401,7 @@ function scanBars(
  * for non-carried bars. A carried bar belongs to its start chunk when that is given, else to the first chunk that carries it,
  * even while that chunk has no columns yet. Returns zeros when `from >= to`, before the chunks are
  * looked at. Otherwise throws when a chunk window is empty or two of them overlap.
- * Do not mutate the arrays of a chunk, its columns, or a basis after passing them; keep the same objects between calls
+ * Do not change a chunk, its columns or a basis, nor their arrays, after passing them; keep the same objects between calls
  * (a new object is computed again).
  */
 export function sumTimelineRange(

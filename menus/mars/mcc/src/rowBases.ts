@@ -71,10 +71,6 @@ export function mccRowBasis(
   id: MccRowBasisId,
   source: { modules: readonly MccModule[]; kinds: readonly MccKind[]; wafers: readonly MccWafer[] },
 ): { rows: TimelineRows['rows']; basis: TimelineRowBasis } {
-  if (id === 'wafer') {
-    return buildWaferBasis(source.wafers);
-  }
-
   const moduleById = new Map<string, ModuleEntry>();
   const typeOrder = new Map<string, number>();
 
@@ -87,6 +83,18 @@ export function mccRowBasis(
     if (!typeOrder.has(mod.type)) {
       typeOrder.set(mod.type, typeOrder.size);
     }
+  }
+
+  if (id === 'wafer') {
+    // The wafer rows do not read the kinds, but a broken answer is refused on every basis alike.
+    for (const kind of source.kinds) {
+      requireModule(moduleById, kind.moduleId);
+      if (kind.route) {
+        requireModule(moduleById, kind.route.fromId);
+        requireModule(moduleById, kind.route.toId);
+      }
+    }
+    return buildWaferBasis(source.wafers);
   }
 
   const draftById = new Map<string, KindRowDraft>();

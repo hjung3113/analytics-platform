@@ -255,6 +255,19 @@ describe('mccRowBasis', () => {
     },
   );
 
+  it('orders destinations by Module and Motions that compare equal by code unit, whatever the order of kinds', () => {
+    const kinds: MccKind[] = [
+      { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-ll1' } },
+      { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-vtm', toId: 'm-pm1' } },
+      { moduleId: 'm-vtm', motion: 'Step 2' },
+      { moduleId: 'm-vtm', motion: 'Step 02' },
+    ];
+    for (const given of [kinds, [...kinds].reverse()]) {
+      expect(mccRowBasis('module-motion', { modules: MODULES, kinds: given, wafers: [] }).rows.map(r => r.label))
+        .toEqual(['VTM Get (VTM - PM1)', 'VTM Get (VTM - LL1)', 'VTM Step 02', 'VTM Step 2']);
+    }
+  });
+
   it.each<{ label: string; basisId: MccRowBasisId; kind: MccKind; missingId: string }>([
     {
       label: 'unknown kind moduleId in module-motion',
@@ -267,6 +280,12 @@ describe('mccRowBasis', () => {
       basisId: 'type-motion',
       kind: { moduleId: 'm-vtm', motion: 'Get', route: { fromId: 'm-bad-from', toId: 'm-pm1' } },
       missingId: 'm-bad-from',
+    },
+    {
+      label: 'unknown kind moduleId in wafer',
+      basisId: 'wafer',
+      kind: { moduleId: 'm-missing', motion: 'Purge' },
+      missingId: 'm-missing',
     },
     {
       label: 'unknown route toId in module',

@@ -610,6 +610,13 @@ describe('sumTimelineRange named cases (#4934)', () => {
     }
   });
 
+  it('sums again when only the columns are a new object', () => {
+    const { chunk, columns } = makeChunk('c0', 0, 100, [{ id: 'a', start: 10, end: 40, kind: 0, members: [0] }], 0);
+    const sum = (cols: TimelineColumns) => [...sumTimelineRange([chunk], new Map([['c0', cols]]), kindBasis, [0, 100]).ms];
+    expect(sum(columns)).toEqual([30, 0]);
+    expect(sum({ ...columns, kind: Uint16Array.from([1]) })).toEqual([0, 30]);
+  });
+
   it('uses kept totals on a second call without reading start of a chunk wholly inside', () => {
     const c0 = makeChunk(
       'c0',
