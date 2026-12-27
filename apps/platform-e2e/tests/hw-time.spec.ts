@@ -1150,7 +1150,7 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
 });
 
 test.describe('HW Time compact workspace front tab (#4754)', () => {
-  test('keeps «현재 단계» and its «원본 행» drawer open when the compact arrangement changes beside another screen (#4754 A)', async ({ page }) => {
+  test('keeps «현재 단계» and its «원본 행» drawer open when the compact arrangement changes beside another screen (#4754 A)', async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     await signInAs(page, 'engineer');
     await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25&motionEquipment=PHOTO0105`);
@@ -1179,6 +1179,7 @@ test.describe('HW Time compact workspace front tab (#4754)', () => {
     // «현재 단계» stays in front and its «원본 행» drawer stays open.
     await expect(currentTab).toHaveAttribute('aria-selected', 'true');
     await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-open');
 
     // Remove the raw table: compact layout switches back (`trendInTab` true -> false).
     await rawTableTab.click();
@@ -1187,9 +1188,10 @@ test.describe('HW Time compact workspace front tab (#4754)', () => {
     await expect(rawTableTab).toHaveCount(0);
     await expect(currentTab).toHaveAttribute('aria-selected', 'true');
     await expect(rawRowsDrawer).toBeVisible();
+    await evidence(page, testInfo, 'compact-front-after-raw-table-remove');
   });
 
-  test('keeps «앞 단계» in front in the side screen after switching to another main tab and returning (#4754 B)', async ({ page }) => {
+  test('keeps «앞 단계» in front in the side screen after switching to another main tab and returning (#4754 B)', async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
@@ -1225,5 +1227,6 @@ test.describe('HW Time compact workspace front tab (#4754)', () => {
     await strip.getByRole('tab', { name: /^HW Time/ }).click();
     await expect(sideWorkspace).toBeVisible();
     await expect(sideWorkspace.getByRole('tab', { name: '앞 단계', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await evidence(page, testInfo, 'compact-front-side-after-tab-return');
   });
 });

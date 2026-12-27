@@ -180,4 +180,61 @@ describe('useTabDisplay live tab isolation (#4754)', () => {
     await settle(() => {});
     expect(slots.main!.value).toBeUndefined();
   });
+
+  it('C4: refuses a late write from a closed tab owner even after reopening the same tab id, and from a replaced screen', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let host: ReturnType<typeof useHostPlatform>;
+    let capturedKeep: ((value: string | undefined) => void) | null = null;
+    let lastLeft: string | undefined;
+
+    function Reader() {
+      const display = useTabDisplay<string>('ws');
+      lastLeft = display?.left;
+      useLayoutEffect(() => {
+        if (!display) return;
+        capturedKeep = display.keep;
+        if (display.left === undefined) display.keep('initial-from-a');
+      }, [display]);
+      return null;
+    }
+    function Screen() {
+      host = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (!host.route) return null;
+      return <Reader key={`${tabs.screenKey}:${host.route.menu.id}`} />;
+    }
+
+    render(<StrictMode><I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider></StrictMode>);
+    await settle(() => {});
+    expect(capturedKeep).not.toBeNull();
+    const oldKeepFromTabA = capturedKeep!;
+
+    // Switch away to tab `b` and close tab `a` (`forget` calls `tabMemory.close`).
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    act(() => { tabs.forget('a'); });
+
+    // Late write from the closed tab's old owner must be refused.
+    act(() => { oldKeepFromTabA('late-after-close'); });
+
+    // Reopen tab `a` with the same id: must start fresh, not with the late write.
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(lastLeft).toBeUndefined();
+
+    // Even after tab `a` is open again, the old owner from before close cannot write.
+    act(() => { oldKeepFromTabA('late-after-reopen'); });
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(lastLeft).toBe('initial-from-a');
+
+    // Place becomes another screen (`first` -> `second`) in tab `a`: old `first` owner cannot write back.
+    const oldKeepFromFirst = capturedKeep!;
+    await settle(() => { host.navigate('/mars/second?v=1'); });
+    act(() => { oldKeepFromFirst('late-after-screen-change'); });
+    await settle(() => { host.navigate('/mars/first?v=1'); });
+    expect(lastLeft).toBeUndefined();
+  });
 });

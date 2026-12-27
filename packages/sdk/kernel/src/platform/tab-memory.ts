@@ -42,7 +42,7 @@ type Work = WorkPlace & {
   readonly onMessage?: (message: unknown) => boolean | void;
   readonly holder?: () => WorkHolder;
 };
-type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
+type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown; readonly mount: object; readonly drawn: boolean };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
 export const screenName = (menuId: string, params: Record<string, string>) => routeKey({ menuId, params, query: '' });
@@ -158,12 +158,24 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         /** Presentation state an SDK piece leaves in its live tab (#4754). Lives for the `session`; never guards leaving and never shows in `unsaved`. */
         display: {
           read: (at: WorkPlace, key: string): unknown => (isSessionCurrent() ? displayMap.get(displayKey(at, key))?.value : undefined),
-          put(at: WorkPlace, key: string, value: unknown) {
-            if (!isSessionCurrent()) return;
-            if (shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return;
+          put(at: WorkPlace, mount: object, key: string, value: unknown, drawn: boolean): boolean {
+            if (!isSessionCurrent()) return false;
+            // The address moved on before the screen was taken down: what it showed is retired.
+            if (drawn && shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return false;
             const id = displayKey(at, key);
+            const kept = displayMap.get(id);
+            if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             if (value === undefined) displayMap.delete(id);
-            else displayMap.set(id, { ...at, key, value });
+            else displayMap.set(id, { ...at, mount, key, value, drawn });
+            return true;
+          },
+          leave(at: WorkPlace, mount: object) {
+            if (!isSessionCurrent()) return;
+            for (const [id, item] of displayMap) {
+              if (samePlace(item, at) && item.mount === mount) {
+                displayMap.set(id, { ...item, drawn: false });
+              }
+            }
           },
         },
         /** What a person made in a screen. Lives for the `renewal`. */

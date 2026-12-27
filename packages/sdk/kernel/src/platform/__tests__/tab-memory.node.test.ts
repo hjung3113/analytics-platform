@@ -407,11 +407,12 @@ describe('tab display state (#4754)', () => {
 
   it('isolates display state by tab, place (including two sides of the same menu), screen, Scope and workspace key', () => {
     const { memory } = setup();
-    memory.display.put(MAIN, 'ws-1', { fronts: ['a'], chosen: ['a'] });
-    memory.display.put(MAIN, 'ws-2', { fronts: ['b'], chosen: ['b'] });
-    memory.display.put(SIDE_SAME, 'ws-1', { fronts: ['side-1'], chosen: ['side-1'] });
-    memory.display.put(SIDE_B_SAME, 'ws-1', { fronts: ['side-b'], chosen: ['side-b'] });
-    memory.display.put(TAB_B, 'ws-1', { fronts: ['tab-b'], chosen: ['tab-b'] });
+    const m1 = {}, m2 = {}, ms1 = {}, ms2 = {}, mb = {};
+    memory.display.put(MAIN, m1, 'ws-1', { fronts: ['a'], chosen: ['a'] }, true);
+    memory.display.put(MAIN, m2, 'ws-2', { fronts: ['b'], chosen: ['b'] }, true);
+    memory.display.put(SIDE_SAME, ms1, 'ws-1', { fronts: ['side-1'], chosen: ['side-1'] }, true);
+    memory.display.put(SIDE_B_SAME, ms2, 'ws-1', { fronts: ['side-b'], chosen: ['side-b'] }, true);
+    memory.display.put(TAB_B, mb, 'ws-1', { fronts: ['tab-b'], chosen: ['tab-b'] }, true);
 
     expect(memory.display.read(MAIN, 'ws-1')).toEqual({ fronts: ['a'], chosen: ['a'] });
     expect(memory.display.read(MAIN, 'ws-2')).toEqual({ fronts: ['b'], chosen: ['b'] });
@@ -422,7 +423,7 @@ describe('tab display state (#4754)', () => {
     expect(memory.display.read(OTHER_SCOPE, 'ws-1')).toBeUndefined();
 
     // Clearing one key leaves the other keys and places intact.
-    memory.display.put(MAIN, 'ws-1', undefined);
+    memory.display.put(MAIN, m1, 'ws-1', undefined, true);
     expect(memory.display.read(MAIN, 'ws-1')).toBeUndefined();
     expect(memory.display.read(MAIN, 'ws-2')).toEqual({ fronts: ['b'], chosen: ['b'] });
     expect(memory.display.read(SIDE_SAME, 'ws-1')).toEqual({ fronts: ['side-1'], chosen: ['side-1'] });
@@ -430,9 +431,10 @@ describe('tab display state (#4754)', () => {
 
   it('ends display state when the place shows another screen or Scope, when a side closes, or when the tab closes (not on board or tab switch)', () => {
     const { memory } = setup();
-    memory.display.put(MAIN, 'ws-1', 'main-front');
-    memory.display.put(SIDE_SAME, 'ws-1', 'side-front');
-    memory.display.put(SIDE_B_SAME, 'ws-1', 'side-b-front');
+    const mMain = {}, mSide = {}, mSideB = {};
+    memory.display.put(MAIN, mMain, 'ws-1', 'main-front', true);
+    memory.display.put(SIDE_SAME, mSide, 'ws-1', 'side-front', true);
+    memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'side-b-front', true);
 
     // Switching to another tab or to the board keeps all places of tab `a`.
     memory.arrive(IN_B);
@@ -459,13 +461,26 @@ describe('tab display state (#4754)', () => {
     ]).toEqual([undefined, 'side-b-front']);
 
     // Closing the tab ends all display state of that tab (matching `recents`: reopening starts fresh).
+    memory.arrive(IN_B);
+    memory.display.leave(SIDE_B_SAME, mSideB);
     memory.close('a');
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
+
+    // C4: a late write from the closed tab's old owner is refused, also after the same tab id is reopened.
+    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-close', false)).toBe(false);
+    expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
+    memory.arrive(TWO_SAME_SIDES);
+    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-reopen', false)).toBe(false);
+    expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
+    const mReopened = {};
+    expect(memory.display.put(SIDE_B_SAME, mReopened, 'ws-1', 'fresh', true)).toBe(true);
+    expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBe('fresh');
   });
 
   it('lives for the session (survives renewal, ends on session change)', () => {
     const { store, memory } = setup();
-    memory.display.put(MAIN, 'ws-1', 'kept');
+    const mount = {};
+    memory.display.put(MAIN, mount, 'ws-1', 'kept', true);
 
     const renewed: TabGeneration = { session: 's1', renewal: 's1:1' };
     const renewedMem = store.of(renewed);
@@ -478,14 +493,14 @@ describe('tab display state (#4754)', () => {
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
     store.enter(otherSession);
     expect(memory.display.read(MAIN, 'ws-1')).toBeUndefined();
-    memory.display.put(MAIN, 'ws-1', 'late');
+    memory.display.put(MAIN, mount, 'ws-1', 'late', true);
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
   });
 
   it('never triggers the navigation guard and never shows in unsaved', () => {
     const { memory, asks, navGuard } = setup();
-    memory.display.put(MAIN, 'ws-1', 'kept');
-    memory.display.put(SIDE_SAME, 'ws-1', 'kept-side');
+    memory.display.put(MAIN, {}, 'ws-1', 'kept', true);
+    memory.display.put(SIDE_SAME, {}, 'ws-1', 'kept-side', true);
 
     expect(asks()).toBe(false);
     expect(navGuard()).toBe(false);

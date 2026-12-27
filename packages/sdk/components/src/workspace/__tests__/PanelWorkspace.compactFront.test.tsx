@@ -1,12 +1,12 @@
 // #4754 Part A: when a compact arrangement changes (`sameArrangement` is false), the new arrangement is placed
 // as declared and only the active tab of each former group carries over (rule 1-4).
-import { useState } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { useLayoutEffect, useState } from 'react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type Session } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
-import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
+import { SideScreenProvider, useHostPlatform, useMainTabOptional, type PaneScreen } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
@@ -562,5 +562,272 @@ describe('PanelWorkspace compact front tab survival across tab switches (#4754 B
     await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
     expect(handled).toBe(1);
     await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'detail', 'trend']); });
+  });
+
+  it('C1: ends the old Scope compact edit in the same render without writing it to the new Scope', async () => {
+    const scopedSession = testSession(['platform:view'], {
+      scopes: [
+        { id: 'MEM', label: 'MEM', grantedRooms: 1, totalRooms: 1 },
+        { id: 'MEM2', label: 'MEM2', grantedRooms: 1, totalRooms: 1 },
+      ],
+    });
+    const scopedMenu = (id: string) => ({
+      ...menu(id),
+      requiresScope: true,
+      context: { ...noContext, scope: 'required' as const, time: 'apply' as const },
+    });
+    const scopedRegistry = createRegistry({
+      spaces: [testSpace({ homeMenuId: 'first' })],
+      groups: [{ id: groupId('g'), label: { ko: 'G', en: 'G' }, icon: House, space: spaceId('mars') }],
+      menus: [{ ...scopedMenu('first'), primary: true }, scopedMenu('second')],
+    });
+    const besideFirst: PaneScreen = { menuId: 'first', params: {}, query: '?v=1&scopeId=MEM' };
+    const owner = JSON.stringify([window.location.origin + '/', scopedSession.user.id]);
+    window.history.replaceState({
+      apIdx: 0, apSeg: 's',
+      apTab: { v: 1, owner, tab: 'a', side: [besideFirst] },
+    }, '', '/mars/first?v=1&scopeId=MEM');
+
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let mainHost: ReturnType<typeof useHostPlatform>;
+    function MainScreen() {
+      mainHost = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (mainHost.route?.menu.id !== 'first') return <div>other</div>;
+      return <div data-test-main>
+        <PanelWorkspace key={tabs.screenKey} {...withCompactLayout(FIVE, stackedTrend())} />
+      </div>;
+    }
+    function SideScreen() {
+      const sideHost = useHostPlatform();
+      const sideTabs = useMainTabOptional()!;
+      if (sideHost.route?.menu.id !== 'first') return null;
+      return <div data-test-side>
+        <PanelWorkspace key={sideTabs.screenKey} {...withCompactLayout(FIVE, stackedTrend())} />
+      </div>;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => scopedSession })} registry={scopedRegistry} mainTabs>
+        <MainScreen />
+        <SideScreenProvider side="side" onLeave={() => {}}><SideScreen /></SideScreenProvider>
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+
+    const activeIn = (selector: string) => Array.from(
+      document.querySelectorAll<HTMLElement>(`${selector} [role="tab"][aria-selected="true"]`),
+      el => el.textContent?.trim() ?? '',
+    );
+
+    // Choose `extra` in both main (Scope MEM) and side (Scope MEM).
+    const mainBox = document.querySelector<HTMLElement>('[data-test-main]')!;
+    const sideBox = document.querySelector<HTMLElement>('[data-test-side]')!;
+    await userEvent.click(await within(mainBox).findByRole('tab', { name: 'extra' }));
+    await userEvent.click(await within(sideBox).findByRole('tab', { name: 'extra' }));
+    await waitFor(() => {
+      expect(activeIn('[data-test-main]')).toEqual(['overview', 'extra', 'trend']);
+      expect(activeIn('[data-test-side]')).toEqual(['overview', 'extra', 'trend']);
+    });
+
+    // Change main global Scope MEM -> MEM2 while keeping the same mounted PanelWorkspace instance (`persistenceScope` omitted).
+    await settle(() => { mainHost.setGlobal({ scopeId: 'MEM2' }); });
+    expect(activeIn('[data-test-main]')).toEqual(['overview', 'detail', 'trend']);
+    expect(activeIn('[data-test-side]')).toEqual(['overview', 'extra', 'trend']);
+
+    // Switch to another main tab and return: Scope MEM2 must still start at `detail`, while side (Scope MEM) keeps `extra`.
+    await settle(() => { tabs.activate('b', '/mars/second?v=1&scopeId=MEM2', []); });
+    await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM2', [{ id: 'side', screen: besideFirst }]); });
+    expect(activeIn('[data-test-main]')).toEqual(['overview', 'detail', 'trend']);
+    expect(activeIn('[data-test-side]')).toEqual(['overview', 'extra', 'trend']);
+
+    // Return main to Scope MEM: leaving MEM ended it, so MEM also starts at `detail`.
+    await settle(() => { mainHost.setGlobal({ scopeId: 'MEM' }); });
+    expect(activeIn('[data-test-main]')).toEqual(['overview', 'detail', 'trend']);
+  });
+
+  it('C2: commits the compact arrangement with the kept front tab on the very first commit on return', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    const firstCommitTabs: string[][] = [];
+    let recordFirstCommit = false;
+    function TrackedExtra() {
+      useLayoutEffect(() => {
+        if (recordFirstCommit) firstCommitTabs.push(activeTabs());
+      }, []);
+      return <span>extra-body</span>;
+    }
+    const workspaceProps = (): PanelWorkspaceProps => ({
+      ...withCompactLayout(FIVE, stackedTrend()),
+      panels: FIVE.map(id => id === 'extra'
+        ? { id, title: text(id), render: () => <TrackedExtra /> }
+        : { id, ...role(id), ...(id === 'overview' && { primary: true }) }),
+    });
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other screen</div>;
+      return <PanelWorkspace key={tabs.screenKey} {...workspaceProps()} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra', 'trend']); });
+
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    recordFirstCommit = true;
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+
+    // The panel's own layout effect runs during the very first commit, before WorkspaceBody's width layout effect.
+    expect(firstCommitTabs).toEqual([['overview', 'extra', 'trend']]);
+  });
+
+  it('C3: preserves chosen priority across an arrangement declaring it first and a main tab switch before merging', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let step: 'a' | 'b' | 'c' = 'a';
+    const layouts: Record<'a' | 'b' | 'c', PanelWorkspaceLayout> = {
+      a: branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')]),
+      b: branch('column', [50, group('overview', 'notes')], [50, group('extra', 'detail')]),
+      c: group('overview', 'extra', 'detail', 'notes'),
+    };
+    let rerenderStep: (() => void) | null = null;
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      const [, bump] = useState(0);
+      rerenderStep = () => { bump(n => n + 1); };
+      if (route?.menu.id !== 'first') return <div>other</div>;
+      return <PanelWorkspace key={tabs.screenKey} {...withCompactLayout(['overview', 'notes', 'detail', 'extra'], layouts[step])} />;
+    }
+    render(<I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => sessionA })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider>);
+    await settle(() => {});
+
+    // 1. Direct: choose `extra` on A -> switch to B (declares `extra` first) -> merge into C (`overview` before `extra`).
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra']); });
+    act(() => { step = 'b'; rerenderStep?.(); });
+    await shows(['overview', 'notes'], ['extra', 'detail']);
+    expect(activeTabs()).toEqual(['overview', 'extra']);
+    act(() => { step = 'c'; rerenderStep?.(); });
+    await shows(['overview', 'extra', 'detail', 'notes']);
+    expect(activeTabs()).toEqual(['extra']);
+
+    // 2. With a main tab switch in the middle while on B:
+    act(() => { step = 'a'; rerenderStep?.(); });
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+    // `extra` is still carried from C; click `detail` then `extra` so we start cleanly from A with `extra` chosen.
+    await userEvent.click(screen.getByRole('tab', { name: 'detail' }));
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    act(() => { step = 'b'; rerenderStep?.(); });
+    await shows(['overview', 'notes'], ['extra', 'detail']);
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    await shows(['overview', 'notes'], ['extra', 'detail']);
+    act(() => { step = 'c'; rerenderStep?.(); });
+    await shows(['overview', 'extra', 'detail', 'notes']);
+    expect(activeTabs()).toEqual(['extra']);
+  });
+});
+
+describe('PanelWorkspace compact reset and width-0 reveal (#4754 C5/C6)', () => {
+  it('C5: ends remembered front tabs on reset even when the stored wide layout hides a panel, and remembers a tab chosen after reset', async () => {
+    const storage = memoryStorage();
+    function Menu() {
+      const [step, setStep] = useState<'a' | 'b' | 'c'>('a');
+      const layouts: Record<'a' | 'b' | 'c', PanelWorkspaceLayout> = {
+        a: branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')]),
+        b: branch('column', [50, group('notes', 'overview')], [50, group('extra', 'detail')]),
+        c: group('detail', 'overview', 'notes', 'extra'),
+      };
+      return <I18nProvider>
+        {(['a', 'b', 'c'] as const).map(id => <button key={id} onClick={() => { setStep(id); }}>{`step ${id}`}</button>)}
+        <PanelWorkspace
+          {...withCompactLayout(['overview', 'notes', 'detail', 'extra'], layouts[step])}
+          persistence={{ key: 'compact-reset-hidden', storage }}
+        />
+      </I18nProvider>;
+    }
+    render(<Menu />);
+    await screen.findByRole('tab', { name: 'overview' });
+
+    // Wide mode: hide `extra` so the stored arrangement hides a panel.
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await userEvent.click(screen.getAllByRole('button', { name: 'extra 동작' })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+    await waitFor(() => { expect(screen.queryByRole('tab', { name: 'extra' })).toBeNull(); });
+
+    // Enter narrow mode (`extra` is still hidden by projection from stored).
+    act(() => { observer.resize(700, 700); });
+    await shows(['overview', 'notes'], ['detail']);
+
+    // Click «기본 배치»: restores `extra` in the temporary arrangement AND must end front-tab memory.
+    await userEvent.click(screen.getByRole('button', { name: '기본 배치' }));
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+
+    // Switch to B (`notes` declared first in group 1; `extra` is still hidden in `stored`): must NOT carry `overview` from before reset.
+    await go('b');
+    await shows(['notes', 'overview'], ['detail']);
+    expect(activeTabs()).toEqual(['notes', 'detail']);
+
+    // Choosing a tab after reset is remembered again.
+    await userEvent.click(screen.getByRole('tab', { name: 'overview' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'detail']); });
+    await go('c');
+    await shows(['detail', 'overview', 'notes']);
+    expect(activeTabs()).toEqual(['overview']);
+  });
+
+  it.each([
+    ['wide', 1200, ['extra']],
+    ['narrow', 700, ['overview', 'extra', 'trend']],
+  ] as const)('C6: ignores width 0 and applies pending revealRequest once the real %s width is known', async (_, realWidth, expectedActive) => {
+    observer.resize(0, 700);
+    let handled = 0;
+    const storage = memoryStorage();
+    render(<I18nProvider>
+      <PanelWorkspace
+        {...withCompactLayout(FIVE, stackedTrend())}
+        revealRequest={{ panelId: 'extra', seq: 1, onHandled: () => { handled += 1; } }}
+        persistence={{ key: `compact-width-zero-${realWidth}`, storage }}
+      />
+    </I18nProvider>);
+    await screen.findByRole('tab', { name: 'overview' });
+
+    // Observer fires with width 0, positive height: width is still unknown, reveal must NOT be consumed.
+    act(() => { observer.resize(0, 700); });
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+    expect(handled).toBe(0);
+
+    // Real width arrives: reveal is applied once in the real layout.
+    act(() => { observer.resize(realWidth, 700); });
+    await waitFor(() => { expect(handled).toBe(1); });
+    await waitFor(() => { expect(activeTabs()).toEqual(expectedActive); });
+  });
+
+  it('C6: answers revealRequest immediately when there is no compact arrangement even at width 0', async () => {
+    observer.resize(0, 700);
+    let handled = 0;
+    const storage = memoryStorage();
+    render(<I18nProvider>
+      <PanelWorkspace
+        persistKey="no-compact-reveal"
+        label={text('No Compact')}
+        initialPreset="base"
+        panels={FIVE.map(id => ({ id, ...role(id), ...(id === 'overview' && { primary: true }) }))}
+        presets={[{ id: 'base', label: text('Base'), layout: group(...FIVE) }]}
+        revealRequest={{ panelId: 'extra', seq: 1, onHandled: () => { handled += 1; } }}
+        persistence={{ key: 'no-compact-width-zero', storage }}
+      />
+    </I18nProvider>);
+    await screen.findByRole('tab', { name: 'overview' });
+    await waitFor(() => { expect(handled).toBe(1); });
+    await waitFor(() => { expect(activeTabs()).toEqual(['extra']); });
   });
 });
