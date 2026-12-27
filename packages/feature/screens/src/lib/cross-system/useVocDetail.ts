@@ -1,33 +1,57 @@
-import { type UseQueryResult, useQuery } from '@tanstack/react-query';
+import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
 import { fetchVocDetail } from './fetchVocDetail';
 import type { VocDetailResult } from './vocDetailSchema';
+import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists } from './vocListRemoval';
 
 export type { VocDetailResult };
 
-export interface UseVocDetailOptions {
-  onRefusal?: (error: unknown) => void;
-}
-
-export function useVocDetail(
-  id: string | null | undefined,
-  options?: UseVocDetailOptions,
-): UseQueryResult<VocDetailResult> {
-  return useQuery<VocDetailResult>({
+/**
+ * The options of `['voc', id]`, for the hook and for a `fetchQuery` on the same key. A query keeps the options of whoever asked last, so a
+ * reader with options of its own would change what a refusal does for the others.
+ */
+export function vocDetailQueryOptions(client: QueryClient, id: string) {
+  return {
     queryKey: ['voc', id] as const,
-    queryFn: ({ signal }) => {
+    queryFn: async ({ signal }: QueryFunctionContext) => {
       // TODO(#21): ETag round-trip — cache last seen ETag per id in queryClient
       // metadata and pass ifNoneMatch; handle 304 by returning cached data.
       // Skipped for #20 per plan; contract is in place.
-      return fetchVocDetail(id as string, signal);
+      const answer = await fetchVocDetail(id, signal);
+      // A summary (no title) means that the record is outside the read scope of the operator lists.
+      // Run list removal once the query's own promise settles (`setData(answer)` has already committed
+      // and the retryer is resolved), so swapping a consumer panel to the summary view cannot trigger
+      // a last-observer cancel-with-revert or a transient fallback to a sibling row.
+      if (!signal.aborted && !('title' in answer)) {
+        const query = client.getQueryCache().find({ queryKey: ['voc', id], exact: true });
+        if (query?.promise) {
+          void query.promise.then(
+            () => {
+              removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+            },
+            () => undefined,
+          );
+        } else {
+          removeVocFromLists(client, id, OPERATOR_VOC_LIST_FAMILIES);
+        }
+      }
+      return answer;
     },
-    enabled: Boolean(id),
     staleTime: 30_000,
     // A refusal or a 401 is the answer; anything else, 408 and 429 included, is asked once more.
-    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    behavior: withdrawOnRefusal<VocDetailResult>((error) => {
-      options?.onRefusal?.(error);
+    retry: (failureCount: number, error: unknown) => !isFinalAnswer(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<VocDetailResult>(() => {
+      removeVocFromLists(client, id, ALL_VOC_LIST_FAMILIES);
       return [];
     }),
+  };
+}
+
+export function useVocDetail(id: string | null | undefined): UseQueryResult<VocDetailResult> {
+  const client = useQueryClient();
+  return useQuery<VocDetailResult>({
+    ...vocDetailQueryOptions(client, id ?? ''),
+    queryKey: ['voc', id] as const,
+    enabled: Boolean(id),
   });
 }

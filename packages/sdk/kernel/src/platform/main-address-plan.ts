@@ -8,9 +8,8 @@ import type { CommitOptions } from './contexts';
 import type { Invalidation, OriginMemo, SelectionOrigin, SelectionStep } from './entry-memos';
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
-import type { PaneScreen } from './PaneProviders';
 import { originPosition, recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
-import { besideChange, newStep, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
+import { applySideEdit, newStep, readTabStamp, sameSide, sidesChange, stepOf, withTabStamp, type SideEdit, type TabStamp } from './tab-stamp';
 import { continuesVisit } from './visit';
 import { canHoldWindow, splitWindow, windowHref, type ScreenOver } from './window-stamp';
 
@@ -27,8 +26,9 @@ export type MainCommitOptions = Omit<CommitOptions, 'kind'> & {
   tab?: TabStamp;
   /** With `tab`: the person arrives there, as by a link. Absent, that tab is only brought forward. */
   arrives?: boolean;
-  side?: readonly PaneScreen[];
-  /** `side` opens a screen or replaces the one there; an edit made in it does not. */
+  /** One change to the list of side screens, applied at each write preparation. */
+  sideEdit?: SideEdit;
+  /** `sideEdit` opens a screen or replaces the one there; an edit made in it does not. */
   opens?: boolean;
   /** Opens (true) or closes the settings window over the shown screen, and changes nothing else (ADR-0191). */
   settings?: boolean;
@@ -113,14 +113,15 @@ export function namesShownTab({ stamp, arrival }: MainAddressEntry, { options }:
   return options.arrives === true || menuFor(arrival.url) !== undefined;
 }
 
-export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget {
+export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw: string, env: WriteEnvironment): WriteTarget | null {
   const { options } = request;
   const stamp = stampFor(entry.stamp, options, env.menuFor(raw) !== undefined);
+  if (stamp === 'refused') return null;
   const keys = env.hiddenKeysFor(raw);
   const { url: address, window: asked } = splitWindow(raw, env.addressStateMode);
   const { url, hidden: split } = splitHidden(address, keys);
   let hidden = split;
-  if (options.side || options.settings !== undefined) hidden = entry.arrival.hidden;
+  if (options.sideEdit || options.settings !== undefined) hidden = entry.arrival.hidden;
   else if (!env.addressStateMode && options.kind === 'redirect') hidden = entry.arrival.hidden;
   else if (keys.length > 0 && hidden.length === 0) {
     if (options.restoreHidden) hidden = validateHidden(options.restoreHidden, keys, env.menuFor(raw)?.repeatedPageKeys);
@@ -131,7 +132,7 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
   let changes: WriteTarget['changes'];
   const { window, covered, paired } = windowAfter(entry, options, { url, asked: asked === true, tabChanged, short: env.addressStateMode });
   const opensHere = asked && !entry.window && !tabChanged && request.how === 'push' && url === entry.arrival.url && sameHidden(hidden, entry.arrival.hidden);
-  if (options.side) changes = 'side';
+  if (options.sideEdit) changes = 'side';
   else if (options.settings !== undefined || opensHere) changes = 'window';
   else if (options.tab && entry.stamp && !options.arrives && options.kind !== 'failed-pop') changes = 'tab';
   const how = covered ? 'replace' : request.how;
@@ -145,20 +146,27 @@ export function prepareWrite(entry: MainAddressEntry, request: WriteRequest, raw
 }
 
 /** The window goes with the screen it is over: it stays through every write of that screen and of the one beside it, and another menu or tab has it only where the address asks. */
-function windowAfter(entry: MainAddressEntry, { kind, side, settings }: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): Pick<WriteTarget, 'window' | 'covered' | 'paired'> {
+function windowAfter(entry: MainAddressEntry, { kind, sideEdit, settings }: MainCommitOptions, to: { url: string; asked: boolean; tabChanged: boolean; short: boolean }): Pick<WriteTarget, 'window' | 'covered' | 'paired'> {
   if (settings !== undefined) return { window: settings, covered: false, paired: false };
   if (!canHoldWindow(to.url, to.short)) return { window: false, covered: false, paired: false };
   if (kind === 'failed-pop' || to.tabChanged) return { window: to.asked, covered: false, paired: false };
-  const sameScreen = side !== undefined || kind === 'redirect' || kind === 'materialize' || pathname(to.url) === pathname(entry.arrival.url);
+  const sameScreen = sideEdit !== undefined || kind === 'redirect' || kind === 'materialize' || pathname(to.url) === pathname(entry.arrival.url);
   const covered = sameScreen && entry.window === true;
   const window = covered || to.asked;
   return { window, covered, paired: entry.paired === true && sameScreen && window === (entry.window === true) };
 }
 
-/** An address without a menu (the board, a share link) has no screen beside it. A side screen that is asked for enters here. */
-function stampFor(shown: TabStamp | undefined, { tab, side = tab?.side }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined {
+/** An address without a menu (the board, a share link) has no screen beside it. A side screen edit or whole tab list enters here. */
+function stampFor(shown: TabStamp | undefined, { tab, sideEdit }: MainCommitOptions, hasMenu: boolean): TabStamp | undefined | 'refused' {
+  if (sideEdit) {
+    if (!shown) return 'refused';
+    const next = applySideEdit(shown.side, sideEdit);
+    if (next === 'refused') return 'refused';
+    const stamp = { ...shown, side: next };
+    return hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
+  }
   const base = tab ?? shown;
-  const stamp = base && side ? { ...base, side: side.map(screen => ({ ...screen, query: enterPane(screen.query) })) } : base;
+  const stamp = base && tab ? { ...base, side: tab.side.map(({ id, screen }) => ({ id, screen: { ...screen, query: enterPane(screen.query) } })) } : base;
   return !stamp || hasMenu || stamp.side.length === 0 ? stamp : { ...stamp, side: [] };
 }
 
@@ -422,7 +430,8 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: browser.loses }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
+  const sides = sidesChange(entry.stamp, browser.stamp);
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: browser.loses }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), ...(sides && { sides }) };
 }
 
 /**

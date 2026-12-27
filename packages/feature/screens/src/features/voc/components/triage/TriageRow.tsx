@@ -18,10 +18,11 @@
  */
 
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import type { VocListItem } from '@ap/feature-shared';
 import { ReporterStatusBadge, UnassignedBadge } from '../../../../ui/index';
 import { RowSelectionBar, SeverityIndicator, cn } from '@ap/ui';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type * as React from 'react';
 
 import { VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
@@ -57,6 +58,8 @@ export function TriageRow({
   unassignedBadgeTone,
 }: TriageRowProps): React.ReactElement {
   const metaId = useId();
+  const rowRef = useRef<HTMLButtonElement>(null);
+  useFocusHandOver(rowRef);
   const ownerMissing = voc.owner_user_id === null && voc.owner_team_id === null;
   const areaMissing = voc.analytics_area_id === null;
 
@@ -70,6 +73,7 @@ export function TriageRow({
   return (
     // eslint-disable-next-line jsx-a11y/no-redundant-roles, jsx-a11y/role-supports-aria-props -- the row keeps its explicit button role and aria-selected: the list selection contract and existing role queries depend on it
     <button
+      ref={rowRef}
       type="button"
       role="button"
       aria-selected={selected}

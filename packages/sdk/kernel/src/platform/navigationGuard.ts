@@ -1,6 +1,7 @@
 import type { MainUsageVia, Text } from '@ap/contracts';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import type { PaneScreen } from './PaneProviders';
+import type { Place, SideChange } from './tab-stamp';
 
 /** What a menu declares with `useUnsavedGuard` (ADR-0115). */
 export type UnsavedGuardOptions = {
@@ -39,16 +40,18 @@ export type LeaveRequest = {
   cancel: () => void;
 };
 
-/** The screen an edit is in: the main one, the one beside it, a board pane, or one `away` in a tab that is not shown. Only a document unload asks about a pane; about the last one so does a move that `loses` it. */
-export type GuardedScreen = 'main' | 'side' | 'pane' | 'away';
+/** The screen an edit is in: the main one, a side screen (`side:<id>`), a board pane, or one `away` in a tab that is not shown. Only a document unload asks about a pane; about the last one so does a move that `loses` it. */
+export type GuardedScreen = Place | 'pane' | 'away';
 type Entry = { read: () => GuardOptions; seq: number; screen: GuardedScreen };
+const isSidePlace = (screen: GuardedScreen): screen is `side:${string}` => screen.startsWith('side:');
+const sideIdOf = (screen: `side:${string}`): string => screen.slice('side:'.length);
 /** `hiddenKeys`: page keys the destination menu keeps out of its address; a Back/Forward address can still carry one from an older entry, so a `{ pageKeys }` comparison skips them. */
 /** `tabChanged`: the move shows another live tab, whose screen is another instance even at an equal address, so every registrant is left, but for work that stays in its tab. */
 /** `loses`: whether the entry it shows of that tab lacks a screen whose unsaved work the tab keeps, so that work ends with the move. Asked again while the question is open (`recheck`). */
-/** `side`: the screen beside the first one changes too. Without it that screen stays, whatever the first one does. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
+/** `sides`: the side screens that change by id. Without an entry for its id, that side screen stays, whatever else moves. `opens`: a screen is opened there, so the one there is left also for the same menu at another address. */
 /** `keepsTabWork`: the destination keeps tab work (`'all'` for the board, `'main'` for an unread short address of the same menu). */
 export type AddressChange = {
-  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: () => boolean; keepsTabWork?: 'all' | 'main'; side?: { from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
+  from: string; to: string; hiddenKeys?: readonly string[]; tabChanged?: boolean; loses?: () => boolean; keepsTabWork?: 'all' | 'main'; sides?: readonly SideChange[];
 };
 
 /** A side screen's own address, for comparison only: a stored menu id need not be registered. `/` where there is none. */
@@ -113,11 +116,13 @@ export function createNavigationGuard() {
     } else if (move.tabChanged) {
       return true;
     }
-    if (entry.screen === 'side' && !move.side) return false;
+    const { screen } = entry;
+    const side = isSidePlace(screen) ? move.sides?.find(({ id }) => id === sideIdOf(screen)) : undefined;
+    if (isSidePlace(screen) && !side) return false;
     // A side screen keeps every page key in its own query, so no key of it is hidden.
-    const change: AddressChange = entry.screen === 'side' && move.side ? { from: sideAddress(move.side.from), to: sideAddress(move.side.to) } : move;
+    const change: AddressChange = side ? { from: sideAddress(side.from), to: sideAddress(side.to) } : move;
     const leaves = entry.read().leaves ?? 'path';
-    if (leaves === 'address' || (entry.screen === 'side' && move.side?.opens)) return addressOf(change.from) !== addressOf(change.to);
+    if (leaves === 'address' || side?.opens) return addressOf(change.from) !== addressOf(change.to);
     if (pathOf(change.from) !== pathOf(change.to)) return true;
     return typeof leaves === 'object' && leaves.pageKeys.some(key => !(change.hiddenKeys?.includes(key) ?? false) && !sameValues(valuesOf(change.from, key), valuesOf(change.to, key)));
   };
@@ -147,8 +152,16 @@ export function createNavigationGuard() {
     hasDirty: () => entries.size > 0,
     /** True when a dirty registrant would be left by `change`. */
     shouldBlock: (change: AddressChange): boolean => entries.size > 0 && blockersFor(change).length > 0,
-    /** Only input in the side screen is asked about. */
-    asksSideOnly: (change: AddressChange): boolean => blockersFor(change).every(({ screen }) => screen === 'side'),
+    /** Only input in side screens is asked about. */
+    asksSideOnly: (change: AddressChange): boolean => {
+      const blockers = blockersFor(change);
+      return blockers.length > 0 && blockers.every(({ screen }) => isSidePlace(screen));
+    },
+    /** The id of the first blocking side screen, or null when the first blocker is not a side screen. */
+    firstSideBlocker: (change: AddressChange): string | null => {
+      const first = blockersFor(change)[0];
+      return first && isSidePlace(first.screen) ? sideIdOf(first.screen) : null;
+    },
     pending: (): boolean => request !== null,
     /** Opens (or replaces) the pending request for `change`; `proceed` replays the move after the person confirmed. Once `isCurrent` says no, an answer discards nothing. Returns null when nobody blocks. */
     request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; isCurrent?: () => boolean; proceed: () => void }): LeaveRequest | null {
