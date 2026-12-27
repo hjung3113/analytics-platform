@@ -1,6 +1,6 @@
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
 import { addsUp, chartPrecision, roundingShows, shareNumber, sharePrecision, sharesRound, shareText, valueWriter } from './chartNumbers';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { bareUnit, valueWithUnit, withUnit } from './chartUnitText';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
@@ -118,7 +118,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, dec
   }
 
   /** The value column is named by its unit, which is the only place the tables and the CSV say it. */
-  const valueHeader = unit || formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
+  const valueHeader = unit || formatText(CHART_MESSAGES.chartHeaderValue, lang);
   const shareHeader = withUnit(m('columnShare'), '%');
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
