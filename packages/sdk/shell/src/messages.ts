@@ -40,6 +40,8 @@ export const SHELL_MESSAGES = {
   railVoc: { ko: 'VOC 등록', en: 'File a VOC' },
   railVocDraft: { ko: 'VOC 등록 (작성 중)', en: 'File a VOC (draft)' },
   railNav: { ko: '시스템 레일', en: 'System rail' },
+  tabLayouts: { ko: '탭 배치 저장 및 열기', en: 'Save and open tab layouts' },
+  tabLayoutsFailed: { ko: '탭 배치를 불러오지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.', en: 'Tab layouts could not be loaded. Reload the page and try again.' },
   railHelp: { ko: '도움말', en: 'Help' },
   railShortcuts: { ko: '단축키', en: 'Shortcuts' },
   shortcutMenuPalette: { ko: '메뉴 이동 팔레트', en: 'Menu palette' },

@@ -2,7 +2,7 @@
   "name": "@ap/menu-feature-admin",
   "private": true,
   "version": "0.2.1",
-  "ap": { "sdk": ">=0.68.0 <0.69.0" },
+  "ap": { "sdk": ">=0.69.0 <0.70.0" },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

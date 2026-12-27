@@ -1,10 +1,11 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Sheet } from '../board/boardModel';
-import { closeTab, MAX_LIVE_TABS, returnTab, screensOf, showTab, startTabs, type LiveTabs, type ShownTab } from './liveTabs';
+import type { Board, Sheet } from '../board/boardModel';
+import { sheetHref } from '../board/boardPresentation';
+import { closeTab, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, projectionOf, returnTab, screensOf, sheetOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
- * answer out. The table of its answers is `__tests__/tabTable.ts`.
+ * answer out. The tables of its answers are `__tests__/tabTable.ts` and, for saved layouts, `__tests__/layoutTable.ts`.
  */
 /** `last`: the menu screens shown last, for the person who has no list yet and asks for a second tab from the board. */
 export type TabsState = { tabs: LiveTabs | null; shown: ShownTab; last: ShownTab | null };
@@ -18,8 +19,13 @@ export type TabAction =
   | { do: 'show' | 'close'; id: string }
   | { do: 'duplicate'; id: string; newId: string }
   /** `show` false puts the tab back in its place only. */
-  | { do: 'reopen'; id: string; show: boolean };
-/** What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state that nobody sees. */
+  | { do: 'reopen'; id: string; show: boolean }
+  /** The saved layout `id` of the person's `board`, in the tab `newId` when no open one is linked to it. */
+  | { do: 'layout'; board: Board; id: string; newId: string };
+/**
+ * What the plan asks about menus: the one a window starts on, the one whose row stands for a detail screen, and the address of a screen without the state
+ * that nobody sees, null where the app no longer has its menu.
+ */
 export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: string) => string | undefined; addressOf: (screen: PaneScreen) => string | null };
 
 /**
@@ -38,6 +44,22 @@ export type TabMove = {
   flash?: boolean;
   /** No more tabs may be opened. Nothing else happens. */
   full?: boolean;
+  /** A layout that only the board shows whole (`needsBoard`) opens at this address of it. Nothing else happens. */
+  boardHref?: string;
+};
+
+/** Whether the app still has the menu of a screen, with the params that the screen names. */
+export type HasMenu = (screen: PaneScreen) => boolean;
+/** One of the screens is of a menu that the app no longer has. No tab can show it. */
+export const hasRemoved = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => !screens.every(hasMenu);
+/** A layout that only the board shows whole: it has more screens than a tab, or a removed one, which the board shows as unavailable beside the others. */
+export const needsBoard = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => screens.length > MAX_SCREENS || hasRemoved(screens, hasMenu);
+
+/** The open tab that has the layout `sheet` and can be shown. One whose own screens are of a removed menu cannot: the layout then opens in a new tab, which takes the link. */
+export const openTabOf = (tabs: LiveTabs, sheet: string, hasMenu: HasMenu): string | undefined => {
+  const tab = openLinkTo(tabs, sheet)?.tab;
+  const shows = tabs.board.sheets.find(({ id }) => id === tab);
+  return shows && !hasRemoved(screensOf(shows), hasMenu) ? tab : undefined;
 };
 
 const same = (held: LiveTabs | null) => held;
@@ -45,7 +67,7 @@ const stay = (focus: FocusAim): TabMove => ({ write: { do: 'none' }, list: same,
 const tabOf = (tabs: LiveTabs, id: string) => tabs.board.sheets.find(sheet => sheet.id === id);
 
 /** The list as the entry shows it: a person with one tab has none yet. */
-const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? showTab(tabs, shown) : startTabs(null, shown.screens.length === 0 && last?.tab === shown.tab ? last : shown));
+export const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? showTab(tabs, shown) : startTabs(null, shown.screens.length === 0 && last?.tab === shown.tab ? last : shown));
 
 /**
  * The open tab that shows what was picked. The best match comes first; for one match the shown tab with both its screens comes before the others, and
@@ -121,6 +143,22 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       if (!closed) return action.show ? planMove(state, { do: 'show', id: action.id }, facts) : stay('tab');
       if (full) return { ...stay('caller'), full: true };
       return action.show ? showing(closed.sheet) : { ...stay('tab'), list: held => held && returnTab(held, action.id) };
+    }
+    case 'layout': {
+      const saved = action.board.sheets.find(({ id }) => id === action.id);
+      const seen = saved && projectionOf(saved);
+      if (!seen || seen.screens.length === 0) return stay('caller');
+      const hasMenu: HasMenu = screen => facts.addressOf(screen) !== null;
+      if (needsBoard(seen.screens, hasMenu)) return { ...stay('caller'), boardHref: sheetHref(action.id) };
+      const linked = openTabOf(now, action.id, hasMenu);
+      if (linked !== undefined) return planMove(state, { do: 'show', id: linked }, facts);
+      if (full) return { ...stay('caller'), full: true };
+      const sheet = sheetOf(seen, action.newId);
+      return showing(sheet, { list: held => {
+        const { board, ...rest } = held ?? now;
+        const links = rest.links?.filter(link => link.sheet !== action.id);
+        return withLink({ ...rest, links, board: { ...board, sheets: [...board.sheets, sheet] } }, sheet.id, { sheet: action.id, seen });
+      } });
     }
     case 'close': {
       const closed = closeTab(now, action.id);

@@ -180,7 +180,7 @@ export function useMyMenuSelectionChange(view: MenuView, href: string) {
 export function useMyMenus(): {
   revision: number;
   open?: OpenMyMenu;
-  selectionRequest?: Pick<MyMenuPick, 'take' | 'focusOrigin' | 'focusOriginAfterDialog'>;
+  selectionRequest?: Pick<MyMenuPick, 'viewId' | 'take' | 'focusOrigin' | 'focusOriginAfterDialog'>;
 } {
   const changes = useContext(AppContext)?.internal.savedViewChanges;
   const navigation = useMainScreenMetadata(main => main?.myMenus.open);

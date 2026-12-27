@@ -17,13 +17,13 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
 /** What the tab list does for the shell around it. */
-export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void };
+export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; openLayouts: () => void; focusLayouts: () => void };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;
   /** Menus picked by their name open a tab of their own until this is false again. */
   setNextInNewTab: (next: boolean) => void;
-  /** Where the rail draws «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
+  /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
 };
 
