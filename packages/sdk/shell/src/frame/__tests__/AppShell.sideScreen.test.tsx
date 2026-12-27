@@ -92,9 +92,24 @@ it('marks the screen being worked in and moves there when a screen is opened', a
   expect(working()).toEqual(['false', 'true']);
 });
 
+it('marks the side screen that keeps the focus when Back goes to another tab', async () => {
+  mount();
+  await open();
+  const first = tab.tab!, card = side()!;
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  act(() => { side()!.focus(); });
+  expect([tab.tab, working()]).toEqual(['copy', ['false', 'true']]);
+  await act(async () => { window.history.back(); await new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); });
+  expect([tab.tab, side() === card, document.activeElement === card, working()]).toEqual([first, true, true, ['false', 'true']]);
+  fireEvent.pointerDown(await screen.findByRole('button', { name: 'first work' }));
+  act(() => { screen.getByRole('button', { name: 'first work' }).focus(); });
+  await act(async () => { tab.activate('copy', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }]); });
+  expect(working()).toEqual(['true', 'false']);
+});
+
 /** What a card draws: the pane border, and the accent border with its ring, which one rule ties to the working mark. */
 const look = (card: HTMLElement | null) => card && {
-  border: card.classList.contains('border-border-pane'),
+  border: ['border', 'border-border-pane'].every(part => card.classList.contains(part)),
   ring: card.matches('[data-working="true"]') && ['border', 'ring'].every(part => card.classList.contains(`data-[working=true]:${part}-accent-primary`)) && card.classList.contains('data-[working=true]:ring-1'),
 };
 it('gives both panes one border on a darker floor and the accent ring only to the working one', async () => {

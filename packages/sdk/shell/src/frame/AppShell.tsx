@@ -185,6 +185,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [workingTab, setWorkingTab] = useState(tab);
   if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
   if (!side && working === 'side') setWorking('main');
+  // Back to a tab at the same address keeps the side card and the focus in it, and no focus event says so.
+  useLayoutEffect(() => { if (document.activeElement?.closest('[data-side-screen]')) setWorking('side'); }, [tab]);
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);

@@ -5,9 +5,9 @@ export type WorkingScreen = 'main' | 'side';
 /**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
- * the accent is always on it then, so there is no second outline.
+ * the accent is always on it then, so there is no second outline. Forced colours drop the ring and one colour both borders: there the outline marks it.
  */
-export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surface-canvas outline-none data-[working=true]:border-accent-primary data-[working=true]:ring-1 data-[working=true]:ring-accent-primary';
+export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surface-canvas outline-none data-[working=true]:border-accent-primary data-[working=true]:ring-1 data-[working=true]:ring-accent-primary data-[working=true]:forced-active-outline';
 /** Space around and between the two cards, px: `p-2` and `gap-2` of `SPLIT_AREA`. */
 const GAP = 8;
 export const SPLIT_AREA = 'flex gap-2 bg-surface-pane-floor p-2';
