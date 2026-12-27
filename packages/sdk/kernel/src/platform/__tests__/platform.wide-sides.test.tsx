@@ -153,7 +153,10 @@ describe('useOpenBeside().open with multiple side panes (#4523)', () => {
     }
     expect(tabs.sides).toHaveLength(7);
 
-    // At the cap: a menu not there returns false and leaves sides untouched
+    // At the cap: a menu not there returns false and leaves sides untouched, and is marked full while open menus are not
+    expect(beside!.maxScreens).toBe(8);
+    expect(beside!.menus.find(({ menu }) => menu.id === 'm8')?.full).toBe(true);
+    expect(beside!.menus.find(({ menu }) => menu.id === 'm1')?.full).toBeFalsy();
     const beforeCap = tabs.sides;
     act(() => { expect(beside!.open('m8', range)).toBe(false); });
     expect(tabs.sides).toBe(beforeCap);

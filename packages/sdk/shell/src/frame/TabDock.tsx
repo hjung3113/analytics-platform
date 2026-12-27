@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
@@ -21,7 +21,7 @@ const TEXT = {
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the place that this gives its pane. `sheet` is null without a tab list, and the arrangement then lasts as long as this is drawn.
  */
-export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized, onPlaces, onArrange, onWork, onClose }: {
+export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized, onPlaces, onArrange, onWork, onClose, onFocusLost }: {
   sheet: Sheet | null;
   /** The menu of each pane, the first screen (`MAIN_PANE`) first. */
   menus: readonly { pane: string; menuId: string }[];
@@ -32,6 +32,7 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
   onArrange: (tree: LayoutNode) => void;
   onWork: (pane: string) => void;
   onClose: (pane: string) => void;
+  onFocusLost?: (pane: string) => void;
 }) {
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
@@ -70,7 +71,25 @@ export function TabDock({ sheet, menus, working, hidden, maximized, onMaximized,
     };
   }, [first, hidden, several, onPlaces]);
 
-  return <div data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
+  const root = useRef<HTMLDivElement>(null);
+  const focusLost = useRef(onFocusLost);
+  const firstRef = useRef(first);
+  useLayoutEffect(() => {
+    focusLost.current = onFocusLost;
+    firstRef.current = first;
+  }, [onFocusLost, first]);
+  // Before React detaches the dock, record which dock tab held focus so the host can hand it to the surviving pane.
+  useLayoutEffect(() => {
+    const el = root.current;
+    return () => {
+      const at = document.activeElement;
+      if (!(at instanceof HTMLElement) || !el?.contains(at)) return;
+      const panelId = at.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId;
+      if (panelId !== undefined) focusLost.current?.(panelId === firstRef.current ? MAIN_PANE : panelId);
+    };
+  }, []);
+
+  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',

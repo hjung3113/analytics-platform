@@ -300,7 +300,7 @@ describe('opening a layout', () => {
     expect(move.full ? 'full' : move.removed ? 'removed' : move.write.do).toBe(write);
     if (move.write.do === 'show') expect(move.write.replace).toBeUndefined();
     expect(tabsText(end, board, idsIn(given.saved))).toBe(after);
-    expect(spot === null ? 'caller' : typeof spot === 'string' ? spot : `card ${end.tabs!.board.sheets.findIndex(sheet => sheet.id === spot.card) + 1}`).toBe(focus);
+    expect(spot === null ? 'caller' : typeof spot === 'string' ? spot : 'side' in spot ? 'side' : `card ${end.tabs!.board.sheets.findIndex(sheet => sheet.id === spot.card) + 1}`).toBe(focus);
     if (write === 'none' || write === 'full' || write === 'removed') expect(end.tabs).toBe(state.tabs);
     expect(JSON.stringify(board)).toBe(text);
   });

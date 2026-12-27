@@ -65,8 +65,8 @@ function parseLink(value: unknown): LayoutLink | null {
   if (!Array.isArray(stored) || stored.length < 1 || stored.length > MAX_SCREENS || typeof share !== 'number' || !(share > 0 && share < 100)) return null;
   const screens = stored.flatMap(screen => parsePane(screen) ?? []);
   if (screens.length !== stored.length) return null;
-  // Three or more screens always have one; two without are a plain pair, as a build before trees wrote every two.
-  if (storedTree === undefined) return screens.length <= 2 ? { tab: value.tab, sheet: value.sheet, seen: { screens, share } } : null;
+  // Three or more screens always have one; two without are a plain pair.
+  if (storedTree === undefined) return screens.length > 2 ? null : { tab: value.tab, sheet: value.sheet, seen: { screens, share } };
   if (screens.length === 1) return null;
   const seen = new Set<number>();
   const tree = parseProjectionTree(storedTree, screens.length, seen);

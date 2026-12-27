@@ -210,7 +210,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
   useLayoutEffect(() => { drawnTab.current = drawn; }, [drawn]);
-  const focusSide = useCallback(() => { document.querySelector<HTMLElement>('[data-side-screen]:not([hidden])')?.focus({ preventScroll: true }); }, []);
+  const focusPaneRef = useRef<(pane: string) => void>(() => {});
+  const focusSide = useCallback((pane: string) => { focusPaneRef.current(pane); }, []);
   const menuTabs = useMenuTabs({ hidden: review !== null, onSide: focusSide });
   const stored = useCollapsePreference(COLLAPSE_KEY, '', { defaultCollapsed: typeof window !== 'undefined' && window.innerWidth < SIDEBAR_OPEN_MIN_WIDTH });
   const { toggle: storeCollapsed } = stored;
@@ -238,14 +239,18 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, area: mainArea, covered: review !== null, arranged: menuTabs.arranged, arrange: menuTabs.arrange, gaveUp: menuTabs.gaveUp });
+  const panes = usePanes({ mainTab, area: mainArea, covered: review !== null, arranged: menuTabs.arranged, arrange: menuTabs.arrange, onWork: setWorking, gaveUp: menuTabs.gaveUp });
+  useLayoutEffect(() => { focusPaneRef.current = panes.focusPane; }, [panes.focusPane]);
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
   /** Several cards on one floor. */
   const several = split || docked;
   const halves = useSideSplit(mainArea, split, menuTabs.arranged.share, menuTabs.resize);
-  const mainPlace = docked ? panes.placeOf(MAIN_PANE) : undefined;
-  const mainHidden = docked && !mainPlace?.visible;
+  const mainPlace = panes.placeOf(MAIN_PANE);
+  const mainHidden = !review && !mainPlace?.visible;
+  const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
+  if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
+  const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
   const placedCard = (lone: boolean | undefined) => cn(PLACED_CARD, lone ? LONE_CARD : GROUPED_CARD);
   const closePane = (id: string) => { mainTab?.closeSide(id); };
   /** The maximize button of a pane, at the end of its page's head. */
@@ -303,14 +308,14 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {/* Before the cards, which stand over it. */}
         {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} sheet={panes.dock.sheet} hidden={!!review} working={working} maximized={panes.maximized} onMaximized={panes.maximize}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
-          onPlaces={panes.dock.onPlaces} onArrange={panes.dock.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
+          onPlaces={panes.dock.onPlaces} onArrange={panes.dock.arrange} onWork={setWorking} onClose={closePane} onFocusLost={panes.dock.onFocusLost} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
           onFocus={beside ? () => { setWorking(MAIN_PANE); } : undefined} onPointerDownCapture={beside ? () => { setWorking(MAIN_PANE); } : undefined}
           className={docked ? cn(SPLIT_CARD, placedCard(mainPlace?.lone), 'overflow-y-auto', mainHidden && 'hidden') : split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={several}><PlatformPageHeadCorner.Provider value={cornerOf(MAIN_PANE)}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review && !mainHidden}>
-              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{children}</div>
+              <div hidden={!!review} inert={!!review} className={review ? 'hidden' : 'contents'}>{mainMounted ? children : null}</div>
             </TransientOverlayScope></OpenApprovalReview.Provider>
             {copy && <section aria-label={m('savedViewReviewBody')} className="h-full">
               {'href' in copy

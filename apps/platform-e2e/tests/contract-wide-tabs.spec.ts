@@ -134,6 +134,37 @@ test('칸을 최대화하면 영역을 혼자 쓰고, Esc와 단추가 되돌리
   }
 });
 
+test('바닥 가까이 스크롤한 칸을 최대화했다 되돌려도 스크롤 자리가 돌아오고, 최대화 중 스크롤하면 그 자리가 남는다', async ({ page }) => {
+  await open(page, 3, THREE);
+  await loaded(card(page, 'p2'));
+  const maxBefore = await scroller(page, 'p2').evaluate(el => el.scrollHeight - el.clientHeight);
+  test.skip(maxBefore < 80, 'p2 has no scrollable overflow at this viewport');
+  await scrollTo(page, 'p2', maxBefore);
+  const maximize = card(page, 'p2').locator('[data-pane-maximize]');
+  await maximize.click();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(600);
+  await maximize.click();
+  await expect.poll(() => topOf(page, 'p2')).toBeGreaterThanOrEqual(maxBefore - 2);
+
+  await maximize.click();
+  await expect.poll(async () => (await box(card(page, 'p2'))).height).toBeGreaterThan(600);
+  await scroller(page, 'p2').evaluate(el => {
+    el.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true }));
+    el.scrollTop = 40;
+  });
+  await maximize.click();
+  await expect.poll(() => topOf(page, 'p2')).toBe(40);
+});
+
+test('도크 탭에서 Delete로 닫아 두 화면이 되면 포커스가 body로 떨어지지 않고 남은 이웃 칸으로 간다', async ({ page }) => {
+  await open(page, 3, THREE);
+  await loaded(card(page, 'p2'));
+  await paneTab(page, 'p2').focus();
+  await page.keyboard.press('Delete');
+  await expect(dock(page)).toHaveCount(0);
+  await expect(card(page, 'p1')).toBeFocused();
+});
+
 test('탭을 다른 칸으로 끌어 옮겨도 화면은 같은 요소이고, 놓을 자리가 카드 위에 보인다', async ({ page }, testInfo) => {
   await open(page, 3, THREE);
   await loaded(card(page, 'p2'));

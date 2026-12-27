@@ -35,8 +35,8 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   onArranged: (arranged: Arranged) => void;
-  /** Brings the person to the screen beside the first one. */
-  onSide: () => void;
+  /** Brings the person to the side screen with this pane id. */
+  onSide: (pane: string) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
@@ -79,7 +79,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
   useEffect(() => {
     if (!landing) return;
     setLanding(null);
-    if (landing === 'side') { onSide(); return; }
+    if (typeof landing === 'object' && 'side' in landing) { onSide(landing.side); return; }
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
     // A share address has no title that takes it.

@@ -79,7 +79,16 @@ function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
   const element = elementOf(port);
   if (!element) return () => {};
   const kept = place[port];
-  const note = () => { place[port] = { top: element.scrollTop, due: false }; };
+  let width = element.clientWidth;
+  let height = element.clientHeight;
+  /** The clamped `scrollTop` after the scrollport grew without a user scroll; null once restored or superseded by a scroll. */
+  let clampedAt: number | null = null;
+  const note = () => {
+    clampedAt = null;
+    width = element.clientWidth;
+    height = element.clientHeight;
+    place[port] = { top: element.scrollTop, due: false };
+  };
   let stop = () => {};
   // The top needs no content to load, so a page that is stacked late is not held there against its own scroll.
   if (kept && (arrival === 'return' || (arrival === 'restack' && kept.top > 0) || (arrival === 'again' && kept.due))) {
@@ -94,16 +103,57 @@ function keepPlace(port: Port, place: Place, arrival: Arrival): () => void {
     if (arrival !== 'stay' && arrival !== 'again' && (arrival !== 'restack' || kept)) motionScroll(element, () => { element.scrollTop = 0; });
     note();
   }
+  const onResize = () => {
+    const nextWidth = element.clientWidth;
+    const nextHeight = element.clientHeight;
+    const grew = nextHeight > height || nextWidth > width;
+    const shrank = nextHeight < height || nextWidth < width;
+    width = nextWidth;
+    height = nextHeight;
+    const saved = place[port];
+    if (!saved) return;
+    if (grew && saved.top > element.scrollTop + 1) {
+      clampedAt = element.scrollTop;
+      saved.due = true;
+    } else if (shrank && clampedAt !== null) {
+      motionScroll(element, () => { element.scrollTop = saved.top; });
+      if (Math.abs(element.scrollTop - saved.top) <= 1) {
+        clampedAt = null;
+        saved.due = false;
+      } else {
+        clampedAt = element.scrollTop;
+      }
+    }
+  };
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onResize);
+  observer?.observe(element);
   // The first gesture gives the place up for where the scrollport stands now, and from then on every scroll is written down.
   const stopWatching = onScrollGesture(element, () => {
+    clampedAt = null;
     if (!place[port]?.due) return;
     stop();
     note();
   });
-  const onScroll = () => { if (!place[port]?.due) note(); };
+  const onScroll = () => {
+    const saved = place[port];
+    if ((element.clientHeight > height || element.clientWidth > width) && saved && saved.top > element.scrollTop + 1) {
+      width = element.clientWidth;
+      height = element.clientHeight;
+      clampedAt = element.scrollTop;
+      saved.due = true;
+      return;
+    }
+    if (clampedAt !== null) {
+      if (Math.abs(element.scrollTop - clampedAt) <= 1) return;
+      note();
+      return;
+    }
+    if (!saved?.due) note();
+  };
   element.addEventListener('scroll', onScroll);
   return () => {
     stop();
+    observer?.disconnect();
     stopWatching();
     element.removeEventListener('scroll', onScroll);
   };

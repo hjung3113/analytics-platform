@@ -2,7 +2,7 @@ import type { PaneScreen } from '@ap/kernel/host';
 import { groupsOf, reconcileSelection } from '../board/boardDockTree';
 import { boardVersionFor, MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
-import { linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
+import { dockSheetOf, linkOf, projectionOf, sameProjection, sameTree, sheetFromTab, tabProjection, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, openTabOf, removedBeyond, type HasMenu, type TabsState } from './tabMoves';
 
 /**
@@ -64,7 +64,7 @@ const placesOf = ({ panes, tree }: Sheet) => groupsOf(tree).flatMap(group => gro
 /** `before` with what the tab shows. One screen and a plain pair go into the stored panes by their order, any other arrangement by pane id. A stored empty pane stays only while the arrangement is unchanged. */
 function overwritten(before: Sheet, shown: Sheet, seen: Projection): Sheet {
   const was = projectionOf(before);
-  if (!was.tree && !seen.tree) {
+  if (!was.tree && !seen.tree && dockSheetOf(before) === null && dockSheetOf(shown) === null) {
     const kept = before.panes.filter(({ screen }) => screen);
     const fits = was.screens.length === seen.screens.length && was.share === seen.share;
     const after = fits ? before : sheetFromTab(shown, before.id, before.name);
@@ -80,7 +80,7 @@ function overwritten(before: Sheet, shown: Sheet, seen: Projection): Sheet {
 
   // The trees name panes by number, so the panes' ids say whether each one still has its place.
   const next = sheetFromTab(shown, before.id, before.name);
-  if (sameTree(was.tree, seen.tree) && placesOf(before) === placesOf(next)) {
+  if (sameTree(was.tree, seen.tree) && was.share === seen.share && placesOf(before) === placesOf(next)) {
     const byId = new Map(next.panes.map(({ id, screen }) => [id, screen]));
     return { ...before, panes: before.panes.map(pane => {
       const screen = byId.get(pane.id);

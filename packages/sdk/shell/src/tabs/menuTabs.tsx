@@ -34,7 +34,7 @@ function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
  * `arranged`. A tab with side screens needs the code of the list for that; `gaveUp` says that it could not be loaded. `strip` takes whether two screens stand over each other and the panes in front. It draws nothing while the person has one tab, and an empty row of its
  * height while its code is on the way.
  */
-export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: () => void }) {
+export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane: string) => void }) {
   const main = useMainTabOptional();
   const enabled = main !== null;
   const several = main?.several ?? false;

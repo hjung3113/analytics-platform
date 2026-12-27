@@ -33,10 +33,10 @@ export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: strin
  */
 export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean };
 /**
- * `caller`: it stays with who asked. `side`: the screen beside the first one. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
+ * `caller`: it stays with who asked. `{ side }`: the side screen with that pane id. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
  * `cards`: the card of the first of these other tabs that is still there and still hidden, else as `tab`.
  */
-export type FocusAim = 'caller' | 'side' | 'tab' | { cards: readonly string[] };
+export type FocusAim = 'caller' | { side: string } | 'tab' | { cards: readonly string[] };
 export type TabMove = {
   write: TabWrite;
   /** The list once the write is accepted, from the one there is by then. */
@@ -79,13 +79,13 @@ export const listNow = ({ tabs, shown, last }: TabsState): LiveTabs => (tabs ? s
  * The open tab that shows what was picked. The best match comes first; for one match the shown tab with both its screens comes before the others, and
  * of those a first screen before one beside another.
  */
-function findOpen({ board }: LiveTabs, shownId: string, matches: readonly ((screen: PaneScreen) => boolean)[]): { sheet: Sheet; side: boolean } | null {
-  const places = board.sheets.flatMap(sheet => screensOf(sheet).map((screen, at) => ({ sheet, screen, side: at > 0 })));
-  const rank = ({ sheet, side }: { sheet: Sheet; side: boolean }) => (sheet.id === shownId ? 0 : 2) + (side ? 1 : 0);
+function findOpen({ board }: LiveTabs, shownId: string, matches: readonly ((screen: PaneScreen) => boolean)[]): { sheet: Sheet; pane: string | null } | null {
+  const places = board.sheets.flatMap(sheet => sheet.panes.flatMap(({ id, screen }, at) => (screen ? [{ sheet, screen, pane: at > 0 ? id : null }] : [])));
+  const rank = ({ sheet, pane }: { sheet: Sheet; pane: string | null }) => (sheet.id === shownId ? 0 : 2) + (pane !== null ? 1 : 0);
   places.sort((a, b) => rank(a) - rank(b));
   for (const match of matches) {
     const found = places.find(({ screen }) => match(screen));
-    if (found) return found;
+    if (found) return { sheet: found.sheet, pane: found.pane };
   }
   return null;
 }
@@ -100,11 +100,11 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
   };
   const found = findOpen(now, shown.tab, Object.values(matches));
   if (found) {
-    const { sheet, side } = found;
-    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: side ? 'side' : 'caller', flash: true };
+    const { sheet, pane } = found;
+    if (sheet.id !== shown.tab) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'caller', flash: true };
     // From an address of no menu, such as the board, the tab comes back with both its screens.
-    if (shown.screens.length === 0) return { ...showing(sheet), focus: side ? 'side' : 'tab', flash: true };
-    if (side) return stay('side');
+    if (shown.screens.length === 0) return { ...showing(sheet), focus: pane !== null ? { side: pane } : 'tab', flash: true };
+    if (pane !== null) return stay({ side: pane });
     // The menu the shown tab is on leads to its start, as in a shell without tabs. The address it is at leads nowhere.
     return action.do === 'pick' ? { write: { do: 'here' }, list: same, focus: 'caller' } : stay('caller');
   }
@@ -193,8 +193,8 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
 /** The one card that Tab reaches, and that gets the focus meant for the shown tab: the first one while the list does not hold the tab of the entry, as on a board entry of a closed tab. */
 export const stopOf = (sheets: readonly Sheet[], entryId: string): string | undefined => (sheets.some(({ id }) => id === entryId) ? entryId : sheets.at(0)?.id);
 
-/** The place focus goes to: a card by its id, the side screen, the page's title, or null where it stays. */
-export type FocusSpot = { card: string } | 'side' | 'title' | null;
+/** The place focus goes to: a card by its id, a side screen by its pane id, the page's title, or null where it stays. */
+export type FocusSpot = { card: string } | { side: string } | 'title' | null;
 /**
  * The list and the place of focus once the write of `move` is done; `tab` is the one the entry then belongs to. `callerGone`: who asked cannot keep
  * focus, because a question about unsaved input took it first or, like a toast, it goes as it is pressed.
@@ -202,11 +202,11 @@ export type FocusSpot = { card: string } | 'side' | 'title' | null;
 export function landMove(move: TabMove, held: LiveTabs | null, tab: string, callerGone: boolean): { tabs: LiveTabs | null; focus: FocusSpot } {
   const tabs = move.list(held);
   if (move.write.do === 'here' || move.write.do === 'open') return { tabs, focus: null };
-  if (move.focus === 'side') return { tabs, focus: 'side' };
+  if (typeof move.focus === 'object' && 'side' in move.focus) return { tabs, focus: move.focus };
   if (move.focus === 'caller' && !callerGone) return { tabs, focus: null };
   const sheets = tabs?.board.sheets ?? [];
   const { focus } = move;
-  const aimed = (typeof focus === 'object' ? focus.cards.find(id => id !== tab && sheets.some(sheet => sheet.id === id)) : undefined) ?? stopOf(sheets, tab);
+  const aimed = (typeof focus === 'object' && 'cards' in focus ? focus.cards.find(id => id !== tab && sheets.some(sheet => sheet.id === id)) : undefined) ?? stopOf(sheets, tab);
   const card = sheets.length > 1 ? aimed : undefined;
   return { tabs, focus: card === undefined ? 'title' : { card } };
 }

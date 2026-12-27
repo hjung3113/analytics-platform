@@ -1,7 +1,7 @@
 import { RETURN_TO_KEY } from '@ap/contracts';
 import type { PaneScreen } from '@ap/kernel/host';
 import { addPane, boardVersionFor, closePane, MAX_SHEETS, MAX_TABS, newSheet, removeSheet, samePane, setActiveSheet, setLayout, setTree, type Board, type LayoutNode, type PaneSlot, type RemovedSheet, type Sheet } from '../board/boardModel';
-import { groupsOf, reinsertPane, treeShape } from '../board/boardDockTree';
+import { groupsOf, reinsertNear, reinsertPane, treeShape } from '../board/boardDockTree';
 
 /**
  * The live tabs of a window (ADR-0190), in the board's model: a tab is one sheet, its first pane (`panes[0]`) the first screen and the rest
@@ -71,6 +71,9 @@ function pruneEmpty(sheet: Sheet): Sheet | null {
  */
 export const isPlainPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
   && tree.children.every((child, i) => child.type === 'group' && child.panes.length === 1 && child.panes[0] === panes[i].id);
+/** Two single panes side by side in a row, whichever of them is `panes[0]`. */
+const isRowPair = ({ panes, tree }: Sheet): boolean => panes.length === 2 && tree.type === 'branch' && tree.dir === 'row' && tree.children.length === 2
+  && tree.children.every(child => child.type === 'group' && child.panes.length === 1);
 /** The width set for the two screens of a tab whose sheet keeps more panes: the tree says it no more, so it stays where the board keeps the width of a layout it left. */
 const withPairShare = (sheet: Sheet, share: number): Sheet => ({ ...sheet, gridMemory: { ...sheet.gridMemory, '1x2': { columns: [share, 100 - share], rows: [[100], [100]], collapsed: [] } } });
 
@@ -179,7 +182,11 @@ export function projectionOf(sheet: Sheet): Projection {
   const pruned = pruneEmpty(sheet);
   if (!pruned) return { screens: [], share: 50 };
   const byId = new Map(pruned.panes.flatMap(p => (p.screen ? [[p.id, cleanScreen(p.screen)] as const] : [])));
-  if (byId.size === 1 || isPlainPair(pruned)) return { screens: [...byId.values()], share: pairShare(pruned) };
+  if (byId.size === 1) return { screens: [...byId.values()], share: 50 };
+  if (isRowPair(pruned) && pruned.tree.type === 'branch') {
+    const screens = pruned.tree.children.flatMap(child => (child.type === 'group' ? byId.get(child.panes[0]) ?? [] : []));
+    return { screens, share: roundTenth(pruned.tree.sizes[0]) };
+  }
   const screens: PaneScreen[] = [];
   const walk = (node: LayoutNode): ProjectionTree => (node.type === 'group'
     ? { type: 'group', panes: node.panes.flatMap(id => { const s = byId.get(id); if (!s) return []; const idx = screens.length; screens.push(s); return [idx]; }) }
@@ -187,7 +194,11 @@ export function projectionOf(sheet: Sheet): Projection {
   return { screens, share: 50, tree: walk(pruned.tree) };
 }
 /** What a tab shows, with the width its two screens are drawn at (`shareOf`). */
-export const tabProjection = (sheet: Sheet): Projection => ({ ...projectionOf(sheet), share: shareOf(sheet) });
+export const tabProjection = (sheet: Sheet): Projection => {
+  const projection = projectionOf(sheet);
+  const pruned = pruneEmpty(sheet);
+  return pruned && pruned !== sheet && isPlainPair(pruned) ? { ...projection, share: roundTenth(shareOf(sheet)) } : projection;
+};
 
 export function sameTree(a: ProjectionTree | undefined, b: ProjectionTree | undefined): boolean {
   if (a === b) return true;
@@ -293,18 +304,16 @@ export function dockSheetOf(sheet: Sheet): Sheet | null {
 }
 
 /**
- * The tab with the arrangement `tree` of the panes that `dockSheetOf` draws. The empty panes keep their places while only sizes and the tabs in front
- * change. Once a pane moved those places are gone, and a screen that comes back gets one as a new screen does.
+ * The tab with the arrangement `tree` of the panes that `dockSheetOf` draws. Empty panes keep their exact places while only sizes and the tabs in front
+ * change; across a change of shape each empty pane stays anchored near its former group or neighbour while one still exists, and is dropped only when no
+ * such anchor remains (so a screen that comes back then gets a place as a new screen does).
  */
 export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode): LiveTabs => onTabs(tabs, board => {
   const sheet = board.sheets.find(one => one.id === id);
   const pruned = sheet && pruneEmpty(sheet);
   if (!pruned || groupsOf(tree).flatMap(({ panes }) => panes).some(pane => !pruned.panes.some(one => one.id === pane))) return board;
   if (pruned === sheet) return setTree(board, id, tree);
-  if (JSON.stringify(treeShape(tree)) !== JSON.stringify(treeShape(pruned.tree))) {
-    return setTree({ ...board, sheets: board.sheets.map(one => (one === sheet ? pruned : one)) }, id, tree);
-  }
-  // The empty panes go one by one, and come back into the new sizes in the opposite order.
+  // The empty panes go one by one, and come back into the new arrangement in the opposite order.
   const steps: { pane: string; before: LayoutNode }[] = [];
   let rest: Board = { ...board, sheets: [sheet] };
   for (const { id: pane } of sheet.panes.filter(({ screen }) => screen === null)) {
@@ -314,7 +323,19 @@ export const withTree = (tabs: LiveTabs, id: string, tree: LayoutNode): LiveTabs
     steps.push({ pane, before: now.tree });
     rest = closed.board;
   }
-  return setTree(board, id, steps.reduceRight((now, { pane, before }) => reinsertPane(before, now, pane), tree));
+  if (JSON.stringify(treeShape(tree)) === JSON.stringify(treeShape(pruned.tree))) {
+    return setTree(board, id, steps.reduceRight((now, { pane, before }) => reinsertPane(before, now, pane), tree));
+  }
+  let nextTree = tree;
+  const dropped = new Set<string>();
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const { pane, before } = steps[i];
+    const placed = reinsertNear(before, nextTree, pane);
+    if (placed) nextTree = placed;
+    else dropped.add(pane);
+  }
+  const keptSheet = dropped.size === 0 ? sheet : { ...sheet, panes: sheet.panes.filter(({ id: paneId }) => !dropped.has(paneId)) };
+  return setTree({ ...board, sheets: board.sheets.map(one => (one === sheet ? keptSheet : one)) }, id, nextTree);
 });
 
 /** The list a person with one tab starts from when a second one opens, they set the width of two screens, or they save a layout. `held` is what an earlier list left: its other tabs count no more, its closed ones do. */

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaneScreen } from '@ap/kernel/host';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
-import { cards, click, eachTabsApp, go, host, main, session, settle, start, title } from './test-support';
+import { cards, click, eachTabsApp, go, host, main, search, session, settle, start, title } from './test-support';
 
 /** A tab of three screens and more on the assembled shell (#4523): each screen stays the element it is while the dock moves its place. */
 eachTabsApp();
@@ -24,15 +24,24 @@ const LAYOUT_NAME = /^탭 배치 저장 및 열기/;
 
 /** jsdom has no layout: everything that is watched is this wide. */
 let width = 1200;
+const observers = new Set<{ target: Element; tell: ResizeObserverCallback; observer: ResizeObserver }>();
 beforeEach(() => {
   width = 1200;
+  observers.clear();
   vi.stubGlobal('ResizeObserver', class {
     constructor(private readonly tell: ResizeObserverCallback) {}
-    observe(target: Element) { this.tell([{ target, contentRect: { width, height: 700, top: 0, left: 0, right: width, bottom: 700, x: 0, y: 0 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
-    unobserve() {}
-    disconnect() {}
+    observe(target: Element) {
+      const entry = { target, tell: this.tell, observer: this as unknown as ResizeObserver };
+      observers.add(entry);
+      this.tell([{ target, contentRect: { width, height: 700, top: 0, left: 0, right: width, bottom: 700, x: 0, y: 0 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+    }
+    unobserve(target: Element) { for (const one of observers) if (one.target === target && one.tell === this.tell) observers.delete(one); }
+    disconnect() { for (const one of observers) if (one.tell === this.tell) observers.delete(one); }
   });
 });
+const notifyResize = (target: Element, w: number, h: number) => {
+  for (const one of observers) if (one.target === target) one.tell([{ target, contentRect: { width: w, height: h, top: 0, left: 0, right: w, bottom: h, x: 0, y: 0 } } as ResizeObserverEntry], one.observer);
+};
 
 const pane = (id: string) => document.getElementById(id === '' ? 'platform-main' : `platform-side-${id}`)!;
 const tabOf = (id: string) => document.querySelector<HTMLElement>(`[data-pane-dock] [data-tab-panel-id="${id}"]`)!;
@@ -193,6 +202,34 @@ describe('closing a side screen', () => {
     await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
     await settle();
     expect(main.sides.map(({ id }) => id)).toEqual(['p1']);
+    // F6: when Delete leaves a plain pair and unmounts the dock, focus lands on the surviving neighbour pane, never on body.
+    expect(document.activeElement).toBe(pane('p1'));
+  });
+
+  it('Delete on a dock tab in the first screen group that leaves a plain pair focuses the first screen', async () => {
+    await openLayout(layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p2'), group('p1'))));
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await settle();
+    expect([main.sides.map(({ id }) => id), document.activeElement]).toEqual([['p1'], pane('')]);
+  });
+
+  it('picking a menu already on a later or hidden side pane focuses that exact pane and brings it to the front', async () => {
+    await openLayout(THREE);
+    await search('c');
+    await waitFor(() => { expect(document.activeElement).toBe(pane('p2')); });
+    await arrange(row([50, 50], group('p0'), group('p1', 'p2')));
+    expect(isOff('p2')).toEqual([true, true]);
+    await search('c');
+    await waitFor(() => { expect([isOff('p2'), document.activeElement]).toEqual([[false, false], pane('p2')]); });
+    // Also from another tab in the strip: puts p2 behind p1, switches to tab 0, then picks c.
+    await select('p1');
+    expect(isOff('p2')).toEqual([true, true]);
+    await click(cards()[0]);
+    await waitFor(() => { expect(document.querySelector('[data-pane-dock]')).toBeNull(); });
+    await search('c');
+    await ready(3);
+    await waitFor(() => { expect([isOff('p2'), document.activeElement]).toEqual([[false, false], pane('p2')]); });
   });
 });
 
@@ -268,6 +305,62 @@ describe('maximize', () => {
     width = 500;
     await openLayout(THREE);
     expect([groupsNow(), seen(), button('')]).toEqual([[['p0', 'p1', 'p2']], [''], null]);
+  });
+
+  it.each<[number, number, boolean]>([
+    [691, 1, false],
+    [692, 3, true],
+  ])('matches the dock fold boundary at %d px of dock content (groups=%d, maximize=%s)', async (px, groups, offered) => {
+    width = px;
+    await openLayout(THREE);
+    expect([groupsNow().length, button('') !== null]).toEqual([groups, offered]);
+  });
+
+  it('keeps a near-bottom scroll offset across maximize and restore, unless the person scrolls while maximized', async () => {
+    await openLayout(THREE);
+    const scroller = pane('p1').querySelector<HTMLElement>('[data-side-scroll]')!;
+    let clientHeight = 400;
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, get: () => clientHeight });
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => 500 });
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => 1000 });
+    // Sync initial height and scroll near the bottom.
+    act(() => { notifyResize(scroller, 500, 400); });
+    scroller.scrollTop = 600;
+    fireEvent.scroll(scroller);
+
+    // Maximize grows the viewport to 800px; the browser clamps scrollTop to 200 and fires scroll + ResizeObserver.
+    await click(button('p1'));
+    act(() => {
+      clientHeight = 800;
+      scroller.scrollTop = 200;
+      fireEvent.scroll(scroller);
+      notifyResize(scroller, 1000, 800);
+    });
+    // Restore shrinks back to 400px: the pre-maximize offset (600) is restored.
+    await click(button('p1'));
+    act(() => {
+      clientHeight = 400;
+      notifyResize(scroller, 500, 400);
+    });
+    expect(scroller.scrollTop).toBe(600);
+
+    // Maximize again, then the user scrolls while maximized to 50: restore keeps 50.
+    await click(button('p1'));
+    act(() => {
+      clientHeight = 800;
+      scroller.scrollTop = 200;
+      notifyResize(scroller, 1000, 800);
+      fireEvent.scroll(scroller);
+    });
+    fireEvent.wheel(scroller);
+    scroller.scrollTop = 50;
+    fireEvent.scroll(scroller);
+    await click(button('p1'));
+    act(() => {
+      clientHeight = 400;
+      notifyResize(scroller, 500, 400);
+    });
+    expect(scroller.scrollTop).toBe(50);
   });
 });
 
