@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, CornerDownRight, Eye } f
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
 import { readColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 
 export type LegendTreeNode = {
   id: string; label: ReactNode; color?: ThemeColorToken; children?: LegendTreeNode[];
@@ -103,7 +103,7 @@ export function LegendTree(props: LegendTreeProps) {
     expanded, defaultExpanded, onExpandedChange, emptyText, className, hint, currentLabel, drillOnName = false, onCheck, checkedOf } = props;
   const { t, lang } = useI18n();
   useThemeRevision(); // swatches read token colours while rendering (#2723)
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const treeId = useId();
   const drillId = `${treeId}-drill`;
   const hintId = `${treeId}-hint`;

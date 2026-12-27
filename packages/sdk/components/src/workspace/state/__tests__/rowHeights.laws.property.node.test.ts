@@ -30,7 +30,7 @@ import type { Command, WorkspaceState } from '../types';
 import { carryWhole, wholeOf } from '../wholeLayout';
 import { declare, declaredIds, dispatch, drawnHeights, enter, followsDefault, group, isAutomatic, minimumOf, MEMBERS, observe, open, panelsOf, preferenceOf, rowsIn, specOf, split, UNIVERSE,
   type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
-import { anewAt, askedAnew, drawnAt, enteredAt, expectedWaitingPx, follow, observedAt, sharesOf, type Gesture, type History } from './rowHeightLimits';
+import { anewAt, askedAnew, drawnAt, enteredAt, expectedWaitingPx, follow, observedAt, observedHeight, settleHistory, sharesOf, type Gesture, type History } from './rowHeightLimits';
 
 const only = (process.env.HEIGHT_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: number) => only.length === 0 || only.includes(String(id));
@@ -79,7 +79,7 @@ type Event =
   | { on: 'act'; acts: Act[] }
   /** The visible height of either history. */
   | { on: 'area'; areas: [Area, Area] }
-  | { on: 'declare'; shown: Declared['shown']; prefs: Declared['prefs']; minimum?: number; revise: boolean }
+  | { on: 'declare'; shown: Declared['shown']; prefs: Declared['prefs']; minimum?: number; revise: boolean; areas?: [Area, Area] }
   /** A reload, or another scope, together with what changed in the same render. */
   | { on: 'open'; scope: 'A' | 'B'; shown: Declared['shown'] };
 
@@ -103,6 +103,7 @@ const event: fc.Arbitrary<Event> = fc.oneof(
   { weight: 4, arbitrary: fc.tuple(areas, areas).map((pair): Event => ({ on: 'area', areas: pair })) },
   { weight: 5, arbitrary: fc.record({ on: fc.constant('declare' as const), shown: toggled, prefs: preferences, revise: fc.nat(5).map(at => at === 0) }) },
   { weight: 1, arbitrary: fc.record({ on: fc.constant('declare' as const), shown: toggled, prefs: preferences, revise: fc.boolean(), minimum: fc.constantFrom(200, 200, RAISED_MINIMUM) }) },
+  { weight: 1, arbitrary: fc.record({ on: fc.constant('declare' as const), shown: fc.constant({}), prefs: fc.constant({}), revise: fc.constant(false), minimum: fc.constantFrom(200, RAISED_MINIMUM), areas: fc.tuple(areas, areas) }) },
   { weight: 1, arbitrary: fc.record({ on: fc.constant('open' as const), scope: fc.constantFrom('A' as const, 'B' as const), shown: toggled }) },
 );
 type Start = { rows: 'none' | 'main' | 'detail' | 'pair' | 'column'; main: number; lower: number; memory: number | null; seen: Declared['prefs']; hidden: boolean };
@@ -173,7 +174,7 @@ function declaredAfter(d: Declared, e: Extract<Event, { on: 'declare' | 'open' }
 
 // ---- law 2: how high a row is drawn ---------------------------------------------------------------------------------------------------------
 /** What was checked: rows compared between the histories and rows `free` of it, drawn rows, drawn rows after a drag, dispatches of two commands. */
-const counts = { runs: 0, compared: 0, drawn: 0, dragged: 0, batches: 0, free: 0, ended: {} as Record<string, number> };
+const counts = { runs: 0, compared: 0, drawn: 0, dragged: 0, batches: 0, free: 0, wholeWithScreenRow: 0, wholeWithoutScreenRow: 0, simultaneous: 0, ended: {} as Record<string, number> };
 
 function checkDrawn(s: Session, history: History, d: Declared, area: Area, label: string): void {
   if (area === null || !law(2) || s.state.layout.mode !== 'stack') return;
@@ -239,22 +240,20 @@ function checkOpened(s: Session, d: Declared, area: Area, label: string): void {
     if (px !== undefined) expect(drawn[at], `law 3, ${label}: ${panels.join('+')} holds ${px}`).toBe(Math.max(minimumOf(d, panels), Math.min(px, area)));
   });
 }
-function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string, entering?: readonly number[]): void {
+function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string): void {
   if (!law(4)) return;
   const waits = area === null ? [] : waitingIn(before, d);
-  const expected = area === null ? [] : expectedWaitingPx(before, d, entering);
+  const expected = area === null ? [] : expectedWaitingPx(before, d);
   const screenAfter = rowsOf(after);
-  const expectedFor = (panels: readonly string[]): number | undefined => {
-    const index = rowsOf(before).findIndex(row => samePanels(row, { panels: [...panels] }));
-    return index >= 0 ? expected[index] : undefined;
-  };
-  const now = cellsOf(after.state);
   const isWaiting = ({ holder, panels, px }: Cell) => px === undefined && (holder === 'screen' || holder === 'whole') && waits.some(row => meets(row, { panels }));
-  expect(now, `law 4, ${label}: an observation changed a stored height`).toEqual(cellsOf(before.state).map((cell, at) => {
+  expect(cellsOf(after.state), `law 4, ${label}: an observation changed a stored height`).toEqual(cellsOf(before.state).map(cell => {
     if (!isWaiting(cell)) return cell;
-    if (cell.holder === 'whole' && now[at]?.px === undefined) return cell;
-    const indep = expectedFor(cell.panels);
-    return { ...cell, px: indep ?? now[at]?.px };
+    const px = observedHeight(expected, before, cell);
+    if (cell.holder === 'whole') {
+      if (px === undefined) counts.wholeWithoutScreenRow += 1;
+      else counts.wholeWithScreenRow += 1;
+    }
+    return { ...cell, px };
   }));
   if (waits.length === 0) return;
   expect(waitingIn(after, d), `law 4, ${label}: a row still waits`).toEqual([]);
@@ -373,13 +372,14 @@ type Side = { s: Session; area: Area; history: History; drags: Drag[] };
 /** Why two histories may differ from here on. Each is an exception that the model names, or the report does. */
 type Ended = 'proportion used up while unmeasured' | 'minimum changed while a proportion waited' | 'automatic rows frozen' | 'proportion as seen in Fit' | 'edited in one history';
 
-function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: readonly Event[]): void {
+function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: readonly Event[], literalPreferences = false): void {
   const n = numbers();
-  let d: Declared = { ...d0, prefs: n.prefs(d0.prefs) };
+  const prefs = literalPreferences ? (given: Declared['prefs']) => given : n.prefs;
+  let d: Declared = { ...d0, prefs: prefs(d0.prefs) };
   const first: Start = { ...start, main: n.next(start.main), lower: n.next(start.lower), memory: start.memory === null ? null : n.next(start.memory), seen: n.prefs(start.seen) };
   const begin = [n.area(bases[0]), n.area(bases[1])] as [Area, Area];
   const events = drawnEvents.map((e): Event => e.on === 'area' ? { ...e, areas: [n.area(e.areas[0]), n.area(e.areas[1])] }
-    : e.on === 'declare' ? { ...e, prefs: n.prefs(e.prefs) } : e);
+    : e.on === 'declare' ? { ...e, prefs: prefs(e.prefs), ...(e.areas ? { areas: [n.area(e.areas[0]), n.area(e.areas[1])] } : {}) } : e);
   const record = recordOf(first);
   const records: Session['records'] = record === undefined ? {} : { A: record };
   const sides = begin.map((area): Side => {
@@ -389,15 +389,15 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
   }) as [Side, Side];
   /** By scope, the stored heights that differ between the two histories, each because it comes from the screen. */
   const free: Record<string, Differing[]> = {};
-  /** By scope, panels whose automatic row was frozen in one history only, so their `preferredSeen` differs by law 5 precedence. */
-  const frozenAuto: Record<string, Set<string>> = {};
+  /** By scope and panel, the exact `[mine, theirs]` preference pair answered when an automatic row froze in one history only (law 5). */
+  const frozenAuto: Record<string, Map<string, readonly [number | undefined, number | undefined]>> = {};
   /** The rows whose number this event worked out from the screen. */
   let spent: string[][] = [];
   /** The scopes where only one history follows the default arrangement, so that only the arrangement on screen is comparable. */
   const parted = new Set<string>();
   const editedInOne = new Set<string>();
   counts.runs += 1;
-  const compare = (label: string, opens = false) => {
+  const compare = (label: string, opens = false, before?: Session[], dBefore = d, declaration = false) => {
     const [mine, theirs] = [sides[0].s, sides[1].s];
     const { scope } = mine;
     if (law(1)) {
@@ -405,8 +405,32 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) {
         const unsized = sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []);
         end('automatic rows frozen', unsized);
-        const set = frozenAuto[scope] ?? (frozenAuto[scope] = new Set());
-        for (const { panels } of unsized) for (const id of panels) set.add(id);
+      }
+      if (before) {
+        const answered = sides.map(({ s }) => rowsOf(s).filter(({ px }) => px !== undefined).flatMap(({ panels }) => panels));
+        for (const id of declaredIds(d)) {
+          // Opening with a newly declared panel may answer it. Reopening alone cannot replace an earlier pair.
+          if (opens && (declaredIds(dBefore).includes(id) || frozenAuto[scope]?.has(id))) continue;
+          const sized = answered.map(panels => panels.includes(id));
+          if (sized[0] === sized[1]) continue;
+          const answering = sized[0] ? 0 : 1;
+          const previous = before[answering]!;
+          const freezes = !opens && isAutomatic(previous, dBefore) && unsizedIn(previous).some(({ panels }) => panels.includes(id));
+          const declaredNow = declaration && (dBefore.prefs[id as PanelId] !== d.prefs[id as PanelId] || !panelsOf(previous).includes(id));
+          if (!freezes && !declaredNow) continue;
+          const pair = before.map(({ state }, at) => at === answering ? d.prefs[id as PanelId] : state.preferredSeen?.[id]);
+          if (pair[0] !== pair[1]) {
+            const map = frozenAuto[scope] ?? (frozenAuto[scope] = new Map());
+            map.set(id, [pair[0], pair[1]]);
+          }
+        }
+      }
+      const ignored = frozenAuto[scope];
+      if (ignored) {
+        for (const [id, [left, right]] of ignored) {
+          const [a, b] = [mine.state.preferredSeen?.[id], theirs.state.preferredSeen?.[id]];
+          if (a === b || a !== left || b !== right) ignored.delete(id);
+        }
       }
       // An opening reads what was saved, which can still differ where the two screens had become the same.
       const [saved, other] = [mine, theirs].map(({ records }) => JSON.parse(records[scope] ?? '{"layout":{"mode":"stack","rows":[]}}') as WorkspaceState) as [WorkspaceState, WorkspaceState];
@@ -418,7 +442,6 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       const undone = !mine.state.hiddenLayout !== !theirs.state.hiddenLayout && from.some(({ holder }) => holder === 'undo');
       const unexplained = rows.filter(cell => !now.includes(cell) && !(undone && cell.holder === 'undo') && ![...from, ...now].some(source => comesFrom(cell, source, cell.holder === 'whole' && rowsOf(mine).filter(row => meets(row, cell)).length > 1)));
       expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
-      const ignored = frozenAuto[scope];
       const filteredSeen = (prefs: WorkspaceState['preferredSeen']) => Object.fromEntries(Object.entries(prefs ?? {}).filter(([id]) => !ignored?.has(id)));
       const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: filteredSeen(state.preferredSeen) }) });
       expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
@@ -452,21 +475,18 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
   sides.forEach(({ s, history, area }) => { checkDrawn(s, history, d, area, 'open'); });
   events.forEach((e, index) => {
     const label = `event ${index} ${JSON.stringify(e)}`;
-    if (e.on === 'area') {
+    // Receiving the same minimum only changes the viewport. PanelWorkspace sees the same declaration identity.
+    const measurement = e.on === 'area' ? e.areas : e.on === 'declare' && e.minimum === d.minimum ? e.areas : undefined;
+    if (measurement) {
       sides.forEach((side, at) => {
         const before = side.s;
-        const area = e.areas[at as 0 | 1];
+        const area = measurement[at as 0 | 1];
         side.area = area;
         side.s = observe(before, d, area);
-        checkObserved(before, side.s, d, area, label, side.history.entering);
+        checkObserved(before, side.s, d, area, label);
         side.history = observedAt(side.history, before, side.s, d, area);
         checkDrawn(side.s, side.history, d, area, label);
         checkDragged(side.drags, side.s, d, area, label);
-        // Only a Fit-to-Stack proportion whose weights were lost on reopen is not recoverable from the preset (law 1 named exception).
-        if (area !== null && before.opened.hasStoredState && side.history.entering === undefined && waitingIn(before, d).length > 0) {
-          const expected = expectedWaitingPx(before, d);
-          if (rowsOf(side.s).some((row, at) => row.px !== expected[at])) end('proportion used up while unmeasured', waitingIn(before, d));
-        }
       });
       compare(label);
       return;
@@ -514,13 +534,13 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         if (a.do === 'mode' && a.mode === 'stack' && before.some(s => s.state.layout.mode === 'fit')) {
           const sizes = before.map(({ state }) => JSON.stringify(state.layout.mode === 'fit' && state.layout.root.type === 'branch' ? state.layout.root.sizes : []));
           const [mine, theirs] = sides.map(({ s }) => JSON.stringify(rowsOf(s)));
-          // With steps, a row of the whole that shows some of its parts needs a height at once, so the proportion cannot wait.
+          // Without a measurement, an own Fit-to-Stack switch does not wait for Fit weights and answers at 360px (floored by minimum) at once.
           const [left, right] = sides.map(({ s }) => rowsOf(s).map(({ px }) => px));
-          const at360 = (own: Side, px?: number, other?: number) => own.area === null && px === 360 && other !== px;
-          if (d.steps) end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => at360(sides[0], left?.[at], right?.[at]) || at360(sides[1], right?.[at], left?.[at]) ? [{ panels }] : []));
+          const atPlain = (own: Side, panels: readonly string[], px?: number, other?: number) => own.area === null && px === Math.max(360, minimumOf(d, panels)) && other !== px;
+          end('proportion used up while unmeasured', rowsOf(sides[0].s).flatMap(({ panels }, at) => atPlain(sides[0], panels, left?.[at], right?.[at]) || atPlain(sides[1], panels, right?.[at], left?.[at]) ? [{ panels }] : []));
           if (sizes[0] !== sizes[1] && mine !== theirs) end('proportion as seen in Fit', sides.flatMap(({ s }) => rowsOf(s)));
         }
-        compare(label);
+        compare(label, false, before);
       }
       // Two commands of one dispatch are reduced before anything is observed or declared, and a deleted panel is undeclared for all of them.
       batches.forEach(({ from, commands }, at) => {
@@ -535,13 +555,16 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       });
       return;
     }
+    if (e.on === 'area') return;
     const dBefore = d;
     d = declaredAfter(d, e);
     const before = sides.map(({ s }) => s);
     // The measured history has given the row its share under the minimum of then.
     const waited = before.map(s => waitingIn(s, dBefore));
     if (d.minimum !== dBefore.minimum && (waited[0]?.length === 0) !== (waited[1]?.length === 0)) end('minimum changed while a proportion waited', waited.flat());
-    sides.forEach(side => {
+    sides.forEach((side, at) => {
+      const firstMeasurement = e.on === 'declare' && e.areas && side.area === null && e.areas[at as 0 | 1] !== null;
+      if (e.on === 'declare' && e.areas) side.area = e.areas[at as 0 | 1];
       const s0 = side.s;
       const anewDefault = e.on === 'declare' && followsDefault(s0, dBefore, d);
       if (e.on === 'open') {
@@ -552,6 +575,15 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       } else {
         side.s = declare(s0, dBefore, d, side.area);
         side.history = anewDefault ? anewAt(side.s, side.area) : follow(side.history, s0, side.s, side.area, d, dBefore, declared);
+        if (firstMeasurement && waitingIn(s0, dBefore).length) {
+          counts.simultaneous += 1;
+          const expected = expectedWaitingPx(s0, d);
+          for (const row of rowsOf(side.s)) {
+            if (!waitingIn(s0, dBefore).some(old => samePanels(old, row))) continue;
+            expect(row.px, `law 4, ${label}: a measurement and minimum together`).toBe(observedHeight(expected, s0, row));
+          }
+        }
+        if (e.areas && side.area !== null) side.history = settleHistory(side.history, side.area);
         if (!anewDefault) { checkDeclared(s0, side.s, d, label); checkRecorded(s0, side.s, d, label); }
       }
       checkDrawn(side.s, side.history, d, side.area, label);
@@ -566,14 +598,81 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       parted.add(before[0]?.scope ?? '');
       end('edited in one history', sides.flatMap(({ s }) => rowsOf(s)));
     }
-    compare(label, e.on === 'open');
+    compare(label, e.on === 'open', before, dBefore, true);
   });
 }
 
+it('a waiting joined limit is resolved from its parts even when each part fits at first measurement', () => {
+  run(
+    { rows: 'column', main: 200, lower: 200, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { detail: true, low: true, extra: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, null],
+    [
+      { on: 'act', acts: [{ do: 'delete', id: 'low' }, { do: 'hide', id: 'extra' }] },
+      { on: 'area', areas: [300, 300] },
+    ],
+  );
+});
+
+it('a returning placed row keeps its limit when an unplaced panel joins it again', () => {
+  run(
+    { rows: 'none', main: 200, lower: 200, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { peer: true, low: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: true },
+      { on: 'area', areas: [300, 300] },
+      { on: 'act', acts: [{ do: 'move', id: 'peer', to: 'main', at: 'bottom', whole: false }] },
+      { on: 'declare', shown: { peer: false, third: true }, prefs: {}, revise: false, minimum: 200 },
+      { on: 'declare', shown: { peer: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('observation does not assign a whole row the height of a screen row that already had one', () => {
+  run(
+    { rows: 'none', main: 200, lower: 250, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { peer: true, low: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'area', areas: [300, 300] },
+      { on: 'act', acts: [{ do: 'hide', id: 'tab' }] },
+      { on: 'declare', shown: { peer: false }, prefs: {}, revise: true },
+      { on: 'declare', shown: { peer: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('opening with a newly declared panel accounts for only the history that can answer it', () => {
+  run(
+    { rows: 'none', main: 200, lower: 200, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { extra: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, null],
+    [
+      { on: 'declare', shown: {}, prefs: { peer: 300 }, revise: false },
+      { on: 'act', acts: [{ do: 'move', id: 'extra', to: 'main', at: 'right', whole: false }] },
+      { on: 'open', scope: 'A', shown: { peer: true } },
+    ],
+  );
+});
+
+it('C13: resumes comparing preferredSeen once a later common declaration is answered after automatic-row freeze', () => {
+  const s0: Start = { rows: 'none', main: 300, lower: 300, memory: null, seen: {}, hidden: false };
+  const d0: Declared = { steps: false, shown: { third: true }, prefs: { third: 300 }, minimum: 200, revision: 0 };
+  // Side 0 opens measured (600), side 1 opens unmeasured (null): dragging freezes automatic rows in side 0 only, then both freeze and answer 900.
+  run(s0, d0, [600, null], [
+    { on: 'act', acts: [{ do: 'resize', row: 0, px: 280 }] },
+    { on: 'area', areas: [600, 400] },
+    { on: 'act', acts: [{ do: 'resize', row: 0, px: 290 }] },
+    { on: 'declare', shown: {}, prefs: { third: 900 }, revise: false },
+    { on: 'act', acts: [{ do: 'mode', mode: 'fit' }] },
+  ], true);
+});
+
 describe.each([['without steps', false], ['with steps', true]])('row heights %s', (name, steps) => {
   it.each(seeds)('hold their laws in every history of the visible height (seed %i)', seed => {
-    Object.assign(counts, { runs: 0, compared: 0, drawn: 0, dragged: 0, batches: 0, free: 0, ended: {} });
-    fc.assert(fc.property(start, declaration(steps), fc.tuple(areas, areas), fc.array(event, { maxLength: 14 }), run), { seed, numRuns: runs });
+    Object.assign(counts, { runs: 0, compared: 0, drawn: 0, dragged: 0, batches: 0, free: 0, wholeWithScreenRow: 0, wholeWithoutScreenRow: 0, simultaneous: 0, ended: {} });
+    fc.assert(fc.property(start, declaration(steps), fc.tuple(areas, areas), fc.array(event, { maxLength: 14 }), (initial, d, areas, events) => run(initial, d, areas, events)), { seed, numRuns: runs });
     process.stdout.write(`LAWS ${name} seed ${seed}: ${JSON.stringify(counts)}\n`);
   }, 600_000);
 });

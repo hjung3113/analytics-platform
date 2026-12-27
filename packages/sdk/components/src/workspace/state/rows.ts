@@ -16,8 +16,6 @@ export { NEW_ROW_HEIGHT, ROW_MIN_HEIGHT };
 // Well above normal viewport heights and below unusable scroll extents.
 // The stored format must also read heights without the originating menu spec.
 export const MAX_STORED_ROW_PX = 1_000_000;
-/** In-memory entry weights for a non-preset Stack layout waiting on its first valid observation; never serialized. */
-const enteringWeights = new WeakMap<Layout, readonly number[]>();
 
 export function fitRows(root: FreeNode): StackRow[] {
   const nodes = isColumn(root) ? root.children : [root];
@@ -32,7 +30,7 @@ export function enteringStackWeights(layout: Layout, source: FreeNode): number[]
 }
 
 /** Shares of the stored preset when `state.layout` still matches its row structure. */
-function presetEnteringWeights(state: WorkspaceState, spec: WorkspaceSpec): number[] | undefined {
+export function presetEnteringWeights(state: WorkspaceState, spec: WorkspaceSpec): number[] | undefined {
   if (state.layout.mode !== 'stack') return undefined;
   const root = presetRoot(presetOf(spec, state.preset), layoutPanelOrder(state.layout), spec.primaryId);
   const presetRows = fitRows(root);
@@ -44,15 +42,6 @@ function presetEnteringWeights(state: WorkspaceState, spec: WorkspaceSpec): numb
     return target !== undefined && projected !== null && sameStructure(projected, target.node, { ignoreTabOrder: true });
   })) return undefined;
   return enteringStackWeights(state.layout, root);
-}
-
-/** Carries in-memory waiting weights from `from` onto `into` when both have the same waiting row count. */
-export function carryEnteringWeights(from: Layout, into: Layout): Layout {
-  if (from.mode !== 'stack' || into.mode !== 'stack') return into;
-  const weights = enteringWeights.get(from);
-  if (!weights || weights.length !== into.rows.length || !into.rows.some(({ px }) => px === undefined)) return into;
-  enteringWeights.set(into, weights);
-  return into;
 }
 
 export function layoutRows(layout: Layout): StackRow[] {
@@ -161,7 +150,7 @@ const rowMinimum = (node: FreeNode, spec: WorkspaceSpec): number => leastOf(node
 const leastOf = (node: FreeNode, minimum: WorkspaceSpec['rowMinimum']): number =>
   Math.min(MAX_STORED_ROW_PX, Math.max(ROW_MIN_HEIGHT, roundDockInput(minimum?.(node) ?? ROW_MIN_HEIGHT)));
 
-function rowPreferred(node: FreeNode, spec: WorkspaceSpec): number | undefined {
+export function rowPreferred(node: FreeNode, spec: WorkspaceSpec): number | undefined {
   const preferred = spec.rowPreferred?.(node);
   return validPreferred(preferred) ? roundDockInput(preferred) : undefined;
 }
@@ -189,7 +178,7 @@ export function layoutWithRowPx(state: WorkspaceState, ctx: Ctx): Layout {
   const { layout } = state;
   if (layout.mode !== 'stack' || viewport === null) return layout;
   const [first, companion] = layout.rows;
-  if (!first || !automaticRows(state, spec)) return allocateStackRows(state, ctx).layout;
+  if (!first || !automaticRows(state, spec)) return allocateStackRows(state, ctx, { waiting: true }).layout;
   const entire = clampRow(viewport.oneRow, first.node, ctx);
   if (!companion) return { mode: 'stack', rows: [answerRow(first, entire, ctx)] };
   const top = Math.ceil((entire - DOCK_GAP) / 2);
@@ -304,14 +293,14 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
   && layout.rows.some(row => (row.px ?? 0) < px && panelOrder(row.node).some(id => panelOrder(node).includes(id)));
 
 /**
- * Gives the rows of `state` their heights and answers new preferences, also before the area is known: only a proportion needs its fit height. An
- * `entry` still being staged takes its heights afterwards, and a `stored` state read without an area is answered at its opening (`opened`). `idle`
- * says that nobody changed the rows, so that those waiting for a proportion go on waiting.
+ * Gives rows their heights and answers preferences. With `waiting`, unsized rows can still take their preset share;
+ * new rows take a height immediately, even when they have no fit height.
+ * An `entry` still being staged takes its heights afterwards, and a `stored` state read without an area is answered at its opening (`opened`).
  */
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', idle = false, resolvePreset = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; idle?: boolean; resolvePreset?: boolean } = {},
+  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
@@ -319,14 +308,10 @@ export function allocateStackRows(
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
-  const hasWaiting = layout.rows.some(({ px }) => px === undefined);
-  const savedEntering = resolvePreset || idle ? enteringWeights.get(layout) : undefined;
-  const weights = entering
-    ?? (savedEntering?.length === layout.rows.length ? savedEntering : undefined)
-    ?? (resolvePreset && hasWaiting && !automatic ? presetEnteringWeights(state, spec) : undefined);
+  const weights = entering ?? (waiting && !automatic && layout.rows.some(({ px }) => px === undefined) ? presetEnteringWeights(state, spec) : undefined);
   const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = weights && fit !== undefined ? weights.map(weight => roundProduct(extent, weight, sumWeights(weights))) : [];
-  const waits = viewport === null && (weights !== undefined || idle);
+  const waits = viewport === null && fit === undefined && waiting;
   let next = state;
   let sharedRows = state.sharedRows;
   const answersOf = new Map<string, number>();
@@ -366,9 +351,6 @@ export function allocateStackRows(
   });
   const rowsChanged = !rows.every((row, index) => row === layout.rows[index]);
   const nextLayout: Layout = rowsChanged ? { mode: 'stack', rows } : layout;
-  if (viewport === null && !automatic && weights !== undefined && rows.some(({ px }) => px === undefined)) {
-    enteringWeights.set(nextLayout, weights);
-  }
   const sized = nextLayout === layout && sharedRows === state.sharedRows
     ? next : { ...next, layout: nextLayout, ...(sharedRows ? { sharedRows } : {}) };
   return answers ? withDeclaredPreferencesSeen(sized, spec) : sized;

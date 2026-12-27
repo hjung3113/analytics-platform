@@ -74,8 +74,6 @@ type PaneState = {
 };
 
 const paneStates = new WeakMap<PaneOwner, PaneState>();
-/** Serialized bytes of an already-flushed edit that still had waiting rows without `px`. */
-const waitingEdits = new WeakMap<LocalEdit, string>();
 
 /** What commands run with on `viewport`, which the pane remembers for the current opening only. */
 function contextOf(pane: PaneState, scope: Scope, spec: WorkspaceSpec, viewport: Viewport | null): Ctx {
@@ -293,11 +291,6 @@ function flushPending(entry: Entry, scope: Scope, keysOverride?: WorkspaceKeys |
   entry.pending.delete(scope);
   clearTimeout(pending.timer);
   pending.token.consumed = true;
-  if (pending.state.layout.mode === 'stack' && pending.state.layout.rows.some(({ px }) => px === undefined)) {
-    waitingEdits.set(pending.token, serializePreference(pending.state));
-  } else {
-    waitingEdits.delete(pending.token);
-  }
   writeRecord(entry, scope, pending.state, keysOverride ?? pending.keys);
 }
 
@@ -347,14 +340,8 @@ function announce(
 function oweView(entry: Entry, scope: Scope, author: HandleState): void {
   const view = author.pane.view;
   const env = author.env;
-  if (!view || !env || !env.writable || !env.keys || !view.edit) return;
+  if (!view || !env || !env.writable || !env.keys || !view.edit || view.edit.consumed) return;
   const declaredIds = env.spec.panelIds;
-  if (view.edit.consumed) {
-    const written = waitingEdits.get(view.edit);
-    if (written === undefined || serializePreference(owedPreference(view.state, scope, declaredIds)) === written) return;
-    waitingEdits.delete(view.edit);
-    view.edit.consumed = false;
-  }
   const existing = entry.pending.get(scope);
   if (existing && existing.token === view.edit) {
     existing.keys = env.keys;

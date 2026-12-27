@@ -4,23 +4,20 @@
 //   given now: «Whoever gives a row a number the person did not drag also sets its limit, from the visible height at that moment»;
 //   divided or joined: «both shared out by the same weights», «the limit is the sum of the drawn parts»;
 //   dragged: «A number the person dragged has no limit».
-import { allot, roundProduct, sumWeights } from '../../../dock/engine/shares';
+import { allot } from '../../../dock/engine/shares';
 import { removePanels } from '../../../dock/engine/edit';
-import { normalizeTree } from '../../../dock/engine/normalize';
-import { isColumn, panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
+import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import type { WorkspaceState } from '../types';
-import { matchesPlacement, sameStructure } from '../placement';
-import { presetOf, presetRoot } from '../preset';
-import { fitRows } from '../rows';
+import { matchesPlacement } from '../placement';
 import { carryWhole, project, wholeOf } from '../wholeLayout';
-import { declaredIds, isAutomatic, MEMBERS, minimumOf, preferenceOf, specOf, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
+import { declaredIds, FIT_HEIGHT, heightsPreset, MEMBERS, minimumOf, preferenceOf, specOf, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
 
 /** What limits the drawing while `visible` px can be seen. A number that waits for the area follows it. */
 type Limit = (visible: number) => number;
 type Size = { px?: number; limit?: Limit };
 type Row = Size & { node: FreeNode; panels: string[] };
 /** `undo` is the record of a hide without steps, `left` holds the rows whose panels left with a record of their place. */
-export type History = { screen: Row[]; whole?: Row[]; undo?: { rows: Row[]; hidden: string[] }; left: ReadonlyMap<string, Size>; entering?: readonly number[] };
+export type History = { screen: Row[]; whole?: Row[]; undo?: { rows: Row[]; hidden: string[] }; left: ReadonlyMap<string, Size> };
 /** What the person did, or nothing for a declaration: the row and height of a drag, and the panels that were given a place. */
 export type Gesture = { command?: string; id?: string; dragged?: { row: number; px: number }; moved: string[]; asGroup: boolean };
 
@@ -28,16 +25,26 @@ const rowsOf = (layout: Layout | undefined): Row[] => layout?.mode === 'stack' ?
 const meet = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.some(id => right.panels.includes(id));
 const same = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.length === right.panels.length && left.panels.every(id => right.panels.includes(id));
 const heightAt = ({ px = 0, limit }: Size, visible: number) => limit ? Math.min(px, limit(visible)) : px;
+const pendingLimits = new WeakSet<Limit>();
+const pending = (limit: Limit): Limit => {
+  pendingLimits.add(limit);
+  return limit;
+};
+const mapLimit = (limit: Limit | undefined, change: (height: number) => number): Limit | undefined => {
+  if (!limit) return undefined;
+  const mapped = (visible: number) => change(limit(visible));
+  return pendingLimits.has(limit) ? pending(mapped) : mapped;
+};
 /** The same height with the same limit, for any area that comes. */
 const sameSize = (left: Size, right: Size) => left.px === right.px && [0, 137, 301, 402, 604, 907, 1_000_000].every(visible => heightAt(left, visible) === heightAt(right, visible));
 export const drawnAt = (row: Size, minimum: number, visible: number) => Math.max(minimum, heightAt(row, visible));
 
 /** «from the visible height at that moment», or at the first observation; «its limit is at least the height the row was drawn at before». */
-const given = (px: number, area: Area, least = 0): Size => area === null ? { px, limit: visible => Math.max(least, visible) } : limited(px, Math.max(least, area));
+const given = (px: number, area: Area, least = 0): Size => area === null ? { px, limit: pending(visible => Math.max(least, visible)) } : limited(px, Math.max(least, area));
 /** «The visible height if `px` is higher, else none.» */
 const limited = (px: number, height: number): Size => px > height ? { px, limit: () => height } : { px };
 /** «A raise never lowers what is drawn.» */
-const floored = ({ px, limit }: Size, least: number): Size => limit ? { px, limit: visible => Math.max(least, limit(visible)) } : { px };
+const floored = ({ px, limit }: Size, least: number): Size => ({ px, limit: mapLimit(limit, height => Math.max(least, height)) });
 /** The rows that `row` shows as with only `shown`. «Divided: both shared out by the same weights.» */
 function shownRows(row: Row, shown: ReadonlySet<string>, state: WorkspaceState, d: Declared): Row[] {
   const fit = { mode: 'fit' as const, root: row.node };
@@ -47,7 +54,7 @@ function shownRows(row: Row, shown: ReadonlySet<string>, state: WorkspaceState, 
   if (root.type === 'group' || root.dir === 'row') return [{ ...row, node: root, panels: panelOrder(root) }];
   const { px, limit } = row;
   const heights = px === undefined ? [] : allot(px, root.sizes);
-  return root.children.map((node, at) => ({ node, panels: panelOrder(node), px: heights[at], ...(limit ? { limit: (visible: number) => allot(limit(visible), root.sizes)[at] ?? 0 } : {}) }));
+  return root.children.map((node, at) => ({ node, panels: panelOrder(node), px: heights[at], limit: mapLimit(limit, height => allot(height, root.sizes)[at] ?? 0) }));
 }
 export const sharesOf = (layout: Layout | undefined, shown: string[], state: WorkspaceState, d: Declared) => rowsOf(layout).flatMap(row => shownRows(row, new Set(shown), state, d));
 const settle = <T extends Size>(row: T, area: number): T => {
@@ -77,40 +84,49 @@ function joined(row: Row, parts: Row[], d: Declared): Row {
   const [only] = parts;
   if (row.px === undefined || !only) return row;
   if (parts.length === 1) return only.px === row.px ? { ...row, limit: only.limit } : row;
-  const isLimited = (visible: number) => parts.some(part => heightAt(part, visible) < (part.px ?? 0));
   const together = (visible: number) => parts.reduce((sum, part) => sum + drawnAt(part, minimumOf(d, part.panels), visible), 0);
+  if (parts.some(part => part.limit && pendingLimits.has(part.limit))) return { ...row, limit: pending(together) };
+  const isLimited = (visible: number) => parts.some(part => heightAt(part, visible) < (part.px ?? 0));
   return { ...row, limit: visible => Math.max(isLimited(visible) ? 0 : row.px ?? 0, together(visible)) };
 }
 
-/** Independent entry weights for a waiting Stack layout: explicit Fit weights or the stored preset's weights. */
-export function expectedWaitingPx(s: Session, d: Declared, entering?: readonly number[]): (number | undefined)[] {
-  const { layout } = s.state;
-  if (layout.mode !== 'stack' || isAutomatic(s, d)) return rowsOf(layout).map(({ px }) => px);
-  const spec = specOf(d);
-  let weights = entering?.length === layout.rows.length ? entering : undefined;
-  if (!weights) {
-    const shown = layout.rows.flatMap(({ node }) => panelOrder(node));
-    const root = presetRoot(presetOf(spec, s.state.preset), shown, spec.primaryId);
-    const presetRows = fitRows(root);
-    const placed = new Set(panelOrder(root));
-    if (isColumn(root) && presetRows.length === layout.rows.length
-      && layout.rows.every((row, index) => {
-        const target = presetRows[index];
-        const projected = target ? normalizeTree(row.node, placed) : null;
-        return target !== undefined && projected !== null && sameStructure(projected, target.node, { ignoreTabOrder: true });
-      })) {
-      weights = root.sizes;
-    }
-  }
-  const extent = Math.max(860, layout.rows.length * 360);
-  const total = weights ? sumWeights(weights) : 0;
+const idsIn = (node: FreeNode): string[] => node.type === 'group' ? node.panels : node.children.flatMap(idsIn);
+const singletons = (node: FreeNode): boolean => (node.type === 'branch' && node.dir === 'row' ? node.children : [node])
+  .every(child => child.type === 'group' && child.panels.length === 1);
+
+/** The fixture's preset share, computed from the declared groups and weights. */
+export function expectedWaitingPx(s: Session, d: Declared): (number | undefined)[] {
+  const { layout, sharedRows } = s.state;
+  if (layout.mode !== 'stack') return [];
+  const [first, companion] = layout.rows;
+  const members = companion && idsIn(companion.node);
+  const automatic = first && first.px === undefined && preferenceOf(d, idsIn(first.node)) === undefined
+    && (!companion || (layout.rows.length === 2 && companion.px === undefined && singletons(companion.node)
+      && (members?.every(id => isMember(id) && declaredIds(d).includes(id)) && sharedRows?.details?.height === undefined
+        || members?.length === 1 && members[0] === 'low' && d.shown.low)));
+  if (automatic) return layout.rows.map(({ px }) => px);
+  const shown = new Set(layout.rows.flatMap(({ node }) => idsIn(node)));
+  const groups = heightsPreset.rows.map(row => row.map(tabs => tabs.filter(id => shown.has(id))).filter(tabs => tabs.length > 0));
+  const preset = groups.filter(row => row.length > 0);
+  const placed = new Set(preset.flat(2));
+  const matches = layout.rows.length === preset.length && layout.rows.every(({ node }, index) => {
+    // In the fixture the only preset split inside a row is the horizontal row of singleton groups.
+    const children = node.type === 'branch' && node.dir === 'row' ? node.children : [node];
+    const present = children.filter(child => idsIn(child).some(id => placed.has(id)));
+    const target = preset[index] ?? [];
+    return present.length === target.length && present.every((child, at) => child.type === 'group'
+      && same({ panels: child.panels.filter(id => placed.has(id)) }, { panels: target[at] ?? [] }));
+  });
+  const key = s.state.preset === 'base' || s.state.preset === 'wide' ? s.state.preset : d.revision % 2 ? 'wide' : 'base';
+  const weights = heightsPreset.weights[key];
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const extent = Math.max(d.fitHeight ?? FIT_HEIGHT, layout.rows.length * 360);
   return layout.rows.map((row, index) => {
     if (row.px !== undefined) return row.px;
-    const panels = panelOrder(row.node);
-    const apart = (row.node.type === 'branch' ? row.node.children : [row.node]).every(child => child.type === 'group' && child.panels.length === 1);
-    const shared = apart && panels.every(isMember) ? s.state.sharedRows?.details?.height : undefined;
+    const panels = idsIn(row.node);
+    const shared = singletons(row.node) && panels.every(id => isMember(id) && declaredIds(d).includes(id)) ? sharedRows?.details?.height : undefined;
     const asked = preferenceOf(d, panels);
-    const share = weights && weights[index] !== undefined ? roundProduct(extent, weights[index], total) : 360;
+    const share = matches && preset.length > 1 ? Math.round(extent * (weights[index] ?? 0) / total) : 360;
     return Math.max(minimumOf(d, panels), shared ?? asked ?? share);
   });
 }
@@ -122,29 +138,40 @@ export function expectedWaitingPx(s: Session, d: Declared, entering?: readonly n
 export function enteredAt(s0: Session, s: Session, area: Area, d: Declared, left: History['left']): History {
   const entered = anewAt(s, area, left);
   const kept = rowsOf(s0.state.otherMode?.layout);
-  const entering = area === null && s0.state.layout.mode === 'fit' && isColumn(s0.state.layout.root)
-    && s.state.layout.mode === 'stack' && s0.state.layout.root.sizes.length === s.state.layout.rows.length
-    ? s0.state.layout.root.sizes : undefined;
   const whole = entered.whole?.map(row => {
     const parts = entered.screen.filter(other => meet(other, row));
     return parts.length < 2 || kept.some(other => same(other, row) && other.px === row.px) ? row : joined(row, parts, d);
   });
-  return { ...entered, ...(whole ? { whole } : {}), ...(entering ? { entering } : {}) };
+  return { ...entered, ...(whole ? { whole } : {}) };
 }
 
-/** A limit that waits is settled by the first valid observation, and a row that waited for its entry proportion is given its independent share now. */
-export function observedAt({ screen, whole, undo, left, entering }: History, before: Session, s: Session, d: Declared, area: Area): History {
-  if (area === null) return { screen, whole, undo, left, entering };
-  const expected = expectedWaitingPx(before, d, entering);
-  const seen = (rows: Row[], layout: Layout | undefined, useExpected: boolean): Row[] => rowsOf(layout).map((row, at) => {
-    const old = rows[at];
-    const px = useExpected && old?.px === undefined && row.px !== undefined ? expected[at] : row.px;
-    return px === undefined ? row : { ...row, ...(old?.px === px ? settle(old, area) : given(px, area)), node: row.node, panels: row.panels };
-  });
+/** The observed height of the same screen row, if one exists. */
+export function observedHeight(expected: ReturnType<typeof expectedWaitingPx>, before: Session, row: { panels: string[] }): number | undefined {
+  return expected[rowsOf(before.state.layout).findIndex(other => same(other, row))];
+}
+
+export function settleHistory({ screen, whole, undo, left }: History, area: number): History {
   return {
-    screen: seen(screen, s.state.layout, true), left: new Map([...left].map(([id, size]) => [id, settle(size, area)])),
-    ...(s.state.wholeLayout ? { whole: seen(whole ?? screen, s.state.wholeLayout, false) } : {}), ...(undo ? { undo: { ...undo, rows: undo.rows.map(row => settle(row, area)) } } : {}),
+    screen: screen.map(row => settle(row, area)), left: new Map([...left].map(([id, size]) => [id, settle(size, area)])),
+    ...(whole ? { whole: whole.map(row => settle(row, area)) } : {}),
+    ...(undo ? { undo: { ...undo, rows: undo.rows.map(row => settle(row, area)) } } : {}),
   };
+}
+
+/** A limit that waits is settled by the first valid observation, as is a row that waited for its entry proportion. */
+export function observedAt(history: History, before: Session, s: Session, d: Declared, area: Area): History {
+  if (area === null) return history;
+  const beforeRows = rowsOf(before.state.layout);
+  const expected = expectedWaitingPx(before, d).map((px, index) => beforeRows[index]?.px === undefined ? px : undefined);
+  const seen = (rows: Row[], layout: Layout | undefined): Row[] => rowsOf(layout).map(row => {
+    const old = rows.find(other => same(other, row));
+    const px = old?.px ?? observedHeight(expected, before, row);
+    return { ...row, ...(px === undefined ? {} : old?.px === px ? { limit: old.limit } : given(px, area)), px };
+  });
+  return settleHistory({
+    ...history, screen: seen(history.screen, s.state.layout),
+    whole: s.state.wholeLayout ? seen(history.whole ?? history.screen, s.state.wholeLayout) : undefined,
+  }, area);
 }
 
 /** Everything of a layout but its heights and the tabs in front. */
@@ -221,7 +248,11 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
     if (same(row, { panels: moved }) && !asGroup) return given(px, area);
     // A panel that moved to a group or a side of another row takes the height of that row.
     const own = same(row, { panels: moved }) ? moved : panels.filter(id => !moved.includes(id));
-    const near = old.filter(other => meet(other, { panels: own }));
+    // When a step reopens a placed row, an unplaced neighbour cannot make the row inherit that neighbour's former limit.
+    const returning = stepped && d.steps && !command && oldWhole.some(other => other.px === px
+      && other.panels.some(id => own.includes(id) && !wasShown.has(id)));
+    const near = old.filter(other => meet(other, { panels: own })
+      && (!returning || other.panels.some(id => own.includes(id) && held.has(id)) || !next.some(nextRow => nextRow !== row && meet(nextRow, other))));
     const [first] = near;
     const alone = near.length === 1 && first && next.filter(other => meet(other, first)).length === 1 ? first : undefined;
     // With steps, a panel nobody placed opens at its declared place again when the row it was in goes on without it.

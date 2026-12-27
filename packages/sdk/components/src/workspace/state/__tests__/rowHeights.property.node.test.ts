@@ -397,6 +397,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const clearedByPreset = after.state.layout.mode === 'stack' && commands.some(cmd => cmd.type === 'preset' || cmd.type === 'reset')
     ? new Set(after.state.layout.rows.flatMap(({ node, px }) => px === undefined ? panelsOf(node as Node) : [])) : undefined;
   // S2: the preferences of all panels with a sized row are recorded together, also before the area is known.
+  // Multi-command steps check S2 after each individual command in `runSteps`, since a later command may switch to Fit or hide a row.
   if (law('S2') && single && JSON.stringify(seenOf(after.state)) !== JSON.stringify(seenBefore)) {
     expect(seenOf(after.state), `${label}: recorded preferences`).toEqual(recordedPrefs(seenBefore, d, after.state, clearedByPreset));
   }
@@ -433,7 +434,8 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     const pendingPref = r.pref !== undefined && newPref(r.panels, seenBefore, d);
     const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
 
-    const frozenAuto = current.k === 'cmd' && B.some(old => old.px === undefined && old.panels.some(id => r.panels.includes(id)));
+    const frozenAuto = current.k === 'cmd' && automaticRows(before.state, specOf(d0))
+      && B.some(old => old.px === undefined && old.panels.some(id => r.panels.includes(id)));
     // S3 (F1): a pass that consumes a new preference leaves the row at least at the preferred height (except a user action freezing an automatic row: law 5).
     if (law('S3') && !replacing && !pureActivation && !frozenAuto && r.px !== undefined && pendingPref
       && JSON.stringify(seenOf(after.state)) === JSON.stringify(recordedPrefs(seenBefore, d, after.state))) {
@@ -556,6 +558,11 @@ function runSteps(s0: Stored, d0: Decl, v1: number | null, v2: number, steps: St
         const next = resolve(cmd, acc.state);
         if (!next) return acc;
         const state = applyCommand(acc.state, next, ctxOf(run.d, run.vis));
+        if (law('S2') && JSON.stringify(seenOf(state)) !== JSON.stringify(seenOf(acc.state))) {
+          const cleared = state.layout.mode === 'stack' && (next.type === 'preset' || next.type === 'reset')
+            ? new Set(state.layout.rows.flatMap(({ node, px }) => px === undefined ? panelsOf(node as Node) : [])) : undefined;
+          expect(seenOf(state), `${label} [${next.type}]: recorded preferences`).toEqual(recordedPrefs(seenOf(acc.state), run.d, state, cleared));
+        }
         run.placed = placedAfter(run.placed, acc.state, state, next);
         return { state, list: [...acc.list, next], sized: state === acc.state ? acc.sized : !UNSIZED.has(next.type) && !(next.type === 'engineEdit' && next.edit.kind === 'activate') };
       }, { state: run.s.state, list: [], sized: false });

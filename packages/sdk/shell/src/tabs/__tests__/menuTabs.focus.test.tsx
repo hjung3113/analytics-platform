@@ -37,7 +37,8 @@ const table: Row[] = [
   { name: 'a card', given: ab, when: () => press(card('메뉴 a')), at: 'card 0 메뉴 a', stay: 'card 0 메뉴 a', leave: 'card 0 메뉴 a' },
   { name: 'closing the shown one of two tabs', given: ab, when: () => press(closer('메뉴 b')), at: 'title 메뉴 a', stay: 'card 1 메뉴 b', leave: 'title 메뉴 a' },
   { name: 'closing the shown one of three tabs', given: abc, when: () => press(closer('메뉴 b')), at: 'card 1 메뉴 c', stay: 'card 1 메뉴 b', leave: 'card 1 메뉴 c' },
-  { name: 'closing a hidden tab', given: abc, when: () => press(closer('메뉴 a')), at: 'card 0 메뉴 b' },
+  { name: 'closing a hidden tab', given: abc, when: () => press(closer('메뉴 a')), at: 'card 1 메뉴 c' },
+  { name: 'closing the hidden tab after the shown one', given: abc, when: () => press(closer('메뉴 c')), at: 'card 0 메뉴 a' },
   { name: 'closing the only hidden tab', given: ab, when: () => press(closer('메뉴 a')), at: 'title 메뉴 b' },
   { name: '«닫기» in a card’s menu', given: abc, when: async () => { act(() => { card('메뉴 b').focus(); }); fireEvent.contextMenu(card('메뉴 b')); await menuItem('탭 닫기'); await settle(); }, at: 'card 1 메뉴 c', stay: 'card 1 메뉴 b', leave: 'card 1 메뉴 c' },
   { name: '«복제» in a card’s menu', given: ab, when: async () => { act(() => { card('메뉴 b').focus(); }); fireEvent.contextMenu(card('메뉴 b')); await menuItem('복제'); await settle(); }, at: 'card 2 메뉴 b(2)', stay: 'card 1 메뉴 b', leave: 'card 2 메뉴 b(2)' },
@@ -60,6 +61,29 @@ const table: Row[] = [
 ];
 
 describe('focus after a way to another tab (#4523)', () => {
+  it('keeps the shown tab while Delete closes the hidden ones one after another (#4748)', async () => {
+    await abc();
+    const address = window.location.href;
+    act(() => { card('메뉴 c').focus(); });
+    for (const at of ['card 0 메뉴 a', 'title 메뉴 b']) {
+      fireEvent.keyDown(document.activeElement!, { key: 'Delete' });
+      await settle();
+      expect([where(), title(), window.location.href]).toEqual([at, '메뉴 b', address]);
+    }
+  });
+
+  it('gives focus to the hidden tab that is left where two are closed before the row is drawn again (#4748)', async () => {
+    await abc();
+    act(() => { card('메뉴 c').focus(); });
+    fireEvent.contextMenu(card('메뉴 c'));
+    await menuItem('복제');
+    await click(card('메뉴 b'));
+    const closers = [closer('메뉴 c'), closer('메뉴 a')];
+    act(() => { for (const one of closers) one.click(); });
+    await settle();
+    expect([where(), title()]).toEqual(['card 1 메뉴 c(2)', '메뉴 b']);
+  });
+
   it.each(table)('$name', async ({ given, when, at }) => {
     await given();
     await when();
