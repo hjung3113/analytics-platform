@@ -750,14 +750,19 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     let accepted = true;
     const displayed = [...table.getLeftLeafColumns(), ...table.getCenterLeafColumns(), ...table.getRightLeafColumns()].map(c => c.id).filter(id => id !== '_select' && id !== '_action');
     if (expected !== null) {
-      const groups = edit(materializeColumnGroups(source.columns, props.columnGroups, savedTable.shown.groups));
-      if (!isStoredColumnGroups(groups)) {
-        const limit = m('tableGroupLimit', { groups: formatNumber(MAX_COLUMN_GROUPS, lang), members: formatNumber(MAX_GROUP_MEMBERS, lang), id: formatNumber(MAX_GROUP_ID_LENGTH, lang), basis: formatNumber(MAX_GROUP_BASIS_LENGTH, lang) });
-        groupEditor.setNote(limit); toast(limit); return false;
-      }
-      savedTable.edit({ groups }, expected);
-      if (gather) {
-        const merged = effectiveColumnGroups(source.columns, props.columnGroups, groups);
+      let written: StoredColumnGroups | null = null;
+      savedTable.edit(current => {
+        const groups = edit(materializeColumnGroups(source.columns, props.columnGroups, current.groups));
+        if (!isStoredColumnGroups(groups)) {
+          const limit = m('tableGroupLimit', { groups: formatNumber(MAX_COLUMN_GROUPS, lang), members: formatNumber(MAX_GROUP_MEMBERS, lang), id: formatNumber(MAX_GROUP_ID_LENGTH, lang), basis: formatNumber(MAX_GROUP_BASIS_LENGTH, lang) });
+          accepted = false; groupEditor.setNote(limit); toast(limit); return null;
+        }
+        written = groups;
+        return { groups };
+      }, expected);
+      if (!accepted) return false;
+      if (gather && written !== null) {
+        const merged = effectiveColumnGroups(source.columns, props.columnGroups, written);
         onColumnOrderChange(groupedOrder(merged.columns, displayed));
       }
       return true;
@@ -778,7 +783,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later', { expected: openingAtRender });
   const resetTablePreferences = () => {
     if (savedTable.inView) {
-      savedTable.edit({});
+      savedTable.edit(() => ({}));
       resetPreferences({ keepGroups: true });
     } else {
       resetPreferences();

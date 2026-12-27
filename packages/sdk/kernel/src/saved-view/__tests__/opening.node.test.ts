@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TableViewState } from '@ap/contracts';
 import { createOpenRecords } from '../open-view';
-import { createOpenings, deriveTableGroups, type Opening } from '../opening';
+import { createOpenings, deriveTableGroups, matchOpening, type Opening } from '../opening';
 
 const groups = (basis: string, label: string, members: string[] = ['a']): TableViewState => ({
   groups: { basis, items: [{ id: 'G1', label, members }] },
@@ -13,6 +13,7 @@ const base = {
   viewId: 'view-1',
   scopeId: 'scope-a',
   revision: 1,
+  sourceVersion: 1,
   source: { t1: groups('B1', 'From View') },
 };
 
@@ -29,6 +30,7 @@ describe('openings in OpenRecords (O1–O10)', () => {
       viewId: 'view-1',
       scopeId: 'scope-a',
       revision: 1,
+      sourceVersion: 1,
       source: { t1: groups('B1', 'From View') },
       edits: {},
       seeds: {},
@@ -114,13 +116,37 @@ describe('openings in OpenRecords (O1–O10)', () => {
 
     const after = openings.updateSource(
       'p1',
-      'view-1',
+      opened,
       { t1: sentT1, t2: sentT2 },
-      { t1: sentT1, t2: sentT2 },
+      { version: 2, sent: { t1: sentT1, t2: sentT2 } },
     )!;
+    expect(after.sourceVersion).toBe(2);
     expect(after.source).toEqual({ t1: sentT1, t2: sentT2 });
     expect(after.edits).toEqual({ t2: laterT2 });
     expect('t1' in after.edits).toBe(false);
+  });
+
+  it('O5/C2: a late older-version answer or an answer from a replaced opening changes neither source nor edits', () => {
+    const openings = createOpenings();
+    const first = openings.open('p1', { ...base, sourceVersion: 1, source: { t1: groups('B1', 'V1') } });
+    const edited = groups('B1', 'My Edit');
+    openings.edit('p1', first, 't1', edited);
+    // Adopted v3 inside the same opening raises sourceVersion to 3.
+    const v3Source = { t1: groups('B1', 'V3') };
+    const adopted = openings.updateSource('p1', first, v3Source, { version: 3 })!;
+    expect(adopted.sourceVersion).toBe(3);
+    // Late v2 answer from the same opening changes neither source nor edits.
+    const afterLate = openings.updateSource('p1', first, { t1: groups('B1', 'V2') }, { version: 2, sent: { t1: edited } })!;
+    expect(afterLate).toBe(adopted);
+    expect(afterLate.source).toEqual(v3Source);
+    expect(afterLate.edits).toEqual({ t1: edited });
+
+    // Replaced opening (different token) ignores an answer captured from `first` even with a higher version.
+    const replacement = openings.open('p1', { ...base, sourceVersion: 3, source: v3Source });
+    openings.edit('p1', replacement, 't1', edited);
+    const ignored = openings.updateSource('p1', first, { t1: groups('B1', 'V4') }, { version: 4, sent: { t1: edited } })!;
+    expect(ignored.source).toEqual(v3Source);
+    expect(ignored.edits).toEqual({ t1: edited });
   });
 
   it('O6: adopting a newer copy replaces source and keeps all edits', () => {
@@ -130,12 +156,13 @@ describe('openings in OpenRecords (O1–O10)', () => {
     openings.edit('p1', opened, 't1', myEdit);
 
     const newerSource = { t1: groups('B1', 'Adopted Copy'), t2: groups('B2', 'Added') };
-    const after = openings.updateSource('p1', 'view-1', newerSource)!;
+    const after = openings.updateSource('p1', opened, newerSource, { version: 2 })!;
+    expect(after.sourceVersion).toBe(2);
     expect(after.source).toEqual(newerSource);
     expect(after.edits).toEqual({ t1: myEdit });
   });
 
-  it('O7: save as new takes source from the returned view, carries over differing edits from an opening, and carries none from P', () => {
+  it('O7: save as new takes source from the returned view, carries over differing edits from the captured opening, and carries none from P or a replaced opening', () => {
     const openings = createOpenings();
     const opened = openings.open('p1', base);
     const sentT1 = groups('B1', 'Sent T1');
@@ -150,11 +177,13 @@ describe('openings in OpenRecords (O1–O10)', () => {
       viewId: 'view-new',
       scopeId: 'scope-a',
       revision: 1,
+      sourceVersion: 2,
       source: { t1: replayedT1 },
-      fromViewId: 'view-1',
+      from: opened,
       sent: { t1: sentT1 },
     });
     expect(fromOpening.viewId).toBe('view-new');
+    expect(fromOpening.sourceVersion).toBe(2);
     expect(fromOpening.source).toEqual({ t1: replayedT1 });
     expect(fromOpening.edits).toEqual({ t2: laterT2 });
     expect('t1' in fromOpening.edits).toBe(false);
@@ -167,21 +196,27 @@ describe('openings in OpenRecords (O1–O10)', () => {
       viewId: 'view-from-p',
       scopeId: 'scope-a',
       revision: 1,
+      sourceVersion: 1,
       source: { t1: replayedT1 },
-      fromViewId: null,
+      from: null,
       sent: { t1: sentT1 },
     });
     expect(fromP.source).toEqual({ t1: replayedT1 });
     expect(fromP.edits).toEqual({});
   });
 
-  it('O8: failed, unknown, conflict or cancelled save leaves the opening unchanged', () => {
+  it('C1: forScreen / matchOpening gates by Scope, revision and optional viewId, keeping ended openings on their own screen', () => {
     const openings = createOpenings();
     const opened = openings.open('p1', base);
-    const edited = openings.edit('p1', opened, 't1', groups('B1', 'Unsaved'))!;
-    // No transition on O8: exact same snapshot and contents remain.
-    expect(openings.at('p1')).toBe(edited);
-    expect(openings.at('p1')?.edits).toEqual({ t1: groups('B1', 'Unsaved') });
+    expect(openings.forScreen('p1', { scopeId: 'scope-a', revision: 1 })).toBe(opened);
+    expect(openings.forScreen('p1', { scopeId: 'scope-a', revision: 1, viewId: 'view-1' })).toBe(opened);
+    expect(openings.forScreen('p1', { scopeId: 'scope-b', revision: 1 })).toBeNull();
+    expect(openings.forScreen('p1', { scopeId: 'scope-a', revision: 2 })).toBeNull();
+    expect(openings.forScreen('p1', { scopeId: 'scope-a', revision: 1, viewId: 'view-2' })).toBeNull();
+    openings.endView('view-1');
+    const ended = openings.forScreen('p1', { scopeId: 'scope-a', revision: 1, viewId: 'view-1' });
+    expect(ended?.ended).toBe(true);
+    expect(matchOpening(ended, { scopeId: 'scope-b', revision: 1 })).toBeNull();
   });
 
   it('O9: delete ends every opening of that view across tabs, clears edits/seeds, keeps source, and prevents reuse on re-entry', () => {
@@ -257,6 +292,7 @@ describe('deriveTableGroups («One table shows»)', () => {
     viewId: 'v1',
     scopeId: 's1',
     revision: 1,
+    sourceVersion: 1,
     source: {},
     edits: {},
     seeds: {},

@@ -242,4 +242,122 @@ describe('personal column write before the first read', () => {
     await waitFor(() => expect(f2.patches).toHaveLength(1));
     expect(f2.accounts['user-a']![key]).toEqual({ sizing: {}, visibility: {}, pinning: { left: [], right: [] }, order: [] });
   });
+
+  it('C3: reconciles stored order, pinning and groups into mounted slot after a flushed pre-read width edit so a later visibility edit preserves them', async () => {
+    const key = await hashKey('t1');
+    const f = fixture({
+      'user-a': {
+        [key]: {
+          sizing: { b: 100 },
+          visibility: { d: false },
+          pinning: { left: ['c'], right: [] },
+          order: ['c', 'b', 'a', 'd'],
+          groups: storedGroups,
+        },
+      },
+    });
+    const release = f.holdRead('user-a');
+    render(tree(f, 't1'));
+
+    // Resize column before read and let the debounce leave before the read finishes.
+    act(() => { api.onColumnSizingChange(prev => ({ ...prev, a: 220 })); });
+    await act(async () => { await new Promise(r => setTimeout(r, 350)); });
+    expect(f.patches).toHaveLength(0);
+
+    // Read arrives -> first patch merges width with stored settings, and mounted slot reconciles the whole value.
+    await act(async () => { release(); });
+    await waitFor(() => expect(f.patches).toHaveLength(1));
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+
+    expect(api.preferences).toEqual({
+      sizing: { b: 100, a: 220 },
+      visibility: { d: false },
+      pinning: { left: ['c'], right: [] },
+      order: ['c', 'b', 'a', 'd'],
+      groups: storedGroups,
+    });
+
+    // Later whole write (visibility toggle) must start from the complete value and preserve order, pinning and groups.
+    act(() => { api.onColumnVisibilityChange(prev => ({ ...prev, b: false })); });
+    await waitFor(() => expect(f.patches).toHaveLength(2));
+
+    const expected = {
+      sizing: { b: 100, a: 220 },
+      visibility: { d: false, b: false },
+      pinning: { left: ['c'], right: [] },
+      order: ['c', 'b', 'a', 'd'],
+      groups: storedGroups,
+    };
+    expect(api.preferences).toEqual(expected);
+    expect(f.accounts['user-a']![key]).toEqual(expected);
+  });
+
+  it('C3: a still-pending debounced pre-read write does not bring back the partial value as the base of a post-read edit', async () => {
+    const key = await hashKey('t1');
+    const f = fixture({
+      'user-a': {
+        [key]: {
+          sizing: { b: 100 },
+          visibility: {},
+          pinning: { left: ['c'], right: [] },
+          order: ['c', 'b', 'a'],
+          groups: storedGroups,
+        },
+      },
+    });
+    const release = f.holdRead('user-a');
+    render(tree(f, 't1'));
+
+    // Resize before read, do NOT wait 300ms — release read while debounce is still pending.
+    act(() => { api.onColumnSizingChange(prev => ({ ...prev, a: 230 })); });
+    await act(async () => { release(); });
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+
+    // Toggle visibility immediately while the width debounce is still pending.
+    act(() => { api.onColumnVisibilityChange(prev => ({ ...prev, b: false })); });
+    await waitFor(() => expect(f.patches.length).toBeGreaterThanOrEqual(1));
+
+    const expected = {
+      sizing: { b: 100, a: 230 },
+      visibility: { b: false },
+      pinning: { left: ['c'], right: [] },
+      order: ['c', 'b', 'a'],
+      groups: storedGroups,
+    };
+    expect(api.preferences).toEqual(expected);
+    expect(f.accounts['user-a']![key]).toEqual(expected);
+  });
+
+  it('C3: a pre-read group edit in state P replaces groups (and gathered order) without erasing stored width, visibility or pins', async () => {
+    const key = await hashKey('t1');
+    const newGroups = { basis: 'B1', items: [{ id: 'G2', label: 'New', members: ['a', 'b'] }] };
+    const f = fixture({
+      'user-a': {
+        [key]: {
+          sizing: { b: 140 },
+          visibility: { d: false },
+          pinning: { left: ['c'], right: [] },
+          order: ['c', 'a', 'b', 'd'],
+          groups: storedGroups,
+        },
+      },
+    });
+    const release = f.holdRead('user-a');
+    render(tree(f, 't1'));
+
+    act(() => { api.onColumnGroupsChange(() => ({ groups: newGroups }), 'now'); });
+    await act(async () => { release(); });
+    await waitFor(() => expect(f.patches).toHaveLength(1));
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+
+    const expected = {
+      sizing: { b: 140 },
+      visibility: { d: false },
+      pinning: { left: ['c'], right: [] },
+      order: ['c', 'a', 'b', 'd'],
+      groups: newGroups,
+    };
+    expect(api.preferences).toEqual(expected);
+    expect(f.accounts['user-a']![key]).toEqual(expected);
+  });
 });

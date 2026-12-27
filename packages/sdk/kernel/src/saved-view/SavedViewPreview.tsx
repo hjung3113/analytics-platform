@@ -112,29 +112,11 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
     set: ignore, remove: ignore, setTable: ignore, updateTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
-  const previewRecords = useMemo(() => {
-    const rec = createOpenRecords();
-    const place = mainSelectionKey(user.id, view.menuId, '');
-    const opening = rec.openings.open(place, { viewId: view.id, scopeId: null, revision, source: view.tables });
-    const readOnlyOpenings: typeof rec.openings = {
-      ...rec.openings,
-      open: () => opening,
-      reenter: () => opening,
-      updateSource: () => opening,
-      carryOver: () => opening,
-      endView: ignore,
-      drop: ignore,
-      close: ignore,
-      edit: () => opening,
-      seed: () => opening,
-    };
-    return { ...rec, openings: readOnlyOpenings };
-  }, [user.id, view, revision]);
-  const preview = useMemo(() => ({
+  const previewBase = useMemo(() => ({
     pub: { ...app.pub, adapter: previewAdapter, savedViewStore: undefined, queryHistoryStore: undefined,
       ...(readOnly ? { toggleFavorite: ignore, setPaletteOpen: ignore, setSwitcherOpen: ignore } : {}) },
-    internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots, openRecords: previewRecords },
-  }), [app, previewAdapter, readOnly, guard, drafts, supports, slots, previewRecords]);
+    internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
+  }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
   const readAddress = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current : null, [entry.instance]);
   const readVisitKey = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current.visitKey : null, [entry.instance]);
@@ -148,8 +130,32 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   }, [readAddress]);
   const source = useMemo<ScreenSource>(() => ({ url, navigation, mode: 'main', paneId: null, visitKey: entry.visitKey, readVisitKey, countsUsage: false, go: refuse, readAddress, readAccepted, commit }),
     [url, navigation, entry.visitKey, readVisitKey, readAddress, readAccepted, commit]);
-  const { screen, subscription } = useControlledScreen(preview, source, main, onCommit);
+  const { screen, subscription } = useControlledScreen(previewBase, source, main, onCommit);
   const scopeId = screen.global.scopeId;
+  const sessionGen = app.internal.screenSessionGeneration;
+  const previewRecords = useMemo(() => {
+    const rec = createOpenRecords();
+    const place = mainSelectionKey(user.id, view.menuId, '');
+    const opening = rec.openings.open(place, { viewId: view.id, scopeId, revision: sessionGen, sourceVersion: view.version, source: view.tables });
+    const readOnlyOpenings: typeof rec.openings = {
+      ...rec.openings,
+      open: () => opening,
+      reenter: () => opening,
+      updateSource: () => opening,
+      carryOver: () => opening,
+      dropOtherView: ignore,
+      endView: ignore,
+      drop: ignore,
+      close: ignore,
+      edit: () => opening,
+      seed: () => opening,
+    };
+    return { ...rec, openings: readOnlyOpenings };
+  }, [user.id, view, scopeId, sessionGen]);
+  const preview = useMemo(() => ({
+    ...previewBase,
+    internal: { ...previewBase.internal, openRecords: previewRecords },
+  }), [previewBase, previewRecords]);
   useLayoutEffect(() => {
     // A preview stands outside the live tabs (`MainTabContext` below), so its slots name none.
     slots.screen(slotScreenKey(view.menuId, scopeId, '', PANELS_SLOT)).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });

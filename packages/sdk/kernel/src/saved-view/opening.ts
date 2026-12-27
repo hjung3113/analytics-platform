@@ -9,7 +9,9 @@ import { jsonEqual } from '../json-equal';
 export type Opening = {
   readonly viewId: string;
   readonly scopeId: string | null;
-  readonly revision: number;
+  readonly revision: number | string;
+  /** The version of the stored copy `source` came from. */
+  readonly sourceVersion: number;
   /** The `tables` of the stored copy the screen stands on. Immutable, replaced as a whole. */
   readonly source: Readonly<Record<string, TableViewState>>;
   /** Per preferenceKey, the person's own groups since the opening (`{}` = declared groups). */
@@ -24,13 +26,21 @@ export type OpenInput = {
   readonly tab?: string;
   readonly viewId: string;
   readonly scopeId: string | null;
-  readonly revision: number;
+  readonly revision: number | string;
+  readonly sourceVersion?: number;
   readonly source?: Readonly<Record<string, TableViewState>> | undefined;
 };
 
+export type OpeningMatch = {
+  readonly scopeId: string | null;
+  readonly revision: number | string;
+  /** When the caller knows the accepted view ID, require it to match. */
+  readonly viewId?: string | null;
+};
+
 export type CarryOverInput = OpenInput & {
-  /** The open view's id when save-as-new started, or `null` when saving from P (no opening). */
-  readonly fromViewId: string | null;
+  /** The opening captured when save-as-new started, or `null` when saving from P (no opening). */
+  readonly from: Opening | null;
   /** The table states sent with the save-as-new request. */
   readonly sent: Readonly<Record<string, TableViewState>>;
 };
@@ -90,6 +100,18 @@ export function openingKey(opening: Opening | null): number {
   return id;
 }
 
+/**
+ * The one ownership check (#4826 C1): returns `opening` if it belongs to this screen's Scope and session revision
+ * (and `viewId` when specified), otherwise `null` (state P).
+ * An `ended` opening (O9) still matches its own screen; a held pick keeps the old opening (O1).
+ */
+export function matchOpening(opening: Opening | null, match: OpeningMatch): Opening | null {
+  if (opening === null) return null;
+  if (opening.scopeId !== match.scopeId || opening.revision !== match.revision) return null;
+  if (match.viewId !== undefined && opening.viewId !== match.viewId) return null;
+  return opening;
+}
+
 export type Openings = ReturnType<typeof createOpenings>;
 
 /**
@@ -131,6 +153,7 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
       viewId: input.viewId,
       scopeId: input.scopeId,
       revision: input.revision,
+      sourceVersion: input.sourceVersion ?? 0,
       source: cloneTables(input.source),
       edits,
       seeds: EMPTY_TABLES,
@@ -143,6 +166,8 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
     /** Internal snapshot for O4 store replacement. */
     snapshot: (): ReadonlyMap<string, Entry> => new Map(byPlace),
     at: (place: string): Opening | null => byPlace.get(place)?.opening ?? null,
+    /** The one ownership check (#4826 C1): returns the opening of `place` if it belongs to `match`, else `null` (state P). */
+    forScreen: (place: string, match: OpeningMatch): Opening | null => matchOpening(byPlace.get(place)?.opening ?? null, match),
     subscribe(place: string, listener: () => void): () => void {
       let subs = listeners.get(place);
       if (!subs) { subs = new Set(); listeners.set(place, subs); }
@@ -170,26 +195,33 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
       }
       return commit(place, makeNew(input));
     },
-    /** O5/O6: replace `source` after an overwrite (`sent` given: drops edits equal to what was sent, keeps later ones) or an adopted newer copy (`sent` omitted: keeps all edits). */
+    /** O5/O6: replace `source` on the captured opening (`expected`) when its token matches and `version` is not older than `sourceVersion`. */
     updateSource(
       place: string,
-      viewId: string,
+      expected: Opening,
       source: Readonly<Record<string, TableViewState>> | undefined,
-      sent?: Readonly<Record<string, TableViewState>>,
+      options?: { readonly version?: number; readonly sent?: Readonly<Record<string, TableViewState>> },
     ): Opening | null {
       const existing = byPlace.get(place);
-      if (!existing || existing.opening.ended || existing.opening.viewId !== viewId) return existing?.opening ?? null;
-      const nextEdits = sent ? dropSentEdits(existing.opening.edits, sent) : existing.opening.edits;
-      const opening = stamp({ ...existing.opening, source: cloneTables(source), edits: nextEdits }, existing.token);
+      if (!existing || existing.opening.ended || existing.token !== tokens.get(expected)) return existing?.opening ?? null;
+      if (options?.version !== undefined && options.version < existing.opening.sourceVersion) return existing.opening;
+      const nextEdits = options?.sent ? dropSentEdits(existing.opening.edits, options.sent) : existing.opening.edits;
+      const nextVersion = options?.version !== undefined ? options.version : existing.opening.sourceVersion;
+      const opening = stamp({ ...existing.opening, sourceVersion: nextVersion, source: cloneTables(source), edits: nextEdits }, existing.token);
       return commit(place, { ...existing, opening });
     },
-    /** O7: save as new — `source` from the returned view; carries over edits that differ from `sent` only when saving from the matching opening, none from P. */
+    /** O7: save as new — `source` from the returned view; carries over edits that differ from `sent` only when the captured opening still stands, none from P. */
     carryOver(place: string, input: CarryOverInput): Opening {
       const existing = byPlace.get(place);
-      const carried = input.fromViewId !== null && existing && !existing.opening.ended && existing.opening.viewId === input.fromViewId
+      const carried = input.from !== null && existing && !existing.opening.ended && existing.token === tokens.get(input.from)
         ? dropSentEdits(existing.opening.edits, input.sent)
         : EMPTY_TABLES;
       return commit(place, makeNew(input, carried));
+    },
+    /** Drop an opening at `place` when the place's selected view ID is no longer that opening's view. */
+    dropOtherView(place: string, viewId: string | null): void {
+      const existing = byPlace.get(place);
+      if (existing && existing.opening.viewId !== viewId) commit(place, null);
     },
     /** O9: delete succeeded — every opening of `viewId` (including hidden tabs) clears `edits` and `seeds`, keeps `source`, and is marked `ended`. */
     endView(viewId: string): void {
@@ -211,10 +243,17 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
       }
     },
     /** Record a table group edit on the opening it began under; ignored if the opening was replaced, ended or dropped. */
-    edit(place: string, expected: Opening, key: string, value: TableViewState): Opening | null {
+    edit(
+      place: string,
+      expected: Opening,
+      key: string,
+      value: TableViewState | ((current: Opening) => TableViewState | null),
+    ): Opening | null {
       const existing = byPlace.get(place);
       if (!existing || existing.opening.ended || existing.token !== tokens.get(expected)) return existing?.opening ?? null;
-      const opening = stamp({ ...existing.opening, edits: { ...existing.opening.edits, [key]: cloneTable(value) } }, existing.token);
+      const next = typeof value === 'function' ? value(existing.opening) : value;
+      if (next === null) return existing.opening;
+      const opening = stamp({ ...existing.opening, edits: { ...existing.opening.edits, [key]: cloneTable(next) } }, existing.token);
       return commit(place, { ...existing, opening });
     },
     /** Record the personal groups seed once for `key` on the opening it began under. */
@@ -228,13 +267,14 @@ export function createOpenings(before?: { readonly snapshot: () => ReadonlyMap<s
   };
 }
 
-/** Subscribes to the opening of one `place` only. */
-export function useOpening(openings: Openings | null | undefined, place: string): Opening | null {
+/** Subscribes to the opening of one `place` only, gated by the single screen ownership check (`matchOpening`). */
+export function useOpening(openings: Openings | null | undefined, place: string, match: OpeningMatch): Opening | null {
   const subscribe = useCallback(
     (listener: () => void) => (openings ? openings.subscribe(place, listener) : noop),
     [openings, place],
   );
-  return useSyncExternalStore(subscribe, () => openings?.at(place) ?? null);
+  const raw = useSyncExternalStore(subscribe, () => openings?.at(place) ?? null);
+  return matchOpening(raw, match);
 }
 
 /**

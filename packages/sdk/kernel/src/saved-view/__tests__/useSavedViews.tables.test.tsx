@@ -399,17 +399,118 @@ it('O7: replay of save as new with a newer copy takes the returned view tables a
   expect(views.state.modified).toBe(false);
 });
 
-it('O2: reload with changed conditions still opens the accepted ready row tables', async () => {
-  const store = await mount([row('v', { page: [['filter', 'a']], tables: { raw: grouped } })]);
+it('O2: re-entry with changed conditions still opens the accepted ready row tables', async () => {
+  const reloaded: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } };
+  const store = createFakeSavedViewStore([row('v', { page: [['filter', 'a']], tables: { raw: grouped } })]);
+  window.history.replaceState(null, '', '/?v=1&filter=a');
+  const listeners = new Set<() => void>();
+  let currentSession = testAdapter().session();
+  const adapter = testAdapter({
+    session: () => currentSession,
+    subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },
+  });
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}><Probe /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { await views.select('v'); });
   expect(shownValue).toEqual(grouped);
-  cleanup();
-  // Reload at the same address while stored row's conditions changed on the server; Back/Forward or matching selection keeps ID.
-  window.history.replaceState(null, '', '/?v=1&filter=a');
-  store.rows.set('v', { ...row('v', { page: [['filter', 'a']], tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } } } }), version: 2 });
-  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Probe /></PlatformProvider></I18nProvider>);
+  // Server row's conditions really change (filter=a -> filter=b) alongside its tables.
+  store.rows.set('v', { ...row('v', { page: [['filter', 'b']], tables: { raw: reloaded } }), version: 2 });
+  await act(async () => {
+    currentSession = { ...currentSession };
+    listeners.forEach(l => l());
+  });
   await waitFor(() => expect(views.status).toBe('ready'));
-  await waitFor(() => expect(shownValue).toEqual({ groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } }));
+  await waitFor(() => expect(shownValue).toEqual(reloaded));
+  expect(views.selected?.view).toMatchObject({ kind: 'menu-view', page: [['filter', 'b']] });
+  expect(views.state.modified).toBe(true);
+});
+
+it('C2: a late overwrite v2 answer after explicit revert to v3 leaves the newer opening on v3 and keeps edits on it', async () => {
+  const g1: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:1', label: 'G1', members: ['a'] }] } };
+  const g2: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:2', label: 'G2', members: ['a'] }] } };
+  const g3: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:3', label: 'G3', members: ['a'] }] } };
+  const store = await mount([row('v', { tables: { raw: g1 } })]);
+  await act(async () => { await views.select('v'); });
+  expect(shownValue).toEqual(g1);
+  act(() => editTable(g2));
+
+  // Delay the successful v2 overwrite response after the store commits it.
+  let releaseV2!: () => void;
+  const origUpdate = store.update.bind(store);
+  store.update = async (id, patch, opts) => {
+    const res = await origUpdate(id, patch, opts);
+    await new Promise<void>(resolve => { releaseV2 = resolve; });
+    return res;
+  };
+  let saving!: Promise<unknown>;
+  act(() => { saving = views.saveToSelected(); });
+  await waitFor(() => expect(releaseV2).toBeDefined());
+
+  // Another window saves v3 with g3; user explicitly reverts to v3 while v2 response is still held.
+  store.rows.set('v', { ...row('v', { tables: { raw: g3 } }), version: 3 });
+  await act(async () => { expect(await views.revertToSaved()).toMatchObject({ ok: true }); });
+  expect(shownValue).toEqual(g3);
+  expect(views.state.modified).toBe(false);
+
+  // User makes an edit equal to g2 on the new v3 opening; releasing the late v2 answer must not touch v3 or clear the edit.
+  act(() => editTable(g2));
+  expect(views.state.modified).toBe(true);
+  await act(async () => { releaseV2(); await saving; });
+  expect(shownValue).toEqual(g2);
+  expect(views.state.modified).toBe(true);
+  // Resetting edit or checking against source: revert shows g3, and source of the replacement opening stayed g3.
+  act(() => editTable(g3));
+  expect(views.state.modified).toBe(false);
+});
+
+describe('O8: failed, conflicting, unknown or cancelled saves leave the opening and edit unchanged', () => {
+  const edited: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:e', label: 'Edited', members: ['a'] }] } };
+
+  it('overwrite failed keeps opening, edit and modified state', async () => {
+    const store = await mount([row('v', { tables: { raw: grouped } })]);
+    await act(async () => { await views.select('v'); });
+    act(() => editTable(edited));
+    store.update = async () => ({ ok: false, reason: 'unavailable' });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'unavailable' }); });
+    expect(shownValue).toEqual(edited);
+    expect(views.state.modified).toBe(true);
+  });
+
+  it('overwrite in conflict keeps opening, edit and modified state', async () => {
+    const store = await mount([row('v', { tables: { raw: grouped } })]);
+    await act(async () => { await views.select('v'); });
+    act(() => editTable(edited));
+    store.rows.set('v', { ...row('v', { tables: { raw: grouped } }), version: 2 });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+    expect(shownValue).toEqual(edited);
+    expect(views.state.modified).toBe(true);
+  });
+
+  it('save as new with unknown answer (before retry) keeps opening, edit and modified state', async () => {
+    const store = await mount([row('v', { tables: { raw: grouped } })]);
+    await act(async () => { await views.select('v'); });
+    act(() => editTable(edited));
+    store.save = async () => ({ ok: false, reason: 'unavailable' });
+    const start = views.startSave();
+    await act(async () => { expect(await start.saveAs({ kind: 'menu-view', name: 'New' })).toMatchObject({ ok: false, code: 'save-unknown' }); });
+    expect(shownValue).toEqual(edited);
+    expect(views.state.modified).toBe(true);
+  });
+
+  it('save cancelled at its confirmation question keeps opening, edit and modified state', async () => {
+    const store = await mount([row('v', { tables: { raw: grouped } })]);
+    await act(async () => { await views.select('v'); });
+    act(() => editTable(edited));
+    store.rows.set('v', { ...row('v', { tables: { raw: {} } }), version: 2 });
+    act(() => { views.refresh(); });
+    await waitFor(() => expect(views.selected?.view.version).toBe(2));
+    const over = views.startSave().overwrite();
+    expect(over.loss?.newerCopy?.version).toBe(2);
+    // User cancels at the question (does not confirm).
+    await act(async () => { expect(await over.save()).toMatchObject({ ok: false, reason: 'conflict' }); });
+    expect(shownValue).toEqual(edited);
+    expect(views.state.modified).toBe(true);
+  });
 });
 
 it('save as new from P takes over no unmounted entries of a selected stale-schema row that was never opened', async () => {

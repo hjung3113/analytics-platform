@@ -150,9 +150,228 @@ it.each(['session', 'user', 'adapter', 'store'])('another %s drops what waits', 
     await swap({ adapter: next });
   }
   act(() => setReady(true));
-  // O4: store replacement for the same person preserves the opening; user change drops it (O10); session/adapter renewal drops panels and awaits reopen.
-  expect(tableShown).toEqual(change === 'user' ? {} : grouped);
+  // O4: store replacement for the same person preserves the opening; user change drops it (O10); session/adapter renewal awaits reopen in P (C1).
+  expect(tableShown).toEqual(change === 'store' ? grouped : {});
   expect(panelsGiven).not.toHaveBeenCalled();
+});
+
+it('C1: Scope change while list is held shows personal groups (P), lets personal edits survive, and Save As from P omits unmounted old-opening keys', async () => {
+  const personalGroups: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:p', label: 'Personal', members: ['a'] }] } };
+  const editedPersonal: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:pe', label: 'PersonalEdited', members: ['a'] }] } };
+  const returnedGroups: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:ret', label: 'Returned', members: ['a'] }] } };
+  const unmountedOld: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:u', label: 'UnmountedOld', members: ['z'] }] } };
+  const viewWithUnmounted = testSavedView<'menu-view'>({
+    id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: {}, page: [], chartOptions: {}, layout: null, panels: null,
+    tables: { raw: grouped, unmounted: unmountedOld },
+  });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore([viewWithUnmounted]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async k => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(k);
+  };
+  let personal = personalGroups;
+  let setPersonalState!: (v: TableViewState) => void;
+  let editAction!: (v: TableViewState) => void;
+  let latestInView = false;
+  function C1Screen() {
+    const [p, setP] = useState(personalGroups);
+    setPersonalState = next => { personal = next; setP(next); };
+    host = useHostPlatform();
+    views = useSavedViews();
+    const t = useSavedViewTableState('raw', { personal: p, basis: '[]' });
+    tableShown = t.shown;
+    latestInView = t.inView;
+    editAction = v => { if (!t.edit(v)) setPersonalState(v); };
+    return null;
+  }
+  render(<I18nProvider><PlatformProvider registry={registryOf(false)} adapter={testAdapter()} savedViews={store}><C1Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await pick();
+  expect(tableShown).toEqual(grouped);
+  expect(latestInView).toBe(true);
+
+  // Switch Scope to FAB while list read is held -> must immediately be P (personal groups), not old MEM opening.
+  holdList = true;
+  store.rows.set('saved', testSavedView({
+    id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM', version: 2,
+    context: {}, page: [], chartOptions: {}, layout: null, panels: null,
+    tables: { raw: returnedGroups },
+  }));
+  act(() => host.setGlobal({ scopeId: 'FAB' }));
+  await waitFor(() => expect(host.global.scopeId).toBe('FAB'));
+  expect(latestInView).toBe(false);
+  expect(tableShown).toEqual(personalGroups);
+
+  // Edit in P goes to personal preferences and survives.
+  act(() => editAction(editedPersonal));
+  expect(personal).toEqual(editedPersonal);
+  expect(tableShown).toEqual(editedPersonal);
+
+  // Save As from P stores screen's personal groups and copies no unmounted keys from the old opening.
+  await act(async () => {
+    const res = await views.saveAs({ kind: 'menu-view', name: 'FromPScope' });
+    expect(res).toMatchObject({ ok: true, value: { view: { tables: { raw: editedPersonal } } } });
+    if (res.ok && res.value.view.kind === 'menu-view') {
+      expect(res.value.view.tables).not.toHaveProperty('unmounted');
+    }
+  });
+
+  // Clean up held list gates and verify personal edit remained in personal state.
+  holdList = false;
+  await act(async () => { while (listGates.length) listGates.shift()!(); });
+  expect(personal).toEqual(editedPersonal);
+});
+
+it('C1: same-Scope session renewal is P while awaiting reopening, personal edit does not overtake reopens(), and held renewal Save As uses P', async () => {
+  const personalGroups: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:p', label: 'Personal', members: ['a'] }] } };
+  const editedPersonal: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:pe', label: 'PersonalEdited', members: ['a'] }] } };
+  const unmountedOld: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:u', label: 'UnmountedOld', members: ['z'] }] } };
+  const viewWithUnmounted = testSavedView({
+    id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: {}, page: [], chartOptions: {}, layout: null, panels,
+    tables: { raw: grouped, unmounted: unmountedOld },
+  });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore([viewWithUnmounted]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async k => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(k);
+  };
+  let setPersonalState!: (v: TableViewState) => void;
+  let editAction!: (v: TableViewState) => void;
+  let editPanels!: (next: MenuViewPanels) => void;
+  let latestInView = false;
+  function C1RenewalScreen() {
+    const [p, setP] = useState(personalGroups);
+    const [panelVal, setPanelVal] = useState<MenuViewPanels | null>(null);
+    const [panelLifetime, setPanelLifetime] = useState(() => ({}));
+    const [panelUnsaved, setPanelUnsaved] = useState<'costly' | null>(null);
+    setPersonalState = setP;
+    editPanels = next => { setPanelVal(next); setPanelUnsaved('costly'); };
+    host = useHostPlatform();
+    views = useSavedViews();
+    const t = useSavedViewTableState('raw', { personal: p, basis: '[]' });
+    useSavedViewPanels({
+      value: panelVal,
+      lifetime: panelLifetime,
+      unsaved: panelUnsaved,
+      onOpen: next => {
+        if (next !== 'unreadable') {
+          setPanelVal(next);
+          setPanelLifetime({});
+          setPanelUnsaved(null);
+        }
+      },
+    });
+    tableShown = t.shown;
+    latestInView = t.inView;
+    editAction = v => { if (!t.edit(v)) setPersonalState(v); };
+    return null;
+  }
+  const reg = registryOf(false);
+  const listeners = new Set<() => void>();
+  let currentSession = testSession(['platform:view']);
+  const adapter = testAdapter({
+    session: () => currentSession,
+    subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },
+  });
+  render(<I18nProvider><PlatformProvider registry={reg} adapter={adapter} savedViews={store}><C1RenewalScreen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await pick();
+  expect(tableShown).toEqual(grouped);
+  expect(latestInView).toBe(true);
+
+  // Renew session while list is held -> must be P (personalGroups), not old revision's opening.
+  holdList = true;
+  await act(async () => {
+    currentSession = testSession(['platform:view']);
+    listeners.forEach(l => l());
+  });
+  expect(latestInView).toBe(false);
+  expect(tableShown).toEqual(personalGroups);
+
+  // Personal edit in P while renewal list is held.
+  act(() => editAction(editedPersonal));
+  expect(tableShown).toEqual(editedPersonal);
+
+  // New panel work makes reopens() hold back automatic handoff when list arrives.
+  act(() => editPanels({ version: 1, instances: [{ id: 'new', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] }));
+  holdList = false;
+  await act(async () => { while (listGates.length) listGates.shift()!(); });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  expect(views.awaitsReopening()).toBe(true);
+  expect(latestInView).toBe(false);
+  expect(tableShown).toEqual(editedPersonal);
+
+  // Save As while renewal is held uses P (editedPersonal) and copies no unmounted keys from old opening.
+  await act(async () => {
+    const res = await views.saveAs({ kind: 'menu-view', name: 'HeldRenewalSaveAs' });
+    expect(res).toMatchObject({ ok: true, value: { view: { tables: { raw: editedPersonal } } } });
+    if (res.ok && res.value.view.kind === 'menu-view') {
+      expect(res.value.view.tables).not.toHaveProperty('unmounted');
+    }
+  });
+});
+
+it('C1: entering by address to another view of the same Scope while list is still read stays P and never shows old view groups', async () => {
+  const personalGroups: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:p', label: 'Personal', members: ['a'] }] } };
+  const viewBGroups: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:b', label: 'ViewB', members: ['a'] }] } };
+  const viewB = testSavedView({
+    id: 'view-b', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: {}, page: [], chartOptions: {}, layout: null, panels: null,
+    tables: { raw: viewBGroups },
+  });
+  const viewA = testSavedView({
+    id: 'saved', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1, savedScopeId: 'MEM',
+    context: {}, page: [], chartOptions: {}, layout: null, panels: null,
+    tables: { raw: grouped },
+  });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore([viewA, viewB]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async k => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(k);
+  };
+  let latestInView = false;
+  function C1AddressScreen() {
+    host = useHostPlatform();
+    views = useSavedViews();
+    const t = useSavedViewTableState('raw', { personal: personalGroups, basis: '[]' });
+    tableShown = t.shown;
+    latestInView = t.inView;
+    return null;
+  }
+  render(<I18nProvider><PlatformProvider registry={registryOf(false)} adapter={testAdapter()} savedViews={store}><C1AddressScreen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await pick();
+  expect(tableShown).toEqual(grouped);
+
+  // Leave to /other, set selected ID to view-b, hold list, and return to /?scopeId=MEM.
+  act(() => { host.navigate('/other?scopeId=MEM'); });
+  await waitFor(() => expect(host.route?.menu.id).toBe('other'));
+  window.sessionStorage.setItem(SELECTED, 'view-b');
+  holdList = true;
+  act(() => { host.navigate('/?scopeId=MEM'); });
+  await waitFor(() => expect(host.route?.menu.id).toBe('home'));
+  // While list is still reading for view-b, table must NOT present view A's groups as view-b's.
+  expect(latestInView).toBe(false);
+  expect(tableShown).toEqual(personalGroups);
+
+  // Once list resolves, view-b is accepted and its groups appear.
+  holdList = false;
+  await act(async () => { while (listGates.length) listGates.shift()!(); });
+  await waitFor(() => expect(tableShown).toEqual(viewBGroups));
 });
 
 // C2 (#4745): waiting for a list read belongs to the controller across generations on the same screen, and settles when reading stops.

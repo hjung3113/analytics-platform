@@ -21,10 +21,14 @@ export type SavedViewTableStateResult = {
   readonly inView: boolean;
   /**
    * Records a group edit on the opening it began under (`expected` defaults to this render's opening).
+   * When given an updater, it receives the value that opening shows NOW; returning `null` writes nothing.
    * Returns `true` when handled by an opening (including an ended/replaced one, which ignores the write),
    * or `false` when `expected` is `null` (state P: caller writes personal preferences).
    */
-  readonly edit: (value: TableViewState, expected?: Opening | null) => boolean;
+  readonly edit: (
+    value: TableViewState | ((current: TableViewState) => TableViewState | null),
+    expected?: Opening | null,
+  ) => boolean;
 };
 
 /**
@@ -49,13 +53,14 @@ export function useSavedViewTableState(preferenceKey: string, options: {
   const active = options.active !== false;
   const app = useContext(AppContext);
   const host = useHostPlatformSelectorOptional(
-    ({ paneId, route, user, global }) => ({ paneId, menu: route?.menu ?? null, userId: user.id, scopeId: global.scopeId }),
-    (a, b) => a.paneId === b.paneId && a.menu === b.menu && a.userId === b.userId && a.scopeId === b.scopeId,
+    ({ paneId, route, user, global, revision }) => ({ paneId, menu: route?.menu ?? null, userId: user.id, scopeId: global.scopeId, revision }),
+    (a, b) => a.paneId === b.paneId && a.menu === b.menu && a.userId === b.userId && a.scopeId === b.scopeId && a.revision === b.revision,
   );
   const menu = host?.menu ?? null;
   const menuId = menu?.id ?? '';
   const userId = host?.userId ?? '';
   const scopeId = host?.scopeId;
+  const sessionGen = app?.internal.screenSessionGeneration ?? String(host?.revision ?? 0);
   const tab = useMainTabIdentity(host?.paneId ?? null);
   const supports = app?.internal.savedViewSupports;
   const participates = active && host?.paneId === null && menu?.features.savedView === true;
@@ -71,7 +76,7 @@ export function useSavedViewTableState(preferenceKey: string, options: {
 
   const place = mainSelectionKey(userId, menuId, tab.id);
   const openings = supported ? app?.internal.openRecords.openings ?? null : null;
-  const opening = useOpening(openings, place);
+  const opening = useOpening(openings, place, { scopeId: scopeId ?? null, revision: sessionGen });
   const personalReady = options.personalReady !== false;
   const derived = deriveTableGroups(opening, preferenceKey, {
     basis: options.basis,
@@ -86,12 +91,6 @@ export function useSavedViewTableState(preferenceKey: string, options: {
     }
   }, [openings, opening, derived.needsSeed, place, preferenceKey, options.personal]);
 
-  const edit = useCallback((value: TableViewState, expected: Opening | null = opening): boolean => {
-    if (expected === null) return false;
-    openings?.edit(place, expected, preferenceKey, value);
-    return true;
-  }, [openings, place, preferenceKey, opening]);
-
   const registry = app?.internal.savedViewSlots;
   const slots = useMemo(
     () => (supported ? registry?.screen(slotScreenKey(menuId, scopeId, tab.key)) : undefined),
@@ -105,6 +104,8 @@ export function useSavedViewTableState(preferenceKey: string, options: {
     editMarker,
     basis: options.basis,
     project: options.project,
+    personal: options.personal,
+    personalReady,
   });
   useLayoutEffect(() => {
     committed.current = {
@@ -114,8 +115,31 @@ export function useSavedViewTableState(preferenceKey: string, options: {
       editMarker,
       basis: options.basis,
       project: options.project,
+      personal: options.personal,
+      personalReady,
     };
   });
+
+  const edit = useCallback((
+    value: TableViewState | ((current: TableViewState) => TableViewState | null),
+    expected: Opening | null = opening,
+  ): boolean => {
+    if (expected === null) return false;
+    if (typeof value !== 'function') {
+      openings?.edit(place, expected, preferenceKey, value);
+      return true;
+    }
+    openings?.edit(place, expected, preferenceKey, current => {
+      const { shown } = deriveTableGroups(current, preferenceKey, {
+        basis: committed.current.basis,
+        project: committed.current.project,
+        personal: committed.current.personal,
+        personalReady: committed.current.personalReady,
+      });
+      return value(shown);
+    });
+    return true;
+  }, [openings, place, preferenceKey, opening]);
   const valueKey = useMemo(() => JSON.stringify(derived.shown), [derived.shown]);
   useLayoutEffect(() => { slots?.changed(); }, [slots, valueKey, derived.saveable, derived.modified]);
 
