@@ -150,6 +150,7 @@ Actor candidates come from schema-parsed `GET /vocs/:id/owner-candidates`, requi
 | Prototype surface | Production component | Composition | State variants |
 |---|---|---|---|
 | BODY card (description) | `<DescriptionSection>` in `features/voc/components/detail/` | BODY label + `bg-surface-card-elevated` rounded card · `<RichContentRenderer doc=voc.description_rich_content mode="internal">` · `<AttachmentChipList attachments=voc.attachments>` rendered below the card when non-empty · `<EditDescriptionModal>` opener (reporter-on-own-VOC only) | empty body → `본문 없음` · with body → rich render · attachments=[] → no chip list · attachments[].length>0 → horizontal chip row |
+| Screen info (`screen_context`, #4694) | `<ScreenInfoSection>` in `features/voc/components/detail/` | Below the body in the staff detail (after `<IdentityMetadataStrip>`) and in the reporter's own detail; rules in §5.12 `화면 정보` · `<PanelSectionTitle>` + `화면 열기` link · `<FieldList>`/`<FieldRow>` | null, missing or empty → nothing drawn · folded · opened · `path: null` → no link |
 | Conversation entry body | `<TimelineEntry>` in `features/voc/components/detail/` | actor `<UserChip>` + kind `<OutlineBadge>` · `<RichContentRenderer>` · `<AttachmentChipList attachments=entry.attachments>` below the body · optional status-transition pair | public/reporter_reply/internal_comment all read `entry.attachments[]` |
 | Attachment chip | `<AttachmentChip>` in `features/voc/components/detail/` | `<Paperclip>` icon + truncated filename + `formatFileSize(size_bytes)` rendered as `<a href="/attachments/:id/download" download={name}>`. Same-tab navigation; BE's `Content-Disposition: attachment` makes the browser save. | default · hover (`bg-surface-card-elevated`) |
 | Existing attachments in EditDescriptionModal | `<EditDescriptionModal>` `voc.attachments` slot | When `voc.attachments?.length > 0`, render `기존 첨부` label + `<AttachmentChipList>` above the active `<AttachmentDropzone>`. **PATCH is additive**: only NEW upload ids land in `attachment_ids[]`; existing rows are NOT re-sent (BE `linkAttachments` rejects already-linked ids). Remove affordance deferred — chips are read-only this slice. | hydrated (chips visible) · empty (dropzone-only) |
@@ -505,6 +506,12 @@ Full event vocab lives in backend audit module; this spec lists VOC-touching nam
 - **담당자 답변이 없을 때.** 본문 → 대화(최신순, 버튼은 아래) → 답글 입력 → 연결 항목 순이다. 상세에 실린 글에 답변이 없으면 뒤 페이지가 있어도 이 순서를 쓰고, 순서를 정하려고 페이지를 더 읽지 않는다.
 - **순서를 정하는 때.** VOC를 열었을 때 처음 화면에 올라온 데이터(캐시된 데이터 포함)를 기준으로 한 번 정하고, 그 VOC를 보는 동안 바꾸지 않는다. 답변이 없던 캐시로 열린 직후 새 답변이 도착하거나 다시 조회해서 새 답변이 와도 쓰던 답글, 초점, 첨부가 남고 답변은 대화에 더해진다. 새 답변이 반영된 뒤 VOC를 다시 열면 새 순서로 보인다.
 - **본문 모양.** 읽기 창은 바탕 없이, 전체 화면은 상자 안에 보인다. 본문이 비면 `본문 없음`으로 적는다. 두 상세가 같다.
+- **화면 정보.** 내 VOC는 본문과 첨부 바로 아래에 `화면 정보`(`screen_context`)를 보이고, 두 순서 모두 본문과 함께 움직인다. 운영 상세도 같은 부품(`ScreenInfoSection`)을 본문의 시스템·유입 경로 표시 아래에 둔다. 다른 사람의 VOC에는 보이지 않고 빠졌다는 말도 하지 않는다. 공개 상세 응답에 이 항목이 없고, `ReporterVocDetail`만 `ReaderVocLayout`에 넘긴다.
+  - `화면`은 `screen` 값이다. 항목 이름은 신고자의 언어로 저장되므로 이름으로 찾지 않는다. 오류 신고의 추적 번호는 값이 VOC의 `trace_id`와 같은 항목이다. 이 둘은 늘 보인다. 이름이 같은 항목은 모두 보이고, 빈 값은 `값 없음`으로 적는다.
+  - 나머지 조건은 저장된 순서로 처음 3개를 보이고 `조건 더 보기`로 펼치고 `접기`로 접는다. 가려질 조건이 한두 개뿐이면 접지 않는다. 200자를 넘는 값은 수와 관계없이 접힌 쪽에 두며, 펼치면 전체를 줄바꿈해 보인다. 초점은 단추에 남는다.
+  - `화면 열기`는 저장된 경로를 같은 출처의 새 탭으로 연다. 경로가 없으면 보이지 않는다. 링크는 권한을 주지 않으며 대상 화면이 여는 사람의 권한을 확인한다. 신고자 브라우저가 보낸 값이므로 검증된 정보라고 하지 않는다.
+  - 값이 없거나 비어 있으면 제목과 간격도 두지 않는다. 설명 끝에 블록이 있는 예전 VOC는 그대로 보이고, 글에서 블록을 찾아 떼어 내지 않는다.
+  - 등록 화면은 아직 `screen_context`를 보내지 않고 설명 끝 블록을 쓴다(미구현, 다음 릴리스). 그때까지 등록 화면에서 만든 VOC에는 이 구역이 나타나지 않는다.
 
 ---
 
