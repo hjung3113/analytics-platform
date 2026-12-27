@@ -6,6 +6,7 @@ import { withHiddenState } from '../../context/hiddenState';
 import type { PlatformLocation } from '../../context/location';
 import { createPageNavigation } from '../../context/pageNavigation';
 import { createRegistry } from '../../registry/registry';
+import { createMyMenuPick } from '../../saved-view/my-menus';
 import { noContext, testSpace } from '../../testing';
 import * as entryMemos from '../entry-memos';
 import {
@@ -194,6 +195,39 @@ it('knows a tab that was brought back until the person goes somewhere in it', ()
   expect(write(back, start, 'push', { kind: 'navigate' }).arrival.resumed).toBeUndefined();
   // To arrive in a tab by a link is an address of the person's own.
   expect(write(first, destination, 'push', { kind: 'navigate', tab: stamped('b'), arrives: true }).arrival.resumed).toBeUndefined();
+});
+
+it('tracks a sidebar arrival pick on the accepted address and clears it on a new address, Back/Forward, or another tab', () => {
+  const stamped = (tab: string) => ({ owner: 'user', tab, side: [] });
+  const write = (from: MainAddressEntry, next: string, how: WriteRequest['how'], options: WriteRequest['options']) => {
+    const request: WriteRequest = { next, how, options };
+    const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined });
+    if (target === null) throw new Error('Expected an admitted write');
+    const plan = planWrite(from, request, {
+      kind: 'admitted', target, browser: { url: from.arrival.url, state: { apIdx: from.idx, apSeg: seg } },
+      here: from.idx, hereSeg: seg, stamping: true, newSegment: null,
+    });
+    if (plan.kind !== 'ready') throw new Error('Expected a write plan');
+    return plan.nextEntry({ url: next, state: { apIdx: from.idx! + (how === 'push' ? 1 : 0), apSeg: seg } }, env).entry;
+  };
+  const first: MainAddressEntry = { ...entry, stamp: stamped('a') };
+  const picked = write(first, destination, 'push', {
+    kind: 'navigate',
+    myMenuPick: createMyMenuPick({ menuId: 'm', viewId: 'y', kind: 'arrival', generation: () => true, isCurrent: () => true }),
+  });
+  expect(picked.arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'redirect' }).arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'materialize' }).arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'address-open' }).arrival.picked).toBe(true);
+  // A new address on the same menu ends the picked arrival.
+  expect(write(picked, `${destination}?filter=other`, 'push', { kind: 'navigate' }).arrival.picked).toBeUndefined();
+  expect(write(picked, `${destination}?filter=other`, 'replace', { kind: 'navigate' }).arrival.picked).toBeUndefined();
+  // Switching to another tab ends the picked arrival.
+  expect(write(picked, destination, 'push', { kind: 'navigate', tab: stamped('b') }).arrival.picked).toBeUndefined();
+  expect(write(picked, destination, 'push', { kind: 'navigate', tab: stamped('b'), arrives: true }).arrival.picked).toBeUndefined();
+  // Back/Forward ends the picked arrival.
+  const popped = planPopArrival(picked, { idx: 0, seg, stamp: stamped('a'), window: undefined, over: undefined }, { url: start, hidden: [], rewrite: false }, undefined, env);
+  expect(popped.entry.arrival.picked).toBeUndefined();
 });
 
 it('discards a rewrite from a stale arrival', () => {
