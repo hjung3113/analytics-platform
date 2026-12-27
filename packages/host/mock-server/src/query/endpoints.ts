@@ -4,7 +4,14 @@ import { nextCorrelation, requiredContextProblem, serve, type EndpointOutcome, t
 import { contextShapeError } from '../access/context-validation';
 import type { Equipment, RoleId } from '../world';
 
-type MockHandlerData<T> = T extends ColumnarRows ? readonly object[] : T;
+type ColumnarRowsBrand = Exclude<keyof ColumnarRows, 'count' | 'columns'>;
+type MockHandlerData<T> = 0 extends (1 & T)
+  ? T
+  : [T] extends [never]
+    ? T
+    : [ColumnarRowsBrand] extends [keyof T]
+      ? readonly object[]
+      : T;
 
 /** A menu's mock handler for one declared endpoint. Lives in the menu's `src/mock/` from step 5 on. */
 export type MockEndpoint<P, T, Result extends MockHandlerData<T> | Promise<MockHandlerData<T>> = MockHandlerData<T>> = {

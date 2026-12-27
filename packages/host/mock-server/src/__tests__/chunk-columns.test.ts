@@ -216,4 +216,55 @@ describe('mock-server chunk & columns', () => {
     });
     expect(probeSample).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps ordinary { count; columns } response types distinct from ColumnarRows in both mock helpers', () => {
+    interface LookAlikeReport {
+      count: number;
+      columns: { time: number[] };
+    }
+    const ordinarySpec = defineEndpoint<Record<string, never>, LookAlikeReport>({
+      id: 'syn.lookalike',
+      menuId: 'owner',
+      paramKeys: {},
+      permission: 'platform:view',
+      requiresScope: true,
+      context: { time: 'apply' },
+      kinds: ['coverage'],
+      mergeTimeDomain: false,
+    });
+    const syncOrdinary = defineMockEndpoint(ordinarySpec, {
+      handle: () => ({ count: 1, columns: { time: [1000] } }),
+      isEmpty: (data) => data.count === 0 && data.columns.time.length === 0,
+      provisional: ({ data }) => data.columns.time.length > 0,
+      responseMetadata: (data) => ({ trust: null, assessments: data.count > 0 ? [] : [] }),
+      probeSample: () => ({ count: 1, columns: { time: [2000] } }),
+    });
+    const asyncOrdinary = defineMockAsyncEndpoint(ordinarySpec, {
+      handle: async () => ({ count: 1, columns: { time: [1000] } }),
+      isEmpty: (data) => data.count === 0 && data.columns.time.length === 0,
+      provisional: ({ data }) => data.columns.time.length > 0,
+      responseMetadata: (data) => ({ trust: null, assessments: data.count > 0 ? [] : [] }),
+      probeSample: () => ({ count: 1, columns: { time: [2000] } }),
+    });
+    expectTypeOf(syncOrdinary.handle).returns.toEqualTypeOf<LookAlikeReport>();
+    expectTypeOf(asyncOrdinary.handle).returns.toEqualTypeOf<Promise<LookAlikeReport>>();
+
+    const columnarSpec = chunkSpec<ColumnarRows>();
+    const syncColumnar = defineMockEndpoint(columnarSpec, {
+      handle: (): SampleRow[] => [{ z: 1, state: 'RUN' }],
+      isEmpty: (rows) => rows.length === 0,
+      provisional: ({ data }) => data.length > 0,
+      responseMetadata: (rows) => ({ trust: null, assessments: rows.length > 0 ? [] : [] }),
+      probeSample: (): SampleRow[] => [{ z: 2, state: null }],
+    });
+    const asyncColumnar = defineMockAsyncEndpoint(columnarSpec, {
+      handle: async (): Promise<SampleRow[]> => [{ z: 1, state: 'RUN' }],
+      isEmpty: (rows) => rows.length === 0,
+      provisional: ({ data }) => data.length > 0,
+      responseMetadata: (rows) => ({ trust: null, assessments: rows.length > 0 ? [] : [] }),
+      probeSample: (): SampleRow[] => [{ z: 2, state: null }],
+    });
+    expectTypeOf(syncColumnar.handle).returns.toEqualTypeOf<readonly object[]>();
+    expectTypeOf(asyncColumnar.handle).returns.toEqualTypeOf<Promise<readonly object[]>>();
+  });
 });

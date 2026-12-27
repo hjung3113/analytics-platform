@@ -732,6 +732,65 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
       { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
     ]);
   });
+
+  it('answers declared coverage as unknown for a no-target column query under unroutedRooms skip without calling the connector', async () => {
+    const query = vi.fn(async function* () {
+      yield { room: 'RA1', ts: 1000, state: 'RUN' };
+    });
+    const bundle: DeclarationBundle = {
+      endpoints: [{
+        id: 'syn.skipcols',
+        menuId: 'syn',
+        permission: 'syn:view',
+        requiresScope: true,
+        context: { time: 'apply', roomNames: 'apply' },
+        mergeTimeDomain: false,
+        paramKeys: [],
+        paramTypes: {},
+        kinds: ['coverage'],
+        limits: { maxRows: 10 },
+        columns: { dictionary: ['state'] },
+      }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      targets: { 'tgt-1': { kind: 'sql', dialect: 'postgres', connectionFile: '/run/secrets/pg' } },
+      endpointOwners: {
+        'syn.skipcols': {
+          unroutedRooms: 'skip',
+          routes: [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'] }],
+          scopeCheck: { mode: 'verify-rows', roomField: '/room' },
+          call: {
+            statement: 'SELECT room, ts, state FROM t WHERE room = :rooms',
+            params: { rooms: 'scope.rooms' },
+            response: { fields: { ts: { from: '/ts', type: 'number' }, state: { from: '/state', type: 'string' } } },
+          },
+        },
+      },
+    };
+    const contribution = declaredContribution({
+      bundle,
+      snapshot: menuSnapshotFor(bundle),
+      connectorFactories: { sql: () => ({ query }) },
+      checkService: stubCheckService(true),
+    });
+    const registry = createMenuDispatchRegistry([contribution], {
+      scopeResolver: { resolve: async () => [{ site: 'SITE-A', rooms: ['RA1', 'RA2'] }] },
+    });
+    const shape = judgeQueryShape({
+      endpoint: 'syn.skipcols',
+      context: { scopeId: 'SITE-A', ...PERIOD, roomNames: ['RA2'] },
+      params: {},
+    }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+
+    const res = await runQuery(shape, ACTOR, 'corr-skipcols');
+    expect(res.outcome).toBe('empty');
+    expect(res.data).toEqual({ count: 0, columns: {} });
+    expect(res.assessments).toEqual([
+      { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+    ]);
+    expect(query).not.toHaveBeenCalled();
+  });
 });
 
 describe('wallclockMs projection', () => {

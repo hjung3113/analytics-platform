@@ -7,9 +7,16 @@
 export type ChunkSpec = { maxMinutes: number };
 export type ColumnsSpec = { dictionary: readonly string[] };
 
+declare const columnarRowsBrand: unique symbol;
+
 export type ColumnarDictionaryColumn<T = unknown> = { values: T[]; at: number[] };
 export type ColumnarColumn<T = unknown> = T[] | ColumnarDictionaryColumn<T>;
-export type ColumnarRows = { count: number; columns: Record<string, ColumnarColumn> };
+export type ColumnarRows = {
+  count: number;
+  columns: Record<string, ColumnarColumn>;
+  /** Type-only marker separating explicit `ColumnarRows` endpoints from structurally matching ordinary responses; absent at runtime. */
+  readonly [columnarRowsBrand]?: true;
+};
 
 const CHUNK_VERSION_MAX_LENGTH = 200;
 
