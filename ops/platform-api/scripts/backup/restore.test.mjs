@@ -887,6 +887,17 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /tmp',
     });
     assert.equal(r.code, 0, r.err);
+    const blank = restoreRun({
+      STUB_TARGET_MINIO_PATH: '/objects archive',
+      STUB_TARGET_ASIDE_PATH: '/objects',
+    });
+    assert.equal(blank.code, 0, blank.err);
+    const certs = restoreRun({
+      STUB_TARGET_MINIO_OPTION: '--certs-dir',
+      STUB_TARGET_MINIO_PATH: '/certs',
+      STUB_TARGET_MINIO_AT: '/data',
+    });
+    assert.equal(certs.code, 0, certs.err);
   });
 
   test('a storage account behind a profile that is off is found: the restore runs it by name (#4896)', () => {
@@ -938,6 +949,14 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         STUB_TARGET_MINIO_PATH: '/second',
         STUB_TARGET_MINIO_AT: '/data',
       },
+    ],
+    [
+      'the data path of minio, written with .., on no volume',
+      { STUB_TARGET_MINIO_PATH: '/data/../scratch', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'the data path of postgres, with a blank in it, on no volume',
+      { STUB_TARGET_PGDATA: '/var/lib/postgresql/data archive/pgdata' },
     ],
     ['the data path of postgres on no volume', { STUB_TARGET_PGDATA: '/srv/pgdata' }],
     [

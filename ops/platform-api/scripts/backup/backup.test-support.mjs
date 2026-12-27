@@ -188,7 +188,7 @@ export const CONFIG_SECRET = 'config-secret-0123456789';
 export const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
   # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
   # STUB_TARGET_<PG|MINIO>_MOUNT for the volume at the data path, STUB_TARGET_MINIO_PATH for another data path
-  # (STUB_TARGET_MINIO_AT for only the mount of it, STUB_TARGET_PGDATA for the one of postgres), STUB_TARGET_ASIDE for a
+  # (STUB_TARGET_MINIO_OPTION for the option before it, STUB_TARGET_MINIO_AT for only the mount of it, STUB_TARGET_PGDATA for the one of postgres), STUB_TARGET_ASIDE for a
   # volume that minio has at a second path (STUB_TARGET_ASIDE_PATH; read-only unless STUB_TARGET_ASIDE_RO says false),
   # STUB_TARGET_BY_PORT for a bucket named after the port, STUB_TARGET_PROFILE for a storage account that only a call by its name shows.
   [ -z "\${STUB_TARGET_BY_PORT:-}" ] || STUB_TARGET_BUCKET="site-\${BACKEND_PORT:-3001}" STUB_TARGET_ACCOUNT="site-\${BACKEND_PORT:-3001}"
@@ -204,8 +204,7 @@ services:
   minio:
     command:
       - server
-      - --console-address
-      - :9001
+      - \${STUB_TARGET_MINIO_OPTION:---quiet}
       - \${STUB_TARGET_MINIO_PATH:-/data}
 \${STUB_TARGET_MINIO_LINES:-}
     volumes:
