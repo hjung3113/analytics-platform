@@ -6,7 +6,7 @@ import type { UnsavedPanels } from './useSavedViewPanels';
 declare const process: { env: { NODE_ENV?: string } };
 type SaveBlock = string | Text;
 const NO_SAVE_BLOCKS: readonly SaveBlock[] = [];
-type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; awaitsView?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
+type Slot = { value: unknown; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: never, viewId: string) => void; onViewIdChange?: (viewId: string | null, stored?: unknown, created?: boolean) => unknown; takeSave?: (answer: PanelAnswer) => boolean; accepts?: (value: never) => boolean; project?: (value: never) => unknown };
 export type ViewSlots = ReturnType<typeof createScreenSlots>;
 export const saveBlockKey = (reason: SaveBlock): string =>
   JSON.stringify(typeof reason === 'string' ? [reason, reason] : [reason.ko, reason.en]);
@@ -29,9 +29,9 @@ function sameValue(left: unknown, right: unknown): boolean {
 
 /** What the view holds for a slot, as the slot would show it. */
 const projected = (entry: Slot, saved: unknown) => entry.project ? entry.project(saved as never) : saved;
-/** Whether the slot has values of its own no view has reached yet, and that the view does not hold. The view takes nothing from them; what equals it just opens. */
+/** Whether the slot holds unsaved work or another view's panels, distinct from what the view holds. An automatic view leaves them; what equals it just opens. */
 const keeps = (entry: Slot, saved: unknown, viewId: string): boolean => {
-  if (entry.awaitsView !== true || sameValue(entry.value, projected(entry, saved))) return false;
+  if (sameValue(entry.value, projected(entry, saved))) return false;
   return Boolean(entry.unsaved) || (entry.heldBy != null && entry.heldBy !== viewId);
 };
 
@@ -89,7 +89,7 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
     snapshot: () => revision,
     changed: emit,
     retry(field: string, key: string) { applyKey(field, key); emit(); },
-    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; awaitsView?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
+    register<T>(field: string, key: string, slot: { value: T; heldBy?: string | null; staysInTab?: boolean; ready?: boolean | undefined; edit?: object | undefined; unsaved?: UnsavedPanels | null | undefined; lifetime?: object; blocked?: SaveBlock | undefined; apply: (value: T, viewId: string) => void; onViewIdChange?: Slot['onViewIdChange']; takeSave?: Slot['takeSave']; accepts?: (value: T) => boolean; project?: (value: T) => T; single?: boolean }) {
       let keys = fields.get(field);
       if (!keys) { keys = new Map(); fields.set(field, keys); }
       const entry = slot as Slot;
@@ -197,6 +197,8 @@ function createScreenSlots(endedEdits: WeakSet<object>) {
       for (const entry of fields.get(field)?.get(key) ?? []) entry.onViewIdChange?.(viewId, stored);
     },
     select(viewId: string | null) { if (applied?.viewId !== viewId) applied = null; },
+    /** Whether a table, a panel or a reader of a screen is still on it. */
+    inUse: () => listeners.size > 0 || [...fields.values()].some(keys => keys.size > 0),
   };
 }
 /** Whose slots: one main screen of a menu in a Scope. `tab` is what `useTabKey` says: two live tabs of a menu are two screens (ADR-0190). */
@@ -209,5 +211,12 @@ export function createViewSlotStore(generation?: string | object) {
     let slots = screens.get(key);
     if (!slots) { slots = createScreenSlots(endedEdits); screens.set(key, slots); }
     return slots;
+  },
+  /** Drops the slots of screens whose tab (as `useTabKey` says) is not in `tabs`: nothing opens it again. A drawn screen keeps its own. */
+  keepTabs(tabs: ReadonlySet<string>) {
+    for (const [key, slots] of screens) {
+      const { 3: tab = '' } = JSON.parse(key) as readonly (string | null | undefined)[];
+      if (!tabs.has(tab ?? '') && !slots.inUse()) screens.delete(key);
+    }
   } };
 }

@@ -1,6 +1,6 @@
 import type { useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import type { COMPONENTS_MESSAGES } from '../messages';
+import type { CHART_MESSAGES } from './messages';
 import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
 import type { BoundProjection } from './chartBounds';
 import { rowGroup, type ChartRowGroups } from './chartRowGroups';
@@ -47,7 +47,7 @@ export function FrameTable({
   missingText: (missing: readonly string[]) => string;
   statusParts: (x: string) => readonly { id: string; name: string; status: ChartStatus }[];
   formatMark: (value: number | undefined) => string;
-  m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+  m: ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
   pointSelection?: Pick<ReturnType<typeof useFramePointSelection>, 'pointKeys' | 'selectedPointKeys' | 'choosePoint'>;
 }) {
   // eslint-disable-next-line shadcn/no-inline-styles -- the height a filled panel has left at runtime

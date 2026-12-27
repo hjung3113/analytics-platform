@@ -16,7 +16,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, us
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button, Checkbox, cn } from '@ap/ui';
 import type { Assessment, Reaggregation } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { EChart, EChartInternal, token } from './EChart';
@@ -256,7 +256,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
 /** Kind-specific chart selection is local by default. Activation and Details are explicit consumer callbacks. */
 function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const platform = usePlatformOptional();
   const global = platform?.global ?? null;
   const exportGate = useImageActionGate(p.exportActions);

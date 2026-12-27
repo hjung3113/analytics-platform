@@ -2,6 +2,7 @@
 // comma-list codec of the three multi-value filter keys.
 
 import { GLOSSARY } from '../../../lib/copy/glossary';
+import { REPORTER_FACING_STATUS_ALL, REPORTER_STATUS_LABELS } from '../../../lib/copy/reporter-status-labels';
 import { VOC_INBOX_ASSIGNMENT_COPY, VOC_INBOX_NO_LINK_TAB_LABEL } from '../../../lib/copy/voc-views';
 import { SEVERITY_LABELS } from '../../../ui/index';
 import type { FilterCategory, ListToolbarTab, SortOption } from '@ap/ui';
@@ -70,16 +71,7 @@ export const FILTER_CATEGORIES: FilterCategory[] = [
     // URL — forcing a fragile read/write translation in this route.
     key: 'filter.reporterStatus',
     label: '상태',
-    options: [
-      { value: 'received', label: '접수됨' },
-      { value: 'reviewing', label: '검토 중' },
-      { value: 'assigned', label: '배정됨' },
-      { value: 'progress', label: '진행중' },
-      { value: 'prep', label: '준비중' },
-      { value: 'resolved', label: '해결됨' },
-      { value: 'reopened', label: '재오픈' },
-      { value: 'closed', label: '종료됨' },
-    ],
+    options: REPORTER_FACING_STATUS_ALL.map((value) => ({ value, label: REPORTER_STATUS_LABELS[value] })),
   },
   {
     key: 'filter.owner',

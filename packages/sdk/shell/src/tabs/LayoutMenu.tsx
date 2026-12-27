@@ -225,9 +225,11 @@ function ProblemLine({ id, problem, onRetry }: { id: string; problem: Problem | 
 function Stores({ id, screens }: { id: string; screens: number }) {
   const { lang } = useI18n();
   const { layouts: text } = tabsText(lang);
-  const { unsavedWork } = useMainTab();
-  const useHas = (place: 'main' | 'side', what: TabNote | 'made') => useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read(place, what));
-  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas('side', 'made'), useHas('side', 'unapplied')];
+  const { unsavedWork, sides } = useMainTab();
+  const beside = sides[0] ? (`side:${sides[0].id}` as const) : null;
+  const useHas = (place: Parameters<typeof unsavedWork.read>[0] | null, what: TabNote | 'made') =>
+    useSyncExternalStore(unsavedWork.subscribe, () => (place !== null && unsavedWork.read(place, what)));
+  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas(beside, 'made'), useHas(beside, 'unapplied')];
   const unapplied = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.length > 0);
   const alone = screens === 1;
   const left = [viewOpen && text.viewOpen(alone), made && (canSaveView ? text.panelsMain : text.panelsMainNoViews)(alone), madeBeside && text.panelsSide, unapplied && text.unappliedMain(alone), unappliedBeside && text.unappliedSide].filter(line => line !== false);
@@ -238,7 +240,7 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   </div>;
 }
 
-function Row({ row: { id, name, about, titles, number, when, screens, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, screens, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
@@ -251,8 +253,8 @@ function Row({ row: { id, name, about, titles, number, when, screens, tab, chang
       <PanelsTopLeft className="size-4 shrink-0 text-text-muted" aria-hidden />
       <span className="grid min-w-0 flex-1">
         <span data-line className="flex min-w-0 items-baseline gap-2"><span className="min-w-0 flex-1 truncate text-sm text-text-primary">{name}</span><span className="shrink-0 text-caption text-text-secondary">{does}</span></span>
-        {/* The number and the period tell two layouts of the same screens apart, so the screens are cut first. */}
-        <span data-line className="flex min-w-0 text-caption text-text-secondary"><span className="min-w-0 truncate">{titles}</span>{(number ?? when) && <span className="shrink-0 whitespace-pre">{`${number ? ` ${number}` : ''}${when ? ` · ${when}` : ''}`}</span>}</span>
+        {/* Nothing is cut: the places, the number and the period tell two layouts of the same menus apart. */}
+        <span data-line className="wrap-anywhere text-caption text-text-secondary">{about}</span>
       </span>
     </button>
     <DropdownMenu modal={false} onOpenChange={open => { if (open) picked.clear(); }}>

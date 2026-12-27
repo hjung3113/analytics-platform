@@ -159,7 +159,7 @@ const commandGuards: Guard[] = [
   cmd('list', { key }),
   cmd('listMyMenus', {}),
   cmd('get', { id: cmdId }),
-  cmd('save', { draft: isSavedViewDraft }),
+  cmd('save', { draft: isSavedViewDraft }, { idempotencyKey: replayKey }),
   cmd('update', { id: cmdId, patch, ...expected }),
   cmd('remove', { id: cmdId }, { ...expected, idempotencyKey: replayKey }),
   cmd('restore', { id: cmdId, ...expected, idempotencyKey: replayKey }),

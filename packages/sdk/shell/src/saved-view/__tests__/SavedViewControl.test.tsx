@@ -676,7 +676,7 @@ describe('sharing keeps its input until the store answers ok (C1)', () => {
   // The conflict text says the latest version was loaded, so it shows only when the reread could read it.
   it.each([
     ['denied', (store: FakeViewStore, id: string) => { store.denied.add(id); }, '저장할 권한이 없습니다'],
-    ['throwing', (store: FakeViewStore) => { store.failGet = true; }, '지금은 저장할 수 없습니다'],
+    ['throwing', (store: FakeViewStore) => { store.failGet = true; }, '잠시 뒤 다시 시도하세요.'],
   ])('a share conflict whose reread is %s keeps the picker and says why, not that the latest version was loaded', async (_name, breakRead, text) => {
     const user = userEvent.setup();
     const store = createFakeViewStore([]);
@@ -3235,7 +3235,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
 
         it.each([
-          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '지금은 저장할 수 없습니다'],
+          ['fails', (store: FakeViewStore, _id: string, broken: boolean) => { store.failGet = broken; }, '잠시 뒤 다시 시도하세요.'],
           ['is denied', (store: FakeViewStore, id: string, broken: boolean) => { if (broken) store.denied.add(id); else store.denied.delete(id); }, '저장할 권한이 없습니다'],
         ] as const)('keeps the step open when the read for «나만» %s, and a retry that can read ends it', async (_name, breakRead, text) => {
           const { user, store } = await keptPrivate();
@@ -3412,7 +3412,7 @@ describe('the address changes behind a save that waits for the user (#4592)', ()
         }, 15_000);
 
         describe('what is said after a write comes from the store', () => {
-          const NOT_SAVED = '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.';
+          const NOT_SAVED = '잠시 뒤 다시 시도하세요.';
           const CHANGED = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
           const FAILED = '«나만»으로 바꾸지 못했습니다.';
           const PERSON_FACT = `"${NAME}" 뷰는 지금 1명과 공유 중입니다.`;

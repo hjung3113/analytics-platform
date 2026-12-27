@@ -87,6 +87,12 @@ it('keeps control boundaries identifiable on enabled, hovered and selected surfa
   }
 });
 
+it('sets the working pane apart from the floor, the pane body and the other panes\' border (#4523)', () => {
+  for (const background of ['surface-pane-floor', 'surface-canvas', 'border-pane']) {
+    expect(contrast('accent-primary', background), background).toBeGreaterThanOrEqual(3);
+  }
+});
+
 
 it('keeps shell planned labels, normal Scope grants and language readable in sidebar row states', () => {
   for (const background of ['surface-sidebar', 'surface-row-hover', 'surface-row-selected']) {
