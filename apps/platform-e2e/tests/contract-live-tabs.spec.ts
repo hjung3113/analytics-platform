@@ -201,3 +201,42 @@ test('다른 탭으로 가면 탭으로도 뒤로 가기로도 떠날 때의 자
   await expectShown(page, '사이클타임 상세', 2);
   await expectAt(300);
 });
+
+test('저장한 탭 배치는 새로 고친 뒤에도 표시와 함께 남고, 목록에서 저장한 조건으로 열리며, 뒤로 가기 한 번으로 돌아온다', async ({ page }, testInfo) => {
+  const layouts = page.getByRole('button', { name: /^탭 배치 저장 및 열기/ });
+  const panel = page.getByRole('dialog', { name: '탭 배치 저장 및 열기', exact: true });
+  await openBeside(page);
+  await layouts.click();
+  await expect(panel.getByRole('textbox', { name: '배치 이름', exact: true })).toBeFocused();
+  await panel.getByRole('textbox', { name: '배치 이름', exact: true }).fill('펌프 점검');
+  await page.keyboard.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect(layouts).toHaveAccessibleName(/저장한 배치 «펌프 점검»$/);
+
+  await search(page, '생산성 개요');
+  await expectShown(page, '생산성 개요', 2);
+  await expect(tabs(page).first()).toHaveAccessibleName(/저장한 배치 «펌프 점검»$/);
+  await tabs(page).first().click();
+  await expect(side(page)).toBeVisible();
+  await side(page).getByRole('button', { name: '옆 화면 닫기', exact: true }).click();
+  await expect(side(page)).toHaveCount(0);
+  await expect(tabs(page).first()).toHaveAccessibleName(/수정됨$/);
+
+  await page.reload();
+  await expect(tabs(page).first()).toHaveAccessibleName(/수정됨$/);
+  await evidence(page, testInfo, '저장한 뒤 바뀐 탭');
+
+  await tabs(page).first().press('Delete');
+  await expect(strip(page)).toHaveCount(0);
+  await expect(mainHeading(page)).toHaveText('생산성 개요');
+  await layouts.click();
+  await panel.getByRole('button', { name: /^펌프 점검,.*새 탭에서 열기$/ }).click();
+  await expect(tabs(page)).toHaveCount(2);
+  await expect(side(page).getByRole('heading', { name: '사이클타임 상세', exact: true })).toBeVisible();
+  await loaded(page.locator('#platform-main'));
+  await loaded(side(page));
+  await expect(strip(page).getByRole('tab', { selected: true })).toHaveAccessibleName(/저장한 배치 «펌프 점검»$/);
+
+  await page.goBack();
+  await expectShown(page, '생산성 개요', 2);
+});

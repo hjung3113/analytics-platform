@@ -4,6 +4,7 @@ import { testSavedView } from '../../testing';
 import { judgeSelection, type SelectionArrival } from '../selection-judgement';
 
 const entry = {};
+const initialArrival = {};
 const binding = {};
 const scope = 'MEM';
 const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: [], pageKeys: ['level', 'filter'] };
@@ -12,8 +13,8 @@ const selected = { id: view.id, view, binding };
 const applied = { global: { ...emptyGlobal, scopeId: scope }, page: [] };
 const traversal = { departureMenuId: 'home', departureScopeId: scope };
 const arrival: SelectionArrival = {
-  state: { entry, scope, revision: 1, traversal: { kind: 'none' } },
-  entry, scope, revision: 1, traversal: null, resumed: false, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null,
+  state: { entry, arrival: initialArrival, traversal: { kind: 'none' } },
+  entry, arrival: initialArrival, scope, traversal: null, resumed: false, list: 'ready', sidebar: 'none', drillPath: new Set(['level']), anchor: null,
 };
 
 describe('judgeSelection', () => {
@@ -47,13 +48,23 @@ describe('judgeSelection', () => {
     })).toMatchObject({ kind: 'keep', delivery: 'none' });
   });
 
-  it.each([['Scope change', { scope: 'FDRY' }], ['a renewed session (#4733)', { revision: 2 }]])('restores on %s after the list revalidates, once', (_name, change) => {
+  it.each([['Scope change', { scope: 'FDRY', arrival: {} }], ['a renewed session (#4733)', { arrival: {} }]])('restores on %s after the list revalidates, once', (_name, change) => {
     const next = { ...arrival, ...change };
     const waiting = judgeSelection(selected, applied, support, { ...next, list: 'unavailable' });
     expect(waiting.kind).toBe('wait');
     const restored = judgeSelection(selected, applied, support, { ...next, state: waiting.state });
     expect(restored).toMatchObject({ kind: 'keep', delivery: 'restore' });
     expect(judgeSelection(selected, applied, support, { ...next, state: restored.state })).toMatchObject({ kind: 'keep', delivery: 'none' });
+  });
+
+  it('Scope A, B (list unread), A hands over once on return (#4868)', () => {
+    const visitB = { ...arrival, scope: 'FDRY', arrival: {}, list: 'unavailable' as const };
+    const away = judgeSelection(selected, applied, support, visitB);
+    expect(away.kind).toBe('wait');
+    const visitA2 = { ...arrival, scope: 'MEM', arrival: {}, state: away.state };
+    const restored = judgeSelection(selected, applied, support, visitA2);
+    expect(restored).toMatchObject({ kind: 'keep', delivery: 'restore' });
+    expect(judgeSelection(selected, applied, support, { ...visitA2, state: restored.state })).toMatchObject({ kind: 'keep', delivery: 'none' });
   });
 
   it('keeps a changed view on a tab brought back, also when the list comes after another change, but not on Back there', () => {

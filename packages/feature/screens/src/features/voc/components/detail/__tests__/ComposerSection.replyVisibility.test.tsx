@@ -41,6 +41,7 @@ vi.mock('@ap/ui', async (importOriginal) => {
 import type { MeResponse } from '../../../../../lib/auth/useMe';
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { ComposerSection } from '../ComposerSection';
+import { makeInternalCommentReceipt } from './_fixtures';
 
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 const OTHER_ID = '00000000-0000-0000-0000-000000000003';
@@ -52,7 +53,7 @@ const BASE_VOC = {
   id: VOC_ID_1,
   display_id: 'VOC-0001',
   title: 'Test',
-  primary_managed_system_id: 'ms-1',
+  primary_managed_system_id: '00000000-0000-4000-8000-000000000020',
   analytics_area_id: null,
   reporter_id: ADMIN_ID,
   owner_user_id: null,
@@ -71,6 +72,8 @@ const BASE_VOC = {
   conversation_timeline: [],
   conversation_page: { has_more: false },
   permission_decisions: {},
+  attachments: [],
+  attachment_count: 0,
 } as unknown as VocDetailEnvelope;
 
 const ownReporter: VocDetailEnvelope = BASE_VOC;
@@ -147,10 +150,15 @@ describe('<ComposerSection> reply visibility (real useComposerVisibility)', () =
   it('reports a successful Internal comment so the timeline can show 내부', async () => {
     globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
       init?.method === 'POST'
-        ? new Response(JSON.stringify({ voc: ownReporter, internal_comment: { id: 'i1' } }), {
-            status: 201,
-            headers: { 'content-type': 'application/json' },
-          })
+        ? new Response(
+            JSON.stringify(
+              makeInternalCommentReceipt(someoneElses, { actor_id: ADMIN_ID }),
+            ),
+            {
+              status: 201,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
         : new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }),
     ) as typeof globalThis.fetch;
     const onConversationPosted = vi.fn();

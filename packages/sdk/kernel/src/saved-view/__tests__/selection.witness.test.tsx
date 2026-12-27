@@ -41,8 +41,8 @@ function observeSlots(slot: ViewSlots, record: (method: string, id: string | nul
   return () => spies.forEach(spy => spy.mockRestore());
 }
 
-function setup({ legacy = false, sidebar = false, bare = false, defaultId, discardSynchronously = false }: {
-  legacy?: boolean; sidebar?: boolean; bare?: boolean; defaultId?: string; discardSynchronously?: boolean;
+function setup({ legacy = false, sidebar = false, bare = false, defaultId, discardSynchronously = false, extraViews = [] }: {
+  legacy?: boolean; sidebar?: boolean; bare?: boolean; defaultId?: string; discardSynchronously?: boolean; extraViews?: ReturnType<typeof testSavedView>[];
 } = {}) {
   const registry = createRegistry({
     spaces: [testSpace()],
@@ -58,7 +58,7 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
   else if (bare) href = '/';
   const start = registry.canonicalHref(href);
   window.history.replaceState(null, '', start);
-  const store = createFakeSavedViewStore([row('a'), row('b')], defaultId ? { 'u1:home': defaultId } : {});
+  const store = createFakeSavedViewStore([row('a'), row('b'), ...extraViews], defaultId ? { 'u1:home': defaultId } : {});
   const session = testSession(['platform:view']);
   const listeners = new Set<() => void>();
   const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
@@ -100,7 +100,7 @@ function setup({ legacy = false, sidebar = false, bare = false, defaultId, disca
     return null;
   }
   return {
-    store, calls, writes, panelOpens,
+    store, calls, writes, panelOpens, registry, adapter, Probe,
     mount: () => render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}><Probe /><ToastProbe /></PlatformProvider></I18nProvider>),
     get host() { return host; }, get views() { return views; }, get leave() { return leave; },
     dirty: () => act(() => dirty(true)),
@@ -347,4 +347,57 @@ it('waits without a deadline and retries a legacy default overtaken by a permiss
     ['table', null, 'restore', 'a'], ['panel', null, 'restore', 'a'],
   ]);
   test.quiet({ addressWrites: ['replace'] });
+});
+
+it('a store change with the same arrival does not hand the view over again (#4868)', async () => {
+  const test = setup();
+  const secondStore = createFakeSavedViewStore([row('a'), row('b')]);
+  let swapStore!: (next: typeof test.store) => void;
+  function Wrapper() {
+    const [currentStore, setCurrentStore] = useState(test.store);
+    swapStore = setCurrentStore;
+    return <I18nProvider><PlatformProvider registry={test.registry} adapter={test.adapter} savedViews={currentStore}><test.Probe /><ToastProbe /></PlatformProvider></I18nProvider>;
+  }
+  render(<Wrapper />);
+  await test.ready();
+  await test.pick('a');
+  test.panelOpens.mockClear();
+  test.calls.length = 0;
+
+  act(() => swapStore(secondStore));
+  await test.ready();
+
+  test.selection('a');
+  expect(test.panelOpens).not.toHaveBeenCalled();
+  expect(test.calls.filter(([, , method]) => method === 'restore')).toEqual([]);
+});
+
+it('a condition set keeps its running overwrite across a Scope change (#4868)', async () => {
+  const cs = testSavedView({ id: 'cs', kind: 'condition-set', context: period, savedScopeId: 'MEM' });
+  const test = setup({ extraViews: [cs] });
+  test.mount();
+  await test.ready();
+  await test.pick('cs');
+
+  const origUpdate = test.store.update.bind(test.store);
+  let releaseUpdate!: () => void;
+  const updateGate = new Promise<void>(resolve => { releaseUpdate = resolve; });
+  test.store.update = async (...args) => { await updateGate; return origUpdate(...args); };
+
+  const inFlight = test.views.saveToSelected();
+  act(() => test.host.setGlobal({ scopeId: 'FDRY' }));
+  await test.ready();
+  // Still running across the Scope change, so a second overwrite is refused as saving, not not-reopened.
+  await act(async () => {
+    expect(await test.views.saveToSelected()).toMatchObject({ ok: false, reason: 'unavailable', code: 'saving' });
+  });
+
+  releaseUpdate();
+  const firstResult = await act(async () => inFlight);
+  expect(firstResult).toMatchObject({ ok: true, value: { view: { id: 'cs', version: 2 } } });
+  await test.ready();
+  test.store.update = origUpdate;
+  await act(async () => {
+    expect(await test.views.saveToSelected()).toMatchObject({ ok: true, value: { view: { id: 'cs', version: 3 } } });
+  });
 });
