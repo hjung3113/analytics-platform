@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,20 +21,23 @@ const COVER = 100;
 const HEIGHT = 48;
 const EDGE = COVER + HEIGHT;
 const GAP = 8;
-/** What the browser would lay out, in viewport px: the primary's group, the row below it and the sideways scrolling row around the primary. */
-const place = { bottom: 600, height: 400, cover: COVER, left: 0, wide: false };
+/** What the browser would lay out, in viewport px: the primary's group, the row below it, the sideways scrolling row around the primary and the end of the workspace. */
+const place = { bottom: 600, height: 400, cover: COVER, left: 0, wide: false, end: 5000 };
 const rect = HTMLElement.prototype.getBoundingClientRect;
 const box = (left: number, top: number, width: number, height: number) => new DOMRect(left, top, width, height);
 
-/** Reports like the browser does once a frame: only when the target crosses the root box shrunk by the margins, or a threshold. */
+/** Reports like the browser does once a frame: only when the target crosses the root box shrunk by the margins, or a threshold. Chrome cuts a margin down to whole px. */
 class ScreenObserver {
   static all = new Set<ScreenObserver>();
   private seen = new Map<Element, string>();
-  constructor(private callback: () => void, private options: IntersectionObserverInit) { ScreenObserver.all.add(this); }
+  constructor(readonly callback: () => void, private options: IntersectionObserverInit) {
+    if (/Infinity|NaN/.test(options.rootMargin ?? '')) throw new SyntaxError('rootMargin must be specified in pixels or percent.');
+    ScreenObserver.all.add(this);
+  }
   observe(target: Element) { this.seen.set(target, ''); }
   disconnect() { this.seen.clear(); ScreenObserver.all.delete(this); }
   private read(target: Element) {
-    const [top = 0, , bottom = 0] = (this.options.rootMargin ?? '').split(' ').map(Number.parseFloat);
+    const [top = 0, , bottom = 0] = (this.options.rootMargin ?? '').split(' ').map(margin => Math.floor(Number.parseFloat(margin)));
     const own = target.getBoundingClientRect();
     const inside = Math.min(own.bottom, 800 + bottom) - Math.max(own.top, -top);
     return inside < 0 ? 'out' : inside === 0 ? 'touching' : 'in';
@@ -53,7 +56,7 @@ const frame = () => act(async () => { ScreenObserver.frame(); await vi.advanceTi
 const scrollTo = async (bottom: number) => { place.bottom = bottom; await frame(); };
 
 beforeEach(() => {
-  Object.assign(place, { bottom: 600, height: 400, cover: COVER, left: 0, wide: false });
+  Object.assign(place, { bottom: 600, height: 400, cover: COVER, left: 0, wide: false, end: 5000 });
   vi.stubGlobal('IntersectionObserver', ScreenObserver);
   vi.useFakeTimers({ shouldAdvanceTime: true });
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -61,6 +64,7 @@ beforeEach(() => {
     if (is('main')) return box(0, 0, 1200, 800);
     if (is('[data-page-sticky-header]')) return box(0, 0, 1200, place.cover);
     if (is('[data-query-bar]')) return box(0, place.cover, 1200, 20);
+    if (is('[data-workspace-frame]')) return box(0, place.bottom - place.height, 1200, place.end - place.bottom + place.height);
     if (is('[data-dock-scrolls]')) return box(0, place.bottom - place.height, 1200, place.height);
     if (is('.dv-groupview') || is('[role="tab"][data-tab-panel-id]')) {
       const group = this.closest('.dv-groupview')!;
@@ -224,6 +228,9 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       { by: 'cancel', end: () => pointer('pointercancel', window) },
       { by: 'lost capture', end: () => pointer('lostpointercapture', window) },
       { by: 'window blur', end: () => act(async () => { window.dispatchEvent(new Event('blur')); }) },
+      { by: 'Escape', end: () => act(async () => { fireEvent.keyDown(document.body, { key: 'Escape' }); }) },
+      // A second button of a pressed mouse sends no pointerdown of its own.
+      { by: 'a press of another button', end: () => act(async () => { fireEvent.mouseDown(document.body, { button: 2 }); }) },
     ])('keeps it until $by, then the geometry decides', async ({ end }) => {
       await mount();
       await scrollTo(EDGE);
@@ -236,6 +243,18 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       await end();
       await frame();
       expect(strip()).toBeNull();
+    });
+
+    it('is not ended by the mouse event of the same press or by another key', async () => {
+      await mount();
+      await scrollTo(EDGE);
+      const button = screen.getByRole('button', { name: '되돌리기' });
+      await pointer('pointerdown', button);
+      fireEvent.mouseDown(button, { button: 0 });
+      fireEvent.keyDown(button, { key: 'Shift' });
+      await scrollTo(400);
+      await frame();
+      expect(strip()).not.toBeNull();
     });
 
     it('stays when the primary is above again by the release', async () => {
@@ -318,6 +337,157 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
     expect(layer).toHaveClass('absolute', 'inset-0', 'pointer-events-none');
     expect(layer.parentElement).toBe(document.querySelector('[data-workspace-frame]'));
     expect(layer.parentElement).toHaveClass('relative');
+  });
+
+  it('row 10: it is absent once the workspace ends at or above the cover, and focus inside goes to the tab of the primary without scrolling', async () => {
+    const { main } = await mount();
+    place.end = COVER + 1;
+    await scrollTo(-900);
+    expect(strip()).not.toBeNull();
+    act(() => { screen.getByRole('button', { name: '되돌리기' }).focus(); });
+    main.scrollTop = 500;
+    const focus = vi.spyOn(tab('trend'), 'focus');
+    place.end = COVER;
+    await frame();
+    await frame();
+    expect(strip()).toBeNull();
+    expect(tab('trend')).toHaveFocus();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(main.scrollTop).toBe(500);
+    place.end = COVER + 1;
+    await frame();
+    expect(strip()).not.toBeNull();
+    place.end = -300;
+    await frame();
+    expect(strip()).toBeNull();
+  });
+
+  it('decides with the exact cover and height, also between two whole px', async () => {
+    await mount({ primaryStrip: { ...STRIP, height: 40.25 } });
+    const line = COVER + 40.25;
+    // Up to 0.75 above the line lies between it and the next whole px, 0.1 below between it and the one before.
+    for (const [bottom, shown] of [[line + 5, false], [line + 0.5, false], [line + 0.25, false], [line, true], [line - 0.1, true], [line + 0.5, false],
+      [line - 0.1, true], [line - 9, true], [line + 0.5, false], [line + 9, false], [line - 0.1, true]] as const) {
+      await scrollTo(bottom);
+      await act(async () => { document.querySelector('main')!.dispatchEvent(new Event('scroll')); });
+      expect(strip() !== null, `primary ends at ${bottom}`).toBe(shown);
+    }
+  });
+
+  describe('the declared height', () => {
+    it.each([0, 0.5, -10, 200.5, Number.NaN, Number.POSITIVE_INFINITY])('%s px declares no strip and is reported once', async height => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { main } = await mount({ primaryStrip: { ...STRIP, height } });
+      await scrollTo(-900);
+      expect(strip()).toBeNull();
+      expect(ScreenObserver.all.size).toBe(0);
+      expect(main.style.scrollPaddingTop).toBe(`${COVER}px`);
+      const reports = error.mock.calls.filter(([message]) => String(message).includes('primaryStrip'));
+      expect(reports).toHaveLength(1);
+      expect(reports[0]![0]).toContain('between 1 and 200');
+    });
+
+    it.each([1, 200])('%s px is a strip', async height => {
+      const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      await mount({ primaryStrip: { ...STRIP, height } });
+      await scrollTo(-900);
+      expect(strip()).not.toBeNull();
+      // Clipped, not hidden: a hidden layer would be a scroll container, and the strip would stick to it.
+      expect(strip()!.parentElement).toHaveClass('overflow-clip');
+      expect(error).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('scroll padding', () => {
+    it('counts the strip on the container that scrolls now, and leaves nothing on the one before', async () => {
+      const { main, unmount } = await mount();
+      expect(main.style.scrollPaddingTop).toBe(`${EDGE}px`);
+      const page = document.querySelector<HTMLElement>('[data-platform-page]')!;
+      await act(async () => { page.style.overflowY = 'auto'; });
+      expect(page.style.scrollPaddingTop).toBe(`${EDGE}px`);
+      expect(main.style.scrollPaddingTop).toBe(`${COVER}px`);
+      unmount();
+      expect(page.style.scrollPaddingTop).toBe('');
+      expect(main.style.scrollPaddingTop).toBe('');
+    });
+
+    it.each([{ first: 'a', second: 'b', left: 60 }, { first: 'b', second: 'a', left: 40 }])('of two workspaces is the larger, and ends with the last one ($first first)', async ({ first, second, left }) => {
+      const both = (ids: string[]) => <I18nProvider><main style={{ overflowY: 'auto', scrollPaddingTop: 7 }}><div data-platform-page><div data-page-sticky-header />
+        {[['a', 40], ['b', 60]].filter(([id]) => ids.includes(String(id))).map(([id, height]) =>
+          <PanelWorkspace key={id} {...PROPS} persistKey={`strip-${id}`} primaryStrip={{ ...STRIP, height: Number(height) }} />)}
+      </div></main></I18nProvider>;
+      const view = render(both(['a', 'b']));
+      const main = view.container.querySelector('main')!;
+      Object.defineProperty(main, 'clientHeight', { configurable: true, value: 800 });
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      await waitFor(() => expect(screen.getAllByRole('tab').length).toBeGreaterThan(3));
+      await frame();
+      expect(main.style.scrollPaddingTop).toBe(`${COVER + 60}px`);
+      await act(async () => { view.rerender(both([second])); });
+      expect(main.style.scrollPaddingTop, `without ${first}`).toBe(`${COVER + left}px`);
+      await act(async () => { view.rerender(both([])); });
+      expect(main.style.scrollPaddingTop).toBe('7px');
+    });
+  });
+
+  describe('after its end', () => {
+    it('a notification that was already queued does nothing', async () => {
+      const view = await mount();
+      const queued = () => [...ScreenObserver.all].map(each => each.callback);
+      const old = queued();
+      expect(old.length).toBeGreaterThan(0);
+      await view.restyle({ primaryStrip: { ...STRIP, height: 60 } });
+      const live = ScreenObserver.all.size;
+      // Geometry the old owner has not seen: acting on it would start an observer of its own.
+      place.cover = COVER + 10;
+      await act(async () => { old.forEach(callback => { callback(); }); });
+      expect(ScreenObserver.all.size).toBe(live);
+      expect(view.main.style.scrollPaddingTop).toBe(`${COVER + 60}px`);
+      const last = queued();
+      view.unmount();
+      place.cover = COVER + 30;
+      last.forEach(callback => { callback(); });
+      expect(ScreenObserver.all.size).toBe(0);
+      expect(view.main.style.scrollPaddingTop).toBe('');
+    });
+
+    it('the focus retry ends with the workspace', async () => {
+      const listeners = new Set<unknown>();
+      const { main, unmount } = await mount();
+      await scrollTo(EDGE);
+      act(() => { screen.getByRole('button', { name: '되돌리기' }).focus(); });
+      const add = document.addEventListener.bind(document);
+      const remove = document.removeEventListener.bind(document);
+      vi.spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        if (type === 'focusin') listeners.add(listener);
+        add(type, listener, options);
+      });
+      vi.spyOn(document, 'removeEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        if (type === 'focusin') listeners.delete(listener);
+        remove(type, listener, options);
+      });
+      unmount();
+      expect(main).not.toBeInTheDocument();
+      expect(listeners.size).toBe(0);
+    });
+
+    it('a StrictMode replay leaves one live strip', async () => {
+      const view = render(<StrictMode><I18nProvider><main style={{ overflowY: 'auto' }}><div data-platform-page><div data-page-sticky-header /><PanelWorkspace {...PROPS} primaryStrip={STRIP} /></div></main></I18nProvider></StrictMode>);
+      const main = view.container.querySelector('main')!;
+      Object.defineProperty(main, 'clientHeight', { configurable: true, value: 800 });
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      await screen.findAllByRole('tab');
+      await frame();
+      expect(main.style.scrollPaddingTop).toBe(`${EDGE}px`);
+      await scrollTo(EDGE);
+      act(() => { screen.getByRole('button', { name: '되돌리기' }).focus(); });
+      await scrollTo(EDGE + 1);
+      await frame();
+      expect(tab('trend')).toHaveFocus();
+      view.unmount();
+      expect(main.style.scrollPaddingTop).toBe('');
+      expect(ScreenObserver.all.size).toBe(0);
+    });
   });
 
   describe('row 11: a change without a scroll', () => {

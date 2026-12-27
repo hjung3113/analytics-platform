@@ -3,6 +3,7 @@ import { expect, test } from '../tests/origin-guard';
 import { evidence, settledBox } from '../tests/support';
 
 // #4934: the unit tests cover when the strip shows, presses and focus; this checks what only a browser lays out.
+// The pane story copies the two boxes of the shell's BoardPane: Storybook cannot mount the real board, and no shipped menu declares a strip.
 const HEIGHT = 40;
 const port = (page: Page) => page.locator('[data-strip-port]');
 const strip = (page: Page) => page.getByRole('region', { name: '조회 구간' });
@@ -22,14 +23,14 @@ const read = (page: Page) => port(page).evaluate(element => {
   const group = (id: string) => box(element.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`)!.closest('[data-dock-group]')!);
   const shown = element.querySelector('[data-workspace-primary-strip]');
   return {
-    scrollTop: element.scrollTop, cover: box(element.querySelector('[data-page-sticky-header]')!).height,
+    scrollTop: element.scrollTop, cover: element.querySelector('[data-page-sticky-header]')?.getBoundingClientRect().height ?? 0,
     rows: ['util', 'alarms', 'cycle', 'output'].map(group), workspace: box(element.querySelector('[data-panel-workspace]')!), strip: shown && box(shown),
   };
 });
 
 /** Opens the story and returns the scroll offset at which the strip first covers the last of the primary panel. */
-async function open(page: Page) {
-  await page.goto(`/iframe.html?id=${encodeURIComponent('페이지·작업-영역-panelworkspace--primary-strip')}&viewMode=story`);
+async function open(page: Page, story = 'primary-strip') {
+  await page.goto(`/iframe.html?id=${encodeURIComponent(`페이지·작업-영역-panelworkspace--${story}`)}&viewMode=story`);
   await expect(page.locator('[data-panel-workspace][data-workspace-mode="stack"]')).toBeVisible();
   await expect(tab(page, 'output')).toBeAttached();
   await page.evaluate(() => document.fonts.ready);
@@ -66,7 +67,7 @@ test('keyboard focus on the tab of a lower row leaves it uncovered', async ({ pa
   await scrollTo(page, Math.round(start.scrollTop + start.rows[2]!.top - start.cover - 4));
   await expect(strip(page)).toBeVisible();
   await tab(page, 'output').evaluate(element => { element.focus({ preventScroll: true }); });
-  for (let presses = 0; presses < 20 && !(await tab(page, 'cycle').evaluate(element => element === document.activeElement)); presses += 1) await page.keyboard.press('Shift+Tab');
+  for (let presses = 0; presses < 300 && !(await tab(page, 'cycle').evaluate(element => element === document.activeElement)); presses += 1) await page.keyboard.press('Shift+Tab');
   await expect(tab(page, 'cycle')).toBeFocused();
   const head = (await settledBox(tab(page, 'cycle')))!;
   const cover = (await settledBox(strip(page)))!;
@@ -78,12 +79,49 @@ test('the strip leaves with the workspace and never hangs below it', async ({ pa
   await open(page);
   const start = await read(page);
   const end = Math.round(start.scrollTop + start.workspace.bottom - start.cover);
-  for (const left of [HEIGHT + 20, HEIGHT, HEIGHT / 2, 1, -20]) {
+  for (const left of [HEIGHT + 20, HEIGHT, HEIGHT / 2, 2, -2, -20]) {
     await scrollTo(page, end - left);
     const now = await read(page);
     expect(now.scrollTop).toBe(end - left);
-    expect(now.strip).not.toBeNull();
-    expect(now.strip!.bottom, `${left}px of the workspace left`).toBeLessThanOrEqual(now.workspace.bottom + 0.5);
+    expect(now.strip !== null, `${left}px of the workspace left`).toBe(left > 0);
+    if (now.strip) expect(now.strip.bottom, `${left}px of the workspace left`).toBeLessThanOrEqual(now.workspace.bottom + 0.5);
     if (left === HEIGHT / 2) await evidence(page, testInfo, 'strip-leaves');
+  }
+  // Focus inside the strip as the workspace ends: it goes to the tab of the primary, and the page stays where the reader put it.
+  await scrollTo(page, end - 2);
+  await strip(page).getByRole('button').evaluate(element => { element.focus({ preventScroll: true }); });
+  await scrollTo(page, end + 2);
+  await expect(tab(page, 'util')).toBeFocused();
+  expect((await read(page)).scrollTop).toBe(end + 2);
+});
+
+test('in a board pane it sticks to the top of the pane body and moves neither box', async ({ page }, testInfo) => {
+  const edge = await open(page, 'primary-strip-in-pane');
+  const outer = () => page.locator('[data-strip-pane]').evaluate(element => [element.scrollTop, element.scrollLeft]);
+  const room = () => port(page).evaluate(element => [element.scrollHeight, element.scrollLeft]);
+  const start = await read(page);
+  const before = await room();
+  expect(start.cover).toBe(0);
+  for (const step of [-2, -1, 0, 1, 2, 1, 0, -1, -2]) {
+    await scrollTo(page, edge + step);
+    const now = await read(page);
+    expect(now.scrollTop, `offset ${step}`).toBe(edge + step);
+    expect(await outer()).toEqual([0, 0]);
+    expect(await room()).toEqual(before);
+    expect(now.strip !== null, `strip at ${step}`).toBe(step >= 0);
+    if (now.strip) expect(Math.abs(now.strip.top)).toBeLessThanOrEqual(0.5);
+    if (now.strip && step === 0) {
+      expect(now.rows[1]!.top).toBeGreaterThanOrEqual(now.strip.bottom);
+      await evidence(page, testInfo, 'strip-pane-appears');
+    }
+  }
+  const end = Math.round(start.scrollTop + start.workspace.bottom);
+  for (const left of [HEIGHT / 2, 2, -2]) {
+    await scrollTo(page, end - left);
+    const now = await read(page);
+    expect(now.scrollTop).toBe(end - left);
+    expect(await outer()).toEqual([0, 0]);
+    expect(now.strip !== null, `${left}px of the workspace left`).toBe(left > 0);
+    if (now.strip) expect(now.strip.bottom).toBeLessThanOrEqual(now.workspace.bottom + 0.5);
   }
 });

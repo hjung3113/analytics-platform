@@ -89,6 +89,27 @@ export function watchVisibleArea(element: HTMLElement, update: () => void): () =
   return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
 }
 
+const scrollPaddings = new WeakMap<HTMLElement, { own: string; claims: Set<{ px: number }> }>();
+
+/**
+ * Keeps `px` at the top of `container` clear of the browser's own scrolling to a focused element until the returned release. Several owners can share
+ * one container: it shows the largest live claim and gets its own earlier value back after the last release, whatever their order.
+ */
+export function claimScrollPadding(container: HTMLElement, px: number): () => void {
+  const entry = scrollPaddings.get(container) ?? { own: container.style.scrollPaddingTop, claims: new Set() };
+  scrollPaddings.set(container, entry);
+  const claim = { px };
+  const show = () => { container.style.scrollPaddingTop = `${Math.max(...[...entry.claims].map(each => each.px))}px`; };
+  entry.claims.add(claim);
+  show();
+  return () => {
+    if (!entry.claims.delete(claim)) return;
+    if (entry.claims.size > 0) { show(); return; }
+    scrollPaddings.delete(container);
+    container.style.scrollPaddingTop = entry.own;
+  };
+}
+
 /** The chips a stacked workspace sticks to the bottom of the visible area (#4934), or `null` while it has none. */
 const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
   workspace?.querySelector<HTMLElement>(':scope > [data-workspace-sticky-row]') ?? null;

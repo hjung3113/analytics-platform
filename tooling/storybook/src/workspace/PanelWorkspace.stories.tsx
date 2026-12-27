@@ -50,24 +50,38 @@ export const FourEdges: Story = {
 };
 const STRIP_ROWS: PanelWorkspacePreset[] = [{ id: 'balanced', label: { ko: '균형', en: 'Balanced' }, layout: { type: 'branch', dir: 'column', sizes: [25, 25, 25, 25],
   children: [one('util'), one('alarms'), one('cycle'), one('output')] } }];
-/** The page hooks give the strip a sticky head to sit under; the block after the workspace lets it scroll off the top. */
+/** The block after the workspace lets it scroll off the top. */
 function StripWorkspace(args: PanelWorkspaceProps) {
   const [resets, setResets] = useState(0);
-  return <div data-strip-port className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-    <div data-platform-page className="flex flex-col">
-      <div data-page-sticky-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b border-border-chrome bg-surface-band px-3 text-sm">설비 분석</div>
-      <PanelWorkspace {...args} primaryStrip={{ label: { ko: '조회 구간', en: 'Query range' }, height: 40, render: () => <div className="flex h-full items-center gap-3 px-3 text-sm">
-        <span className="tabular">08:00~20:00</span>
-        <Button size="sm" variant="ghost" onClick={() => { setResets(count => count + 1); }}>전체 구간</Button>
-        <span className="tabular">되돌림 {resets}회</span>
-      </div> }} />
-      <p className="h-[640px] shrink-0 p-3 text-sm">작업 영역 다음 내용</p>
-    </div>
-  </div>;
+  return <>
+    <PanelWorkspace {...args} primaryStrip={{ label: { ko: '조회 구간', en: 'Query range' }, height: 40, render: () => <div className="flex h-full items-center gap-3 px-3 text-sm">
+      <span className="tabular">08:00~20:00</span>
+      <Button size="sm" variant="ghost" onClick={() => { setResets(count => count + 1); }}>전체 구간</Button>
+      <span className="tabular">되돌림 {resets}회</span>
+    </div> }} />
+    <p className="h-[640px] shrink-0 p-3 text-sm">작업 영역 다음 내용</p>
+  </>;
 }
+const STRIP_ARGS = { presets: STRIP_ROWS, initialMode: 'stack',
+  panels: [...PANELS(), { id: 'output', title: { ko: '시간대별 산출', en: 'Output by hour' }, render: () => <p className="p-3 text-sm">시간대별 산출</p> }] } satisfies Partial<PanelWorkspaceProps>;
 /** `primaryStrip`: 기본 패널의 묶음이 위로 다 지나가면 메뉴가 그리는 띠가 페이지 머리 아래에 붙는다. 띠는 줄 높이와 스크롤 위치를 바꾸지 않고 작업 영역과 함께 사라진다. */
 export const PrimaryStrip: Story = {
-  args: { presets: STRIP_ROWS, persistKey: 'storybook.strip', initialMode: 'stack',
-    panels: [...PANELS(), { id: 'output', title: { ko: '시간대별 산출', en: 'Output by hour' }, render: () => <p className="p-3 text-sm">시간대별 산출</p> }] },
-  render: args => <StripWorkspace {...args} />,
+  args: { ...STRIP_ARGS, persistKey: 'storybook.strip' },
+  // The page hooks give the strip a sticky head to sit under.
+  render: args => <div data-strip-port className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+    <div data-platform-page className="flex flex-col">
+      <div data-page-sticky-header className="sticky top-0 z-20 flex h-12 shrink-0 items-center border-b border-border-chrome bg-surface-band px-3 text-sm">설비 분석</div>
+      <StripWorkspace {...args} />
+    </div>
+  </div>,
+};
+/** 보드 칸 안의 `primaryStrip`: 칸 머리는 스크롤 영역 밖에 있어 띠가 칸 본문 맨 위에 붙는다. 바깥 상자는 자르기만 하고 안쪽 본문이 스크롤한다. */
+export const PrimaryStripInPane: Story = {
+  args: { ...STRIP_ARGS, persistKey: 'storybook.strip-pane' },
+  // The two boxes and their classes are those of the shell's BoardPane, which Storybook cannot mount.
+  render: args => <div data-strip-pane className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface-card">
+    <div data-pane-body data-strip-port className="min-h-0 flex-1 overflow-auto">
+      <div data-platform-page className="flex flex-col"><StripWorkspace {...args} /></div>
+    </div>
+  </div>,
 };
