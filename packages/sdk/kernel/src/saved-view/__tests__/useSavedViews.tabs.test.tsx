@@ -2044,11 +2044,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             lifetime: st.lifetime,
             unsaved,
             staysInTab: true,
-            awaitsView: () => {
-              const cur = stRef.current;
-              const u = cur.value !== null && JSON.stringify(cur.value) !== JSON.stringify(cur.stored);
-              return work?.left !== undefined && (u || (cur.viewId !== null && cur.heldBy !== null && cur.viewId !== cur.heldBy));
-            },
             current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
             onOpen: (outcome, viewId) => {
               if (outcome === 'unreadable') return;
@@ -2301,7 +2296,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
               value: st.value,
               lifetime: st.lifetime,
               staysInTab: true,
-              awaitsView: () => work?.left !== undefined,
               current: () => ({ viewId: ref.current.viewId, heldBy: ref.current.heldBy, unsaved: ref.current.value !== null && JSON.stringify(ref.current.value) !== JSON.stringify(ref.current.stored) ? 'costly' : null }),
               onOpen: (o, id) => { if (o !== 'unreadable') { const n: S = { value: o, lifetime: {}, viewId: id ?? null, heldBy: id ?? null, stored: o }; setSt(n); keep(n); } },
               onViewIdChange: (id, s) => {
@@ -2475,6 +2469,9 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           expect(calls).toEqual([]);
           // Now return and verify a late overwrite while hidden notifies the host in ONE call with 'chart' (never a spurious null).
           await show('a', at('1'));
+          // On return the host's unsaved panels are kept and told which view stands behind them (no `stored`).
+          expect(calls).toEqual([{ viewId: 'chart', stored: undefined, created: undefined }]);
+          calls.length = 0;
           const origUpdate = store.update.bind(store);
           let releaseUpdate = () => {};
           const updateWaits = new Promise<void>(done => { releaseUpdate = done; });
@@ -2510,7 +2507,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
               lifetime: st.lifetime,
               unsaved,
               staysInTab: true,
-              awaitsView: () => work?.left !== undefined && (unsaved !== null || (stRef.current.viewId !== null && stRef.current.heldBy !== null && stRef.current.viewId !== stRef.current.heldBy)),
               current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
               onOpen: (outcome, viewId) => {
                 if (outcome === 'unreadable') return;

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -193,7 +193,6 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
 
       function PanelBody() {
         const { revision, global: { scopeId } } = useHostPlatform();
-        const reached = useRef(false);
         const [state, setState] = useState(() => ({
           value: null as MenuViewPanels | null,
           made: false,
@@ -203,7 +202,6 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
           heldBy: null as string | null,
         }));
         if (state.revision !== revision || state.scopeId !== scopeId) {
-          reached.current = false;
           setState({ value: null, made: false, revision, scopeId, lifetime: {}, heldBy: null });
         }
         makeUserPanels = () => {
@@ -220,11 +218,9 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
         useSavedViewPanels({
           value: state.value,
           lifetime: state.lifetime,
-          awaitsView: () => !reached.current,
           unsaved: state.made ? 'easy' : null,
           current: () => ({ viewId: state.heldBy, heldBy: state.heldBy, unsaved: state.made ? 'easy' : null }),
           onOpen: (outcome, viewId) => {
-            reached.current = true;
             const nextVal = outcome === 'unreadable' ? null : outcome;
             if (nextVal !== null) shownSinceArrival = true;
             if (closedByUser) onOpenAfterClose = true;
@@ -237,9 +233,8 @@ describe('open-view panels missing random walk (#4745, #4868)', () => {
               heldBy: viewId ?? null,
             });
           },
-          onViewIdChange: (viewId, stored, created) => {
-            if (stored === undefined || created) reached.current = true;
-            setState(now => ({ ...now, heldBy: viewId, ...(stored ? { made: false } : {}) }));
+          onViewIdChange: (viewId, stored) => {
+            if (stored !== undefined) setState(now => ({ ...now, heldBy: viewId, ...(stored ? { made: false } : {}) }));
           },
         });
         return null;
