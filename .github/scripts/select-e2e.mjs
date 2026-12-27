@@ -21,6 +21,7 @@
 //   packages/sdk/components/src/dock/ and packages/sdk/shell/src/board/ source → also contract-board
 //   packages/sdk/components/src/{workspace,dock}/ and menus/mars/hw-time/src/ source → also hw-time-motion-range and 4493-baseline-hwtime-geometry (#4493)
 //   packages/sdk/components/src/workspace/ source → also contract-board and 4493-baseline-hosts (#3660)
+//   platform/improvement-items/src/ source → also contract-improvement-items and contract-improvement-analysis-entry (#4903)
 //   held-surface fixtures and their SDK source/export owners → also the corresponding geometry specs
 //   packages/sdk/shell/src/, packages/host/app-host/src/ and apps/platform-web/ → also the base-path run: it alone checks what a cold open
 //     downloads from a built app, and this code decides that (#4443)
@@ -73,6 +74,8 @@ const WATCHED = [
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   // #3660: a workspace PR that ran only those left four tests in these two specs failing on main. They check saved layouts and row heights on other menus.
   { path: sdkSource('components/src/workspace'), specs: ['contract-board.spec.ts', '4493-baseline-hosts.spec.ts'] },
+  // #4903: the only platform/ screen here, because all of its screen code is in its own package. Widen when a screen package change fails E2E on main.
+  { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
   { path: /^apps\/platform-web\/src\/dev\/(?:fixtures\/field-rows\/|__tests__\/field-rows\.fixture\.tsx$)/, specs: ['contract-field-rows.spec.ts'] },
@@ -322,6 +325,18 @@ function selfTest() {
   for (const f of [`${H}src/HwTimePage.tsx`, `${H}src/pages/analysis/MotionRangePanels.tsx`, `${H}src/mock/motionDays.ts`]) check(`watch: PR ${f}`, pr([f], all), sub(HW_TIME_SPECS));
   for (const f of [`${H}src/__tests__/helpers.ts`, `${H}src/mock/__tests__/helpers.ts`, `${H}src/HwTimePage.test.tsx`, `${H}src/pages/analysis/RunPanel.test.tsx`,
     `${H}docs/hw-time.md`, `${H}CHANGELOG.md`, `${H}package.json`, 'menus/mars/equipment/src/pages/a.tsx']) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  // #4903: the improvement-items screen runs the two specs that open it. The other platform/ screens still run none on a PR.
+  const I = 'platform/improvement-items/';
+  const IMPROVEMENT_SPECS = 'contract-improvement-analysis-entry.spec.ts contract-improvement-items.spec.ts';
+  const ownFiles = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'platform/*/src/*'], { encoding: 'utf8' }).split('\0').filter(Boolean);
+  const screens = ownFiles.filter(f => !/\/__(?:tests|fixtures)__\/|\.test\.[cm]?[jt]sx?$|\.md$/.test(f));
+  const improvementSources = screens.filter(f => f.startsWith(I));
+  check('watch: this repository has improvement-items sources and other platform/ sources', [improvementSources.length > 0, screens.length > improvementSources.length], [true, true]);
+  check('watch: every improvement-items source selects its two specs', improvementSources.filter(f => pr([f], all).e2e !== IMPROVEMENT_SPECS), []);
+  check('watch: no other platform/ source selects a spec', screens.filter(f => !f.startsWith(I) && pr([f], all).e2e !== 'none'), []);
+  for (const f of [`${I}src/__tests__/helpers.tsx`, `${I}src/manifest.test.ts`, `${I}src/AGENTS.md`, `${I}README.md`, `${I}package.json`]) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
   check('watch: HW Time + chart → union', pr([`${H}src/HwTimePage.tsx`, `${C}chart/EChartImpl.tsx`], all),
