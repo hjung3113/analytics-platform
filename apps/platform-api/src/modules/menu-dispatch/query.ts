@@ -383,30 +383,29 @@ async function runQuerySteps(
     timeDomainId = verdict.timeDomainId;
   }
   const result = await declaration.handle({ actor, context, params, correlationId, scopes, sessionVersion, ...(timeDomainId === undefined ? {} : { timeDomainId }), ...(arrivedAtMs === undefined ? {} : { arrivedAtMs }), ...(deadlineAtMs === undefined ? {} : { deadlineAtMs }), ...(signal ? { signal } : {}), ...(sessionActive ? { sessionActive } : {}) });
-  const data = declaration.spec.columns !== undefined && result.outcome === 'empty' && result.data === null && !result.preColumnar
+  const willPackColumns = declaration.spec.columns !== undefined && (result.outcome === 'ok' || result.outcome === 'empty') && !result.preColumnar;
+  const data = willPackColumns && result.outcome === 'empty' && result.data === null
     ? []
     : result.data;
   const { maxRows } = declaration.spec.limits ?? {};
-  if (maxRows !== undefined && (result.outcome === 'ok' || (result.outcome === 'empty' && result.rowsRead !== undefined))) {
+  if (maxRows !== undefined && (result.outcome === 'ok' || (result.outcome === 'empty' && result.rowsRead !== undefined) || willPackColumns)) {
     if (!Array.isArray(data)) {
       // Declared a row cap but did not return rows: a declaration misuse, not a data answer.
       return answer('error', { message: `${declaration.spec.id} declares maxRows but returned no rows` });
     }
     if ((result.rowsRead ?? data.length) > maxRows) return answer('too_large');
   }
-  if (declaration.spec.columns !== undefined && (result.outcome === 'ok' || result.outcome === 'empty')) {
-    if (!result.preColumnar) {
-      if (!Array.isArray(data)) throw new MenuUpstreamError('unavailable');
-      const packed = packColumnarRows(data, declaration.spec.columns);
-      if (packed === null) throw new MenuUpstreamError('unavailable');
-      return answer(packed.count === 0 ? 'empty' : 'ok', {
-        data: packed,
-        assessments: result.assessments ?? [],
-        trust: result.trust ?? null,
-        ...(result.message !== undefined ? { message: result.message } : {}),
-        ...(result.recovery !== undefined ? { recovery: result.recovery } : {}),
-      });
-    }
+  if (willPackColumns && declaration.spec.columns !== undefined) {
+    if (!Array.isArray(data)) throw new MenuUpstreamError('unavailable');
+    const packed = packColumnarRows(data, declaration.spec.columns);
+    if (packed === null) throw new MenuUpstreamError('unavailable');
+    return answer(packed.count === 0 ? 'empty' : 'ok', {
+      data: packed,
+      assessments: result.assessments ?? [],
+      trust: result.trust ?? null,
+      ...(result.message !== undefined ? { message: result.message } : {}),
+      ...(result.recovery !== undefined ? { recovery: result.recovery } : {}),
+    });
   }
   return answer(result.outcome, {
     data: result.data ?? null,

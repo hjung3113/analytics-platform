@@ -224,10 +224,10 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       await readRows(connector, leg(owner.versionCheck.lookup), signal, deadlineAt, 2, (row) => resolved.push(row));
       if (resolved.length !== 1) return false;
       const raw = pointerValue(resolved[0], owner.versionCheck.field);
-      if (typeof raw !== 'string' && !(typeof raw === 'number' && Number.isSafeInteger(raw))) {
+      if (typeof raw !== 'string') {
         throw new MenuUpstreamError('unavailable');
       }
-      return String(raw) === args.params.version;
+      return raw === args.params.version;
     };
     // Read the version before resolving keys and give a Scope refusal precedence over the lookup result.
     const [initialVersion] = owner.versionCheck ? await Promise.allSettled([checkVersion()]) : [];

@@ -28,5 +28,6 @@
 - 조각은 한 번에 통째로 교체한다.
 - 한 번 쓴 버전 이름은 다시 쓰지 않는다.
 - 기록의 값이나 소속 room이 바뀌면 그 기록이 걸친 모든 조각의 버전을 함께 바꾼다.
+- 버전은 텍스트(문자열)로 내보낸다.
 
 서버 판정 순서와 기동 거부는 [실서버 체크리스트 §3](../../integration/real-server-checklist.md#3-menuquery-판정-순서), 코어 라우팅의 `versionCheck`와 `wallclockMs`는 [ADR-0153](../../adr/0153-upstream-target-routing-and-declared-connectors.md)이 소유한다.

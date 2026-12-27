@@ -131,7 +131,7 @@ export function createMockAdapter(o: {
   for (const endpoint of o.endpoints) {
     const { spec } = endpoint;
     if (endpoints.has(spec.id)) throw new MockRegistrationError(`endpoint ${spec.id}: duplicate id`);
-    if (endpoint.probeSample && !endpoint.isEmpty) throw new MockRegistrationError(`endpoint ${spec.id}: probeSample needs isEmpty`);
+    if (endpoint.probeSample && !endpoint.isEmpty && spec.columns === undefined) throw new MockRegistrationError(`endpoint ${spec.id}: probeSample needs isEmpty`);
 
     const owner = o.registry.menus.find(menu => menu.id === spec.menuId);
     if (!owner) throw new MockRegistrationError(`endpoint ${spec.id}: menu ${spec.menuId} is not registered`);

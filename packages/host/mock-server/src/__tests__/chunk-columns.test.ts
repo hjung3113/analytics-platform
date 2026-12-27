@@ -185,4 +185,35 @@ describe('mock-server chunk & columns', () => {
     row = { ts: 1, state: cell };
     expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'error', message: 'unavailable', data: null });
   });
+
+  it('replaces a column seed with probeSample only when it has zero rows, ignoring isEmpty', async () => {
+    let emptySeed = false;
+    const probeSample = vi.fn((): SampleRow[] => [{ z: 9, state: 'PROBE' }]);
+    const endpoint = defineMockEndpoint(chunkSpec<ColumnarRows>(), {
+      isEmpty: () => true,
+      handle: () => (emptySeed ? [] : [{ z: 1, state: 'RUN' }]),
+      probeSample,
+    });
+    const adapter = createMockAdapter({ endpoints: [endpoint], registry, latency: 0, probeSamples: true });
+    const req = {
+      endpoint: endpoint.spec.id,
+      context: { scopeId: 'MEM', ...PERIOD },
+      params: { from: PERIOD.from, to: '2026-09-25T00:30:00', version: 'v1' },
+    };
+
+    const nonempty = await adapter.menuQuery(req);
+    expect(nonempty).toMatchObject({
+      outcome: 'ok',
+      data: { count: 1, columns: { z: [1], state: { values: ['RUN'], at: [0] } } },
+    });
+    expect(probeSample).not.toHaveBeenCalled();
+
+    emptySeed = true;
+    const zero = await adapter.menuQuery(req);
+    expect(zero).toMatchObject({
+      outcome: 'ok',
+      data: { count: 1, columns: { z: [9], state: { values: ['PROBE'], at: [0] } } },
+    });
+    expect(probeSample).toHaveBeenCalledTimes(1);
+  });
 });

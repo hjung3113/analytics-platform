@@ -204,6 +204,8 @@ describe('versionCheck and Scope in handleRouted', () => {
   });
 
   it.each([
+    ['1', '1.00000000000000001'],
+    ['1', '1'],
     ['9007199254740992', '9007199254740993'],
     ['true', 'false'],
     ['1.5', '1.5'],
@@ -433,6 +435,26 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     expect(await runWithRows(null)).toMatchObject({ outcome: 'empty', data: { count: 0, columns: {} } });
   });
 
+  it('enforces maxRows on an empty-outcome row array without rowsRead before packing', async () => {
+    const declaration: MenuEndpointDeclaration = {
+      spec: chunkSpec({ limits: { maxRows: 1 }, columns: { dictionary: ['state'] } }),
+      authorize: async () => true,
+      validate: () => ({ ok: true }),
+      handle: async () => ({
+        outcome: 'empty',
+        data: [{ ts: 1, state: 'RUN' }, { ts: 2, state: 'IDLE' }],
+      }),
+    };
+    const registry = createMenuDispatchRegistry([{ endpoints: [declaration] }], { scopeResolver: SCOPE_RESOLVER });
+    const shape = judgeQueryShape({
+      endpoint: 'syn.bars',
+      context: { scopeId: 'SITE-A', ...PERIOD },
+      params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
+    }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+    expect(await runQuery(shape, ACTOR, 'corr-cap-empty')).toMatchObject({ outcome: 'too_large', data: null });
+  });
+
   it('validates envelope upstream columnar shape in forwarder', async () => {
     const signer = { sign: () => 'tok' };
     const callForwarder = (payload: unknown, outcome = 'ok') => createMenuForwarder({
@@ -621,6 +643,14 @@ describe('boot refusals for 1, 2, 3', () => {
       const base = chunkBundle();
       return chunkBundle({}, { paramTypes: { ...base.endpoints[0]?.paramTypes, from: { type: 'string', enum: [PERIOD.from] } } });
     }, /chunk paramTypes.from must be string without an enum/],
+    ['from maxLength below 19', () => {
+      const base = chunkBundle();
+      return chunkBundle({}, { paramTypes: { ...base.endpoints[0]?.paramTypes, from: { type: 'string', maxLength: 18 } } });
+    }, /chunk paramTypes\.from\.maxLength must be at least 19/],
+    ['to maxLength below 19', () => {
+      const base = chunkBundle();
+      return chunkBundle({}, { paramTypes: { ...base.endpoints[0]?.paramTypes, to: { type: 'string', maxLength: 18 } } });
+    }, /chunk paramTypes\.to\.maxLength must be at least 19/],
     ['skip unrouted rooms', () => chunkBundle({ unroutedRooms: 'skip' }), /unroutedRooms skip is refused on a core-answered chunk endpoint/],
     ['core chunk without versionCheck', () => chunkBundle({ versionCheck: undefined }), /needs versionCheck/],
     ['versionCheck on non-chunk endpoint', () => chunkBundle({}, { chunk: undefined }), /versionCheck is only allowed/],
@@ -639,6 +669,17 @@ describe('boot refusals for 1, 2, 3', () => {
     }), /may select only one target/],
   ])('bundle validation refuses %s', (_label, build, pattern) => {
     expect(() => validateDeclarationBundle(build())).toThrow(pattern);
+  });
+
+  it('accepts chunk paramTypes.from and .to with maxLength 19 at boot', () => {
+    const base = chunkBundle();
+    expect(() => validateDeclarationBundle(chunkBundle({}, {
+      paramTypes: {
+        ...base.endpoints[0]?.paramTypes,
+        from: { type: 'string', maxLength: 19 },
+        to: { type: 'string', maxLength: 19 },
+      },
+    }))).not.toThrow();
   });
 
   it('routedBootProblems refuses postgres procedure in versionCheck.lookup', () => {

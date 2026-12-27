@@ -412,7 +412,10 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const seeded = s === 'malformed' ? ({} as T) : await o.compute({ equipment, role: requestRole, can });
   o.signal?.throwIfAborted();
   // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
-  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && o.isEmpty?.(seeded) === true
+  const seedEmpty = o.columns !== undefined
+    ? Array.isArray(seeded) && seeded.length === 0
+    : o.isEmpty?.(seeded) === true;
+  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && seedEmpty
     ? o.probeSample({ equipment, role: requestRole })
     : seeded;
   // The empty scenario is a successful zero: a page result whose handler ignores equipment must not keep its rows or total (#1175 UX-1).

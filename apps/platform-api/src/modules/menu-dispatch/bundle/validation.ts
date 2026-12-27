@@ -126,6 +126,12 @@ export function routingProblems(bundle: {
     if (isChunk) {
       if (owner.merge !== undefined) add('merge is refused on a chunk endpoint');
       if (owner.scopeCheck?.mode === 'drop-rows') add('scopeCheck.mode drop-rows is refused on a chunk endpoint');
+      for (const key of ['from', 'to']) {
+        const param = endpoint.paramTypes?.[key];
+        if (param?.type === 'string' && param.maxLength !== undefined && param.maxLength < 19) {
+          add(`chunk paramTypes.${key}.maxLength must be at least 19`);
+        }
+      }
       const chunkSites = endpoint.requiresScope ? [...new Set(owner.routes.flatMap((route) => route.sites ?? []))] : [null];
       for (const site of chunkSites) {
         const siteRoutes = owner.routes.filter((route) => site === null || route.sites?.includes(site));
