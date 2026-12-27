@@ -38,7 +38,7 @@ import { applyWorkspaceCommands, reconcileWorkspaceDeclaration, settleWaitingRow
 import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { enterScope, type LayoutHandover } from './layoutHandover';
-import { compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
+import { carryCompactFronts, compactStateOf, type CompactArrangement, type CompactEdit } from './compactEdit';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
@@ -477,17 +477,24 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const compactCtx = useCompactLayout && compactSpec
     ? { spec: { ...spec, presetIds: panelIds, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
     : { spec: { ...spec, presetIds: panelIds }, viewport: null };
+  const stored = storedState;
+  const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
+    { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
   const [compactEdit, setCompactEdit] = useState<CompactEdit | null>(null);
+  const scopeChanged = opening.scope !== scopeKey;
   const compactState = compactStateOf(compactEdit, arrangement);
-  if (compactEdit !== null && compactEdit.arrangement.key !== arrangement?.key) {
-    // The edit moves on to the new declaration, which places arrivals and removes departures against it, or ends with the old one.
-    setCompactEdit(arrangement && compactState
-      ? { arrangement, state: normalizeWorkspace(compactState, compactCtx, 'live', compactState.layout) } : null);
+  const carriedCompact = !scopeChanged && compactEdit !== null && compactState === null && arrangement !== null
+    ? carryCompactFronts(compactEdit, derived) : null;
+  if (!scopeChanged && compactEdit !== null && compactEdit.arrangement.key !== arrangement?.key) {
+    // Same arrangement moves the full edit forward; a new arrangement carries only the active tabs.
+    const nextCompact = arrangement && compactState
+      ? normalizeWorkspace(compactState, compactCtx, 'live', compactState.layout)
+      : carriedCompact;
+    setCompactEdit(arrangement && nextCompact ? { arrangement, state: nextCompact } : null);
   }
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
-  const scopeChanged = opening.scope !== scopeKey;
   const removing = removedSeq !== null && removedSeq !== seenRemovedSeq;
   if (scopeChanged) {
     const { view: entered, carried } = enter(view);
@@ -541,10 +548,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     const { state, opened } = settleWaitingRows({ state: storedState, opened: opening.opened }, { spec, viewport: observed });
     if (state !== storedState) setView({ ...view, opening: opened === opening.opened ? opening : { ...opening, opened }, state });
   }
-  const stored = storedState;
-  const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
-    { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
-  const state = compact ? (compactState ?? derived) : stored;
+  const state = compact ? (compactState ?? carriedCompact ?? derived) : stored;
   const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
   const shown = panelOrder(docked);
   // The main result is always docked. What the user chose for it as an ordinary panel waits until it is one again.
@@ -613,11 +617,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const dispatch = useCallback((...commands: Command[]) => {
     const { arrangement, derived, compactCtx } = live.current;
     if (arrangement !== null) {
-      setCompactEdit(previous => ({
-        arrangement,
-        state: commands.reduce((state, command) => applyCommand(state, command, compactCtx),
-          compactStateOf(previous, arrangement) ?? derived),
-      }));
+      setCompactEdit(previous => {
+        const base = compactStateOf(previous, arrangement)
+          ?? (previous ? carryCompactFronts(previous, derived) : derived);
+        const next = commands.reduce((state, command) => applyCommand(state, command, compactCtx), base);
+        if (commands.some(command => command.type === 'reset')
+          && JSON.stringify(next.layout) === JSON.stringify(derived.layout)
+          && JSON.stringify(next.panels ?? null) === JSON.stringify(derived.panels ?? null)) {
+          return null;
+        }
+        return { arrangement, state: next };
+      });
     } else {
       handleRef.current?.dispatch(commands, readViewport);
     }
@@ -639,7 +649,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: compactCtx.spec.panelIds.filter(panelId => panelId !== id) } };
       setCompactEdit(previous => ({
         arrangement,
-        state: applyCommand(compactStateOf(previous, arrangement) ?? derived, command, compactRemoval),
+        state: applyCommand(
+          compactStateOf(previous, arrangement) ?? (previous ? carryCompactFronts(previous, derived) : derived),
+          command, compactRemoval),
       }));
     }
     callback();

@@ -1147,4 +1147,43 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
     expect(Math.abs(centre(controls[0]!) - centre(controls[1]!))).toBeLessThanOrEqual(SAME_LINE_PX);
     await evidence(page, testInfo, 'narrow-heatmap-table-spacing');
   });
+
+  test('keeps «현재 단계» and its «원본 행» drawer open when the compact arrangement changes beside another screen (#4754 A)', async ({ page }) => {
+    test.setTimeout(60_000);
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25&motionEquipment=PHOTO0105`);
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await openBeside.click();
+    await page.getByRole('menuitem', { name: /사이클타임 상세/ }).click();
+    await expect(page.locator('[data-side-screen]')).toBeVisible();
+
+    const mainWorkspace = page.locator('#platform-main').getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    const currentTab = mainWorkspace.getByRole('tab', { name: '현재 단계', exact: true });
+    await currentTab.click();
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+
+    const currentPanel = mainWorkspace.locator('[data-dock-panel="current"]');
+    const nextAnalysis = currentPanel.getByRole('group', { name: '다음 분석', exact: true });
+    await nextAnalysis.getByRole('button', { name: '원본 행', exact: true }).click();
+    const rawRowsDrawer = page.getByRole('dialog', { name: '원본 행', exact: true });
+    await expect(rawRowsDrawer).toBeVisible();
+
+    // Open the first raw table: compact layout switches (`trendInTab` false -> true).
+    await nextAnalysis.getByRole('button', { name: '새 패널', exact: true }).click();
+    await page.getByRole('dialog', { name: '새 패널', exact: true }).getByRole('option', { name: '원본 표', exact: true }).click();
+    const rawTableTab = mainWorkspace.getByRole('tab', { name: '원본 표', exact: true });
+    await expect(rawTableTab).toBeVisible();
+    // «현재 단계» stays in front and its «원본 행» drawer stays open.
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+
+    // Remove the raw table: compact layout switches back (`trendInTab` true -> false).
+    await rawTableTab.click();
+    await mainWorkspace.getByRole('button', { name: '원본 표 동작', exact: true }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await expect(rawTableTab).toHaveCount(0);
+    await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await expect(rawRowsDrawer).toBeVisible();
+  });
 });
