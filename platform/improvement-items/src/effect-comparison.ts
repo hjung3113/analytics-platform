@@ -21,4 +21,3 @@ export function comparisonFor(actionDate: string | null, origin: Origin | null, 
   } catch { /* Retired menus and invalid saved Context are unavailable prerequisites, not query errors. */ }
   return { periods, href: null, reason: 'unavailable' };
 }
-// CI time measurement for #4903; reverted in the next commit.
