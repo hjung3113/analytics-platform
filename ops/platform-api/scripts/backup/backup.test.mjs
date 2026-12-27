@@ -349,8 +349,11 @@ test('#4792: the Compose version is compared by major, minor and patch, in every
 const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
 const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 const CONFIG_SECRET = 'config-secret-0123456789';
-const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config")
-  # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not.
+const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
+  # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
+  # STUB_TARGET_BY_PORT for a bucket named after the port, STUB_TARGET_PROFILE for a storage account that only a call by its name shows.
+  [ -z "\${STUB_TARGET_BY_PORT:-}" ] || STUB_TARGET_BUCKET="site-\${BACKEND_PORT:-3001}" STUB_TARGET_ACCOUNT="site-\${BACKEND_PORT:-3001}"
+  case "\${STUB_TARGET_PROFILE:-} $*" in "1 "*" config") STUB_TARGET_ACCOUNT='' ;; esac
   cat <<YAML
 services:
   minio-bootstrap:
@@ -3844,6 +3847,19 @@ describe('the end of a run releases the lock (stub docker, #4896)', () => {
       );
     });
 
+  for (const script of Object.keys(FILES).filter((name) => name !== 'restore.sh'))
+    test(`${script}: a lock that the next run takes right after the release is not this run's failure`, () => {
+      const r = runScript(script, {
+        tool: {
+          name: 'rmdir',
+          body: `/bin/rmdir "$@" || exit; case "$*" in *${LOCK}) mkdir "\${!#}"; echo next >"\${!#}/owner" ;; esac`,
+        },
+      });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(r.left, [LOCK]);
+      assert.doesNotMatch(r.err, /may be left/);
+    });
+
   for (const script of Object.keys(FILES))
     test(`${script}: a lock whose owner cannot be written is given back, and nothing is done`, () => {
       const r = runScript(script, {
@@ -5221,6 +5237,29 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       assert.equal(r.code, 0, r.err);
       assert.deepEqual(r.buckets, ['minio-bootstrap backed-up-bucket', 'backend backed-up-bucket']);
     }
+  });
+
+  for (const [name, bucket] of [
+    ['only the start of the check', 'site-3001'],
+    ['only the start of the installation', 'site-13001'],
+  ])
+    test(`a bucket named after the port, so that ${name} would use another one: refused before anything stops (#4896)`, () => {
+      const r = restoreRun(
+        { ...confirm, STUB_TARGET_BY_PORT: '1' },
+        { ...live, backupOpts: { ...live.backupOpts, bucket } },
+      );
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /the target would not use .* Nothing was stopped or started/);
+      assert.equal(
+        r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+        -1,
+        r.calls.join('\n'),
+      );
+    });
+
+  test('a storage account behind a profile that is off is found: the restore runs it by name (#4896)', () => {
+    const r = restoreRun({ STUB_TARGET_PROFILE: '1' });
+    assert.equal(r.code, 0, r.err);
   });
 
   for (const [name, env] of [

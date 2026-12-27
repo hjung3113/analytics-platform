@@ -181,8 +181,10 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
-  local names account
-  names="$(bk_dc config 2>/dev/null | awk '
+  # With `target` the services that a restore starts are named, so one behind a profile is read too, and the storage account must agree.
+  local names account services=()
+  [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
+  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk '
     function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
     /^[^ ]/ { top = $1; service = ""; part = "" }
     top == "volumes:" && /^  [^ ]/ { key = $1; name[key] = "" }
@@ -195,14 +197,14 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
   account="${names##* }" # the bucket that minio-bootstrap creates and gives the backend's storage account
   names="${names% *}"
   [[ "$names" =~ $BK_DATA_NAMES_RE ]] || return 1
-  [ "${1:-}" != same-account ] || [ "$account" = "${names##* }" ] || return 1
+  [ "${1:-}" != target ] || [ "$account" = "${names##* }" ] || return 1
   printf '%s\n' "$names"
 }
 bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volume> <bucket>: refuses a restore target that would use others
   local got
   got="$(
     export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2" STORAGE_S3_BUCKET="$3"
-    bk_data_names same-account
+    bk_data_names target
   )" || got=''
   [ "$got" = "$1 $2 $3" ] \
     || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, then run this again."
@@ -785,7 +787,7 @@ bk_lock_release() { # 1, after a warning, when the lock may be left
   BK_LOCK_HELD=0
   path="$(bk_lock_path)"
   rm -f -- "$path/owner"
-  rmdir -- "$path" 2>/dev/null || true
+  rmdir -- "$path" 2>/dev/null && return 0 # released: a lock that is there from now on belongs to another run
   # Look at the lock itself; a directory that cannot be searched does not show it is gone.
   if [ -e "$path" ] || [ ! -d "$(dirname "$path")/." ]; then
     bk_log "WARNING: the maintenance lock $path may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$path")"

@@ -263,14 +263,6 @@ YAML
 
 
 
-# A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume.
-bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
-if [ "$IS_LIVE" -eq 1 ]; then
-  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
-  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
-  bk_dc stop >/dev/null
-fi
-
 # Free port for the verification backend: never the live one.
 free_port() {
   local p=13001
@@ -280,10 +272,19 @@ free_port() {
   done
   return 1
 }
-export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
-export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file
+# A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume. Asked
+# for both starts of the target, each with its own files and port: the switch-over, then the verification.
+BK_COMPOSE_OVERRIDE='' bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
 BACKEND_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
 export BACKEND_PORT BACKEND_BIND=127.0.0.1
+bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
+  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
+  bk_dc stop >/dev/null
+fi
+export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
+export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
