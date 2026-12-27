@@ -7,6 +7,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { Button, cn, FocusTooltip, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, TransientOverlayScope, useMovableHost } from '@ap/ui';
 import type { PageFilterAppliedChip, PageFilterSummaryItem } from '../filters/PageFilterBar';
 import { bindInlineEditorEscape, isInlineEditor, type EditorState, type PageExtension } from './usePageExtension';
+import type { PageHeadFocus } from './usePageHeadFocus';
 import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
@@ -36,6 +37,8 @@ export const WorkspaceQueryBarContext = createContext<{
   toolbarTarget: HTMLDivElement | null;
   setToolbarTarget: (target: HTMLDivElement | null) => void;
   legacyFolded?: boolean;
+  /** Carries keyboard focus over a place change of the page head. */
+  focus?: Pick<PageHeadFocus, 'controls' | 'watch'>;
   live?: { pinnedTarget: HTMLDivElement | null };
   line?: ContextLinePage;
 } | null>(null);
@@ -154,6 +157,12 @@ export function WorkspaceQueryBarRow({ render, line }: {
   const workspace = useContext(WorkspaceQueryBarContext);
   const m = useMessages(MESSAGES);
   const compact = useCompactPageDensity();
+  const setTarget = workspace?.setParameterTarget;
+  const watchRow = workspace?.focus?.watch.row;
+  const setRowTarget = useCallback((node: HTMLDivElement | null) => {
+    setTarget?.(node);
+    return () => { watchRow?.(); setTarget?.(null); };
+  }, [setTarget, watchRow]);
   if (render) return render(workspace?.line?.active === true, { pin: m('pin'), unpin: m('unpin') }, workspace?.live);
   if (!workspace) return null;
   if (!workspace.line?.active) {
@@ -162,12 +171,12 @@ export function WorkspaceQueryBarRow({ render, line }: {
     return <div data-workspace-query-row className={cn(compact ? 'px-4' : 'px-3', 'pb-2', !workspace.status && 'has-[[data-page-parameters]:empty]:pb-0')}>
       <div className="flex min-w-0 items-center gap-2 break-keep">
         {workspace.status}
-        <div ref={workspace.setParameterTarget} data-page-parameters className="min-w-0" />
+        <div ref={setRowTarget} data-page-parameters className="min-w-0" />
       </div>
     </div>;
   }
   return <ContextLine {...(line ?? EMPTY_LINE)} page={workspace.line} status={workspace.status}
-    setParameterTarget={workspace.setParameterTarget} setToolbarTarget={workspace.setToolbarTarget} />;
+    setParameterTarget={workspace.setParameterTarget} setToolbarTarget={workspace.setToolbarTarget} focus={workspace.focus} />;
 }
 
 function ContextLine(props: LineProps & {
@@ -175,6 +184,7 @@ function ContextLine(props: LineProps & {
   status: ReactNode;
   setParameterTarget: (node: HTMLDivElement | null) => void;
   setToolbarTarget: (node: HTMLDivElement | null) => void;
+  focus: { controls: PageHeadFocus['controls']; watch: PageHeadFocus['watch'] } | undefined;
 }) {
   const head = useContext(PageLineHeadContext);
   const oneLine = head !== null;
@@ -209,8 +219,14 @@ function ContextLine(props: LineProps & {
   const previewMoreTrigger = useRef<HTMLSpanElement>(null);
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
-  const pageMenu = useRef<HTMLButtonElement>(null);
+  const localMenu = useRef<HTMLButtonElement>(null);
+  const pageMenu = props.focus?.controls.lineMenu ?? localMenu;
   const row = useRef<HTMLDivElement>(null);
+  const watchLine = props.focus?.watch.line;
+  const setRow = useCallback((node: HTMLDivElement | null) => {
+    row.current = node;
+    return () => { watchLine?.(); row.current = null; };
+  }, [watchLine]);
   const hasNotes = page.notes.length > 0;
   // The line of a live page outlives its notes; their popover ends with them.
   if (!hasNotes && notesEditor.shown) notesEditor.setState('closed');
@@ -411,7 +427,7 @@ function ContextLine(props: LineProps & {
   const conditions = <div ref={adoptConditions} className="shrink-0 has-[>:empty]:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />;
   const selected = <div ref={adoptSelection} className="contents" />;
   const pageText = <>{pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}</>;
-  const line = <div ref={row} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1')}>
+  const line = <div ref={setRow} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1')}>
       {head?.lead(folded.has('title'), folded.has('lead'))}
       {liveEditor ? <LineEditor editor={live} label={liveEditor.label} handle={live.shown ? liveEditor.handle.collapse : liveEditor.handle.expand}
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>
@@ -453,7 +469,8 @@ function ContextLine(props: LineProps & {
       </div>
       {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
         pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={folded.has('page') ? pageMenu : moreTrigger} extension={page.extension}
-        menu={folded.has('page') ? pageMenu : undefined} watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}>
+        menu={folded.has('page') ? pageMenu : undefined} watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}
+        triggerRef={page.extension.focus.controls.lineTrigger} watchEditor={page.extension.focus.watch.lineEditor}>
         {pageText}
       </LineEditor>}
       {!folded.has('conditions') && conditions}
@@ -466,7 +483,7 @@ function ContextLine(props: LineProps & {
         pinnable={false} align="end" contentClassName="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
         content={<>{page.noticeStatus}<ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></>}
         fallback={folded.has('notes') ? pageMenu : moreTrigger} menu={folded.has('notes') ? pageMenu : undefined}
-        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent}>
+        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent} triggerRef={props.focus?.controls.lineNotes} watchEditor={props.focus?.watch.lineEditor}>
         <Info className="size-4" aria-hidden />{page.notes.length}
       </LineEditor>}
       {(!oneLine || props.actionsNeeded) && !folded.has('actions') && actions}
@@ -521,7 +538,7 @@ function FoldedEditorTrigger({ editor, handle, className, menu, children }: {
     }}>{children}</button>;
 }
 
-function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, pinnable = true, align = 'start', contentClassName }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, triggerRef, watchEditor, pinnable = true, align = 'start', contentClassName }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
@@ -537,6 +554,9 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   watchTrigger?: (node: HTMLElement | null) => void;
   popoverContentRef?: React.RefObject<HTMLDivElement | null>;
   inlineRegionRef?: React.RefObject<HTMLElement | null>;
+  /** The page head's own hold on this trigger and editor. */
+  triggerRef?: React.RefObject<HTMLButtonElement | null>;
+  watchEditor?: (node: HTMLElement | null) => (() => void) | undefined;
   pinnable?: boolean;
   align?: 'start' | 'end';
   contentClassName?: string;
@@ -548,7 +568,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const pinLabel = m(pinned ? 'unpin' : 'pin');
   const compact = useCompactPageDensity();
   const localPin = useRef<HTMLButtonElement>(null);
-  const pin = extension?.linePin ?? localPin;
+  const pin = extension?.focus.controls.linePin ?? localPin;
   const focusPin = useRef(false);
   const { host: localHost, adopt } = useMovableHost({ enabled: pinnable && !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
@@ -561,7 +581,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     setState('closed');
     focusOpener();
   };
-  const body = <div ref={state === 'popover' ? extension?.watchPopover : undefined} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
+  const body = <div ref={watchEditor} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-2">
     <div ref={extension?.adopt ?? adopt} className="min-w-0" />
     <div className="flex items-center gap-1">
       <FocusTooltip label={pinLabel} onEscapeKeyDown={event => {
@@ -580,20 +600,32 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}
         </Button>
       </FocusTooltip>
-      {state === 'retained' && <Button ref={extension?.lineClose} type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
+      {state === 'retained' && <Button ref={extension?.focus.controls.lineClose} type="button" variant="ghost" size="toolbar" onClick={closeInline}>{t('close')}</Button>}
     </div>
   </div>;
   useLayoutEffect(() => {
     if (state === 'pinned' && focusPin.current) pin.current?.focus({ preventScroll: true });
     focusPin.current = false;
   }, [state, pinnedTarget, pin]);
-  const lineTrigger = extension?.lineTrigger;
+  // Before the line measures its folds: a trigger that takes focus here and then folds hands it to `⋯`.
+  const settleFocus = extension?.focus.settle;
+  useLayoutEffect(() => { settleFocus?.(); });
   const setTrigger = useCallback((node: HTMLButtonElement | null) => {
     trigger.current = node;
-    if (lineTrigger) lineTrigger.current = node;
+    if (triggerRef) triggerRef.current = node;
     if (handleRef) handleRef.current = node;
     watchTrigger?.(node);
-  }, [trigger, lineTrigger, handleRef, watchTrigger]);
+  }, [trigger, triggerRef, handleRef, watchTrigger]);
+  // The body carries the watcher of a pinnable editor; this one has only its popover.
+  const watchContent = pinnable ? undefined : watchEditor;
+  const setContent = useCallback((node: HTMLDivElement | null) => {
+    if (popoverContentRef) popoverContentRef.current = node;
+    const unwatch = watchContent?.(node);
+    return () => {
+      unwatch?.();
+      if (popoverContentRef) popoverContentRef.current = null;
+    };
+  }, [popoverContentRef, watchContent]);
   const inlineRegion = inline && <section role="region" id={id} aria-label={label} data-context-editor-pinned={pinned || undefined} data-context-editor-retained={!pinned || undefined}
     className={cn('border-b border-border-chrome bg-surface-band py-2', compact ? 'px-4' : 'px-3')}
     ref={node => {
@@ -606,13 +638,13 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     }}>{body}</section>;
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
-    <Popover open={state === 'popover'} onOpenChange={open => { if (!open) setState('closed'); }}>
+    <Popover open={state === 'popover'} onOpenChange={open => { if (open) return; if (extension) extension.dismiss(); else setState('closed'); }}>
       {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span className="flex shrink-0">
         <button ref={setTrigger} type="button" className={cn(className, FOCUS)} title={handle}
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
       </span></PopoverAnchor>}
-      <PopoverContent ref={popoverContentRef} align={align} id={id} aria-label={label} className={contentClassName ?? 'w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto'}
+      <PopoverContent ref={setContent} align={align} id={id} aria-label={label} className={contentClassName ?? 'w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto'}
         onOpenAutoFocus={event => {
           // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
           // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.

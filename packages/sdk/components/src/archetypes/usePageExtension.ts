@@ -1,9 +1,9 @@
 import { type TabDisplay, useHostPlatformSelector, useTabDisplay } from '@ap/kernel/host';
 import { useMovableHost } from '@ap/ui';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import { readCollapsed, writeCollapsed } from '../filters/useCollapsePreference';
-import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { actOnPageHead, arrivePageHead, isPageHeadShown, movePageHead, pageHeadPlace, type PageHeadAct, type PageHeadPlace, type PageHeadValue } from './pageHeadState';
+import { usePageHeadFocus } from './usePageHeadFocus';
 
 export type PageExtensionSurface = 'head' | 'inline' | 'flow' | 'line' | 'none';
 export type EditorState = 'closed' | 'popover' | 'retained' | 'pinned';
@@ -42,13 +42,15 @@ export type PageExtensionOptions = {
   menuId: string;
   /** The invalid page keys now; undefined while the page does not report them. */
   issues: readonly string[] | undefined;
+  /** The `⋯` of the page's own title row. */
+  titleMenu: RefObject<HTMLButtonElement | null>;
 };
 
 /**
  * The one owner of the head's open state (`pageHeadState`), above the head, the folded bar and the line that draw it.
  * One portal target survives late registration and unregistration of the workspace toolbar.
  */
-export function usePageExtension({ surface, pageKey, enabled, workspacePage, menuId, issues }: PageExtensionOptions) {
+export function usePageExtension({ surface, pageKey, enabled, workspacePage, menuId, issues, titleMenu }: PageExtensionOptions) {
   const userId = useHostPlatformSelector(({ session }) => session.user.id);
   const preference = `platform:page-head-collapsed:${menuId}`;
   const tab = useTabDisplay<readonly string[]>('page-head-dismissed');
@@ -90,16 +92,7 @@ export function usePageExtension({ surface, pageKey, enabled, workspacePage, men
     if (actOnPageHead(value, 'use', place) !== value) act('use');
   };
 
-  // The conditions line replaces the page head in one commit: focus on a head control moves to the line's control for the same act.
-  const lineTrigger = useRef<HTMLButtonElement>(null);
-  const linePin = useRef<HTMLButtonElement>(null);
-  const lineClose = useRef<HTMLButtonElement>(null);
-  // Retained: «닫기». Pinned has no «닫기»: its pin. Closed: the trigger.
-  const watchHead = useDetachFocusFallback(() => (lineClose.current ?? linePin.current ?? lineTrigger.current)?.focus({ preventScroll: true }));
-
-  // A place change turns an open popover into the temporary editor of the new place: focus in the popover moves to that editor's pin.
-  const headPin = useRef<HTMLButtonElement>(null);
-  const watchPopover = useDetachFocusFallback(() => (headPin.current ?? linePin.current)?.focus({ preventScroll: true }));
+  const focus = usePageHeadFocus({ place, value, editor: enabled, contentHost: host, titleMenu });
 
   /** An editor's own words for the acts: every close comes from the person. */
   const setState = (editor: EditorState) => {
@@ -107,13 +100,16 @@ export function usePageExtension({ surface, pageKey, enabled, workspacePage, men
     else if (editor === 'pinned') act('pin');
     else act(value === 'pinned' ? 'unpin' : 'open');
   };
+  /** A popover asks to close. It can ask late: focus that goes to the control of the new place counts as outside for the popover that just left. */
+  const dismiss = () => setPresentation(previous =>
+    editorState(previous.value, pageHeadPlace(previous.surface)) === 'popover' ? { ...previous, value: 'closed', dismissed: issues ?? previous.dismissed } : previous);
   /** The stored choice, `platform:page-head-collapsed:v1:<userId>:<menuId>`: only the head's own «펼치기» and «접기» write it. */
   const storeCollapsed = (collapsed: boolean) => {
     writeCollapsed(preference, userId, collapsed);
     setPresentation(previous => ({ ...previous, choice: { owner, collapsed } }));
   };
   return {
-    host, adopt, captureFocus, recordInteraction, ownedEvents, state, shown, setState, storeCollapsed, owner, overlayActive, watchHead, watchPopover, headPin, lineTrigger, linePin, lineClose,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, shown, setState, dismiss, storeCollapsed, owner, overlayActive, focus,
   };
 }
 

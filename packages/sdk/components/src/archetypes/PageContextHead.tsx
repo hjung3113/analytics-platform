@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { useContext, useId, useRef, type ReactNode } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Pin, PinOff } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, useIsTruncated, useMovableHost } from '@ap/ui';
@@ -40,7 +40,8 @@ export function PageContextHead({ notes, extension, summary, pendingChanges, iss
   const m = useMessages(COMPONENTS_MESSAGES);
   const workspace = useContext(WorkspaceQueryBarContext);
   // Adopt one body host into either surface. Changing portal targets would remount the consumer's editor on every fold/open.
-  const { adopt, captureFocus, state, shown, setState, storeCollapsed, overlayActive, watchHead } = extension;
+  const { adopt, captureFocus, state, shown, setState, dismiss, storeCollapsed, overlayActive, focus } = extension;
+  const { controls, watch, settle } = focus;
   const { host: bodyHost, adopt: adoptBody } = useMovableHost({ enabled: true, restoreFocus: overlayActive, onRelease: captureFocus });
   const open = state === 'popover';
   const inlineOpen = isInlineEditor(state);
@@ -58,20 +59,20 @@ export function PageContextHead({ notes, extension, summary, pendingChanges, iss
   const chips = useRef<HTMLDivElement>(null);
   const overflowing = useIsTruncated(chips);
   const collapsed = !shown;
-  const { focusAfter, expandRef, collapseRef, liveText } = useCollapseControls(extension.owner, collapsed, summaryText);
-  const popoverTrigger = useRef<HTMLButtonElement>(null);
+  const { focusAfter, liveText } = useCollapseControls(extension.owner, collapsed, summaryText, controls.expand, controls.collapse);
   const parameterTarget = workspace?.parameterTarget;
   const unpinnedState = parameterTarget ? 'popover' : 'retained';
   const closeInline = () => {
     setState('closed');
-    if (parameterTarget) popoverTrigger.current?.focus({ preventScroll: true });
+    if (parameterTarget) controls.rowTrigger.current?.focus({ preventScroll: true });
     else focusAfter(true);
   };
+  useLayoutEffect(settle);
   // The fade shows only while the chip list is cut off at the right edge.
 
   const body = bodyHost ? createPortal(<PageHeadBody notes={notes} extension={<div ref={adopt} />} />, bodyHost) : null;
-  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => setState(next && !inlineOpen ? 'popover' : 'closed')}>
-    <PopoverTrigger asChild><Button ref={popoverTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
+  const head = parameterTarget && createPortal(<Popover open={open} onOpenChange={next => { if (next) setState(inlineOpen ? 'closed' : 'popover'); else dismiss(); }}>
+    <PopoverTrigger asChild><Button ref={controls.rowTrigger} type="button" variant="secondary" size="toolbar" className="max-w-80 break-keep" title={summaryText}
       aria-expanded={open || inlineOpen} aria-haspopup={inlineOpen ? false : 'dialog'} {...(inlineOpen ? { 'aria-controls': contentId } : {})}>
       <span className="shrink-0 font-normal text-text-secondary">{m('workspacePageConditions')}</span>
       <span className="min-w-0 truncate">{summary.map(item => <span key={item.key}>
@@ -82,14 +83,14 @@ export function PageContextHead({ notes, extension, summary, pendingChanges, iss
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       <ChevronDown className="size-3.5 shrink-0" aria-hidden />
     </Button></PopoverTrigger>
-    <PopoverContent ref={extension.watchPopover} align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
+    <PopoverContent ref={watch.rowPopover} align="start" aria-label={m('workspacePageConditions')} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto break-keep"
       onInteractOutside={event => { if (extension.ownedEvents.has(event.detail.originalEvent)) event.preventDefault(); }}>
       <div ref={adoptBody} />
     </PopoverContent>
     {state === 'closed' && <div hidden ref={adoptBody} />}
     {!inlineOpen && <div aria-live="polite" className="sr-only">{liveText}</div>}
   </Popover>, parameterTarget);
-  const inline = (!parameterTarget || inlineOpen) && <div ref={watchHead} data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
+  const inline = (!parameterTarget || inlineOpen) && <div ref={watch.head} data-page-head data-collapsed={collapsed ? 'true' : 'false'} className={cn(pageInsetX(compact), 'pt-3')}
     role={inlineOpen ? 'region' : undefined} aria-label={inlineOpen ? m('workspacePageConditions') : undefined}
     data-context-editor-pinned={inlineOpen && pinned || undefined} data-context-editor-retained={inlineOpen && !pinned || undefined}>
     {collapsed && <div data-page-head-line className="mb-1 flex items-center gap-2 rounded-md border border-border-subtle bg-surface-card px-3 py-1.5 text-xs text-text-secondary">
@@ -105,7 +106,7 @@ export function PageContextHead({ notes, extension, summary, pendingChanges, iss
       {pendingChanges && <span data-page-head-pending className="shrink-0 whitespace-nowrap font-medium text-text-primary">{t('pageFilterPendingChanges')}</span>}
       {issueCount > 0 && <span data-page-head-issues className="shrink-0 whitespace-nowrap font-medium text-text-danger-label">{t('pageIssuesCount', { count: issueCount })}</span>}
       {notes.length > 0 && <span data-page-head-notes className="shrink-0 whitespace-nowrap text-text-muted">{t('pageNotesCount', { count: notes.length })}</span>}
-      <Button ref={expandRef} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => { setState('popover'); storeCollapsed(false); focusAfter(false); }}
+      <Button ref={controls.expand} type="button" variant="secondary" size="toolbar" className="shrink-0" onClick={() => { setState('popover'); storeCollapsed(false); focusAfter(false); }}
         aria-expanded="false" aria-controls={contentId} aria-describedby={summaryId} aria-label={t('pageHeadExpand')}>
         <ChevronDown className="size-3.5" aria-hidden />{t('expandShort')}
       </Button>
@@ -114,11 +115,11 @@ export function PageContextHead({ notes, extension, summary, pendingChanges, iss
     <div id={contentId} hidden={collapsed} ref={inlineOpen ? node => bindInlineEditorEscape(node, closeInline) : undefined}>
       <div ref={adoptBody} />
       <div className="flex justify-end">
-        {inlineOpen && <Button ref={extension.headPin} type="button" variant="ghost" size="toolbar" title={pinLabel}
+        {inlineOpen && <Button ref={controls.headPin} type="button" variant="ghost" size="toolbar" title={pinLabel}
           onClick={() => setState(pinned ? unpinnedState : 'pinned')}>
           {pinned ? <PinOff className="size-4" aria-hidden /> : <Pin className="size-4" aria-hidden />}{pinLabel}
         </Button>}
-        <Button ref={collapseRef} type="button" variant="ghost" size="toolbar" onClick={() => { closeInline(); if (!parameterTarget) storeCollapsed(true); }}
+        <Button ref={controls.collapse} type="button" variant="ghost" size="toolbar" onClick={() => { closeInline(); if (!parameterTarget) storeCollapsed(true); }}
           aria-expanded="true" aria-controls={contentId} aria-label={t('pageHeadCollapse')}>
           <ChevronUp className="size-3.5" aria-hidden />{t('collapseShort')}
         </Button>
