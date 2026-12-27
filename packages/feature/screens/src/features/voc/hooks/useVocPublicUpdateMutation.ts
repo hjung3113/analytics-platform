@@ -20,6 +20,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 
 import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
+import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import { parseConversationReceipt } from './parseConversationReceipt';
 import type {
@@ -102,7 +103,7 @@ export function useVocPublicUpdateMutation(
     },
     onSuccess: (data, variables) => {
       void invalidateRecovery(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['voc', variables.vocId] });
+      void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
       invalidateNavCounts(queryClient);
       onSuccess?.(data, variables);
