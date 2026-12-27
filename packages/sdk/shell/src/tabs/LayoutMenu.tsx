@@ -225,9 +225,11 @@ function ProblemLine({ id, problem, onRetry }: { id: string; problem: Problem | 
 function Stores({ id, screens }: { id: string; screens: number }) {
   const { lang } = useI18n();
   const { layouts: text } = tabsText(lang);
-  const { unsavedWork } = useMainTab();
-  const useHas = (place: 'main' | 'side', what: TabNote | 'made') => useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read(place, what));
-  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas('side', 'made'), useHas('side', 'unapplied')];
+  const { unsavedWork, sides } = useMainTab();
+  const beside = sides[0] ? (`side:${sides[0].id}` as const) : null;
+  const useHas = (place: Parameters<typeof unsavedWork.read>[0] | null, what: TabNote | 'made') =>
+    useSyncExternalStore(unsavedWork.subscribe, () => (place !== null && unsavedWork.read(place, what)));
+  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas(beside, 'made'), useHas(beside, 'unapplied')];
   const unapplied = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.length > 0);
   const alone = screens === 1;
   const left = [viewOpen && text.viewOpen(alone), made && (canSaveView ? text.panelsMain : text.panelsMainNoViews)(alone), madeBeside && text.panelsSide, unapplied && text.unappliedMain(alone), unappliedBeside && text.unappliedSide].filter(line => line !== false);

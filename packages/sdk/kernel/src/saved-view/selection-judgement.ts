@@ -21,6 +21,8 @@ export type SelectionArrival = {
   resumed: boolean;
   list: 'ready' | 'unavailable';
   sidebar: 'arrival' | 'none';
+  /** Whether this accepted address arrived carrying a sidebar pick (the first address comparison is skipped while set, #4880). */
+  picked?: boolean;
   drillPath: ReadonlySet<string>;
   anchor: string | null;
 };
@@ -30,6 +32,11 @@ type SelectionJudgement =
   | { kind: 'clear'; state: SelectionState; delivery: 'none' | 'consider-default' }
   | { kind: 'keep'; state: SelectionState; delivery: 'none' | 'consider-default' }
   | { kind: 'keep'; state: SelectionState; delivery: 'restore'; view: Extract<SavedView, { kind: 'menu-view' }> };
+
+/** Whether a ready list has established that the selected ID has no view (#4880). */
+export function selectedViewGone(list: SelectionArrival['list'], selected: Pick<Selected, 'id' | 'view'>): boolean {
+  return list === 'ready' && selected.id !== null && selected.view === null;
+}
 
 /** Whether the applied conditions are other ones than the view holds. */
 export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null): boolean {
@@ -53,12 +60,12 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   const traversal = bindTraversal(arrival.state.traversal, arrival.traversal, selected.binding);
   const arriving = arrival.state.entry !== arrival.entry;
   const state = { ...arrival.state, traversal, resumed: arriving && arrival.resumed ? arrival.entry : arrival.state.resumed };
-  const compares = traversal.kind === 'pending' || (arriving && state.resumed !== arrival.entry);
+  const compares = traversal.kind === 'pending' || (arriving && state.resumed !== arrival.entry && !arrival.picked);
   const ready = arrival.list === 'ready';
   if (!support || (!ready && (traversal.kind !== 'pending' || view === null))) return { kind: 'wait', state };
 
   const emptied = state.arrival !== arrival.arrival;
-  const handingOff = ready && arriving && arrival.sidebar === 'arrival';
+  const handingOff = ready && (arriving || emptied) && arrival.sidebar === 'arrival';
   let mismatch = false;
   if (!handingOff && view !== null && compares) {
     const excludeDrill = traversal.kind === 'pending' && view.kind === 'menu-view'
@@ -72,14 +79,17 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   }
   if (!ready) return mismatch ? { kind: 'clear', state, delivery: 'none' } : { kind: 'wait', state };
 
+  if (handingOff) {
+    if (arrival.picked) state.entry = arrival.entry;
+    return { kind: 'keep', state, delivery: 'none' };
+  }
   state.entry = arrival.entry;
   state.arrival = arrival.arrival;
-  if (handingOff) return { kind: 'keep', state, delivery: 'none' };
-  if (selected.id !== null && (view === null || mismatch)) {
-    return { kind: 'clear', state, delivery: arriving ? 'consider-default' : 'none' };
+  if (selectedViewGone(arrival.list, selected) || (selected.id !== null && mismatch)) {
+    return { kind: 'clear', state, delivery: arriving && !arrival.picked ? 'consider-default' : 'none' };
   }
   if ((arriving || emptied) && view?.kind === 'menu-view' && view.menuSchemaVersion === support.menuSchemaVersion) {
     return { kind: 'keep', state, delivery: 'restore', view };
   }
-  return { kind: 'keep', state, delivery: arriving && view === null ? 'consider-default' : 'none' };
+  return { kind: 'keep', state, delivery: arriving && !arrival.picked && view === null ? 'consider-default' : 'none' };
 }

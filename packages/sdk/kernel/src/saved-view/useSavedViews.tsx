@@ -16,10 +16,10 @@ import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
-import { differs, judgeSelection, type SelectionState } from './selection-judgement';
+import { differs, judgeSelection, selectedViewGone, type SelectionState } from './selection-judgement';
 import { isOpenable, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
-import { memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
+import { mainSelectionKey, memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
@@ -217,7 +217,7 @@ const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: 
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 /** `tab`: the shown live tab, empty in a host without them. */
 const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
-  ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId, ...(tab ? [tab] : [])])}`
+  ? mainSelectionKey(userId, menuId, tab)
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
 function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
@@ -288,6 +288,29 @@ function orderListAndRead(
     return list.item?.denied ? { kind: 'denied' } : { kind: 'missing' };
   }
   return read ? { kind: 'entry', entry: read.entry } : { kind: 'none' };
+}
+
+/** Whether an arrival pick is asking (not ended, or its own discard question is still open, #4880). */
+function isPickAsking(
+  sidebarPick: MyMenuPick | undefined,
+  ended: boolean,
+  selection: ReturnType<EntryRunner['get']>['selection'],
+): boolean {
+  return (sidebarPick !== undefined && !ended) || (selection.kind === 'held' && selection.work.fromPick === true);
+}
+
+/** Whether an arrival pick or a discard question holds off arrival judgement and reports loading on an empty slot (#4880). */
+function isAsking(
+  sidebarPick: MyMenuPick | undefined,
+  ended: boolean,
+  selection: ReturnType<EntryRunner['get']>['selection'],
+): boolean {
+  return selection.kind === 'held' || (sidebarPick !== undefined && !ended);
+}
+
+/** Whether the Scope check has ended without «valid» (changes only the save answer while asking, #4880). */
+function isScopeFailed(scope: Pick<ReturnType<typeof useHostPlatform>['scope'], 'scopeId' | 'status'>): boolean {
+  return scope.scopeId !== null && scope.status !== 'valid' && scope.status !== 'validating';
 }
 
 /** Whether the screen's page body is not mounted right now (loading fallback or Scope still unconfirmed). */
@@ -605,6 +628,11 @@ function useSavedViewController(
   }, [isNewestOf, tabWork, store]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
+  const sidebarPickEnded = useSyncExternalStore(
+    sidebarPick?.subscribe ?? NOOP_SUBSCRIBE,
+    sidebarPick?.ended ?? TRUE_SNAPSHOT,
+    TRUE_SNAPSHOT,
+  );
   const [tick, setTick] = useState(0);
   const readSeq = useRef(0);
   const listWaiters = useRef(new Set<() => void>());
@@ -700,7 +728,7 @@ function useSavedViewController(
     && (panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT).value ?? null) !== null, [selectedMenuView, panelSlots]);
 
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
-  const latest = { gen, screen, entryGen, arrival, enabled, paneId, currentScope, revision, status, support, readRecord, readOpenView, host, entryKey, materialize, explicitEntry, t, applied, selectedId, selected, find, listReading: enabled && readLists };
+  const latest = { gen, screen, entryGen, arrival, enabled, paneId, currentScope, revision, status, support, readRecord, readOpenView, host, entryKey, materialize, explicitEntry, t, applied, selectedId, selected, find, listReading: enabled && readLists, sidebarPick };
   const live = useRef(latest);
   const awaitsReopening = useCallback((onlyId?: string) => {
     const { selectedId: id, selected: shown, support: declared, readRecord: earlier, readOpenView: taken } = live.current;
@@ -813,43 +841,51 @@ function useSavedViewController(
    * - `'no'`: panels are present, not expected, or the page is mounted with no panel slot.
    */
   const panelsMissing = useCallback((
-    at: Pick<typeof latest, 'listReading' | 'paneId' | 'arrival' | 'currentScope' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host'>,
-    content: ReturnType<EntryRunner['get']>['content'],
+    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
+    sync: typeof listSync.current,
+    entryState: ReturnType<EntryRunner['get']>,
   ): 'no' | 'awaiting' | 'away' => {
     if (!at.listReading || at.paneId !== null || !panelSlots) return 'no';
-    if (at.selectedId === null) return 'no';
-    const record = at.readRecord(at.selectedId);
-    if (openViewPanelsOf(at.selectedId, at.selected, record) === 'without') return 'no';
-    if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return 'no';
     const hasSlot = panelSlots.has(PANELS_SLOT, PANELS_SLOT);
     const slot = panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT);
     if (hasSlot && (slot.heldBy !== null || panelSlots.unsaved(PANELS_SLOT) !== null)) return 'no';
     // A registration without a `lifetime` cannot say what holds its panels, so having some is all there is to go by.
     if (hasSlot && slot.lifetime === undefined && slot.value !== null) return 'no';
-    const away = isPageAway(content, at.currentScope, at.host.scope.status)
+    const away = isPageAway(entryState.content, at.currentScope, at.host.scope.status)
       || (at.host.route?.menu.requiresScope === true && at.currentScope === null)
       || slot.vacated;
     if (!hasSlot && !away) return 'no';
+    const pickAsking = isPickAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection);
+    if (pickAsking && !isScopeFailed(at.host.scope)) return 'awaiting';
+    if (at.selectedId === null) return 'no';
+    const listStatus = sync.screen === at.screen ? sync.status : at.status;
+    if (selectedViewGone(at.status === 'ready' ? 'ready' : 'unavailable', { id: at.selectedId, view: at.selected?.view ?? null }) && listStatus === 'ready') return 'no';
+    const record = at.readRecord(at.selectedId);
+    if (openViewPanelsOf(at.selectedId, at.selected, record) === 'without') return 'no';
+    if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return 'no';
     const awaiting = judgementState.current.arrival !== at.arrival && !record?.takenBy.has(at.arrival);
-    if (awaiting) return 'awaiting';
+    if (awaiting && !(isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && isScopeFailed(at.host.scope) && listStatus === 'ready')) {
+      return 'awaiting';
+    }
     return away ? 'away' : 'no';
   }, [panelSlots]);
   const missingBlockOf = useCallback((
-    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host'>,
+    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
     sync: typeof listSync.current,
-    content: ReturnType<EntryRunner['get']>['content'],
+    entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
-    if (panelsMissing(at, content) !== 'awaiting') return null;
+    if (panelsMissing(at, sync, entryState) !== 'awaiting') return null;
+    if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && !isScopeFailed(at.host.scope)) return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
   }, [panelsMissing]);
   const readSaveBlocks = useCallback(() => {
     const base = readSlotSaveBlocks();
-    const missing = missingBlockOf(live.current, listSync.current, selectionRunner.get().content);
+    const missing = missingBlockOf(live.current, listSync.current, selectionRunner.get());
     return missing === null ? base : base.length === 0 ? [missing] : [...base, missing];
   }, [readSlotSaveBlocks, missingBlockOf, selectionRunner]);
   const slotSaveBlocks = readSlotSaveBlocks();
-  const missingBlock = missingBlockOf(latest, listSync.current, entrySnapshot.content);
+  const missingBlock = missingBlockOf(latest, listSync.current, entrySnapshot);
   const saveBlocked = useMemo(
     () => missingBlock === null ? slotSaveBlocks : slotSaveBlocks.length === 0 ? [missingBlock] : [...slotSaveBlocks, missingBlock],
     [slotSaveBlocks, missingBlock],
@@ -968,6 +1004,7 @@ function useSavedViewController(
         work: {
           arrival: { generation: at, intent: mine, address: arrivalHref(result.next, current), revision: null },
           entry: ownsDecision ? { key: decision, intent: mine } : null,
+          fromPick: fromSidebar?.kind === 'arrival',
           write: () => {
             applySlots();
             if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });
@@ -985,7 +1022,13 @@ function useSavedViewController(
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
-    if (id != null) void apply(id, 'selected', sidebarPick).then(sidebarPick?.onOutcome);
+    if (id != null) {
+      const currentPick = sidebarPick;
+      void apply(id, 'selected', currentPick).then(outcome => {
+        currentPick?.end();
+        currentPick?.onOutcome?.(outcome);
+      });
+    }
   }, [enabled, blocked, host.scope.status, host.scope.scopeId, sidebarPick, apply]);
   useEffect(() => {
     if (!entry || !entryKey) return;
@@ -1013,15 +1056,17 @@ function useSavedViewController(
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = useMainMetadata(main => policy !== null && host.screenMode === 'main' ? main?.traversal : null) ?? null;
   const resumed = useMainMetadata(main => policy !== null && host.screenMode === 'main' && main?.resumed) === true;
+  const picked = useMainMetadata(main => policy !== null && host.screenMode === 'main' && main?.picked) === true;
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
+  const asking = isAsking(sidebarPick, sidebarPickEnded, selectionPhase);
+  const sidebar = asking ? 'arrival' : 'none';
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
-      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, drillPath, anchor,
+      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, picked, drillPath, anchor,
     });
     judgementState.current = judgement.state;
     if (prevJudgement.entry !== judgement.state.entry || prevJudgement.arrival !== judgement.state.arrival) {
@@ -1039,14 +1084,14 @@ function useSavedViewController(
         : open?.takenBy.has(arrival) === true;
       const untaken = selected && comparisonSupport && sidebar === 'none' && !taken && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
-      const view = judgement.delivery === 'restore' ? judgement.view : untaken;
+      const view = taken ? null : judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') resume(view, currentScope);
       else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope });
     }
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry, key]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -1093,14 +1138,15 @@ function useSavedViewController(
     const { selected, captured, tables, panels } = structuredClone(read);
     const given = structuredClone({ view: selected, context: captured.context });
     // Panels are not ready while a confirmed pick waits for its address, and while the page that holds them is not mounted: a save would mix two screens or store none.
-    const { selection, content } = selectionRunner.get();
+    const entryStateAtStart = selectionRunner.get();
+    const { selection, content } = entryStateAtStart;
     const pageAway = isPageAway(content, scopeId, scope.status);
     const nothingToRead = paneId === null && panelCapture !== undefined && panels === undefined;
     const viewPanelsAway = nothingToRead && pageAway && openViewPanelsOf(openId, shown, null) === 'with';
     const unready = (selection.kind === 'held' && selection.stage === 'arrival') || panelCapture?.vacated === true || viewPanelsAway;
     const left = () => !alive.current || live.current.screen !== screen;
     const slotBlocked = readSlotSaveBlocks().length > 0;
-    const missingAtStart = panelsMissing(live.current, content);
+    const missingAtStart = panelsMissing(live.current, listSync.current, entryStateAtStart);
     let refused: SaveStart['refused'] = null;
     if (slotBlocked || missingAtStart === 'awaiting') refused = SAVE_BLOCKED;
     else if (unready || missingAtStart === 'away' || left()) refused = OFF;
@@ -1281,7 +1327,7 @@ function useSavedViewController(
       saveAs: async input => {
         if (slotBlocked) return SAVE_BLOCKED;
         const missingNow = input.kind === 'menu-view'
-          ? (missingAtStart !== 'no' ? missingAtStart : left() ? 'no' : panelsMissing(live.current, selectionRunner.get().content))
+          ? (missingAtStart !== 'no' ? missingAtStart : left() ? 'no' : panelsMissing(live.current, listSync.current, selectionRunner.get()))
           : 'no';
         if (missingNow === 'awaiting') return SAVE_BLOCKED;
         const outgoing: OutgoingPanels = input.kind !== 'menu-view'
@@ -1411,3 +1457,4 @@ function useSavedViewController(
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;
+const TRUE_SNAPSHOT = () => true;

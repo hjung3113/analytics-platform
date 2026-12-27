@@ -76,4 +76,34 @@ describe('judgeSelection', () => {
     expect(judgeSelection(selected, changed, support, { ...back, state, traversal }).kind).toBe('clear');
     expect(judgeSelection(selected, changed, support, { ...back, entry: {}, state }).kind).toBe('clear');
   });
+
+  it('skips the first comparison while the accepted arrival is picked, spends entry on ready handoff, and not for an ordinary question', () => {
+    const changed = { ...applied, page: [['filter', 'different']] as [string, string][] };
+    const pickedEntry = { ...arrival, entry: {}, arrival: {} };
+    // List unavailable while pick is active -> pick ends without address change (picked stays true) -> list ready: X is kept and restored.
+    const waiting = judgeSelection({ ...selected, view: null }, changed, support, { ...pickedEntry, list: 'unavailable', sidebar: 'arrival', picked: true });
+    expect(waiting.kind).toBe('wait');
+    expect(judgeSelection(selected, changed, support, { ...pickedEntry, state: waiting.state, sidebar: 'none', picked: true }))
+      .toMatchObject({ kind: 'keep', delivery: 'restore' });
+    // If a write to a new address ends `picked` before the list answers, X is compared and cleared.
+    expect(judgeSelection(selected, changed, support, { ...pickedEntry, state: waiting.state, sidebar: 'none', picked: false }))
+      .toMatchObject({ kind: 'clear', delivery: 'consider-default' });
+    // A ready list that finds the pick still asking spends the entry, so a later address change (`picked: false`) does not compare.
+    const listFirst = judgeSelection({ ...selected, view: null }, changed, support, { ...pickedEntry, sidebar: 'arrival', picked: true });
+    expect(listFirst).toMatchObject({ kind: 'keep', delivery: 'none' });
+    expect(judgeSelection(selected, changed, support, { ...pickedEntry, state: listFirst.state, sidebar: 'none', picked: false }))
+      .toMatchObject({ kind: 'keep', delivery: 'restore' });
+    // With X gone from the list, both list-first and list-after-pick clear with delivery 'none' (no consider-default).
+    expect(judgeSelection({ ...selected, view: null }, changed, support, { ...pickedEntry, state: listFirst.state, sidebar: 'none', picked: false }))
+      .toMatchObject({ kind: 'clear', delivery: 'none' });
+    expect(judgeSelection({ ...selected, view: null }, changed, support, { ...pickedEntry, state: waiting.state, sidebar: 'none', picked: true }))
+      .toMatchObject({ kind: 'clear', delivery: 'none' });
+
+    // An open question alone (no pick) must not spend the comparison, whether list answers before or after.
+    const heldEntry = { ...arrival, entry: {}, arrival: {} };
+    const heldReady = judgeSelection(selected, changed, support, { ...heldEntry, sidebar: 'arrival', picked: false });
+    expect(heldReady).toMatchObject({ kind: 'keep', delivery: 'none' });
+    expect(judgeSelection(selected, changed, support, { ...heldEntry, state: heldReady.state, sidebar: 'none', picked: false }))
+      .toMatchObject({ kind: 'clear', delivery: 'consider-default' });
+  });
 });

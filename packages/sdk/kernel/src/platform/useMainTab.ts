@@ -1,12 +1,15 @@
 import { useCallback, useContext, useLayoutEffect, useSyncExternalStore } from 'react';
 import { MainTabContext, type SideWriteOptions, type TabOpenOptions, type TabWriteOptions } from './contexts';
-import { useScreenPlace } from './hooks';
+import { usePlace } from './hooks';
 import type { PaneScreen } from './PaneProviders';
 import type { TabNote } from './tab-memory';
+import type { SideScreen } from './tab-stamp';
 
+const NO_SIDES: readonly SideScreen[] = [];
 const noSubscribe = () => () => {};
 const noTab = () => '';
 const noSide = () => null;
+const noSides = () => NO_SIDES;
 const noOpenings = () => 0;
 const notSeveral = () => false;
 export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
@@ -61,7 +64,7 @@ export function useMainTab() {
 /** Tells what holds in the nearest screen, for `unsavedWork.read`, until it is drawn no more. Nothing in a pane of another host and without `mainTabs`. */
 export function useTabNote(what: TabNote, on: boolean): void {
   const notes = useContext(MainTabContext)?.unsavedWork;
-  const place = useScreenPlace();
+  const place = usePlace();
   useLayoutEffect(() => {
     if (!on || !notes || place === 'pane') return;
     notes.note(place, what, true);
@@ -72,13 +75,20 @@ export function useTabNote(what: TabNote, on: boolean): void {
 /** `useMainTab` for a shell part that also runs in a host without `mainTabs`: null there. */
 export function useMainTabOptional() {
   const tabs = useContext(MainTabContext);
-  const writeSide = tabs?.writeSide;
   const screenKey = useTabKey();
   const side = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.side ?? noSide);
+  const sides = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sides ?? noSides);
   const sideOpenings = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.sideOpenings ?? noOpenings);
   const tab = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
   const several = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.several ?? notSeveral);
-  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => writeSide?.(screenKey, screen, { kind: 'navigate', replace, onWritten, opens: screen !== null && !replace }) ?? false,
-    [writeSide, screenKey]);
-  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sideOpenings, setSide };
+  const setSide = useCallback((screen: PaneScreen | null, { replace, onWritten }: SideWriteOptions = {}) => {
+    if (!tabs) return false;
+    const firstId = tabs.sides()[0]?.id ?? null;
+    if (screen === null) {
+      if (firstId === null) return false;
+      return tabs.writeSide(screenKey, { do: 'close', id: firstId }, { kind: 'navigate', replace, onWritten, opens: false });
+    }
+    return tabs.writeSide(screenKey, { do: 'open', over: firstId, screen }, { kind: 'navigate', replace, onWritten, opens: !replace });
+  }, [tabs, screenKey]);
+  return tabs && { screenKey, tab, several, setSeveral: tabs.setSeveral, open: tabs.open, activate: tabs.activate, forget: tabs.forget, holdTabs: tabs.holdTabs, unsavedWork: tabs.unsavedWork, side, sides, sideOpenings, setSide };
 }
