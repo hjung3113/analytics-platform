@@ -372,7 +372,7 @@ volumes:
     labels:
       platform.release.owner: operator
   release-postgres-data:
-    name: \${STUB_LIVE_PG-${DEFAULT_PG}}
+    name: \${STUB_PG_SUFFIX:+\${RELEASE_POSTGRES_VOLUME:-}}\${STUB_PG_SUFFIX:-\${STUB_LIVE_PG-${DEFAULT_PG}}}
     labels:
       platform.release.owner: operator
 x-logging:
@@ -899,7 +899,7 @@ const printedStarts = (err) =>
     assert.match(
       err.slice(0, index),
       command.includes('--env-file <')
-        ? /RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> $/
+        ? /RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> STORAGE_S3_BUCKET=<bucket used before> $/
         : / STORAGE_S3_BUCKET=\S+ $/,
     );
     assert.ok(
@@ -2488,7 +2488,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       });
 
       test(`${svc}: no container and never-started container refuse with Way out A placeholders and closed stdin`, () => {
-        const expectedCmd = `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> docker compose -p platform-api --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait ${svc} </dev/null`;
+        const expectedCmd = `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> STORAGE_S3_BUCKET=<bucket used before> docker compose -p platform-api --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait ${svc} </dev/null`;
         const missing = go({ [`STUB_${SVC}`]: 'missing' });
         assertRefusedUntouched(missing);
         assert.match(missing.err, /nothing proves which volume holds the data/i);
@@ -2613,6 +2613,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         const r = go(env);
         assertRefusedUntouched(r);
         assert.match(r.err, /could not read which services start with postgres and minio/);
+        assert.ok(r.err.includes(`See why with: ${dcCmd(r.envFile, 'config --quiet')}`), r.err);
       }
     });
     for (const svc of ['postgres', 'minio']) {
@@ -2959,7 +2960,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assertRefusedUntouched(r);
       assert.ok(
         r.err.includes(
-          'RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> docker compose -p platform-api --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait postgres minio </dev/null',
+          'RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> STORAGE_S3_BUCKET=<bucket used before> docker compose -p platform-api --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait postgres minio </dev/null',
         ),
         r.err,
       );
@@ -3903,6 +3904,7 @@ describe('OPS-04 backup records the images that produced the data (stub docker)'
     const failed = backupRun({ ...changed, STUB_MINIO: 'unhealthy', BK_DATA_WAIT_SECONDS: '1' });
     assert.equal(failed.code, 1, failed.err);
     assert.match(failed.err, /did not become healthy within 1 s/);
+    assert.equal(failed.err.split(SHELL_NOTE).length, 2, failed.err);
     assert.ok(!failed.calls.some((c) => / stop |pg_dump/.test(c)), failed.calls.join('\n'));
   });
   test('the image ids are read before the backend is stopped', () => {
@@ -4904,9 +4906,9 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
   }
 
   const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
-  const wayBack = (pg, minio) =>
+  const wayBack = (pg, minio, bucket) =>
     new RegExp(
-      `^\\[restore\\]   ${values(pg, minio)}${COMMAND} up -d --force-recreate </dev/null$`,
+      `^\\[restore\\]   ${values(pg, minio, bucket)}${COMMAND} up -d --force-recreate </dev/null$`,
       'gm',
     );
   const SWITCH_OVER = new RegExp(
@@ -4949,30 +4951,41 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     ['set nowhere', {}, '', [DEFAULT_PG, DEFAULT_MINIO]],
   ]) {
     test(`#4712 --replace-live prints the way back to the volumes compose reports: ${name}`, () => {
-      const names = { STUB_LIVE_PG: reported[0], STUB_LIVE_MINIO: reported[1] };
+      // The live bucket is not the one of the backup: each command must name its own.
+      const names = {
+        STUB_LIVE_PG: reported[0],
+        STUB_LIVE_MINIO: reported[1],
+        STUB_LIVE_BUCKET: 'live-bucket',
+      };
       const opts = { ...live, envLines };
       const failed = restoreRun({ ...confirm, ...env, ...names, STUB_PGRESTORE_RC: '1' }, opts);
       assert.notEqual(failed.code, 0);
-      assert.equal(failed.err.match(wayBack(pg, minio))?.length, 1, failed.err);
+      assert.equal(failed.err.match(wayBack(pg, minio, 'live-bucket'))?.length, 1, failed.err);
 
       const ok = restoreRun({ ...confirm, ...env, ...names }, opts);
       assert.equal(ok.code, 0, ok.err);
-      assert.equal(ok.err.match(wayBack(pg, minio))?.length, 1, ok.err);
+      assert.equal(ok.err.match(wayBack(pg, minio, 'live-bucket'))?.length, 1, ok.err);
       const switchOver = ok.err.search(SWITCH_OVER);
       assert.notEqual(switchOver, -1, ok.err);
-      assert.ok(ok.err.search(wayBack(pg, minio)) > switchOver, 'after the switch-over command');
-
-      // Compose is asked once, about this installation, with the operator's own shell values, before the live stack stops.
-      const configs = ok.calls.filter((c) => c.endsWith(' config'));
-      assert.deepEqual(configs, [
-        `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`,
-      ]);
       assert.ok(
-        ok.calls.indexOf(configs[0]) < ok.calls.findIndex((c) => c.endsWith(' stop')),
+        ok.err.search(wayBack(pg, minio, 'live-bucket')) > switchOver,
+        'after the switch-over command',
+      );
+
+      // Compose is asked about this installation with the operator's own shell values, and once more with the names it
+      // reported, before the live stack stops.
+      const configs = ok.calls.filter((c) => c.endsWith(' config'));
+      const config = `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`;
+      assert.deepEqual(configs, [config, config]);
+      assert.ok(
+        ok.calls.lastIndexOf(config) < ok.calls.findIndex((c) => c.endsWith(' stop')),
         ok.calls.join('\n'),
       );
       const { RELEASE_POSTGRES_VOLUME = 'unset', RELEASE_MINIO_VOLUME = 'unset' } = env;
-      assert.equal(ok.configEnv, `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\n`);
+      assert.equal(
+        ok.configEnv,
+        `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\npg=${pg} minio=${minio}\n`,
+      );
       for (const r of [failed, ok]) assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
     });
   }
@@ -4999,6 +5012,21 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
     });
   }
+
+  test('a name that an override makes out of the variable: the way back could not name the live volume, so nothing is stopped (#4787)', () => {
+    const made = { RELEASE_POSTGRES_VOLUME: 'sample-pg', STUB_PG_SUFFIX: '-site' };
+    const r = restoreRun({ ...confirm, ...made }, live);
+    assert.equal(r.code, 1, r.err);
+    assert.match(r.err, /REFUSING: .* out of RELEASE_POSTGRES_VOLUME, .* Nothing was stopped/);
+    assert.equal(
+      r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
+      -1,
+      r.calls.join('\n'),
+    );
+    // A new project prints no way back: it is not refused.
+    const other = restoreRun(made);
+    assert.equal(other.code, 0, other.err);
+  });
 
   for (const [name, env, code] of [
     ['fails', { STUB_STOP_RC: '1' }, 1],

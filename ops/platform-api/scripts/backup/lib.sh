@@ -200,12 +200,9 @@ bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: t
   printf 'STORAGE_S3_BUCKET=%q ' "$3"
 }
 BK_HINT_VALUES='' # bk_data_values of the installation: in front of every printed command, which can be run in another shell and after a change of the env file
-bk_read_hint_values() { # sets BK_HINT_VALUES, once and before anything stops; refuses when a printed command could not name the data
-  local names again pg minio bucket see
-  see="$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
-  names="$(bk_data_names)" \
-    || bk_die "could not read from docker compose which volumes and which attachment bucket this installation uses (the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $see"
-  read -r pg minio bucket <<<"$names"
+bk_check_data_names() { # bk_check_data_names <what bk_data_names gave>: refuses when a command that holds these names would reach others
+  local again pg minio bucket
+  read -r pg minio bucket <<<"$1"
   # A compose file can make another name out of a variable (`name: ${RELEASE_POSTGRES_VOLUME}-x`): the resolved name in it would then give a third one.
   again="$(
     [ "$pg" = - ] || export RELEASE_POSTGRES_VOLUME="$pg"
@@ -213,8 +210,16 @@ bk_read_hint_values() { # sets BK_HINT_VALUES, once and before anything stops; r
     export STORAGE_S3_BUCKET="$bucket"
     bk_data_names
   )" || again=''
-  [ "$again" = "$names" ] \
+  [ "$again" = "$1" ] \
     || bk_die "a compose file or an override makes the name of a data volume or of the attachment bucket out of RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME or STORAGE_S3_BUCKET instead of using the value as it is, so no command could name the data of this installation. Nothing was stopped or started. Write the resolved name there, then run this again."
+}
+bk_read_hint_values() { # sets BK_HINT_VALUES, once and before anything stops; refuses when a printed command could not name the data
+  local names pg minio bucket see
+  see="$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+  names="$(bk_data_names)" \
+    || bk_die "could not read from docker compose which volumes and which attachment bucket this installation uses (the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $see"
+  bk_check_data_names "$names"
+  read -r pg minio bucket <<<"$names"
   BK_HINT_VALUES="$(bk_data_values "$pg" "$minio" "$bucket")"
 }
 bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values; more files (override, pin file) in the order given, empty ones left out
@@ -539,7 +544,7 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
       else bk_log "Data volume check for $svc: no installed $svc container; nothing proves which volume holds the data."; fi
     done
     bk_log 'Start it with the volume settings, compose file and override of the installed version, not with changed ones:'
-    bk_log "   RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> docker compose -p $(printf '%q' "$PROJECT") --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait $no_started </dev/null"
+    bk_log "   RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> STORAGE_S3_BUCKET=<bucket used before> docker compose -p $(printf '%q' "$PROJECT") --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait $no_started </dev/null"
     bk_log 'The env file, compose file and override of this run may be used only when they are unchanged since the installation.'
     bk_log 'Look at the data before running this again: a start on a wrong volume makes that volume the installed one, and this check cannot tell.'
     bk_log 'After `docker compose down`, an unnamed volume is not found again.'

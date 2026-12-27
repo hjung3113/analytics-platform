@@ -109,6 +109,7 @@ LIVE_OVERRIDE="${BK_COMPOSE_OVERRIDE:-}"
 src_names="$(bk_data_names)" || src_names='- - -'
 read -r src_pg src_minio src_bucket <<<"$src_names"
 { [ "$src_pg" != - ] && [ "$src_minio" != - ]; } || bk_die "could not read the volume names and the attachment bucket of the live stack from docker compose ($COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $(bk_dc_hint "$LIVE_OVERRIDE") config --quiet"
+[ "$IS_LIVE" -eq 0 ] || bk_check_data_names "$src_names" # only --replace-live prints a command for the live stack
 LIVE_VALUES="$(bk_data_values "$src_pg" "$src_minio" "$src_bucket")"
 BK_HINT_VALUES="$(bk_data_values "$PG_VOL" "$MINIO_VOL" "$BUCKET")" # the target: the bucket the objects are restored into
 live_dc_hint() { # live_dc_hint <pin file or empty>: the command for the live stack
