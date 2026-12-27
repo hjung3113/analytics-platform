@@ -779,3 +779,148 @@ describe('conversation from the newest staff answer', () => {
     }
   });
 });
+
+describe('exclusive display table (D1–D7) and focus hand-over (#4845)', () => {
+  it('D4: no entries while pending shows only accessible loading status and busy skeleton, never paging or empty text', () => {
+    const first = held();
+    answers = { '': first.promise };
+    const { container } = render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={true} />));
+
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('대화 불러오는 중');
+    const busyRegion = container.querySelector('[aria-busy="true"]');
+    expect(busyRegion).not.toBeNull();
+    expect(busyRegion?.contains(status)).toBe(false);
+    expect(screen.queryByRole('button', { name: '이전 항목 더보기' })).toBeNull();
+    expect(screen.queryByText('아직 대화가 없습니다.')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('D5: first-page failure with no entries shows only failure alert with retry, never empty text', async () => {
+    answers = { '': new Error('boom') };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.queryByText('아직 대화가 없습니다.')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('button', { name: '이전 항목 더보기' })).toBeNull();
+
+    answers = { '': page([entry(1, 'public_update')]) };
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(shown()).toEqual([1]));
+  });
+
+  it('D5 (next-page error) and D6: filtered-out page with more pages shows only paging control, and its error shows only alert calling fetchNextPage', async () => {
+    answers = {
+      '': page([entry(1, 'internal_comment')], 'c2'),
+      c2: new Error('boom'),
+    };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={true} />));
+
+    // D6: success, no visible public entries, more pages -> paging control only
+    await waitFor(() => expect(screen.getByRole('button', { name: '이전 항목 더보기' })).toBeInTheDocument());
+    expect(screen.queryByText('아직 대화가 없습니다.')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
+
+    // Next-page error with 0 visible entries -> D5 failure line only, retry calls fetchNextPage
+    fireEvent.click(screen.getByRole('button', { name: '이전 항목 더보기' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.queryByText('아직 대화가 없습니다.')).toBeNull();
+    expect(screen.queryByRole('button', { name: '이전 항목 더보기' })).toBeNull();
+
+    answers.c2 = page([entry(2, 'public_update')]);
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(shown()).toEqual([2]));
+  });
+
+  it('D7: no entries, success and no more pages shows only empty text', async () => {
+    answers = { '': page([]) };
+    render(withClient(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+
+    await waitFor(() => expect(screen.getByText('아직 대화가 없습니다.')).toBeInTheDocument());
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: '이전 항목 더보기' })).toBeNull();
+  });
+
+  it('hands focus to the conversation root when a focused entry, attachment link or first-page retry leaves', async () => {
+    const testClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrap = (node: React.ReactNode) => (
+      <QueryClientProvider client={testClient}>
+        <div>
+          <button type="button">외부 버튼</button>
+          {node}
+        </div>
+      </QueryClientProvider>
+    );
+    const withAttachment = {
+      ...entry(1, 'public_update'),
+      attachments: [
+        {
+          id: '55555555-5555-4555-8555-555555555555',
+          name: 'log.txt',
+          mime_type: 'text/plain',
+          size_bytes: 120,
+          uploaded_by_actor_id: '00000000-0000-4000-9000-000000000001',
+          created_at: '2026-05-01T00:00:00.000Z',
+          linked_at: '2026-05-01T00:00:00.000Z',
+        },
+      ],
+    };
+    answers = { '': page([withAttachment]) };
+    const { container, rerender } = render(wrap(<PublicTimeline vocId={VOC_ID} inline={[withAttachment]} hasMore={false} />));
+    await settled();
+    const root = container.querySelector('[tabindex="-1"]') as HTMLElement;
+
+    // 1. Focused entry leaves
+    const firstEntry = screen.getByText('1').closest('[tabindex="-1"]') as HTMLElement;
+    firstEntry.focus();
+    expect(document.activeElement).toBe(firstEntry);
+
+    const pending = held();
+    answers = { '': pending.promise };
+    await act(async () => {
+      testClient.resetQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    rerender(wrap(<PublicTimeline vocId={VOC_ID} inline={[]} hasMore={false} />));
+    expect(document.activeElement).toBe(root);
+
+    // 2. Focused attachment link leaves
+    await pending.release(page([withAttachment]));
+    await waitFor(() => expect(screen.getByRole('link', { name: /log\.txt/ })).toBeInTheDocument());
+    const attachmentLink = screen.getByRole('link', { name: /log\.txt/ });
+    attachmentLink.focus();
+    expect(document.activeElement).toBe(attachmentLink);
+
+    const pending2 = held();
+    answers = { '': pending2.promise };
+    await act(async () => {
+      void testClient.resetQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
+    expect(document.activeElement).toBe(root);
+
+    // 3. First-page retry button leaves when retrying
+    answers = { '': new Error('boom') };
+    await act(async () => {
+      testClient.resetQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument());
+    const retryBtn = screen.getByRole('button', { name: '다시 시도' });
+    retryBtn.focus();
+    const pending3 = held();
+    answers = { '': pending3.promise };
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
+    expect(document.activeElement).toBe(root);
+
+    // 4. Focus outside the conversation is not touched
+    const outside = screen.getByRole('button', { name: '외부 버튼' });
+    outside.focus();
+    await pending3.release(page([withAttachment]));
+    await waitFor(() => expect(shown()).toEqual([1]));
+    expect(document.activeElement).toBe(outside);
+    testClient.clear();
+  });
+});

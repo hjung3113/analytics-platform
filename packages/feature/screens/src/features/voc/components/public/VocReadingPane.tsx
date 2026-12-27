@@ -3,6 +3,7 @@
 // detail (conversation and reply input). A VOC that is not the actor's own is drawn from that projection alone, so no
 // reporter or operator route is requested for it. While the answer is pending, or when it is a denial, the reporter detail is never mounted.
 
+import { vocPublicQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { ApiError } from '../../../../lib/api/types';
 import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
 import type { PublicVocView } from '@ap/feature-shared';
@@ -27,7 +28,7 @@ export interface VocReadingPaneProps {
 export function VocReadingPane({ vocId, variant = 'page', actions, unavailableActions = actions }: VocReadingPaneProps): React.ReactElement {
   const client = useQueryClient();
   const query = useQuery<PublicVocView>({
-    queryKey: ['voc-public', vocId] as const,
+    queryKey: vocPublicQueryKey(vocId),
     queryFn: ({ signal }) => fetchPublicVoc(vocId, signal),
     staleTime: 30_000,
     retry: (count, err) => !isFinalAnswer(err) && count < 1,
