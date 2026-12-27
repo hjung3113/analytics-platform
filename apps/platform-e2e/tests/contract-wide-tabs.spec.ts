@@ -137,8 +137,10 @@ test('칸을 최대화하면 영역을 혼자 쓰고, Esc와 단추가 되돌리
 test('바닥 가까이 스크롤한 칸을 최대화했다 되돌려도 스크롤 자리가 돌아오고, 최대화 중 스크롤하면 그 자리가 남는다', async ({ page }) => {
   await open(page, 3, THREE);
   await loaded(card(page, 'p2'));
-  const maxBefore = await scroller(page, 'p2').evaluate(el => el.scrollHeight - el.clientHeight);
-  test.skip(maxBefore < 80, 'p2 has no scrollable overflow at this viewport');
+  const overflow = () => scroller(page, 'p2').evaluate(el => el.scrollHeight - el.clientHeight);
+  // Its content comes in parts after the first ones are drawn.
+  await expect.poll(overflow).toBeGreaterThan(80);
+  const maxBefore = await overflow();
   await scrollTo(page, 'p2', maxBefore);
   const maximize = card(page, 'p2').locator('[data-pane-maximize]');
   await maximize.click();

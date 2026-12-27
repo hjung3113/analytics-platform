@@ -88,7 +88,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   onCorner: (corner: ((pane: string) => ReactNode) | null) => void;
   onArrange: (tree: LayoutNode) => void;
   onWork: (pane: string) => void;
-  onClose: (pane: string) => void;
+  /** `onWritten` runs once the close is accepted and in the address. */
+  onClose: (pane: string, onWritten?: () => void) => void;
 }) {
   const { lang, tx } = useI18n();
   const text = TEXT[lang];
@@ -158,21 +159,17 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   }, [first, hidden, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
-  /**
-   * The pane that Delete on its tab is closing. A tab that takes the focus while the pane is still there ends it: a question that is refused
-   * gives the focus back to the tab, and one that is confirmed does not.
-   */
+  /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */
   const closing = useRef<string | null>(null);
-  const holds = (id: string | null) => id !== null && ids.includes(id);
   const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
   const drawn = useRef({ tree, first });
   // After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
   useLayoutEffect(() => {
     const gone = closing.current;
-    if (gone === null || holds(gone)) return;
+    if (gone === null || ids.includes(gone)) return;
     closing.current = null;
     if (document.activeElement !== document.body && !root.current?.contains(document.activeElement)) return;
-    const next = nearestTo(drawn.current.tree, gone).find(holds);
+    const next = nearestTo(drawn.current.tree, gone).find(id => ids.includes(id));
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
     const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);
     // The one its group shows. The closed tab can still be drawn, and selected.
@@ -185,8 +182,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     const el = root.current;
     return () => {
       const at = document.activeElement;
-      if (!(at instanceof HTMLElement) || !el?.contains(at)) return;
-      const panelId = at.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId;
+      // A question about the pane has had the focus since Delete, so its tab does not.
+      const panelId = (el?.contains(at) ? at?.closest<HTMLElement>('[data-tab-panel-id]')?.dataset.tabPanelId : closing.current) ?? undefined;
       const { tree, first } = drawn.current;
       if (panelId !== undefined) queueMicrotask(() => {
         if (!isShown() || document.activeElement !== document.body) return;
@@ -195,9 +192,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     };
   }, [isShown]);
 
-  return <div ref={root} data-pane-dock
-    onFocusCapture={() => { if (holds(closing.current)) closing.current = null; }}
-    hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
+  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',
@@ -212,8 +207,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
       onPanelDelete={id => {
         if (id === first) return;
-        closing.current = id;
-        onClose(id);
+        onClose(id, () => { closing.current = id; });
       }}
       maximizedPanelId={maximized === null ? null : idOf(maximized)} onMaximizedChange={id => { setEnlarged(id === null || id !== first ? id : MAIN_PANE); }}
       renderTab={id => {

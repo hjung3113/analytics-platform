@@ -58,9 +58,9 @@ const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = []
 function DockFailure({ shown }: { shown: boolean }) {
   const failed = useSyncExternalStore(tabDockModule.subscribe, () => tabDockModule.status().status === 'failed');
   const source = useHostPlatformSelector(({ session, revision }) => `${session.user.id}|${revision}`);
-  const [told, setTold] = useState<string | null>(null);
-  if (failed && shown && told !== source) setTold(source);
-  return failed && told === source && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
+  const [told, setTold] = useState({ source, here: false });
+  if (told.source !== source || (failed && shown && !told.here)) setTold({ source, here: failed && shown });
+  return failed && told.here && <div hidden={!shown}><ShellBoundary><ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody></ShellBoundary></div>;
 }
 
 function bindMainScrollReset(main: HTMLElement | null) {
@@ -257,7 +257,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [mainSeenIn, setMainSeenIn] = useState<string | null>(null);
   if (!mainHidden && tab !== null && mainSeenIn !== tab) setMainSeenIn(tab);
   const mainMounted = tab === null || mainSeenIn === tab || !mainHidden;
-  const closePane = (id: string) => { mainTab?.closeSide(id); };
+  const closePane = (id: string, onWritten?: () => void) => { mainTab?.closeSide(id, { onWritten }); };
   /** The maximize button of a pane, at the end of its page's head. */
   const cornerOf = (pane: string) => (docked ? panes.corner?.(pane) : null);
   const board = useBoardPresentation();

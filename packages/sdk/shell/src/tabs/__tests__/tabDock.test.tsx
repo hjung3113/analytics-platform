@@ -243,6 +243,17 @@ describe('closing a side screen', () => {
     expect(document.activeElement).toBe(tabOf('p3'));
   });
 
+  it('confirmed as well when a plain pair is left', async () => {
+    await openLayout(THREE);
+    type('p2', 'dropped');
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+    await settle();
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1']);
+    expect(document.activeElement).toBe(pane('p1'));
+  });
+
   it('a refused Delete leaves nothing behind: the close button of the card still goes to the first screen', async () => {
     await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
     type('p2', 'kept');
@@ -260,7 +271,10 @@ describe('closing a side screen', () => {
     expect(document.activeElement).toBe(pane(''));
   });
 
-  it('a refused Delete does not move the focus when another way takes the pane later', async () => {
+  it.each<[string, () => void]>([
+    ['on another tab', () => { tabOf('p0').focus(); }],
+    ['on nothing', () => { (document.activeElement as HTMLElement).blur(); }],
+  ])('a refused Delete does not move the focus %s when another way takes the pane later', async (_, place) => {
     await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
     await click(closeOf('p2'));
     await go(() => { window.history.back(); });
@@ -270,10 +284,11 @@ describe('closing a side screen', () => {
     await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
     await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /계속|머무|취소/ }));
     type('p2', '');
-    act(() => { tabOf('p0').focus(); });
+    act(() => { place(); });
+    const at = document.activeElement;
     await go(() => { window.history.forward(); });
     expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
-    expect(document.activeElement).toBe(tabOf('p0'));
+    expect(document.activeElement).toBe(at);
   });
 
   it('Delete on a dock tab in the first screen group that leaves a plain pair focuses the first screen', async () => {
