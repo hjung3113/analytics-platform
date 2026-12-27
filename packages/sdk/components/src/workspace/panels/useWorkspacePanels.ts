@@ -8,6 +8,7 @@ import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
 import { apply, settle, slotOf, unheld, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { heldEquipmentLists, narrowedHolds } from './heldConfirmation';
+import { HELD_PANEL_MESSAGES } from './messages';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelProjection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
@@ -121,10 +122,10 @@ export const refusalReason = (refusal: PanelRefusal | null | undefined): Text | 
   : refusal === 'instances' ? LIMIT_REASON : refusal === 'inputs' ? INPUTS_REASON
     : refusal === 'cycle' ? COMPONENTS_MESSAGES.panelFilterCycle : refusal === 'notReady' ? COMPONENTS_MESSAGES.panelMissingSource : COMPONENTS_MESSAGES.panelConnectionInvalid;
 const heldReason = ({ problem, hidden, action }: NonNullable<PanelProjection['unconfirmed']>): Text => {
-  if (problem === 'checking') return COMPONENTS_MESSAGES.workspacePanelSaveBlockedChecking;
-  if (hidden) return COMPONENTS_MESSAGES.workspacePanelSaveBlockedHidden;
-  if (problem === 'unconfirmed') return action === 'keepConfirmed' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedKeepable : COMPONENTS_MESSAGES.workspacePanelSaveBlockedUnconfirmed;
-  return action === 'retry' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedCheckFailed : COMPONENTS_MESSAGES.workspacePanelSaveBlockedCheckRefused;
+  if (problem === 'checking') return HELD_PANEL_MESSAGES.workspacePanelSaveBlockedChecking;
+  if (hidden) return HELD_PANEL_MESSAGES.workspacePanelSaveBlockedHidden;
+  if (problem === 'unconfirmed') return action === 'keepConfirmed' ? HELD_PANEL_MESSAGES.workspacePanelSaveBlockedKeepable : HELD_PANEL_MESSAGES.workspacePanelSaveBlockedUnconfirmed;
+  return action === 'retry' ? HELD_PANEL_MESSAGES.workspacePanelSaveBlockedCheckFailed : HELD_PANEL_MESSAGES.workspacePanelSaveBlockedCheckRefused;
 };
 const noFacts = () => ({ facts: undefined, status: {} });
 

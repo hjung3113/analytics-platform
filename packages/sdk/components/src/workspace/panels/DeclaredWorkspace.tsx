@@ -17,6 +17,7 @@ import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
 import { PanelChecking } from './PanelChecking';
 import { PanelRecoveryButton, PanelRecoveryFocus } from './PanelRecovery';
+import { HELD_PANEL_MESSAGES } from './messages';
 import type { PanelRules, PanelSlotRules } from './model';
 import { readsPage, type OpenPanel } from './projection';
 import { useWorkspacePanels, type WorkspacePanels, type WorkspacePanelsStepOptions } from './useWorkspacePanels';
@@ -197,6 +198,7 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   const { rules } = panels;
   const { tx } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
+  const heldText = useMessages(HELD_PANEL_MESSAGES);
   const platform = usePlatform();
   const { can, route, registry } = platform;
   const selectionLabel = useAnalysisSelectionLabels(platform);
@@ -218,9 +220,9 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   };
   /** Why the SDK does not draw a declared panel, named `title` on screen. */
   const problemSentence = ({ panel, problem, followable, instance: { inputs } }: OpenPanel, title: string) => {
-    if (problem === 'checking') return m('workspacePanelHeldChecking');
-    if (problem === 'unconfirmed') return m('workspacePanelHeldUnconfirmed');
-    if (problem === 'checkFailed') return m('workspacePanelHeldCheckFailed');
+    if (problem === 'checking') return heldText('workspacePanelHeldChecking');
+    if (problem === 'unconfirmed') return heldText('workspacePanelHeldUnconfirmed');
+    if (problem === 'checkFailed') return heldText('workspacePanelHeldCheckFailed');
     if (problem === 'overflow') return m('workspacePanelPairFull', { max: rules.panels.find(({ key }) => key === panel)?.room ?? 1 });
     if (problem !== 'unreadable') return m('svReasonStalePageKey', { key: title });
     // One panel that cannot be read has no mode to change; the stand-in of a graph nobody could read does.
@@ -230,10 +232,10 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   };
   const problemAction = ({ slot, confirmAction }: OpenPanel): ReactNode => {
     if (confirmAction === 'retry') {
-      return <PanelRecoveryButton onClick={() => panels.retryConfirm()}>{m('workspacePanelRetryConfirm')}</PanelRecoveryButton>;
+      return <PanelRecoveryButton onClick={() => panels.retryConfirm()}>{heldText('workspacePanelRetryConfirm')}</PanelRecoveryButton>;
     }
     if (confirmAction === 'keepConfirmed') {
-      return <PanelRecoveryButton onClick={() => panels.keepConfirmed(slot)}>{m('workspacePanelKeepConfirmed')}</PanelRecoveryButton>;
+      return <PanelRecoveryButton onClick={() => panels.keepConfirmed(slot)}>{heldText('workspacePanelKeepConfirmed')}</PanelRecoveryButton>;
     }
     return undefined;
   };

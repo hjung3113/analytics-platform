@@ -1,6 +1,6 @@
 import { isAnswered, type AnalysisSelection, type ApiResponse, type Text } from '@ap/contracts';
 import { formatText, type QueryState } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILTER_MESSAGES } from './messages';
 
 export type AnalysisSelectionFilter =
   | { kind: 'waiting' }
@@ -32,6 +32,6 @@ export function getAnalysisSelectionFilterBadge<T>(
   if (outcome === 'empty') count = 0;
   else if (data !== null) count = countPopulation(data);
   if (count === undefined) return undefined;
-  const message = COMPONENTS_MESSAGES.analysisSelectionFiltered;
+  const message = FILTER_MESSAGES.analysisSelectionFiltered;
   return { count, description: { ko: formatText(message, 'ko', { count }), en: formatText(message, 'en', { count }) } };
 }
