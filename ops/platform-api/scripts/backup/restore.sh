@@ -278,6 +278,7 @@ free_port() {
   return 1
 }
 export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
+export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file
 BACKEND_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
 export BACKEND_PORT BACKEND_BIND=127.0.0.1
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"

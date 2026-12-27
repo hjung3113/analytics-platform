@@ -422,6 +422,9 @@ on_exit() {
   local rc=$? failed_late=0
   trap '' INT TERM HUP
   trap - EXIT
+  # A message that cannot be written (a full disk, a reader that has gone) must not skip the lock release.
+  trap '' PIPE XFSZ
+  set +e
   exec 2>&9 # a signal can end a function call that runs with 2>/dev/null, and this would then print into it
   # Decided before the cleanup below removes .new-<ts>: already gone here means the mv happened (a signal can skip its assignment).
   [ -z "$PINS_PRE" ] || [ -e "$PINS_NEW" ] || PINS_SWAPPED=1

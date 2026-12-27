@@ -497,6 +497,7 @@ function writeStub(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
+case "$*" in *"\${STUB_FILL_ON:-@@none@@}"*) head -c 2000000 /dev/zero 2>/dev/null >>"\$STUB_FULL_LOG" ;; esac
 # Two calls of one pipe run at the same time. bash writes each line on its own, so a call with line breaks goes through cat, which appends it at once.
 case "$*" in
   *$'\\n'*) printf '%s\\n' "$*" >"${logFile}.$$"; cat "${logFile}.$$" >>"${logFile}"
@@ -764,6 +765,7 @@ case "$*" in
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
 *" --entrypoint sh backend -c "*)
+  [ -z "\${STUB_MENU_CHECK_SIGNAL:-}" ] || { kill -s "\$STUB_MENU_CHECK_SIGNAL" "\$PPID"; exit 137; }
   prev=''; for arg in "$@"; do [ "\$prev" != -f ] || last="\$arg"; prev="\$arg"; done
   cat "\$last" >"${logFile}.check"
   [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
@@ -855,13 +857,13 @@ case "$*" in
   # A name whose tag moved after the ids were read has the journal of another image.
   if [ -n "\${STUB_TAG_MOVES:-}" ]; then case "\$5" in sha256:*|*:pre-*) ;; *) printf 'x1  0000_a.sql\\nx2  0001_b.sql\\nx3  0002_c.sql\\n'; exit 0 ;; esac; fi
   printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
-*"ps -a -q --filter name=^/"*-volcheck-*)
+*"ps -a -q --filter name=^/"*-volcheck-* | *"ps -a -q --filter name=^/"*-menucheck-*)
   [ -z "\${STUB_VOLCHECK_PS_RC:-}" ] || exit "\$STUB_VOLCHECK_PS_RC"
   [ -z "\${STUB_VOLCHECK_STILL_LISTED:-}" ] || echo cid-volcheck
   exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop platform-api-"*) shift; printf '%s\\n' "$@" >>"${logFile}.stopped"; exit 0 ;;
-"rm -fv "*-volcheck-*) # docker can finish creating the container after its client was killed: the first try finds nothing
+"rm -fv "*-volcheck-* | "rm -fv "*-menucheck-*) # docker can finish creating the container after its client was killed: the first try finds nothing
   if [ -n "\${STUB_VOLCHECK_RM_RC:-}" ]; then exit "\$STUB_VOLCHECK_RM_RC"; fi
   if [ -n "\${STUB_VOLCHECK_RM_EMPTY:-}" ]; then exit 0; fi
   if [ -e "${logFile}.late" ]; then echo "\$3"; else : >"${logFile}.late"; fi; exit 0 ;;
@@ -3080,6 +3082,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.deepEqual(argv.slice(argv.indexOf('run'), -1), [
       'run',
       '--rm',
+      '--name',
+      argv[argv.indexOf('--name') + 1],
       '-T',
       '--no-deps',
       '--entrypoint',
@@ -3123,6 +3127,21 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.ok(!(r.out + r.err + r.log).includes(SECRET));
     assertNothingTouched(r);
   });
+
+  for (const [sig, code] of [
+    ['TERM', 143],
+    ['INT', 130],
+  ])
+    test(`${sig} during the menu check: its container is removed by name, or named (#4896)`, () => {
+      const r = go({ STUB_MENU_CHECK_SIGNAL: sig });
+      assert.equal(r.code, code, r.err);
+      const argv = checkArgv(r);
+      const name = argv[argv.indexOf('--name') + 1];
+      assert.match(name, /^platform-api-menucheck-\d+-\d+-\d+$/);
+      assert.equal(r.calls.at(-1), `rm -fv ${name}`);
+      const kept = go({ STUB_MENU_CHECK_SIGNAL: sig, STUB_VOLCHECK_RM_RC: '1' });
+      assert.match(kept.err, /remove it with: docker rm -fv platform-api-menucheck-\d+-\d+-\d+$/m);
+    });
 
   test('the check gets the id of the target image last, also over an override that names another image', () => {
     const override = join(tmp(), 'override.yml');
@@ -3481,6 +3500,8 @@ case "$*" in "compose "*" -p "*)
   printf '%s %s\\n' "$pins" "$*" >>"\${STUB_CAPTURE_DIR:?}/compose-calls" ;;
 esac
 ${MISSING_FILE_STUB}
+case "$*" in *"run --rm --no-deps minio-bootstrap" | *" up -d --force-recreate --no-deps backend")
+  echo "\${!#} \${STORAGE_S3_BUCKET-unset}" >>"\${STUB_CAPTURE_DIR:?}/buckets" ;; esac
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo "stop held"; else echo "stop free"; fi >>"\${STUB_LOCK_LOG:?}"; fi ;; esac
 ${CONFIG_STUB}
 case "$*" in *"\${STUB_TERM_ON:-@@none@@}") kill -TERM "\$PPID" ;; esac
@@ -3689,6 +3710,56 @@ function backupRun(
   });
   return { ...r, root, calls: readCalls(log) };
 }
+
+// A disk that is full from one docker call on: the size limit of a file stands in for it, and every later message fails.
+describe('messages that cannot be written (stub docker)', () => {
+  for (const [script, path, args] of [
+    ['backup.sh', BACKUP, []],
+    ['upgrade.sh', UPGRADE, ['local']],
+  ])
+    for (const [at, env, restarts] of [
+      ['before the stop', { STUB_FILL_ON: '{{.State.Status}}', STUB_MINIO: 'unhealthy' }, false],
+      ['after the stop of the backend', { STUB_FILL_ON: ' stop backend' }, script === 'backup.sh'],
+    ])
+      test(`${script}: messages that cannot be written ${at}: exit 1, and the lock is released (#4896)`, () => {
+        const bin = tmp();
+        const log = join(tmp(), 'calls.log');
+        writeStub(bin, log);
+        const envFile = join(tmp(), 'env');
+        writeFileSync(
+          envFile,
+          'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+        );
+        const maint = tmp();
+        const full = join(tmp(), 'stderr.log');
+        const setup = join(tmp(), 'setup.sh');
+        writeFileSync(
+          setup,
+          `unset BASH_ENV\ntrap '' XFSZ\nulimit -c 0 -f 1024\nexec 2>>'${full}'\n`,
+        );
+        const r = run('bash', [path, ...args, '--env-file', envFile, '--compose-file', COMPOSE], {
+          PATH: `${bin}:${process.env.PATH}`,
+          BACKUP_ROOT: tmp(),
+          BACKUP_MAINTENANCE_DIR: maint,
+          BK_DATA_WAIT_SECONDS: '1',
+          BASH_ENV: setup,
+          STUB_FULL_LOG: full,
+          ...env,
+        });
+        const calls = readCalls(log);
+        assert.ok(
+          calls.some((c) => c.includes(env.STUB_FILL_ON)),
+          calls.join('\n'),
+        );
+        assert.equal(r.code, 1, calls.join('\n'));
+        assert.deepEqual(readdirSync(maint), [], 'lock released');
+        if (restarts)
+          assert.ok(
+            calls.some((c) => c === 'start platform-api-backend-1'),
+            calls.join('\n'),
+          );
+      });
+});
 
 test('restore creates every extension the database bootstrap creates, because pg_restore skips extension entries', () => {
   const init = readFileSync(join(OPS, 'scripts/db/init.sql'), 'utf8');
@@ -4717,6 +4788,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       envFile,
       compose,
       configEnv: read('config.log'),
+      buckets: read('buckets').trimEnd().split('\n'),
       dc: `docker compose -p ${project} --env-file ${envFile} -f ${compose}`,
       targetCalls: composeCalls.some((c) => / up -d/.test(c)) ? targetCalls : [],
       pinFile,
@@ -5026,6 +5098,17 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     // A new project prints no way back: it is not refused.
     const other = restoreRun(made);
     assert.equal(other.code, 0, other.err);
+  });
+
+  test('the storage account and the backend of the check use the bucket of the backup, whatever the environment names (#4896)', () => {
+    for (const env of [{}, { STORAGE_S3_BUCKET: 'other-bucket' }]) {
+      const r = restoreRun(env, { envLines: 'STORAGE_S3_BUCKET=file-bucket\n' });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(r.buckets, [
+        'minio-bootstrap platform-attachments',
+        'backend platform-attachments',
+      ]);
+    }
   });
 
   for (const [name, env, code] of [

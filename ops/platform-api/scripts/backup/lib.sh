@@ -334,9 +334,11 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
     return 1
   fi
   # shellcheck disable=SC2016  # the container's shell expands these
-  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm -T --no-deps --entrypoint sh backend -c \
+  bk_volcheck_name menucheck
+  COMPOSE_REMOVE_ORPHANS=false bk_dc --progress quiet run --rm --name "$BK_VOLCHECK_CTR" -T --no-deps --entrypoint sh backend -c \
     '[ -n "${MENU_DECLARATIONS_FILE:-}" ] || exit 0; exec node /app/dist/cli/menu-declarations-check.js "$MENU_DECLARATIONS_FILE" "${MENU_DECLARATIONS_SNAPSHOT_FILE:-}"' \
     </dev/null >&2 || rc=$?
+  [ "$rc" -ne 0 ] || BK_VOLCHECK_CTR=''
   case "$rc" in
     0) return 0 ;;
     3) bk_log "the target backend image refuses this menu bundle and snapshot and would not start with them (its message is above). When it refuses the snapshot, rebuild and stage the snapshot of the target release (MENU_DECLARATIONS_SNAPSHOT_FILE)." ;;
@@ -357,7 +359,9 @@ bk_mount_desc() {
 }
 BK_VOLCHECK_CTR='' # the check container running now; TERM leaves a one-off container running even with --rm
 BK_VOLCHECK_N=0
-bk_volcheck_name() { BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-volcheck-$$-$RANDOM$RANDOM-$BK_VOLCHECK_N"; } # random: a process id can come back, and cleanup removes by this name
+bk_volcheck_name() { # bk_volcheck_name [word]: names the check container about to run
+  BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-${1:-volcheck}-$$-$RANDOM$RANDOM-$BK_VOLCHECK_N" # random: a process id can come back, and cleanup removes by this name
+}
 bk_volcheck_cleanup() { # bk_volcheck_cleanup [exit-code]: removes a check container that may still exist; never changes exit code
   local rc="${1:-0}" max=1 try=1 removed=0 out listed
   [ -n "$BK_VOLCHECK_CTR" ] || return 0

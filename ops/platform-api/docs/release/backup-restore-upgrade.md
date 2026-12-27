@@ -425,11 +425,12 @@ No down migrations exist. The script never runs a fixture seed or `bootstrap`.
 
 ### Names in the printed commands
 
-Before step 0 the script asks Compose once for the two volume names and the attachment bucket as it resolves them from the shell, the env file,
+Before step 0 the script asks Compose for the two volume names and the attachment bucket as it resolves them from the shell, the env file,
 the compose file and the override. Every command it prints for the installation starts with these three (without a volume that no service uses),
 so it reaches the same data in another shell and after a change of the env file; `backup.sh` and `restore.sh` do the same. When a name cannot be
-read, or a compose file makes another name out of one of the three variables (`name: ${RELEASE_POSTGRES_VOLUME}-x`), the script refuses before it stops anything
-(`restore.sh` only with `--replace-live`, because only then it prints a command for the running installation).
+read, each of the three scripts refuses before it stops anything, `restore.sh` also for a new project. Then it asks once more with these names given: when a compose file
+makes another name out of one of the three variables (`name: ${RELEASE_POSTGRES_VOLUME}-x`), it refuses as well. `restore.sh` asks this second time only with
+`--replace-live`, because only then it prints a command for the running installation.
 **Any other value that you gave only in the shell (a password, a port) must be given again when you run a printed command in another shell.**
 
 ### The backend was not running when the script started

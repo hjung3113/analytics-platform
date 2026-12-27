@@ -104,6 +104,9 @@ cleanup() {
   # between commands, so an interrupt waits for the active docker call and this cleanup then restarts and releases.
   trap '' INT TERM HUP
   trap - EXIT
+  # A message that cannot be written (a full disk, a reader that has gone) must not skip the restart or the lock release.
+  trap '' PIPE XFSZ
+  set +e
   { [ "$rc" -eq 0 ] || [ "$NOTE_DUE" -eq 0 ]; } || bk_shell_note
   restart_backend
   bk_lock_release
