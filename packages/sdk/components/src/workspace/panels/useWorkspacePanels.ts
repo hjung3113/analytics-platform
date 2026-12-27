@@ -6,7 +6,7 @@ import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
-import { apply, settle, slotOf, unheld, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { apply, resumePanelWork, settle, slotOf, unheld, unsavedOf, type Entries, type KeptPanelWork, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { heldEquipmentLists, narrowedHolds } from './heldConfirmation';
 import { HELD_PANEL_MESSAGES } from './messages';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelProjection, type PanelSettings } from './projection';
@@ -159,8 +159,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   // The one refused edit everything below reads: the menu's own, or the draft its settings drawer reports.
   const refusedEdit = saveBlocked ?? draftReason;
   // Tab memory decides what comes back after a tab switch or renewal. `settle` applies the current address to those panels.
-  const work = useTabWork<PanelState>();
-  const [held, setHeld] = useState<Held>(() => ({ panels: work?.left ?? null, at: '', turn: {}, focus: null }));
+  const work = useTabWork<KeptPanelWork>();
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
@@ -171,6 +170,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     owner: JSON.stringify(work ? [session.user.id, global.scopeId] : [session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
+  const [held, setHeld] = useState<Held>(() => ({
+    panels: work?.left ? resumePanelWork(rules, work.left, base) : null, at: '', turn: {}, focus: null,
+  }));
   const first = settle(rules, held.panels, base);
   const shown = project(rules, first, base).open;
   const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
@@ -244,10 +246,11 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const keepWork = (kept: PanelState, at: PanelNow, fromLateSave = false): boolean => {
     if (!work) return false;
     const level = unsavedOf(rules, kept, at, false);
-    if (level !== 'costly') return work.keep(kept, false, undefined, fromLateSave || level === 'easy');
-    const settledState = kept.settled ? kept : { ...kept, settled: { query: at.query, depth: at.depth } };
+    const { reveal: _reveal, ...value } = kept;
+    if (level !== 'costly') return work.keep(value, false, undefined, fromLateSave || level === 'easy');
     const herePageKey = pageKeyRef.current;
     const losesOn = (next: PanelNow) => {
+      const settledState = resumePanelWork(rules, { ...value, settled: value.settled ?? { query: at.query, depth: at.depth } }, at);
       const after = settle(rules, settledState, next);
       const afterById = new Map(after.entries.map(entry => [entry.instance.id, entry] as const));
       const dropped = settledState.entries.filter(before => {
@@ -256,7 +259,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       });
       return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
     };
-    return work.keep(kept, true, destination => {
+    return work.keep(value, true, destination => {
       if (destination === null) {
         return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: OTHER_STEP }));
       }

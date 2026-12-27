@@ -684,7 +684,8 @@ function useSavedViewController(
     if (isCurrentGeneration()) changes?.publish();
   }, [changes, isCurrentGeneration]);
   const hasTabs = app?.internal.mainTabs === true;
-  // A save (overwrite or save-as) sent before a renewal of the same user's session still updates the renewed screen's list in a `mainTabs` host (#4746).
+  // A same-user save receipt can ask current readers in a mainTabs host to refresh (#4746).
+  // The readers own list admission and selection; no entry from the receipt is published here.
   const publishSaveChange = useCallback(() => {
     if (isCurrentGeneration() || (hasTabs && !records.ended)) changes?.publish();
   }, [changes, isCurrentGeneration, hasTabs, records]);
@@ -840,16 +841,26 @@ function useSavedViewController(
     intent.current += 1;
     deliverSelection({ kind: 'clear' });
   }, [deliverSelection]);
+  const readPanels = useCallback(() => {
+    const slot = panelSlots?.captureSlot(PANELS_SLOT, PANELS_SLOT);
+    return { value: slot?.value, lifetime: slot?.lifetime, unsaved: panelSlots?.unsaved(PANELS_SLOT) ?? null };
+  }, [panelSlots]);
+  type PanelSnapshot = ReturnType<typeof readPanels>;
   /** Takes the panels and open table edits as they are now; the answer says whether something there became work since, by a change or because its view changed or went, and would be lost (#4638, #4826). */
-  const watchPanels = useCallback(() => {
-    const read = () => JSON.stringify(panelSlots?.captureSlot(PANELS_SLOT, PANELS_SLOT).value);
-    const before = read(), clean = (panelSlots?.unsaved(PANELS_SLOT) ?? null) === null;
+  const watchPanels = useCallback((kept?: PanelSnapshot) => {
+    const at = readPanels(), before = JSON.stringify(at.value);
     const openingAt = paneId === null
       ? records.openings.forScreen(place, { scopeId: live.current.currentScope, revision: live.current.sessionGen, viewId: live.current.selectedId })
       : null;
     const editsBefore = openingAt?.edits ?? null;
     return () => {
-      if ((panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null && (clean || read() !== before)) return true;
+      const panels = readPanels();
+      if (panels.unsaved !== null) {
+        // A returning lifetime can hold edits made after it came back.
+        if (kept?.lifetime !== undefined && panels.lifetime === kept.lifetime) {
+          if (kept.unsaved === null || !jsonEqual(kept.value, panels.value)) return true;
+        } else if (at.unsaved === null || JSON.stringify(panels.value) !== before) return true;
+      }
       if (paneId === null && openingAt !== null) {
         const now = records.openings.forScreen(place, { scopeId: live.current.currentScope, revision: live.current.sessionGen, viewId: live.current.selectedId });
         if (now !== null && openingKey(now) === openingKey(openingAt) && Object.entries(now.edits).some(([k, v]) => !editsBefore || !Object.hasOwn(editsBefore, k) || !jsonEqual(v, editsBefore[k]))) {
@@ -858,17 +869,28 @@ function useSavedViewController(
       }
       return false;
     };
-  }, [panelSlots, paneId, records, place]);
+  }, [readPanels, paneId, records, place]);
   /**
    * The last renewal of this screen's session, and what was made on the panels it started again (#4733). The view hands its own out by itself only over
    * panels nobody made since, as a pick does, and that is judged once: afterwards only the user opens it. Another Scope or entry is not a renewal.
    */
-  const renewal = useRef<{ entry: object; scope: string | null; revision: number; overtaken: (() => boolean) | null; stays: boolean | null }>(null);
+  const renewal = useRef<{ entry: object; scope: string | null; revision: number; panels: PanelSnapshot | undefined; overtaken: (() => boolean) | null; stays: boolean | null }>(null);
   useEffect(() => {
     const last = renewal.current, sameScreen = last?.entry === entryGen && last.scope === currentScope;
-    if (sameScreen && last.revision === revision) return;
-    renewal.current = { entry: entryGen, scope: currentScope, revision, overtaken: sameScreen ? watchPanels() : null, stays: null };
-  }, [entryGen, currentScope, revision, watchPanels]);
+    const snapshot = readPanels();
+    const present = snapshot.lifetime !== undefined;
+    if (sameScreen && last.revision === revision) {
+      if (present) last.panels = snapshot;
+      return;
+    }
+    // A Scope recheck can unmount the body before the renewed list arrives. The
+    // same arrangement returning after admission is still eligible for reentry.
+    renewal.current = {
+      entry: entryGen, scope: currentScope, revision,
+      panels: present ? snapshot : sameScreen ? last.panels : undefined,
+      overtaken: sameScreen ? watchPanels(tab.id && !present ? last.panels : undefined) : null, stays: null,
+    };
+  }, [entryGen, currentScope, revision, panelRevision, readPanels, watchPanels, tab.id]);
   const reopens = useCallback(() => {
     const { current } = renewal;
     if (!current?.overtaken) return true;

@@ -135,6 +135,8 @@ export interface PanelState {
   /** The user's panels a drill or a query closed, whose place in the layout on screen goes. Empty once another layout is on screen. */
   readonly dropped: { readonly ids: readonly string[]; readonly seq: number };
 }
+export type KeptPanelWork = Omit<PanelState, 'reveal'>;
+
 export type PanelEvent =
   /** `pin` also writes the panel's pin, in the same address change. */
   | { readonly kind: 'add'; readonly panel: string; readonly mode?: 'follow'; readonly pin?: boolean }
@@ -447,9 +449,18 @@ function keepEntries(rules: PanelSlotRules, entries: Entries, keep: Keep, now: P
 }
 const slotsOf = (rules: PanelSlotRules, entries: Entries) => entries.filter(entry => !isRecord(rules, entry)).map(({ instance }) => slotOf(rules, instance));
 
+const ownAddressPanels = (rules: PanelSlotRules) => rules.panels.filter(({ address }) => address && address.inherits === undefined);
+const addressItems = (panels: PanelSlotRules['panels'], now: PanelNow) =>
+  Object.fromEntries(panels.map(panel => [panel.key, itemOf(panel, now.page)]));
+
+/** A remount already shows its address. Only subsequent changes ask to bring a panel forward. */
+export function resumePanelWork(rules: PanelSlotRules, work: KeptPanelWork, now: PanelNow): PanelState {
+  return { ...work, reveal: { seq: 0, queue: [], items: addressItems(ownAddressPanels(rules), now) } };
+}
+
 function settleReveal(rules: PanelSlotRules, { reveal, entries }: PanelState, now: PanelNow): PanelState['reveal'] {
-  const own = rules.panels.filter(({ address }) => address && address.inherits === undefined);
-  const items = Object.fromEntries(own.map(panel => [panel.key, itemOf(panel, now.page)]));
+  const own = ownAddressPanels(rules);
+  const items = addressItems(own, now);
   const moved = own.filter(({ key }) => items[key] !== (reveal.items[key] ?? null));
   const arrived = moved.find(panel => items[panel.key] !== null && !isRole(panel, now.depth));
   if (arrived) return { seq: reveal.seq + 1, queue: slotsOf(rules, familyOf(rules, entries, arrived)).slice(0, 1).map(slot => ({ slot })), items };
