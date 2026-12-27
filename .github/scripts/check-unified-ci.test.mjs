@@ -803,14 +803,18 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 
 // The test files a gate stage really runs: bash runs the stage with a `step` that only records its arguments, so comments, quotes
 // and continued lines are read as bash reads them. Then as node reads them: options end at the first file, and without --test
-// before it only that file runs; the others are its arguments.
+// before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
+// NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
+const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
 function stageTestFiles(body) {
-  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.' },
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '' },
   });
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
     const first = args.findIndex((arg) => !arg.startsWith('-'));
+    const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
+    assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
     if (first < 0) return [];
     return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
   }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
@@ -819,7 +823,7 @@ function stageTestFiles(body) {
 test('a test file that a stage names without running it does not count as listed', () => {
   for (const [body, runs] of [
     ['step node --test --test-concurrency="$(echo 4)" "$FEATURE_OPS/a.test.mjs" \\\n  "b.test.mjs"', ['ops/platform-api/a.test.mjs', 'b.test.mjs']],
-    [`step node --test --test-name-pattern='.*|phase #1' a.test.mjs`, ['a.test.mjs']],
+    [`step node --test 'a #1.test.mjs' b.test.mjs`, ['a #1.test.mjs', 'b.test.mjs']],
     ['step node --test a.test.mjs # b.test.mjs', ['a.test.mjs']],
     ['step node --test a.test.mjs;# a.test.mjs b.test.mjs', ['a.test.mjs']],
     ['step node --test a.test.mjs # \\\n#  b.test.mjs', ['a.test.mjs']],
@@ -827,6 +831,12 @@ test('a test file that a stage names without running it does not count as listed
     ['step node a.test.mjs b.test.mjs', ['a.test.mjs']],
     ['step node a.test.mjs b.test.mjs --test', ['a.test.mjs']],
   ]) assert.deepEqual(stageTestFiles(body), runs, body);
+  for (const body of [
+    'step node --test --test-shard=1/2 a.test.mjs b.test.mjs',
+    'step node --test --test-name-pattern=x a.test.mjs',
+    'step node --test-concurrency 1 --test a.test.mjs',
+    'NODE_OPTIONS=--test-shard=1/2 step node --test a.test.mjs b.test.mjs',
+  ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
 });
 
 // New focused Node tests must enter static-extra even though these packages have no test script.
