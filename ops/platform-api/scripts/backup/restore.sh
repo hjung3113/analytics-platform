@@ -7,8 +7,7 @@
 #
 # The target gets NEW volumes `<project>_postgres` and `<project>_minio` (the compose file pins volume names through
 # RELEASE_POSTGRES_VOLUME / RELEASE_MINIO_VOLUME, so a different project name alone would not isolate them). The script
-# refuses before any start or write if either name equals a source/live volume or already exists, or if the compose file fixes
-# the place of one (`device` in `driver_opts`) and RESTORE_FIXED_DEVICE_OK=1 does not say that this place is free. It never touches the
+# refuses before any start or write if either name equals a source/live volume or already exists. It never touches the
 # live volumes: --replace-live (only for the live/source project name, with RESTORE_CONFIRM=<project>) just stops the live
 # containers first, because the target uses the same project name; the live volumes stay as the rollback.
 #
@@ -37,7 +36,7 @@
 # pin file); the switch-over start uses the operator's real settings. A missing backend/migrate/web image is always refused.
 # Every restore holds the target project's maintenance lock from before the first file is written to the end.
 #
-# Environment: RESTORE_CONFIRM, RESTORE_LIVE_PROJECT (default platform-api), RESTORE_IMAGE_MISMATCH_OK, RESTORE_FIXED_DEVICE_OK, BACKUP_MC_IMAGE,
+# Environment: RESTORE_CONFIRM, RESTORE_LIVE_PROJECT (default platform-api), RESTORE_IMAGE_MISMATCH_OK, BACKUP_MC_IMAGE,
 # BACKUP_BACKEND_IMAGE / BACKUP_MIGRATE_IMAGE / BACKUP_WEB_IMAGE (default platform-release-{backend,migrate,web}:local),
 # STORAGE_S3_BUCKET.
 
@@ -276,7 +275,6 @@ free_port() {
 # A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume. Asked
 # for both starts of the target, each with its own files and port: the switch-over, then the verification.
 BK_COMPOSE_OVERRIDE='' bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
-BK_COMPOSE_OVERRIDE='' bk_check_fixed_devices "$PG_VOL" "$MINIO_VOL" # once: a value can change with the port, that there is a `device` cannot
 CHECK_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
 BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1 bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
 if [ "$IS_LIVE" -eq 1 ]; then

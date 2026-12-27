@@ -180,13 +180,6 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 # they are. That holds secrets: it goes through this pipe only, and its errors, which can quote a line of the env file, are not shown.
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
-# A value as `docker compose config` prints it: only quotes on both sides are YAML, one at the end alone is part of the value.
-BK_AWK_SCALAR='function scalar(s) {
-    if (s ~ /^".*"$/) return substr(s, 2, length(s) - 2)
-    if (s ~ /^\047.*\047$/) { s = substr(s, 2, length(s) - 2); gsub(/\047\047/, "\047", s) }
-    return s
-  }
-  '
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
   # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
   # the data must go into the two volumes: each is the only writable volume or bind mount of its service, and the
@@ -194,7 +187,12 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
   # A path that is not written plainly (`..`, `//`, an escape, a quote, no leading /) is refused, not guessed.
   local names account services=()
   [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
-  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" "$BK_AWK_SCALAR"'
+  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
+    function scalar(s) { # only quotes on both sides are YAML; one at the end alone is part of the value
+      if (s ~ /^".*"$/) return substr(s, 2, length(s) - 2)
+      if (s ~ /^\047.*\047$/) { s = substr(s, 2, length(s) - 2); gsub(/\047\047/, "\047", s) }
+      return s
+    }
     function trim(s) { if (s != "/" && s !~ /\/\/$/) sub(/\/$/, "", s); return s } # one / at the end; a second one stays for unclear()
     function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return trim(scalar(line)) } # all of it: a path can hold a blank
     function unclear(path) { return path !~ /^\// || path ~ /\/\.\.?(\/|$)|\/\/|["\047\\]/ }
@@ -261,31 +259,6 @@ bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volum
   )" || got=''
   [ "$got" = "$1 $2 $3" ] \
     || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio on \`release-postgres-data\` and \`release-minio-data\`, without another writable mount or volumes_from, then run this again."
-}
-# A compose file can fix a data volume to one place (`device` in `driver_opts`: a folder, a share, a disk). A new volume name is then no
-# new place, and whether that place is in use cannot be seen from here for sure. So it is not guessed: the operator says it (#4914).
-bk_fixed_devices() { # bk_fixed_devices: "<volume> -> <device>" of each data volume of the target with one; 1 when the settings cannot be read
-  bk_dc config postgres minio minio-bootstrap backend 2>/dev/null | awk "$BK_AWK_SCALAR"'
-    /^[^ ]/ { top = $1 }
-    /^  [^ ]/ { volume = $1 }
-    /^    [^ ]/ { part = $1 }
-    top != "volumes:" || volume !~ /^release-(postgres|minio)-data:$/ { next }
-    /^    name: / { read++ }
-    part == "driver_opts:" && sub(/^      device: */, "") { print substr(volume, 1, length(volume) - 1) " -> " scalar($0) }
-    END { exit read != 2 }'
-}
-bk_check_fixed_devices() { # bk_check_fixed_devices <postgres volume> <minio volume>: refuses a fixed place, unless RESTORE_FIXED_DEVICE_OK=1
-  local fixed
-  fixed="$(
-    export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2"
-    bk_fixed_devices
-  )" || bk_die "could not read from docker compose the settings of the volumes \`release-postgres-data\` and \`release-minio-data\` of the target. Nothing was stopped or started."
-  [ -n "$fixed" ] || return 0
-  [ "${RESTORE_FIXED_DEVICE_OK:-}" = 1 ] || bk_die "the compose file fixes the place of a data volume of the target with \`device\` in its \`driver_opts\`, so the new volume name does not separate it from data that is already there:
-$fixed
-Nothing was stopped or started. Look at each place: it must be empty, and neither this installation nor another one may use it. If so, set RESTORE_FIXED_DEVICE_OK=1 and run this again. If not, give the target a copy of the compose file (--compose-file) that names an empty place."
-  bk_log "RESTORE_FIXED_DEVICE_OK=1: the restore writes into the places that the compose file fixes, taken as empty:
-$fixed"
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"

@@ -25,7 +25,6 @@ import {
   SHELL_NOTE,
   assertComposeRefused,
   bash,
-  lib,
   makeBackup,
   readCalls,
   run,
@@ -1000,61 +999,6 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         );
       }
     });
-
-  const stopsOrStarts = (r) => r.calls.filter((c) => c.endsWith(' stop') || anyStart(c));
-  const everyWay = [
-    [{}, {}],
-    [confirm, live],
-  ];
-
-  for (const [service, volume, name, device, shown] of [
-    ['postgres', 'release-postgres-data', 'PG', '/srv/pg', '/srv/pg'],
-    ['minio', 'release-minio-data', 'MINIO', "'/srv/it''s: a '", "/srv/it's: a "],
-    ['postgres, a share', 'release-postgres-data', 'PG', ':/export/pg', ':/export/pg'],
-  ])
-    test(`a volume that the compose file fixes to one place (${service}): refused before anything stops, unless the operator says that the place is free (#4914)`, () => {
-      const pinned = { [`STUB_TARGET_${name}_DEVICE`]: device };
-      for (const [more, opts] of everyWay) {
-        for (const answer of [{}, { RESTORE_FIXED_DEVICE_OK: 'yes' }]) {
-          const r = restoreRun({ ...more, ...pinned, ...answer }, opts);
-          assert.equal(r.code, 1, r.err);
-          assert.ok(
-            r.err.includes('REFUSING: ') && r.err.includes(`${volume} -> ${shown}\n`),
-            r.err,
-          );
-          assert.match(r.err, /Nothing was stopped or started\..* RESTORE_FIXED_DEVICE_OK=1/);
-          assert.deepEqual(stopsOrStarts(r), []);
-        }
-        const ok = restoreRun({ ...more, ...pinned, RESTORE_FIXED_DEVICE_OK: '1' }, opts);
-        assert.equal(ok.code, 0, ok.err);
-        assert.ok(ok.err.includes(`${volume} -> ${shown}\n`), ok.err);
-      }
-    });
-
-  test('without a fixed place nothing is asked or said, with or without the flag (#4914)', () => {
-    for (const env of [{}, { RESTORE_FIXED_DEVICE_OK: '1' }]) {
-      const r = restoreRun(env);
-      assert.equal(r.code, 0, r.err);
-      assert.doesNotMatch(r.err, /RESTORE_FIXED_DEVICE_OK|release-(postgres|minio)-data ->/);
-    }
-  });
-
-  test('settings of the target volumes that cannot be read are refused, also with the flag (#4914)', () => {
-    const both =
-      'volumes:\\n  release-postgres-data:\\n    name: a\\n  release-minio-data:\\n    name: b\\n';
-    for (const [config, code] of [
-      [`printf '${both}'`, 0],
-      [`printf '${both}'; return 1`, 1],
-      ['return 0', 1],
-      ["printf 'volumes:\\n  release-postgres-data:\\n    name: a\\n'", 1],
-    ]) {
-      const r = lib(`bk_dc() { ${config}; }; bk_check_fixed_devices a b`, {
-        RESTORE_FIXED_DEVICE_OK: '1',
-      });
-      assert.equal(r.code, code, config + r.err);
-      if (code) assert.match(r.err, /REFUSING: could not read .* Nothing was stopped or started/);
-    }
-  });
 
   test('a data path in quotes, with one / at its end or after an option with a value is accepted (#4914)', () => {
     for (const env of [

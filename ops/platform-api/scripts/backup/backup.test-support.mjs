@@ -185,9 +185,7 @@ export const assertComposeRefused = (r, says) => {
 export const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
 export const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 export const CONFIG_SECRET = 'config-secret-0123456789';
-export const CONFIG_STUB = `# STUB_TARGET_<PG|MINIO>_DEVICE: the \`device\` that the files give a data volume, as a YAML scalar.
-volume_opts() { [ -z "\$1" ] || printf '    driver_opts:\\n      device: %s\\n      o: bind\\n      type: none\\n' "\$1"; }
-case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
+export const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
   # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
   # STUB_TARGET_<PG|MINIO>_MOUNT for the volume at the data path, STUB_TARGET_MINIO_PATH for another data path
   # (STUB_TARGET_MINIO_OPTION for the option before it, STUB_TARGET_MINIO_AT for only the mount of it, STUB_TARGET_PGDATA for the one of postgres), STUB_TARGET_ASIDE for a
@@ -231,10 +229,8 @@ services:
 volumes:
   release-minio-data:
     name: \${RELEASE_MINIO_VOLUME:-}
-\$(volume_opts "\${STUB_TARGET_MINIO_DEVICE:-}")
   release-postgres-data:
     name: \${STUB_TARGET_PG-\${RELEASE_POSTGRES_VOLUME:-}}
-\$(volume_opts "\${STUB_TARGET_PG_DEVICE:-}")
 YAML
   exit 0 ;;
 *" config")
