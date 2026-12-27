@@ -41,6 +41,8 @@ export const CONDITION_MESSAGES = {
   targetGroupSharePrivate: { ko: '나만', en: 'Only me' },
   targetGroupShareGroup: { ko: '공유 그룹 · {name}', en: 'Share with {name}' },
   targetGroupSaved: { ko: '그룹을 저장했습니다.', en: 'Group saved.' },
+  targetGroupListStale: { ko: '커스텀 조회 그룹을 다시 읽지 못해 이전 목록을 보여 줍니다.', en: 'Could not refresh custom query groups; showing the previous list.' },
+  targetGroupListError: { ko: '커스텀 조회 그룹을 불러오지 못했습니다.', en: 'Could not load custom query groups.' },
   targetAsOfNote: { ko: '대수는 지금 소속 기준이며 최종 결과는 서버가 그 시점 소속으로 판정합니다.', en: 'Counts use current membership; the server judges historical membership for the final result.' },
 
   // Context bar

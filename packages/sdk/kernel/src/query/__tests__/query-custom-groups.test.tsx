@@ -903,3 +903,82 @@ it('offers both groups saved during one held read and rereads until no write ove
   expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual([first.value.view.id, second.value.view.id]);
   expect(list).toHaveBeenCalledTimes(2);
 });
+
+it('keeps a group remembered during a held refresh when the replacement read fails before React renders', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing', savedScopeId: 'MEM', target: { fixed: ['E1'] } }),
+  ]);
+  const realList = store.list.bind(store);
+  let releaseSecond: (() => void) | null = null;
+  let listCall = 0;
+  const list = vi.spyOn(store, 'list').mockImplementation(async input => {
+    const call = ++listCall;
+    if (call === 3) throw new Error('server offline');
+    const snapshot = await realList(input);
+    if (call === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+    return snapshot;
+  });
+  let groups: ReturnType<typeof useCustomGroupList> | undefined;
+  function Groups() { groups = useCustomGroupList('MEM', true); return null; }
+  render(tree({ session: () => session, menuQuery: menuQuerySpy(), listEquipmentFacts: async () => facts }, store, <Groups />));
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual(['g0']);
+
+  act(() => groups?.refresh());
+  await waitFor(() => expect(releaseSecond).not.toBeNull());
+
+  const saved = await store.save({ schemaVersion: 1, kind: 'custom-group', name: 'SavedDuringRefresh', savedScopeId: 'MEM', target: { fixed: ['E2'] } });
+  if (!saved.ok) throw new Error('save failed');
+
+  await act(async () => {
+    groups?.remember(saved.value);
+    releaseSecond!();
+  });
+
+  await waitFor(() => expect(groups?.status).toBe('error'));
+  expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual(['g0', saved.value.view.id]);
+  expect(list).toHaveBeenCalledTimes(3);
+});
+
+it('tracks hasLoaded per owner: stays false on initial failure and remember, turns true on ready, and resets on Scope change', async () => {
+  const store = createFakeSavedViewStore();
+  const realList = store.list.bind(store);
+  let releaseSecond: (() => void) | null = null;
+  let listCall = 0;
+  vi.spyOn(store, 'list').mockImplementation(async input => {
+    const call = ++listCall;
+    if (call === 1 || call === 3) throw new Error('server offline');
+    const snapshot = await realList(input);
+    if (call === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+    return snapshot;
+  });
+  let groups: ReturnType<typeof useCustomGroupList> | undefined;
+  function Groups({ scopeId }: { scopeId: string }) { groups = useCustomGroupList(scopeId, true); return null; }
+  const adapter = testAdapter({ session: () => session, menuQuery: menuQuerySpy(), listEquipmentFacts: async () => facts });
+  const view = render(tree(adapter, store, <Groups scopeId="MEM" />));
+
+  await waitFor(() => expect(groups?.status).toBe('error'));
+  expect(groups?.hasLoaded).toBe(false);
+
+  const saved = await store.save({ schemaVersion: 1, kind: 'custom-group', name: 'FirstSaved', savedScopeId: 'MEM', target: { fixed: ['E1'] } });
+  if (!saved.ok) throw new Error('save failed');
+  act(() => groups?.remember(saved.value));
+  await waitFor(() => expect(releaseSecond).not.toBeNull());
+  expect(groups?.status).toBe('error');
+  expect(groups?.hasLoaded).toBe(false);
+  expect(groups?.items).toEqual([saved.value]);
+
+  await act(async () => { releaseSecond!(); });
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  expect(groups?.hasLoaded).toBe(true);
+
+  act(() => groups?.refresh());
+  await waitFor(() => expect(groups?.status).toBe('error'));
+  expect(groups?.hasLoaded).toBe(true);
+
+  view.rerender(tree(adapter, store, <Groups scopeId="SYS" />));
+  expect(groups?.status).toBe('loading');
+  expect(groups?.hasLoaded).toBe(false);
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  expect(groups?.hasLoaded).toBe(true);
+});

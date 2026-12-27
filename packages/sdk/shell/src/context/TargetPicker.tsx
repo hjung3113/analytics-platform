@@ -415,7 +415,12 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     disabledReason={groupSaveDisabledReason(slot)}
     onSave={saveGroup}
   /> : undefined;
-  return <>{children ? children(button, open, disabled ? undefined : openEditor) : button}{opened && <Suspense fallback={null}><TargetPickerDialog dialogId={dialogId} open={open && !disabled} onOpenChange={close} title={m('targetLabel')} facets={facets} items={items} value={{ rule, fixed }} onApply={apply} applyMode="direct" initialFacet={initialFacet} allowFixed={cap.selection === 'apply'} selectAllResults resultColumns={facets.map(facet => facet.id)} valueLabel={(facetId, value) => facetId === groupFacet ? optionsById.get(value)?.label ?? value : value} itemKindLabel={m('targetEquipment')} formatCount={count => m('targetCount', { count })} status={facts.status === 'done' ? 'ready' : facts.status} onRetry={facts.retry} errorDetail={adapter.listEquipmentFacts ? m('targetFactsError') : m('targetFactsMissing')} note={!canEditBasis && g.membershipBasis === 'asOf' ? m('targetAsOfNote') : undefined} saveSlot={saveSlot} settingsSlot={settingsSlot} /></Suspense>}</>;
+  const groupListNote = canEditCondition && groupSource.status === 'error'
+    ? m(groupSource.hasLoaded && readableGroups.length > 0 ? 'targetGroupListStale' : 'targetGroupListError')
+    : null;
+  const asOfNote = !canEditBasis && g.membershipBasis === 'asOf' ? m('targetAsOfNote') : null;
+  const dialogNote = [groupListNote, asOfNote].filter(Boolean).join(' ') || undefined;
+  return <>{children ? children(button, open, disabled ? undefined : openEditor) : button}{opened && <Suspense fallback={null}><TargetPickerDialog dialogId={dialogId} open={open && !disabled} onOpenChange={close} title={m('targetLabel')} facets={facets} items={items} value={{ rule, fixed }} onApply={apply} applyMode="direct" initialFacet={initialFacet} allowFixed={cap.selection === 'apply'} selectAllResults resultColumns={facets.map(facet => facet.id)} valueLabel={(facetId, value) => facetId === groupFacet ? optionsById.get(value)?.label ?? value : value} itemKindLabel={m('targetEquipment')} formatCount={count => m('targetCount', { count })} status={facts.status === 'done' ? 'ready' : facts.status} onRetry={facts.retry} errorDetail={adapter.listEquipmentFacts ? m('targetFactsError') : m('targetFactsMissing')} note={dialogNote} saveSlot={saveSlot} settingsSlot={settingsSlot} /></Suspense>}</>;
 }
 
 function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, shareOptions, onSave }: GroupSaveSlotProps) {

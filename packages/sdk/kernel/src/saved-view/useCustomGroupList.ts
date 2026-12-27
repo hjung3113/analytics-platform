@@ -8,6 +8,7 @@ import { customGroupListQueryKey, customGroupListQueryOptions, noteCustomGroupWr
 
 export type CustomGroupList = {
   status: 'loading' | 'ready' | 'error';
+  hasLoaded: boolean;
   items: readonly SavedViewListItem[];
   remember(entry: SavedViewListItem): void;
   refresh(): void;
@@ -41,7 +42,7 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
   const identity = useMemo(() => ({ gen, scopeId, store, session, active, live: false }), [gen, scopeId, store, session, active]);
   const [observed, setObserved] = useState({ identity, previous: query.data });
   if (observed.identity !== identity) setObserved({ identity, previous: query.data });
-  const [shown, setShown] = useState<{ identity: typeof identity; items: readonly SavedViewListItem[] }>({ identity, items: EMPTY_ITEMS });
+  const [shown, setShown] = useState<{ identity: typeof identity; items: readonly SavedViewListItem[]; hasLoaded: boolean }>({ identity, items: EMPTY_ITEMS, hasLoaded: false });
   const { refetch } = query;
   useEffect(() => {
     identity.live = true;
@@ -52,16 +53,17 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
   const remember = useCallback((entry: SavedViewListItem) => {
     if (!identity.live || !active) return;
     noteCustomGroupWrite(client);
+    setShown(prev => ({
+      identity,
+      items: upsertGroupEntry(prev.identity === identity ? prev.items : EMPTY_ITEMS, entry),
+      hasLoaded: prev.identity === identity && prev.hasLoaded,
+    }));
     const queryKey = customGroupListQueryKey(gen, userId);
     const current = client.getQueryData<GroupListResult>(queryKey);
     if (current?.ok && observed.previous !== current) {
       client.setQueryData<GroupListResult>(queryKey, previous => mergeGroupEntry(previous, entry));
       return;
     }
-    setShown(prev => ({
-      identity,
-      items: upsertGroupEntry(prev.identity === identity ? prev.items : EMPTY_ITEMS, entry),
-    }));
     void refetch({ cancelRefetch: false });
   }, [identity, active, client, gen, userId, observed.previous, refetch]);
   const refresh = useCallback(() => {
@@ -70,6 +72,7 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
     void refetch({ cancelRefetch: false });
   }, [identity, active, client, refetch]);
   const shownItems = shown.identity === identity ? shown.items : EMPTY_ITEMS;
+  const shownLoaded = shown.identity === identity && shown.hasLoaded;
   let status: CustomGroupList['status'] = 'ready';
   let items = EMPTY_ITEMS;
   if (requested) {
@@ -83,9 +86,10 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
       items = query.data.items;
     }
   }
+  const hasLoaded = (requested && status === 'ready') || shownLoaded;
   const nextShown = status === 'ready' ? items : shownItems;
-  if (shown.identity !== identity || shown.items !== nextShown) {
-    setShown({ identity, items: nextShown });
+  if (shown.identity !== identity || shown.items !== nextShown || shown.hasLoaded !== hasLoaded) {
+    setShown({ identity, items: nextShown, hasLoaded });
   }
-  return useMemo(() => ({ status, items, remember, refresh }), [status, items, remember, refresh]);
+  return useMemo(() => ({ status, hasLoaded, items, remember, refresh }), [status, hasLoaded, items, remember, refresh]);
 }

@@ -7,6 +7,8 @@ import { CONDITION_MESSAGES } from './text';
 export type GroupOption = { id: string; label: string; target?: CustomGroupTarget; reason?: string; reasonWord?: string };
 export type BlockedGroup = { id: string; reason: string };
 export type CustomGroupOptions = {
+  status: 'loading' | 'ready' | 'error';
+  hasLoaded: boolean;
   optionsById: ReadonlyMap<string, GroupOption>;
   /** Applied groups the query will refuse, with their short reason word; never while the list loads or when Condition is not applied. */
   blocked: readonly BlockedGroup[];
@@ -31,7 +33,7 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
   const savedViewStore = useHostPlatformSelector(platform => platform.savedViewStore);
   const m = useMessages(CONDITION_MESSAGES);
   const current = useCustomGroupList(scopeId, canEditCondition);
-  const { remember, refresh } = current;
+  const { status, hasLoaded, remember, refresh } = current;
   const optionsById = useMemo(() => {
     const result = new Map<string, GroupOption>();
     const blocked = (id: string, reason: string): GroupOption => {
@@ -56,5 +58,5 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
     return option?.reasonWord && option.reason !== 'loading' ? [{ id, reason: option.reasonWord }] : [];
   }) : []);
   const blocked = useMemo(() => JSON.parse(blockedKey) as BlockedGroup[], [blockedKey]);
-  return useMemo(() => ({ optionsById, blocked, remember, refresh }), [optionsById, blocked, remember, refresh]);
+  return useMemo(() => ({ status, hasLoaded, optionsById, blocked, remember, refresh }), [status, hasLoaded, optionsById, blocked, remember, refresh]);
 }

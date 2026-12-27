@@ -5,6 +5,7 @@ import { groupId, spaceId, type SavedViewStore } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
 import { TargetPicker } from '../TargetPicker';
+import { CONDITION_MESSAGES } from '../text';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -42,6 +43,9 @@ const MSG_SAVE_FAILED = '커스텀 조회 그룹을 저장하지 못했습니다
 const MSG_SAVE_UNKNOWN = '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.';
 const MSG_SHARE_FAILED = '그룹은 저장했지만 공유 대상은 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요.';
 const MSG_SHARE_UNKNOWN = '그룹은 저장했지만 공유 대상이 바뀌었는지 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.';
+const MSG_GROUP_LIST_STALE = CONDITION_MESSAGES.targetGroupListStale.ko;
+const MSG_GROUP_LIST_ERROR = CONDITION_MESSAGES.targetGroupListError.ko;
+const MSG_AS_OF_NOTE = CONDITION_MESSAGES.targetAsOfNote.ko;
 
 it.each(['loseSave', 'throw'] as const)(
   'stores one custom group when the first save answer is lost (%s) and the user presses save again',
@@ -735,4 +739,422 @@ it('keeps an existing group offered when a lost-save reread fails and recovers t
   expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Existing group' })).toBeVisible();
   expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Photo shared' })).toBeChecked();
   expect(listCall).toBeGreaterThanOrEqual(3);
+});
+
+it('shows the older-list note when a lost-save reread fails with an existing group and clears it after recovery', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  store.groups = shareGroups;
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let rejectSecondList: ((reason?: unknown) => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    if (call === 2) return new Promise((_, reject) => { rejectSecondList = reject; });
+    return realList(input);
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  await waitFor(() => expect(listCall).toBe(1));
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  const groupFacetRegion = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(await within(groupFacetRegion).findByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(rejectSecondList).not.toBeNull());
+  rejectSecondList!(new Error('server unreachable'));
+
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_STALE)).toBeVisible();
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+  const form = within(dialog).getByRole('textbox', { name: '이름' }).closest('form')!;
+  expect(form.contains(alert)).toBe(true);
+  expect(form.contains(within(dialog).getByText(MSG_GROUP_LIST_STALE))).toBe(false);
+
+  store.loseSave = false;
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  await waitFor(() => expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull());
+});
+
+it('shows the could-not-load note when the initial group list read fails, even with a blocked selected ID', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore();
+  store.list = async () => { throw new Error('server unreachable'); };
+  const session = testSession(['platform:view']);
+  render(
+    <I18nProvider>
+      <PlatformProvider
+        registry={registry}
+        savedViews={store}
+        adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}
+      >
+        <TargetPicker
+          global={{ ...baseGlobal, condition: { customGroup: ['g-blocked'] } }}
+          cap={{ ...noContext, roomNames: 'apply', condition: 'apply' }}
+          onChange={vi.fn()}
+        />
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /^대상 조건/ }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_ERROR)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+});
+
+it('shows both the group list notice and the asOf note when both apply, with the list notice first', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore();
+  store.list = async () => { throw new Error('server unreachable'); };
+  const session = testSession(['platform:view']);
+  render(
+    <I18nProvider>
+      <PlatformProvider
+        registry={registry}
+        savedViews={store}
+        adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}
+      >
+        <TargetPicker
+          global={{ ...baseGlobal, membershipBasis: 'asOf' }}
+          cap={{ ...noContext, roomNames: 'apply', condition: 'apply' }}
+          onChange={vi.fn()}
+        />
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /^대상/ }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  const listNotice = await within(dialog).findByText(MSG_GROUP_LIST_ERROR);
+  const asOfNotice = within(dialog).getByText(MSG_AS_OF_NOTE);
+  expect(listNotice).toBeVisible();
+  expect(asOfNotice).toBeVisible();
+  expect(Boolean(listNotice.compareDocumentPosition(asOfNotice) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+});
+
+it('screen table: first read failed then a group saved offers the saved group, reads missing ID as unavailable, and keeps the could-not-load note', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore();
+  const realList = store.list.bind(store);
+  let releaseSecondList: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    if (call === 1) throw new Error('server unreachable');
+    const snapshot = await realList(input);
+    if (call === 2) await new Promise<void>(resolve => { releaseSecondList = resolve; });
+    return snapshot;
+  };
+  const session = testSession(['platform:view']);
+  render(
+    <I18nProvider>
+      <PlatformProvider
+        registry={registry}
+        savedViews={store}
+        adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}
+      >
+        <TargetPicker
+          global={{ ...baseGlobal, condition: { customGroup: ['g-missing'] } }}
+          cap={{ ...noContext, roomNames: 'apply', condition: 'apply' }}
+          onChange={vi.fn()}
+        />
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: /^대상 조건/ }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_ERROR)).toBeVisible();
+
+  const groupFacetRegion = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'g-missing · 불러오지 못함' })).toBeChecked();
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '모두 지우기' })[0]!);
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: /공정 2개/ })).toBeVisible());
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Saved after error' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  await waitFor(() => expect(releaseSecondList).not.toBeNull());
+
+  const savedGroupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(within(savedGroupFacet).getByRole('checkbox', { name: 'Saved after error' })).toBeChecked();
+  expect(within(savedGroupFacet).getByRole('checkbox', { name: 'g-missing · 불러오지 못함' })).toBeVisible();
+  expect(within(dialog).getByText(MSG_GROUP_LIST_ERROR)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+
+  releaseSecondList!();
+  await waitFor(() => expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull());
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(savedGroupFacet).getByRole('checkbox', { name: 'Saved after error' })).toBeChecked();
+  expect(within(savedGroupFacet).getByRole('checkbox', { name: 'g-missing · 없는 그룹' })).toBeVisible();
+});
+
+const facetOptionLabels = (region: HTMLElement) => within(region)
+  .queryAllByRole('checkbox')
+  .map(el => el.getAttribute('aria-label'))
+  .filter(label => label !== '전체');
+
+async function openTargetDialogWithGroups(store: SavedViewStore, selectedGroupIds: readonly string[] | null) {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const session = testSession(['platform:view']);
+  render(
+    <I18nProvider>
+      <PlatformProvider
+        registry={registry}
+        savedViews={store}
+        adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}
+      >
+        <TargetPicker
+          global={{ ...baseGlobal, condition: selectedGroupIds ? { customGroup: selectedGroupIds } : null }}
+          cap={{ ...noContext, roomNames: 'apply', condition: 'apply' }}
+          onChange={vi.fn()}
+        />
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: selectedGroupIds ? /^대상 조건/ : '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  return dialog;
+}
+
+it('screen table: first read out offers nothing then saved groups, reads missing ID as loading, and shows no note', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  const realList = store.list.bind(store);
+  let releaseFirst: (() => void) | null = null;
+  let releaseSecond: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 1) await new Promise<void>(resolve => { releaseFirst = resolve; });
+    if (call === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+    return snapshot;
+  };
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing']);
+  await waitFor(() => expect(releaseFirst).not.toBeNull());
+
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(facetOptionLabels(groupFacet)).toEqual(['g-missing · 불러오는 중']);
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '모두 지우기' })[0]!);
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Saved while loading' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  expect(facetOptionLabels(groupFacet)).toEqual(['Saved while loading', 'g-missing · 불러오는 중']);
+  expect(within(groupFacet).getByRole('checkbox', { name: 'Saved while loading' })).toBeChecked();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  releaseFirst!();
+  await waitFor(() => expect(releaseSecond).not.toBeNull());
+  releaseSecond!();
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'Saved while loading', 'g-missing · 없는 그룹']));
+});
+
+it('screen table: fresh offers the list, reads missing or denied IDs by reason, and shows no note', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+    testSavedView({ id: 'g-other', kind: 'custom-group', name: 'Other scope', savedScopeId: 'FDRY', target: { fixed: ['E1'] } }),
+  ]);
+  const realList = store.list.bind(store);
+  store.list = async input => [...await realList(input), { id: 'g-denied', denied: true, reason: 'forbidden' }];
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing', 'g-other', 'g-denied']);
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual([
+    'Existing group',
+    'g-other · 다른 Scope 그룹',
+    'g-denied · 볼 권한 없음',
+    'g-missing · 없는 그룹',
+  ]));
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+});
+
+it('screen table: fresh reading again after an unknown save keeps the last list and newly saved groups, reads missing ID as fresh, and shows only the save-unknown alert', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let releaseSecond: (() => void) | null = null;
+  let releaseThird: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 2) await new Promise<void>(resolve => { releaseSecond = resolve; });
+    if (call === 3) await new Promise<void>(resolve => { releaseThird = resolve; });
+    return snapshot;
+  };
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing']);
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'g-missing · 없는 그룹']));
+
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '모두 지우기' })[0]!);
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Unknown group' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(releaseSecond).not.toBeNull());
+  expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'g-missing · 없는 그룹']);
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  store.loseSave = false;
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Saved during reread' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'Saved during reread', 'g-missing · 없는 그룹']);
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  releaseSecond!();
+  await waitFor(() => expect(releaseThird).not.toBeNull());
+  releaseThird!();
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toContain('Unknown group'));
+});
+
+it('screen table: reading again failed with groups shows the stale note and unavailable ID, keeps them while reading once more, and clears on recovery', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let rejectSecond: ((reason?: unknown) => void) | null = null;
+  let releaseThird: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    if (call === 2) return new Promise((_, reject) => { rejectSecond = reject; });
+    const snapshot = await realList(input);
+    if (call === 3) await new Promise<void>(resolve => { releaseThird = resolve; });
+    return snapshot;
+  };
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing']);
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'g-missing · 없는 그룹']));
+
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '모두 지우기' })[0]!);
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Lost group' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(rejectSecond).not.toBeNull());
+  rejectSecond!(new Error('server unreachable'));
+
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_STALE)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+  expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'g-missing · 불러오지 못함']);
+
+  store.loseSave = false;
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Saved while errored' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  await waitFor(() => expect(releaseThird).not.toBeNull());
+
+  expect(within(dialog).getByText(MSG_GROUP_LIST_STALE)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+  expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'Saved while errored', 'g-missing · 불러오지 못함']);
+
+  releaseThird!();
+  await waitFor(() => expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull());
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+  expect(facetOptionLabels(groupFacet)).toEqual(['Existing group', 'Lost group', 'Saved while errored', 'g-missing · 없는 그룹']);
+});
+
+it('screen table: first read failed offers nothing, reads missing ID as unavailable, and shows the could-not-load note', async () => {
+  const store = createFakeSavedViewStore();
+  store.list = async () => { throw new Error('server unreachable'); };
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing']);
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_ERROR)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(facetOptionLabels(groupFacet)).toEqual(['g-missing · 불러오지 못함']);
+});
+
+it('screen table: fresh and empty offers nothing with count 0, reads missing ID as not found, and shows no note', async () => {
+  const store = createFakeSavedViewStore();
+  const dialogEmpty = await openTargetDialogWithGroups(store, null);
+  const facetButton = await within(dialogEmpty).findByRole('button', { name: '커스텀 조회 그룹 0개' });
+  expect(facetButton).toBeVisible();
+  fireEvent.click(facetButton);
+  expect(facetOptionLabels(within(dialogEmpty).getByRole('group', { name: '커스텀 조회 그룹' }))).toEqual([]);
+  expect(within(dialogEmpty).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialogEmpty).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  cleanup();
+
+  const dialogWithSelected = await openTargetDialogWithGroups(createFakeSavedViewStore(), ['g-missing']);
+  const groupFacet = within(dialogWithSelected).getByRole('group', { name: '커스텀 조회 그룹' });
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual(['g-missing · 없는 그룹']));
+  expect(within(dialogWithSelected).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialogWithSelected).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+});
+
+it('screen table: reading again failed after an empty list offers nothing, reads missing ID as unavailable, and shows the could-not-load note', async () => {
+  const store = createFakeSavedViewStore();
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let rejectSecond: ((reason?: unknown) => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    if (call === 2) return new Promise((_, reject) => { rejectSecond = reject; });
+    return realList(input);
+  };
+
+  const dialog = await openTargetDialogWithGroups(store, ['g-missing']);
+  const groupFacet = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  await waitFor(() => expect(facetOptionLabels(groupFacet)).toEqual(['g-missing · 없는 그룹']));
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_ERROR)).toBeNull();
+
+  fireEvent.click(within(dialog).getAllByRole('button', { name: '모두 지우기' })[0]!);
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Lost group' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(rejectSecond).not.toBeNull());
+  rejectSecond!(new Error('server unreachable'));
+
+  expect(await within(dialog).findByText(MSG_GROUP_LIST_ERROR)).toBeVisible();
+  expect(within(dialog).queryByText(MSG_GROUP_LIST_STALE)).toBeNull();
+  expect(facetOptionLabels(groupFacet)).toEqual(['g-missing · 불러오지 못함']);
 });
