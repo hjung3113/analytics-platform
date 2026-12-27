@@ -28,6 +28,13 @@ type Settled = { ok: true; sent: Sent } | { ok: false; error: unknown };
 const settle = (sending: Promise<Sent>): Promise<Settled> =>
   sending.then((sent) => ({ ok: true, sent }), (error: unknown) => ({ ok: false, error }));
 
+function legacyResendBody(op: SavedViewOp, fields: Record<string, unknown>): Record<string, unknown> | null {
+  if (fields['idempotencyKey'] === undefined) return null;
+  if (op === 'remove' && fields['expectedVersion'] === undefined) return { id: fields['id'] };
+  if (op === 'save') return { draft: fields['draft'] };
+  return null;
+}
+
 /** Builds the HTTP `SavedViewStore` and `importLocal` on the adapter's own transport, session and CSRF token. */
 export function createHttpSavedViews(context: CallContext): { store: SavedViewStore; importLocal: ImportLocal } {
   const actor = (): string => context.store.session().user.id;
@@ -36,7 +43,7 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
   async function post(op: SavedViewOp, fields: Record<string, unknown>, signal?: AbortSignal, presentation?: { personPresentation: true }): Promise<Sent> {
     const body = { version: 1, op, ...fields };
     if (!isSavedViewCommand(body)) throw new TransportError(withinCommandBounds(body) ? 'invalid_command' : 'command_too_large', '');
-    const canRetryLegacy = op === 'remove' && fields['idempotencyKey'] !== undefined && fields['expectedVersion'] === undefined;
+    const canRetryLegacy = legacyResendBody(op, fields) !== null;
     const reply = await plainCall(context, { method: 'POST', path: SAVED_VIEW_COMMANDS_PATH, body }, {
       csrf: true, signal,
       ...(presentation && { headers: { 'X-AP-Person-Presentation': '1' } }),
@@ -69,24 +76,31 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     return sameSession(generation, outcome) as T;
   }
 
-  /** Mutations never reject. 422 (the server refused the body) is `invalid`; every other failure leaves the effect unknown: `unavailable`. */
+  /** Mutations never reject. 422 (the server refused the body) is `invalid`, except an initial keyed `save` non-schema 422 which is `unavailable`; every other failure leaves the effect unknown: `unavailable`. */
   async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null, presentation?: { personPresentation: true }): Promise<Result<T>> {
     if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
     const generation = context.store.generation();
     if (generation === null) return unavailable;
+    const keyedSave = op === 'save' && fields['idempotencyKey'] !== undefined;
+    let resent = false;
     try {
       const body = op === 'remove' && fields['idempotencyKey'] === undefined
         ? { ...fields, idempotencyKey: randomUuidV4() } : fields;
+      const fallback = legacyResendBody(op, body);
       let outcome = await settle(post(op, body, undefined, presentation));
       // The previous strict v1 route rejects the extra key before executing the command.
-      if (!outcome.ok && outcome.error instanceof TransportError && outcome.error.code === 'command_schema_rejected'
-        && context.store.generation() === generation) {
-        outcome = await settle(post('remove', { id: fields['id'] }));
+      if (fallback !== null && !outcome.ok && outcome.error instanceof TransportError
+        && outcome.error.code === 'command_schema_rejected' && context.store.generation() === generation) {
+        resent = true;
+        outcome = await settle(post(op, fallback, undefined, presentation));
       }
       return sameSession(generation, outcome) as Result<T>;
     } catch (error) {
       if (error instanceof TransportError) {
-        if (error.code === MALFORMED) return { ok: false, reason: 'invalid', detail: 'malformed' };
+        if (error.code === MALFORMED) {
+          if (keyedSave && !resent) return unavailable;
+          return { ok: false, reason: 'invalid', detail: 'malformed' };
+        }
         if (error.code === 'command_too_large' || error.code === 'invalid_command') return { ok: false, reason: 'invalid', detail: error.code };
       }
       return unavailable;
@@ -98,7 +112,7 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     list: (key) => read(key, 'list', { key: wireKey(key) }, []),
     listMyMenus: (userId) => read({ userId }, 'listMyMenus', {}, []),
     get: (id) => read(null, 'get', { id }, null),
-    save: (draft) => write('save', { draft }),
+    save: (draft, opts) => write('save', opts?.idempotencyKey === undefined ? { draft } : { draft, idempotencyKey: opts.idempotencyKey }),
     update: (id, patch, opts) => write('update', { id, patch, expectedVersion: opts.expectedVersion }),
     remove: (id, opts) => write('remove', { id, ...opts }),
     restore: (id, opts) => write('restore', { id, ...opts }),
