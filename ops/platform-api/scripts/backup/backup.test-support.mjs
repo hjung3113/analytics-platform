@@ -111,7 +111,7 @@ export const IMAGE_BLOCKS = {
 export function makeBackup(
   root,
   stamp = '20260101T000000Z',
-  { project = 'platform-api', images = 'new' } = {},
+  { project = 'platform-api', images = 'new', bucket = 'platform-attachments' } = {},
 ) {
   const dir = join(root, stamp);
   mkdirSync(join(dir, 'objects', 'a'), { recursive: true, mode: 0o700 });
@@ -132,7 +132,7 @@ export function makeBackup(
   "identity": "platform",
   "database": "platform",
   "project": "${project}",
-  "bucket": "platform-attachments",
+  "bucket": "${bucket}",
   "backendDowntimeSeconds": 3,
 ${IMAGE_BLOCKS[images]}
   "journal": {
@@ -185,7 +185,55 @@ export const assertComposeRefused = (r, says) => {
 export const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
 export const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 export const CONFIG_SECRET = 'config-secret-0123456789';
-export const CONFIG_STUB = `case "$*" in *" config")
+export const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
+  # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
+  # STUB_TARGET_<PG|MINIO>_MOUNT for the volume at the data path, STUB_TARGET_MINIO_PATH for another data path
+  # (STUB_TARGET_MINIO_OPTION for the option before it, STUB_TARGET_MINIO_AT for only the mount of it, STUB_TARGET_PGDATA for the one of postgres), STUB_TARGET_ASIDE for a
+  # volume that minio has at a second path (STUB_TARGET_ASIDE_PATH; read-only unless STUB_TARGET_ASIDE_RO says false),
+  # STUB_TARGET_BY_PORT for a bucket named after the port, STUB_TARGET_PROFILE for a storage account that only a call by its name shows.
+  [ -z "\${STUB_TARGET_BY_PORT:-}" ] || STUB_TARGET_BUCKET="site-\${BACKEND_PORT:-3001}" STUB_TARGET_ACCOUNT="site-\${BACKEND_PORT:-3001}"
+  case "\${STUB_TARGET_PROFILE:-} $*" in "1 "*" config") STUB_TARGET_ACCOUNT='' ;; esac
+  cat <<YAML
+services:
+  minio-bootstrap:
+    environment:
+      STORAGE_S3_BUCKET: \${STUB_TARGET_ACCOUNT-\${STORAGE_S3_BUCKET:-}}
+  backend:
+    environment:
+      STORAGE_S3_BUCKET: \${STUB_TARGET_BUCKET-\${STORAGE_S3_BUCKET:-}}
+  minio:
+    command:
+      - server
+      - \${STUB_TARGET_MINIO_OPTION:---quiet}
+      - \${STUB_TARGET_MINIO_PATH:-/data}
+\${STUB_TARGET_MINIO_LINES:-}
+    volumes:
+      - type: volume
+        source: \${STUB_TARGET_MINIO_MOUNT:-release-minio-data}
+        target: \${STUB_TARGET_MINIO_AT:-\${STUB_TARGET_MINIO_PATH:-/data}}
+        volume: {}
+      - type: volume
+        source: \${STUB_TARGET_ASIDE:-other}
+        target: \${STUB_TARGET_ASIDE_PATH:-/reference}
+        read_only: \${STUB_TARGET_ASIDE_RO:-true}
+        volume: {}
+  postgres:
+    environment:
+      PGDATA: \${STUB_TARGET_PGDATA:-/var/lib/postgresql/data/pgdata}
+    volumes:
+      - type: volume
+        source: \${STUB_TARGET_PG_MOUNT:-release-postgres-data}
+        target: /var/lib/postgresql/data
+        volume: {}
+\${STUB_TARGET_LINES:-}
+volumes:
+  release-minio-data:
+    name: \${RELEASE_MINIO_VOLUME:-}
+  release-postgres-data:
+    name: \${STUB_TARGET_PG-\${RELEASE_POSTGRES_VOLUME:-}}
+YAML
+  exit 0 ;;
+*" config")
   printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"\${STUB_CONFIG_LOG:-/dev/null}"
   cat <<YAML
 name: any
@@ -234,6 +282,7 @@ export function writeStub(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
+case "$*" in *"\${STUB_ON:-@@none@@}"*) eval "\$STUB_DO" ;; esac # STUB_DO runs at the call that STUB_ON names
 # Two calls of one pipe run at the same time. bash writes each line on its own, so a call with line breaks goes through cat, which appends it at once.
 case "$*" in
   *$'\\n'*) printf '%s\\n' "$*" >"${logFile}.$$"; cat "${logFile}.$$" >>"${logFile}"
@@ -501,6 +550,7 @@ case "$*" in
 "image inspect --format"*) echo sha256:imageid; exit 0 ;;
 "image inspect"*) case "$*" in *"\${STUB_MISSING_IMAGE:-@@none@@}"*) exit 1 ;; esac; exit 0 ;;
 *" --entrypoint sh backend -c "*)
+  [ -z "\${STUB_MENU_CHECK_SIGNAL:-}" ] || { kill -s "\$STUB_MENU_CHECK_SIGNAL" "\$PPID"; exit 137; }
   prev=''; for arg in "$@"; do [ "\$prev" != -f ] || last="\$arg"; prev="\$arg"; done
   cat "\$last" >"${logFile}.check"
   [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
@@ -592,13 +642,13 @@ case "$*" in
   # A name whose tag moved after the ids were read has the journal of another image.
   if [ -n "\${STUB_TAG_MOVES:-}" ]; then case "\$5" in sha256:*|*:pre-*) ;; *) printf 'x1  0000_a.sql\\nx2  0001_b.sql\\nx3  0002_c.sql\\n'; exit 0 ;; esac; fi
   printf 'h1  0000_a.sql\\nh2  0001_b.sql\\nh3  0002_c.sql\\n'; exit 0 ;;
-*"ps -a -q --filter name=^/"*-volcheck-*)
+*"ps -a -q --filter name=^/"*-volcheck-* | *"ps -a -q --filter name=^/"*-menucheck-*)
   [ -z "\${STUB_VOLCHECK_PS_RC:-}" ] || exit "\$STUB_VOLCHECK_PS_RC"
   [ -z "\${STUB_VOLCHECK_STILL_LISTED:-}" ] || echo cid-volcheck
   exit 0 ;;
 *"ps -q --filter label=com.docker.compose.project="*"service=migrate"*) [ -e "\${STUB_MIGRATE_RUNNING:-@@none@@}" ] && echo cid-migrate-run; exit 0 ;;
 "stop platform-api-"*) shift; printf '%s\\n' "$@" >>"${logFile}.stopped"; exit 0 ;;
-"rm -fv "*-volcheck-*) # docker can finish creating the container after its client was killed: the first try finds nothing
+"rm -fv "*-volcheck-* | "rm -fv "*-menucheck-*) # docker can finish creating the container after its client was killed: the first try finds nothing
   if [ -n "\${STUB_VOLCHECK_RM_RC:-}" ]; then exit "\$STUB_VOLCHECK_RM_RC"; fi
   if [ -n "\${STUB_VOLCHECK_RM_EMPTY:-}" ]; then exit 0; fi
   if [ -e "${logFile}.late" ]; then echo "\$3"; else : >"${logFile}.late"; fi; exit 0 ;;
@@ -900,6 +950,7 @@ export function writeRestoreStubFile(bin, logFile) {
   writeFileSync(
     join(bin, 'docker'),
     `#!/usr/bin/env bash
+case "$*" in *"\${STUB_ON:-@@none@@}"*) eval "\$STUB_DO" ;; esac # STUB_DO runs at the call that STUB_ON names
 printf '%s\\n' "$*" >>"${logFile}"
 for a in "$@"; do case "$a" in *docker-compose.restore-*.yml|*docker-compose.restore-*.yml.new-*) if [ -f "$a" ]; then cp "$a" "\${STUB_CAPTURE_DIR:?}/pins.yml"; fi ;; *no-init.override.yml) [ -f "$a" ] && cp "$a" "\${STUB_CAPTURE_DIR:?}/verify.yml" ;; esac; done
 case "$*" in "compose "*" -p "*)
@@ -908,6 +959,8 @@ case "$*" in "compose "*" -p "*)
   printf '%s %s\\n' "$pins" "$*" >>"\${STUB_CAPTURE_DIR:?}/compose-calls" ;;
 esac
 ${MISSING_FILE_STUB}
+case "$*" in *"run --rm --no-deps minio-bootstrap" | *" up -d --force-recreate --no-deps backend")
+  echo "\${!#} \${STORAGE_S3_BUCKET-unset}" >>"\${STUB_CAPTURE_DIR:?}/buckets" ;; esac
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_LOCK_OWNER:-}" ]; then if [ -f "\$STUB_LOCK_OWNER" ]; then echo "stop held"; else echo "stop free"; fi >>"\${STUB_LOCK_LOG:?}"; fi ;; esac
 ${CONFIG_STUB}
 case "$*" in *"\${STUB_TERM_ON:-@@none@@}") kill -TERM "\$PPID" ;; esac

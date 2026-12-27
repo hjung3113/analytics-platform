@@ -230,6 +230,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.deepEqual(argv.slice(argv.indexOf('run'), -1), [
       'run',
       '--rm',
+      '--name',
+      argv[argv.indexOf('--name') + 1],
       '-T',
       '--no-deps',
       '--entrypoint',
@@ -272,6 +274,31 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.equal(r.calls.filter(isMenuCheck).length, 0, r.log);
     assert.ok(!(r.out + r.err + r.log).includes(SECRET));
     assertNothingTouched(r);
+  });
+
+  for (const [sig, code] of [
+    ['TERM', 143],
+    ['INT', 130],
+  ])
+    test(`${sig} during the menu check: its container is removed by name, or named (#4896)`, () => {
+      const r = go({ STUB_MENU_CHECK_SIGNAL: sig });
+      assert.equal(r.code, code, r.err);
+      const argv = checkArgv(r);
+      const name = argv[argv.indexOf('--name') + 1];
+      assert.match(name, /^platform-api-menucheck-\d+-\d+-\d+$/);
+      assert.equal(r.calls.at(-1), `rm -fv ${name}`);
+      const kept = go({ STUB_MENU_CHECK_SIGNAL: sig, STUB_VOLCHECK_RM_RC: '1' });
+      assert.equal(kept.code, code, kept.err);
+      const keptArgv = checkArgv(kept);
+      const keptName = keptArgv[keptArgv.indexOf('--name') + 1];
+      assert.ok(kept.err.trimEnd().endsWith(`remove it with: docker rm -fv ${keptName}`), kept.err);
+    });
+
+  test('a bundle that the check refused leaves no container to look for (#4896)', () => {
+    const r = go({ ...REFUSED, STUB_VOLCHECK_RM_RC: '1', STUB_VOLCHECK_PS_RC: '1' });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(idx(r.calls, /^rm /), -1, r.log);
+    assert.doesNotMatch(r.err, /may still exist/);
   });
 
   test('the check gets the id of the target image last, also over an override that names another image', () => {
