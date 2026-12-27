@@ -202,6 +202,7 @@ it('tracks a sidebar arrival pick on the accepted address and clears it on a new
   const write = (from: MainAddressEntry, next: string, how: WriteRequest['how'], options: WriteRequest['options']) => {
     const request: WriteRequest = { next, how, options };
     const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined });
+    if (target === null) throw new Error('Expected an admitted write');
     const plan = planWrite(from, request, {
       kind: 'admitted', target, browser: { url: from.arrival.url, state: { apIdx: from.idx, apSeg: seg } },
       here: from.idx, hereSeg: seg, stamping: true, newSegment: null,
