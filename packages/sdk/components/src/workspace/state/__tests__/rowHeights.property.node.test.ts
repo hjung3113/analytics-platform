@@ -183,22 +183,34 @@ function storedState(s: Stored): unknown {
 function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string) {
   const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] }; sharedRows?: { details?: { height?: number } }; preferredSeen?: Record<string, number> };
   const coldFirst = settle(read(input, d, null), d, v1);
-  const splitArrives = (state: WorkspaceState) => layoutIds(state).includes('x') && !JSON.stringify(input ?? null).includes('"x"');
-  const baselineRows = rowsOf(coldFirst.state, d, splitArrives(coldFirst.state));
+  const baselineRows = rowsOf(coldFirst.state, d);
   const storedRows = saved?.layout.mode === 'stack' && Array.isArray(saved.layout.rows) ? saved.layout.rows : [];
   const validPx = storedRows.every(({ px }) => px === undefined || (Number.isFinite(px) && px > 0));
   const remembered = saved?.sharedRows?.details?.height;
   const raise = saved !== undefined && newPref(catalog(d), saved.preferredSeen ?? {}, d);
   const savedIds = storedRows.flatMap(({ node }) => panelsOf(node));
-  const openedIds = baselineRows.flatMap(r => r.panels);
-  const removed = savedIds.some(id => !openedIds.includes(id));
-  const ordinaryArrival = openedIds.some(id => !savedIds.includes(id) && ['tab', 'extra'].includes(id));
-  const memberArrival = (panels: readonly string[]) => panels.some(id => !savedIds.includes(id) && members(d).includes(id));
+  const sharedIds = members(d);
+  const available = catalog(d);
+  const arrivingTabs = ['tab', 'extra'].filter(id => !savedIds.includes(id));
+  const tracks = (node: Node) => node.type === 'branch' && node.dir === 'row' ? node.children : [node];
+  const ownTracks = (node: Node, ignored: readonly string[] = []) => tracks(node)
+    .map(track => track.type === 'group' ? track.panels.filter(id => !ignored.includes(id)) : []);
+  const sharedMembers = (groups: string[][]) => {
+    const ids = groups.flat();
+    return ids.filter(id => sharedIds.includes(id) || (id === 'x' && d.split && ids.includes('detail') && groups.some(group => group.length === 1 && group[0] === 'x')));
+  };
+  const priorRows = storedRows.map(({ node, px }) => {
+    const groups = ownTracks(node);
+    const own = sharedMembers(groups);
+    // A missing singleton track in an old shared row can be a retired member of the declaration.
+    if (own.length && groups.every(group => group.length === 1)) own.push(...groups.flat().filter(id => !available.includes(id)));
+    return { own, px };
+  });
   for (const [opening, visible] of [
     [coldFirst, v1], [openSession(input, d, v1), v1],
     [settle(read(input, d, null), d, v2), v2], [openSession(input, d, v2), v2],
   ] as const) {
-    const rows = rowsOf(opening.state, d, splitArrives(opening.state));
+    const rows = rowsOf(opening.state, d);
     if (law('O2')) expect(rows.map(r => r.panels), `${label} membership`).toEqual(baselineRows.map(r => r.panels));
     if (!raise && storedRows.length && law('O2')) {
       expect(mem(opening.state), `${label} opening must not write memory`).toBe(remembered);
@@ -208,10 +220,15 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
           const ids = panelsOf(node);
           return ids.length === r.panels.length && ids.every(id => r.panels.includes(id));
         });
-        const fromMemory = r.shared && remembered !== undefined;
-        const marked = fromMemory && ((removed && !ordinaryArrival) || memberArrival(r.panels));
-        if (fromMemory && (!overlapping.length || marked)) {
-          expect(r.px, `${label}: shared row ${r.panels.join('+')} recovers its memory`).toBe(keep(remembered, r.min));
+        const layout = opening.state.layout;
+        if (layout.mode !== 'stack') return;
+        const groups = ownTracks(layout.rows[index]!.node as Node, arrivingTabs);
+        const own = sharedMembers(groups);
+        const shared = own.length > 0 && groups.every(group => group.length === 1) && own.length === groups.length;
+        const storedPx = validPx ? priorRows.find(({ own: prior, px }) =>
+          px !== undefined && prior.length === own.length && own.every(id => prior.includes(id)))?.px : undefined;
+        if (shared && remembered !== undefined) {
+          expect(r.px, `${label}: shared row ${r.panels.join('+')} uses its stored height or memory`).toBe(keep(storedPx ?? remembered, r.min));
         } else if (exact) {
           expect(r.px, `${label}: exact stored row keeps its px`).toBe(keep(exact.px!, r.min));
         } else if (overlapping.length) {
@@ -645,5 +662,5 @@ it.each(Object.entries(examples))('example %s', (_name, scenario) => {
 
 it('row heights: session laws over every height event', () => {
   fc.assert(fc.property(stored, decl, fc.option(visible, { nil: null }), visible, fc.array(step, { maxLength: 30 }), runSteps),
-    { seed: 3548, numRuns: 5000 });
+    { seed: Number(process.env.FC_SEED ?? 3548), numRuns: 5000 });
 }, 60_000);

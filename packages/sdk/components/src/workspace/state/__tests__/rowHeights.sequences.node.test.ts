@@ -57,6 +57,13 @@ const rows = (result: Rows): Rows => ({ stored: result.stored, drawn: result.dra
 describe('#3647: declarations restore only the shared row whose members change', () => {
   const pair = split('row', [1, 1], group('detail'), group('peer'));
 
+  it('keeps 200 on opening when a separate peer row disappears (seed 3548)', () => {
+    const result = run(false, { shown: { detail: true }, area: null,
+      record: record([[upper, 200], [group('detail'), 200], [group('peer'), undefined]], memory(201)),
+    }, [area(300)]);
+    expect(rows(result)).toEqual({ stored: [['main', 200], ['detail', 200]], drawn: [200, 200] });
+  });
+
   it('restores 840 when a shared member leaves and an ordinary tab arrives', () => {
     const result = run(false, { shown: { detail: true, peer: true }, record: record([[upper, 480], [pair, 400]], memory(840)), area: 900 },
       [{ declare: { shown: { detail: true, extra: true } } }]);
