@@ -6,6 +6,7 @@ import type { ConnectorLeg } from '../../types.js';
 import { TargetJudgmentTimeout } from '../../types.js';
 import { MenuUpstreamError } from '../../../forwarder.js';
 import { createPostgresConnector, rewriteStatement } from '../postgres.js';
+import { mockPgQuery } from './postgres-query-fake.js';
 
 async function collect(source: AsyncIterable<unknown>): Promise<unknown[]> {
   const rows: unknown[] = []; for await (const row of source) rows.push(row); return rows;
@@ -19,7 +20,7 @@ function fake(errorAt?: string, code = '42501', totalRows = Infinity) {
   const commands: { text: string; values?: unknown[] }[] = [];
   const release = vi.fn();
   let fetches = 0;
-  const query = vi.fn(async (config: { text: string; values?: unknown[] }) => {
+  const query = mockPgQuery(async (config) => {
     commands.push(config);
     if (config.text.startsWith(errorAt ?? 'NEVER')) throw Object.assign(new Error('syn-private-statement-value'), { code });
     if (config.text.startsWith('FETCH')) {

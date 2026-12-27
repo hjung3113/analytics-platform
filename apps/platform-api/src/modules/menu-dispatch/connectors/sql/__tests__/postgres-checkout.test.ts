@@ -5,6 +5,7 @@ import { TargetSecret } from '../../../bundle/secrets.js';
 import { MenuUpstreamError } from '../../../forwarder.js';
 import { TargetJudgmentTimeout, type ConnectorLeg } from '../../types.js';
 import { createPostgresConnector } from '../postgres.js';
+import { mockPgQuery } from './postgres-query-fake.js';
 
 const leg: ConnectorLeg = { targetId: 'syn', site: null, rooms: [], call: { statement: 'SELECT 1', params: {} }, bindings: { params: {} } };
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -17,7 +18,7 @@ function fixture(checkoutError = false) {
   let checkoutThrown: unknown;
   const client = Object.assign(new EventEmitter(), {
     processID: 123, release: vi.fn(),
-    query: vi.fn(async ({ text }: { text: string }) => {
+    query: mockPgQuery(async ({ text }) => {
       if (text.startsWith('SET LOCAL')) statementBudget = Number(text.split(' = ')[1]);
       if (text.startsWith('FETCH')) return fetch();
       return { rows: [] };
