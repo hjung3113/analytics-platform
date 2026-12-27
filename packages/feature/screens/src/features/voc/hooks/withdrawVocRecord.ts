@@ -40,19 +40,6 @@ export function isVocRecordDeciding(client: QueryClient, vocId: string): boolean
   return detailQuery !== undefined && deciding.has(detailQuery);
 }
 
-/**
- * Whether this VOC's conversation list may act on user input.
- * False while the detail is deciding, or when a cached detail query does not hold a full answer
- * (summary, refused, dropped, or not yet loaded). True when no detail query exists in the cache,
- * or when it holds a full answer (including after a transient failed re-read that kept it).
- */
-export function isVocRecordReadable(client: QueryClient, vocId: string): boolean {
-  const detailQuery = findVocDetailQuery(client, vocId);
-  if (detailQuery === undefined) return true;
-  if (deciding.has(detailQuery)) return false;
-  return hasFullVocDetail(detailQuery.state.data);
-}
-
 function stripDetailConversation(query: Query): void {
   const data = query.state.data;
   if (!hasFullVocDetail(data)) return;

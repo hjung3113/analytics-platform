@@ -1,6 +1,10 @@
 import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
-import { clearVocConversations } from './clearVocConversations';
+import {
+  clearVocConversations,
+  resetNarrowedVocConversations,
+  snapshotVocConversationPages,
+} from './clearVocConversations';
 import { fetchVocDetail } from './fetchVocDetail';
 import type { VocDetailResult } from './vocDetailSchema';
 import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists } from './vocListRemoval';
@@ -30,24 +34,25 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
       // TODO(#21): ETag round-trip — cache last seen ETag per id in queryClient
       // metadata and pass ifNoneMatch; handle 304 by returning cached data.
       // Skipped for #20 per plan; contract is in place.
+      const pagesBeforeFetch = snapshotVocConversationPages(client, normalizedId);
       const answer = await fetchVocDetail(normalizedId, signal);
-      // A summary (no title) means that the record is outside the read scope of the operator lists.
-      // Run list removal once the query's own promise settles (`setData(answer)` has already committed
-      // and the retryer is resolved), so swapping a consumer panel to the summary view cannot trigger
-      // a last-observer cancel-with-revert or a transient fallback to a sibling row.
-      if (!signal.aborted && !('title' in answer)) {
+      // Run post-commit cache reconciliation once the query's own promise settles (`setData(answer)`
+      // has already committed and the retryer is resolved), so swapping a consumer panel to the
+      // summary view cannot trigger a last-observer cancel-with-revert or a transient fallback to a
+      // sibling row, and a narrower full answer resets conversations after the new detail commits.
+      if (!signal.aborted) {
+        const afterCommit =
+          'title' in answer
+            ? () => resetNarrowedVocConversations(client, normalizedId, answer, pagesBeforeFetch)
+            : () => {
+                removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
+                clearVocConversations(client, normalizedId);
+              };
         const query = client.getQueryCache().find({ queryKey, exact: true });
         if (query?.promise) {
-          void query.promise.then(
-            () => {
-              removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
-              clearVocConversations(client, normalizedId);
-            },
-            () => undefined,
-          );
+          void query.promise.then(afterCommit, () => undefined);
         } else {
-          removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
-          clearVocConversations(client, normalizedId);
+          afterCommit();
         }
       }
       return answer;

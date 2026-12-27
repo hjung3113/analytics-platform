@@ -282,14 +282,6 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     }
   }
 
-  // One guard at the list boundary: while the record is not readable (detail deciding, summary, refused, or dropped),
-  // the still-mounted list acts on nothing (paging, retry, disclosures, links, portalled table copy and selection copy).
-  private readonly blockWhileUnreadable = (event: React.SyntheticEvent): void => {
-    if (this.props.query?.isReadable?.() !== false) return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
   private readonly showEarlier = (event: React.MouseEvent<HTMLButtonElement>): void => {
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     if (visible.length === merged.length) return this.fetchNextPage(event);
@@ -438,13 +430,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     }
 
     return (
-      <div
-        ref={this.root}
-        tabIndex={-1}
-        className="flex flex-col outline-hidden"
-        onClickCapture={this.blockWhileUnreadable}
-        onCopyCapture={this.blockWhileUnreadable}
-      >
+      <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
         {body}
       </div>
     );

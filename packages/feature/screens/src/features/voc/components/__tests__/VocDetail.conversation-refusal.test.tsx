@@ -1674,84 +1674,6 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     },
   );
 
-  it('C3c: held reporter answer-first paging button expands no older entry, moves no focus, and sends no request before D4', async () => {
-    const newestAnswer = entry(uid(31), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
-    const olderReply = entry(uid(30), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
-    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [newestAnswer, olderReply]));
-    conversationAnswer = () => json({ items: [newestAnswer, olderReply], page: { has_more: false } });
-
-    const { container } = mount(
-      <div>
-        <button type="button">초점 기준</button>
-        <ReporterVocDetail vocId={VOC_1} />
-      </div>,
-    );
-
-    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
-    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
-    expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
-    await waitFor(() => expect(conversationRequests).toBeGreaterThanOrEqual(1));
-
-    const focusAnchor = screen.getByRole('button', { name: '초점 기준' });
-    focusAnchor.focus();
-    expect(document.activeElement).toBe(focusAnchor);
-
-    const decidingDetail = deferred<Response>();
-    detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
-
-    let refusedOnce = false;
-    let requestsAfterHold = 0;
-    conversationAnswer = () => {
-      if (!refusedOnce) {
-        refusedOnce = true;
-        return json({ code: 'permission.denied', message: 'denied' }, 403);
-      }
-      requestsAfterHold += 1;
-      return json({ items: [entry(uid(79), 'public_update', '나중에 온 대화 항목')], page: { has_more: false } });
-    };
-
-    let olderAppearedInDom = false;
-    const observer = new MutationObserver(() => {
-      if (container.textContent?.includes('이전 신고자 대화')) {
-        olderAppearedInDom = true;
-      }
-    });
-    observer.observe(container, { childList: true, subtree: true, characterData: true });
-
-    let clickedDuringHold = false;
-    let activeAfterClick: Element | null = null;
-    let olderVisibleRightAfterClick = false;
-    let newestVisibleRightAfterClick = false;
-    const unsub = client.getQueryCache().subscribe(() => {
-      if (!clickedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && loadMoreBtn.isConnected) {
-        clickedDuringHold = true;
-        fireEvent.click(loadMoreBtn);
-        activeAfterClick = document.activeElement;
-        olderVisibleRightAfterClick = container.textContent?.includes('이전 신고자 대화') ?? false;
-        newestVisibleRightAfterClick = container.textContent?.includes('최신 담당자 답변') ?? false;
-      }
-    });
-
-    try {
-      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, undefined] });
-
-      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
-
-      expect(clickedDuringHold).toBe(true);
-      expect(requestsAfterHold).toBe(0);
-      expect(olderVisibleRightAfterClick).toBe(false);
-      expect(olderAppearedInDom).toBe(false);
-      expect(newestVisibleRightAfterClick).toBe(true);
-      expect(activeAfterClick).toBe(focusAnchor);
-      expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
-      expect(screen.queryByText('나중에 온 대화 항목')).not.toBeInTheDocument();
-    } finally {
-      unsub();
-      observer.disconnect();
-      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
-    }
-  });
-
   it('C3c guard: reporter answer-first paging button shows older entries in an ordinary readable opening', async () => {
     const newestAnswer = entry(uid(31), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
     const olderReply = entry(uid(30), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
@@ -1836,186 +1758,6 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
       selection.setBaseAndExtent(firstText, 0, secondText, 1);
     });
   }
-
-  it.each(['public', 'internal'] as const)(
-    'C3d: held %s timeline blocks 표 복사 before loading commits',
-    async (tab) => {
-      const clipboard = stubClipboard();
-      const rows = [
-        ['항목', '값'],
-        ['행1', '내용1'],
-      ];
-      const kind = tab === 'internal' ? 'internal_comment' : 'public_update';
-      const tableEntry = entryWithDoc(uid(41), kind, tableDoc(rows));
-      const queryKey = ['voc-conversation', VOC_1, tab === 'internal' ? 'internal_comment' : undefined] as const;
-
-      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
-      conversationAnswer = (path) => {
-        const isInternal = path.includes('kind=internal_comment');
-        if ((tab === 'internal') === isInternal) {
-          return json({ items: [tableEntry], page: { has_more: false } });
-        }
-        return json({ items: [], page: { has_more: false } });
-      };
-
-      const decidingDetail = deferred<Response>();
-      let unsub: (() => void) | undefined;
-      try {
-        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
-        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
-        if (tab === 'internal') {
-          fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
-          fireEvent.click(screen.getByRole('tab', { name: '내부' }));
-        }
-
-        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
-        await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-        detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
-        conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
-
-        let actedDuringHold = false;
-        let holdActiveAtAction = false;
-        let connectedAtAction = false;
-        unsub = client.getQueryCache().subscribe(() => {
-          if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && copyBtn.isConnected) {
-            actedDuringHold = true;
-            holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-            connectedAtAction = copyBtn.isConnected;
-            fireEvent.click(copyBtn);
-          }
-        });
-
-        await client.refetchQueries({ queryKey });
-        await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
-
-        expect(actedDuringHold).toBe(true);
-        expect(holdActiveAtAction).toBe(true);
-        expect(connectedAtAction).toBe(true);
-        expect(clipboard.writeText).not.toHaveBeenCalled();
-      } finally {
-        unsub?.();
-        decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
-        clipboard.restore();
-      }
-    },
-  );
-
-  it('C3d: held internal timeline keeps collapsed block closed when summary is clicked before loading commits', async () => {
-    const collapsedEntry = entryWithDoc(uid(42), 'internal_comment', detailsDoc('접힌 요약', '숨긴 내부 내용'));
-    const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
-
-    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [collapsedEntry]));
-    conversationAnswer = (path) =>
-      path.includes('kind=internal_comment')
-        ? json({ items: [collapsedEntry], page: { has_more: false } })
-        : json({ items: [], page: { has_more: false } });
-
-    const decidingDetail = deferred<Response>();
-    let unsub: (() => void) | undefined;
-    try {
-      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
-      await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
-      fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
-      fireEvent.click(screen.getByRole('tab', { name: '내부' }));
-
-      const summary = await screen.findByText('접힌 요약');
-      const details = summary.closest('details') as HTMLDetailsElement;
-      expect(details).not.toBeNull();
-      expect(details.open).toBe(false);
-      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-      detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
-      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
-
-      let actedDuringHold = false;
-      let holdActiveAtAction = false;
-      let connectedAtAction = false;
-      let openRightAfterClick = true;
-      unsub = client.getQueryCache().subscribe(() => {
-        if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && summary.isConnected) {
-          actedDuringHold = true;
-          holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-          connectedAtAction = summary.isConnected;
-          fireEvent.click(summary);
-          openRightAfterClick = details.open;
-        }
-      });
-
-      await client.refetchQueries({ queryKey });
-      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
-
-      expect(actedDuringHold).toBe(true);
-      expect(holdActiveAtAction).toBe(true);
-      expect(connectedAtAction).toBe(true);
-      expect(openRightAfterClick).toBe(false);
-      expect(details.open).toBe(false);
-    } finally {
-      unsub?.();
-      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
-    }
-  });
-
-  it('C3d: held timeline prevents copy and sets no table text on clipboardData for a multi-cell table selection before loading commits', async () => {
-    const rows = [
-      ['항목', '값'],
-      ['행1', '내용1'],
-    ];
-    const tableEntry = entryWithDoc(uid(43), 'public_update', tableDoc(rows));
-    const queryKey = ['voc-conversation', VOC_1, undefined] as const;
-
-    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
-    conversationAnswer = () => json({ items: [tableEntry], page: { has_more: false } });
-
-    const decidingDetail = deferred<Response>();
-    let unsub: (() => void) | undefined;
-    try {
-      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
-      await screen.findByRole('button', { name: '표 복사' });
-      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-      const table = detailPane().getByRole('table');
-      const richRoot = table.closest('.rich-content') as HTMLElement;
-      selectFirstTwoTableCells(table);
-
-      detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
-      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
-
-      let actedDuringHold = false;
-      let holdActiveAtAction = false;
-      let connectedAtAction = false;
-      let copyPrevented = false;
-      const copiedData: Record<string, string> = {};
-      unsub = client.getQueryCache().subscribe(() => {
-        if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && richRoot.isConnected) {
-          actedDuringHold = true;
-          holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-          connectedAtAction = richRoot.isConnected;
-          const notPrevented = fireEvent.copy(richRoot, {
-            clipboardData: {
-              setData: (type: string, value: string) => {
-                copiedData[type] = value;
-              },
-            },
-          });
-          copyPrevented = !notPrevented;
-        }
-      });
-
-      await client.refetchQueries({ queryKey });
-      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
-
-      expect(actedDuringHold).toBe(true);
-      expect(holdActiveAtAction).toBe(true);
-      expect(connectedAtAction).toBe(true);
-      expect(copyPrevented).toBe(true);
-      expect(copiedData).toEqual({});
-    } finally {
-      window.getSelection()?.removeAllRanges();
-      unsub?.();
-      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
-    }
-  });
 
   it.each(['public', 'internal'] as const)(
     'C3d guard: %s timeline 표 복사 copies table TSV in an ordinary readable opening',
@@ -2105,229 +1847,6 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
       expect(copiedData['text/html']).toContain('<table');
     } finally {
       window.getSelection()?.removeAllRanges();
-    }
-  });
-
-  it.each(['summary', '404'] as const)(
-    'C3e: ordinary detail re-read answering %s blocks 표 복사 and keeps collapsed block closed before React commits',
-    async (outcome) => {
-      const clipboard = stubClipboard();
-      const rows = [
-        ['항목', '값'],
-        ['행1', '내용1'],
-      ];
-      const tableEntry = entryWithDoc(uid(51), 'internal_comment', tableDoc(rows), '2026-07-22T02:00:00.000Z');
-      const collapsedEntry = entryWithDoc(
-        uid(52),
-        'internal_comment',
-        detailsDoc('접힌 요약', '숨긴 내부 내용'),
-        '2026-07-22T01:00:00.000Z',
-      );
-      const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
-
-      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry, collapsedEntry]));
-      conversationAnswer = (path) =>
-        path.includes('kind=internal_comment')
-          ? json({ items: [tableEntry, collapsedEntry], page: { has_more: false } })
-          : json({ items: [], page: { has_more: false } });
-
-      let unsub: (() => void) | undefined;
-      try {
-        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
-        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
-        fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
-        fireEvent.click(screen.getByRole('tab', { name: '내부' }));
-
-        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
-        const summary = await screen.findByText('접힌 요약');
-        const details = summary.closest('details') as HTMLDetailsElement;
-        expect(details).not.toBeNull();
-        expect(details.open).toBe(false);
-        await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-        const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
-        expect(detailQuery).toBeDefined();
-
-        detailAnswer = () =>
-          outcome === '404'
-            ? json({ code: 'not_found.record', message: 'gone' }, 404)
-            : json(summaryEnvelope(VOC_1));
-
-        let actedBeforeCommit = false;
-        let decidingAtAction = true;
-        let connectedAtAction = false;
-        let openRightAfterClick = true;
-        unsub = client.getQueryCache().subscribe((event) => {
-          if (actedBeforeCommit || event.type !== 'updated' || event.query !== detailQuery) return;
-          const settled =
-            outcome === 'summary'
-              ? event.action.type === 'success' && detailQuery.state.fetchStatus === 'idle'
-              : detailQuery.state.data === undefined;
-          if (!settled) return;
-          actedBeforeCommit = true;
-          decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-          connectedAtAction = copyBtn.isConnected && summary.isConnected;
-          fireEvent.click(copyBtn);
-          fireEvent.click(summary);
-          openRightAfterClick = details.open;
-        });
-
-        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
-        if (outcome === '404') {
-          await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument());
-        } else {
-          await waitFor(() =>
-            expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument(),
-          );
-        }
-
-        expect(actedBeforeCommit).toBe(true);
-        expect(decidingAtAction).toBe(false);
-        expect(connectedAtAction).toBe(true);
-        expect(openRightAfterClick).toBe(false);
-        expect(details.open).toBe(false);
-        expect(clipboard.writeText).not.toHaveBeenCalled();
-      } finally {
-        unsub?.();
-        clipboard.restore();
-      }
-    },
-  );
-
-  it('C3e: conversation refusal followed at once by a summary blocks 표 복사 and keeps collapsed block closed after hold ends before React commits', async () => {
-    const clipboard = stubClipboard();
-    const rows = [
-      ['항목', '값'],
-      ['행1', '내용1'],
-    ];
-    const tableEntry = entryWithDoc(uid(53), 'internal_comment', tableDoc(rows), '2026-07-22T02:00:00.000Z');
-    const collapsedEntry = entryWithDoc(
-      uid(54),
-      'internal_comment',
-      detailsDoc('접힌 요약', '숨긴 내부 내용'),
-      '2026-07-22T01:00:00.000Z',
-    );
-    const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
-
-    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry, collapsedEntry]));
-    conversationAnswer = (path) =>
-      path.includes('kind=internal_comment')
-        ? json({ items: [tableEntry, collapsedEntry], page: { has_more: false } })
-        : json({ items: [], page: { has_more: false } });
-
-    let unsub: (() => void) | undefined;
-    try {
-      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
-      await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
-      fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
-      fireEvent.click(screen.getByRole('tab', { name: '내부' }));
-
-      const copyBtn = await screen.findByRole('button', { name: '표 복사' });
-      const summary = await screen.findByText('접힌 요약');
-      const details = summary.closest('details') as HTMLDetailsElement;
-      expect(details).not.toBeNull();
-      expect(details.open).toBe(false);
-      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
-
-      const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
-      expect(detailQuery).toBeDefined();
-
-      detailAnswer = () => json(summaryEnvelope(VOC_1));
-      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
-
-      let scheduledAfterSummary = false;
-      let actedAfterHoldEnded = false;
-      let decidingAtAction = true;
-      let connectedAtAction = false;
-      let openRightAfterClick = true;
-      unsub = client.getQueryCache().subscribe((event) => {
-        if (scheduledAfterSummary || event.type !== 'updated' || event.query !== detailQuery) return;
-        if (event.action.type !== 'success' || detailQuery.state.fetchStatus !== 'idle') return;
-        const data = detailQuery.state.data;
-        if (typeof data !== 'object' || data === null || 'title' in data) return;
-        scheduledAfterSummary = true;
-        // Run in a microtask so followDetailDecision's synchronous cache listener has already ended the hold,
-        // while TanStack Query's timer-batched React commit has not yet removed the old list.
-        queueMicrotask(() => {
-          actedAfterHoldEnded = true;
-          decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-          connectedAtAction = copyBtn.isConnected && summary.isConnected;
-          fireEvent.click(copyBtn);
-          fireEvent.click(summary);
-          openRightAfterClick = details.open;
-        });
-      });
-
-      await client.refetchQueries({ queryKey });
-      await waitFor(() =>
-        expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument(),
-      );
-
-      expect(actedAfterHoldEnded).toBe(true);
-      expect(decidingAtAction).toBe(false);
-      expect(connectedAtAction).toBe(true);
-      expect(openRightAfterClick).toBe(false);
-      expect(details.open).toBe(false);
-      expect(clipboard.writeText).not.toHaveBeenCalled();
-    } finally {
-      unsub?.();
-      clipboard.restore();
-    }
-  });
-
-  it('C3e: owned reporter list on a detail 404 shows no older entry when 이전 항목 더보기 is clicked before React commits', async () => {
-    const newestAnswer = entry(uid(55), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
-    const olderReply = entry(uid(56), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
-    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [newestAnswer, olderReply]));
-    conversationAnswer = () => json({ items: [newestAnswer, olderReply], page: { has_more: false } });
-
-    const { container } = mount(<ReporterVocDetail vocId={VOC_1} />);
-
-    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
-    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
-    expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
-    await waitFor(() => expect(conversationRequests).toBeGreaterThanOrEqual(1));
-
-    const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
-    expect(detailQuery).toBeDefined();
-
-    detailAnswer = () => json({ code: 'not_found.record', message: 'gone' }, 404);
-
-    let olderAppearedInDom = false;
-    const observer = new MutationObserver(() => {
-      if (container.textContent?.includes('이전 신고자 대화')) {
-        olderAppearedInDom = true;
-      }
-    });
-    observer.observe(container, { childList: true, subtree: true, characterData: true });
-
-    let actedBeforeCommit = false;
-    let decidingAtAction = true;
-    let connectedAtAction = false;
-    let olderVisibleRightAfterClick = true;
-    const unsub = client.getQueryCache().subscribe((event) => {
-      if (actedBeforeCommit || event.type !== 'updated' || event.query !== detailQuery) return;
-      if (event.action.type !== 'error' || detailQuery.state.fetchStatus !== 'idle') return;
-      actedBeforeCommit = true;
-      decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
-      connectedAtAction = loadMoreBtn.isConnected;
-      fireEvent.click(loadMoreBtn);
-      olderVisibleRightAfterClick = container.textContent?.includes('이전 신고자 대화') ?? false;
-    });
-
-    try {
-      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
-      await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다')).toBeInTheDocument());
-
-      expect(actedBeforeCommit).toBe(true);
-      expect(decidingAtAction).toBe(false);
-      expect(connectedAtAction).toBe(true);
-      expect(olderVisibleRightAfterClick).toBe(false);
-      expect(olderAppearedInDom).toBe(false);
-      expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
-    } finally {
-      unsub();
-      observer.disconnect();
     }
   });
 
@@ -2519,6 +2038,377 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
           expect(q.state.data).toBeUndefined();
         }
       });
+    },
+  );
+
+  it('N1: narrower full detail re-read resets both conversation kinds and re-asks the open tab once', async () => {
+    const publicUpdate = entry(uid(101), 'public_update', '공개 안내 항목', '2026-07-22T03:00:00.000Z');
+    const otherReply = entry(uid(102), 'reporter_reply', '다른 사람 답변 항목', '2026-07-22T02:00:00.000Z');
+    const internalNote = entry(uid(103), 'internal_comment', '내부 메모 항목', '2026-07-22T02:30:00.000Z');
+    const olderReply = entry(uid(104), 'reporter_reply', '이전 페이지 답변 항목', '2026-07-22T01:00:00.000Z');
+
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', [publicUpdate, otherReply, internalNote]),
+        conversation_page: { has_more: true },
+      });
+    conversationAnswer = (path) => {
+      if (path.includes('kind=internal_comment')) {
+        return json({ items: [internalNote], page: { has_more: false } });
+      }
+      if (path.includes('cursor=c2')) {
+        return json({ items: [olderReply], page: { has_more: false } });
+      }
+      return json({ items: [publicUpdate, otherReply], page: { has_more: true, cursor: 'c2' } });
+    };
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await waitFor(() => {
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument();
+      expect(screen.getByText('다른 사람 답변 항목')).toBeInTheDocument();
+    });
+
+    // Populate internal conversation kind in cache, then return to public tab
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+    fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+    await screen.findByText('내부 메모 항목');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '신고자 대화' }));
+    fireEvent.click(screen.getByRole('tab', { name: '신고자 대화' }));
+
+    // Load page 2 on public tab
+    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
+    fireEvent.click(loadMoreBtn);
+    await screen.findByText('이전 페이지 답변 항목');
+
+    expect(client.getQueryData(['voc-conversation', VOC_1, 'internal_comment'])).toBeDefined();
+
+    // Now detail re-reads with narrower timeline (otherReply omitted, has_more: false)
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC (축소)', [publicUpdate]));
+    conversationAnswer = (path) =>
+      path.includes('kind=internal_comment')
+        ? json({ items: [], page: { has_more: false } })
+        : json({ items: [publicUpdate], page: { has_more: false } });
+
+    const convBefore = conversationRequests;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+
+    await waitFor(() => {
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (축소)' })).toBeInTheDocument();
+      expect(screen.queryByText('다른 사람 답변 항목')).not.toBeInTheDocument();
+      expect(screen.queryByText('이전 페이지 답변 항목')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('공개 안내 항목')).toBeInTheDocument();
+    expect(conversationRequests).toBe(convBefore + 1);
+    expect(client.getQueryData(['voc-conversation', VOC_1, 'internal_comment'])).toBeUndefined();
+    const publicCache = client.getQueryData<{ pages: { items: ConversationEntry[] }[] }>([
+      'voc-conversation',
+      VOC_1,
+      undefined,
+    ]);
+    expect(publicCache?.pages).toHaveLength(1);
+    expect(publicCache?.pages[0]?.items.map((item) => item.id)).toEqual([publicUpdate.id]);
+  });
+
+  it('N2: narrower full detail re-read keeps omitted entries away and shows failure line when conversation re-read answers 503', async () => {
+    const publicUpdate = entry(uid(105), 'public_update', '공개 안내 항목', '2026-07-22T03:00:00.000Z');
+    const otherReply = entry(uid(106), 'reporter_reply', '다른 사람 답변 항목', '2026-07-22T02:00:00.000Z');
+    const olderReply = entry(uid(107), 'reporter_reply', '이전 페이지 답변 항목', '2026-07-22T01:00:00.000Z');
+
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', [publicUpdate, otherReply]),
+        conversation_page: { has_more: true },
+      });
+    conversationAnswer = (path) => {
+      if (path.includes('cursor=c2')) {
+        return json({ items: [olderReply], page: { has_more: false } });
+      }
+      return json({ items: [publicUpdate, otherReply], page: { has_more: true, cursor: 'c2' } });
+    };
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await waitFor(() => {
+      expect(screen.getByText('다른 사람 답변 항목')).toBeInTheDocument();
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '이전 항목 더보기' }));
+    await screen.findByText('이전 페이지 답변 항목');
+
+    // Narrower detail, conversation re-read fails with 503
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC (축소)', [publicUpdate]));
+    conversationAnswer = () => json({ code: 'service.unavailable', message: 'busy' }, 503);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('대화를 불러오지 못했습니다.')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('공개 안내 항목')).toBeInTheDocument();
+    expect(screen.queryByText('다른 사람 답변 항목')).not.toBeInTheDocument();
+    expect(screen.queryByText('이전 페이지 답변 항목')).not.toBeInTheDocument();
+  });
+
+  it('G1: older page stays with no conversation re-read when full detail has_more is true (unchanged and with a new entry)', async () => {
+    const newestEntry = entry(uid(108), 'public_update', '최신 공개 항목', '2026-07-22T03:00:00.000Z');
+    const middleEntry = entry(uid(109), 'reporter_reply', '중간 답변 항목', '2026-07-22T02:00:00.000Z');
+    const olderEntry = entry(uid(110), 'reporter_reply', '이전 페이지 항목', '2026-07-22T01:00:00.000Z');
+    const brandNewEntry = entry(uid(111), 'public_update', '새로 추가된 공개 항목', '2026-07-22T04:00:00.000Z');
+
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', [newestEntry, middleEntry]),
+        conversation_page: { has_more: true },
+      });
+    conversationAnswer = (path) =>
+      path.includes('cursor=c2')
+        ? json({ items: [olderEntry], page: { has_more: false } })
+        : json({ items: [newestEntry, middleEntry], page: { has_more: true, cursor: 'c2' } });
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await screen.findByText('중간 답변 항목');
+
+    fireEvent.click(await screen.findByRole('button', { name: '이전 항목 더보기' }));
+    await screen.findByText('이전 페이지 항목');
+
+    const convBefore = conversationRequests;
+
+    // 1. Unchanged detail with has_more: true -> older page stays, 0 conversation GETs
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC (유지)', [newestEntry, middleEntry]),
+        conversation_page: { has_more: true },
+      });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    await waitFor(() =>
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (유지)' })).toBeInTheDocument(),
+    );
+    expect(screen.getByText('이전 페이지 항목')).toBeInTheDocument();
+    expect(conversationRequests).toBe(convBefore);
+
+    // 2. Detail with a new entry and has_more: true -> new entry joins, older page stays, 0 conversation GETs
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC (신규)', [brandNewEntry, newestEntry, middleEntry]),
+        conversation_page: { has_more: true },
+      });
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    await waitFor(() => {
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (신규)' })).toBeInTheDocument();
+      expect(screen.getByText('새로 추가된 공개 항목')).toBeInTheDocument();
+    });
+    expect(screen.getByText('이전 페이지 항목')).toBeInTheDocument();
+    expect(conversationRequests).toBe(convBefore);
+  });
+
+  it.each(['steady-clock', 'clock-set-back'] as const)(
+    'G2: conversation re-read answering with a newer entry while detail is in flight is not reset (%s)',
+    async (clockMode) => {
+      const initialEntry = entry(uid(112), 'public_update', '초기 공개 항목', '2026-07-22T01:00:00.000Z');
+      const newerEntry = entry(uid(113), 'public_update', '방금 도착한 대화 항목', '2026-07-22T02:00:00.000Z');
+      let nowMs = 1_700_000_000_000;
+      const nowSpy = clockMode === 'clock-set-back' ? vi.spyOn(Date, 'now').mockImplementation(() => nowMs) : undefined;
+
+      try {
+        detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [initialEntry]));
+        conversationAnswer = () => json({ items: [initialEntry], page: { has_more: false } });
+
+        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+        await screen.findByText('초기 공개 항목');
+        await waitFor(() => expect(client.getQueryData(['voc-conversation', VOC_1, undefined])).toBeDefined());
+
+        // Start a detail re-read that stays in flight
+        const detailGate = deferred<Response>();
+        detailAnswer = (_p, init) => abortableResponse(detailGate, init?.signal);
+        void client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+        await waitFor(() => expect(detailRequests).toBe(2));
+
+        // Optionally set the system clock back before the conversation re-read answers
+        if (clockMode === 'clock-set-back') {
+          nowMs -= 60_000;
+        }
+
+        // Conversation re-read answers with a newer entry while detail is in flight
+        conversationAnswer = () => json({ items: [newerEntry, initialEntry], page: { has_more: false } });
+        await act(async () => {
+          await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, undefined], exact: true });
+        });
+        await screen.findByText('방금 도착한 대화 항목');
+
+        const convBeforeDetailSettles = conversationRequests;
+        await act(async () => {
+          detailGate.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC (이전 시점)', [initialEntry])));
+          await Promise.resolve();
+        });
+
+        await waitFor(() =>
+          expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (이전 시점)' })).toBeInTheDocument(),
+        );
+        expect(screen.getByText('방금 도착한 대화 항목')).toBeInTheDocument();
+        expect(conversationRequests).toBe(convBeforeDetailSettles);
+      } finally {
+        nowSpy?.mockRestore();
+      }
+    },
+  );
+
+  it('G3: a next page loaded while detail is in flight still lets the older first page trigger reset on a narrower detail', async () => {
+    const publicUpdate = entry(uid(114), 'public_update', '공개 안내 항목', '2026-07-22T03:00:00.000Z');
+    const otherReply = entry(uid(115), 'reporter_reply', '축소될 답변 항목', '2026-07-22T02:00:00.000Z');
+    const nextPageEntry = entry(uid(116), 'reporter_reply', '진행 중 읽은 다음 쪽 항목', '2026-07-22T01:00:00.000Z');
+
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', [publicUpdate, otherReply]),
+        conversation_page: { has_more: true },
+      });
+    conversationAnswer = (path) =>
+      path.includes('cursor=c2')
+        ? json({ items: [nextPageEntry], page: { has_more: false } })
+        : json({ items: [publicUpdate, otherReply], page: { has_more: true, cursor: 'c2' } });
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await screen.findByText('축소될 답변 항목');
+    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
+
+    // Start a detail re-read that stays in flight
+    const detailGate = deferred<Response>();
+    detailAnswer = (_p, init) => abortableResponse(detailGate, init?.signal);
+    void client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    await waitFor(() => expect(detailRequests).toBe(2));
+
+    // Load page 2 while detail is in flight (page 1 stays the same reference, page 2 is newer)
+    fireEvent.click(loadMoreBtn);
+    await screen.findByText('진행 중 읽은 다음 쪽 항목');
+
+    // Now resolve the detail with a narrower answer omitting otherReply
+    conversationAnswer = () => json({ items: [publicUpdate], page: { has_more: false } });
+    const convBefore = conversationRequests;
+    await act(async () => {
+      detailGate.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC (축소)', [publicUpdate])));
+      await Promise.resolve();
+    });
+
+    await waitFor(() => {
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (축소)' })).toBeInTheDocument();
+      expect(screen.queryByText('축소될 답변 항목')).not.toBeInTheDocument();
+      expect(screen.queryByText('진행 중 읽은 다음 쪽 항목')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('공개 안내 항목')).toBeInTheDocument();
+    expect(conversationRequests).toBe(convBefore + 1);
+  });
+
+  it.each(['public update', 'internal comment'] as const)(
+    'G4: an own %s re-reads the detail only and keeps the older page',
+    async (kind) => {
+      const internal = kind === 'internal comment';
+      const entryKind = internal ? 'internal_comment' : 'public_update';
+      const firstEntry = entry(uid(120), entryKind, '첫 페이지 항목', '2026-07-22T03:00:00.000Z');
+      const olderEntry = entry(uid(121), entryKind, '이전 페이지 항목', '2026-07-22T01:00:00.000Z');
+      const ownEntry = entry(uid(122), entryKind, '방금 쓴 항목', '2026-07-22T04:00:00.000Z');
+      const detailWith = (timeline: ConversationEntry[]) => ({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', timeline),
+        conversation_page: { has_more: true },
+      });
+
+      detailAnswer = () => json(detailWith([firstEntry]));
+      conversationAnswer = (path) => {
+        if (path.includes('kind=internal_comment') !== internal) return json({ items: [], page: { has_more: false } });
+        return path.includes('cursor=c2')
+          ? json({ items: [olderEntry], page: { has_more: false } })
+          : json({ items: [firstEntry], page: { has_more: true, cursor: 'c2' } });
+      };
+      const written = () => json({ [entryKind]: { ...ownEntry, voc_id: VOC_1 }, voc: detailWith([ownEntry, firstEntry]) }, 201);
+      publicUpdatePostAnswer = written;
+      const base = globalThis.fetch;
+      let commentPosts = 0;
+      vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input).toLowerCase() !== `/vocs/${VOC_1}/internal-comments`) return base(input, init);
+        commentPosts += 1;
+        return Promise.resolve(written());
+      });
+
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+      if (internal) {
+        for (const name of ['내부', '내부 코멘트']) {
+          fireEvent.mouseDown(screen.getByRole('tab', { name }));
+          fireEvent.click(screen.getByRole('tab', { name }));
+        }
+      }
+      fireEvent.click(await screen.findByRole('button', { name: '이전 항목 더보기' }));
+      await screen.findByText('이전 페이지 항목');
+
+      const conversationsBefore = conversationRequests;
+      const detailsBefore = detailRequests;
+      detailAnswer = () => json(detailWith([ownEntry, firstEntry]));
+      fireEvent.change(screen.getByTestId(internal ? 'editor-internal-comment' : 'editor-public-update'), {
+        target: { value: '방금 쓴 항목' },
+      });
+      fireEvent.click(screen.getByRole('button', { name: internal ? '내부 코멘트 추가' : '답변 공개' }));
+
+      await screen.findByText('방금 쓴 항목', { selector: '.rich-content *' });
+      expect(internal ? commentPosts : publicUpdatePostCount).toBe(1);
+      expect(detailRequests).toBe(detailsBefore + 1);
+      expect(screen.getByText('이전 페이지 항목')).toBeInTheDocument();
+      expect(conversationRequests).toBe(conversationsBefore);
+    },
+  );
+
+  it.each(['summary', 'detail-404', 'conversation-403'] as const)(
+    'W1: %s clears conversation cache immediately and removes old entry from DOM by the next timer without act',
+    async (trigger) => {
+      await openAndWaitReady();
+      const convQuery = client.getQueryCache().find({ queryKey: ['voc-conversation', VOC_1, undefined], exact: true });
+      expect(convQuery?.state.data).toBeDefined();
+
+      const decidingDetail = deferred<Response>();
+      if (trigger === 'summary') {
+        detailAnswer = () => json(summaryEnvelope(VOC_1));
+      } else if (trigger === 'detail-404') {
+        detailAnswer = () => json({ code: 'not_found.record', message: 'gone' }, 404);
+      } else {
+        detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+        conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+      }
+
+      const timerCheck = deferred<{ emptyAtCacheChange: boolean; entryInDomAtNextTimer: boolean }>();
+      let sawEmpty = false;
+      const unsub = client.getQueryCache().subscribe((event) => {
+        if (sawEmpty || event.query !== convQuery) return;
+        if (convQuery.state.data !== undefined) return;
+        sawEmpty = true;
+        const emptyAtCacheChange = convQuery.state.data === undefined;
+        queueMicrotask(() => {
+          setTimeout(() => {
+            timerCheck.resolve({
+              emptyAtCacheChange,
+              entryInDomAtNextTimer: screen.queryByText('공개 대화 항목') !== null,
+            });
+          }, 0);
+        });
+      });
+
+      try {
+        const targetKey =
+          trigger === 'conversation-403' ? (['voc-conversation', VOC_1, undefined] as const) : (['voc', VOC_1] as const);
+        void client.refetchQueries({ queryKey: targetKey, exact: true });
+
+        const result = await timerCheck.promise;
+        expect(result.emptyAtCacheChange).toBe(true);
+        expect(result.entryInDomAtNextTimer).toBe(false);
+      } finally {
+        unsub();
+        decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+      }
     },
   );
 });

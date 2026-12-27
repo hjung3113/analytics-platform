@@ -9,7 +9,7 @@ import {
   vocConversationQueryKey,
 } from '../../../lib/cross-system/vocQueryKeys';
 import { withdrawsRecord } from '../../../lib/query/refused-read';
-import { isVocRecordDeciding, isVocRecordReadable, withdrawVocRecord } from './withdrawVocRecord';
+import { isVocRecordDeciding, withdrawVocRecord } from './withdrawVocRecord';
 
 export type { ConversationPage };
 
@@ -18,11 +18,9 @@ export interface UseVocConversationParams {
   kind?: VocConversationKind;
 }
 
-export type UseVocConversationResult = UseInfiniteQueryResult<{ pages: ConversationPage[] }> & {
-  isReadable?: () => boolean;
-};
-
-export function useVocConversation(params: UseVocConversationParams): UseVocConversationResult {
+export function useVocConversation(
+  params: UseVocConversationParams,
+): UseInfiniteQueryResult<{ pages: ConversationPage[] }> {
   const { vocId, kind } = params;
   const client = useQueryClient();
   const normalizedId = normalizeVocId(vocId);
@@ -56,11 +54,8 @@ export function useVocConversation(params: UseVocConversationParams): UseVocConv
 
   return useMemo(
     () =>
-      new Proxy(query as UseVocConversationResult, {
+      new Proxy(query, {
         get(target, prop, receiver) {
-          if (prop === 'isReadable') {
-            return () => isVocRecordReadable(client, normalizedId);
-          }
           if (prop === 'fetchNextPage') {
             return (...args: Parameters<typeof target.fetchNextPage>) =>
               isVocRecordDeciding(client, normalizedId) ? Promise.resolve(target) : target.fetchNextPage(...args);
