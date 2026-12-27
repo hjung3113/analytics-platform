@@ -33,7 +33,7 @@ export interface VocTriageScreenController {
     },
   ) => void;
   handleOptimisticRemove: (vocId: string) => void;
-  handleOptimisticPostpone: (vocId: string) => void;
+  handleOptimisticPostpone: (vocId: string) => boolean;
   handleOptimisticRestore: (vocId: string) => void;
   handleArchived: (vocId: string) => void;
   handleOptimisticRollback: (vocId: string) => void;
@@ -119,12 +119,13 @@ export function useVocTriageScreenController({
     if (items.some((voc) => voc.id === vocId)) optimisticRemove(vocId);
   }
 
-  function handleOptimisticPostpone(vocId: string): void {
+  function handleOptimisticPostpone(vocId: string): boolean {
     if (activeTab === 'untriaged') {
       handleOptimisticRemove(vocId);
-      return;
+      return true;
     }
     advance(vocId, false);
+    return false;
   }
 
   return {

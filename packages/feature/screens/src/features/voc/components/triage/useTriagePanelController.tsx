@@ -58,7 +58,7 @@ export function useTriagePanelController({
     },
   ) => void;
   onOptimisticRemove?: (vocId: string) => void;
-  onOptimisticPostpone?: (vocId: string) => void;
+  onOptimisticPostpone?: (vocId: string) => boolean | undefined;
   onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
   onUndoConfirm?: (vocId: string) => void;
   onProcessed?: (delta: 1 | -1) => void;
@@ -203,7 +203,7 @@ export function useTriagePanelController({
       };
 
       take(input);
-      ownWrites.begin(input, voc);
+      ownWrites.begin(input, voc, false, true);
 
       // Optimistic remove synchronously
       onOptimisticRemove?.(voc.id);
@@ -274,10 +274,13 @@ export function useTriagePanelController({
     };
 
     take(input);
-    ownWrites.begin(input, voc);
 
     // The active tab determines whether postponing removes or marks the row.
-    (onOptimisticPostpone ?? onOptimisticRemove)?.(voc.id);
+    const excludes = onOptimisticPostpone
+      ? onOptimisticPostpone(voc.id) === true
+      : onOptimisticRemove !== undefined;
+    if (!onOptimisticPostpone) onOptimisticRemove?.(voc.id);
+    ownWrites.begin(input, voc, false, excludes);
 
     // REV-3 Cluster X: capture per-call token and bind the toast's undo to it.
     supersedeNotice();

@@ -689,12 +689,16 @@ export function VocTriageScreen({
                       onOptimisticPostpone={(id) => {
                         setPendingFocus(null);
                         setShown(null);
-                        handleOptimisticPostpone(id);
+                        return handleOptimisticPostpone(id);
                       }}
                       onMutationFailure={handleSelectVoc}
                       onArchived={handleArchived}
-                      onOptimisticRollback={handleOptimisticRollback}
-                      onOptimisticRestore={handleOptimisticRestore}
+                      onOptimisticRollback={(id) => {
+                        if (!ownWrites.isExcluded(id)) handleOptimisticRollback(id);
+                      }}
+                      onOptimisticRestore={(id) => {
+                        if (!ownWrites.isExcluded(id)) handleOptimisticRestore(id);
+                      }}
                       {...(onProcessed !== undefined ? { onProcessed } : {})}
                     />
                   </PanelContent>

@@ -1,7 +1,7 @@
 // What this screen knows from its own triage writes: the newest saved record a PATCH answered per VOC, and the command that has no answer
 // yet. Owned by TriageScreen beside the kept picks, so it outlives the panel, the tab and the system the command was pressed on.
 import type { VocListItem } from '@ap/feature-shared';
-import { useMemo, useReducer } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import { type TriageInput, type TriageOutput, isTriageFullOutput } from '../lib/triage-types';
 
@@ -10,6 +10,8 @@ interface RunningCommand {
   /** The saved record the command was pressed on. */
   base: VocListItem;
   undone: boolean;
+  /** True while this unanswered command keeps the VOC off the queue. */
+  excludes: boolean;
   /** What the queue row shows until the answer. Absent: the row's own value. */
   postponed?: string | null;
   /** The answer of a command undone before it, kept for a refused undo. */
@@ -20,13 +22,13 @@ interface RunningCommand {
 
 interface State {
   saved: Readonly<Record<string, VocListItem>>;
-  running: Readonly<Record<string, RunningCommand>>;
+  running: Readonly<Record<string, readonly RunningCommand[]>>;
 }
 
 const EMPTY: State = { saved: {}, running: {} };
 
 type Action =
-  | { type: 'begin'; input: TriageInput; base: VocListItem; undone: boolean }
+  | { type: 'begin'; input: TriageInput; base: VocListItem; undone: boolean; excludes: boolean }
   | { type: 'undo'; input: TriageInput }
   | { type: 'answer'; input: TriageInput; output: TriageOutput | null | undefined }
   | { type: 'end'; input: TriageInput; output?: TriageOutput | null | undefined }
@@ -79,11 +81,29 @@ function answeredRecord(
   };
 }
 
+function updateEntries(
+  running: State['running'],
+  vocId: string,
+  entries: readonly RunningCommand[],
+): State['running'] {
+  return entries.length === 0 ? omit(running, vocId) : { ...running, [vocId]: entries };
+}
+
+function removeEntry(running: State['running'], vocId: string, input: TriageInput): State['running'] {
+  const entries = running[vocId];
+  if (!entries) return running;
+  return updateEntries(
+    running,
+    vocId,
+    entries.filter((entry) => entry.input !== input),
+  );
+}
+
 function finish(state: State, command: RunningCommand, record: VocListItem | undefined): State {
   const { vocId } = command.input;
   const known = state.saved[vocId];
   return {
-    running: omit(state.running, vocId),
+    running: removeEntry(state.running, vocId, command.input),
     saved: record === undefined ? state.saved : { ...state.saved, [vocId]: newerRecord(record, known) },
   };
 }
@@ -92,11 +112,22 @@ function reducer(state: State, action: Action): State {
   if (action.type === 'drop') {
     const ids = action.vocId === undefined ? Object.keys({ ...state.saved, ...state.running }) : [action.vocId];
     return ids.reduce((next, id) => {
-      const command = next.running[id];
-      if (command === undefined && !(id in next.saved)) return next;
+      const entries = next.running[id];
+      if (entries === undefined && !(id in next.saved)) return next;
       return {
         saved: omit(next.saved, id),
-        running: command ? { ...next.running, [id]: { input: command.input, base: command.base, undone: command.undone, dropped: true } } : next.running,
+        running: entries
+          ? {
+              ...next.running,
+              [id]: entries.map((entry) => ({
+                input: entry.input,
+                base: entry.base,
+                undone: entry.undone,
+                excludes: entry.excludes,
+                dropped: true,
+              })),
+            }
+          : next.running,
       };
     }, state);
   }
@@ -107,50 +138,81 @@ function reducer(state: State, action: Action): State {
     return stale ? { ...state, saved: omit(state.saved, action.vocId) } : state;
   }
   const { vocId } = action.input;
-  const command = state.running[vocId];
+  const entries = state.running[vocId] ?? [];
+  const index = entries.findIndex((entry) => entry.input === action.input);
   if (action.type === 'begin') {
-    if (command) return state;
-    const { input, base, undone } = action;
+    if (index !== -1) return state;
+    const { input, base, undone, excludes } = action;
     const postponed = input.kind === 'skip' && !undone ? { postponed: new Date().toISOString() } : {};
-    return { ...state, running: { ...state.running, [vocId]: { input, base, undone, ...postponed } } };
+    return {
+      ...state,
+      running: { ...state.running, [vocId]: [...entries, { input, base, undone, excludes, ...postponed }] },
+    };
   }
-  if (command?.input !== action.input) return state;
+  const command = index === -1 ? undefined : entries[index];
+  if (!command) return state;
+  const replace = (nextCommand: RunningCommand): State => {
+    const nextEntries = [...entries];
+    nextEntries[index] = nextCommand;
+    return { ...state, running: { ...state.running, [vocId]: nextEntries } };
+  };
   switch (action.type) {
     case 'undo':
-      return { ...state, running: { ...state.running, [vocId]: { ...command, undone: true, postponed: command.base.review_postponed_at } } };
+      return replace({
+        ...command,
+        undone: true,
+        excludes: false,
+        postponed: command.base.review_postponed_at,
+      });
     case 'answer': {
       if (!command.undone) return finish(state, command, answeredRecord(command, action.output));
       const forward = answeredRecord({ ...command, undone: false }, action.output);
-      return forward ? { ...state, running: { ...state.running, [vocId]: { ...command, forward } } } : state;
+      return forward ? replace({ ...command, forward }) : state;
     }
-    case 'end':
+    case 'end': {
+      if (action.output != null && !isTriageFullOutput(action.output)) {
+        return {
+          saved: omit(state.saved, vocId),
+          running: removeEntry(state.running, vocId, command.input),
+        };
+      }
       return finish(state, command, answeredRecord(command, action.output) ?? command.forward);
+    }
   }
 }
 
 export interface TriageOwnWrites extends State {
-  begin: (input: TriageInput, base: VocListItem, undone?: boolean) => void;
+  begin: (input: TriageInput, base: VocListItem, undone?: boolean, excludes?: boolean) => void;
   undo: (input: TriageInput) => void;
   answer: (input: TriageInput, output: TriageOutput | null | undefined) => void;
   end: (input: TriageInput, output?: TriageOutput | null) => void;
   conflict: (vocId: string, currentUpdatedAt: unknown) => void;
   dropVoc: (vocId: string) => void;
   dropAll: () => void;
+  isExcluded: (vocId: string) => boolean;
 }
 
 export function useTriageOwnWrites(): TriageOwnWrites {
-  const [state, update] = useReducer(reducer, EMPTY);
+  const [state, setState] = useState<State>(EMPTY);
+  const stateRef = useRef<State>(EMPTY);
+  const update = useCallback((action: Action) => {
+    const next = reducer(stateRef.current, action);
+    stateRef.current = next;
+    setState(next);
+  }, []);
   const actions = useMemo(
     () => ({
-      begin: (input: TriageInput, base: VocListItem, undone = false) => update({ type: 'begin', input, base, undone }),
+      begin: (input: TriageInput, base: VocListItem, undone = false, excludes = false) =>
+        update({ type: 'begin', input, base, undone, excludes }),
       undo: (input: TriageInput) => update({ type: 'undo', input }),
       answer: (input: TriageInput, output: TriageOutput | null | undefined) => update({ type: 'answer', input, output }),
       end: (input: TriageInput, output?: TriageOutput | null) => update({ type: 'end', input, output }),
       conflict: (vocId: string, currentUpdatedAt: unknown) => update({ type: 'conflict', vocId, currentUpdatedAt }),
       dropVoc: (vocId: string) => update({ type: 'drop', vocId }),
       dropAll: () => update({ type: 'drop' }),
+      isExcluded: (vocId: string) => stateRef.current.running[vocId]?.some((entry) => entry.excludes) ?? false,
     }),
-    [],
+    [update],
   );
   return useMemo(() => ({ ...state, ...actions }), [state, actions]);
 }
@@ -158,6 +220,15 @@ export function useTriageOwnWrites(): TriageOwnWrites {
 /** The queue row as this screen shows it: the newer saved record, under what a command without an answer says about it. */
 export function shownRow(row: VocListItem, { saved, running }: State): VocListItem {
   const record = newerRecord(row, saved[row.id]);
-  const postponed = running[row.id]?.postponed;
+  const entries = running[row.id];
+  let postponed: string | null | undefined;
+  if (entries) {
+    for (let i = entries.length - 1; i >= 0; i -= 1) {
+      if (entries[i]?.postponed !== undefined) {
+        postponed = entries[i]?.postponed;
+        break;
+      }
+    }
+  }
   return postponed === undefined ? record : { ...record, review_postponed_at: postponed };
 }

@@ -82,6 +82,28 @@ export function useTriageCommand({
   const invalidateTriageLists = () => {
     void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'] });
   };
+  const settleAnswer = (
+    boundary: 'forward' | 'compensate',
+    input: TriageInput,
+    output: TriageOutput | null | undefined,
+  ) => {
+    if (output != null && !isTriageFullOutput(output)) {
+      ownWrites.dropVoc(input.vocId);
+      void queryClient.invalidateQueries({
+        queryKey: ['voc', input.vocId],
+        refetchType: 'active',
+      });
+    }
+    if (boundary === 'forward') ownWrites.answer(input, output);
+    else ownWrites.end(input, output);
+  };
+  const recoverStaleWrite = (vocId: string, err: unknown): boolean => {
+    if (!(err instanceof ApiError && err.code === 'conflict.stale_write')) return false;
+    ownWrites.conflict(vocId, err.detail?.current_updated_at);
+    invalidateTriageLists();
+    void queryClient.invalidateQueries({ queryKey: ['voc', vocId], exact: true });
+    return true;
+  };
   const refreshInboxIfOwnerChanged = (
     input: TriageInput,
     prior: Pick<TriageSnapshot, 'ownerUserId' | 'ownerTeamId'>,
@@ -132,7 +154,7 @@ export function useTriageCommand({
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
         const output = await patchVocTriage(input);
-        ownWrites.answer(input, output);
+        settleAnswer('forward', input, output);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
@@ -145,12 +167,6 @@ export function useTriageCommand({
             onConfirmSuccess?.(voc);
           }
         }
-        if (output && !isTriageFullOutput(output)) {
-          void queryClient.invalidateQueries({
-            queryKey: ['voc', input.vocId],
-            refetchType: 'active',
-          });
-        }
         void invalidateRecovery(queryClient);
         invalidateNavCounts(queryClient);
         invalidateTriageLists();
@@ -158,11 +174,7 @@ export function useTriageCommand({
       } catch (err) {
         failuresRef.current.get(input)?.();
         ownWrites.end(input);
-        if (err instanceof ApiError && err.code === 'conflict.stale_write') {
-          ownWrites.conflict(input.vocId, err.detail?.current_updated_at);
-          invalidateTriageLists();
-          void queryClient.invalidateQueries({ queryKey: ['voc', input.vocId], exact: true });
-        }
+        recoverStaleWrite(input.vocId, err);
         throw err;
       } finally {
         failuresRef.current.delete(input);
@@ -200,13 +212,13 @@ export function useTriageCommand({
             }
           },
         });
-        ownWrites.end(snapshot.input, compensated);
+        settleAnswer('compensate', snapshot.input, compensated);
         void invalidateRecovery(queryClient);
         invalidateNavCounts(queryClient);
         invalidateTriageLists();
       } catch (err) {
         ownWrites.end(snapshot.input);
-        invalidateTriageLists();
+        if (!recoverStaleWrite(snapshot.input.vocId, err)) invalidateTriageLists();
         // REV-4 case 1: the refetch-failure toast fires exactly once, here —
         // BEFORE the rethrow; onCompensateError sees the __refetchFailure tag
         // and skips so the user never sees the toast twice.

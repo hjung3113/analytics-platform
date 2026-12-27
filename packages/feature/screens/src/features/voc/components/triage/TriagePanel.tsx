@@ -80,7 +80,7 @@ export interface TriagePanelProps {
    * so the queue filters this VOC out immediately.
    */
   onOptimisticRemove?: (vocId: string) => void;
-  onOptimisticPostpone?: (vocId: string) => void;
+  onOptimisticPostpone?: (vocId: string) => boolean | undefined;
   /** Called after a successful, non-undone confirm for a received VOC. */
   onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
   /** Closes a matching Public Update editor before triage compensation starts. */
@@ -242,7 +242,7 @@ export function TriagePanel({
               onChange={(sev) => {
                 dispatch({ type: 'set_severity', severity: sev });
               }}
-              disabled={panelLocked || isSubmitting}
+              disabled={panelLocked}
             />
           </div>
 
