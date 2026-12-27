@@ -103,7 +103,8 @@ export type RowHeightOrigin = 'stored' | 'opened' | 'live' | 'entry';
  * `before` is what the person saw before this event: the rows, under the minimums of the declaration they were drawn with. A raise draws no row lower.
  * `lastFit` is the fit height of the last valid observation. While there is none now, it only tells whether a reset or a preset changes anything.
  */
-export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null; lastFit?: number; before?: { layout: Layout; rowMinimum?: WorkspaceSpec['rowMinimum']; moved?: { ids: readonly string[]; withRow: boolean } } };
+export type RowPlacement = Pick<WorkspaceSpec, 'sharedRows' | 'panelSplits'>;
+export type Ctx = { spec: WorkspaceSpec; viewport: Viewport | null; lastFit?: number; before?: { layout: Layout; rowMinimum?: WorkspaceSpec['rowMinimum']; rowPlacement?: RowPlacement; moved?: { ids: readonly string[]; withRow: boolean } } };
 
 export type Command =
   | { type: 'stage' | 'measure' | 'constraints' | 'restore' | 'reset' }
