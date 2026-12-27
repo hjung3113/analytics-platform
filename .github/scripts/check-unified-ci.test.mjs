@@ -849,6 +849,24 @@ test('static-extra lists every tracked ops and real-server Node test exactly onc
   assert.deepEqual(listed, tracked);
 });
 
+// static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
+test('the lint after static-extra still gets the NODE_OPTIONS of the caller', () => {
+  const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
+  const body = (name) => gate.split(`${name}() {\n`)[1].split('\n}\n')[0];
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `node() { :; }; feature_ops() { :; }
+step() { "$@"; }
+env() { printf '%s' "\${NODE_OPTIONS-unset}"; }
+stage_static_extra() { ${body('stage_static_extra')}
+}
+stage_static() { ${body('stage_static')}
+}
+stage_static`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '--max-old-space-size=4096' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, '--max-old-space-size=4096');
+});
+
 // GitHub rejects a whole workflow file (a push run with no jobs, "workflow file issue") when an `env` block uses a
 // context that scope does not offer: workflow-level env has no `runner`, `job` or `steps`; job-level env has no `runner`.
 test('workflow-level and job-level env blocks only use contexts GitHub offers there', () => {
