@@ -1027,4 +1027,375 @@ describe('triage panel keeps picked values per VOC across queue changes', () => 
       expect(within(panelAfterUndo).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'false');
     },
   );
+
+  it.each(['summary', '403', '404'] as const)(
+    'drops picked values when detail settles as %s while another Managed System loading view is up and becomes readable before return',
+    async (outcome) => {
+      const vocA = listRow(VOC_1, '시스템 A VOC', {
+        primary_managed_system_id: MS_A,
+        severity: 'medium',
+      });
+      const vocB = listRow(VOC_B, '시스템 B VOC', {
+        primary_managed_system_id: MS_B,
+        severity: 'low',
+      });
+      let detailMode: 'readable' | 'summary' | '403' | '404' = 'readable';
+      let resolveBCheck!: (res: Response) => void;
+      const bCheckPromise = new Promise<Response>((resolve) => {
+        resolveBCheck = resolve;
+      });
+
+      installTransport({
+        permissionCheck: (url) => {
+          if (url.searchParams.get('managed_system_id') === MS_B) return bCheckPromise;
+          return json({ state: 'approved', decision: { allow: true } });
+        },
+        triage: (url) => {
+          const ms = url.searchParams.get('managed_system_id');
+          return json({
+            items: ms === MS_B ? [vocB] : [vocA],
+            page: { has_more: false },
+          });
+        },
+        detail: (id) => {
+          if (id === VOC_1 && detailMode === 'summary') return json(summaryEnvelope(VOC_1));
+          if (id === VOC_1 && detailMode === '403')
+            return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+          if (id === VOC_1 && detailMode === '404')
+            return json({ code: 'not_found.record', message: 'not found' }, 404);
+          return json(
+            id === VOC_B
+              ? detailEnvelope(VOC_B, '시스템 B VOC', vocB)
+              : detailEnvelope(VOC_1, '시스템 A VOC', vocA),
+          );
+        },
+      });
+
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      const panelA = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('시스템 A VOC 본문');
+
+      fireEvent.click(within(panelA).getByRole('button', { name: '심각' }));
+      expect(within(panelA).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+      // Go to MS_B whose permission check is held: loading view unmounts VocTriageScreen.
+      act(() => {
+        setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_B });
+      });
+      await screen.findByText('불러오는 중…');
+      expect(screen.queryByTestId('triage-panel-column')).toBeNull();
+
+      // Meanwhile A's VOC detail ends in summary / 403 / 404, then becomes readable again before returning.
+      detailMode = outcome;
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      });
+      detailMode = 'readable';
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      });
+
+      // Return to MS_A when detail is readable again: saved values must show.
+      act(() => {
+        setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      });
+      const panelAReturn = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('시스템 A VOC 본문');
+      expect(within(panelAReturn).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(panelAReturn).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+
+      // Settle held promise to avoid dangling handles.
+      resolveBCheck(json({ state: 'approved', decision: { allow: true } }));
+    },
+  );
+
+  it.each(['summary', '403', '404'] as const)(
+    'drops picked values when detail settles as %s and is replaced by readable before the component draws',
+    async (outcome) => {
+      const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+      const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+      let detailMode: 'readable' | 'summary' | '403' | '404' = 'readable';
+
+      installTransport({
+        triage: () => json({ items: [voc1, voc2], page: { has_more: false } }),
+        detail: (id) => {
+          if (id === VOC_1 && detailMode === 'summary') return json(summaryEnvelope(VOC_1));
+          if (id === VOC_1 && detailMode === '403')
+            return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+          if (id === VOC_1 && detailMode === '404')
+            return json({ code: 'not_found.record', message: 'not found' }, 404);
+          return json(
+            id === VOC_1
+              ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+              : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+          );
+        },
+      });
+
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      const panel = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('첫 번째 VOC 본문');
+
+      fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+      expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+      // Move to VOC_2 so VOC_1's detail is not observed by the panel, then settle VOC_1 as summary/403/404 and readable again before reopening.
+      act(() => {
+        setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_2 });
+      });
+      await screen.findByText('두 번째 VOC 본문');
+
+      await act(async () => {
+        detailMode = outcome;
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+        detailMode = 'readable';
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      });
+
+      // Reopen VOC_1: saved values must show.
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+      });
+      act(() => {
+        setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      });
+      await screen.findByText('첫 번째 VOC 본문');
+      const reopenedPanel = screen.getByTestId('triage-panel-column');
+      expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    },
+  );
+
+  it('does not drop a pick made after a previously refused VOC becomes readable again', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+    const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+    let detailMode: 'readable' | '403' = '403';
+
+    installTransport({
+      triage: () => json({ items: [voc1, voc2], page: { has_more: false } }),
+      detail: (id) => {
+        if (id === VOC_1 && detailMode === '403')
+          return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+        return json(
+          id === VOC_1
+            ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+            : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+        );
+      },
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    // Initial 403 removes VOC_1 and falls back to VOC_2.
+    await screen.findByText('두 번째 VOC 본문');
+
+    // VOC_1 becomes readable again.
+    detailMode = 'readable';
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    });
+    await screen.findByText('첫 번째 VOC 본문');
+
+    const panel = screen.getByTestId('triage-panel-column');
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    // Ordinary re-read keeps the new pick.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('gives nothing back when an older confirm is refused after a second confirm was accepted', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', {
+      severity: 'medium',
+      owner_user_id: null,
+      reporter_facing_status: 'reviewing',
+    });
+    let resolveFirstPatch!: (res: Response) => void;
+    let patchCount = 0;
+
+    installTransport({
+      triage: () => json({ items: [voc1], page: { has_more: false } }),
+      detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
+      patch: (id, body) => {
+        patchCount += 1;
+        if (patchCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstPatch = resolve;
+          });
+        }
+        return json(
+          detailEnvelope(id, '첫 번째 VOC', {
+            ...voc1,
+            owner_user_id: (body.owner_user_id as string | null) ?? null,
+            triage_state: 'triaged',
+            updated_at: AT_2,
+          }),
+        );
+      },
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    // First confirm with picked severity; hold its answer. Panel unmounts because queue is empty.
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+
+    // Reopen the same VOC on another tab, pick a different field, and confirm again (accepted).
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
+    });
+    const secondPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    await within(secondPanel).findByRole('button', { name: /담당자 A/ });
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /담당자 A/ }));
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(2));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+
+    // Now the first confirm is refused with 409: it must give nothing back.
+    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
+
+    // Reopen VOC_1: saved values show, neither the first nor second pick leaks back.
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    });
+    const reopenedPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('gives back only what the second confirm took when both older and newer confirms are refused', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', {
+      severity: 'medium',
+      owner_user_id: null,
+      reporter_facing_status: 'reviewing',
+    });
+    let resolveFirstPatch!: (res: Response) => void;
+    let resolveSecondPatch!: (res: Response) => void;
+    let patchCount = 0;
+
+    installTransport({
+      triage: () => json({ items: [voc1], page: { has_more: false } }),
+      detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
+      patch: () => {
+        patchCount += 1;
+        if (patchCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstPatch = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecondPatch = resolve;
+        });
+      },
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    // First confirm with picked severity; hold its answer.
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+
+    // Reopen VOC_1, pick owner, confirm again; hold second answer too.
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
+    });
+    const secondPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    await within(secondPanel).findByRole('button', { name: /담당자 A/ });
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /담당자 A/ }));
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(2));
+
+    // Both commands are refused with 409.
+    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    resolveSecondPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    await waitFor(() =>
+      expect(notices.filter((n) => n.tone === 'error' || n.tone === 'warning').length).toBeGreaterThanOrEqual(2),
+    );
+
+    const reopenedPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    // Only the second command's owner pick comes back; the first command's severity stays gone.
+    expect(within(reopenedPanel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('gives nothing back from an older refused confirm when a newer confirm took no kept values', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', {
+      severity: 'medium',
+      reporter_facing_status: 'reviewing',
+    });
+    let resolveFirstPatch!: (res: Response) => void;
+    let patchCount = 0;
+
+    installTransport({
+      triage: () => json({ items: [voc1], page: { has_more: false } }),
+      detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
+      patch: (id) => {
+        patchCount += 1;
+        if (patchCount === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstPatch = resolve;
+          });
+        }
+        return json(
+          detailEnvelope(id, '첫 번째 VOC', {
+            ...voc1,
+            triage_state: 'triaged',
+            updated_at: AT_2,
+          }),
+        );
+      },
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+
+    // Reopen VOC_1 and confirm with no picked values.
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'unassigned', managedSystem: MS_A, selected: VOC_1 });
+    });
+    const secondPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    fireEvent.click(within(secondPanel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies).toHaveLength(2));
+    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+
+    // First confirm is refused with 409: must give nothing back.
+    resolveFirstPatch(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
+    await waitFor(() => expect(notices.some((n) => n.tone === 'error' || n.tone === 'warning')).toBe(true));
+
+    act(() => {
+      setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    });
+    const reopenedPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+  });
 });

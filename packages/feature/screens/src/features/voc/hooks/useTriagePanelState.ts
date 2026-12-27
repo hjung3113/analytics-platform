@@ -82,11 +82,30 @@ function draftsReducer(state: DraftsState, action: DraftsAction): DraftsState {
     }
     case 'take': {
       const draft = state.drafts[action.vocId];
-      if (!draft || Object.keys(draft).length === 0) return state;
-      const { [action.vocId]: _taken, ...rest } = state.drafts;
+      const hasDraft = draft !== undefined && Object.keys(draft).length > 0;
+      let hasOlderTaken = false;
+      for (const entry of state.taken.values()) {
+        if (entry.vocId === action.vocId) {
+          hasOlderTaken = true;
+          break;
+        }
+      }
+      if (!hasDraft && !hasOlderTaken) return state;
+      let drafts = state.drafts;
+      if (hasDraft) {
+        const { [action.vocId]: _taken, ...rest } = state.drafts;
+        drafts = rest;
+      }
       const nextTaken = new Map(state.taken);
-      nextTaken.set(action.token, { vocId: action.vocId, draft });
-      return { drafts: rest, taken: nextTaken };
+      if (hasOlderTaken) {
+        for (const [token, entry] of nextTaken) {
+          if (entry.vocId === action.vocId) nextTaken.delete(token);
+        }
+      }
+      if (hasDraft) {
+        nextTaken.set(action.token, { vocId: action.vocId, draft });
+      }
+      return { drafts, taken: nextTaken };
     }
     case 'discard': {
       if (!state.taken.has(action.token)) return state;
@@ -137,7 +156,8 @@ function draftsReducer(state: DraftsState, action: DraftsAction): DraftsState {
           nextTaken ??= new Map(state.taken);
           const nextEntryDraft: TriagePanelDraft = { ...entry.draft };
           for (const key of keys) delete nextEntryDraft[key];
-          nextTaken.set(token, { vocId, draft: nextEntryDraft });
+          if (Object.keys(nextEntryDraft).length === 0) nextTaken.delete(token);
+          else nextTaken.set(token, { vocId, draft: nextEntryDraft });
         }
       }
       if (nextTaken !== null) taken = nextTaken;

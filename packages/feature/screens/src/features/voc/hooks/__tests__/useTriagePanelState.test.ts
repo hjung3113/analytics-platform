@@ -5,7 +5,7 @@
 import type { VocListItem } from '@ap/feature-shared';
 import { act, renderHook } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { useTriagePanelState } from '../useTriagePanelState';
+import { useTriagePanelDrafts, useTriagePanelState } from '../useTriagePanelState';
 
 const BASE_VOC: VocListItem = {
   id: '00000000-0000-0000-0000-000000000001',
@@ -97,5 +97,38 @@ describe('useTriagePanelState', () => {
     rerender({ voc: VOC_2 });
     expect(result.current.panelState.severity).toBe('high');
     expect(result.current.dirty).toBe(false);
+  });
+
+  it('retires older taken drafts on a newer take for the same VOC, including when the newer take has no draft', () => {
+    const { result } = renderHook(() => useTriagePanelDrafts());
+    const baseline = {
+      severity: 'medium',
+      ownerUserId: null,
+      ownerTeamId: null,
+      analyticsAreaId: null,
+    };
+    const token1 = {};
+    const token2 = {};
+
+    act(() => {
+      result.current.pick(BASE_VOC.id, baseline, { type: 'set_severity', severity: 'critical' });
+    });
+    act(() => {
+      result.current.take(BASE_VOC.id, token1);
+    });
+    expect(result.current.trackedVocIds).toEqual([BASE_VOC.id]);
+
+    // Newer take with no kept draft still drops token1 from taken.
+    act(() => {
+      result.current.take(BASE_VOC.id, token2);
+    });
+    expect(result.current.trackedVocIds).toEqual([]);
+
+    // Late restore of token1 gives nothing back.
+    act(() => {
+      result.current.restore(token1);
+    });
+    expect(result.current.drafts).toEqual({});
+    expect(result.current.trackedVocIds).toEqual([]);
   });
 });

@@ -21,7 +21,6 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useFullscreenPanel } from '../../../../lib/panel/useFullscreenPanel';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import {
   DetailPanelFullscreenContext,
@@ -362,18 +361,6 @@ export function VocTriageScreen({
   const panelVoc = selectedSummary !== null ? null : nextShownVoc;
   const localPanelDrafts = useTriagePanelDrafts();
   const activePanelDrafts = panelDrafts ?? localPanelDrafts;
-  useEffect(() => {
-    for (const id of activePanelDrafts.trackedVocIds) {
-      const state = queryClient
-        .getQueryCache()
-        .find<VocDetailResult>({ queryKey: ['voc', id], exact: true })?.state;
-      if (!state) continue;
-      const dropped =
-        (state.data !== undefined && !('title' in state.data)) ||
-        (state.status === 'error' && state.fetchStatus === 'idle' && withdrawsRecord(state.error));
-      if (dropped) activePanelDrafts.dropVoc(id);
-    }
-  });
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
