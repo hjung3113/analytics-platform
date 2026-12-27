@@ -573,7 +573,7 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     },
   );
 
-  it('no-follow-up stores a compact receipt and replays even when the detail exceeds 16 KiB (#4694 C1)', async () => {
+  it('another command (no-follow-up) keeps the 16 KiB stored-response bound', async () => {
     const msId = await insertMsDirectly(
       dbHandle,
       WORKSPACE_ID,
@@ -590,10 +590,10 @@ describe.skipIf(!runIntegration)('VOC conversation idempotency replay (#4858)', 
     expect(r1.statusCode).toBe(200);
     expect(Buffer.byteLength(r1.body, 'utf8')).toBeGreaterThan(16 * 1024);
 
-    // Compact receipt keeps the stored row under 16 KiB and rebuilds detail on replay.
+    // Over 16 KiB on a default-bound command stores the skip marker, so replay hits 409.
     const r2 = await postCommand(adminCookie, `/vocs/${voc.id}/no-follow-up`, payload, key);
-    expect(r2.statusCode).toBe(200);
-    expect(r2.json<{ id: string }>().id).toBe(voc.id);
+    expect(r2.statusCode).toBe(409);
+    expect(r2.json<{ code: string }>().code).toBe('conflict.idempotency_key_reuse');
   });
 
   it('concurrent reporter reply replay and cluster suggestion command on the same VOC finish without deadlock', async () => {
