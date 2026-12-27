@@ -4,7 +4,7 @@ import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { freshBoard, moveSheet, renameSheet, setTree, type Board, type LayoutNode, type Sheet } from '../../board/boardModel';
 import { readBoardSession, resetBoardSessionsForTests, updateBoardSession, useBoardSession } from '../../board/boardSession';
-import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf, showTab, startTabs, withLink, withShare, type LiveTabs, type ShownTab } from '../liveTabs';
+import { closeTab, linkOf, MAX_CLOSED, onTabs, projectionOf, screensOf, shareOf, sheetFromLayout, showTab, startTabs, withLink, withShare, type LiveTabs, type ShownTab } from '../liveTabs';
 import { liveTabsKey, resetLiveTabsForTests, useLiveTabs } from '../liveTabsSession';
 import { changeLayouts, layoutList, layoutOfTab, unusedName, type LayoutAction, type LayoutAnswer } from '../savedLayouts';
 import { landMove, planMove, type MenuFacts, type TabAction, type TabsState } from '../tabMoves';
@@ -140,8 +140,17 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
 
   it('saving over a layout keeps what only the board has of it: the previous screens, the arrangement and the selected pane', () => {
     const stacked = { ...withPrevious(sheetFrom('x Daily a/b'), 'c', null), selectedPaneId: 'p1' };
-    const after = savedOver(stacked, 'a.1+b');
-    expect(after).toEqual({ ...stacked, panes: [{ ...stacked.panes[0], screen: screenOf('a.1') }, stacked.panes[1]] });
+    localStorage.setItem(KEY, JSON.stringify({ v: 2, activeSheetId: 'x', sheets: [stacked] } satisfies Board));
+    const tab = sheetFromLayout(stacked, 't1', hasMenu)!;
+    const shown = { tab: 't1', screens: [screenOf('a.1'), screenOf('b')], sideIds: ['p1'] };
+    const tabs = withLink({ board: { v: 2, activeSheetId: 't1', sheets: [tab] }, closed: [] }, 't1', { sheet: 'x', seen: projectionOf(stacked) });
+    expect(changeLayouts({ ...PERSON, hasMenu }, { tabs, shown, last: shown }, { do: 'save' }).answer).toBe('saved');
+    expect(stored().sheets[0]).toEqual({ ...stacked, panes: [{ ...stacked.panes[0], screen: screenOf('a.1') }, stacked.panes[1]] });
+  });
+
+  it('saving a tab with its two screens side by side over a layout with them over each other stores them side by side', () => {
+    const after = savedOver(sheetFrom('x Daily a/b'), 'a+b');
+    expect([after.panes.map(({ screen }) => screen && textOf(screen)), after.tree.type === 'branch' && after.tree.dir]).toEqual([['a', 'b'], 'row']);
   });
 
   it('a pane that gets another menu by a save has the one before as its previous screen, as on the board', () => {
@@ -288,22 +297,22 @@ describe('opening a layout', () => {
     const board = boardFrom(given.saved);
     const text = JSON.stringify(board);
     const { move, focus: spot, end } = carry(state, { do: 'layout', board, id, newId: 'made' });
-    expect(move.full ? 'full' : move.boardHref ? 'board' : move.write.do).toBe(write);
-    expect(move.boardHref).toBe(write === 'board' ? `/board?sheet=${id}` : undefined);
+    expect(move.full ? 'full' : move.removed ? 'removed' : move.write.do).toBe(write);
     if (move.write.do === 'show') expect(move.write.replace).toBeUndefined();
     expect(tabsText(end, board, idsIn(given.saved))).toBe(after);
-    expect(spot === null ? 'caller' : typeof spot === 'string' ? spot : `card ${end.tabs!.board.sheets.findIndex(sheet => sheet.id === spot.card) + 1}`).toBe(focus);
-    if (write === 'none' || write === 'full' || write === 'board') expect(end.tabs).toBe(state.tabs);
+    expect(spot === null ? 'caller' : typeof spot === 'string' ? spot : 'side' in spot ? 'side' : `card ${end.tabs!.board.sheets.findIndex(sheet => sheet.id === spot.card) + 1}`).toBe(focus);
+    if (write === 'none' || write === 'full' || write === 'removed') expect(end.tabs).toBe(state.tabs);
     expect(JSON.stringify(board)).toBe(text);
   });
 
-  it('takes the share of the first screen from the side it is drawn on', () => {
+  it('keeps the first screen on the right where the layout has it there, with its share', () => {
     const board = boardFrom('x Daily a+b@30');
     const [sheet] = board.sheets;
     if (sheet.tree.type !== 'branch') throw new Error('two screens are a branch');
     const swapped = { ...board, sheets: [{ ...sheet, tree: { ...sheet.tree, children: [...sheet.tree.children].reverse() } }] };
     const { write } = plan(stateOf({ saved: 'x Daily a', tabs: '*c' }), swapped, 'x');
-    expect(write.do === 'show' && shapeOf(screensOf(write.sheet), shareOf(write.sheet))).toBe('a+b@70');
+    if (write.do !== 'show') throw new Error('the layout opens');
+    expect([screensOf(write.sheet).map(textOf), write.sheet.tree]).toEqual([['a', 'b'], swapped.sheets[0].tree]);
   });
 });
 
@@ -424,21 +433,21 @@ describe('the list of layouts', () => {
     const board = boardFrom('w Empty _ | x Daily a+b | y Trend c | z Wide a+b+c+d | v Free d');
     const { tabs } = stateOf({ saved: 'x Daily a+b | y Trend c | v Free d', tabs: '*a.1=x|c=y|d=v' });
     expect(layoutList(board, closeTab(tabs!, 't3')!.tabs, hasMenu)).toEqual([
-      { id: 'x', name: 'Daily', screens: [screenOf('a'), screenOf('b')], tab: 't1', changed: true, opens: 'tab', removed: false },
-      { id: 'y', name: 'Trend', screens: [screenOf('c')], tab: 't2', changed: false, opens: 'tab', removed: false },
-      { id: 'z', name: 'Wide', screens: ['a', 'b', 'c', 'd'].map(screenOf), tab: null, changed: false, opens: 'board', removed: false },
-      { id: 'v', name: 'Free', screens: [screenOf('d')], tab: null, changed: false, opens: 'tab', removed: false },
+      { id: 'x', name: 'Daily', screens: [screenOf('a'), screenOf('b')], tab: 't1', changed: true, opens: true, removed: false },
+      { id: 'y', name: 'Trend', screens: [screenOf('c')], tab: 't2', changed: false, opens: true, removed: false },
+      { id: 'z', name: 'Wide', screens: ['a', 'b', 'c', 'd'].map(screenOf), tab: null, changed: false, opens: true, removed: false },
+      { id: 'v', name: 'Free', screens: [screenOf('d')], tab: null, changed: false, opens: true, removed: false },
     ]);
   });
   it('counts no open tab whose own screen is of a menu that is gone, and says which layouts have such a screen', () => {
     const board = boardFrom('x Daily a | y Trend a+lost');
     const { tabs } = stateOf({ saved: 'x Daily a', tabs: 'a+lost=x|*c' });
-    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, changed, opens, removed }) => [id, tab, changed, opens, removed])).toEqual([['x', null, false, 'tab', false], ['y', null, false, 'board', true]]);
+    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, changed, opens, removed }) => [id, tab, changed, opens, removed])).toEqual([['x', null, false, true, false], ['y', null, false, true, true]]);
   });
-  it('sends one with a screen whose menu is gone to the board, also when an open tab is linked to it', () => {
+  it('opens none that has only screens of removed menus', () => {
     const board = boardFrom('x Daily a+lost | y Trend lost | z Free a+b');
     const { tabs } = stateOf({ saved: 'x Daily a+lost', tabs: '*a=x' });
-    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, opens }) => [id, tab, opens])).toEqual([['x', 't1', 'board'], ['y', null, 'board'], ['z', null, 'tab']]);
+    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, opens }) => [id, tab, opens])).toEqual([['x', 't1', true], ['y', null, false], ['z', null, true]]);
   });
   it.each([['Mine', 'Mine'], [' Daily ', 'Daily (3)'], ['Daily (2)', 'Daily (2) (2)']])('makes the name %s unused: %s', (name, unused) => {
     expect(unusedName(boardFrom('x Daily a | y Trend c').sheets.concat({ ...freshBoard('n').sheets[0], id: 'n', name: 'Daily (2) ' }), name)).toBe(unused);

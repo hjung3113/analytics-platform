@@ -62,8 +62,9 @@ function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | n
   if (!beside?.menus.length || !range || !global) return null;
   const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
   if (!period) return null;
-  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod }) => ({
+  return { label: m('chartNextBeside'), icon: Columns2, choices: beside.menus.map(({ menu, usesPeriod, full }) => ({
     id: menu.id, label: tx(menu.label),
+    reason: full ? m('chartNextBesideFull', { max: String(beside.maxScreens ?? 8) }) : undefined,
     note: usesPeriod ? m('chartNextBesideApplies', { range: formatExactPeriod(period.from, period.to, lang) }) : m('chartNextBesideNotApplied'),
     onSelect: () => beside.open(menu.id, period),
   })) };

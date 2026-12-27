@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { capturePageFocusReturn, drillDestinationOf, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
+import { capturePageFocusReturn, detailFocusFallback, drillDestinationOf, drillScopeOf, focusPageFallback, paneRootById, paneRootOf } from '../pageFocus';
 
 afterEach(() => { document.body.replaceChildren(); });
 
@@ -70,4 +70,11 @@ describe('a button beside the content of a side page', () => {
     restore();
     expect(document.activeElement?.id).toBe('card');
   });
+});
+
+it('brings the focus of a closed detail to the card of its own side screen', () => {
+  document.body.innerHTML = `<main id="platform-main" tabindex="-1"></main>${['p1', 'p2', 'side'].map(id => `<section id="card-${id}" data-side-screen="${id}" tabindex="-1"></section>`).join('')}`;
+  const available = (element: HTMLElement | null): element is HTMLElement => element !== null;
+  const cardOf = (paneId: string) => detailFocusFallback(null, paneId, 'side', available)?.id;
+  expect([cardOf('tab-side:p1'), cardOf('tab-side:p2'), cardOf('tab-side')]).toEqual(['card-p1', 'card-p2', 'card-side']);
 });

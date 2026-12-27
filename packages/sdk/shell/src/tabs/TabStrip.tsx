@@ -7,6 +7,7 @@ import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
 import { LayoutGlyph, markedName } from './LayoutMenu';
 import { useMenuPick } from './menuPick';
+import { PartName } from './PartName';
 import { stopOf } from './tabMoves';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
@@ -82,13 +83,13 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
             tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
             className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
-            {name?.parts.map(({ menu, title, place, period }, at) => {
-              const Icon = menu?.icon;
+            {name?.parts.map((part, at) => {
+              const Icon = part.menu?.icon;
               return <span key={at} className={cn('flex min-w-0 items-center gap-1.5', at > 0 && 'border-l border-border-subtle pl-1.5')}>
-                {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}<span className={cn('truncate', place || period ? 'max-w-40' : name.parts.length > 1 ? 'max-w-60' : 'max-w-80')}>{title}</span>
-                {[place, period].map((text, key) => text && <span key={key} className="shrink-0 whitespace-nowrap text-caption font-normal text-text-muted">{text}</span>)}
+                {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}<PartName part={part} width={name.parts.length > 1 ? 'max-w-60' : 'max-w-80'} />
               </span>;
             })}
+            {name?.others && <span className="shrink-0 whitespace-nowrap text-caption font-normal text-text-muted">{name.others}</span>}
             {mark && <LayoutGlyph changed={mark.changed} className="size-3.5" />}
             {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
           </button></FocusTooltip>
