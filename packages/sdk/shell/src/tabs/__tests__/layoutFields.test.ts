@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { PaneScreen } from '@ap/kernel/host';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { moveSheet, type Board, type Sheet } from '../../board/boardModel';
+import { moveSheet, selectPaneActive, type Board, type Sheet } from '../../board/boardModel';
 import { readBoardSession, reloadBoardSession, resetBoardSessionsForTests, updateBoardSession, useBoardSession } from '../../board/boardSession';
 import { projectionOf, sheetOf, startTabs, withLink } from '../liveTabs';
 import { changeLayouts, type LayoutAction, type LayoutAnswer, type LayoutUndo } from '../savedLayouts';
@@ -111,6 +111,45 @@ it('an undone delete goes back to its sheet where the board still is where the d
   expect(stored().activeSheetId).toBe('y');
   run(state, { do: 'undo', step: undo! });
   expect([stored().activeSheetId, readBoardSession('u1', 'Sheet').board.activeSheetId]).toEqual(['x', 'x']);
+});
+
+const write = (change: (board: Board) => Board) => { localStorage.setItem(KEY, JSON.stringify(change(stored()))); act(() => { reloadBoardSession('u1', 'Sheet'); }); };
+const hold = (board: Board) => { localStorage.setItem(KEY, JSON.stringify(board)); return renderHook(() => useBoardSession('u1', 'Sheet')); };
+const active = (id: string) => (board: Board): Board => ({ ...board, activeSheetId: id });
+const inOrder = (...ids: string[]): Board => { const board = start(); return { ...board, activeSheetId: ids[0], sheets: ids.map(id => board.sheets.find(one => isSheet(one, id))!) }; };
+
+it('a delete moves the stored selection to the neighbour of the sheet that was selected there, and the board here stays where it is', () => {
+  hold(inOrder('z', 'x', 'y'));
+  write(active('x'));
+  run(stateOf(start()), { do: 'delete', id: 'x' });
+  expect([stored().activeSheetId, readBoardSession('u1', 'Sheet').board.activeSheetId]).toEqual(['y', 'z']);
+});
+
+it('an undone delete leaves the sheet another window selected since, also the one this window shows', () => {
+  hold(inOrder('x', 'y', 'z'));
+  write(active('z'));
+  const { undo } = run(stateOf(start()), { do: 'delete', id: 'x' });
+  write(active('y'));
+  run(stateOf(start()), { do: 'undo', step: undo! });
+  expect([stored().activeSheetId, stored().sheets.map(({ id }) => id)]).toEqual(['y', ['x', 'y', 'z']]);
+});
+
+it('an undone delete brings back the pane that was selected in storage', () => {
+  hold(start());
+  write(FIELDS['the selected pane'][0]);
+  const before = x(stored());
+  const { undo } = run(stateOf(start()), { do: 'delete', id: 'x' });
+  run(stateOf(start()), { do: 'undo', step: undo! });
+  expect(x(stored())).toEqual(before);
+});
+
+it('a click on another tab of a board group is no change to an undone save, and stays', () => {
+  const grouped = onX(({ panes }) => ({ tree: { type: 'group', panes: panes.map(({ id }) => id), active: panes[0].id } }))(start());
+  hold(grouped);
+  const { undo } = run(stateOf(grouped), { do: 'save' });
+  write(board => selectPaneActive(board, 'x', 1));
+  expect(run(stateOf(grouped), { do: 'undo', step: undo! }).answer).toBe('saved');
+  expect(x(stored())).toEqual(x(selectPaneActive(grouped, 'x', 1)));
 });
 
 it('a click on the board is stored, also over what another window selected', () => {

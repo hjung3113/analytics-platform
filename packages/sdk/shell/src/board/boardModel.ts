@@ -191,6 +191,13 @@ const samePanes = (a: Sheet, b: Sheet) => layoutOf(a) === layoutOf(b) && a.panes
 export const sameSheet = (a: Sheet, b: Sheet) => a.name === b.name && a.selectedPaneId === b.selectedPaneId && samePanes(a, b)
   && JSON.stringify(a.tree) === JSON.stringify(b.tree) && JSON.stringify(a.gridMemory) === JSON.stringify(b.gridMemory);
 
+/** `sheet` with what is selected in `other`: the pane, and the tab each group shows, where `sheet` has them. A click changes nothing else. */
+export function selectedAs(sheet: Sheet, other: Sheet): Sheet {
+  const shown = new Set(groupsOf(other.tree).map(group => group.active));
+  const show = (node: LayoutNode): LayoutNode => (node.type === 'group' ? { ...node, active: node.panes.find(id => shown.has(id)) ?? node.active } : { ...node, children: node.children.map(show) });
+  return { ...sheet, selectedPaneId: sheet.panes.some(p => p.id === other.selectedPaneId) ? other.selectedPaneId : sheet.selectedPaneId, tree: show(sheet.tree) };
+}
+
 /** Repairs one sheet that broke an invariant; the same object when nothing needed repair. No pane is dropped (a sheet is never cut to a cap); a missing tree becomes the default arrangement. */
 function normalizeSheet(sheet: Sheet): Sheet {
   const memory = parseGridMemory(sheet.gridMemory);

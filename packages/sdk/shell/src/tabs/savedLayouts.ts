@@ -1,5 +1,5 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
+import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, selectedAs, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
 import { linkOf, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, needsBoard, openTabOf, type HasMenu, type TabsState } from './tabMoves';
@@ -13,8 +13,8 @@ type Link = Omit<LayoutLink, 'tab'>;
 export type LayoutUndo =
   | { of: 'save'; tab: string; link: Link; before: Sheet; after: Sheet }
   | { of: 'save-as'; tab: string; link: Link | null; after: Sheet }
-  /** `alike`: the sheets that shared its name already then. */
-  | { of: 'delete'; removed: RemovedSheet; alike: readonly string[] };
+  /** `alike`: the sheets that shared its name already then. `active`: the active sheet that the delete left. */
+  | { of: 'delete'; removed: RemovedSheet; alike: readonly string[]; active: string };
 export type LayoutAction =
   /** Both take the shown tab. */
   | { do: 'save' } | { do: 'save-as'; name: string }
@@ -32,10 +32,10 @@ export type LayoutAnswer = { answer: 'saved' | Refusal | 'newer' | 'failed'; lis
 
 const sheetIn = (board: Board, id: string | undefined) => board.sheets.find(sheet => sheet.id === id);
 const named = (sheets: readonly Sheet[], name: string) => sheets.filter(sheet => sheet.name.trim() === name.trim());
-/** The sheet is what a change left, with the previous screen of each pane, which an undo would drop. Which of its panes was clicked last says nothing. */
+/** The sheet is what a change left, with the previous screen of each pane, which an undo would drop. A click on a pane or a tab of the board says nothing. */
 const isStill = (board: Board, after: Sheet) => {
   const now = sheetIn(board, after.id);
-  return now !== undefined && sameSheet({ ...now, selectedPaneId: after.selectedPaneId }, after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
+  return now !== undefined && sameSheet(selectedAs(now, after), after) && now.panes.every((pane, i) => samePane(pane.previous, after.panes[i].previous));
 };
 const replaced = (board: Board, next: Sheet): Board => ({ ...board, sheets: board.sheets.map(sheet => (sheet.id === next.id ? next : sheet)) });
 
@@ -93,18 +93,19 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
 
 function planUndo(board: Board, step: LayoutUndo, prefix: string): Change | Refusal {
   if (step.of === 'delete') {
-    const { removed: { sheet }, alike } = step;
+    const { removed: { sheet }, alike, active } = step;
     const back = restoreSheet(board, step.removed);
-    return back && named(back.sheets, sheet.name).every(({ id }) => id === sheet.id || alike.includes(id)) ? { board: back } : 'changed';
+    // Another sheet was selected since.
+    const selected = board.activeSheetId !== active && back?.sheets.some(({ id }) => id === board.activeSheetId);
+    return back && named(back.sheets, sheet.name).every(({ id }) => id === sheet.id || alike.includes(id)) ? { board: selected ? { ...back, activeSheetId: board.activeSheetId } : back } : 'changed';
   }
   const { tab, link, after } = step;
   if (!isStill(board, after)) return 'changed';
   // With the link comes what the tab had seen, so it can save over the earlier sheet again. A tab linked to another layout since keeps that one.
   const list: LayoutAnswer['list'] = held => (held && linkOf(held, tab)?.sheet === after.id ? withLink(held, tab, link) : held);
   if (step.of === 'save') {
-    const { before } = step;
-    const selected = sheetIn(board, after.id)?.selectedPaneId;
-    return { board: replaced(board, before.panes.some(({ id }) => id === selected) && selected ? { ...before, selectedPaneId: selected } : before), list };
+    const now = sheetIn(board, after.id);
+    return { board: replaced(board, now ? selectedAs(step.before, now) : step.before), list };
   }
   const without = removeSheet(board, after.id, prefix);
   return without ? { board: without.board, list } : 'changed';
@@ -129,7 +130,7 @@ function planLayout(board: Board, state: TabsState, action: LayoutAction, { pref
       const result = removeSheet(board, action.id, prefix);
       if (!result) return 'gone';
       const { sheet } = result.removed;
-      return { board: result.board, undo: { of: 'delete', removed: result.removed, alike: named(board.sheets, sheet.name).flatMap(({ id }) => (id === sheet.id ? [] : id)) } };
+      return { board: result.board, undo: { of: 'delete', active: result.board.activeSheetId, removed: result.removed, alike: named(board.sheets, sheet.name).flatMap(({ id }) => (id === sheet.id ? [] : id)) } };
     }
     case 'undo': return planUndo(board, action.step, prefix);
   }
