@@ -662,6 +662,27 @@ describe('scrolling dock interactions', () => {
     expect(screen.getByRole('button', { name: '다음' })).toHaveFocus();
   });
 
+  it('reveals the tab chosen by an arrow key also when the answer rebuilds its group', async () => {
+    function Fit() {
+      const [moved, setMoved] = useState(false);
+      return <DockLayoutBase panels={panels} label="배치" separatorLabel={() => '경계'} minPanelSize={minimum}
+        layout={fitFixture(moved ? row([50, 50], group(['c', 'a']), group(['b'])) : row([50, 50], group(['c']), group(['a', 'b'], 'a')))}
+        onEdit={edit => { if (edit.kind === 'activate') setMoved(true); }} />;
+    }
+    const { container } = render(<I18nProvider><Fit /></I18nProvider>);
+    const a = await screen.findByRole('tab', { name: 'a' });
+    observer.resize(306, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    line.scrollLeft = 0;
+    act(() => { a.focus(); });
+    const before = screen.getByRole('tab', { name: 'b' });
+    fireEvent.keyDown(a, { key: 'ArrowRight' });
+    expect(before.isConnected).toBe(false);
+    expect(screen.getByRole('tab', { name: 'b', selected: true })).toBeVisible();
+    expect(line.scrollLeft).toBeGreaterThan(0);
+  });
+
   it.each(['touch', 'pen'])('moves the focus to a movable tab on a %s tap', async pointerType => {
     const layout = fitFixture(row([30, 70], group(['a']), group(['b'])));
     const { container } = render(<I18nProvider><DockLayoutBase panels={panels} layout={layout} label="배치" separatorLabel={() => '경계'}

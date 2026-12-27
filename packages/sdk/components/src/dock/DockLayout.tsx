@@ -501,7 +501,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         activate(id);
         if (selected !== tab) focusTab(id, 'interaction');
       });
-      if (selected !== tab) revealDockGroup(selected);
+      const chosen = selected !== tab && container.current && dockTabById(container.current, id);
+      if (chosen) revealDockGroup(chosen);
     }
   };
 
