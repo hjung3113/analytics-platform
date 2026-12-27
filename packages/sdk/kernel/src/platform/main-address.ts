@@ -279,10 +279,10 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const asked = prepareWrite(from, request, raw, env);
     const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
-    const loses = env.losesWork?.(url, asked.stamp, asked.hidden) === true;
+    const loses = () => env.losesWork?.(url, asked.stamp, asked.hidden) === true;
     const keepsTabWork = env.keepsTabWork?.(url, asked.stamp);
     const shownUrl = readEntry(location).url;
-    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), ...(loses && { loses: true }), ...(keepsTabWork && { keepsTabWork }), side: beside && options.opens ? { ...beside, opens: true } : beside };
+    const change: AddressChange = { from: sideOnly ? url : shownUrl ?? '', to: url, ...(tabChanged && { tabChanged }), loses, ...(keepsTabWork && { keepsTabWork }), side: beside && options.opens ? { ...beside, opens: true } : beside };
     if (isSameWrite(from, request, asked, change.from)) return refused(options.kind !== 'materialize');
     if (guarded && guard.shouldBlock(change)) return { kind: 'held', change, raw, stamp: asked.stamp, hidden: asked.hidden };
 
@@ -468,7 +468,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
         const stamp = seenTab(readTabStamp(state));
         const hiddenKeys = env.hiddenKeysFor(url);
         const arrived = readArrival(url, state, hiddenKeys);
-        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: env.losesWork?.(arrived.url, stamp, arrived.hidden) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
+        const browser = { ...position, url, state, hiddenKeys, stamp, window, over: readOver(state), loses: () => env.losesWork?.(arrived.url, stamp, arrived.hidden) === true, keepsTabWork: env.keepsTabWork?.(url, stamp) };
         return planPop(from, browser, { blocked: guard.shouldBlock(popChange(from, browser)), hasGo });
       }
     }

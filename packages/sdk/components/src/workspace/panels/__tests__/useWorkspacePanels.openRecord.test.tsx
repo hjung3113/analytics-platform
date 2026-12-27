@@ -941,8 +941,22 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     expect([shownIds(), views.selected?.view.name, views.unsavedPanels, storedIds(store)]).toEqual([['new'], 'Mine', null, ['held']]);
   });
 
+  it.each(ARRIVALS)('after %s, a new view of panels nobody made is refused until the view has put its charts there, and then holds them (#4868)', async (_name, arrive) => {
+    const store = await mount([viewOf(HELD)]);
+    const read = await arrive(store);
+    const sent: unknown[] = [];
+    const { save } = store;
+    store.save = async (...args) => { sent.push(args[0]); return save.apply(store, args); };
+    await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+    expect([sent, shownIds()]).toEqual([[], []]);
+    await read();
+    expect([shownIds(), views.selected?.view.id, views.unsavedPanels]).toEqual([['held'], 'view', null]);
+    await step(async () => { expect(await views.saveAs({ name: 'Mine', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+    const { id } = views.selected!.view;
+    expect([id === 'view', storedIds(store, id), storedIds(store)]).toEqual([false, ['held'], ['held']]);
+  });
+
   it.each([
-    ['the view arrived and put its charts there', async () => {}, ['held']],
     ['the person opened the view again', () => open('view'), ['held']],
     ['the conditions changed', () => edit('2'), ['new']],
   ] as const)('a new view whose answer comes after %s takes nothing on the screen', async (_name, happen, shown) => {
@@ -955,7 +969,7 @@ describe('a view that arrives by itself on panels nobody saved', () => {
     let saved!: ReturnType<SavedViews['saveAs']>;
     const send = () => step(() => { saved = views.saveAs({ name: 'Mine', kind: 'menu-view' }); });
     if (_name === 'the person opened the view again') { await read(); await send(); await happen(); }
-    else if (shown[0] === 'held') { await send(); await read(); await happen(); } else { await make(chart('new')); await send(); await happen(); await read(); }
+    else { await make(chart('new')); await send(); await happen(); await read(); }
     const before = [shownIds(), views.selected?.view.id ?? null, views.unsavedPanels];
     expect(before[0]).toEqual(shown);
     await step(async () => { answer(); expect(await saved).toMatchObject({ ok: true }); });

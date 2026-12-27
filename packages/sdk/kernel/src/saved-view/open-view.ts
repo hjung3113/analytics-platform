@@ -67,8 +67,8 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     ended: false,
     at: (place: string): OpenView | null => byPlace.get(place) ?? null,
     /** The screen takes a copy. `version` is older than the copy's where something on the screen is from an older one. */
-    begin(open: Pick<OpenView, 'place' | 'tab' | 'keptAt' | 'scopeId' | 'revision' | 'view' | 'version' | 'onlyVersion'>, screen: object): OpenView {
-      const record: OpenView = { ...open, takenBy: new WeakSet([screen]), refusedVersion: null, closed: false, ahead: new Map(), running: null };
+    begin(open: Pick<OpenView, 'place' | 'tab' | 'keptAt' | 'scopeId' | 'revision' | 'view' | 'version' | 'onlyVersion'>, ...screens: object[]): OpenView {
+      const record: OpenView = { ...open, takenBy: new WeakSet(screens), refusedVersion: null, closed: false, ahead: new Map(), running: null };
       byPlace.set(open.place, record);
       keepOpenVersion(open.keptAt, open.view.id, open.version);
       return record;

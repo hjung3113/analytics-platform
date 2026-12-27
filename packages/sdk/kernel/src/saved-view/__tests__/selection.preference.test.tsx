@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { buildQuery, contextCapabilities, emptyGlobal, groupId, spaceId } from '@ap/contracts';
 import { useSavedViews } from '../../host';
 import { createRegistry, I18nProvider, PlatformProvider } from '../../index';
+import { memory } from '../selection-storage';
 import { createFakeSavedViewStore, testAdapter, testMenu, testSavedView, testSession, testSpace } from '../../testing';
 
 const period = { from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' };
@@ -49,6 +50,7 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   window.sessionStorage.clear();
+  memory.clear();
   window.history.replaceState(null, '', '/');
 });
 
@@ -73,6 +75,30 @@ it.each([false, true])('clears the main selection across a remount and preserves
   view.unmount();
   render(tree());
   await selected('none');
+  expect(window.sessionStorage.getItem(legacy)).toBe(saved.id);
+});
+
+// A click can come between the paint of the restored selection and the effects of that render, as on a busy page.
+it.each([false, true])('keeps a selection cleared as soon as it is painted cleared after a remount (refused write: %s)', async refused => {
+  window.sessionStorage.setItem(legacy, saved.id);
+  const tree = setup(false);
+  const view = render(tree());
+  let ownAtClick: string | null | undefined;
+  const observer = new MutationObserver(() => {
+    if (ownAtClick !== undefined || screen.queryByLabelText('selection')?.textContent !== saved.id) return;
+    ownAtClick = window.sessionStorage.getItem(`platform:saved-view:main-selected:v2:${JSON.stringify([user, moduleId])}`);
+    if (refused) vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage refused'); });
+    screen.getByRole('button', { name: 'Clear' }).click();
+  });
+  observer.observe(view.container, { childList: true, characterData: true, subtree: true });
+  await waitFor(() => expect(ownAtClick).toBeDefined()).finally(() => { observer.disconnect(); });
+  // The click came before the effect that takes the selection over.
+  expect(ownAtClick).toBeNull();
+  await selected('none');
+  view.unmount();
+  render(tree());
+  await waitFor(() => expect(screen.getByLabelText('selection').textContent).not.toBe('loading'));
+  expect(screen.getByLabelText('selection').textContent).toBe('none');
   expect(window.sessionStorage.getItem(legacy)).toBe(saved.id);
 });
 

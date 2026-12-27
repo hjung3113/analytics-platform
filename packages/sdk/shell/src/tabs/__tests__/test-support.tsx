@@ -26,7 +26,7 @@ const entry = (id: string, extra: object = {}) => ({
 const registry = createRegistry({
   spaces: [testSpace({ homeMenuId: 'a' })],
   groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }, { id: groupId('home'), label: { ko: '플랫폼', en: 'P' }, icon: House, space: null }],
-  menus: [entry('a', { primary: true }), entry('b'), entry('c', { contextResetKeys: ['part'], drill: { levels: [{ key: 'part', label: { ko: '부분', en: 'Part' } }] } }), entry('b-detail', { navHidden: true, parent: 'b' }), entry('news', { path: '/news', group: groupId('home') }), entry('start', { path: '/home', group: groupId('home'), primary: true })],
+  menus: [entry('a', { primary: true }), entry('b'), entry('c', { contextResetKeys: ['part'], drill: { levels: [{ key: 'part', label: { ko: '부분', en: 'Part' } }] } }), entry('b-detail', { navHidden: true, parent: 'b' }), entry('item', { path: '/mars/item/:itemId', navHidden: true, parent: 'b' }), entry('news', { path: '/news', group: groupId('home') }), entry('start', { path: '/home', group: groupId('home'), primary: true })],
   platformHomeMenuId: 'start',
 });
 

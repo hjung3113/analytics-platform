@@ -17,9 +17,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockMutate = vi.fn();
 
 vi.mock('../../../hooks/useVocReporterReplyMutation', () => ({
-  useVocReporterReplyMutation: vi.fn(({ onSuccess }: { onSuccess?: () => void } = {}) => ({
+  useVocReporterReplyMutation: vi.fn(({ onSuccess }: { onSuccess?: (data: unknown, vars: object) => void } = {}) => ({
     mutate: mockMutate.mockImplementation((_vars: unknown) => {
-      onSuccess?.();
+      onSuccess?.(undefined, {});
     }),
     isPending: false,
     isError: false,
@@ -148,7 +148,7 @@ describe('<ReporterReplyComposer>', () => {
     let capturedOnSuccess: (() => void) | undefined;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the mock captures the hook's options argument without importing its full option type
     vi.mocked(useVocReporterReplyMutation).mockImplementation((args: any = {}) => {
-      capturedOnSuccess = args.onSuccess;
+      capturedOnSuccess = () => args.onSuccess?.(undefined, { vocId: BASE_VOC.id });
       return {
         mutate: vi.fn(),
         isPending: false,

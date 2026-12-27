@@ -35,7 +35,7 @@
 //
 // Error matrix (D-5.6: Callout copy sourced from backend detail.reason, not errorMapper):
 //   reporter_facing_status.gate_blocked → amber Callout inline
-//   conflict.idempotency_key_reuse      → lock Submit + Preview until VOC switch
+//   conflict.idempotency_key_reuse      → lock Submit + Preview for the conflicted content until edited or VOC switch
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
@@ -210,7 +210,8 @@ export function ReporterReplyComposer({
   });
 
   const mutation = useVocReporterReplyMutation({
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
+      draftRevision.markSucceeded(vars.idempotencyKey);
       queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
@@ -224,7 +225,12 @@ export function ReporterReplyComposer({
       notifySuccess('답글이 등록되었습니다.');
       onPosted?.('public');
     },
-    onError: (error) => {
+    onError: (error, vars) => {
+      if (error.code === 'conflict.idempotency_key_reuse') {
+        draftRevision.markConflict(vars.idempotencyKey);
+        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+      }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);
       }
@@ -232,14 +238,25 @@ export function ReporterReplyComposer({
   });
 
   function handleSubmit() {
-    if (!draftDoc) return;
-    draftRevision.markSending({ body: draftDoc, attachmentIds });
+    if (
+      !draftDoc ||
+      draftRevision.isConflictLocked ||
+      mutation.isPending ||
+      attachmentsUploading ||
+      editorUpload.isUploading
+    ) {
+      return;
+    }
+    const snapshot = { body: draftDoc, attachmentIds };
+    draftRevision.markSending(snapshot);
+    const idempotencyKey = draftRevision.getIdempotencyKey(snapshot);
     sentAttachmentIdsRef.current = attachmentIds;
     // The reply allowlist takes `{ id }` on attachmentRef; the editor's ids join the dropzone's.
     const { doc, ids: editorIds } = normalizeAttachmentRefs(draftDoc);
     mutation.mutate({
       vocId: voc.id,
       ifMatch: voc.updated_at,
+      idempotencyKey,
       body: {
         body_rich_content: doc,
         attachment_ids: mergeAttachmentIds(editorIds, attachmentIds),
@@ -252,8 +269,7 @@ export function ReporterReplyComposer({
 
   // ── Error matrix ─────────────────────────────────────────────────────────────
   const mutationError = mutation.error as ApiError | null;
-  const isIdempotencyLocked =
-    mutationError != null && mutationError.code === 'conflict.idempotency_key_reuse';
+  const isIdempotencyLocked = draftRevision.isConflictLocked;
 
   const inlineCalloutTone = mutationError != null ? getComposerErrorTone(mutationError.code) : null;
   const inlineCalloutReason =
