@@ -181,6 +181,8 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
 export type DockScrollPosition = { left: number; top: number };
 
 export type MeasureDockOptions = {
+  /** False: a line too narrow for its minimums runs past the layout and does not scroll. */
+  scrolls?: boolean;
   scrollbarHeight?: number;
   scrollbarWidth?: number;
   lineScroll?: ReadonlyMap<string, DockScrollPosition>;
@@ -194,7 +196,7 @@ export function measureDock(rows: RowGeometry[], { width, height }: Dimensions, 
   project(rows, { left: 0, top: 0, width, height }, pixels, {
     group: ({ group }, { left: x, top: y, width, height }) => groups.push({ group, box: { x, y, width, height } }),
     scroll: (split, box, minTotal) => {
-      if (minTotal <= box.width) return null;
+      if (options?.scrolls === false || minTotal <= box.width) return null;
       const height = Math.max(0, box.height - scrollbarHeight);
       const position = options?.lineScroll?.get(split.key);
       const left = position?.left ?? 0;

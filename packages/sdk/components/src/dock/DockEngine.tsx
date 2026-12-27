@@ -328,20 +328,22 @@ function MeasuredSeparators({ surface, size, committedSources, props, onEdit, on
   afterDraw: (width?: number) => void;
 }) {
   const { layout, addressLayout, panels, minPanelSize, instanceId, separatorLabel, rows, containerRef } = props;
+  // Content that stands outside the layout would neither move with a line nor be cut by it.
+  const scrolls = props.outside === undefined;
   const [dimensions, setDimensions] = useState<{ width: number; height: number }>();
   const published = useRef<{ width: number; height: number } | undefined>(undefined);
   const [scrollbars, setScrollbars] = useState<{ scrollbarWidth: number; scrollbarHeight: number }>();
-  const latest = useRef({ geometry, enabled, maximizedPanelId, afterDraw });
-  useLayoutEffect(() => { latest.current = { geometry, enabled, maximizedPanelId, afterDraw }; });
+  const latest = useRef({ geometry, enabled, maximizedPanelId, afterDraw, scrolls });
+  useLayoutEffect(() => { latest.current = { geometry, enabled, maximizedPanelId, afterDraw, scrolls }; });
   const publish = useCallback(() => {
     const next = size.current;
     const root = surface.current?.closest<HTMLElement>('[data-dock-layout]');
     if (!next || root?.hasAttribute('data-dock-resizing')) return;
     const before = published.current;
     if (before?.width === next.width && before.height === next.height) return;
-    const { geometry, enabled, maximizedPanelId, afterDraw } = latest.current;
-    if (!enabled && (maximizedPanelId !== null || !measureDock(geometry, next).splits.some(split => split.scrolls))
-      && (!before || maximizedPanelId !== null || !measureDock(geometry, before).splits.some(split => split.scrolls))) {
+    const { geometry, enabled, maximizedPanelId, afterDraw, scrolls } = latest.current;
+    if (!enabled && (maximizedPanelId !== null || !measureDock(geometry, next, { scrolls }).splits.some(split => split.scrolls))
+      && (!before || maximizedPanelId !== null || !measureDock(geometry, before, { scrolls }).splits.some(split => split.scrolls))) {
       afterDraw(next.width);
       return;
     }
@@ -368,8 +370,8 @@ function MeasuredSeparators({ surface, size, committedSources, props, onEdit, on
   }, [surface, size, containerRef, rows, publish]);
   useLayoutEffect(() => { publish(); }, [enabled, geometry, maximizedPanelId, publish]);
   const measuredSplits = useMemo(
-    () => dimensions ? measureDock(geometry, dimensions, scrollbars).splits : [],
-    [dimensions, geometry, scrollbars],
+    () => dimensions ? measureDock(geometry, dimensions, { ...scrollbars, scrolls }).splits : [],
+    [dimensions, geometry, scrollbars, scrolls],
   );
   const scrollingKeys = useMemo(
     () => maximizedPanelId === null
