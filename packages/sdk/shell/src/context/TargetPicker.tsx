@@ -460,7 +460,7 @@ function TargetGroupSaveSlot({ value, ready, invalid, onSaved, disabledReason, s
       <VisibilityOptionsPicker label={m('targetGroupVisibility')} value={share} onChange={setShare} options={shareOptions} />
       <Button type="submit" disabled={!canSubmit}>{pending ? m('targetGroupSaving') : m('targetGroupSubmit')}</Button>
     </fieldset>
-    <div className="flex min-h-4 flex-wrap items-baseline gap-x-2 text-xs leading-4">
+    <div className="flex min-h-4 flex-col text-xs leading-4">
       {disabledReason && state !== 'saved' && <span role="note" className="text-text-secondary">{disabledReason}</span>}
       {failure && <span role="alert" className="text-text-danger-label">{m(GROUP_SAVE_FAILURE_MESSAGE[failure])}</span>}
       {state === 'saved' && <span role="status">{m('targetGroupSaved')}</span>}

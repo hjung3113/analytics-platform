@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type SavedViewStore } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
+import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '@ap/kernel/testing';
 import { TargetPicker } from '../TargetPicker';
 
 const registry = createRegistry({
@@ -616,4 +616,123 @@ it('reserves one message line directly under the input row in the open save form
   fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
   const status = await within(dialog).findByText('그룹을 저장했습니다.');
   expect(messageLine.contains(status)).toBe(true);
+});
+
+it('offers the just-saved group with name and member count while both the initial and replacement list reads are held', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  store.groups = shareGroups;
+  const realList = store.list.bind(store);
+  let releaseFirstList: (() => void) | null = null;
+  let releaseSecondList: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    const snapshot = await realList(input);
+    if (call === 1) await new Promise<void>(resolve => { releaseFirstList = resolve; });
+    if (call === 2) await new Promise<void>(resolve => { releaseSecondList = resolve; });
+    return snapshot;
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  await waitFor(() => expect(releaseFirstList).not.toBeNull());
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+
+  releaseFirstList!();
+  await waitFor(() => expect(releaseSecondList).not.toBeNull());
+
+  const groupFacetRegion = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  const savedCheckbox = await within(groupFacetRegion).findByRole('checkbox', { name: 'Photo shared' });
+  expect(savedCheckbox).toBeVisible();
+  expect(savedCheckbox).toBeChecked();
+  expect(within(groupFacetRegion).getByText('1대')).toBeVisible();
+  expect(within(dialog).getByRole('cell', { name: 'E1' })).toBeVisible();
+
+  releaseSecondList!();
+  expect(await within(groupFacetRegion).findByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Photo shared' })).toBeChecked();
+});
+
+it('renders failure and a subsequent disabled reason on two separate rows', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.loseSave = true;
+
+  const { dialog } = await openPhotoSaveForm(store);
+  const nameInput = within(dialog).getByRole('textbox', { name: '이름' });
+  const form = nameInput.closest('form')!;
+  const messageArea = form.children[1] as HTMLElement;
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert).toHaveTextContent(MSG_SAVE_UNKNOWN);
+
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  fireEvent.click(await within(dialog).findByRole('checkbox', { name: 'Photo shared' }));
+
+  const note = await within(dialog).findByRole('note');
+  expect(messageArea.contains(note)).toBe(true);
+  expect(messageArea.contains(alert)).toBe(true);
+  expect(Array.from(messageArea.children)).toEqual([note, alert]);
+  expect(messageArea.className).toContain('flex-col');
+  expect(messageArea.className).not.toContain('flex-wrap');
+});
+
+it('keeps an existing group offered when a lost-save reread fails and recovers the full list on the next successful save', async () => {
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g0', kind: 'custom-group', name: 'Existing group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }),
+  ]);
+  store.groups = shareGroups;
+  store.loseSave = true;
+  const realList = store.list.bind(store);
+  let rejectSecondList: ((reason?: unknown) => void) | null = null;
+  let releaseThirdList: (() => void) | null = null;
+  let listCall = 0;
+  store.list = async input => {
+    const call = ++listCall;
+    if (call === 2) {
+      return new Promise((_, reject) => { rejectSecondList = reject; });
+    }
+    const snapshot = await realList(input);
+    if (call === 3) {
+      await new Promise<void>(resolve => { releaseThirdList = resolve; });
+    }
+    return snapshot;
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  await waitFor(() => expect(listCall).toBe(1));
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  const groupFacetRegion = within(dialog).getByRole('group', { name: '커스텀 조회 그룹' });
+  expect(await within(groupFacetRegion).findByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  await waitFor(() => expect(rejectSecondList).not.toBeNull());
+  rejectSecondList!(new Error('server unreachable'));
+  await waitFor(() => expect(listCall).toBe(2));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+
+  store.loseSave = false;
+  store.rows.set('g-server', testSavedView({ id: 'g-server', kind: 'custom-group', name: 'Server group', savedScopeId: 'MEM', target: { fixed: ['E2'] } }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  await waitFor(() => expect(releaseThirdList).not.toBeNull());
+
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+  const savedCheckbox = within(groupFacetRegion).getByRole('checkbox', { name: 'Photo shared' });
+  expect(savedCheckbox).toBeVisible();
+  expect(savedCheckbox).toBeChecked();
+  expect(within(groupFacetRegion).queryByRole('checkbox', { name: 'Server group' })).toBeNull();
+
+  releaseThirdList!();
+  expect(await within(groupFacetRegion).findByRole('checkbox', { name: 'Server group' })).toBeVisible();
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Existing group' })).toBeVisible();
+  expect(within(groupFacetRegion).getByRole('checkbox', { name: 'Photo shared' })).toBeChecked();
+  expect(listCall).toBeGreaterThanOrEqual(3);
 });

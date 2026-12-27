@@ -10,7 +10,7 @@ export type CustomGroupOptions = {
   optionsById: ReadonlyMap<string, GroupOption>;
   /** Applied groups the query will refuse, with their short reason word; never while the list loads or when Condition is not applied. */
   blocked: readonly BlockedGroup[];
-  /** Adds or replaces a group the user just saved, without reloading the list. */
+  /** Adds or replaces a group the user just saved; updates a ready list in place, keeps it while loading or errored, and makes any in-flight list read re-read before publishing. */
   remember(entry: SavedViewListItem): void;
   /** Re-reads the list through the shared query after an unknown save outcome. */
   refresh(): void;
