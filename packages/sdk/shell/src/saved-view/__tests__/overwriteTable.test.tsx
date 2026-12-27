@@ -38,6 +38,7 @@ const viewWith = (over: Partial<MenuView> = {}) => viewOf({
 let platform: ReturnType<typeof useHostPlatform>;
 let tabs: ReturnType<typeof useMainTabOptional>;
 let savedViews: SavedViews;
+let shownTable: TableViewState = {};
 let setTableState: (value: TableViewState) => void;
 let setPanelsState: (value: MenuViewPanels | null, made?: boolean) => void;
 
@@ -52,7 +53,6 @@ function ScreenBody() {
   const start = (value: MenuViewPanels | null) => ({ value, made: false, revision, lifetime: {} });
   const [state, setState] = useState(() => start(null));
   const [table, setTable] = useState<TableViewState>({ groups: { basis: 'b', items: [{ id: 'u:1', label: '원본', members: ['m'] }] } });
-  setTableState = setTable;
   setPanelsState = (value, made = true) => setState(now => ({ ...now, made, value }));
   if (state.revision !== revision) setState(start(null));
   useSavedViewPanels({
@@ -60,7 +60,9 @@ function ScreenBody() {
     onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as MenuViewPanels | null)),
     onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
   });
-  useSavedViewTableState('rows', { value: table, ready: true, apply: setTable });
+  const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: true });
+  shownTable = rowsTable.shown;
+  setTableState = value => { if (!rowsTable.edit(value)) setTable(value); };
   const shown = state.value?.instances.map(({ id }) => id) ?? [];
   return <>
     {['trend', 'table'].map(id => <button key={id} type="button" onClick={() => setState(now => ({ ...now, made: true, value: panelsOf(...shown, id) }))}>{id} 추가</button>)}
@@ -726,7 +728,9 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${mine.name}`));
     await settle();
-    // Screen has '원본' table groups while stored v2 has '동료 묶음'; pressing Save asks and names 표 컬럼.
+    // Reload restores v2's table groups (O2); editing them makes the screen differ from v2 while open.version is still 1.
+    act(() => { setTableState(groups('내 묶음')); });
+    await settle();
     await pressSave(user, 'menu');
     expect(sent()).toEqual([]);
     const dlg = question();
@@ -977,5 +981,29 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await settle();
     expect(savedViews.selected?.view.version).toBe(2);
     expect(savedViews.state.modified).toBe(false);
+  }, TIMEOUT);
+
+  it('O8: dismissing the overwrite question after editing column groups sends no write and keeps the edited groups and «수정됨»', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    const edited = groups('내 묶음');
+    act(() => { setTableState(edited); });
+    await settle();
+    expect(shownTable).toEqual(edited);
+    expect(screen.getByText('수정됨')).toBeVisible();
+
+    store.rows.set(mine.id, viewWith({ version: 2, tables: { rows: groups('동료 묶음') } }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    await pressSave(user, 'menu');
+    expect(question()).toHaveTextContent('저장본이 바뀌었습니다');
+    await answer(user, false);
+
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([]);
+    expect(shownTable).toEqual(edited);
+    expect(screen.getByText('수정됨')).toBeVisible();
   }, TIMEOUT);
 });
