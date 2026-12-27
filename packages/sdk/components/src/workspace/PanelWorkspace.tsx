@@ -443,9 +443,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
 
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, true);
+  const maxRow = visible ?? DEFAULT_VISIBLE;
   const [bottomRoom, setBottomRoom] = useState(0);
-  // The most a resize or a row drawn to fit gets: what the bottom chips leave. `visible` keeps the whole area for the heights the state stores.
-  const maxRow = Math.max(0, (visible ?? DEFAULT_VISIBLE) - bottomRoom);
+  // The most a resize or a maximized panel gets: what the bottom chips leave. The chips never change how a row is drawn or stored.
+  const clearRow = Math.max(0, maxRow - bottomRoom);
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const useCompactLayout = compactLayout !== undefined && compactPreset === undefined;
   const compactSpec = useCompactLayout
@@ -646,10 +647,6 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<{ scope: string | null; px: number } | null>(null);
-  /** Keeps the height Fit gives the panels, with the room of the bottom chips: they lower what is drawn, never a stored height. */
-  const rememberFit = useCallback((scope: string | null, height: number) => {
-    if (height > 0) lastFit.current = { scope, px: Math.floor(height + bottomRowRoom(root.current)) };
-  }, []);
   const canSampleFit = useCallback(
     () => !hasCompactArrangement || (canMeasureRows && !narrowNow.current),
     [hasCompactArrangement, canMeasureRows],
@@ -658,14 +655,14 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     const element = fitSlot.current;
     if (!element || stackActive || !canSampleFit()) return;
     const read = (height: number) => {
-      if (canSampleFit()) rememberFit(scopeKey, height);
+      if (height > 0 && canSampleFit()) lastFit.current = { scope: scopeKey, px: Math.floor(height) };
     };
     read(element.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) read(entry.contentRect.height); });
     observer.observe(element);
     return () => { observer.disconnect(); };
-  }, [stackActive, scopeKey, canSampleFit, rememberFit]);
+  }, [stackActive, scopeKey, canSampleFit]);
   useRegisterPageFlow(stackActive);
 
   const onView = useCallback((next: PaneView, reopened: boolean) => {
@@ -860,10 +857,11 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
     if (mode === 'stack' && fitSlot.current && !live.current.stackActive && canSampleFit()) {
-      rememberFit(live.current.scopeKey, fitSlot.current.getBoundingClientRect().height);
+      const height = fitSlot.current.getBoundingClientRect().height;
+      if (height > 0) lastFit.current = { scope: live.current.scopeKey, px: Math.floor(height) };
     }
     dispatch({ type: 'mode', mode });
-  }, [dispatch, canSampleFit, rememberFit]);
+  }, [dispatch, canSampleFit]);
 
   // The automatic heights are a viewport projection. Only fixed or inherited heights enter storage.
   useLayoutEffect(() => {
@@ -1144,7 +1142,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return alignment;
   };
 
-  const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, visible ?? DEFAULT_VISIBLE, bottomRoom > 0 ? maxRow : undefined) : undefined;
+  const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, maxRow) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
     const heights: number[] = [];
@@ -1156,10 +1154,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       minimums.push(minimum);
     }
     if (heights.length === display.rows.length) rows = {
-      heights, minimums, maximum: maxRow,
+      heights, minimums, maximum: clearRow,
       dropBelowLabel: m('workspaceDropBelow'),
       bottomInset: bottomRoom,
-      maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, maxRow - maximizeChrome) : undefined,
+      maximizedHeight: maximizeChrome !== null && maximizedId !== null ? Math.max(0, clearRow - maximizeChrome) : undefined,
     };
   }
 
