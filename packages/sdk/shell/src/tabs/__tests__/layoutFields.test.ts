@@ -44,7 +44,7 @@ type Name = 'save-as' | 'save' | 'rename' | 'delete' | 'undo save-as' | 'undo sa
 /** `own`: the action's value is stored. `conflict`, `changed`: nothing is written, and the person is told. A field that is not named went with the sheet. */
 const OWNS: Record<Name, Partial<Record<Field, Outcome>>> = {
   'save-as': ALL,
-  save: { ...ALL, 'the screens': 'conflict' },
+  save: { ...ALL, 'the screens': 'conflict', 'the arrangement': 'conflict' },
   rename: { ...ALL, 'the name': 'own' },
   delete: BOARD_ONLY,
   'undo save-as': ALL,

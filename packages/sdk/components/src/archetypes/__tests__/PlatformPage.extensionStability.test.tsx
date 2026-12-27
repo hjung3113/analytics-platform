@@ -356,7 +356,7 @@ it('retains the unpinned editor below the chip row when the host omits pinnedTar
   expect.soft(within(inline).queryByRole('button', { name: '편집기 고정' })).toBeInTheDocument();
   expect(chipRow).toBeInTheDocument();
   expect(chipRow).not.toContainElement(inline);
-  expect(chipRow?.nextElementSibling).toContainElement(inline);
+  expect(chipRow?.parentElement?.nextElementSibling).toContainElement(inline);
   expect(within(inline).getByRole('textbox', { name: '메모' })).toBe(input);
   expect(input).toHaveValue('draft');
   expect(input).toHaveFocus();

@@ -28,12 +28,13 @@ export { EDGE_SCROLL_ZONE } from './useDockSash';
  * Row mode (`DockRows`): the boundary under each top-level row, the last one included (it is the row's own bottom edge). Each resizes only the row
  * above it, in px: rows below keep their px and move. The keys are ArrowUp/ArrowDown ±`ROW_STEP`, Home = the row's minimum, End = its maximum.
  */
-function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow, committedSources }: {
+function RowSeparators({ layout, rows, contentId, label, onEdit, readPx, onRow, committedSources }: {
   layout: DockNode;
   rows: DockRows;
   readPx: (value: number) => number;
   onEdit: (edit: DockEdit) => void;
-  instanceId: string;
+  /** The element id of a panel's content. */
+  contentId: (panelId: string) => string;
   label: (info: DockSeparatorInfo) => string;
   onRow?: (event: PointerEvent['nativeEvent'], index: number) => void;
   committedSources?: RefObject<Map<HTMLElement, SeparatorDescriptor>>;
@@ -96,7 +97,7 @@ function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow,
       edge += DOCK_GAP;
       const min = rows.minimums[index] ?? 0;
       const max = Math.max(rows.maximum, now);
-      const controls = [dockGroups(part)[0]?.active, following && dockGroups(following)[0]?.active].filter(Boolean).map(id => `${instanceId}-panel-${id}`).join(' ');
+      const controls = [dockGroups(part)[0]?.active, following && dockGroups(following)[0]?.active].flatMap(id => (id ? contentId(id) : [])).join(' ');
       return <div key={`row/${index}`} ref={node => {
         if (node) elements.current.set(index, node);
         else elements.current.delete(index);
@@ -123,14 +124,15 @@ function RowSeparators({ layout, rows, instanceId, label, onEdit, readPx, onRow,
 }
 
 /** The hit lanes use the split's drawn edges. Arrow keys change the adjacent pair by five percentage points. */
-export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, instanceId, label, onEdit, readPx, rows, onSash, onRow, separators, render, enabled, committedSources }: {
+export function DockSeparators({ layout, addressLayout, splits, minPanelSize, panelMinimums, contentId, label, onEdit, readPx, rows, onSash, onRow, separators, render, enabled, committedSources }: {
   layout: DockNode;
   addressLayout: Layout;
   splits: ReturnType<typeof measureDock>['splits'];
   minPanelSize: { width: number; height: number };
   /** Panels that declare their own minimum: Home/End and the arrow keys stop at it, like the engine. */
   panelMinimums?: PanelMinimums;
-  instanceId: string;
+  /** The element id of a panel's content. */
+  contentId: (panelId: string) => string;
   label: (info: DockSeparatorInfo) => string;
   onEdit: (edit: DockEdit) => void;
   readPx: (value: number) => number;
@@ -180,7 +182,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
       aria-orientation={row ? 'vertical' : 'horizontal'} aria-valuenow={bounds.now} aria-valuemin={bounds.min} aria-valuemax={bounds.max}
       data-dock-sash-bounds={`${bounds.min} ${bounds.max} ${bounds.now}`}
       aria-label={label({ dir: boundary.dir, before: boundary.before, after: boundary.after })}
-      aria-controls={`${instanceId}-panel-${boundary.beforeControl} ${instanceId}-panel-${boundary.afterControl}`}
+      aria-controls={`${contentId(boundary.beforeControl)} ${contentId(boundary.afterControl)}`}
       data-dock-placed="true"
       style={{
         '--dock-left': box.left, '--dock-top': box.top, '--dock-width': box.width, '--dock-height': box.height,
@@ -227,7 +229,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
     owned.current.clear();
   }, [committedSources]);
   return <>
-    {enabled && rows && <RowSeparators layout={layout} rows={rows} instanceId={instanceId} label={label} onEdit={onEdit} readPx={readPx} onRow={onRow} committedSources={committedSources} />}
+    {enabled && rows && <RowSeparators layout={layout} rows={rows} contentId={contentId} label={label} onEdit={onEdit} readPx={readPx} onRow={onRow} committedSources={committedSources} />}
     {render(inner)}
   </>;
 }

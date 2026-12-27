@@ -3329,7 +3329,7 @@ test.describe('분석 보드 창 (#893 893d)', () => {
     await page.getByRole('menuitem', { name: '왼쪽 위' }).click();
     const before = await box(windowFrame(page));
     // The window stops under the ordinary screen's page header and never covers it (UX-3).
-    const head = await box(page.locator('[data-page-sticky-header] > header'));
+    const head = await box(page.locator('[data-page-sticky-header] header'));
     expect(before.y).toBeGreaterThanOrEqual(Math.round(head.y + head.height));
     await expect(mainHeading(page)).toBeVisible();
     await page.getByRole('button', { name: '최대화', exact: true }).click();

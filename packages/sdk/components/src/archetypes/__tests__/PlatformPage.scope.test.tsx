@@ -101,9 +101,10 @@ describe('PlatformPage 50px header (#194)', () => {
     await screen.findByText('page body');
     const header = view.container.querySelector('header')!;
     expect(header.className).toContain('h-[50px]');
-    expect(header.parentElement).toHaveClass('sticky', 'top-0');
+    const sticky = header.closest('[data-page-sticky-header]');
+    expect(sticky).toHaveClass('sticky', 'top-0');
     expect(header).not.toHaveClass('sticky');
-    expect(header.parentElement?.contains(screen.getByText('global context'))).toBe(true);
+    expect(sticky?.contains(screen.getByText('global context'))).toBe(true);
     expect(header.querySelector('h1')?.textContent).toBe('Custom title');
     expect(screen.getByText('A long full description').getAttribute('title')).toBe('A long full description');
     expect(header.textContent).toContain('trust');
@@ -114,7 +115,7 @@ describe('PlatformPage 50px header (#194)', () => {
     await userEvent.setup().click(more);
     expect(header.contains(await screen.findByRole('button', { name: 'secondary' }))).toBe(false);
     fireEvent.keyDown(screen.getByRole('group', { name: '기타 페이지 동작' }), { key: 'Escape' });
-    expect(header.nextElementSibling?.textContent).toBe('global context');
+    expect(header.parentElement?.nextElementSibling?.textContent).toBe('global context');
     const content = view.container.querySelector('[data-platform-page-content]');
     expect(content).toBe(screen.getByText('page body').parentElement);
     expect(view.container.querySelectorAll('[data-platform-page-content]')).toHaveLength(1);
