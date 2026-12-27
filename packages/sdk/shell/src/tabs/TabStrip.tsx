@@ -80,7 +80,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
           <FocusTooltip label={label ?? ''}><button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label}
             onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
             tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
-            className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', name && name.parts.length > 1 ? 'max-w-160' : 'max-w-104', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
+            className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', name && name.parts.length > 1 ? 'max-w-176' : 'max-w-104', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map(({ menu, title, place, period }, at) => {
               const Icon = menu?.icon;
               return <span key={at} className={cn('flex min-w-0 items-center gap-1.5', at > 0 && 'border-l border-border-subtle pl-1.5')}>

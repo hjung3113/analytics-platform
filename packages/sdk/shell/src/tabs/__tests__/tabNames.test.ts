@@ -31,8 +31,8 @@ const tab = (id: string, ...screens: At[]): Sheet => {
   const sheet = newSheet('', new Set());
   return { ...sheet, id, panes: screens.map(([menuId, page = '', period = WEEK], at) => ({ ...sheet.panes[0], id: `${id}${at}`, screen: { menuId, params: {}, query: `?v=1&${period}&${page}` } })) };
 };
-const named = (sheets: Sheet[], { lang = 'ko' as 'ko' | 'en', canOpen = (_: string): boolean => true, copies = new Map<string, number>() } = {}) => {
-  const names = tabNames(registry, sheets, copies, { lang, tx: text => text[lang], unknown: '없어진 화면', canOpen });
+const named = (sheets: Sheet[], { lang = 'ko' as 'ko' | 'en', canOpen = (_: string): boolean => true, copies = new Map<string, number>(), closed = [] as Sheet[] } = {}) => {
+  const names = tabNames(registry, sheets, copies, { lang, tx: text => text[lang], unknown: '없어진 화면', canOpen, closed });
   return sheets.map(({ id }) => { const { parts, copy, full } = names.get(id)!; return [parts.map(part => [part.title, part.place, part.period].filter(Boolean).join(' ')).join(' | ') + (copy ? ` ${copy}` : ''), full]; });
 };
 const cards = (...args: Parameters<typeof named>) => named(...args).map(([card]) => card);
@@ -55,6 +55,11 @@ describe('the name of a tab', () => {
     expect(cards([tab('1', ['time', PUMP1]), tab('2', ['time', PUMP1.replace('PM', 'TR')])])).toEqual(['메뉴 time PM › Pump › 1호', '메뉴 time TR › Pump › 1호']);
   });
 
+  it('is not told apart on its card from a closed tab, which only a list shows', () => {
+    const closed = [tab('2', ['time', VENT1]), tab('3', ['time', PUMP1, LONGER])];
+    expect(cards([tab('1', ['time', PUMP1])], { closed })).toEqual(['메뉴 time 1호']);
+  });
+
   it('says the basis and the view of a step in the words of the menu', () => {
     expect(named([tab('1', ['time', 'type=PM&motion=Pump&basis=day']), tab('2', ['time', `${PUMP1}&view=runs`])], { lang: 'en' }).map(([card, full]) => [card, full.split(' · 2026')[0]]))
       .toEqual([['Menu time Pump · By day', 'Menu time · PM › Pump · By day'], ['Menu time Source', 'Menu time · PM › Pump › 1호 › Source']]);
@@ -72,6 +77,8 @@ describe('the name of a tab', () => {
   it('gives each of two screens its own place and period', () => {
     const [one, two] = [tab('1', ['time', PUMP1], ['time', `${VENT1}`]), tab('2', ['time', PUMP1], ['time', VENT1, LONGER])];
     expect(cards([one])).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호']);
+    // Only the first screens differ in their period: the second ones say none.
+    expect(cards([one, tab('3', ['time', PUMP1, LONGER], ['time', VENT1])])).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25 | 메뉴 time Vent › 1호', '메뉴 time Pump › 1호 09-19 → 09-27 | 메뉴 time Vent › 1호']);
     expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
   });
 
@@ -82,16 +89,21 @@ describe('the name of a tab', () => {
 });
 
 describe('a long place on a card', () => {
-  it('keeps what tells it from another, and marks what it left out', () => {
+  const NEAR = ['EQUIPMENT-GROUP-NORTH-LINE-01', 'EQUIPMENT-GROUP-NORTH-LINE-02'];
+  const MIDDLE = ['CHAMBER-NORTH-01-EXTENDED-MEASUREMENT', 'CHAMBER-NORTH-02-EXTENDED-MEASUREMENT', 'CHAMBER-NORTH-01-EXTENDED-CALIBRATION'];
+  it('leaves out one stretch only, so its start and its end stay with what tells it from the others', () => {
     expect(shortPlace('Pump', [])).toBe('Pump');
-    const [a, b] = ['EQUIPMENT-GROUP-NORTH-LINE-01', 'EQUIPMENT-GROUP-NORTH-LINE-02'];
-    const [x, y] = ['CHAMBER-NORTH-01-EXTENDED-MEASUREMENT', 'CHAMBER-NORTH-02-EXTENDED-MEASUREMENT'];
-    for (const [one, other, kept] of [[a, b, '01'], [b, a, '02'], [x, y, '01'], [y, x, '02']]) {
-      const short = shortPlace(one, [other]);
-      expect(short).toContain(kept);
-      expect(short).toContain('…');
-      expect(short).not.toBe(shortPlace(other, [one]));
-      expect(short.length).toBeLessThanOrEqual(20);
+    expect(MIDDLE.slice(0, 2).map((one, at) => shortPlace(one, [MIDDLE[1 - at]]))).toEqual(['CHAMBER-NORTH-01…ENT', 'CHAMBER-NORTH-02…ENT']);
+    for (const all of [NEAR, MIDDLE]) {
+      const short = all.map(one => shortPlace(one, all.filter(other => other !== one)));
+      expect(new Set(short).size).toBe(all.length);
+      short.forEach((text, at) => {
+        const [start, end, ...more] = text.split('…');
+        expect(more).toEqual([]);
+        expect(start.length).toBeGreaterThanOrEqual(4);
+        expect(end.length).toBeGreaterThanOrEqual(3);
+        expect([all[at].startsWith(start), all[at].endsWith(end), text.length <= 24]).toEqual([true, true, true]);
+      });
     }
   });
 });

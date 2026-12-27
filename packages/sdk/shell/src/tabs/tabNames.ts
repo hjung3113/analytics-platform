@@ -32,19 +32,22 @@ type Period = { id: string; texts: readonly string[] };
 type Screen = { menu: MenuEntry | null; title: string; steps: readonly string[] | null; period: Period | null };
 
 const JOIN = ' › ';
-/** The most characters of a place on a card. */
-const PLACE_MAX = 20;
-const HEAD = 8;
+/** The characters of a place on a card, and the most it may take where fewer do not tell it from another. */
+const PLACE = { usual: 20, most: 24, start: 8, leastStart: 4, leastEnd: 3 };
 
-/** `text` cut to what fits a card. Of its characters the ones that differ from the closest of `others` stay; without any, its two ends do. */
+/** `text` cut to what fits a card: one stretch is left out, so its start and its end both stay. The stretch lies where the rest still tells it from `others`. */
 export function shortPlace(text: string, others: readonly string[]): string {
-  const chars = [...text];
-  if (chars.length <= PLACE_MAX) return text;
-  const alike = Math.max(0, ...others.map(other => { const its = [...other]; const at = chars.findIndex((char, i) => char !== its[i]); return at === -1 ? 0 : at; }));
-  const tail = PLACE_MAX - HEAD - 1;
-  if (alike < HEAD || alike >= chars.length - tail) return `${chars.slice(0, HEAD).join('')}…${chars.slice(-tail).join('')}`;
-  const from = Math.max(3, alike - 4);
-  return `${chars.slice(0, 3).join('')}…${chars.slice(from, from + PLACE_MAX - 5).join('')}…`;
+  if ([...text].length <= PLACE.usual) return text;
+  const cut = (whole: string, start: number, end: number) => { const chars = [...whole]; return `${chars.slice(0, start).join('')}…${chars.slice(-end).join('')}`; };
+  for (let size = PLACE.usual; size <= PLACE.most; size += 1) {
+    const starts = Array.from({ length: size - PLACE.leastEnd - PLACE.leastStart }, (_, at) => PLACE.leastStart + at);
+    // The usual start first, then longer ones, then shorter ones.
+    for (const start of [...starts.filter(at => at >= PLACE.start), ...starts.filter(at => at < PLACE.start).reverse()]) {
+      const short = cut(text, start, size - 1 - start);
+      if (!others.some(other => cut(other, start, size - 1 - start) === short)) return short;
+    }
+  }
+  return cut(text, PLACE.start, PLACE.usual - 1 - PLACE.start);
 }
 
 function screenOf(registry: Registry, { menuId, query }: { menuId: string; query: string }, { lang, tx, unknown, canOpen, denied }: Words): Screen {
