@@ -552,11 +552,22 @@ export function graphOf(rules: PanelSlotRules, { entries, notice }: PanelState, 
   const instances = list.map(({ instance }) => instance);
   return { version: 1, instances: record.always && !instances.some(({ id }) => id === record.id) ? [bare(record.id, record.panel), ...instances] : instances };
 }
+/** A held list can be long and is asked about several times a render. A stored value never changes in place, so each is read once. */
+const readable = new WeakMap<AnalysisSelection, boolean>();
+export function heldReads(value: AnalysisSelection): boolean {
+  const known = readable.get(value) ?? heldSelectionProblem(value) === null;
+  readable.set(value, known);
+  return known;
+}
+/** The wire check looks only at the shape of a list that reads, so it gets a short one for it. */
+const ANY_HELD_SET: AnalysisSelection = { shape: 'set', values: ['held'] };
+const withShortHolds = (graph: MenuViewPanels): MenuViewPanels => ({ ...graph, instances: graph.instances.map(instance => ({ ...instance,
+  inputs: instance.inputs.map(input => input.mode === 'hold' && input.value.shape === 'set' && heldReads(input.value) ? { ...input, value: ANY_HELD_SET } : input) })) });
 /** Why a graph cannot be saved. The only place that reads what the wire check says. */
 export function graphRefusal(graph: MenuViewPanels): 'instances' | 'inputs' | 'cycle' | 'invalid' | null {
   if (graph.instances.length > PANEL_INSTANCES_MAX) return 'instances';
   if (graph.instances.some(({ inputs }) => inputs.length > PANEL_INSTANCE_INPUTS_MAX)) return 'inputs';
-  const problem = invalidMenuViewPanels(graph);
+  const problem = invalidMenuViewPanels(withShortHolds(graph));
   return !problem ? null : problem === 'panels connections must not contain a filter cycle' ? 'cycle' : 'invalid';
 }
 /** A kept arrangement is checked at the role's depth too, where a following panel names the role itself. */
@@ -726,7 +737,7 @@ function writeOf(page: PanelNow['page'], patch: Patch, replace?: true): PanelWri
   return changed.length ? { patch: Object.fromEntries(changed), ...(replace && { replace }) } : undefined;
 }
 const heldProblem = (inputs: Declared['inputs'] | undefined, held: Held) => Object.keys(held).length === 0
-  || Object.entries(held).some(([key, value]) => inputs?.[key]?.shape !== value.shape || heldSelectionProblem(value) !== null);
+  || Object.entries(held).some(([key, value]) => inputs?.[key]?.shape !== value.shape || !heldReads(value));
 export const notReady = (now: PanelNow, key: string) => now.status?.[key] === 'pending' || now.status?.[key] === 'denied';
 /** The declaration whose `beside` slot stands in for an unreadable graph (`unreadable: 'panel'`). */
 export const standIn = (rules: PanelSlotRules, { notice, entries }: PanelState, slot: string) =>

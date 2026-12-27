@@ -215,6 +215,21 @@ describe('projection withholding and stored graph', () => {
   });
 });
 
+it('reads a long held list once, however often the panels are drawn again', () => {
+  let reads = 0;
+  const values = new Proxy(Array.from({ length: 50 }, (_, index) => `EQ-${index}`), { get: (list, key, self) => {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+    return Reflect.get(list, key, self) as unknown;
+  } });
+  const table: PanelInstance = { ...HELD_TABLE, inputs: [{ key: 'eq', from: 'held-source.eq', mode: 'hold', use: 'filter', value: { shape: 'set', values } }] };
+  const at = now({ confirm: () => checking }), state = openGraph(graphOf(SOURCE_EQ, table), at);
+  const first = project(RULES, state, at);
+  expect(first.open.find(({ slot }) => slot === 'table')?.problem).toBe('checking');
+  reads = 0;
+  expect(project(RULES, state, { ...at, page: { row: ['2'] } }).offers).toEqual(first.offers);
+  expect(reads).toBe(0);
+});
+
 describe('a panel its step draws', () => {
   const STEPPED = panelSlots({
     source: { panel: 'chart', reserved: 'held-source' },

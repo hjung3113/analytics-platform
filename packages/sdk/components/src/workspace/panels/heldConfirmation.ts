@@ -1,23 +1,15 @@
 import {
-  EQUIPMENT_SELECTION_DIMENSION, heldSelectionProblem, panelOutputRef,
+  EQUIPMENT_SELECTION_DIMENSION, panelOutputRef,
   type AnalysisSelection, type PanelInstance, type PanelInstanceInput,
 } from '@ap/contracts';
 import type { SelectionConfirmation } from '@ap/kernel/host';
-import { declOf, ruleOf, type PanelEntry, type PanelSlotRules } from './model';
+import { declOf, heldReads, ruleOf, type PanelEntry, type PanelSlotRules } from './model';
 
 export type HeldConfirm = (ids: readonly string[]) => SelectionConfirmation;
 export type HeldConfirmProblem = 'checking' | 'unconfirmed' | 'checkFailed';
 type HeldSetInput = Extract<PanelInstanceInput, { mode: 'hold' }> & { readonly value: Extract<AnalysisSelection, { shape: 'set' }> };
 
 const EMPTY_HELD_SET: AnalysisSelection = { shape: 'set', values: [] };
-
-/** A held set can be long and is asked about several times a render, so whether it reads is worked out once per value. */
-const readable = new WeakMap<AnalysisSelection, boolean>();
-function reads(value: AnalysisSelection): boolean {
-  const known = readable.get(value) ?? heldSelectionProblem(value) === null;
-  readable.set(value, known);
-  return known;
-}
 
 /**
  * Whether `input` may name equipment. The stored publisher can be older than the declaration, so either one saying equipment is enough,
@@ -38,7 +30,7 @@ export function needsConfirmation(
   input: PanelInstanceInput,
 ): input is HeldSetInput {
   if (input.mode !== 'hold' || input.value.shape !== 'set') return false;
-  return mayNameEquipment(rules, instances, instance, input) && reads(input.value);
+  return mayNameEquipment(rules, instances, instance, input) && heldReads(input.value);
 }
 
 /** All held equipment ID lists across `instances` that require confirmation in this session. */
