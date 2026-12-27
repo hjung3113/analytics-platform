@@ -414,7 +414,6 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     }
   };
   const saveCurrent = async (start = views.startSave()): Promise<boolean> => {
-    if (start.refused) return report(start.refused, '');
     const result = await runOverwrite(start, { fromDialog: false, attempt: null });
     if (result === 'cancelled' || !alive.current) return false;
     return report(result, updatedMessage(start), { overwrite: true });
@@ -680,7 +679,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   return <span ref={wrapper} className="inline-flex flex-wrap items-center gap-1">
     <ViewSelector
       picker={picker}
-      views={items} currentId={selected?.view.id ?? null} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null} awaitsReopening={views.awaitsReopening}
+      views={items} currentId={selected?.view.id ?? null} current={selected} defaultId={views.defaultId} state={state} discardsChanges={discards} discardsPanels={views.unsavedPanels !== null} awaitsReopening={views.awaitsReopening}
       selectionDisabled={host.queryPolicy.autoApplyingDefault === true}
       selectionRequest={selectionRequest && {
         ...selectionRequest,

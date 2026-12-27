@@ -684,6 +684,49 @@ it('another Scope and back, then a renewed session before the list is read: the 
   expect(await seen()).toEqual(OPEN);
 });
 
+it('C8: after a Scope round trip and renewal, closing the made chart clears the loading reason and allows a new empty view while overwrite stays not-reopened', async () => {
+  const read = await roundTrip();
+  // While the return list is still held, saving a new view is refused with the loading reason.
+  expect(views.readSaveBlocks()).not.toEqual([]);
+  await act(async () => { expect(await views.saveAs({ name: 'Early', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' }); });
+  expect(store.rows.has('Early')).toBe(false);
+
+  await renew();
+  await makeChart(false);
+  await read();
+  expect([chartsOnScreen(), views.unsavedPanels, views.awaitsReopening()]).toEqual([1, 'costly', true]);
+
+  // Close the chart made since renewal via its panel menu («삭제»).
+  const panel = document.querySelector<HTMLElement>('[data-dock-panel^="saved-instance-chart-"]');
+  expect(panel).not.toBeNull();
+  const tabId = panel!.getAttribute('aria-labelledby');
+  const tab = tabId ? document.getElementById(tabId) : null;
+  const chartTitle = tab?.textContent?.trim() ?? '';
+  expect(chartTitle).not.toBe('');
+  fireEvent.keyDown(control('button', `${chartTitle} 동작`), { key: 'Enter' });
+  await click(await waitFor(() => control('[role=menuitem]', '삭제')));
+  await waitFor(() => { expect(chartsOnScreen()).toBe(0); });
+
+  // No loading reason remains, overwrite is still refused as not-reopened, and a new empty view is accepted.
+  expect(views.saveBlocked).toEqual([]);
+  expect(views.readSaveBlocks()).toEqual([]);
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'not-reopened' }); });
+  expect(store.rows.get('Chart')!.version).toBe(1);
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).not.toBe('true');
+  await click(newViewItem);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'EmptyCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const created = [...store.rows.values()].find(v => v.name === 'EmptyCopy');
+  expect(created).toBeDefined();
+  expect(created?.kind === 'menu-view' ? created.panels : 'wrong').toBeNull();
+  expect(store.rows.get('Chart')!.version).toBe(1);
+});
+
 it('a renewed session in the same Scope opens the chart of the view again, and a save asks nothing', async () => {
   const read = holdList();
   await renew();
@@ -849,6 +892,26 @@ it('a reload asks for the chart of a deleted view as soon as its tab is back, be
   await act(async () => { answerList(); });
   await settle();
   expect([chartsOnScreen(), views.selected, views.unsavedPanels, reloadAsks()]).toEqual([2, null, 'costly', true]);
+});
+
+it('the charts of a deleted view can be saved as a new view as soon as their tab is back, before the list answers (#4854, #4868)', async () => {
+  await makeChart();
+  await saveOver(true);
+  await newTab();
+  await removeChart();
+  const { list } = store;
+  let answerList = () => {};
+  const waits = new Promise<void>(resolve => { answerList = resolve; });
+  store.list = async key => { await waits; return list(key); };
+  await click(cards()[0]!);
+  // Their view is gone and the list is still read, but the panels are here: nothing is on its way that a new view would miss.
+  expect([chartsOnScreen(), views.unsavedPanels, views.readSaveBlocks()]).toEqual([2, 'costly', []]);
+  await act(async () => { expect(await views.saveAs({ name: 'Kept', kind: 'menu-view' })).toMatchObject({ ok: true }); });
+  const kept = [...store.rows.values()].find(({ name }) => name === 'Kept');
+  expect(kept?.kind === 'menu-view' ? kept.panels?.instances.length : null).toBe(2);
+  await act(async () => { answerList(); });
+  await settle();
+  expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, reloadAsks()]).toEqual([2, 'Kept', null, false]);
 });
 
 it('a question about the chart of a deleted view stays when that view is deleted again, and goes when it is brought back', async () => {

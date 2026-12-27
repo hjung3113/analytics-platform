@@ -9,13 +9,13 @@ type Traversal =
   | { kind: 'consumed'; arrival: SavedViewTraversal };
 
 /** `resumed`: the entry that began by bringing its tab back, also when the person goes on before the list is read. */
-export type SelectionState = { entry: object | null; scope: string | null; revision: number; traversal: Traversal; resumed?: object | null };
+export type SelectionState = { entry: object | null; arrival: object | null; traversal: Traversal; resumed?: object | null };
 export type SelectionArrival = {
   state: SelectionState;
   entry: object;
+  /** A new object each time the screen's panels start again: another entry, Scope or a renewed session, so the view hands its own out again (#4733, #4868). */
+  arrival: object;
   scope: string | null;
-  /** The session's: a renewal starts the screen's panels again, as another Scope does, so the view hands its own out again (#4733). */
-  revision: number;
   traversal: SavedViewTraversal | null;
   /** A tab brought back shows its own address: a view the person changed there stays open, so a difference does not close it (#4725). */
   resumed: boolean;
@@ -57,6 +57,7 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   const ready = arrival.list === 'ready';
   if (!support || (!ready && (traversal.kind !== 'pending' || view === null))) return { kind: 'wait', state };
 
+  const emptied = state.arrival !== arrival.arrival;
   const handingOff = ready && arriving && arrival.sidebar === 'arrival';
   let mismatch = false;
   if (!handingOff && view !== null && compares) {
@@ -71,10 +72,8 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   }
   if (!ready) return mismatch ? { kind: 'clear', state, delivery: 'none' } : { kind: 'wait', state };
 
-  const emptied = state.scope !== arrival.scope || state.revision !== arrival.revision;
   state.entry = arrival.entry;
-  state.scope = arrival.scope;
-  state.revision = arrival.revision;
+  state.arrival = arrival.arrival;
   if (handingOff) return { kind: 'keep', state, delivery: 'none' };
   if (selected.id !== null && (view === null || mismatch)) {
     return { kind: 'clear', state, delivery: arriving ? 'consider-default' : 'none' };
