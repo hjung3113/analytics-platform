@@ -6,6 +6,7 @@ import { DockLayoutBase } from '../DockLayout';
 import { dockGeometry, drawDock, drawnLayout, measureDock } from '../layoutGeometry';
 import { moveTarget } from '../dockMoveGeometry';
 import { revealDockGroup } from '../../visibleArea';
+import { hasPressedPointer } from '../../workspace/pointerOwner';
 import { programmaticFocus } from '../programmaticFocus';
 import { column, fitFixture, group, installResizeObserver, mountDock, row } from './harness';
 
@@ -298,5 +299,158 @@ describe('revealDockGroup horizontal reveal', () => {
     scroller.scrollLeft = 0;
     fireEvent.focus(lastTab);
     expect(scroller.scrollLeft).toBe(142);
+  });
+
+  it.each(['mouse', 'touch', 'pen'] as const)(
+    'does not move the scrolling line when a %s press focuses a text field matching :focus-visible, and still reveals on Tab after release',
+    async pointerType => {
+      const layout = row([50, 50], group(['a']), group(['b']));
+      const panels = [
+        { id: 'a', title: '패널 a', render: () => <button type="button">앞 버튼</button> },
+        { id: 'b', title: '패널 b', render: () => <input type="text" aria-label="패널 b 검색" /> },
+      ];
+      const { container } = render(
+        <I18nProvider>
+          <DockLayoutBase
+            panels={panels}
+            layout={fitFixture(layout)}
+            onEdit={() => {}}
+            label="테스트 배치"
+            separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
+            minPanelSize={{ width: 220, height: 150 }}
+          />
+        </I18nProvider>,
+      );
+      await screen.findAllByRole('tab');
+      observer.resize(306, 400);
+
+      const scroller = container.querySelector<HTMLElement>('[data-dock-split][data-dock-scrolls]')!;
+      const lastGroup = scroller.querySelectorAll<HTMLElement>('[data-dock-group]')[1]!;
+      const input = screen.getByRole('textbox', { name: '패널 b 검색' });
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 306 });
+      Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 448 });
+      Object.defineProperty(scroller, 'clientLeft', { configurable: true, value: 0 });
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 306, top: 0, bottom: 400, width: 306, height: 400, x: 0, y: 0, toJSON: () => ({}),
+      });
+      vi.spyOn(lastGroup, 'getBoundingClientRect').mockReturnValue({
+        left: 228, right: 448, top: 0, bottom: 400, width: 220, height: 400, x: 228, y: 0, toJSON: () => ({}),
+      });
+
+      // Browsers match :focus-visible on text inputs even when focused by a pointer press.
+      const nativeMatches = Element.prototype.matches;
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+        if (selector === ':focus-visible') return true;
+        return nativeMatches.call(this, selector);
+      });
+
+      const pointerEvent = (type: string) => Object.assign(
+        new MouseEvent(type, { bubbles: true }),
+        { pointerId: 7, pointerType, isPrimary: true },
+      );
+      scroller.scrollLeft = 0;
+      input.dispatchEvent(pointerEvent('pointerdown'));
+      fireEvent.focus(input);
+      expect(scroller.scrollLeft).toBe(0);
+
+      window.dispatchEvent(pointerEvent('pointerup'));
+      fireEvent.click(input);
+      expect(scroller.scrollLeft).toBe(0);
+
+      // Tab into the same field after release reveals the group.
+      fireEvent.blur(input);
+      fireEvent.focus(input);
+      expect(scroller.scrollLeft).toBe(142);
+    },
+  );
+
+  it.each(['pointercancel', 'window-blur'] as const)(
+    'ends the press guard on %s so a later Tab into the text field reveals the group',
+    async endKind => {
+      const layout = row([50, 50], group(['a']), group(['b']));
+      const panels = [
+        { id: 'a', title: '패널 a', render: () => <button type="button">앞 버튼</button> },
+        { id: 'b', title: '패널 b', render: () => <input type="text" aria-label="패널 b 검색" /> },
+      ];
+      const { container } = render(
+        <I18nProvider>
+          <DockLayoutBase
+            panels={panels}
+            layout={fitFixture(layout)}
+            onEdit={() => {}}
+            label="테스트 배치"
+            separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
+            minPanelSize={{ width: 220, height: 150 }}
+          />
+        </I18nProvider>,
+      );
+      await screen.findAllByRole('tab');
+      observer.resize(306, 400);
+
+      const scroller = container.querySelector<HTMLElement>('[data-dock-split][data-dock-scrolls]')!;
+      const lastGroup = scroller.querySelectorAll<HTMLElement>('[data-dock-group]')[1]!;
+      const input = screen.getByRole('textbox', { name: '패널 b 검색' });
+      Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 306 });
+      Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 448 });
+      Object.defineProperty(scroller, 'clientLeft', { configurable: true, value: 0 });
+      vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+        left: 0, right: 306, top: 0, bottom: 400, width: 306, height: 400, x: 0, y: 0, toJSON: () => ({}),
+      });
+      vi.spyOn(lastGroup, 'getBoundingClientRect').mockReturnValue({
+        left: 228, right: 448, top: 0, bottom: 400, width: 220, height: 400, x: 228, y: 0, toJSON: () => ({}),
+      });
+
+      const nativeMatches = Element.prototype.matches;
+      vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+        if (selector === ':focus-visible') return true;
+        return nativeMatches.call(this, selector);
+      });
+
+      const pointerEvent = (type: string) => Object.assign(
+        new MouseEvent(type, { bubbles: true }),
+        { pointerId: 9, pointerType: 'touch', isPrimary: true },
+      );
+      scroller.scrollLeft = 0;
+      input.dispatchEvent(pointerEvent('pointerdown'));
+      fireEvent.focus(input);
+      expect(scroller.scrollLeft).toBe(0);
+
+      if (endKind === 'pointercancel') {
+        window.dispatchEvent(pointerEvent('pointercancel'));
+      } else {
+        window.dispatchEvent(new Event('blur'));
+      }
+
+      fireEvent.blur(input);
+      fireEvent.focus(input);
+      expect(scroller.scrollLeft).toBe(142);
+    },
+  );
+
+  it('clears the active press guard on unmount', async () => {
+    const layout = row([50, 50], group(['a']), group(['b']));
+    const panels = [
+      { id: 'a', title: '패널 a', render: () => <button type="button">앞 버튼</button> },
+      { id: 'b', title: '패널 b', render: () => <input type="text" aria-label="패널 b 검색" /> },
+    ];
+    const { container, unmount } = render(
+      <I18nProvider>
+        <DockLayoutBase
+          panels={panels}
+          layout={fitFixture(layout)}
+          onEdit={() => {}}
+          label="테스트 배치"
+          separatorLabel={({ dir, before, after }) => `${dir}:${before.join(',')}|${after.join(',')}`}
+          minPanelSize={{ width: 220, height: 150 }}
+        />
+      </I18nProvider>,
+    );
+    await screen.findAllByRole('tab');
+    const root = container.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const input = screen.getByRole('textbox', { name: '패널 b 검색' });
+    input.dispatchEvent(Object.assign(new MouseEvent('pointerdown', { bubbles: true }), { pointerId: 11, pointerType: 'mouse', isPrimary: true }));
+    expect(hasPressedPointer(root)).toBe(true);
+    unmount();
+    expect(hasPressedPointer(root)).toBe(false);
   });
 });

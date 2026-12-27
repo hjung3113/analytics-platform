@@ -3,6 +3,7 @@ import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { observe, observing } from '../observation';
 import { revealDockGroup } from '../visibleArea';
+import { hasPressedPointer, trackPointerPress } from '../workspace/pointerOwner';
 import { isRecoveryFocus } from './programmaticFocus';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
@@ -77,6 +78,10 @@ export default function DockEngine(props: DockEngineProps) {
   const slots = useRef(new Map<string, HTMLElement>());
   const committedSources = useRef(new Map<HTMLElement, SeparatorDescriptor>());
   const [focusedGroup, setFocusedGroup] = useState<string>();
+  useLayoutEffect(() => {
+    const root = containerRef.current ?? surface.current?.closest<HTMLElement>('[data-dock-layout]');
+    return root ? trackPointerPress(root) : undefined;
+  }, [containerRef]);
   useEffect(() => {
     const element = surface.current;
     if (focusedGroup === undefined || !element) return;
@@ -275,8 +280,11 @@ export default function DockEngine(props: DockEngineProps) {
         if (!ownsDockFocus(event.target, containerRef.current)) return;
         const group = event.target.closest<HTMLElement>('[data-dock-group]');
         setFocusedGroup(group?.dataset.dockGroup);
-        // A pressed control stays under the pointer; only visible (keyboard) focus reveals on focusin.
-        if (group && event.target.matches(':focus-visible')) revealDockGroup(group, { recovery: isRecoveryFocus() });
+        // A pressed control (including text fields that match :focus-visible on pointer press) stays under the pointer;
+        // only visible keyboard focus with no active pointer press reveals on focusin.
+        if (group && !hasPressedPointer(containerRef.current) && event.target.matches(':focus-visible')) {
+          revealDockGroup(group, { recovery: isRecoveryFocus() });
+        }
       }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;
