@@ -68,6 +68,12 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const filtered = `SELECT *, 9007199254740993::int8 AS precise, 1.234567890123456789::numeric AS decimal, '2026-11-01'::date AS day FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`;
     const unfiltered = `SELECT * FROM ${table} WHERE :site::text IS NOT NULL AND cardinality(:rooms::text[]) > 0 ORDER BY seq`;
     const healthy = call(`SELECT site, room, seq, value FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`);
+    // OFFSET 0 keeps ORDER BY seq below the outer projection; volatile pg_sleep in CASE runs once, only on seq = 2.
+    const slowOutsideBatch = call(`SELECT :site::text AS site,
+      CASE WHEN seq = 1 THEN '${outsideRoom}' ELSE (:rooms::text[])[1] END AS room,
+      seq,
+      CASE WHEN seq = 2 THEN pg_sleep(${SLOW_STATEMENT_SECONDS}) END AS waited
+      FROM (SELECT seq FROM generate_series(1, 2) AS series(seq) ORDER BY seq OFFSET 0) AS batch`);
     const batchOwners = Object.fromEntries(batchQueries.map(({ id, rowCount, errorAt, outsideAt, coverage }) => {
       // The divisor depends on seq, so planning cannot fold it to zero. The volatile
       // zero keeps evaluation in the output projection after ORDER BY seq.
@@ -85,12 +91,25 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
       }];
     }));
     const file = join(dir, 'bundle.json');
-    const batchEndpoints = batchQueries.map(({ id, coverage }) => ({
-      ...endpoint(id, 501), kinds: coverage ? ['collection', 'coverage'] : ['collection'],
-    }));
+    const batchEndpoints = [
+      ...batchQueries.map(({ id, coverage }) => ({
+        ...endpoint(id, 501), kinds: coverage ? ['collection', 'coverage'] : ['collection'],
+      })),
+      endpoint('batch-outside-timeout-strict'),
+      { ...endpoint('batch-outside-timeout-coverage'), kinds: ['collection', 'coverage'] },
+    ];
     await writeFile(file, JSON.stringify({ endpoints: [endpoint('shared'), endpoint('split'), endpoint('verify'), endpoint('drop'), endpoint('overflow', 2), endpoint('slow'), endpoint('write'), ...batchEndpoints], actions: [], permissions: [{ permission: 'syn:view', capability: 'workspace.read' }], targets,
       endpointOwners: {
         ...batchOwners,
+        'syn.batch-outside-timeout-strict': { routes: sharedRoute, call: slowOutsideBatch, scopeCheck: check() },
+        'syn.batch-outside-timeout-coverage': {
+          routes: [
+            { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
+            { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: slowOutsideBatch },
+          ],
+          scopeCheck: check(),
+          merge: { partial: 'coverage' },
+        },
         'syn.shared': { routes: sharedRoute, call: call(filtered), scopeCheck: check() },
         'syn.split': { routes: sources.map((source, i) => ({ sites: ['SITE-C'], rooms: [`RC${i + 1}`], targets: [`tgt-${i + 1}`], call: call(`SELECT * FROM ${source.table} WHERE site = :site AND room = ANY(:rooms::text[])`) })), scopeCheck: check() },
         'syn.verify': { routes: sharedRoute, call: call(unfiltered), scopeCheck: check() },
@@ -178,6 +197,35 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   });
   it('statement judgment timeout is a 200 timeout envelope', async () => {
     const hit = await query('slow'); expect(hit.statusCode).toBe(200); expect(hit.json()).toMatchObject({ outcome: 'timeout', data: null });
+  }, SLOW_TEST_TIMEOUT_MS);
+  it('strict single-target batch timeout after an outside-Scope row answers 200 timeout without leaking it', async () => {
+    const hit = await query('batch-outside-timeout-strict', 'SITE-A', ['RA1']);
+    expect(hit.statusCode).toBe(200);
+    expect(hit.json()).toMatchObject({ outcome: 'timeout', data: null });
+    expect(logs).toEqual([expect.objectContaining({ targetId: 'tgt-1' })]);
+    expect(hit.body).not.toContain(outsideRoom);
+    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
+  }, SLOW_TEST_TIMEOUT_MS);
+  it('coverage batch timeout after an outside-Scope row returns the healthy target with confirmed coverage', async () => {
+    const hit = await query('batch-outside-timeout-coverage', 'SITE-A', ['RA1', 'RA2']);
+    const body = hit.json();
+    expect(hit.statusCode).toBe(200);
+    expect(body.outcome).toBe('ok');
+    expect(body.data).toEqual([
+      { site: 'SITE-A', room: 'RA1', seq: 1, value: 10 },
+      { site: 'SITE-A', room: 'RA1', seq: 2, value: 20 },
+      { site: 'SITE-A', room: 'RA1', seq: 3, value: 30 },
+    ]);
+    expect(body.assessments).toEqual([
+      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+      { kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', detail: '1', observedAt: expect.any(String) },
+    ]);
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ targetId: 'tgt-1' }),
+      expect.objectContaining({ targetId: 'tgt-2' }),
+    ]));
+    expect(hit.body).not.toContain(outsideRoom);
+    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
   }, SLOW_TEST_TIMEOUT_MS);
   it('SELECT-only table grant refuses the writing statement and rows remain', async () => {
     const table = sources[0]?.table;
