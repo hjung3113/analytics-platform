@@ -95,6 +95,17 @@ test('the strip leaves with the workspace and never hangs below it', async ({ pa
   expect((await read(page)).scrollTop).toBe(end + 2);
 });
 
+test('focus moving into the strip leaves the page where it is', async ({ page }) => {
+  const edge = await open(page);
+  await scrollTo(page, edge + 5);
+  const button = strip(page).getByRole('button');
+  // Not a click: a press focuses without scrolling, keyboard and assistive technology do not.
+  await button.evaluate(element => { element.focus(); });
+  await expect(button).toBeFocused();
+  await scrollTo(page, (await read(page)).scrollTop);
+  expect((await read(page)).scrollTop).toBe(edge + 5);
+});
+
 test('a press held past the end of the workspace does not keep the strip', async ({ page }) => {
   await open(page);
   const start = await read(page);

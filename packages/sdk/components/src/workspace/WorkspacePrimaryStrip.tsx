@@ -36,9 +36,10 @@ function StripRegion({ label, height, cover, onPress, onFocusLost, children }: {
   }, [onFocusLost]);
   // The layer has the size of the workspace frame and no height in the flow: the sticky strip inside it leaves with the workspace.
   // It clips and does not hide: a hidden overflow would make it the scroll container the strip sticks to.
+  // The scroll padding counts the strip, so its own content would lie under it: the browser would scroll the page to bring a focused button out of it.
   return <div className="pointer-events-none absolute inset-0 z-1 overflow-clip">
     <div ref={region} role="region" aria-label={label} data-workspace-primary-strip
-      className="pointer-events-auto sticky top-(--workspace-strip-top) h-(--workspace-strip-height) overflow-clip border-b border-border-subtle bg-surface-canvas"
+      className="pointer-events-auto sticky top-(--workspace-strip-top) h-(--workspace-strip-height) overflow-clip border-b border-border-subtle bg-surface-canvas **:scroll-mt-[calc(var(--workspace-strip-height)*-1)]"
       style={{ '--workspace-strip-top': `${cover}px`, '--workspace-strip-height': `${height}px` } as CSSProperties}
       onFocusCapture={event => { focused.current = event.target; }}
       onPointerDownCapture={event => { onPress(event.pointerId); }}>
