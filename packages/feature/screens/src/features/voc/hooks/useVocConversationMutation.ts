@@ -12,13 +12,14 @@ import {
   applyVocDetailCommandAnswer,
   snapshotVocDetailForCommand,
 } from '../../../lib/cross-system/useVocDetail';
+import { isVocRecordDeciding } from './withdrawVocRecord';
 
 export interface VocConversationMutationArgs<
   TData extends { voc: VocDetailResult },
   TVars extends { vocId: string },
 > {
   mutationFn: (vars: TVars) => Promise<TData>;
-  afterApply?: (queryClient: QueryClient, data: TData, vars: TVars) => void;
+  afterApply?: (queryClient: QueryClient, data: TData, vars: TVars, applied: boolean) => void;
   onSuccess?: (data: TData, vars: TVars) => void;
   onError?: (err: ApiError, vars: TVars) => void;
 }
@@ -45,13 +46,19 @@ export function useVocConversationMutation<
     mutationFn,
     onSuccess: (data, variables, context) => {
       notifyManager.batch(() => {
-        applyVocDetailCommandAnswer(
-          queryClient,
-          variables.vocId,
-          data.voc,
-          context as VocDetailCommandSnapshot | undefined,
-        );
-        afterApply?.(queryClient, data, variables);
+        const voc = data?.voc;
+        const blockedByRefusal =
+          voc !== undefined && 'title' in voc && isVocRecordDeciding(queryClient, variables.vocId);
+        const applied =
+          voc !== undefined &&
+          !blockedByRefusal &&
+          applyVocDetailCommandAnswer(
+            queryClient,
+            variables.vocId,
+            voc,
+            context as VocDetailCommandSnapshot | undefined,
+          );
+        afterApply?.(queryClient, data, variables, applied);
         onSuccess?.(data, variables);
       });
     },

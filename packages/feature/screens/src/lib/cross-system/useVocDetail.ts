@@ -8,7 +8,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
-import { isOlderUpdatedAt } from '../updated-at';
 import {
   clearVocConversations,
   resetNarrowedVocConversations,
@@ -33,6 +32,7 @@ export {
 export interface VocDetailCommandSnapshot {
   query: Query<VocDetailResult> | undefined;
   dataAtSend: VocDetailResult | undefined;
+  dataUpdateCountAtSend: number;
   pagesBefore: ReadonlySet<ConversationPage>;
 }
 
@@ -65,15 +65,9 @@ export function snapshotVocDetailForCommand(client: QueryClient, vocId: string):
   return {
     query,
     dataAtSend: query?.state.data,
+    dataUpdateCountAtSend: query?.state.dataUpdateCount ?? 0,
     pagesBefore: snapshotVocConversationPages(client, normalizedId),
   };
-}
-
-const applyingCommandAnswer = new WeakSet<object>();
-
-/** Whether `applyVocDetailCommandAnswer` is currently committing a command's `voc` answer to `query`. */
-export function isApplyingVocCommandAnswer(query: object): boolean {
-  return applyingCommandAnswer.has(query);
 }
 
 /**
@@ -94,21 +88,12 @@ export function applyVocDetailCommandAnswer(
   if (!query || !snapshot || query !== snapshot.query) return false;
   const currentData = query.state.data;
   if (currentData === undefined) return false;
-
-  if (currentData !== snapshot.dataAtSend) {
-    const bothFull = 'title' in currentData && 'title' in answer;
-    if (!bothFull || !isOlderUpdatedAt(currentData.updated_at, answer.updated_at)) {
-      return false;
-    }
+  if (currentData !== snapshot.dataAtSend || query.state.dataUpdateCount !== snapshot.dataUpdateCountAtSend) {
+    return false;
   }
 
-  applyingCommandAnswer.add(query);
-  try {
-    void query.cancel({ silent: true });
-    query.setData(answer);
-  } finally {
-    applyingCommandAnswer.delete(query);
-  }
+  void query.cancel({ silent: true });
+  query.setData(answer);
   reconcileVocDetailAnswer(client, normalizedId, answer, snapshot.pagesBefore);
   return true;
 }

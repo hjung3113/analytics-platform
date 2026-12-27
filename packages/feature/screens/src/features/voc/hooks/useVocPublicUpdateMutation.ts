@@ -101,11 +101,13 @@ export function useVocPublicUpdateMutation(
       );
       return res.data;
     },
-    afterApply: (queryClient, _data, variables) => {
+    afterApply: (queryClient, data, variables, applied) => {
       void invalidateRecovery(queryClient);
       void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(variables.vocId) });
       void queryClient.invalidateQueries({ queryKey: ['vocs'] });
-      invalidateNavCounts(queryClient);
+      if (!applied || (data?.voc !== undefined && 'title' in data.voc)) {
+        invalidateNavCounts(queryClient);
+      }
     },
     ...(onSuccess ? { onSuccess } : {}),
     ...(onError ? { onError } : {}),

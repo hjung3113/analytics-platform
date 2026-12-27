@@ -1,7 +1,6 @@
 import type { VocDetailEnvelope } from '@ap/feature-shared';
 import { type Query, type QueryClient, notifyManager } from '@tanstack/react-query';
 import { clearVocConversations } from '../../../lib/cross-system/clearVocConversations';
-import { isApplyingVocCommandAnswer } from '../../../lib/cross-system/useVocDetail';
 import {
   normalizeVocId,
   vocConversationPrefixKey,
@@ -119,7 +118,6 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
     if (actionType !== 'success' && actionType !== 'error' && actionType !== 'setState') return;
     if (actionType === 'success') {
       if (hasFullVocDetail(detailQuery.state.data)) {
-        if (isApplyingVocCommandAnswer(detailQuery)) return;
         end(false);
         askObservedConversations(client, vocId);
       } else {
