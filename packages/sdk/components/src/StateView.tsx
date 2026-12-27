@@ -229,3 +229,4 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
     </div>}
   </div>;
 }
+// CI timing probe for #4917; never merged.
