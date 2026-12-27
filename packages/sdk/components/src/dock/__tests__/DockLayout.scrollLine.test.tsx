@@ -623,6 +623,27 @@ describe('scrolling dock interactions', () => {
     expect(split.scrollLeft).toBe(238);
   });
 
+  it('reads the line after a wider tab chosen by an arrow key is drawn', async () => {
+    function Fit() {
+      const [active, setActive] = useState('a');
+      return <DockLayoutBase panels={panels.map(panel => ({ ...panel, minWidth: panel.id === 'c' ? 800 : 200 }))} label="배치" separatorLabel={() => '경계'}
+        layout={fitFixture(row([50, 50], group(['b']), group(['a', 'c'], active)))} minPanelSize={minimum}
+        onEdit={edit => { if (edit.kind === 'activate') setActive(edit.panelId); }} />;
+    }
+    const { container } = render(<I18nProvider><Fit /></I18nProvider>);
+    const a = await screen.findByRole('tab', { name: 'a' });
+    observer.resize(900, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-split]')!;
+    expect(line).not.toHaveAttribute('data-dock-scrolls');
+    Object.defineProperties(line, { clientWidth: { value: 900 }, scrollWidth: { value: 1000 } });
+    vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 400));
+    vi.spyOn(a.closest('[data-dock-group]')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(204, 0, 796, 400));
+    act(() => { a.focus(); });
+    fireEvent.keyDown(a, { key: 'ArrowRight' });
+    expect(screen.getByRole('tab', { name: 'c', selected: true })).toHaveFocus();
+    expect(line.scrollLeft).toBe(100);
+  });
+
   it.each(['touch', 'pen'])('moves the focus to a movable tab on a %s tap', async pointerType => {
     const layout = fitFixture(row([30, 70], group(['a']), group(['b'])));
     const { container } = render(<I18nProvider><DockLayoutBase panels={panels} layout={layout} label="배치" separatorLabel={() => '경계'}

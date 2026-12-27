@@ -324,7 +324,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const first = group.panels[0];
       const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)];
       if (first === undefined || choice === undefined) return false;
-      if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(first, choice));
+      // The reveal reads the line as the chosen tab draws it.
+      if (choice !== group.active) flushSync(() => { setPreviewSelection(previous => new Map(previous).set(first, choice)); });
       const tab = focusTab(choice, 'interaction');
       if (tab && (key === undefined || choice !== id)) revealDockGroup(tab);
       return true;
@@ -495,11 +496,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!id) return;
       event.preventDefault();
       event.stopPropagation();
-      activate(id);
-      if (selected !== tab) {
-        programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); }, 'interaction');
-        revealDockGroup(selected);
-      }
+      flushSync(() => { activate(id); });
+      const chosen = selected === tab ? undefined : focusTab(id, 'interaction');
+      if (chosen) revealDockGroup(chosen);
     }
   };
 

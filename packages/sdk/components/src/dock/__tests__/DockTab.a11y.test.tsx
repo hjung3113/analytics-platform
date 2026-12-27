@@ -76,6 +76,34 @@ it.each(['click', 'Tab keyup'])('reveals a clipped read-only preview group on %s
   expect(line.scrollLeft).toBe(142);
 });
 
+it.each(['click', 'ArrowRight'])('reads the line of a preview after the wider tab chosen by %s is drawn', async gesture => {
+  const menu = testMenu();
+  const space = testSpace();
+  const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
+  const view = testSavedView({ id: 'review', kind: 'menu-view', menuId: menu.id, menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null }) as MenuView;
+  const { container } = render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()}>
+    <SavedViewPreview view={view} href="/" readOnly>
+      <DockLayout panels={panels.map(panel => ({ ...panel, minWidth: panel.id === 'b' ? 800 : 200 }))}
+        layout={row([50, 50], group(['c']), group(['a', 'b'], 'a'))} onLayoutChange={vi.fn()} separatorLabel={() => 'sep'} label="읽기 전용 배치" />
+    </SavedViewPreview>
+  </PlatformProvider></I18nProvider>);
+  const b = await screen.findByRole('tab', { name: '패널 b' });
+  const line = container.querySelector<HTMLElement>('[data-dock-split]')!;
+  observer.resize(900, 400);
+  Object.defineProperties(line, { clientWidth: { value: 900 }, scrollWidth: { value: 1000 } });
+  vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 900, 400));
+  vi.spyOn(b.closest('[data-dock-group]')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(204, 0, 796, 400));
+  expect(line).not.toHaveAttribute('data-dock-scrolls');
+  if (gesture === 'click') fireEvent.click(b);
+  else {
+    const a = screen.getByRole('tab', { name: '패널 a' });
+    act(() => a.focus());
+    fireEvent.keyDown(a, { key: gesture });
+  }
+  expect(b).toHaveAttribute('aria-selected', 'true');
+  expect(line.scrollLeft).toBe(100);
+});
+
 it('switches read-only preview tabs by pointer and keyboard without writing', async () => {
   const menu = testMenu();
   const space = testSpace();
