@@ -20,8 +20,12 @@ packages:
 allowBuilds:
   "@biomejs/biome": true
   esbuild: true
+# @tanstack/query-core: a cancelled retry pauses the query after its delay when the tab is hidden or offline, and the newer read's
+# query then never reads again on focus or reconnect. The patch adds the missing check (#4845). Remove it on an upgrade to
+# 5.105.3 or later, which has the check.
 patchedDependencies:
   "@formkit/auto-animate@0.10.0": patches/@formkit__auto-animate@0.10.0.patch
+  "@tanstack/query-core@5.62.7": patches/@tanstack__query-core@5.62.7.patch
   "echarts@6.1.0": patches/echarts@6.1.0.patch
 # @hookform/resolvers 3.9.1 uses zod types but declares no zod dependency; without this the hoisted zod (3.x or 4.x) decides the type check (#2374).
 packageExtensions:

@@ -15,6 +15,7 @@ import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -200,7 +201,7 @@ export function VocTriageScreen({
     (voc: VocListItem, dismissUndo: () => void): void => {
       if (!mayPublishPublicUpdate || publicUpdateSessionRef.current !== null) return;
       void queryClient.invalidateQueries({
-        queryKey: ['voc', voc.id],
+        queryKey: vocDetailQueryKey(voc.id),
         exact: true,
         refetchType: 'none',
       });
@@ -302,7 +303,7 @@ export function VocTriageScreen({
   // changed queue context (for the first of the queue), or a non-summary detail answer.
   const shownContext = queueContext ?? activeTab;
   const detailState = (id: string) =>
-    queryClient.getQueryCache().find<VocDetailResult>({ queryKey: ['voc', id], exact: true })
+    queryClient.getQueryCache().find<VocDetailResult>({ queryKey: vocDetailQueryKey(id), exact: true })
       ?.state;
   const holdsSummary = (id: string): boolean => {
     const data = detailState(id)?.data;

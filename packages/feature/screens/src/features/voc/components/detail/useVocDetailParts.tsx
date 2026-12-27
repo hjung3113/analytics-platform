@@ -1,5 +1,6 @@
 import { useMeBridge } from '../../../../lib/api/me';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { normalizeVocId } from '../../../../lib/cross-system/vocQueryKeys';
 import type { DetailParts, DetailPartsOptions } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../../lib/host/host-seam';
@@ -96,7 +97,10 @@ export function useVocDetailParts({
   const summaryRef = React.useRef<HTMLDivElement>(null);
   // An error with data is a failure that may pass, or a 401: the content stays, and its name with it.
   const documentTitleRecord =
-    ((isSuccess && !isFetching) || isError) && data?.id === vocId && 'title' in data
+    ((isSuccess && !isFetching) || isError) &&
+    data !== undefined &&
+    normalizeVocId(data.id) === normalizeVocId(vocId) &&
+    'title' in data
       ? formatRecordDocumentTitle({ displayId: data.display_id, title: data.title })
       : null;
   // `null` while the scope-exit effect clears `selected`: rendering the old record for that tick is the bug this closes.

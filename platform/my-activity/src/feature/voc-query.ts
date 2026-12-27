@@ -29,8 +29,9 @@ export function parseVocPage(pageParam: (key: string) => string | null): VocPage
   const system = pageParam('system');
   if (system !== null && !VOC_ID.test(system)) return { ok: false, key: 'system', value: system };
 
-  const focus = pageParam('focus');
-  if (focus !== null && !VOC_ID.test(focus)) return { ok: false, key: 'focus', value: focus };
+  const rawFocus = pageParam('focus');
+  if (rawFocus !== null && !VOC_ID.test(rawFocus)) return { ok: false, key: 'focus', value: rawFocus };
+  const focus = rawFocus?.toLowerCase() ?? null;
 
   return { ok: true, query: { q, mine: rawMine === 'true', systemId: system }, focus };
 }

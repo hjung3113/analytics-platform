@@ -5,11 +5,13 @@ import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, Dropdo
 import type { Sheet } from '../board/boardModel';
 import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
+import { LayoutGlyph, markedName } from './LayoutMenu';
 import { useMenuPick } from './menuPick';
 import { stopOf } from './tabMoves';
 import type { TabName } from './tabNames';
 import type { TabsText } from './text';
 import { useRunOnClose } from './useRunOnClose';
+import type { LayoutMark } from './useSavedLayouts';
 
 type Props = {
   ref?: Ref<{ focus: (id: string) => boolean }>;
@@ -18,11 +20,15 @@ type Props = {
   entryId: string;
   onScreen: boolean;
   names: ReadonlyMap<string, TabName>;
+  /** The tabs that have a saved layout. */
+  marks: ReadonlyMap<string, LayoutMark>;
   /** The tab a menu click just led to. */
   flash: string | null;
   text: TabsText;
   list: ReactNode;
   hasClosed: boolean;
+  /** «탭 배치», always there. */
+  layouts: ReactNode;
   onShow: (id: string) => void;
   onClose: (id: string) => void;
   onDuplicate: (id: string) => void;
@@ -31,7 +37,7 @@ type Props = {
 type MenuAt = { id: string; x: number; y: number };
 
 /** The row of live tabs above the screens (#4523): the shown one is a card like the page below it. */
-export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, list: tabList, hasClosed, onShow, onClose, onDuplicate, onMove }: Props) {
+export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, text, list: tabList, hasClosed, layouts, onShow, onClose, onDuplicate, onMove }: Props) {
   const { list, dragging, tabOf, onKeyDown, dragProps } = useTabRow({ ids: sheets.map(({ id }) => id), onMove });
   const setPaletteOpen = useHostPlatformSelector(platform => platform.setPaletteOpen);
   const { setNextInNewTab } = useMenuPick();
@@ -62,13 +68,15 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
       {sheets.map(sheet => {
         const { id } = sheet;
         const name = names.get(id);
+        const mark = marks.get(id);
+        const label = markedName(text, name, mark);
         const shown = onScreen && id === entryId;
         return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
           onContextMenu={event => { event.preventDefault(); picked.clear(); setMenuAt({ id, x: event.clientX, y: event.clientY }); }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeFrom(id); } }}
           className={cn('group/tab relative flex h-8 min-w-40 max-w-80 shrink-0 items-center rounded-md border transition-colors duration-300 motion-reduce:transition-none',
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
-          <button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={name?.full} title={name?.full}
+          <button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label} title={label}
             tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
             className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
             {name?.parts.map(({ menu, title }, at) => {
@@ -77,6 +85,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
                 {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}<span className="truncate">{title}</span>
               </span>;
             })}
+            {mark && <LayoutGlyph changed={mark.changed} className="size-3.5" />}
             {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
             {name?.period && <span className="min-w-0 truncate text-caption font-normal text-text-muted">{name.period}</span>}
           </button>
@@ -89,7 +98,7 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, flash, text, l
       })}
     </div>
     <Button type="button" variant="ghost" size="icon-sm" aria-label={text.add} title={text.add} aria-haspopup="dialog" onClick={() => { setNextInNewTab?.(true); setPaletteOpen(true); }}><Plus className="size-4" aria-hidden /></Button>
-    {(overflows || hasClosed) && <div className="ml-auto shrink-0">{tabList}</div>}
+    <div className="ml-auto flex shrink-0 items-center gap-1">{(overflows || hasClosed) && tabList}{layouts}</div>
     <DropdownMenu modal={false} open={menuSheet !== null} onOpenChange={open => { if (!open) setMenuAt(null); }}>
       <DropdownMenuTrigger asChild><span aria-hidden className="pointer-events-none fixed left-(--tab-menu-x) top-(--tab-menu-y) size-0" style={{ '--tab-menu-x': `${menuAt?.x ?? 0}px`, '--tab-menu-y': `${menuAt?.y ?? 0}px` } as CSSProperties} /></DropdownMenuTrigger>
       {menuSheet && <DropdownMenuContent align="start" aria-labelledby={undefined} aria-label={text.menuOf(names.get(menuSheet.id)?.full ?? '')}

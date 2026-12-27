@@ -42,3 +42,11 @@ it('opens a picked menu in the one tab there is when the code of the tabs cannot
   expect(screen.queryByRole('tablist')).toBeNull();
   expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
 });
+
+it('says that «탭 배치» could not be opened when its code cannot be had (#4523)', async () => {
+  window.history.replaceState(null, '', '/mars/a?v=1');
+  const session = testSession(['platform:view']);
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })} mainTabs><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: '탭 배치 저장 및 열기' }));
+  await waitFor(() => { expect(document.querySelector('[data-toast-item]')).toHaveTextContent('탭 배치를 불러오지 못했습니다.'); });
+});

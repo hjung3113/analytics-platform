@@ -18,6 +18,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 
 import { ApiError } from '../../../lib/api/types';
 import { useHostNotice } from '../../../lib/host/host-seam';
+import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -90,7 +91,7 @@ export function useTriageCommand({
     if (output != null && !isTriageFullOutput(output)) {
       ownWrites.dropVoc(input.vocId);
       void queryClient.invalidateQueries({
-        queryKey: ['voc', input.vocId],
+        queryKey: vocDetailQueryKey(input.vocId),
         refetchType: 'active',
       });
     }
@@ -101,7 +102,7 @@ export function useTriageCommand({
     if (!(err instanceof ApiError && err.code === 'conflict.stale_write')) return false;
     ownWrites.conflict(vocId, err.detail?.current_updated_at);
     invalidateTriageLists();
-    void queryClient.invalidateQueries({ queryKey: ['voc', vocId], exact: true });
+    void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vocId), exact: true });
     return true;
   };
   const refreshInboxIfOwnerChanged = (

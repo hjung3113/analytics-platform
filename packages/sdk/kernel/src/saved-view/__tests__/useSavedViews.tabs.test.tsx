@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuViewPanels, type SavedViewEntry, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, type UnsavedPanels } from '../../index';
 import { PaneScreenProvider, useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, useTabKey, type SavedViews } from '../../host';
+import { memory } from '../selection-storage';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // Two live tabs of one menu (ADR-0190): each has its own open view (#4725).
@@ -135,7 +136,7 @@ beforeEach(() => {
 /** The open versions the window keeps for a reload. The storage of a test lists its keys only by their place. */
 const keptVersions = () => Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at)!)
   .filter(key => key.includes('open-version')).map(key => [key, sessionStorage.getItem(key)]);
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); memory.clear(); window.history.replaceState(null, '', '/'); });
 
 describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
   const at = (q: string) => `/mars/${menuId}?v=1&q=${q}`;
@@ -575,6 +576,29 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       await reload(store);
       expect(screen()).toEqual(NONE);
       expect(sessionStorage.getItem(earlier)).toBe('chart');
+    });
+
+    // What a refused write keeps goes with the document, so it is written again while the tab still shows the view.
+    it.each([
+      ['every write', 'a renewed session'], ['every write', 'another Scope'], ['only the mark', 'a renewed session'], ['only the mark', 'another Scope'],
+    ])('stays with the tab that took it where the storage refused %s and takes it at %s', async (refused, later) => {
+      const setItem = sessionStorage.setItem.bind(sessionStorage), refusedKeys = new Set<string>();
+      const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation((key, value) => {
+        if (key.startsWith('platform:saved-view:main-selected') && key !== earlier && (refused === 'every write' || key.includes('claimed'))) { refusedKeys.add(key); throw new Error('Storage refused'); }
+        setItem(key, value);
+      });
+      const store = await first(earlier);
+      expect(screen()).toEqual(OPEN);
+      expect(refusedKeys.size).toBe(refused === 'every write' ? 2 : 1);
+      storage.mockRestore();
+      if (later === 'a renewed session') await renew();
+      else await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+      await open('b', at('1'));
+      memory.clear();
+      await reload(store);
+      expect(screen()).toEqual(NONE);
+      await show('a', at('1'));
+      expect(screen()).toEqual(OPEN);
     });
   });
 
