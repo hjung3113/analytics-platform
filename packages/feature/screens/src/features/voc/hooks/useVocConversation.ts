@@ -18,9 +18,11 @@ export interface UseVocConversationParams {
   kind?: VocConversationKind;
 }
 
-export function useVocConversation(
-  params: UseVocConversationParams,
-): UseInfiniteQueryResult<{ pages: ConversationPage[] }> {
+export type UseVocConversationResult = UseInfiniteQueryResult<{ pages: ConversationPage[] }> & {
+  isHeld?: () => boolean;
+};
+
+export function useVocConversation(params: UseVocConversationParams): UseVocConversationResult {
   const { vocId, kind } = params;
   const client = useQueryClient();
   const normalizedId = normalizeVocId(vocId);
@@ -54,8 +56,11 @@ export function useVocConversation(
 
   return useMemo(
     () =>
-      new Proxy(query, {
+      new Proxy(query as UseVocConversationResult, {
         get(target, prop, receiver) {
+          if (prop === 'isHeld') {
+            return () => isVocRecordDeciding(client, normalizedId);
+          }
           if (prop === 'fetchNextPage') {
             return (...args: Parameters<typeof target.fetchNextPage>) =>
               isVocRecordDeciding(client, normalizedId) ? Promise.resolve(target) : target.fetchNextPage(...args);

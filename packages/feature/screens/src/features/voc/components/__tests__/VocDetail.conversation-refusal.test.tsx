@@ -35,6 +35,7 @@ import * as withdrawVocRecordModule from '../../hooks/withdrawVocRecord';
 import { useVocList } from '../../hooks/useVocList';
 import { useVocListPages } from '../../hooks/useVocListPages';
 import { VocReadingPane } from '../public/VocReadingPane';
+import { ReporterVocDetail } from '../reporter/ReporterVocDetail';
 
 const VOC_1 = '11111111-1111-4111-8111-11111111111a';
 const VOC_1_UPPER = VOC_1.toUpperCase();
@@ -1639,7 +1640,7 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
           return json({ code: 'permission.denied', message: 'denied' }, 403);
         }
         requestsAfterHold += 1;
-        return json({ items: [entry(uid(77), 'public_update', '새어 나온 대화 항목')], page: { has_more: false } });
+        return json({ items: [entry(uid(77), 'public_update', '나중에 온 대화 항목')], page: { has_more: false } });
       };
 
       // Fire the still-mounted button synchronously as soon as the hold starts, before React commits D4
@@ -1661,7 +1662,7 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
 
       expect(clickedDuringHold).toBe(true);
       expect(requestsAfterHold).toBe(0);
-      expect(screen.queryByText('새어 나온 대화 항목')).not.toBeInTheDocument();
+      expect(screen.queryByText('나중에 온 대화 항목')).not.toBeInTheDocument();
 
       // Detail ends in 503 after retry -> conversation cache remains empty
       detailAnswer = () => json({ code: 'service.unavailable', message: 'busy' }, 503);
@@ -1672,6 +1673,102 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
       }
     },
   );
+
+  it('C3c: held reporter answer-first paging button expands no older entry, moves no focus, and sends no request before D4', async () => {
+    const newestAnswer = entry(uid(31), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
+    const olderReply = entry(uid(30), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [newestAnswer, olderReply]));
+    conversationAnswer = () => json({ items: [newestAnswer, olderReply], page: { has_more: false } });
+
+    const { container } = mount(
+      <div>
+        <button type="button">초점 기준</button>
+        <ReporterVocDetail vocId={VOC_1} />
+      </div>,
+    );
+
+    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
+    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
+    expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
+    await waitFor(() => expect(conversationRequests).toBeGreaterThanOrEqual(1));
+
+    const focusAnchor = screen.getByRole('button', { name: '초점 기준' });
+    focusAnchor.focus();
+    expect(document.activeElement).toBe(focusAnchor);
+
+    const decidingDetail = deferred<Response>();
+    detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+
+    let refusedOnce = false;
+    let requestsAfterHold = 0;
+    conversationAnswer = () => {
+      if (!refusedOnce) {
+        refusedOnce = true;
+        return json({ code: 'permission.denied', message: 'denied' }, 403);
+      }
+      requestsAfterHold += 1;
+      return json({ items: [entry(uid(79), 'public_update', '나중에 온 대화 항목')], page: { has_more: false } });
+    };
+
+    let olderAppearedInDom = false;
+    const observer = new MutationObserver(() => {
+      if (container.textContent?.includes('이전 신고자 대화')) {
+        olderAppearedInDom = true;
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+
+    let clickedDuringHold = false;
+    let activeAfterClick: Element | null = null;
+    let olderVisibleRightAfterClick = false;
+    let newestVisibleRightAfterClick = false;
+    const unsub = client.getQueryCache().subscribe(() => {
+      if (!clickedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && loadMoreBtn.isConnected) {
+        clickedDuringHold = true;
+        fireEvent.click(loadMoreBtn);
+        activeAfterClick = document.activeElement;
+        olderVisibleRightAfterClick = container.textContent?.includes('이전 신고자 대화') ?? false;
+        newestVisibleRightAfterClick = container.textContent?.includes('최신 담당자 답변') ?? false;
+      }
+    });
+
+    try {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, undefined] });
+
+      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
+
+      expect(clickedDuringHold).toBe(true);
+      expect(requestsAfterHold).toBe(0);
+      expect(olderVisibleRightAfterClick).toBe(false);
+      expect(olderAppearedInDom).toBe(false);
+      expect(newestVisibleRightAfterClick).toBe(true);
+      expect(activeAfterClick).toBe(focusAnchor);
+      expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
+      expect(screen.queryByText('나중에 온 대화 항목')).not.toBeInTheDocument();
+    } finally {
+      unsub();
+      observer.disconnect();
+      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+    }
+  });
+
+  it('C3c guard: reporter answer-first paging button shows older entries in an ordinary readable opening', async () => {
+    const newestAnswer = entry(uid(31), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
+    const olderReply = entry(uid(30), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [newestAnswer, olderReply]));
+    conversationAnswer = () => json({ items: [newestAnswer, olderReply], page: { has_more: false } });
+
+    mount(<ReporterVocDetail vocId={VOC_1} />);
+
+    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
+    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
+    expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
+
+    fireEvent.click(loadMoreBtn);
+
+    expect(await screen.findByText('이전 신고자 대화')).toBeInTheDocument();
+    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
+  });
 
   it('C3b: conversation data that slipped into cache during hold is cleared on a 503 decision end', async () => {
     const view = await openAndWaitReady();

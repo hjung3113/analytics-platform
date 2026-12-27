@@ -283,6 +283,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   }
 
   private readonly showEarlier = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    if (this.props.query?.isHeld?.()) return;
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     if (visible.length === merged.length) return this.fetchNextPage(event);
     event.currentTarget.focus({ preventScroll: true });
@@ -291,7 +292,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
 
   private readonly fetchNextPage = (event: React.MouseEvent<HTMLButtonElement>): void => {
     const { query } = this.props;
-    if (!query || query.isFetchingNextPage) return;
+    if (!query || query.isHeld?.() || query.isFetchingNextPage) return;
     // Some browsers do not focus a clicked button; without focus the entries it loads could not take it over.
     event.currentTarget.focus({ preventScroll: true });
     this.setState({ startId: null });
