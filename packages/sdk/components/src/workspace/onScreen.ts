@@ -62,9 +62,9 @@ export function watchNearScreen(panel: Element, dock: HTMLElement, changed: (nea
       if (live && watched === own && inside !== undefined) changed(inside);
     });
   }
-  // A class or style of an ancestor can make another element the one that scrolls.
+  // Any attribute of an ancestor can make another element the one that scrolls: a stylesheet may select on it.
   const ancestors = new MutationObserver(() => { if (scrollContainerOf(dock) !== container) update(); });
-  for (let node = dock.parentElement; node; node = node.parentElement) ancestors.observe(node, { attributes: true, attributeFilter: ['class', 'style'] });
+  for (let node = dock.parentElement; node; node = node.parentElement) ancestors.observe(node, { attributes: true });
   update();
   return () => { live = false; ancestors.disconnect(); stopArea?.(); watched?.stop?.(); };
 }

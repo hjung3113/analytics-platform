@@ -10,6 +10,8 @@ export type PanelRestState = {
   resting: boolean;
   /** A reader of `resting` calls this for as long as it reads: a panel nobody asks about is not observed. Stable. */
   join: () => () => void;
+  /** A reader calls this after each of its commits: a focused control that was removed leaves no event, and must not keep the panel awake. Stable. */
+  recheckFocus: () => void;
 };
 /**
  * Whether the nearest dock panel rests; null outside one. Apart from `WorkspacePanelVisibleContext`, because false there also withdraws published

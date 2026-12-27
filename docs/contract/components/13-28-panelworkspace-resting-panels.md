@@ -1,6 +1,6 @@
 ### PanelWorkspace resting panels
 
-Decided. A panel of a `PanelWorkspace` rests while nobody can see it. `useRestingValue<T>(value: T): T` returns the latest value while the enclosing panel is awake and the last value it had awake while the panel rests. A menu passes an input through it, for example a selected range, and the computing and drawing that follow from that input are skipped until the panel is near the screen again. Only what goes through the hook waits: a menu that does not use it behaves as before, and its panels are not observed.
+Decided. A panel of a `PanelWorkspace` rests while nobody can see it. `useRestingValue<T>(value: T): T` returns the latest value while the enclosing panel is awake and the last value it had awake while the panel rests. A menu passes an input through it, for example a selected range, and the work that depends on the returned value waits until the panel is near the screen again. Only what goes through the hook waits: a menu that does not use it behaves as before, and its panels are not observed.
 
 The visible area is what the scroll container of the workspace shows below the page's sticky chrome.
 
@@ -14,8 +14,12 @@ The visible area is what the scroll container of the workspace shows below the p
 | A workspace inside a resting panel | rests with it |
 | Outside a workspace panel, or where `IntersectionObserver` does not exist | the latest value, always |
 | Focus is inside the panel, also in a menu it opened | the latest value, wherever the panel is |
-| The session, the platform revision or the Scope changes | the latest value at once, also while resting; it is then held for the new owner |
+| The adapter, the session, the platform revision or the Scope changes | the value passed in that render, also while resting; it is then held for the new owner |
 | The visible area, the layout or the scroll container changes without a scroll | the state is worked out again |
+
+**What is skipped is work that depends on the returned value:** a memo, an effect, a query key, a memoised child. The hook does not stop its reader from rendering. A computation written straight into the render of the reader still runs on each of its renders, so put costly work in a `useMemo` on the held value or in a memoised child that receives it.
+
+**Clear a selection in the render that changes the owner.** When the adapter, the session, the platform revision or the Scope changes, the value the menu passes in that same render is the one a resting panel holds from there. Derive the value from the current owner, or clear it, in that render. A selection cleared only in a later effect stays in the resting panel until it wakes.
 
 **The title and the body of a panel come from the same held value.** If the title reads the live input and the body the held one, they disagree while the panel rests, and assistive technology can still read both. Pass the input through the hook once, above both. A tab title the menu declares in `panels` is outside the panel, so keep values that change with the input out of it.
 

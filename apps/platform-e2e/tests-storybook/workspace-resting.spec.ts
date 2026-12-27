@@ -15,6 +15,7 @@ const state = (page: Page) => page.locator('[data-resting-port]').evaluate(port 
       away: Math.max(0, view.top - box.bottom, box.top - view.bottom) / view.height };
   });
 });
+const byId = async (page: Page) => new Map((await state(page)).map(each => [each.id, each]));
 const change = async (page: Page, times: number) => {
   for (let press = 0; press < times; press += 1) await page.getByRole('button', { name: '입력 바꾸기' }).click();
 };
@@ -29,24 +30,24 @@ test.beforeEach(async ({ page }) => {
 });
 
 test('only the panels near the screen compute, and the last one shows the newest input after one computation', async ({ page }, testInfo) => {
-  const before = await state(page);
+  const before = await byId(page);
   await change(page, PRESSES);
   await expect(panel(page, 'r1')).toHaveAttribute('data-input', String(PRESSES));
   await nextFrames(page);
-  const after = await state(page);
-  expect(after.filter(each => each.away > 0.26).length).toBeGreaterThan(3);
-  for (const [index, each] of after.entries()) {
+  const after = await byId(page);
+  expect([...after.values()].filter(each => each.away > 0.26).length).toBeGreaterThan(3);
+  for (const [id, each] of after) {
     // A panel right at the quarter may be on either side of it.
     if (each.away > 0.24 && each.away < 0.26) continue;
     const awake = each.away <= 0.24;
-    expect(each.computed - before[index]!.computed, each.id).toBe(awake ? PRESSES : 0);
-    expect(each.input, each.id).toBe(awake ? PRESSES : 0);
+    expect(each.computed - before.get(id)!.computed, id).toBe(awake ? PRESSES : 0);
+    expect(each.input, id).toBe(awake ? PRESSES : 0);
   }
   await evidence(page, testInfo, 'resting-before-scroll');
   await body(page, 'r8').evaluate(element => { element.scrollIntoView({ block: 'end' }); });
   await expect(panel(page, 'r8')).toHaveAttribute('data-input', String(PRESSES));
   await nextFrames(page);
-  expect((await state(page)).at(-1)!.computed - before.at(-1)!.computed).toBe(1);
+  expect((await byId(page)).get('r8')!.computed - before.get('r8')!.computed).toBe(1);
   await evidence(page, testInfo, 'resting-last-panel');
 });
 
@@ -58,7 +59,7 @@ test('typed text and the inner scroll of a panel survive the trip', async ({ pag
   // Focus would keep the panel awake.
   await page.getByRole('button', { name: '입력 바꾸기' }).focus();
   await body(page, 'r8').evaluate(element => { element.scrollIntoView({ block: 'end' }); });
-  await expect.poll(async () => (await state(page))[0]!.away).toBeGreaterThan(0.26);
+  await expect.poll(async () => (await byId(page)).get('r1')!.away).toBeGreaterThan(0.26);
   await nextFrames(page);
   const held = await panel(page, 'r1').getAttribute('data-input');
   await change(page, 3);

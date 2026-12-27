@@ -2,13 +2,14 @@ import { StrictMode, useMemo, useState, type ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createPortal } from 'react-dom';
-import { groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
+import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, createRegistry, useAnalysisSelectionInputs, useAnalysisSelectionOutput, usePlatform, usePlatformQuery } from '@ap/kernel';
 import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { House } from 'lucide-react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextAnalysisBridge, usePublishNextAnalysis } from '../../chart/NextAnalysisBridge';
 import { installResizeObserver } from '../../dock/__tests__/harness';
-import { useRestingValue } from '../../index';
+import { AnalysisSelectionChipZone, useRestingValue } from '../../index';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 
 const observer = installResizeObserver();
@@ -204,6 +205,75 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
     expect(shown('c')).toBe('1');
   });
 
+  it.each([{ where: 'in the panel', portal: false }, { where: 'in a menu it opened', portal: true }])('row 8: a focused control $where that is removed without an event no longer keeps it awake', async ({ portal }) => {
+    let remove: () => void = () => {};
+    /** Its state is its own: removing the control does not draw the reader. */
+    function Control() {
+      const [removed, setRemoved] = useState(false);
+      remove = () => { setRemoved(true); };
+      const control = removed ? null : <button type="button">control</button>;
+      return portal ? createPortal(control, document.body) : control;
+    }
+    await mount(<PanelWorkspace {...workspaceOf('removed', rows(group('a'), group('c')), { a: () => <Reader id="a" />, c: () => <Reader id="c"><Control /></Reader> })} />);
+    await frame();
+    act(() => { screen.getByRole('button', { name: 'control' }).focus(); });
+    setInput(1);
+    expect(shown('c')).toContain('1');
+    const blurred = vi.fn();
+    document.addEventListener('focusout', blurred);
+    act(() => { remove(); });
+    document.removeEventListener('focusout', blurred);
+    expect(blurred).not.toHaveBeenCalled();
+    expect(document.body).toHaveFocus();
+    setInput(2);
+    setInput(3);
+    expect(shown('c')).toBe('2');
+    const before = drawn.c!;
+    await frame();
+    expect(drawn.c).toBe(before);
+  });
+
+  describe('focus is followed only while something reads', () => {
+    /** Timers of 0 ms started or cleared while `act` runs. */
+    const timers = (run: () => void) => {
+      const started = vi.spyOn(globalThis, 'setTimeout');
+      const cleared = vi.spyOn(globalThis, 'clearTimeout');
+      act(run);
+      const own = started.mock.results.filter((_, index) => started.mock.calls[index]![1] === 0).map(result => result.value as unknown);
+      const stopped = cleared.mock.calls.map(([id]) => id as unknown);
+      started.mockRestore();
+      cleared.mockRestore();
+      return { own, stopped };
+    };
+    const leave = (name: string) => () => { const input = screen.getByLabelText(name); input.focus(); input.blur(); };
+
+    it('without a reader, or without IntersectionObserver, focus and blur start no timer', async () => {
+      const bodies = { a: () => <Reader id="a" />, b: () => <input aria-label="plain" /> };
+      const view = await mount(<PanelWorkspace {...workspaceOf('focus', rows(group('a'), group('b')), bodies)} />);
+      expect(timers(leave('plain')).own).toHaveLength(0);
+      expect(timers(leave('input a')).own).toHaveLength(1);
+      view.unmount();
+      vi.stubGlobal('IntersectionObserver', undefined);
+      await mount(<PanelWorkspace {...workspaceOf('unwatched', rows(group('a'), group('b')), bodies)} />);
+      expect(timers(leave('input a')).own).toHaveLength(0);
+    });
+
+    it('the first reader finds the focus that was there before it, and the last one leaving stops the timer', async () => {
+      let read: (on: boolean) => void = () => {};
+      function Late() { const [on, set] = useState(false); read = set; return <><input aria-label="own" />{on && <Reader id="c" />}</>; }
+      await mount(<PanelWorkspace {...workspaceOf('late', rows(group('a'), group('c')), { a: () => <Reader id="a" />, c: () => <Late /> })} />);
+      await frame();
+      act(() => { screen.getByLabelText('own').focus(); });
+      act(() => { read(true); });
+      await frame();
+      setInput(1);
+      expect(shown('c')).toBe('1');
+      const [pending] = timers(() => { screen.getByLabelText('own').blur(); }).own;
+      expect(pending).toBeDefined();
+      expect(timers(() => { read(false); }).stopped).toContain(pending);
+    });
+  });
+
   describe('row 9: the owner changes while it rests', () => {
     const scopes = ['MEM', 'FDRY'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 }));
     const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: text('Overview'), icon: House, space: spaceId('mars') }], menus: [testMenu()] });
@@ -212,7 +282,7 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
     const store = () => {
       let session = testSession(['platform:view'], { scopes });
       const subscribers = new Set<() => void>();
-      return { adapter: testAdapter({ session: () => session, subscribe: listener => { subscribers.add(listener); return () => { subscribers.delete(listener); }; } }),
+      return { session: () => session, adapter: testAdapter({ session: () => session, subscribe: listener => { subscribers.add(listener); return () => { subscribers.delete(listener); }; } }),
         /** A new session object is a renewal: the same person may be allowed less. */
         renew: (user: string) => { session = testSession(['platform:view'], { scopes, user: { id: user } }); subscribers.forEach(listener => { listener(); }); },
         /** The server side changed and the session object stayed. */
@@ -231,6 +301,32 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
       setInput(1);
       expect(shown('c')).toBe('0');
       act(() => { change(host); });
+      expect(shown('c')).toBe('1');
+      await frame();
+      setInput(2);
+      expect(shown('c')).toBe('1');
+    });
+
+    it('adapter: another one with the same session, revision and Scope', async () => {
+      window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+      const { adapter: first, session } = store();
+      const second = testAdapter({ session });
+      let swap: () => void = () => {};
+      function Host({ children }: { children: ReactNode }) {
+        const [adapter, set] = useState(first);
+        swap = () => { set(second); };
+        return <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Probe />{children}</PlatformProvider></I18nProvider>;
+      }
+      await mount(undefined, node => <Host>{node}</Host>);
+      await frame();
+      setInput(1);
+      expect(shown('c')).toBe('0');
+      const [body, { session: owner, revision, global }] = [screen.getByTestId('c'), platform];
+      act(() => { swap(); });
+      // Only the adapter tells the two owners apart, and the reader stayed mounted.
+      expect(screen.getByTestId('c')).toBe(body);
+      expect(platform.adapter).toBe(second);
+      expect([platform.session, platform.revision, platform.global.scopeId]).toEqual([owner, revision, global.scopeId]);
       expect(shown('c')).toBe('1');
       await frame();
       setInput(2);
@@ -267,6 +363,21 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
       expect(new Set(roots())).toEqual(new Set([inner]));
       expect(roots()).toHaveLength(3);
     });
+
+    it('follows a container switched by a data attribute, and passes the latest value on without a scroll', async () => {
+      const { container } = await mount(<><style>{'.port { overflow-y: auto } .port[data-open] { overflow-y: visible }'}</style><PanelWorkspace {...STACK} /></>);
+      const inner = container.querySelector<HTMLElement>('[data-platform-page]')!;
+      // 200px are visible inside it, so `b` at 520 is away; the outer container shows it.
+      inner.getBoundingClientRect = () => new DOMRect(0, 100, 1200, 200);
+      Object.defineProperty(inner, 'clientHeight', { value: 200 });
+      await act(async () => { inner.className = 'port'; });
+      await frame();
+      setInput(1);
+      expect(shown('b')).toBe('0');
+      await act(async () => { inner.dataset.open = ''; });
+      await frame();
+      expect(shown('b')).toBe('1');
+    });
   });
 
   it('resting unmounts, hides and disables nothing: scroll offset, typed text and selection state stay', async () => {
@@ -285,6 +396,71 @@ describe('useRestingValue: panels rest while they are off the screen (#4934)', (
     expect(screen.getByLabelText('input b')).toBe(input);
     expect(input).toHaveValue('typed');
     expect(host.scrollTop).toBe(30);
+  });
+
+  describe('what the panel gave and read stays', () => {
+    const equipment = { key: 'equipment', selection: { dimension: 'equipment', shape: 'set' as const } };
+    const registry = createRegistry({ spaces: [testSpace()], groups: [{ id: groupId('overview'), label: text('Overview'), icon: House, space: spaceId('mars') }],
+      menus: [testMenu({ pageType: 'analysis', pageKeys: ['equipment'], repeatedPageKeys: ['equipment'], contextResetKeys: ['equipment'], panels: [
+        { id: 'source', title: text('Source'), grain: 'run', queryInputs: {}, displayInputs: {}, endpoints: [], outputs: [{ ...equipment, action: 'select' }] },
+        { id: 'next', title: text('Next'), grain: 'run', queryInputs: { page: [{ key: 'equipment', selection: 'filter' }] }, displayInputs: {}, endpoints: [], outputs: [] },
+      ] })] });
+    const session = testSession(['platform:view']);
+    const adapter = testAdapter({ session: () => session });
+    const hosted = (node: ReactNode) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter}><NextAnalysisBridge>{node}</NextAnalysisBridge></PlatformProvider></I18nProvider>;
+    beforeEach(() => { window.history.replaceState(null, '', '/?v=1'); });
+    afterEach(() => { window.history.replaceState(null, '', '/'); });
+
+    it('a selection it published reaches the next analysis while it rests and after it wakes', async () => {
+      const output = { panelId: 'source', key: 'equipment' };
+      const actions = [{ id: 'compare', label: 'Compare these', onSelect: () => {} }];
+      function Source() {
+        useRestingValue(useInput());
+        const { select, availabilityCurrent } = useAnalysisSelectionOutput('source', 'equipment', { available: ['E1', 'E2'] });
+        usePublishNextAnalysis(output, actions);
+        return <button type="button" data-current={availabilityCurrent} onClick={() => { select({ shape: 'set', values: ['E1'] }); }}>select</button>;
+      }
+      function Next() { return <p data-testid="next">{JSON.stringify(useAnalysisSelectionInputs('next').applied.map(each => each.selection))}</p>; }
+      await mount(<><AnalysisSelectionChipZone /><PanelWorkspace {...workspaceOf('published', rows(group('a'), group('b')), { a: () => <Next />, b: () => <Source /> })} /></>, hosted);
+      await frame();
+      await userEvent.click(screen.getByRole('button', { name: 'select' }));
+      act(() => { (document.activeElement as HTMLElement).blur(); });
+      const published = async () => {
+        expect(screen.getByTestId('next')).toHaveTextContent('[{"shape":"set","values":["E1"]}]');
+        expect(screen.getByRole('button', { name: 'select' })).toHaveAttribute('data-current', 'true');
+        await userEvent.click(screen.getByRole('button', { name: /E1 동작$/ }));
+        expect(screen.getByRole('menuitem', { name: 'Compare these' })).toBeInTheDocument();
+        await userEvent.keyboard('{Escape}');
+      };
+      await published();
+      await move('b', 5000);
+      setInput(1);
+      await published();
+      await move('b', 400);
+      await published();
+    });
+
+    it('a settled query is not read again by resting and waking', async () => {
+      const read = vi.fn(async (): Promise<ApiResponse<string>> => ({ outcome: 'ok', data: 'rows', assessments: [], trust: null, correlationId: 'c' }));
+      const seen: number[] = [];
+      function Query() {
+        const input = useRestingValue(useInput());
+        seen.push(input);
+        const { response } = usePlatformQuery(read);
+        return <p data-testid="query">{response?.data}</p>;
+      }
+      await mount(<PanelWorkspace {...workspaceOf('query', rows(group('a'), group('b')), { a: () => <Reader id="a" />, b: () => <Query /> })} />, hosted);
+      await frame();
+      expect(await screen.findByText('rows')).toBeInTheDocument();
+      expect(read).toHaveBeenCalledTimes(1);
+      await move('b', 5000);
+      setInput(1);
+      expect(seen.at(-1)).toBe(0);
+      await move('b', 400);
+      expect(seen.at(-1)).toBe(1);
+      expect(shown('query')).toBe('rows');
+      expect(read).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('a panel without the hook is neither observed nor drawn again, and scrolling without a change draws nothing', async () => {
