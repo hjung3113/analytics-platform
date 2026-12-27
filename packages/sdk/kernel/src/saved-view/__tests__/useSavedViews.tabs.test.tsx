@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ContextType } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,8 @@ import { groupId, spaceId, type MenuViewPanels, type SavedViewEntry, type SavedV
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, type UnsavedPanels } from '../../index';
 import { PaneScreenProvider, useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, useTabKey, type SavedViews } from '../../host';
 import { memory } from '../selection-storage';
+import { slotScreenKey } from '../table-slots';
+import { AppContext } from '../../platform/contexts';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // Two live tabs of one menu (ADR-0190): each has its own open view (#4725).
@@ -66,7 +68,8 @@ function SecondTable() {
   useSavedViewTableState('cells', { value: table, ready: true, apply: value => { secondKept = value; setTable(value); } });
   return null;
 }
-function Tabs() { tabs = useMainTab(); return null; }
+let slotStore: NonNullable<ContextType<typeof AppContext>>['internal']['savedViewSlots'];
+function Tabs() { tabs = useMainTab(); slotStore = useContext(AppContext)!.internal.savedViewSlots; return null; }
 /** The page can still be on its way while its tab is shown. */
 let outlet = true, redraw = () => {};
 /** The selector and the support stand above the outlet; a tab or a menu of its own is another screen in it. */
@@ -2629,6 +2632,7 @@ describe('what a tab leaves in the window once it cannot be opened again (#4523)
 
   it('goes from what this runtime keeps where the storage refuses', async () => {
     await mount();
+    await hold(['a', 'b']);
     sessionStorage.removeItem(keyOf('a'));
     memory.set(keyOf('a'), 'chart');
     vi.spyOn(sessionStorage, 'removeItem').mockImplementation(() => { throw new Error('refused'); });
@@ -2638,17 +2642,41 @@ describe('what a tab leaves in the window once it cannot be opened again (#4523)
 
   it('keeps the shown tab, which the list can name a step later', async () => {
     await mount();
+    await hold(['a', 'b']);
     await hold(['a']);
     expect(kept('b')).toEqual(['second', '1:second']);
   });
 
-  it('leaves what is not of a tab of this person: another person, a version before live tabs, a pane', async () => {
+  it('leaves what is not of a tab this list had: another deployment, another person, a version before live tabs, a pane', async () => {
     await mount();
-    const others = [keyOf('gone', 'someone-else'), `${OWN}${JSON.stringify([session.user.id, 'plain'])}`, `${OWN}not json`, `platform:saved-view:pane-selected:${JSON.stringify([session.user.id, 'plain', 'gone'])}`];
+    await hold(['a', 'b']);
+    const others = [keyOf('elsewhere'), `${VERSION}${keyOf('elsewhere')}`, keyOf('a', 'someone-else'), `${OWN}${JSON.stringify([session.user.id, 'plain'])}`, `${OWN}not json`, `platform:saved-view:pane-selected:${JSON.stringify([session.user.id, 'plain', 'a'])}`];
     for (const key of others) sessionStorage.setItem(key, 'x');
-    sessionStorage.setItem(keyOf('gone'), 'x');
     await hold(['b']);
     expect(others.map(key => sessionStorage.getItem(key))).toEqual(others.map(() => 'x'));
-    expect(kept('gone')).toEqual([null, null]);
+    expect(kept('a')).toEqual([null, null]);
+  });
+
+  it('goes with the next change of the list when a late answer wrote it again', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    await hold(['b']);
+    sessionStorage.setItem(`${VERSION}${keyOf('a')}`, '2:chart');
+    await hold(['b', 'c']);
+    expect(kept('a')).toEqual([null, null]);
+  });
+
+  it('takes the slots of its tables and panels with it, and those of a tab that can be opened again stay', async () => {
+    await mount();
+    await open('c', at('1'));
+    await hold(['a', 'b', 'c']);
+    // The tab the document opened on has an empty key.
+    const slots = () => ['', 'b'].map(tab => slotStore.screen(slotScreenKey('plain', null, tab)));
+    const [first, second] = slots();
+    await hold(['b', 'c'], ['a']);
+    expect(slots()[0]).toBe(first);
+    await hold(['c'], ['a']);
+    expect(slots()[0]).toBe(first);
+    expect(slots()[1]).not.toBe(second);
   });
 });

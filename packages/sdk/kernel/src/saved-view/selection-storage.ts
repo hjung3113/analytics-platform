@@ -36,9 +36,10 @@ function tabOfKey(key: string): { userId: unknown; tab: unknown } | null {
     return Array.isArray(parts) && parts.length === 3 ? { userId: parts[0], tab: parts[2] } : null;
   } catch { return null; }
 }
-/** Drops what the tabs of a person kept that are not in `tabs`: nothing opens them again. */
-export function keepSelectionsOf(userId: string, tabs: ReadonlySet<string>) {
-  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && !tabs.has(of.tab as string); };
+/** Drops what these tabs of a person kept: nothing opens them again. The caller names them, since another deployment on this origin keeps its tabs here too. */
+export function dropSelectionsOf(userId: string, tabs: ReadonlySet<string>) {
+  if (tabs.size === 0) return;
+  const isOver = (key: string) => { const of = tabOfKey(key); return of !== null && of.userId === userId && tabs.has(of.tab as string); };
   for (const key of [...memory.keys()].filter(isOver)) memory.delete(key);
   try {
     const { sessionStorage } = window;
