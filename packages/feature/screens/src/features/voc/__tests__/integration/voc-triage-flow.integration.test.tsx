@@ -776,7 +776,8 @@ describe('분류 flow — integration (C6.3)', () => {
     view.rerender(<SelectedScreen items={MOCK_VOCS.slice(1)} />);
     expect(screen.queryByRole('button', { name: /VOC-I-001/ })).not.toBeInTheDocument();
     view.rerender(<SelectedScreen items={[]} />);
-    expect(screen.queryByRole('button', { name: '보류' })).not.toBeInTheDocument();
+    // The panel waits for the detail read that is still running (its one retry), then leaves (#4881).
+    await waitFor(() => expect(screen.queryByRole('button', { name: '보류' })).not.toBeInTheDocument(), { timeout: 4_000 });
     view.rerender(<SelectedScreen items={MOCK_VOCS} />);
     expect(screen.getByRole('button', { name: /VOC-I-001/ })).toBeInTheDocument();
     await act(async () => resolveForward(jsonResponse({ code: 'conflict.record_archived' }, 409)));
