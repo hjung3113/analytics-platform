@@ -15,6 +15,7 @@ const DEFAULT_KEY_PREFIX = 'platform:saved-view-default:v1:';
 export const savedViewDefaultStorageKey = (userId: string, menuId: string | null) => DEFAULT_KEY_PREFIX + tuple(userId, menuId);
 const defaultActorsKey = (menuId: string | null) => 'platform:saved-view-default-actors:v1:' + tuple(menuId);
 const receiptKey = (actorId: string, key: string) => 'platform:saved-view-receipt:v1:' + tuple(actorId, key);
+const RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const savedViewGroupsStorageKey = () => 'platform:saved-view-groups:v1:' + tuple();
 /** One origin lock serializes every mutation of every key (views, defaults, groups) across tabs. */
@@ -28,8 +29,11 @@ const REVOKE_NOTE = '공식 등록이 회수되어 개인 비공개로 돌아왔
 
 const fail = (reason: 'conflict' | 'forbidden' | 'unavailable' | 'invalid', detail?: string): Result<never> => ({ ok: false, reason, ...(detail ? { detail } : {}) });
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** JSON array elements in index order, turning holes and undefined slots into null as JSON.stringify does. */
+const jsonArrayElements = (items: readonly unknown[]): unknown[] => Array.from(items, item => item ?? null);
+
 function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (Array.isArray(value)) return `[${jsonArrayElements(value).map(canonicalJson).join(',')}]`;
   if (isObject(value)) {
     const entries = Object.entries(value)
       .filter(([, v]) => v !== undefined)
@@ -44,12 +48,9 @@ function canonicalJson(value: unknown): string {
 function sameContent(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
-    if (left.length !== right.length) return false;
-    // An index loop, not `every`: `every` skips holes.
-    for (let index = 0; index < left.length; index += 1) {
-      if (!sameContent(left[index] ?? null, right[index] ?? null)) return false;
-    }
-    return true;
+    const leftItems = jsonArrayElements(left);
+    const rightItems = jsonArrayElements(right);
+    return leftItems.length === rightItems.length && leftItems.every((item, index) => sameContent(item, rightItems[index]));
   }
   if (!isObject(left) || !isObject(right)) return false;
   const keys = Object.keys(left);
@@ -304,11 +305,15 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
     const raw = c.storage.getItem(name);
     if (raw !== null) {
       const receipt: unknown = JSON.parse(raw);
-      if (!isObject(receipt) || receipt.request !== request) return fail('invalid', 'idempotency-key-reused');
-      return replay(receipt.value);
+      if (!isObject(receipt)) return fail('invalid', 'idempotency-key-reused');
+      const expired = typeof receipt.writtenAt === 'number' && Number.isFinite(receipt.writtenAt) && now() - receipt.writtenAt >= RECEIPT_TTL_MS;
+      if (!expired) {
+        if (receipt.request !== request) return fail('invalid', 'idempotency-key-reused');
+        return replay(receipt.value);
+      }
     }
     const result = work();
-    if (result.ok) c.tx.metadata.set(name, JSON.stringify({ request, value: storeValue(result.value) }));
+    if (result.ok) c.tx.metadata.set(name, JSON.stringify({ request, value: storeValue(result.value), writtenAt: now() }));
     return result;
   }
 

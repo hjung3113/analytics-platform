@@ -2891,6 +2891,51 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
   it('passes a store answering exactly { id, denied, reason }', async () => {
     await expect(runInvisibility(false)).resolves.toBeNull();
   });
+  const makeIdempotentSample = ({
+    reusedDetail = 'idempotency-key-reused',
+    deletedDetail = 'not-found',
+    serialize = true,
+  } = {}) => {
+    const sample = sampleOf(false);
+    const receipts = new Map<string, { draft: string; id: string }>();
+    const rawSave = sample.user.save;
+    let tail = Promise.resolve();
+    const withLock = async <T,>(work: () => Promise<T>): Promise<T> => {
+      if (!serialize) return work();
+      const next = tail.then(work);
+      tail = next.then(() => undefined, () => undefined);
+      return next;
+    };
+    sample.user.save = (input, opts) => withLock(async () => {
+      if (opts?.idempotencyKey) {
+        const key = opts.idempotencyKey.toLowerCase();
+        const sig = JSON.stringify({ ...input, name: input.name.trim() });
+        const hit = receipts.get(key);
+        if (hit) {
+          if (hit.draft !== sig) return { ok: false, reason: 'invalid', detail: reusedDetail };
+          const current = sample.views.get(hit.id);
+          return current ? { ok: true, value: { view: current, capabilities: CAPS } } : { ok: false, reason: 'invalid', detail: deletedDetail };
+        }
+        const created = await rawSave(input);
+        if (created.ok) receipts.set(key, { draft: sig, id: created.value.view.id });
+        return created;
+      }
+      return rawSave(input);
+    });
+    sample.user.update = async (id, patch, opts) => {
+      const current = sample.views.get(id);
+      if (!current || current.version !== opts.expectedVersion) return { ok: false, reason: 'conflict' };
+      const next = { ...current, ...(patch.name ? { name: patch.name.trim() } : {}), version: current.version + 1 } as SavedView;
+      sample.views.set(id, next);
+      return { ok: true, value: { view: next, capabilities: CAPS } };
+    };
+    sample.user.remove = async id => {
+      sample.views.delete(id);
+      return { ok: true, value: null };
+    };
+    return sample;
+  };
+
   it('checks save idempotencyKey in its own check entry and fails a legacy store that creates a duplicate', async () => {
     const legacy = sampleOf(false);
     const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: legacy } })
@@ -2898,39 +2943,30 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
     expect(check).toBeDefined();
     expect(await check!.run()).toMatch(/same view|second view/);
 
-    const conforming = sampleOf(false);
-    const receipts = new Map<string, { draft: string; id: string }>();
-    const rawSave = conforming.user.save;
-    conforming.user.save = async (input, opts) => {
-      if (opts?.idempotencyKey) {
-        const key = opts.idempotencyKey.toLowerCase();
-        const sig = JSON.stringify({ ...input, name: input.name.trim() });
-        const hit = receipts.get(key);
-        if (hit) {
-          if (hit.draft !== sig) return { ok: false, reason: 'invalid', detail: 'idempotency-key-reused' };
-          const current = conforming.views.get(hit.id);
-          return current ? { ok: true, value: { view: current, capabilities: CAPS } } : { ok: false, reason: 'invalid', detail: 'not-found' };
-        }
-        const created = await rawSave(input);
-        if (created.ok) receipts.set(key, { draft: sig, id: created.value.view.id });
-        return created;
-      }
-      return rawSave(input);
-    };
-    conforming.user.update = async (id, patch, opts) => {
-      const current = conforming.views.get(id);
-      if (!current || current.version !== opts.expectedVersion) return { ok: false, reason: 'conflict' };
-      const next = { ...current, ...(patch.name ? { name: patch.name.trim() } : {}), version: current.version + 1 } as SavedView;
-      conforming.views.set(id, next);
-      return { ok: true, value: { view: next, capabilities: CAPS } };
-    };
-    conforming.user.remove = async id => {
-      conforming.views.delete(id);
-      return { ok: true, value: null };
-    };
+    const conforming = makeIdempotentSample();
     const passCheck = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: conforming } })
       .find(c => c.id.includes('save with an idempotencyKey'))!;
     expect(await passCheck.run()).toBeNull();
+  });
+
+  it('fails a store that swaps idempotency-key-reused and not-found details on save replay', async () => {
+    const swapped = planServerConformance({
+      ...harness(),
+      ports: { ...PORTS, savedViews: makeIdempotentSample({ reusedDetail: 'not-found', deletedDetail: 'idempotency-key-reused' }) },
+    }).find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await swapped.run()).toContain('idempotency-key-reused');
+
+    const wrongAfterDelete = planServerConformance({
+      ...harness(),
+      ports: { ...PORTS, savedViews: makeIdempotentSample({ deletedDetail: 'idempotency-key-reused' }) },
+    }).find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await wrongAfterDelete.run()).toContain('not-found');
+  });
+
+  it('fails a store that only deduplicates non-overlapping saves with one idempotencyKey', async () => {
+    const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: makeIdempotentSample({ serialize: false }) } })
+      .find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await check.run()).toMatch(/same view|second view/);
   });
 });
 

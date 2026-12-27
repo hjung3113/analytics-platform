@@ -1053,4 +1053,70 @@ describe('save idempotencyKey (#4803)', () => {
     allowMenu = false;
     expect(await s.save(base, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
   });
+
+  it('expires save, remove and restore receipts at 24 hours while keeping legacy receipts without a timestamp valid', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    let clock = 1_000_000;
+    const s = createLocalSavedViewStore({ getStorage: () => storage, locks, now: () => clock, menuPermissionsOf: permissionOf });
+
+    const base = draft('Expiring');
+    const first = ok(await s.save(base, { idempotencyKey: keyA })).view;
+    clock += DAY_MS - 1;
+    expect(ok(await s.save(base, { idempotencyKey: keyA })).view).toEqual(first);
+    expect(await s.save(draft('Changed'), { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    clock += 1;
+    const replaced = draft('After expiry');
+    const second = ok(await s.save(replaced, { idempotencyKey: keyA })).view;
+    expect(second.id).not.toBe(first.id);
+    clock += 1;
+    expect(ok(await s.save(replaced, { idempotencyKey: keyA })).view).toEqual(second);
+    expect(await s.save(base, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    const v1 = ok(await s.save(draft('Del 1'))).view;
+    const v2 = ok(await s.save(draft('Del 2'))).view;
+    const removeKey = '4b228058-628e-496c-9494-b4de99045773';
+    const restoreKey = '4b228058-628e-496c-9494-b4de99045774';
+    const del1 = ok(await s.remove(v1.id, { expectedVersion: v1.version, idempotencyKey: removeKey }))!;
+    clock += DAY_MS - 1;
+    expect(ok(await s.remove(v1.id, { expectedVersion: v1.version, idempotencyKey: removeKey }))).toEqual(del1);
+    expect(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    clock += 1;
+    const del2 = ok(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey }))!;
+    expect(del2.id).toBe(v2.id);
+    expect(ok(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey }))).toEqual(del2);
+
+    const res1 = ok(await s.restore!(v1.id, { expectedVersion: del1.version, idempotencyKey: restoreKey }));
+    clock += DAY_MS - 1;
+    expect(ok(await s.restore!(v1.id, { expectedVersion: del1.version, idempotencyKey: restoreKey }))).toEqual(res1);
+    expect(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    clock += 1;
+    const res2 = ok(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey }));
+    expect(res2.id).toBe(v2.id);
+    expect(ok(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey }))).toEqual(res2);
+
+    // A receipt written by an older build without a timestamp stays valid indefinitely.
+    const legacyKey = '4b228058-628e-496c-9494-b4de99045775';
+    const legacyDraft = draft('Legacy receipt');
+    const legacyView = ok(await s.save(legacyDraft, { idempotencyKey: legacyKey })).view;
+    const receiptStorageKey = Array.from({ length: storage.length }, (_, i) => storage.key(i)).find(k => k?.includes(legacyKey))!;
+    const parsed = JSON.parse(storage.getItem(receiptStorageKey)!) as Record<string, unknown>;
+    delete parsed.writtenAt;
+    storage.setItem(receiptStorageKey, JSON.stringify(parsed));
+    clock += 10 * DAY_MS;
+    expect(ok(await s.save(legacyDraft, { idempotencyKey: legacyKey })).view).toEqual(legacyView);
+  });
+
+  it('compares sparse layout holes as null in save idempotency keys', async () => {
+    const s = store();
+    const sparse: SavedViewDraft = { ...draft('Sparse'), layout: new Array<JsonValue>(1) };
+    const empty: SavedViewDraft = { ...draft('Sparse'), layout: [] };
+    const explicitNull: SavedViewDraft = { ...draft('Sparse'), layout: [null] };
+
+    const first = ok(await s.save(sparse, { idempotencyKey: keyA }));
+    expect(await s.save(empty, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    const replayed = ok(await s.save(explicitNull, { idempotencyKey: keyA }));
+    expect(replayed.view).toMatchObject({ id: first.view.id, version: first.view.version, layout: [null] });
+    expect(visible(await s.list(key(ENG))).filter(e => e.view.name === 'Sparse')).toHaveLength(1);
+  });
 });
