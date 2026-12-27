@@ -25,7 +25,7 @@ import {
   snapshotVocDetailForCommand,
 } from '../../../lib/cross-system/useVocDetail';
 import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import { getMountedHostNotice, useHostNotice } from '../../../lib/host/host-seam';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
@@ -290,7 +290,7 @@ export function useTriageCommand({
     },
     onCompensateError: (err, { isCommandUserActive }) => {
       if (!isCommandUserActive()) return;
-      notify({
+      getMountedHostNotice(notify)({
         tone: 'error',
         message: isRefetchFailure(err) ? REFETCH_FAILURE_TOAST : COMPENSATE_FAILURE_TOAST,
       });
@@ -316,7 +316,7 @@ export function useTriageCommand({
       if (decision.lockPanel) {
         setPanelLocked(true);
       }
-      notify({
+      getMountedHostNotice(notify)({
         tone: decision.toast.level === 'warning' ? 'warning' : 'error',
         message: decision.toast.message,
       });

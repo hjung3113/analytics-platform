@@ -263,6 +263,22 @@ export function useHostNotice(): {
   return { notify, dismiss };
 }
 
+type Notify = NonNullable<HostSeam['notify']>;
+let mountedNotice: { notify: Notify } | null = null;
+
+export function registerMountedHostNotice(notify: Notify): () => void {
+  const owner = { notify };
+  mountedNotice = owner;
+  return () => {
+    if (mountedNotice === owner) mountedNotice = null;
+  };
+}
+
+/** For a late command failure whose user and sign-in have already been checked. */
+export function getMountedHostNotice(fallback: Notify): Notify {
+  return mountedNotice?.notify ?? fallback;
+}
+
 export function useHostHere(): string {
   const { useHere } = useHostSeam();
   if (useHere === undefined) throw new Error('HostSeamProvider is missing');
