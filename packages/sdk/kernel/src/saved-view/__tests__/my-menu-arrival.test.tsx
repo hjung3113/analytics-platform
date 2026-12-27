@@ -240,7 +240,7 @@ describe('My Menu arrival while another view is selected (#4880)', () => {
     await act(async () => { releaseY(); });
     await test.flush();
     test.selection('x');
-    // Minimal host (no awaitsView): W is kept, X is NOT opened over W.
+    // A host that says only `unsaved`, `lifetime` and `onOpen`: W is kept, X is not opened over it.
     expect(test.panelOpens).not.toHaveBeenCalled();
     expect(test.views.readSaveBlocks()).toEqual([]);
 
