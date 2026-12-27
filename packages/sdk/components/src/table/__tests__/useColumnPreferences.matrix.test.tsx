@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { act, cleanup, render, renderHook, waitFor } from '@testing-library/react';
 import { StrictMode, Suspense, startTransition, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,8 +90,8 @@ let activeController: PreferenceController | null = null;
 
 type CommitSnapshot = { preferences: ReturnType<typeof useColumnPreferences>['preferences']; groupsReady: boolean };
 
-function Probe({ k, onCommit }: { k: string; onCommit?: (c: CommitSnapshot) => void }) {
-  api = useColumnPreferences(k);
+function Probe({ k, left, onCommit }: { k: string; left?: readonly string[]; onCommit?: (c: CommitSnapshot) => void }) {
+  api = useColumnPreferences(k, left);
   activeController = usePreferenceController();
   useLayoutEffect(() => {
     onCommit?.({ preferences: api.preferences, groupsReady: api.groupsReady });
@@ -121,6 +122,8 @@ const flushMicrotasks = () => act(async () => { await Promise.resolve(); await P
 
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
+  // WebCrypto answers from a thread that fake timers do not wait for; the same hash at once keeps the timing tests stable.
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_name, data) => new Uint8Array(createHash('sha256').update(data as Uint8Array).digest()).buffer);
   activeController = null;
 });
 
@@ -145,12 +148,15 @@ describe('useColumnPreferences state × event matrix', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 
     const resized = { basis: 'B1', items: [{ id: 'G1', label: 'Saved Group', members: ['a', 'b'], width: 180 }] };
+    // The controller holds a write until the read is in, so the time is read where the hook hands it over.
+    const handed = vi.spyOn(activeController!, 'updateTable');
     act(() => { api.onColumnGroupsChange(() => ({ groups: resized }), 'later'); });
     expect(api.preferences.groups).toEqual(resized);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(299); });
-    expect(f.patches).toHaveLength(0);
+    expect(handed).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(handed).toHaveBeenCalledTimes(1);
     expect(f.patches).toHaveLength(0);
 
     await act(async () => {
@@ -185,6 +191,7 @@ describe('useColumnPreferences state × event matrix', () => {
       expect(api.groupsReady).toBe(true);
     }
 
+    const handed = vi.spyOn(activeController!, readFirst ? 'setTable' : 'updateTable');
     act(() => { api.onColumnSizingChange(prev => ({ ...prev, a: 180 })); });
     await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     act(() => { api.onColumnSizingChange(prev => ({ ...prev, c: 240 })); });
@@ -192,8 +199,10 @@ describe('useColumnPreferences state × event matrix', () => {
 
     // Old 300 ms mark (200 + 100) must not flush; new deadline is 300 ms from the second gesture.
     await act(async () => { await vi.advanceTimersByTimeAsync(299); });
+    expect(handed).not.toHaveBeenCalled();
     expect(f.patches).toHaveLength(0);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(handed).toHaveBeenCalledTimes(1);
     if (!readFirst) {
       await act(async () => {
         release();
@@ -391,6 +400,24 @@ describe('useColumnPreferences state × event matrix', () => {
     }
   });
 
+  it('S1-E2 / S1-E4: a write before the read keeps the initial pins the table declares now, not those of the mount', async () => {
+    const key = await hashKey('t1');
+    const f = fixture({ 'user-a': { [key]: { sizing: { b: 100 } } } });
+    const release = f.holdRead('user-a');
+    const pins = ['c'];
+    const view = render(wrap(f, <Probe k="t1" />));
+    view.rerender(wrap(f, <Probe k="t1" left={pins} />));
+
+    act(() => { api.onColumnVisibilityChange({ d: false }); });
+    await act(async () => { release(); });
+    await waitFor(() => expect(f.patches).toHaveLength(1));
+    await waitFor(() => expect(api.groupsReady).toBe(true));
+
+    const expected = { sizing: { b: 100 }, visibility: { d: false }, pinning: { left: ['c'], right: [] }, order: [] };
+    expect(f.accounts['user-a']![key]).toEqual(expected);
+    expect(api.preferences).toEqual(expected);
+  });
+
   it('S2-E4: when the same stored value arrives again, nothing changes and nothing is written', async () => {
     const key = await hashKey('t1');
     const f = fixture({
@@ -484,12 +511,16 @@ describe('useColumnPreferences state × event matrix', () => {
     const release1 = f1.holdRead('user-a');
     const v1 = render(wrap(f1, <Probe k="tA" />));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const handed1 = vi.spyOn(activeController!, 'updateTable');
     act(() => { api.onColumnSizingChange({ a: 240 }); });
+    expect(handed1).not.toHaveBeenCalled();
     act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(handed1).toHaveBeenCalledTimes(1);
     await act(async () => {
       release1();
       await vi.advanceTimersByTimeAsync(400);
     });
+    expect(handed1).toHaveBeenCalledTimes(1);
     expect(f1.patches).toHaveLength(1);
     v1.unmount();
 
@@ -507,9 +538,13 @@ describe('useColumnPreferences state × event matrix', () => {
     const f3 = fixture({ 'user-a': { [keyA]: { sizing: { b: 100 }, visibility: {}, pinning: { left: [], right: [] }, order: [] } } });
     const v3 = render(wrap(f3, <Probe k="tA" />));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const handed3 = vi.spyOn(activeController!, 'setTable');
     act(() => { api.onColumnSizingChange(prev => ({ ...prev, a: 250 })); });
+    expect(handed3).not.toHaveBeenCalled();
     act(() => { window.dispatchEvent(new Event('pagehide')); });
+    expect(handed3).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(handed3).toHaveBeenCalledTimes(1);
     expect(f3.patches).toHaveLength(1);
     v3.unmount();
 

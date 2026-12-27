@@ -187,7 +187,9 @@ type ColumnStore = {
   snapshot: () => PreferenceSlot;
   subscribe: (listener: () => void) => () => void;
   edit: (edit: PreferenceEdit, mode: 'now' | 'later', editsGroups?: boolean) => void;
-  arrive: (stored: JsonValue | undefined, fallback: Preferences) => void;
+  /** The defaults the table declares now; stored settings without pins take theirs from here. */
+  declare: (fallback: Preferences) => void;
+  arrive: (stored: JsonValue | undefined) => void;
   flush: () => void;
   flushNow: () => void;
 };
@@ -201,12 +203,12 @@ function createColumnStore(
   owner: SlotOwner,
   writeKey: string,
   initialValue: Preferences,
-  fallback: Preferences,
+  declared: Preferences,
 ): ColumnStore {
   let slot = openSlot(owner, initialValue);
   let pending: 'now' | 'later' | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
-  let latestFallback = fallback;
+  let fallback = declared;
   const listeners = new Set<() => void>();
 
   const notify = () => {
@@ -229,7 +231,7 @@ function createColumnStore(
     if (owner.controller) {
       if (preReadPatches && owner.controller.updateTable) {
         owner.controller.updateTable(writeKey, current =>
-          applyEdits(sanitize(current as Parameters<typeof sanitize>[0] ?? null, latestFallback), preReadPatches) as unknown as JsonValue);
+          applyEdits(sanitize(current as Parameters<typeof sanitize>[0] ?? null, fallback), preReadPatches) as unknown as JsonValue);
       } else {
         owner.controller.setTable(writeKey, value as unknown as JsonValue);
       }
@@ -256,9 +258,9 @@ function createColumnStore(
       timer = setTimeout(flush, mode === 'later' ? 300 : 0);
       notify();
     },
-    arrive: (stored, nextFallback) => {
-      latestFallback = nextFallback;
-      const adopted = adoptStored(slot, stored, nextFallback);
+    declare: next => { fallback = next; },
+    arrive: stored => {
+      const adopted = adoptStored(slot, stored, fallback);
       if (adopted === slot) return;
       slot = adopted;
       notify();
@@ -313,7 +315,8 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
 
   // Render only shows the adopted value; the store takes it at the commit, so a dropped render changes nothing.
   useLayoutEffect(() => {
-    if (storedReady) store.arrive(storedValue, fallback);
+    store.declare(fallback);
+    if (storedReady) store.arrive(storedValue);
   }, [store, storedReady, storedValue, fallback]);
 
   // Writes follow user changes only (#823): nothing on mount; a column width drag reports every move and is written

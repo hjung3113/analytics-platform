@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { House } from 'lucide-react';
@@ -94,7 +95,11 @@ const tree = (f: ReturnType<typeof fixture>, k: string, show = true) => (
   </I18nProvider>
 );
 
-beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  // WebCrypto answers from a thread that fake timers do not wait for; the same hash at once keeps the timing tests stable.
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_name, data) => new Uint8Array(createHash('sha256').update(data as Uint8Array).digest()).buffer);
+});
 afterEach(() => { vi.useRealTimers(); cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('personal column write before the first read', () => {
