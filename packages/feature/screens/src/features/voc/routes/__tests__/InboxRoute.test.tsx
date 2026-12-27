@@ -191,18 +191,24 @@ function DetailStub({
 // ── Stub VocList to use real component but mock managed-systems query ─────────
 
 // VocList imports useQuery for managed-systems — stub @tanstack/react-query
+const stubQueryClient = {
+  getQueryCache: () => ({ find: () => undefined, findAll: () => [], get: () => undefined, remove: () => undefined }),
+};
 vi.mock('@tanstack/react-query', () => ({
-  // The real useVocListPages imports these two. Its placeholder data is not exercised here.
+  // The real useVocListPages imports these. Its placeholder data is not exercised here.
   hashKey: (key: unknown) => JSON.stringify(key),
+  notifyManager: { batch: <T,>(fn: () => T) => fn() },
+  useQueryClient: () => stubQueryClient,
   useInfiniteQuery: (options: {
     queryKey?: readonly unknown[];
     queryFn?: (context: {
       signal: AbortSignal;
       pageParam: string | undefined;
+      queryKey: readonly unknown[];
     }) => Promise<unknown>;
   }) => {
     if (options.queryKey?.[0] === 'vocs' && options.queryFn) {
-      void options.queryFn({ signal: new AbortController().signal, pageParam: undefined });
+      void options.queryFn({ signal: new AbortController().signal, pageParam: undefined, queryKey: options.queryKey });
     }
     return {
       data: { pages: [{ items: [], page: { has_more: false } }], pageParams: [undefined] },
