@@ -36,7 +36,7 @@ describe('captured donut regressions', () => {
       { id: 'normal', label: 'normal', value: 0, color: 'chart-status-good' },
       { id: 'over', label: 'over', value: 0, color: 'chart-status-critical' },
       { id: 'under', label: 'under', value: 0, color: 'chart-status-warn' },
-      { id: 'unjudgeable', label: 'unjudgeable', value: 0, color: 'chart-series-4' },
+      { id: 'unjudgeable', label: 'unjudgeable', value: 0, color: 'accent-neutral' },
     ]);
   });
 });
