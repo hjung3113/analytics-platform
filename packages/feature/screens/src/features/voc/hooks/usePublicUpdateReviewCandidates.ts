@@ -13,7 +13,7 @@ import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-rea
 
 export function usePublicUpdateReviewCandidates(vocId: string, enabled: boolean) {
   const normalizedId = normalizeVocId(vocId);
-  return useQuery<ListPublicUpdateReviewCandidatesResponse, ApiError>({
+  return useQuery<ListPublicUpdateReviewCandidatesResponse>({
     queryKey: ['voc-public-update-candidates', normalizedId],
     queryFn: async ({ signal }) => {
       const response = await apiClient<ListPublicUpdateReviewCandidatesResponse>(
