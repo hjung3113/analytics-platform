@@ -19,7 +19,7 @@ import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
-import { dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
@@ -477,14 +477,26 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   };
 
-  const scrollingPress = useRef<HTMLElement | null>(null);
+  const tabPress = useRef<{ pointerId: number; panelId: string; activateOnClick: boolean } | null>(null);
   const deferredActivation = useRef<number | undefined>(undefined);
   const cancelActivation = useCallback(() => {
     if (deferredActivation.current !== undefined) cancelAnimationFrame(deferredActivation.current);
     deferredActivation.current = undefined;
-    scrollingPress.current = null;
+    tabPress.current = null;
   }, []);
-  useLayoutEffect(() => cancelActivation, [cancelActivation, props.layoutScope, props.gestureScope]);
+  useLayoutEffect(() => {
+    const win = container.current?.ownerDocument.defaultView;
+    const cancel = (event: PointerEvent) => {
+      if (event.pointerId === tabPress.current?.pointerId) cancelActivation();
+    };
+    win?.addEventListener('pointercancel', cancel, true);
+    win?.addEventListener('blur', cancelActivation);
+    return () => {
+      win?.removeEventListener('pointercancel', cancel, true);
+      win?.removeEventListener('blur', cancelActivation);
+      cancelActivation();
+    };
+  }, [cancelActivation, failed, props.layoutScope, props.scrollScope, props.gestureScope]);
   if (failed) {
     return <div role="region" aria-label={label} data-dock-layout="error" className="h-full w-full">
       <StateMessage tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
@@ -499,33 +511,42 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onClickCapture={event => {
       const root = event.currentTarget;
-      const pending = scrollingPress.current;
-      scrollingPress.current = null;
-      const tab = dockTabChoice(event.target, root) ?? (pending?.parentElement === event.target
-        && pending.contains(root.ownerDocument.elementFromPoint(event.clientX, event.clientY)) ? pending : null);
-      const id = tab?.dataset.tabPanelId;
-      if (id && tab === pending && event.detail > 0) {
-        flushSync(() => activate(id));
+      const tab = dockTabChoice(event.target, root);
+      if (event.detail === 0) {
+        if (tab) revealDockGroup(tab);
+        return;
       }
-      if (tab) revealDockGroup(tab);
-      if (!pointerMove || event.detail === 0) return;
-      const { pointerType } = event.nativeEvent as PointerEvent;
-      if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });
+      const press = tabPress.current;
+      const click = event.nativeEvent as PointerEvent;
+      if (!press || click.pointerId !== press.pointerId
+        || !(event.target instanceof Element) || event.target.closest('[data-dock-layout]') !== root) return;
+      tabPress.current = null;
+      const pressedTab = dockTabById(root, press.panelId);
+      const releasedTab = tab ?? (pressedTab?.parentElement === event.target
+        ? dockTabChoice(root.ownerDocument.elementFromPoint(event.clientX, event.clientY), root) : null);
+      if (!pressedTab || releasedTab?.dataset.tabPanelId !== press.panelId) return;
+      if (press.activateOnClick) flushSync(() => activate(press.panelId));
+      const current = dockTabById(root, press.panelId);
+      if (current) revealDockGroup(current);
+      const { pointerType } = click;
+      if (pointerMove && (pointerType === 'touch' || pointerType === 'pen')) current?.focus({ preventScroll: true });
     }}
     onDragStartCapture={event => {
-      cancelActivation();
-      if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
+      const root = event.currentTarget;
+      const press = tabPress.current;
+      if (press?.activateOnClick && dockTabChoice(event.target, root)?.dataset.tabPanelId === press.panelId) cancelActivation();
+      if (pointerMove && movableDockTab(event.target, root)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
       const root = event.currentTarget;
-      cancelActivation();
+      if (tabPress.current?.pointerId === event.pointerId) cancelActivation();
       const tab = dockTabChoice(event.target, root);
       const id = tab?.dataset.tabPanelId;
       if (!tab || !id || !canStartPointerPress(event, root)) return;
       const mouse = event.pointerType === 'mouse';
       const scroller = tab.closest('[data-dock-scrolls]');
       const activateOnClick = mouse && scroller?.closest('[data-dock-layout]') === root;
-      if (activateOnClick) scrollingPress.current = tab;
+      tabPress.current ??= { pointerId: event.pointerId, panelId: id, activateOnClick };
       let activated = false;
       const claimed = pressMove.current?.(event.nativeEvent, nativeEvent => {
         // Reconcile selection and the outside press before the gesture reads the live tab and grid.
@@ -559,7 +580,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onEdit={editDock} onTabSelect={activate} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={narrow ? null : reveal} />
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} layoutScope={props.layoutScope} scrollScope={props.scrollScope} gestureScope={props.gestureScope} reveal={reveal} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

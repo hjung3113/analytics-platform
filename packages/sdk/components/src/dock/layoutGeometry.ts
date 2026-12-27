@@ -183,6 +183,13 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
 
 export type DockScrollPosition = { left: number; top: number };
 
+export function sameLiveDockLine(before: string, after: string): boolean {
+  if (before === after) return true;
+  const [oldKey, oldPanels] = JSON.parse(before) as [string, string[]];
+  const [key, panels] = JSON.parse(after) as [string, string[]];
+  return oldKey === key && panels.some(id => oldPanels.includes(id));
+}
+
 export type MeasureDockOptions = {
   scrollbarHeight?: number;
   scrollbarWidth?: number;
@@ -200,7 +207,11 @@ export function measureDock(rows: RowGeometry[], { width, height }: Dimensions, 
     scroll: (split, box, minTotal) => {
       if (minTotal <= box.width) return null;
       const height = Math.max(0, box.height - scrollbarHeight);
-      const position = split.line === undefined ? undefined : options?.lineScroll?.get(split.line);
+      const identity = split.line;
+      const positions = options?.lineScroll;
+      const position = identity !== undefined && positions
+        ? positions.get(identity) ?? [...positions].find(([old]) => sameLiveDockLine(old, identity))?.[1]
+        : undefined;
       const left = position?.left ?? options?.scrollLeft?.get(split.key) ?? 0;
       const top = position?.top ?? 0;
       const overflow = scrollbarWidth > 0 || top > 0 ? contentExtent(split, 'height', height) - height : 0;

@@ -44,7 +44,6 @@ type Settings = {
   rowGeneration: string;
   enabled: boolean;
   size: RefObject<Box | null>;
-  scrollbarHeight?: RefObject<number>;
   geometry: ReturnType<typeof dockGeometry>;
   addressLayout: Layout;
   rows?: DockRows;
@@ -290,6 +289,7 @@ export function useDockSash(settings: Settings) {
     }
     record.descriptor = resolved;
 
+    const line = source.closest<HTMLElement>('[data-dock-split][data-dock-scrolls]');
     const adapter = resolved.kind === 'split'
       ? bindSplitGesture({
         root,
@@ -297,7 +297,7 @@ export function useDockSash(settings: Settings) {
         descriptor: resolved,
         origin: press,
         dimensions: postFocus.size.current ?? root.getBoundingClientRect(),
-        scrollbarHeight: postFocus.scrollbarHeight?.current,
+        scrollbarHeight: line && root.contains(line) ? line.offsetHeight - line.clientHeight : undefined,
         geometry: postFocus.geometry,
         generation: postFocus.generation,
         revision: splitRevRef.current,

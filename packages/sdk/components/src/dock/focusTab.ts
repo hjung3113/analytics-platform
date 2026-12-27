@@ -1,11 +1,5 @@
-import { dockTabById } from './dockMoveGeometry';
 import { alignUnderChrome, revealDockGroup, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
-
-export function revealDockPanel(root: HTMLElement, panelId: string): void {
-  const tab = dockTabById(root, panelId);
-  if (tab) revealDockGroup(tab);
-}
 
 /** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`), and any horizontally scrolling dock line reveals its group. */
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {

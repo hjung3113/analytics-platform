@@ -1,9 +1,7 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
-import { revealDockPanel } from './focusTab';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
 import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
@@ -602,8 +600,7 @@ export function useDockMove(options: Options) {
         const velocity = performance.now() - sampledAt > 80 ? STILL : speed;
         clear();
         // Commit before animating: the live chart observes the committed size at release.
-        flushSync(() => live.current.onDrop(preview.edit));
-        revealDockPanel(root, id);
+        live.current.onDrop(preview.edit);
         if (boxes) transition(boxes, tabPickup, velocity, { afterDrop: true });
         return undefined;
       },

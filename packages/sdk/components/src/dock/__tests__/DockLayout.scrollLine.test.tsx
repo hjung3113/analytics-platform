@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -8,7 +8,7 @@ import { DockLayoutBase } from '../DockLayout';
 import { dockGeometry, drawDock, drawnLayout, measureDock } from '../layoutGeometry';
 import { moveTarget } from '../dockMoveGeometry';
 import { revealDockGroup } from '../../visibleArea';
-import { hasPressedPointer } from '../../workspace/pointerOwner';
+import { hasPressedPointer, holdPointer } from '../../workspace/pointerOwner';
 import { programmaticFocus } from '../programmaticFocus';
 import { column, fitFixture, group, installResizeObserver, mountDock, row, stackFixture } from './harness';
 
@@ -457,10 +457,14 @@ describe('revealDockGroup horizontal reveal', () => {
   });
 });
 
-function mousePress(target: HTMLElement, type = 'pointerdown') {
-  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true }), {
-    pointerId: 13, pointerType: 'mouse', isPrimary: true,
+function contact(target: HTMLElement | Window, type: string, pointerId = 13, pointerType = 'mouse', buttons = 0) {
+  fireEvent(target, Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, buttons, detail: type === 'click' ? 1 : 0 }), {
+    pointerId, pointerType, isPrimary: true,
   }));
+}
+
+function mousePress(target: HTMLElement, type = 'pointerdown') {
+  contact(target, type, 13, 'mouse', type === 'pointerdown' ? 1 : 0);
 }
 
 function mockScrollLine(scroller: HTMLElement) {
@@ -478,6 +482,110 @@ function mockScrollLine(scroller: HTMLElement) {
 
 describe('scrolling dock interactions', () => {
   const twoGroups = row([30, 70], group(['a']), group(['b', 'c']));
+  const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => null }));
+  const minimum = { width: 220, height: 150 };
+
+  it('reveals a cold request after the first measurement in StrictMode', async () => {
+    const late = installResizeObserver({ deferred: true });
+    try {
+      const view = render(<StrictMode><I18nProvider>
+        <DockLayoutBase panels={panels} layout={fitFixture(twoGroups)} reveal={{ panelId: 'b', seq: 1 }}
+          label="배치" separatorLabel={() => '경계'} onEdit={() => {}} minPanelSize={minimum} />
+      </I18nProvider></StrictMode>);
+      await screen.findAllByRole('tab');
+      const line = view.container.querySelector<HTMLElement>('[data-dock-line]')!;
+      mockScrollLine(line);
+      expect(line).not.toHaveAttribute('data-dock-scrolls');
+      late.resize(306, 400);
+      expect(line).toHaveAttribute('data-dock-scrolls');
+      expect(line.scrollLeft).toBe(238);
+    } finally { late.restore(); }
+  });
+
+  it.each([false, true])('waits for the restored line to be measured (new request: %s)', async requested => {
+    const layout = fitFixture(twoGroups);
+    const dock = (maximizedPanelId: string | null, request = false, width = 220) => <I18nProvider>
+      <DockLayoutBase panels={panels} layout={layout} maximizedPanelId={maximizedPanelId}
+        reveal={request ? { panelId: 'b', seq: 1 } : null} label="배치" separatorLabel={() => '경계'} onEdit={() => {}} minPanelSize={{ ...minimum, width }} />
+    </I18nProvider>;
+    const view = render(dock(null));
+    await screen.findAllByRole('tab');
+    observer.resize(400, 400);
+    const line = view.container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    const root = line.closest<HTMLElement>('[data-dock-layout]')!;
+    mockScrollLine(line);
+    line.scrollLeft = 120;
+    fireEvent.scroll(line);
+    view.rerender(dock('a'));
+    line.scrollLeft = 0;
+    Object.defineProperty(root, 'clientWidth', { value: 306 });
+    view.rerender(dock(null, requested, 180));
+    expect(line).not.toHaveAttribute('data-dock-scrolls');
+    observer.resize(306, 400);
+    expect(line).toHaveAttribute('data-dock-scrolls');
+    expect(line.scrollLeft).toBe(requested ? 238 : 120);
+  });
+
+  it.each(['another contact', 'a rebuilt group'])('keeps the tab press through %s', async change => {
+    const { calls, controls } = mountDock({ layout: twoGroups, ids: ['a', 'b', 'c', 'd'], props: { minPanelSize: minimum },
+      inner: id => id === 'a' ? <button type="button">다른 동작</button> : null,
+    });
+    const from = await screen.findByRole('tab', { name: '패널 c' });
+    observer.resize(306, 400);
+    mousePress(from);
+    if (change === 'another contact') {
+      const action = screen.getByRole('button', { name: '다른 동작' });
+      contact(action, 'pointerdown', 42, 'touch', 1);
+      contact(action, 'pointerup', 42, 'touch');
+      contact(action, 'click', 42, 'touch');
+    } else {
+      controls.setLayout(row([30, 70], group(['a']), group(['b', 'c', 'd'])));
+    }
+    const to = screen.getByRole('tab', { name: '패널 c' });
+    mousePress(to, 'pointerup');
+    contact(to, 'click');
+    expect(calls.activate).toEqual(['c']);
+  });
+
+  it('keeps the right group in view when its active tab is hidden', async () => {
+    const { container, controls } = mountDock({
+      layout: row([30, 70], group(['a']), group(['b', 'c'], 'c')), props: { minPanelSize: minimum },
+    });
+    await screen.findByRole('tab', { name: '패널 c', selected: true });
+    observer.resize(306, 400);
+    controls.setTitleSuffix(' 갱신');
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    line.scrollLeft = 238;
+    fireEvent.scroll(line);
+    controls.setLayout(row([30, 70], group(['a']), group(['b'])));
+    expect(screen.getByRole('tab', { name: '패널 b 갱신', selected: true })).toBeVisible();
+    expect(container.querySelector<HTMLElement>('[data-dock-scrolls]')?.scrollLeft).toBe(238);
+  });
+
+  it('refreshes nested separator limits after the horizontal scrollbar changes size', async () => {
+    let thickness = 12;
+    const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!.get!;
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-dock-scrollbar-probe')) return 50;
+      if (this.hasAttribute('data-dock-scrolls')) return 400;
+      return offsetHeight.call(this);
+    });
+    const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')!.get!;
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      if (this.hasAttribute('data-dock-scrollbar-probe')) return 50 - thickness;
+      if (this.hasAttribute('data-dock-scrolls')) return 400 - thickness;
+      return clientHeight.call(this);
+    });
+    mountDock({ layout: row([30, 70], group(['a']), column([50, 50], group(['b']), group(['c']))), props: { minPanelSize: minimum } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+    const separator = screen.getByRole('separator', { name: 'column:b|c' });
+    const before = Number(separator.getAttribute('aria-valuemax'));
+    thickness = 32;
+    observer.resize(305, 400);
+    expect(Number(separator.getAttribute('aria-valuemax'))).toBeLessThan(before);
+  });
 
   it.each([306, 800])('activates a mouse tab at the expected time at %ipx', async width => {
     const { calls } = mountDock({ layout: twoGroups, props: { minPanelSize: { width: 220, height: 150 } } });
@@ -486,7 +594,7 @@ describe('scrolling dock interactions', () => {
     mousePress(tab);
     expect(calls.activate).toEqual(width === 306 ? [] : ['c']);
     mousePress(tab, 'pointerup');
-    fireEvent.click(tab, { detail: 1 });
+    contact(tab, 'click');
     expect(calls.activate).toEqual(['c']);
   });
 
@@ -563,6 +671,35 @@ describe('scrolling dock interactions', () => {
     expect(split.scrollLeft).toBe(238);
   });
 
+  it.each([false, true])('reveals only a committed drop after a second contact ends (accepted: %s)', async accepted => {
+    const before = stackFixture(row([30, 70], group(['a']), group(['b', 'c'], 'c')));
+    const after = stackFixture(row([30, 70], group(['a', 'c'], 'c'), group(['b'])));
+    const dropped = vi.fn();
+    function Stack() {
+      const [layout, setLayout] = useState(before);
+      return <DockLayoutBase panels={panels} layout={layout} label="배치" separatorLabel={() => '경계'} minPanelSize={minimum}
+        rows={{ heights: [400], minimums: [150], maximum: 600 }}
+        onEdit={edit => { if (edit.kind === 'drop') { dropped(edit); if (accepted) setLayout(after); } }} />;
+    }
+    const view = render(<I18nProvider><Stack /></I18nProvider>);
+    const from = await screen.findByRole('tab', { name: 'c' });
+    observer.resize(306, 400);
+    const line = view.container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    // The source is clipped in the refused case. The accepted move needs a scroll from the other end.
+    line.scrollLeft = accepted ? 238 : 0;
+    const target = screen.getByRole('tab', { name: 'a' });
+    mousePress(from);
+    fireEvent.dragStart(from);
+    mousePress(from, 'pointercancel');
+    if (accepted) contact(line, 'pointerdown', 42, 'touch', 1);
+    fireEvent.drop(target);
+    expect(dropped).toHaveBeenCalledWith(expect.objectContaining({ panels: ['c'], target: { panelId: 'a', position: 'center' } }));
+    expect(line.scrollLeft).toBe(accepted ? 238 : 0);
+    contact(window, 'pointerup', 42, 'touch');
+    expect(line.scrollLeft).toBe(0);
+  });
+
   it('does not restore a saved position to a different line at the same path', async () => {
     const { container, controls } = mountDock({ layout: twoGroups, ids: ['a', 'b', 'c', 'd'], props: { minPanelSize: { width: 220, height: 150 } } });
     await screen.findAllByRole('tab');
@@ -577,7 +714,7 @@ describe('scrolling dock interactions', () => {
     expect(split.scrollLeft).toBe(0);
   });
 
-  it.each(['lostpointercapture', 'layoutScope', 'gestureScope'] as const)('releases the dock press on %s and keeps asynchronous reveal still during the press', async end => {
+  it.each(['buttonless move', 'primary replacement', 'layoutScope', 'gestureScope'] as const)('recovers a press on %s and keeps asynchronous reveal still during the press', async end => {
     const panels = ['a', 'b', 'c'].map(id => ({ id, title: id, render: () => null }));
     const layout = fitFixture(twoGroups);
     const scope = {};
@@ -595,7 +732,19 @@ describe('scrolling dock interactions', () => {
     mousePress(tab);
     revealDockGroup(tab);
     const held = split.scrollLeft;
-    if (end === 'lostpointercapture') mousePress(tab, end);
+    if (end === 'buttonless move' || end === 'primary replacement') {
+      const root = split.closest<HTMLElement>('[data-dock-layout]')!;
+      const release = end === 'buttonless move' ? holdPointer(root) : undefined;
+      contact(tab, 'lostpointercapture', 13, 'mouse', 1);
+      release?.();
+      revealDockGroup(tab);
+      expect(split.scrollLeft).toBe(0);
+      if (end === 'buttonless move') contact(window, 'pointermove');
+      else {
+        contact(tab, 'pointerdown', 14, 'mouse', 1);
+        contact(window, 'pointerup', 14);
+      }
+    }
     else {
       if (end === 'layoutScope') split.scrollLeft = 120;
       view.rerender(dock(true));
@@ -632,6 +781,22 @@ describe('scrolling dock interactions', () => {
     mockScrollLine(split);
     fireEvent.click(button);
     expect(split.scrollLeft).toBe(0);
+  });
+
+  it('ignores a release click retargeted from an embedded action to its tab', async () => {
+    const { calls, container } = mountDock({ layout: twoGroups, props: {
+      minPanelSize: minimum, renderTab: id => id === 'c' ? <button type="button">패널 닫기</button> : null,
+    } });
+    const button = await screen.findByRole('button', { name: '패널 닫기' });
+    observer.resize(306, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    const tab = button.closest<HTMLElement>('[role="tab"]')!;
+    mousePress(button);
+    mousePress(tab, 'pointerup');
+    contact(tab, 'click');
+    expect(calls.activate).toEqual([]);
+    expect(line.scrollLeft).toBe(0);
   });
 
   it('aligns the clipped left edge of an oversized group only on explicit reveal', () => {
