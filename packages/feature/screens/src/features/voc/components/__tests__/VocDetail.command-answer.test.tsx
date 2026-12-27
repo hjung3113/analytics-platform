@@ -1,5 +1,6 @@
 // The validated `voc` returned by a conversation command is followed as a detail answer (#4893),
-// including when the follow-up detail re-read fails.
+// including when the follow-up detail re-read fails, only when the detail is unchanged since the
+// send and, for a full answer, no conversation check is running.
 import type { ConversationEntry, VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -1174,11 +1175,14 @@ describe('conversation command answer updates the VOC detail and lists like a de
       expect(screen.getByText('기존 공개 안내')).toBeInTheDocument();
       expect(screen.getByText('첫 번째 공개 답변')).toBeInTheDocument();
 
-      // Check internal timeline: existing entry is never lost; when second arrived first, it is not overwritten by the first answer.
+      // Check internal timeline: existing entry is never lost; when second arrived first, it is not overwritten by the first answer,
+      // and when first arrived first, the skipped second answer stays out until retry.
       selectTimelineTab('내부');
       expect(screen.getByText('기존 내부 메모')).toBeInTheDocument();
       if (order === 'second-then-first') {
         expect(screen.getByText('두 번째 내부 메모')).toBeInTheDocument();
+      } else {
+        expect(screen.queryByText('두 번째 내부 메모')).not.toBeInTheDocument();
       }
 
       // After retry succeeds, both entries show.

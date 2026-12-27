@@ -27,8 +27,10 @@ export interface VocConversationMutationArgs<
 /**
  * Shared mutation wrapper for VOC conversation commands (Public Update, Internal Comment,
  * Reporter Reply). Captures the cached detail at send time and applies the command's validated
- * `voc` answer to `['voc', id]` before any follow-up re-read, batched with caller settlement so
- * drafts settle before a summary replaces the panel and unmounted composers still update the cache.
+ * `voc` answer to `['voc', id]` before any follow-up re-read only when the detail is unchanged
+ * since the send and, for a full answer, no conversation check is running, batched with caller
+ * settlement so drafts settle before a summary replaces the panel and unmounted composers still
+ * update the cache.
  */
 export function useVocConversationMutation<
   TData extends { voc: VocDetailResult },
