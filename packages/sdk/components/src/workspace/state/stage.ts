@@ -8,7 +8,7 @@ import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
-import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, samePanels, sharedDeclaration, unsizeSharedRows } from './rows';
+import { allocateStackRows, applyRowMinimums, automaticRows, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, samePanels, sharedDeclaration, unsizeSharedRows } from './rows';
 import { alreadyShown, carryRaised, carryWhole, heldBy, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
@@ -434,13 +434,16 @@ export function reconcileStage(
   }
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
+  const finalLayout = splits.reduce(
+    (current, [id, split]) => insert(current, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout,
+    layout,
+  );
   const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
-  const shares = priorWaits.length && origin === 'live' && !edited
-    ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
-  // A restored wait with no preset share still takes its ordinary fallback at measurement.
-  const restoredWaits = (origin === 'live' && !edited && (layout === state.layout || (!!spec.awayIds && alreadyShown(layout, state.layout))))
-    || (origin === 'opened' && layout === state.layout);
-  const waits = ({ node }: StackRow) => (restoredWaits || shares !== undefined) && priorWaits.some(old => samePanels(old.node, node));
+  const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout: finalLayout }, spec)
+    ? presetEnteringWeights({ ...state, layout: finalLayout }, spec) : undefined;
+  const finalNode = (row: StackRow) => finalLayout.mode === 'stack' && layout.mode === 'stack'
+    ? (finalLayout.rows[layout.rows.indexOf(row)]?.node ?? row.node) : row.node;
+  const waits = (row: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, finalNode(row)));
   const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
   const unanswered = layout;
   layout = sized.layout;

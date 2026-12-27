@@ -306,7 +306,7 @@ export function allocateStackRows(
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
-  const answers = viewport !== null || origin === 'live' || origin === 'opened';
+  const answers = viewport !== null || origin !== 'entry';
   const automatic = automaticRows(state, spec);
   const waitsForShare = typeof waiting === 'function' ? waiting : () => waiting;
   const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(state, spec) : undefined);
@@ -325,7 +325,7 @@ export function allocateStackRows(
       if ((origin === 'stored' || origin === 'opened') && sharedHeight !== undefined) height = sharedHeight;
       else if (!answers || automatic) return row;
       else {
-        const waits = waitsForShare(row);
+        const waits = weights !== undefined && waitsForShare(row);
         height = sharedHeight ?? asked ?? (entering || waits ? allocations[index] : undefined) ?? (unmeasured && waits ? undefined : NEW_ROW_HEIGHT);
       }
       if (height === undefined) return row;
