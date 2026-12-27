@@ -282,10 +282,10 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     }
   }
 
-  // One guard at the list boundary: while the detail is deciding, the still-mounted list acts on nothing
-  // (paging, retry, disclosures, links, portalled table copy and selection copy).
-  private readonly blockWhileHeld = (event: React.SyntheticEvent): void => {
-    if (!this.props.query?.isHeld?.()) return;
+  // One guard at the list boundary: while the record is not readable (detail deciding, summary, refused, or dropped),
+  // the still-mounted list acts on nothing (paging, retry, disclosures, links, portalled table copy and selection copy).
+  private readonly blockWhileUnreadable = (event: React.SyntheticEvent): void => {
+    if (this.props.query?.isReadable?.() !== false) return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -442,8 +442,8 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         ref={this.root}
         tabIndex={-1}
         className="flex flex-col outline-hidden"
-        onClickCapture={this.blockWhileHeld}
-        onCopyCapture={this.blockWhileHeld}
+        onClickCapture={this.blockWhileUnreadable}
+        onCopyCapture={this.blockWhileUnreadable}
       >
         {body}
       </div>

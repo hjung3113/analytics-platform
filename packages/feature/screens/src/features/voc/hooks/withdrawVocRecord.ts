@@ -27,6 +27,10 @@ function findVocConversationQueries(client: QueryClient, vocId: string): Query[]
   return client.getQueryCache().findAll({ queryKey: vocConversationPrefixKey(vocId) });
 }
 
+function hasFullVocDetail(data: unknown): data is VocDetailEnvelope {
+  return typeof data === 'object' && data !== null && 'title' in data;
+}
+
 /**
  * Whether this VOC's detail is currently deciding after a conversation refusal.
  * Conversation hooks read this in `enabled` so no conversation read starts during the interval.
@@ -36,15 +40,27 @@ export function isVocRecordDeciding(client: QueryClient, vocId: string): boolean
   return detailQuery !== undefined && deciding.has(detailQuery);
 }
 
+/**
+ * Whether this VOC's conversation list may act on user input.
+ * False while the detail is deciding, or when a cached detail query does not hold a full answer
+ * (summary, refused, dropped, or not yet loaded). True when no detail query exists in the cache,
+ * or when it holds a full answer (including after a transient failed re-read that kept it).
+ */
+export function isVocRecordReadable(client: QueryClient, vocId: string): boolean {
+  const detailQuery = findVocDetailQuery(client, vocId);
+  if (detailQuery === undefined) return true;
+  if (deciding.has(detailQuery)) return false;
+  return hasFullVocDetail(detailQuery.state.data);
+}
+
 function stripDetailConversation(query: Query): void {
   const data = query.state.data;
-  if (typeof data !== 'object' || data === null || !('title' in data)) return;
-  const envelope = data as VocDetailEnvelope;
+  if (!hasFullVocDetail(data)) return;
   query.setState({
     data: {
-      ...envelope,
+      ...data,
       conversation_timeline: [],
-      conversation_page: { ...envelope.conversation_page, has_more: false },
+      conversation_page: { ...data.conversation_page, has_more: false },
     },
     status: 'success',
     error: null,
@@ -114,8 +130,7 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
     const actionType = event.action.type;
     if (actionType !== 'success' && actionType !== 'error' && actionType !== 'setState') return;
     if (actionType === 'success') {
-      const data = detailQuery.state.data;
-      if (typeof data === 'object' && data !== null && 'title' in data) {
+      if (hasFullVocDetail(detailQuery.state.data)) {
         end(false);
         askObservedConversations(client, vocId);
       } else {

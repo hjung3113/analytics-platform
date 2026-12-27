@@ -2108,6 +2108,291 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     }
   });
 
+  it.each(['summary', '404'] as const)(
+    'C3e: ordinary detail re-read answering %s blocks 표 복사 and keeps collapsed block closed before React commits',
+    async (outcome) => {
+      const clipboard = stubClipboard();
+      const rows = [
+        ['항목', '값'],
+        ['행1', '내용1'],
+      ];
+      const tableEntry = entryWithDoc(uid(51), 'internal_comment', tableDoc(rows), '2026-07-22T02:00:00.000Z');
+      const collapsedEntry = entryWithDoc(
+        uid(52),
+        'internal_comment',
+        detailsDoc('접힌 요약', '숨긴 내부 내용'),
+        '2026-07-22T01:00:00.000Z',
+      );
+      const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
+
+      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry, collapsedEntry]));
+      conversationAnswer = (path) =>
+        path.includes('kind=internal_comment')
+          ? json({ items: [tableEntry, collapsedEntry], page: { has_more: false } })
+          : json({ items: [], page: { has_more: false } });
+
+      let unsub: (() => void) | undefined;
+      try {
+        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+        fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+        fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+
+        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
+        const summary = await screen.findByText('접힌 요약');
+        const details = summary.closest('details') as HTMLDetailsElement;
+        expect(details).not.toBeNull();
+        expect(details.open).toBe(false);
+        await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+        const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+        expect(detailQuery).toBeDefined();
+
+        detailAnswer = () =>
+          outcome === '404'
+            ? json({ code: 'not_found.record', message: 'gone' }, 404)
+            : json(summaryEnvelope(VOC_1));
+
+        let actedBeforeCommit = false;
+        let decidingAtAction = true;
+        let connectedAtAction = false;
+        let openRightAfterClick = true;
+        unsub = client.getQueryCache().subscribe((event) => {
+          if (actedBeforeCommit || event.type !== 'updated' || event.query !== detailQuery) return;
+          const settled =
+            outcome === 'summary'
+              ? event.action.type === 'success' && detailQuery.state.fetchStatus === 'idle'
+              : detailQuery.state.data === undefined;
+          if (!settled) return;
+          actedBeforeCommit = true;
+          decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+          connectedAtAction = copyBtn.isConnected && summary.isConnected;
+          fireEvent.click(copyBtn);
+          fireEvent.click(summary);
+          openRightAfterClick = details.open;
+        });
+
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+        if (outcome === '404') {
+          await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument());
+        } else {
+          await waitFor(() =>
+            expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument(),
+          );
+        }
+
+        expect(actedBeforeCommit).toBe(true);
+        expect(decidingAtAction).toBe(false);
+        expect(connectedAtAction).toBe(true);
+        expect(openRightAfterClick).toBe(false);
+        expect(details.open).toBe(false);
+        expect(clipboard.writeText).not.toHaveBeenCalled();
+      } finally {
+        unsub?.();
+        clipboard.restore();
+      }
+    },
+  );
+
+  it('C3e: conversation refusal followed at once by a summary blocks 표 복사 and keeps collapsed block closed after hold ends before React commits', async () => {
+    const clipboard = stubClipboard();
+    const rows = [
+      ['항목', '값'],
+      ['행1', '내용1'],
+    ];
+    const tableEntry = entryWithDoc(uid(53), 'internal_comment', tableDoc(rows), '2026-07-22T02:00:00.000Z');
+    const collapsedEntry = entryWithDoc(
+      uid(54),
+      'internal_comment',
+      detailsDoc('접힌 요약', '숨긴 내부 내용'),
+      '2026-07-22T01:00:00.000Z',
+    );
+    const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
+
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry, collapsedEntry]));
+    conversationAnswer = (path) =>
+      path.includes('kind=internal_comment')
+        ? json({ items: [tableEntry, collapsedEntry], page: { has_more: false } })
+        : json({ items: [], page: { has_more: false } });
+
+    let unsub: (() => void) | undefined;
+    try {
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+      fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+      fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+
+      const copyBtn = await screen.findByRole('button', { name: '표 복사' });
+      const summary = await screen.findByText('접힌 요약');
+      const details = summary.closest('details') as HTMLDetailsElement;
+      expect(details).not.toBeNull();
+      expect(details.open).toBe(false);
+      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+      const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+      expect(detailQuery).toBeDefined();
+
+      detailAnswer = () => json(summaryEnvelope(VOC_1));
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+      let scheduledAfterSummary = false;
+      let actedAfterHoldEnded = false;
+      let decidingAtAction = true;
+      let connectedAtAction = false;
+      let openRightAfterClick = true;
+      unsub = client.getQueryCache().subscribe((event) => {
+        if (scheduledAfterSummary || event.type !== 'updated' || event.query !== detailQuery) return;
+        if (event.action.type !== 'success' || detailQuery.state.fetchStatus !== 'idle') return;
+        const data = detailQuery.state.data;
+        if (typeof data !== 'object' || data === null || 'title' in data) return;
+        scheduledAfterSummary = true;
+        // Run in a microtask so followDetailDecision's synchronous cache listener has already ended the hold,
+        // while TanStack Query's timer-batched React commit has not yet removed the old list.
+        queueMicrotask(() => {
+          actedAfterHoldEnded = true;
+          decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+          connectedAtAction = copyBtn.isConnected && summary.isConnected;
+          fireEvent.click(copyBtn);
+          fireEvent.click(summary);
+          openRightAfterClick = details.open;
+        });
+      });
+
+      await client.refetchQueries({ queryKey });
+      await waitFor(() =>
+        expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument(),
+      );
+
+      expect(actedAfterHoldEnded).toBe(true);
+      expect(decidingAtAction).toBe(false);
+      expect(connectedAtAction).toBe(true);
+      expect(openRightAfterClick).toBe(false);
+      expect(details.open).toBe(false);
+      expect(clipboard.writeText).not.toHaveBeenCalled();
+    } finally {
+      unsub?.();
+      clipboard.restore();
+    }
+  });
+
+  it('C3e: owned reporter list on a detail 404 shows no older entry when 이전 항목 더보기 is clicked before React commits', async () => {
+    const newestAnswer = entry(uid(55), 'public_update', '최신 담당자 답변', '2026-07-22T03:00:00.000Z');
+    const olderReply = entry(uid(56), 'reporter_reply', '이전 신고자 대화', '2026-07-22T01:00:00.000Z');
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [newestAnswer, olderReply]));
+    conversationAnswer = () => json({ items: [newestAnswer, olderReply], page: { has_more: false } });
+
+    const { container } = mount(<ReporterVocDetail vocId={VOC_1} />);
+
+    const loadMoreBtn = await screen.findByRole('button', { name: '이전 항목 더보기' });
+    expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
+    expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
+    await waitFor(() => expect(conversationRequests).toBeGreaterThanOrEqual(1));
+
+    const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+    expect(detailQuery).toBeDefined();
+
+    detailAnswer = () => json({ code: 'not_found.record', message: 'gone' }, 404);
+
+    let olderAppearedInDom = false;
+    const observer = new MutationObserver(() => {
+      if (container.textContent?.includes('이전 신고자 대화')) {
+        olderAppearedInDom = true;
+      }
+    });
+    observer.observe(container, { childList: true, subtree: true, characterData: true });
+
+    let actedBeforeCommit = false;
+    let decidingAtAction = true;
+    let connectedAtAction = false;
+    let olderVisibleRightAfterClick = true;
+    const unsub = client.getQueryCache().subscribe((event) => {
+      if (actedBeforeCommit || event.type !== 'updated' || event.query !== detailQuery) return;
+      if (event.action.type !== 'error' || detailQuery.state.fetchStatus !== 'idle') return;
+      actedBeforeCommit = true;
+      decidingAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+      connectedAtAction = loadMoreBtn.isConnected;
+      fireEvent.click(loadMoreBtn);
+      olderVisibleRightAfterClick = container.textContent?.includes('이전 신고자 대화') ?? false;
+    });
+
+    try {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다')).toBeInTheDocument());
+
+      expect(actedBeforeCommit).toBe(true);
+      expect(decidingAtAction).toBe(false);
+      expect(connectedAtAction).toBe(true);
+      expect(olderVisibleRightAfterClick).toBe(false);
+      expect(olderAppearedInDom).toBe(false);
+      expect(screen.queryByText('이전 신고자 대화')).not.toBeInTheDocument();
+    } finally {
+      unsub();
+      observer.disconnect();
+    }
+  });
+
+  it.each(['503', 'full'] as const)(
+    'C3e guard: detail re-read answering %s keeps 표 복사 and collapsed block working',
+    async (outcome) => {
+      const clipboard = stubClipboard();
+      const rows = [
+        ['항목', '값'],
+        ['행1', '내용1'],
+      ];
+      const tableEntry = entryWithDoc(uid(57), 'internal_comment', tableDoc(rows), '2026-07-22T02:00:00.000Z');
+      const collapsedEntry = entryWithDoc(
+        uid(58),
+        'internal_comment',
+        detailsDoc('접힌 요약', '숨긴 내부 내용'),
+        '2026-07-22T01:00:00.000Z',
+      );
+      const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
+
+      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry, collapsedEntry]));
+      conversationAnswer = (path) =>
+        path.includes('kind=internal_comment')
+          ? json({ items: [tableEntry, collapsedEntry], page: { has_more: false } })
+          : json({ items: [], page: { has_more: false } });
+
+      try {
+        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+        fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+        fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+
+        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
+        const summary = await screen.findByText('접힌 요약');
+        const details = summary.closest('details') as HTMLDetailsElement;
+        expect(details).not.toBeNull();
+        expect(details.open).toBe(false);
+        await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+        detailAnswer = () =>
+          outcome === '503'
+            ? json({ code: 'service.unavailable', message: 'busy' }, 503)
+            : json(detailEnvelope(VOC_1, '첫 번째 VOC (재조회)', [tableEntry, collapsedEntry]));
+
+        await act(async () => {
+          await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+        });
+
+        const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+        expect(detailQuery?.state.status).toBe(outcome === '503' ? 'error' : 'success');
+        expect(detailQuery?.state.data).toBeDefined();
+
+        await act(async () => {
+          fireEvent.click(copyBtn);
+          fireEvent.click(summary);
+        });
+
+        expect(clipboard.writeText).toHaveBeenCalledWith('항목\t값\n행1\t내용1');
+        expect(details.open).toBe(true);
+      } finally {
+        clipboard.restore();
+      }
+    },
+  );
+
   it('C3b: conversation data that slipped into cache during hold is cleared on a 503 decision end', async () => {
     const view = await openAndWaitReady();
 
