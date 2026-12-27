@@ -58,16 +58,22 @@ export function sharedDeclaration(node: FreeNode, declarations: readonly SharedR
   return ids.length ? declarations.find(({ panels }) => ids.every((id) => panels.includes(id))) : undefined;
 }
 
-/** The shared row of `node`, also with panels that the menu splits into it. Those are no members, but the row keeps its remembered height. */
+/** The shared row `node` is, also with panels that were split into it: from a member that stands in it, or from one of those. They are no members, but the row keeps its remembered height. */
 function sharedWithSplits(node: FreeNode, spec: WorkspaceSpec): SharedRow | undefined {
   const members = rowMemberIds(node);
-  /** Whether `id` is one of `panels` or was split from one, also through other splits. */
-  const comesFrom = (id: string, panels: readonly string[], passed: readonly string[] = []): boolean => {
-    if (panels.includes(id)) return true;
-    const split = spec.panelSplits?.[id];
-    return !!split && 'before' in split && !passed.includes(id) && comesFrom(split.before, panels, [...passed, id]);
-  };
-  return spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every(id => comesFrom(id, panels)));
+  return spec.sharedRows?.find(({ panels }) => {
+    const held = new Set(members.filter(id => panels.includes(id)));
+    if (!held.size) return false;
+    // Each pass adds the panels split from those already found.
+    for (let size = 0; size !== held.size;) {
+      size = held.size;
+      for (const id of members) {
+        const split = spec.panelSplits?.[id];
+        if (split && 'before' in split && held.has(split.before)) held.add(id);
+      }
+    }
+    return held.size === members.length;
+  });
 }
 
 export function clampRow(px: number, node: FreeNode, ctx: Ctx): number {
@@ -174,7 +180,12 @@ export function automaticRows(state: WorkspaceState, spec: WorkspaceSpec): boole
   if (!first || rest.length || first.px !== undefined || rowPreferred(first.node, spec) !== undefined) return false;
   if (!companion) return true;
   if (companion.px !== undefined) return false;
-  const shared = sharedWithSplits(companion.node, spec);
+  const members = rowMemberIds(companion.node);
+  const shared = spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every((id) => {
+    if (panels.includes(id)) return true;
+    const split = spec.panelSplits?.[id];
+    return split && 'before' in split && panels.includes(split.before);
+  })) ?? sharedWithSplits(companion.node, spec);
   if (shared) return state.sharedRows?.[shared.id]?.height === undefined;
   const [id, ...others] = rowMemberIds(companion.node);
   return id !== undefined && others.length === 0 && (spec.below?.includes(id) ?? false);
@@ -325,8 +336,8 @@ export function allocateStackRows(
   const answersOf = new Map<string, number>();
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
-    const holder = sharedWithSplits(row.node, spec);
-    const sharedHeight = holder && panelOrder(row.node).some(id => holder.panels.includes(id)) ? state.sharedRows?.[holder.id]?.height : undefined;
+    const remembering = sharedWithSplits(row.node, spec)?.id;
+    const sharedHeight = remembering === undefined ? undefined : state.sharedRows?.[remembering]?.height;
     const asked = rowPreferred(row.node, spec);
     let height = row.px;
     if (height === undefined) {

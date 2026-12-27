@@ -6,7 +6,7 @@ import { MAX_STORED_ROW_PX, layoutWithRowPx } from '../rows';
 import { wholeOf } from '../wholeLayout';
 import { expectedWaitingPx } from './rowHeightLimits';
 import { sameStored } from '../sameState';
-import { openScope, reconcileWorkspaceDeclaration, settleWaitingRows } from '../scope';
+import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleWaitingRows } from '../scope';
 import { serializePreference } from '../storage';
 import type { Command, Ctx, WorkspaceSpec } from '../types';
 import { ctxOf, declare, dispatch, drawnHeights, enter, group, observe, open, rowsIn, specOf, split, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
@@ -1124,6 +1124,29 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX11:
     const declared = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: base.rowMinimum }, { spec, viewport: ctxOf(d, at).viewport });
     const settled = settleWaitingRows(declared, { spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 300 } });
     expect(rowsIn(settled.state.layout).find(({ panels }) => panels.includes('last'))).toMatchObject({ panels: ['last', 'extra', 'peer'], px: 548 });
+  });
+
+  it('a returning shared row has its own memory when a hint of its member names another shared row', () => {
+    const d: Declared = { steps, shown: { low: true }, prefs: {}, minimum: 200, revision: 0 };
+    const opening = openScope(ctxOf(d, 900), record([[upper, 400], [group('low'), 320]], { sharedRows: { later: { height: 548 } } }));
+    const base = specOf({ ...d, shown: { low: true, peer: true, extra: true } });
+    const spec: WorkspaceSpec = { ...base, sharedRows: [{ id: 'earlier', panels: ['low'] }, { id: 'later', panels: ['peer'] }], panelSplits: { peer: { before: 'low', share: 500_000 }, extra: { before: 'peer', share: 500_000 } } };
+    const { state } = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: base.rowMinimum }, { spec, viewport: ctxOf(d, 900).viewport });
+    expect(rowsIn(state.layout).find(({ panels }) => panels.includes('extra'))).toMatchObject({ panels: ['extra', 'peer'], px: 548 });
+  });
+
+  it.each([
+    ['a chain into the upper row leaves the shares of the preset', ['main', 'peer', 'extra'], { last: 'extra', extra: 'peer' }, {}, [645, 215]],
+    ['a chain through an absent panel leaves the rows automatic', ['main', 'peer'], { last: 'bridge', bridge: 'peer' }, { below: ['last'], sharedHeight: 548 }, [undefined, undefined]],
+  ] as const)('%s', (_name, top, hints, { below = [], sharedHeight }: { below?: readonly string[]; sharedHeight?: number }, expected) => {
+    const base = specOf({ steps: false, shown: {}, prefs: {}, minimum: 200, revision: 0 });
+    const spec: WorkspaceSpec = {
+      ...base, panelIds: [...top, 'last'], below: [...below], sharedRows: [{ id: 'details', panels: ['peer'] }], presets: [{ id: 'base', layout: split('column', [3, 1], group(...top), group('last')) }],
+      panelSplits: Object.fromEntries(Object.entries(hints).map(([id, before]) => [id, { before, share: 500_000 }])), ...(steps ? { awayIds: new Set<string>() } : {}),
+    };
+    const opening = openScope({ spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 860 } }, null);
+    const { layout } = applyWorkspaceCommands({ ...opening.state, ...(sharedHeight ? { sharedRows: { details: { height: sharedHeight } } } : {}) }, [{ type: 'preset', id: 'base' }], { spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 860 } });
+    expect(rowsIn(layout).map(({ px }) => px)).toEqual(expected);
   });
 
   it.runIf(steps)('a height that only a past minimum gave does not come back after a tab choice and another step', () => {
