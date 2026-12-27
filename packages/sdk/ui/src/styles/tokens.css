@@ -80,6 +80,8 @@
   --surface-card-elevated: var(--color-graphite);
   /* #2722: horizontal chrome bands on the canvas (page head, Context and query bars, toolbars; `data-canvas-band`) are white. */
   --surface-band: var(--color-graphite);
+  /* The floor under and between two or more screens in one tab; darker than the canvas each screen has as its body (#4523). */
+  --surface-pane-floor: 220 225 231;   /* #dce1e7 */
 
   /* --- Border tokens --- */
   --border-subtle: var(--color-charcoal-grey);
@@ -89,6 +91,7 @@
   --border-card: var(--color-muted-ash);  /* #dce1e7 */
   --border-chrome: 227 231 236;           /* #e3e7ec */
   --border-row: 238 241 245;              /* #eef1f5 */
+  --border-pane: 139 150 167;             /* #8b96a7: the frame of a screen on `surface-pane-floor` and the handle between two (#4523) */
   --border-selected: var(--color-aether-blue);
   /* A border drawn without a colour class (compat.css); the v3 Preflight value (#4639). */
   --border-default-fallback: 229 231 235; /* #e5e7eb */
