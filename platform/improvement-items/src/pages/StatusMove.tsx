@@ -9,7 +9,7 @@ import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-f
 import { useSaveRequest } from './use-save-request';
 type MoveResult = Awaited<ReturnType<ReturnType<typeof useMenuAction<unknown, { version: string }>>['run']>>;
 const MOVE_FIELD_ORDER: readonly MoveFieldKey[] = ['action', 'actionDate', 'effect', 'note', 'compareLink', 'reason'];
-export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: (unconfirmed: boolean) => void }) {
+export function MoveDialog({ item, move, compareLink, sourceRestricted = null, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; sourceRestricted?: boolean | null; onClose: (unconfirmed: boolean) => void }) {
   const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const statusAction = useMenuAction(itemSetStatus), reopenAction = useMenuAction(itemReopen), latest = useMenuFetch(detailEndpoint);
   const { toast } = usePlatform();
@@ -38,14 +38,19 @@ export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow
     el?.focus();
     el?.scrollIntoView({ block: 'center' });
   }, [focusTarget]);
-  const currentComparison = base.actionDate === item.actionDate && JSON.stringify(base.origin) === JSON.stringify(item.origin) ? compareLink : null;
+  // The last answered read decides whether the source may still be linked; a failed or pending read (null) changes nothing.
+  const [restricted, setRestricted] = useState(false);
+  if (sourceRestricted !== null && sourceRestricted !== restricted) setRestricted(sourceRestricted);
+  const [sentComparison, setSentComparison] = useState<string | null>(null);
+  const baseComparison = base.actionDate === item.actionDate && JSON.stringify(base.origin) === JSON.stringify(item.origin) && !base.restricted ? compareLink : null;
+  const sendableComparison = restricted ? null : baseComparison;
   const reopenInput = { itemId: base.id, reason: reason.trim() };
   const moveInput = move === 'reopen' ? null : {
     itemId: base.id,
     status: move,
     ...(['in_progress', 'done'].includes(move) ? { action: action.trim() } : {}),
     ...(move === 'done' ? { actionDate } : {}),
-    ...(move === 'verified' && effect ? { effect: { result: effect, note: note.trim() || null, ...(saveComparison && currentComparison ? { compareLink: currentComparison } : {}) } } : {}),
+    ...(move === 'verified' && effect ? { effect: { result: effect, note: note.trim() || null, ...(saveComparison && sendableComparison ? { compareLink: sendableComparison } : {}) } } : {}),
     ...(move === 'dropped' ? { reason: reason.trim() } : {}),
   };
   const draftKey = JSON.stringify({ move, expectedVersion: base.version, input: moveInput ?? reopenInput });
@@ -62,7 +67,7 @@ export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow
     onRejected: (result, canMoveFocus) => {
       if (result.outcome === 'conflict') { setConflict(true); setFieldErrors({}); fail({ title: c.moveTitle, body: c.conflict }); return; }
       if (result.outcome === 'invalid' && result.fieldErrors.length > 0) {
-        const mapped = mapMoveFieldErrors(move, Boolean(currentComparison), result.fieldErrors, c);
+        const mapped = mapMoveFieldErrors(move, Boolean(sendableComparison), result.fieldErrors, c);
         const hasFieldErrors = Object.values(mapped.fields).some(Boolean);
         setFieldErrors(mapped.fields);
         if (hasFieldErrors && canMoveFocus) focusFirstInvalid(mapped.fields);
@@ -81,8 +86,9 @@ export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow
   const locked = saveRequest.locked || reviewing;
   const { unconfirmed } = saveRequest;
   const legal = move === 'reopen' ? !!REOPEN[base.status] : FORWARD[base.status].includes(move);
+  const shownComparison = saveRequest.locked ? sentComparison : sendableComparison;
   // Unsaved-edit guard (#1388): any field changed from what the dialog opened with (including comparison choice), or an unconfirmed save.
-  const dirty = action !== (item.action ?? '') || actionDate !== (item.actionDate ?? '') || effect !== '' || note !== '' || reason !== '' || (move === 'verified' && Boolean(currentComparison) && saveComparison !== Boolean(compareLink));
+  const dirty = action !== (item.action ?? '') || actionDate !== (item.actionDate ?? '') || effect !== '' || note !== '' || reason !== '' || (move === 'verified' && Boolean(sendableComparison) && saveComparison !== Boolean(compareLink));
   const [discard, setDiscard] = useState(false);
   const [discarded, setDiscarded] = useState(false);
   const unconfirmedClose = useRef(false);
@@ -111,6 +117,7 @@ export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow
       return;
     }
     clear();
+    setSentComparison(sendableComparison);
     const guard = { expectedVersion: base.version };
     const run = () => (moveInput ? statusAction.run(moveInput, guard) : reopenAction.run(reopenInput, guard)) as Promise<MoveResult>;
     saveRequest.send(run, draftKey);
@@ -124,7 +131,7 @@ export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow
         {!legal && <p role="alert">{c.illegalTransition}</p>}
         {['in_progress', 'done'].includes(move) && <FormField id={`${uid}-action`} label={c.requiredAction} error={fieldErrors.action}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" maxLength={2000} value={action} onChange={e => { setAction(e.target.value); clearFieldError('action'); }} />}</FormField>}
         {move === 'done' && <FormField id={`${uid}-date`} label={c.requiredDate} error={fieldErrors.actionDate}>{control => <Input {...control} readOnly={locked} className="read-only:cursor-not-allowed" type="date" value={actionDate} onChange={e => { setDate(e.target.value); clearFieldError('actionDate'); }} />}</FormField>}
-        {move === 'verified' && <><FormField id={`${uid}-effect`} label={c.result} error={fieldErrors.effect}>{control => <Select value={effect} open={effectOpen && !locked} onOpenChange={open => setEffectOpen(open && !locked)} onValueChange={v => { if (!locked) { setEffect(v as Effect); clearFieldError('effect'); } }}><SelectTrigger {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed"><SelectValue placeholder={c.resultPlaceholder} /></SelectTrigger><SelectContent>{Object.entries(c.effects).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>}</FormField><FormField id={`${uid}-note`} label={c.note} error={fieldErrors.note}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" value={note} maxLength={2000} onChange={e => { setNote(e.target.value); clearFieldError('note'); }} />}</FormField>{currentComparison && <FormField id={`${uid}-compare`} label={c.comparisonSave} error={fieldErrors.compareLink}>{control => <Checkbox {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed" checked={saveComparison} onCheckedChange={v => { if (!locked) { setSaveComparison(v === true); clearFieldError('compareLink'); } }} />}</FormField>}</>}
+        {move === 'verified' && <><FormField id={`${uid}-effect`} label={c.result} error={fieldErrors.effect}>{control => <Select value={effect} open={effectOpen && !locked} onOpenChange={open => setEffectOpen(open && !locked)} onValueChange={v => { if (!locked) { setEffect(v as Effect); clearFieldError('effect'); } }}><SelectTrigger {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed"><SelectValue placeholder={c.resultPlaceholder} /></SelectTrigger><SelectContent>{Object.entries(c.effects).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>}</FormField><FormField id={`${uid}-note`} label={c.note} error={fieldErrors.note}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" value={note} maxLength={2000} onChange={e => { setNote(e.target.value); clearFieldError('note'); }} />}</FormField>{shownComparison && <FormField id={`${uid}-compare`} label={c.comparisonSave} error={fieldErrors.compareLink}>{control => <Checkbox {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed" checked={saveComparison} onCheckedChange={v => { if (!locked) { setSaveComparison(v === true); clearFieldError('compareLink'); } }} />}</FormField>}</>}
         {(move === 'dropped' || move === 'reopen') && <FormField id={`${uid}-reason`} label={c.reason} error={fieldErrors.reason}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" value={reason} maxLength={2000} onChange={e => { setReason(e.target.value); clearFieldError('reason'); }} />}</FormField>}
       </div>
       {/* Outside the scrolling fields, right above the buttons, so a failed save stays in view on a low window (#4889). */}

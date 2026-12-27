@@ -143,10 +143,13 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
   const addTarget = () => {
     if (!key.trim() || !name.trim()) { setTargetError(true); return; }
     const added: Target = { kind, externalKey: key.trim(), displayName: name.trim() };
-    setTargets(ts => [...ts.filter(t => targetKey(t) !== targetKey(added)), added]);
+    const existing = targets.find(t => targetKey(t) === targetKey(added));
+    const unchanged = existing !== undefined && existing.displayName === added.displayName;
     setKey('');
     setName('');
     setTargetError(false);
+    if (unchanged) return;
+    setTargets(ts => [...ts.filter(t => targetKey(t) !== targetKey(added)), added]);
     clearTargetError(added);
   };
   const removeTarget = (index: number, event: MouseEvent<HTMLButtonElement>) => {

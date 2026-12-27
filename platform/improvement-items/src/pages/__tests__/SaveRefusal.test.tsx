@@ -833,3 +833,223 @@ describe('W-4889-FIX regressions (C3-C13)', () => {
     expect(alerts[0]!.textContent).toContain('표시된 입력을 수정한 뒤 다시 시도하세요.');
   });
 });
+
+describe('W-4889-FIX2 regressions (R1-R3)', () => {
+  it('R1: keeps the unconfirmed notice with both buttons while detail read is loading or failed, and preserves focus on reload across failed and successful rereads', async () => {
+    let detailReads = 0;
+    let resolvePending!: (v: ApiResponse<ItemRow | null>) => void;
+    const oldItem: ItemRow = { ...baseItem, status: 'open', action: null, version: '1' };
+    const committed: ItemRow = { ...baseItem, status: 'in_progress', action: 'late repair', version: '2' };
+    const failResp: ApiResponse<ItemRow | null> = { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'e' };
+    const menuQuery = vi.fn((r: { endpoint: string }) => {
+      if (r.endpoint !== 'improvement.itemDetail') return Promise.resolve(ok({ rows: [], total: 0 }));
+      detailReads += 1;
+      if (detailReads === 1) return Promise.resolve(ok(oldItem));
+      if (detailReads === 2) return Promise.resolve(failResp);
+      if (detailReads === 3) return new Promise<ApiResponse<ItemRow | null>>(resolve => { resolvePending = resolve; });
+      if (detailReads === 4) return Promise.resolve(failResp);
+      return Promise.resolve(ok(committed));
+    });
+    const menuAction = vi.fn(async () => answer('unknown'));
+    mountDetail(oldItem, { menuAction, menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('조치 · 필수'), { target: { value: 'late repair' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(detailReads).toBe(3));
+
+    // While the close reread is still pending, the notice stays with both buttons.
+    const heading = await screen.findByText('상태가 바뀌었는지 확인하지 못했습니다');
+    const notice = heading.closest('[role="alert"]') as HTMLElement;
+    expect(notice).toBeTruthy();
+    const reloadBtn = within(notice).getByRole('button', { name: '최신 상태 다시 불러오기' });
+    expect(within(notice).getByRole('button', { name: '닫기' })).toBeTruthy();
+
+    // When the close reread fails, the same notice and buttons stay.
+    await act(async () => { resolvePending(failResp); });
+    expect(within(notice).getByRole('button', { name: '최신 상태 다시 불러오기' }) === reloadBtn).toBe(true);
+    expect(within(notice).getByRole('button', { name: '닫기' })).toBeTruthy();
+
+    // Pressing reload with focus keeps focus on the same button when the reread fails...
+    reloadBtn.focus();
+    expect(document.activeElement === reloadBtn).toBe(true);
+    fireEvent.click(reloadBtn);
+    await waitFor(() => expect(detailReads).toBe(4));
+    expect(document.activeElement === reloadBtn).toBe(true);
+
+    // ...and when the next reread succeeds.
+    fireEvent.click(reloadBtn);
+    expect(await screen.findByText('late repair')).toBeTruthy();
+    expect(document.activeElement === reloadBtn).toBe(true);
+  });
+
+  it('R1: moves focus to the page content fallback when dismissing the unconfirmed notice during a failed detail read', async () => {
+    let detailReads = 0;
+    const oldItem: ItemRow = { ...baseItem, status: 'open', action: null, version: '1' };
+    const failResp: ApiResponse<ItemRow | null> = { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'e' };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint !== 'improvement.itemDetail') return ok({ rows: [], total: 0 });
+      detailReads += 1;
+      return detailReads === 1 ? ok(oldItem) : failResp;
+    });
+    const menuAction = vi.fn(async () => answer('unknown'));
+    mountDetail(oldItem, { menuAction, menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('조치 · 필수'), { target: { value: 'late repair' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    const heading = await screen.findByText('상태가 바뀌었는지 확인하지 못했습니다');
+    const notice = heading.closest('[role="alert"]') as HTMLElement;
+    expect(screen.queryByRole('button', { name: '조치 중' })).toBeNull();
+
+    const dismissBtn = within(notice).getByRole('button', { name: '닫기' });
+    dismissBtn.focus();
+    fireEvent.click(dismissBtn);
+    expect(screen.queryByText('상태가 바뀌었는지 확인하지 못했습니다')).toBeNull();
+    const pageContent = document.querySelector('[data-platform-page-content]');
+    expect(pageContent).toBeTruthy();
+    expect(document.activeElement === pageContent).toBe(true);
+  });
+
+  it('R2: drops the comparison link and checkbox for a new request after a restricted detail reread, while keeping the locked sent request intact', async () => {
+    let detailReads = 0;
+    const doneItem: ItemRow = { ...baseItem, status: 'done', actionDate: '2026-11-04', version: '1' };
+    const restrictedSameVersion: ItemRow = {
+      ...doneItem,
+      restricted: true,
+      origin: { menuId: 'analysis', context: {}, restricted: true },
+      targets: [],
+    };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint !== 'improvement.itemDetail') return ok({ rows: [], total: 0 });
+      detailReads += 1;
+      return ok(detailReads >= 2 ? restrictedSameVersion : doneItem);
+    });
+    const answers = [
+      answer('unknown'),
+      invalid({ path: ['effect', 'note'], code: 'malformed' }),
+      answer('ok', { data: { version: '2' }, version: '2' }),
+    ];
+    const menuAction = vi.fn(async (_req: SentAction) => answers.shift()!);
+    mountDetail(doneItem, { menuAction: menuAction as unknown as PlatformAdapter['menuAction'], menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
+    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    fireEvent.change(within(dialog).getByLabelText('판단 메모'), { target: { value: 'bad note' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
+    // Wait until the restricted detail has rendered in the background.
+    await waitFor(() => expect(screen.getAllByText(/접근 범위 밖/).length).toBeGreaterThan(0));
+
+    // While still locked, the already-sent request keeps its checkbox display and resend payload.
+    const lockedCheckbox = within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' });
+    expect(lockedCheckbox.getAttribute('data-state')).toBe('checked');
+    expect(lockedCheckbox.getAttribute('aria-disabled')).toBe('true');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
+    expect(menuAction.mock.calls[1]![0].idempotencyKey).toBe(menuAction.mock.calls[0]![0].idempotencyKey);
+    expect((menuAction.mock.calls[1]![0].input.effect as Record<string, unknown>).compareLink).toBeTruthy();
+
+    // After the field refusal unlocks the dialog, the checkbox no longer claims the link will be sent...
+    const note = within(dialog).getByLabelText('판단 메모');
+    await waitFor(() => expect(note.getAttribute('aria-invalid')).toBe('true'));
+    expect(within(dialog).queryByRole('checkbox', { name: '선택한 비교 링크 함께 저장' })).toBeNull();
+
+    // ...and fixing the note sends a new request without compareLink.
+    fireEvent.change(note, { target: { value: 'clean note' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(3));
+    const thirdEffect = menuAction.mock.calls[2]![0].input.effect as Record<string, unknown>;
+    expect(thirdEffect.result).toBe('effective');
+    expect(thirdEffect.note).toBe('clean note');
+    expect(thirdEffect.compareLink).toBeUndefined();
+  });
+
+  it('R2: a plain failed or pending detail reread leaves the open verify dialog comparison checkbox and payload unchanged', async () => {
+    let detailReads = 0;
+    let resolvePending!: (v: ApiResponse<ItemRow | null>) => void;
+    const doneItem: ItemRow = { ...baseItem, status: 'done', actionDate: '2026-11-04', version: '1' };
+    const failResp: ApiResponse<ItemRow | null> = { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'e' };
+    const listeners = new Set<() => void>();
+    const menuQuery = vi.fn((r: { endpoint: string }) => {
+      if (r.endpoint !== 'improvement.itemDetail') return Promise.resolve(ok({ rows: [], total: 0 }));
+      detailReads += 1;
+      if (detailReads === 1) return Promise.resolve(ok(doneItem));
+      return new Promise<ApiResponse<ItemRow | null>>(resolve => { resolvePending = resolve; });
+    });
+    const menuAction = vi.fn(async (_req: SentAction) => answer('ok', { data: { version: '2' }, version: '2' }));
+    mountDetail(doneItem, {
+      menuAction: menuAction as unknown as PlatformAdapter['menuAction'],
+      menuQuery,
+      subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },
+    });
+
+    fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // Trigger a pending background reread.
+    act(() => { listeners.forEach(l => l()); });
+    await waitFor(() => expect(detailReads).toBe(2));
+    expect(within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }).getAttribute('data-state')).toBe('checked');
+
+    // Fail the background reread.
+    await act(async () => { resolvePending(failResp); });
+    expect(within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }).getAttribute('data-state')).toBe('checked');
+
+    // A new request still carries the comparison link.
+    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
+    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(1));
+    expect((menuAction.mock.calls[0]![0].input.effect as Record<string, unknown>).compareLink).toBeTruthy();
+  });
+
+  it('R3: re-adding a target with the same kind, key and trimmed display name keeps its row error and notice, while a changed name clears them', async () => {
+    const menuAction = vi.fn(async () => invalid({ path: ['targets', '0', 'displayName'], code: 'malformed' }));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    const eq1Remove = screen.getByRole('button', { name: '설비 · EQ1 제거' });
+    await waitFor(() => expect(eq1Remove.getAttribute('aria-invalid')).toBe('true'));
+    expect(screen.getByRole('alert').textContent).toContain('표시된 입력을 수정한 뒤 다시 시도하세요.');
+
+    // Re-add the exact same target (with surrounding whitespace that trims to the same values).
+    fireEvent.click(screen.getByRole('button', { name: /대상 · 1/ }));
+    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: '  EQ1  ' } });
+    fireEvent.change(screen.getByLabelText('표시 이름'), { target: { value: '  EQ1  ' } });
+    fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
+
+    expect(screen.getByRole('button', { name: '설비 · EQ1 제거' }).getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByRole('alert').textContent).toContain('표시된 입력을 수정한 뒤 다시 시도하세요.');
+
+    // Now re-add with a changed display name: both row error and fields-only notice clear.
+    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
+    fireEvent.change(screen.getByLabelText('표시 이름'), { target: { value: 'EQ1-clean' } });
+    fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
+
+    expect(screen.getByRole('button', { name: '설비 · EQ1-clean · EQ1 제거' }).getAttribute('aria-invalid')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
