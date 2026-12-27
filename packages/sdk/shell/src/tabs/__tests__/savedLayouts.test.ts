@@ -394,11 +394,16 @@ describe('the list of layouts', () => {
     const board = boardFrom('w Empty _ | x Daily a+b | y Trend c | z Wide a+b+c+d | v Free d');
     const { tabs } = stateOf({ saved: 'x Daily a+b | y Trend c | v Free d', tabs: '*a.1=x|c=y|d=v' });
     expect(layoutList(board, closeTab(tabs!, 't3')!.tabs, hasMenu)).toEqual([
-      { id: 'x', name: 'Daily', screens: [screenOf('a'), screenOf('b')], tab: 't1', changed: true, opens: 'tab' },
-      { id: 'y', name: 'Trend', screens: [screenOf('c')], tab: 't2', changed: false, opens: 'tab' },
-      { id: 'z', name: 'Wide', screens: ['a', 'b', 'c', 'd'].map(screenOf), tab: null, changed: false, opens: 'board' },
-      { id: 'v', name: 'Free', screens: [screenOf('d')], tab: null, changed: false, opens: 'tab' },
+      { id: 'x', name: 'Daily', screens: [screenOf('a'), screenOf('b')], tab: 't1', changed: true, opens: 'tab', removed: false },
+      { id: 'y', name: 'Trend', screens: [screenOf('c')], tab: 't2', changed: false, opens: 'tab', removed: false },
+      { id: 'z', name: 'Wide', screens: ['a', 'b', 'c', 'd'].map(screenOf), tab: null, changed: false, opens: 'board', removed: false },
+      { id: 'v', name: 'Free', screens: [screenOf('d')], tab: null, changed: false, opens: 'tab', removed: false },
     ]);
+  });
+  it('counts no open tab whose own screen is of a menu that is gone, and says which layouts have such a screen', () => {
+    const board = boardFrom('x Daily a | y Trend a+lost');
+    const { tabs } = stateOf({ saved: 'x Daily a', tabs: 'a+lost=x|*c' });
+    expect(layoutList(board, tabs, hasMenu).map(({ id, tab, changed, opens, removed }) => [id, tab, changed, opens, removed])).toEqual([['x', null, false, 'tab', false], ['y', null, false, 'board', true]]);
   });
   it('sends one with a screen whose menu is gone to the board, also when an open tab is linked to it', () => {
     const board = boardFrom('x Daily a+lost | y Trend lost | z Free a+b');

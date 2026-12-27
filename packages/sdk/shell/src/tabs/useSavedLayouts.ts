@@ -1,6 +1,7 @@
 import { useMemo, useRef, useLayoutEffect, useState, type RefObject } from 'react';
 import { UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
+import { hasAddress } from '../board/boardMenus';
 import { MAX_SHEETS, type Board } from '../board/boardModel';
 import { readBoardSession, reloadBoardSession, useBoardSession } from '../board/boardSession';
 import { boardText } from '../board/text';
@@ -46,7 +47,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), words);
     // Once more with the layout's own name, for the number of two that share the name, the screens and the period.
     const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.title ?? ''}` })), copies, words);
-    return layoutList(board, tabs, ({ menuId }) => registry.has(menuId)).map((item): LayoutRow => {
+    return layoutList(board, tabs, screen => hasAddress(registry, screen)).map((item): LayoutRow => {
       const { title: titles = '', when = null } = names.get(item.id) ?? {};
       const number = whole.get(item.id)?.twin ?? null;
       return { ...item, titles, number, when, about: [[titles, number].filter(Boolean).join(' '), when].filter(Boolean).join(' · ') };
@@ -66,7 +67,7 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
   };
   /** Null once it is stored, or when there is nothing to store. */
   const change = (action: LayoutAction): { refusal: LayoutRefusal | null; undo: LayoutUndo | null; done: boolean } => {
-    const { answer, list, undo } = changeLayouts({ userId, prefix, hasMenu: ({ menuId }) => registry.has(menuId) }, { tabs, shown, last: last.current }, action);
+    const { answer, list, undo } = changeLayouts({ userId, prefix, hasMenu: screen => hasAddress(registry, screen) }, { tabs, shown, last: last.current }, action);
     if (answer === 'saved') { onList(list); return { refusal: null, undo, done: true }; }
     // The refusal is about what is stored now, so that is what the list shows from here on.
     if (answer !== 'newer' && answer !== 'failed') reload();

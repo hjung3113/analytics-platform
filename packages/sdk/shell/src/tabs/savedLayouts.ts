@@ -1,8 +1,8 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
-import { linkOf, openLinkTo, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs } from './liveTabs';
-import { hasRemoved, listNow, needsBoard, type HasMenu, type TabsState } from './tabMoves';
+import { linkOf, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs } from './liveTabs';
+import { hasRemoved, listNow, needsBoard, openTabOf, type HasMenu, type TabsState } from './tabMoves';
 
 /**
  * Saved layouts (#4523): a layout is a sheet of the saved Board, and a tab is linked to the one it was opened from or saved as (`LayoutLink`). This file
@@ -127,14 +127,14 @@ export function changeLayouts({ userId, ...place }: Place & { userId: string }, 
   return typeof plan === 'string' ? refused(plan) : { answer: 'saved', list: plan.list ?? (held => held), undo: plan.undo ?? null };
 }
 
-/** `tab`: the open tab linked to it, and whether that one is `changed`. `opens`: on the board where a tab cannot show it whole (`needsBoard`). */
-export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: 'tab' | 'board' };
+/** `tab`: the open tab linked to it, and whether that one is `changed`. `opens`: on the board where a tab cannot show it whole (`needsBoard`). `removed`: one of its screens is of a menu that is gone. */
+export type LayoutItem = { id: string; name: string; screens: readonly PaneScreen[]; tab: string | null; changed: boolean; opens: 'tab' | 'board'; removed: boolean };
 /** The layouts of the Board in its order. A sheet without a screen is none. */
 export const layoutList = (board: Board, tabs: LiveTabs | null, hasMenu: HasMenu): LayoutItem[] => board.sheets.flatMap(sheet => {
   const { screens } = projectionOf(sheet);
   if (screens.length === 0) return [];
-  const tab = tabs && openLinkTo(tabs, sheet.id)?.tab;
-  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: needsBoard(screens, hasMenu) ? 'board' : 'tab' };
+  const tab = tabs && openTabOf(tabs, sheet.id, hasMenu);
+  return { id: sheet.id, name: sheet.name, screens, tab: tab ?? null, changed: !!tab && layoutOfTab(tabs, tab, board)?.changed === true, opens: needsBoard(screens, hasMenu) ? 'board' : 'tab', removed: hasRemoved(screens, hasMenu) };
 });
 
 /** `name`, or with the smallest number that no sheet has yet: `name (2)`. */

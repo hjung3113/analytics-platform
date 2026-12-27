@@ -319,6 +319,24 @@ describe('the list', () => {
     expect(saved()).toEqual(['아침: a+lost']);
   });
 
+  it('treats a screen that no longer fits the path of its menu as a removed one, in the row and on opening', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    write(sheet('s0', '시트 1'), sheet('s1', '낱개', { ...at('item'), params: { itemId: '7' } }), sheet('s2', '값 없음', at('item')), sheet('s3', '값 남음', { ...at('a'), params: { old: '1' } }));
+    await two();
+    await openPanel();
+    expect(rows().map(one => one?.replace(/^([^,]*),.*, /, '$1: '))).toEqual(['낱개: 새 탭에서 열기', '값 없음: 없어진 화면 포함 · 분석 보드에서 열기', '값 남음: 없어진 화면 포함 · 분석 보드에서 열기']);
+    await press(layoutRow(/^값 없음/));
+    await waitFor(() => { expect(window.location.pathname).toBe('/board'); });
+    expect([window.location.search, names()]).toEqual([expect.stringContaining('s2'), ['메뉴 a', '메뉴 b']]);
+  });
+
+  it('says both of a layout that has more screens than a tab and a removed one', async () => {
+    write(sheet('s1', '넷', at('a'), at('b'), at('c'), at('lost')));
+    await two();
+    await openPanel();
+    expect(rows()).toEqual([expect.stringMatching(/, 화면 4개, 없어진 화면 포함 · 분석 보드에서 열기$/)]);
+  });
+
   it('asks before it leaves unsaved input, and stays with it on «머무르기»', async () => {
     write(sheet('s1', '아침', at('c')));
     await two();
@@ -356,6 +374,20 @@ describe('the list', () => {
     fireEvent.submit(inRow());
     await settle();
     expect([saved()[1], document.activeElement]).toEqual(['한낮: c', layoutRow(/^한낮/)]);
+  });
+
+  it('keeps the row that is being renamed, with its text, while the person searches for another', async () => {
+    write(...Array.from({ length: 7 }, (_, i) => sheet(`s${i}`, i === 5 ? '여섯째' : `배치 ${i}`, at('a'))));
+    await two();
+    await openPanel();
+    const inRow = () => panel()!.querySelector<HTMLInputElement>('li input');
+    await rowMenu('배치 2', '이름 바꾸기');
+    fireEvent.change(inRow()!, { target: { value: '한낮' } });
+    fireEvent.change(inPanel().getByRole('textbox', { name: '배치 이름이나 화면 이름으로 찾기' }), { target: { value: '여섯째' } });
+    expect([inRow()?.value, rows()]).toEqual(['한낮', [expect.stringMatching(/^여섯째/)]]);
+    fireEvent.submit(inRow()!);
+    await settle();
+    expect(saved()[2]).toBe('한낮: a');
   });
 
   it('«다시 시도» renames to the name that is in the field by then', async () => {

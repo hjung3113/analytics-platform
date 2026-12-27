@@ -118,6 +118,8 @@ export const OPENING: OpenRow[] = [
   ['a sheet with such a screen, 20 tabs', { saved: 'x Daily lost', tabs: TABS_20 }, 'x', 'board', TABS_20, 'caller'],
   ['a sheet with such a screen, an open tab is linked', { saved: 'x Daily a+lost', tabs: 'a=x|*c' }, 'x', 'board', 'a=x!|*c', 'caller'],
   ['a sheet with such a screen, the shown tab is linked', { saved: 'x Daily a+lost', tabs: 'c|*a=x' }, 'x', 'board', 'c|*a=x!', 'caller'],
+  ['the linked tab shows a screen whose menu is gone', { saved: 'x Daily a', tabs: 'lost=x|*c' }, 'x', 'show', 'lost|c|*a=x', 'card 3'],
+  ['the linked tab has such a screen beside the first one', { saved: 'x Daily a', tabs: 'a+lost=x|*c' }, 'x', 'show', 'a+lost|c|*a=x', 'card 3'],
   ['a sheet without a screen', { saved: 'x Daily _', tabs: '*c' }, 'x', 'none', '*c', 'caller'],
   ['a sheet deleted meanwhile, with a tab that was linked to it', { saved: 'y Trend c', tabs: 'a=x|*c' }, 'x', 'none', 'a|*c', 'caller'],
 ];

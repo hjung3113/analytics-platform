@@ -265,7 +265,7 @@ describe('kept work whose view was deleted (#4854)', () => {
 });
 
 describe('whether the shown tab has unsaved work in a place', () => {
-  const both = ({ memory }: ReturnType<typeof left>) => (['main', 'side'] as const).map(place => memory.unsaved.read(place));
+  const both = ({ memory }: ReturnType<typeof left>) => (['main', 'side'] as const).map(place => memory.unsaved.read(place, 'made'));
 
   it('says it for the screens the address shows, and tells who listens when it changes', () => {
     const one = left(), { memory, main, side } = one;
@@ -280,6 +280,17 @@ describe('whether the shown tab has unsaved work in a place', () => {
     expect(after(() => { memory.arrive({ ...LEFT_WITH, side: entryPlace(OTHER) }); })).toEqual([false, false, true]);
     stop();
     expect(after(() => { memory.arrive(IN_B); })[2]).toBe(false);
+  });
+
+  it('keeps what a screen tells of itself per place, and tells only a change', () => {
+    const { memory } = left();
+    let told = 0;
+    memory.unsaved.subscribe(() => { told += 1; });
+    memory.unsaved.note('side', 'unapplied', true);
+    memory.unsaved.note('side', 'unapplied', true);
+    expect([memory.unsaved.read('side', 'unapplied'), memory.unsaved.read('main', 'unapplied'), memory.unsaved.read('side', 'viewOpen'), told]).toEqual([true, false, false, 1]);
+    memory.unsaved.note('side', 'unapplied', false);
+    expect([memory.unsaved.read('side', 'unapplied'), told]).toEqual([false, 2]);
   });
 
   it('is false for a generation that is over', () => {

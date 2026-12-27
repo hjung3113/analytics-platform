@@ -1,7 +1,7 @@
 import { AlertTriangle, MoreHorizontal, PanelsTopLeft } from 'lucide-react';
-import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type Ref } from 'react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
+import { useHostPlatformSelector, useMainTab, type TabNote } from '@ap/kernel/host';
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';
@@ -155,7 +155,8 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
   };
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = layouts.rows.filter(({ name: own, about }) => { const all = `${own} ${about}`.toLowerCase(); return words.every(word => all.includes(word)); });
+  // The row that is being renamed stays, with what was typed in it.
+  const rows = layouts.rows.filter(({ id, name: own, about }) => { if (id === renaming) return true; const all = `${own} ${about}`.toLowerCase(); return words.every(word => all.includes(word)); });
   const names = layouts.rows.map(row => row.name);
   return <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden">
     {screens > 0 && <section aria-label={text.saveTitle} className="grid shrink-0 gap-2 border-b border-border-subtle p-4">
@@ -223,23 +224,23 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   const { lang } = useI18n();
   const { layouts: text } = tabsText(lang);
   const { unsavedWork } = useMainTab();
-  const [main, side] = [useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('main')), useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('side'))];
-  // As `SavedViewControl` decides whether it is there. The conditions of the side screen are its own to know.
-  const { hasViews, unapplied } = useHostPlatformSelector(({ savedViewStore, route, queryDraft }) => ({ hasViews: savedViewStore !== undefined && route?.menu.features.savedView === true, unapplied: queryDraft.dirty.length > 0 }), 'shallow');
-  const left: ReactNode[] = [main && (hasViews ? text.panelsMain : text.panelsMainNoViews), side && text.panelsSide, unapplied && text.unapplied].filter(Boolean);
+  const useHas = (place: 'main' | 'side', what: TabNote | 'made') => useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read(place, what));
+  const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas('side', 'made'), useHas('side', 'unapplied')];
+  const unapplied = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.length > 0);
+  const left = [viewOpen && text.viewOpen, made && (canSaveView ? text.panelsMain : text.panelsMainNoViews), madeBeside && text.panelsSide, unapplied && text.unappliedMain, unappliedBeside && text.unappliedSide].filter(line => line !== false);
   return <div id={id} className="grid gap-1.5 text-caption text-text-secondary">
     <p>{screens > 1 ? text.storesTwo : text.storesOne}</p>
     <p>{boardText(lang).browserOnly}</p>
-    {left.map((line, at) => <p key={at} data-not-stored className="flex gap-1.5 text-text-primary"><AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-accent-warn" aria-hidden />{line}</p>)}
+    {left.map(line => <p key={line} data-not-stored className="flex gap-1.5 text-text-primary"><AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-accent-warn" aria-hidden />{line}</p>)}
   </div>;
 }
 
-function Row({ row: { id, name, about, titles, number, when, screens, tab, changed, opens }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
+function Row({ row: { id, name, about, titles, number, when, screens, tab, changed, opens, removed }, twin, onOpen, onRename, onRemove }: { row: LayoutRow; twin: boolean; onOpen: () => void; onRename: () => void; onRemove: () => void }) {
   const { layouts: text } = tabsText(useI18n().lang);
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
   const helpId = useId();
-  const does = opens === 'board' ? (screens.length > MAX_SCREENS ? text.opensBoard(screens.length) : text.opensBoardRemoved) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
+  const does = opens === 'board' ? text.opensBoard(screens.length > MAX_SCREENS ? screens.length : null, removed) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
   const menuName = text.menuOf(twin ? `${name} (${about})` : name);
   return <li className="flex items-center gap-1">
     <button type="button" data-layout={id} aria-label={`${name}, ${about}, ${does}`} title={`${name}\n${about}`} onClick={onOpen}

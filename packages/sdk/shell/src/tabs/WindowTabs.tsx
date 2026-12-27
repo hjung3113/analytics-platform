@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { RETURN_TO_KEY } from '@ap/contracts';
 import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
+import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { useForPerson } from './forPerson';
 import { MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
@@ -93,10 +94,10 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const names = useMemo(() => tabNames(registry, [...named.board.sheets, ...named.closed.map(({ sheet }) => sheet)], copies, { lang, tx, unknown: text.unknown }), [registry, named, copies, lang, tx, text]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
-  /** The address of a tab's first screen; the start screen where its menu is gone. */
+  /** The address of a tab's first screen; the start screen where it has none any more. */
   const hrefOf = (sheet: Sheet) => {
     const [first] = screensOf(sheet);
-    return first && registry.has(first.menuId) ? paneHref(registry, first) : startMenu ? pathFor(startMenu, {}) : '/';
+    return first && hasAddress(registry, first) ? paneHref(registry, first) : startMenu ? pathFor(startMenu, {}) : '/';
   };
   /** An address as a space remembers it, without the way back, and without the page state its menu keeps out of sight. */
   const placeOf = (href: string) => {
@@ -108,7 +109,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const facts: MenuFacts = {
     startMenuId: startMenu?.id,
     rowOf: id => { const menu = registry.has(id) ? registry.menuById(id) : null; return menu?.navHidden ? menu.parent : undefined; },
-    addressOf: screen => (registry.has(screen.menuId) ? placeOf(paneHref(registry, screen)) : null),
+    addressOf: screen => (hasAddress(registry, screen) ? placeOf(paneHref(registry, screen)) : null),
   };
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */

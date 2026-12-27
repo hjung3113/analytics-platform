@@ -112,7 +112,7 @@ export type MainTabs = {
   forget: (tab: string) => void;
   /** The tabs the person has, and the closed ones they can open again. */
   holdTabs: (open: readonly string[], closed: readonly string[]) => void;
-  /** Whether a reload would lose what the person made in a screen of the shown tab. A store of its own, so only who reads it renders with it. */
+  /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
   unsavedWork: TabMemory['unsaved'];
   /** Writes the side screen while the tab of `screenKey` is shown and `authority`, asked at each point where it counts, still allows it. `opens`: counted in `sideOpenings` once written, and it leaves the screen there when the address changes, also in the same menu. */
   writeSide: (screenKey: string, screen: PaneScreen | null, options: SideWriteOptions & Pick<CommitOptions, 'run' | 'amends'> & { kind: PaneWriteKind; authority?: () => boolean; opens?: boolean }) => boolean;

@@ -140,8 +140,8 @@ it('the shell reads which screen of the shown tab has unsaved work, and follows 
   const seen: string[] = [];
   function Lines() {
     const { unsavedWork } = useMainTabOptional()!;
-    const main = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('main'));
-    const side = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('side'));
+    const main = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('main', 'made'));
+    const side = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('side', 'made'));
     useLayoutEffect(() => { seen.push([main && 'main', side && 'side'].filter(Boolean).join(' ') || 'none'); });
     return null;
   }
