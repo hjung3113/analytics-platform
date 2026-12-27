@@ -14,9 +14,7 @@ import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { PanelSectionTitle } from '@ap/ui';
-import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
-import { removePublicVocFromPages } from '../../hooks/publicVocRefusal';
 import { LinkedEntityTrailSection } from '../detail/LinkedEntityTrailSection';
 import { LinkedExecutionSection } from '../detail/LinkedExecutionSection';
 import { PublicTimeline } from '../detail/PublicTimeline';
@@ -52,13 +50,8 @@ export function ReporterVocDetail({
   actions,
   unavailableActions = actions,
 }: ReporterVocDetailProps): React.ReactElement {
-  const client = useQueryClient();
-  const detail = useVocDetail(vocId, {
-    onRefusal: () => {
-      removePublicVocFromPages(client, vocId);
-    },
-  });
-  const { data, isLoading, isError, error } = detail;
+  const detail = useVocDetail(vocId);
+  const { data, isLoading, isPending, isError, error } = detail;
   const me = useSignedInActor();
   const detailLost = isError && data === undefined;
   // A 403 or 404 on the session read keeps the identity in the cache for other screens, but not this VOC on screen.
@@ -69,9 +62,11 @@ export function ReporterVocDetail({
   const workspaceActors = useWorkspaceActors();
 
   const readAgain = useReadAgain(vocId, detail, me);
+  const detailLoading = Boolean(vocId) && (isPending || isLoading);
+  const actorLoading = Boolean(vocId) && (me.isPending || me.isLoading);
 
   if (readAgain.retrying) return <ReaderVocFailed actions={unavailableActions} failure={readAgain} />;
-  if (isLoading || (me.isLoading && !detailLost)) return <ReaderVocLoading actions={actions} />;
+  if (detailLoading || (actorLoading && !detailLost)) return <ReaderVocLoading actions={actions} />;
   if (detailLost || actorLost) {
     return detailLost && (error as { code?: string } | null)?.code === 'not_found.record' ? (
       <ReaderVocNotFound actions={unavailableActions} />

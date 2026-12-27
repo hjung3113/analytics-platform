@@ -212,3 +212,25 @@ describe('unsaved input in the screen that the same menu is opened over (#4638)'
     expect([leave, period()]).toEqual([null, [earlier.from, earlier.to]]);
   });
 });
+
+it('shows no carried range of the 1st side screen in the 2nd side screen (Q3)', () => {
+  const owner = JSON.stringify([window.location.origin + '/', session.user.id]);
+  window.history.replaceState({
+    apIdx: 0, apSeg: 's',
+    apTab: {
+      v: 1, owner, tab: 'a',
+      side: [
+        { menuId: 'first', params: {}, query: `?v=1&from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`, carried: { menuId: 'first', before: opening } },
+        { id: 'b', menuId: 'first', params: {}, query: '?v=1' },
+      ],
+    },
+  }, '', address);
+  const seen: Record<string, ReturnType<typeof useCarriedPeriod>> = {};
+  function CarriedProbe({ id }: { id: string }) { seen[id] = useCarriedPeriod(); return null; }
+  load(<>
+    <SideScreenProvider side="side" onLeave={vi.fn()}><CarriedProbe id="side" /></SideScreenProvider>
+    <SideScreenProvider side="b" onLeave={vi.fn()}><CarriedProbe id="b" /></SideScreenProvider>
+  </>);
+  expect(seen.side?.source?.id).toBe('first');
+  expect(seen.b).toBeNull();
+});

@@ -74,7 +74,7 @@ export function useSavedViewPanels(options: {
   const slots = menu?.features.savedView === true ? mainScreenSlots : undefined;
   const supports = app?.internal.savedViewSupports;
   // The main screen's controller asks for what the slot reports. A side screen has no slot, so its panels ask here (#4638).
-  const beside = useContext(SideScreenContext) && menu?.features.savedView === true;
+  const beside = useContext(SideScreenContext) !== null && menu?.features.savedView === true;
   useLeaveGuard(beside && options.lifetime !== undefined && options.unsaved === 'costly', { staysInTab: options.staysInTab });
   const tabWork = app?.internal.tabWork ?? null;
   const tabKey = useTabKey();

@@ -1,6 +1,7 @@
 import { type Query, type QueryClient, type QueryKey, notifyManager } from '@tanstack/react-query';
 import { useCallback, useSyncExternalStore } from 'react';
 import { isListForbidden } from '../../../lib/cross-system/useListDenial';
+import { markVocListAnswer } from '../../../lib/cross-system/vocListRemoval';
 import { clearAnswer, settleRefused } from '../../../lib/query/refused-read';
 
 export type VocListFamilyName = 'triage' | 'inbox';
@@ -128,7 +129,10 @@ export async function readVocList<T>(
   try {
     const answer = await read();
     const query = issuing();
-    if (!signal.aborted && family !== null && query) answeredIn.set(query, getVocListRefusalEpoch(client, family));
+    if (!signal.aborted && query) {
+      markVocListAnswer(client, query);
+      if (family !== null) answeredIn.set(query, getVocListRefusalEpoch(client, family));
+    }
     return answer;
   } catch (error) {
     if (signal.aborted || !isListForbidden(error)) throw error;

@@ -219,3 +219,42 @@ it('the same menu opened again at another address asks for the chart in it, and 
   act(() => leave!.cancel());
   expect([leave, side().platform.pageParam('q'), side().made]).toEqual([null, 'drill', 'costly']);
 });
+
+it('guards costly panels per side screen id via SideScreenContext', async () => {
+  const store = createFakeSavedViewStore();
+  const owner = JSON.stringify([window.location.origin + '/', session.user.id]);
+  window.history.replaceState({
+    apIdx: 0, apSeg: 's',
+    apTab: { v: 1, owner, tab: 'a', side: [beside('second'), { ...beside('third'), id: 'b' }] },
+  }, '', '/mars/first?v=1');
+  const perId: Partial<Record<string, Screen>> = {};
+  function PanelPage({ id }: { id: string }) {
+    const platform = useHostPlatform();
+    const [made, make] = useState<UnsavedPanels | null>(null);
+    const [lifetime] = useState(() => ({}));
+    useSavedViewSupport(SUPPORTS[platform.route!.menu.id]!);
+    useSavedViewPanels({ value: made ? chart : null, unsaved: made, lifetime, onOpen: () => {} });
+    perId[id] = { platform, views: useSavedViews(), made, make, type: () => {} };
+    return null;
+  }
+  function MultiFrame() {
+    tabs = useMainTab();
+    leave = useLeaveRequest();
+    return <>
+      <Outlet at="main" />
+      <SideScreenProvider side="side" onLeave={() => {}}><PanelPage id="side" /></SideScreenProvider>
+      <SideScreenProvider side="b" onLeave={() => {}}><PanelPage id="b" /></SideScreenProvider>
+    </>;
+  }
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><MultiFrame /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(main().views.status).toBe('ready'));
+  act(() => { perId.b!.make('costly'); });
+  // Closing the 1st does not ask about costly panels in the 2nd.
+  act(() => { tabs.setSide(null); });
+  expect([leave, tabs.sides.map(s => s.id)]).toEqual([null, ['b']]);
+  // Closing the 2nd (now first in list) asks once.
+  act(() => { tabs.setSide(null); });
+  expect(leave).not.toBeNull();
+  act(() => { leave!.confirm(); });
+  expect([leave, tabs.sides]).toEqual([null, []]);
+});
