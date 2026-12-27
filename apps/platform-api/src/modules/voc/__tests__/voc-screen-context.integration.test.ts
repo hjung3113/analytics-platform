@@ -33,6 +33,9 @@ const LABEL_SENTINEL = 'CtxLabelSentinel';
 const VALUE_SENTINEL = 'LOT-4694-CtxValueSentinel';
 const PATH_SENTINEL = '/mars/screen-ctx-sentinel?lot=LOT-4694';
 
+// A date no other suite uses, so the draft preview below spends quota windows of its own.
+const PREVIEW_NOW = new Date('2090-01-01T12:00:00.000Z');
+
 const SAMPLE_SCREEN_CONTEXT = {
   screen: SCREEN_SENTINEL,
   items: [{ label: LABEL_SENTINEL, value: VALUE_SENTINEL }],
@@ -89,6 +92,17 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
     app.inject({ method: 'GET', url, headers: hdr(cookie) });
 
   async function cleanup() {
+    // A preview request references the managed system without a cascade: it goes first.
+    await migrate.pool.query(
+      `delete from voc.voc_similarity_preview_requests where primary_managed_system_id in
+         (select id from core.managed_systems where slug = $1)`,
+      [SLUG],
+    );
+    await migrate.pool.query(
+      `delete from voc.voc_similarity_preview_budgets
+       where workspace_id = $1 and window_start >= date_trunc('day', $2::timestamptz, 'UTC')`,
+      [WORKSPACE_ID, PREVIEW_NOW],
+    );
     await migrate.pool.query(
       `delete from voc.vocs where primary_managed_system_id in
          (select id from core.managed_systems where slug = $1)`,
@@ -375,6 +389,7 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
     const aiApp = await buildServer({
       config: { ...loadConfig(), EMBEDDING_PROVIDER: 'fake', EMBEDDING_VERSION: VERSION, VOC_SIMILARITY_PREVIEW: 'enabled' },
       dbHandle,
+      similarityPreviewClock: () => PREVIEW_NOW,
       embeddingProvider: {
         identity: () => identity,
         embed: async () => ({ ...identity, embeddingVersion: VERSION, vectors: [[1, 0, 0]] }),
@@ -392,15 +407,24 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
           payload: { primary_managed_system_id: managedSystemId, title: 'Draft', description_rich_content: doc('Draft') },
         }),
       };
-      expect(answers.sameSystem.json().similar.items.map((v: { id: string }) => v.id)).toContain(candidate);
-      expect(answers.sameSystem.json().screen_context).toBeNull();
       for (const [name, res] of Object.entries(answers)) {
         expect(res.statusCode, `${name}: ${res.body}`).toBe(200);
-        expect(res.body, name).toContain(candidate); // the answer really names the VOC
-        for (const secret of [SCREEN_SENTINEL, LABEL_SENTINEL, VALUE_SENTINEL, PATH_SENTINEL]) {
-          expect(res.body, name).not.toContain(secret);
-        }
       }
+      // Each list really names the VOC, so the absence checks below look at its projection.
+      const { similar, ...sourceDetail } = answers.sameSystem.json();
+      expect(similar.items.map((v: { id: string }) => v.id)).toContain(candidate);
+      expect(
+        answers.recommendations.json().items.map((v: { voc_id: string }) => v.voc_id),
+      ).toContain(candidate);
+      expect(answers.preview.json().items.map((v: { id: string }) => v.id)).toContain(candidate);
+
+      assertNoScreenContextInBody(JSON.stringify(similar));
+      assertNoScreenContextInBody(answers.recommendations.body);
+      assertNoScreenContextInBody(answers.preview.body);
+      // The source VOC answers for itself: it was filed without screen information.
+      expect(sourceDetail.screen_context).toBeNull();
+      const { screen_context: _own, ...rest } = sourceDetail;
+      assertNoScreenContextInBody(JSON.stringify(rest));
     } finally {
       await aiApp.close();
     }
