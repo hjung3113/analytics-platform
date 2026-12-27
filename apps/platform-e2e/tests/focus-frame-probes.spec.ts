@@ -33,7 +33,7 @@ async function openEquipmentSecondTab(page: Page) {
  * - Probe A: focused child inside a tabpanel disconnects in the same task -> first tab takes focus.
  * - Probe B: explicit `blur()` immediately before the same removal -> first tab still takes focus.
  * - Dialog in a drawer: closing a confirm dialog returns focus to its trigger without the drawer frame taking focus.
- * - `DeclaredNavigation`: widening the window until CSS hides the focused nav hands focus to the visible drawer.
+ * - `DeclaredNavigation`: widening the window until CSS hides the focused nav hands focus to the drawer's selected tab.
  */
 test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => {
   test('probe 1: Radix가 포커스된 탭 본문을 숨기면 선택된 탭으로 복구한다', async ({ page }, testInfo) => {
@@ -129,7 +129,7 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
     await evidence(page, testInfo, 'focus-frame-dialog-in-drawer');
   });
 
-  test('창을 넓혀 DeclaredNavigation이 CSS로 숨겨지면 보이는 서랍으로 포커스가 이동한다', async ({ page }, testInfo) => {
+  test('창을 넓혀 DeclaredNavigation이 CSS로 숨겨지면 서랍의 선택된 탭으로 포커스가 이동한다', async ({ page }, testInfo) => {
     const path = '/flow/inbox';
     const at = '2026-07-20T09:00:00.000Z';
     const voc = {
@@ -190,8 +190,9 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(nav).toBeHidden();
-    await expect(drawer).toBeFocused();
-    await expect(drawer).toBeVisible();
+    const selectedTab = drawer.getByRole('tab', { selected: true }).first();
+    await expect(selectedTab).toBeFocused();
+    await expect(selectedTab).toBeVisible();
     await evidence(page, testInfo, 'focus-frame-declared-navigation-css-hide');
   });
 });
