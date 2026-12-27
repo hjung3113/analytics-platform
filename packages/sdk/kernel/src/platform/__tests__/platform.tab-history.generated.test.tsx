@@ -52,6 +52,8 @@ let leave: LeaveRequest | null = null;
 let arrived: unknown = null;
 let onDiscard: () => void = () => {};
 let goneDrawn = false;
+/** Whether the host names the id of the first side screen or leaves it out, as the shell does. */
+let namesFirst = true;
 const left = () => shown.left!.platform;
 const clearShown = () => { for (const key of Object.keys(shown)) delete shown[key]; };
 
@@ -82,8 +84,8 @@ function Tabs() {
   return (
     <>
       <Screen at="left" tab={current.screenKey} />
-      {current.sides.map(({ id }) => (
-        <SideScreenProvider key={id} side={id} onLeave={() => {}}>
+      {current.sides.map(({ id }, index) => (
+        <SideScreenProvider key={id} side={index === 0 && !namesFirst ? undefined : id} onLeave={() => {}}>
           <Screen at={id} tab={current.screenKey} />
         </SideScreenProvider>
       ))}
@@ -130,6 +132,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
   const load = () => {
     clearShown();
     goneDrawn = false;
+    namesFirst = seed % 2 === 0;
     return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs={mainTabs} {...host()}><Frame mainTabs={mainTabs} /></PlatformProvider></I18nProvider>);
   };
   let view = load();
@@ -514,6 +517,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       ]),
       asks: leave !== null,
       goneDrawn,
+      firstSide: tabs === null || tabs.side === (sideList[0]?.screen ?? null),
     };
   };
   function expectation(): ReturnType<typeof observe> {
@@ -531,6 +535,7 @@ function play({ seed, steps, mode, mainTabs, only }: { seed: number; steps: numb
       ]),
       asks: model.held() !== null,
       goneDrawn: false,
+      firstSide: true,
     };
   }
   /** Entries that say the same step show the same first screen, whatever window is over it. Without tabs a position is one too, unless the entry names another. */
