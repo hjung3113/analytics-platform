@@ -2601,3 +2601,54 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
     });
   });
 });
+
+describe('what a tab leaves in the window once it cannot be opened again (#4523)', () => {
+  const at = (q: string) => `/mars/plain?v=1&q=${q}`;
+  const OWN = 'platform:saved-view:main-selected:v2:', VERSION = 'platform:saved-view:open-version:v1:';
+  const keyOf = (tab: string, userId: string = session.user.id) => `${OWN}${JSON.stringify([userId, 'plain', tab])}`;
+  const kept = (tab: string) => [keyOf(tab), `${VERSION}${keyOf(tab)}`].map(key => sessionStorage.getItem(key) ?? memory.get(key) ?? null);
+  const hold = (open: string[], closed: string[] = []) => move(() => { tabs.holdTabs(open, closed); });
+  async function mount() {
+    draw(createFakeSavedViewStore([view('plain'), view('plain', 'second', '2')]), at('1'));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    act(() => { tabs.setSeveral(true); });
+    await pick('chart');
+    await open('b', at('2'));
+    await pick('second');
+  }
+
+  it('stays while the tab is open or can be opened again, and goes after that', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    expect([kept('a'), kept('b')]).toEqual([['chart', '1:chart'], ['second', '1:second']]);
+    await hold(['b'], ['a']);
+    expect(kept('a')).toEqual(['chart', '1:chart']);
+    await hold(['b']);
+    expect([kept('a'), kept('b')]).toEqual([[null, null], ['second', '1:second']]);
+  });
+
+  it('goes from what this runtime keeps where the storage refuses', async () => {
+    await mount();
+    sessionStorage.removeItem(keyOf('a'));
+    memory.set(keyOf('a'), 'chart');
+    vi.spyOn(sessionStorage, 'removeItem').mockImplementation(() => { throw new Error('refused'); });
+    await hold(['b']);
+    expect(memory.has(keyOf('a'))).toBe(false);
+  });
+
+  it('keeps the shown tab, which the list can name a step later', async () => {
+    await mount();
+    await hold(['a']);
+    expect(kept('b')).toEqual(['second', '1:second']);
+  });
+
+  it('leaves what is not of a tab of this person: another person, a version before live tabs, a pane', async () => {
+    await mount();
+    const others = [keyOf('gone', 'someone-else'), `${OWN}${JSON.stringify([session.user.id, 'plain'])}`, `${OWN}not json`, `platform:saved-view:pane-selected:${JSON.stringify([session.user.id, 'plain', 'gone'])}`];
+    for (const key of others) sessionStorage.setItem(key, 'x');
+    sessionStorage.setItem(keyOf('gone'), 'x');
+    await hold(['b']);
+    expect(others.map(key => sessionStorage.getItem(key))).toEqual(others.map(() => 'x'));
+    expect(kept('gone')).toEqual([null, null]);
+  });
+});

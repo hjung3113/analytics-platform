@@ -19,7 +19,7 @@ import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKe
 import { differs, judgeSelection, type SelectionState } from './selection-judgement';
 import { isOpenable, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
-import { memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
+import { mainSelectionKey, memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
 
@@ -217,7 +217,7 @@ const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: 
 const OFF_STATE: ViewState = { modified: false, unsaved: false, unapplied: false };
 /** `tab`: the shown live tab, empty in a host without them. */
 const selectionKey = (userId: string, menuId: string, paneId: string | null, tab: string) => paneId === null
-  ? `platform:saved-view:main-selected:v2:${JSON.stringify([userId, menuId, ...(tab ? [tab] : [])])}`
+  ? mainSelectionKey(userId, menuId, tab)
   : `platform:saved-view:pane-selected:${JSON.stringify([userId, menuId, paneId])}`;
 
 function legacySelectionKey(userId: string, menuId: string, registry: ReturnType<typeof useHostPlatform>['registry']): string | null {
