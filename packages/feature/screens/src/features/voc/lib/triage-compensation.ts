@@ -29,9 +29,10 @@ export async function runTriageCompensation(args: {
   // useUndoableMutation types the output as TOutput | null, but an empty 200
   // body arrives as undefined at runtime — accept both (REV-3 Cluster Y).
   output: TriageOutput | null | undefined;
+  beforePatch?: () => void;
   restore: (vocId: string) => void;
-}): Promise<void> {
-  const { queryClient, snapshot, output, restore } = args;
+}): Promise<TriageOutput> {
+  const { queryClient, snapshot, output, beforePatch, restore } = args;
 
   // A summary forward response (writer lost voc.read, #1187) has no updated_at:
   // it takes the refetch path, whose summary detail has none either, so the
@@ -62,8 +63,8 @@ export async function runTriageCompensation(args: {
       // to executeCompensatingPatch with a stale If-Match — that's a
       // guaranteed 409 and provides no value to the user. Tag the error so
       // onCompensateError can skip double-toasting (the hook toasts the
-      // refetch copy), and throw so undoLast's .catch handler can reset the
-      // hook state cleanly. No compensating PATCH, no restore.
+      // refetch copy), and throw so undoLast's .catch handler can surface the
+      // error cleanly. No compensating PATCH, no restore.
       // Tag so onCompensateError can skip double-toasting.
       const tagged = Object.assign(
         refetchErr instanceof Error ? refetchErr : new Error(String(refetchErr)),
@@ -81,8 +82,10 @@ export async function runTriageCompensation(args: {
   // not promoted to a refetch failure.
   const freshSnapshot: TriageSnapshot =
     freshUpdatedAt !== undefined ? { ...snapshot, ifMatch: freshUpdatedAt } : snapshot;
-  await executeCompensatingPatch(freshSnapshot);
+  beforePatch?.();
+  const compensated = await executeCompensatingPatch(freshSnapshot);
   // Re-insert into queue AFTER the compensating PATCH resolves — if the PATCH
   // throws, restore must not run (server still triaged/postponed).
   restore(snapshot.vocId);
+  return compensated;
 }

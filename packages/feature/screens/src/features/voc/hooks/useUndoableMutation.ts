@@ -15,7 +15,7 @@
 //                   The forward request is never aborted: an abort cannot
 //                   un-send it (#857). When it later resolves, run compensateFn.
 //                   When it fails, there is nothing to compensate.
-//     if settled  → call compensateFn(snapshot)
+//     if settled  → detach, reset to idle, and call compensateFn(snapshot)
 //     if error    → no-op
 //     → idle
 //
@@ -211,8 +211,11 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
     if (!call || call.status !== 'settled') return;
     const snap = call.snapshot;
     const out = call.output;
-    // Clear so a double-click on undo cannot double-compensate.
+    // Detach the call and reset the phase together so a double-click cannot
+    // double-compensate and completion never clobbers a newer call's phase.
     currentCallRef.current = null;
+    phaseRef.current = 'idle';
+    setState('idle');
     await optsRef.current.compensateFn(snap, out);
   }, []);
 
@@ -246,19 +249,14 @@ export function useUndoableMutation<TInput, TOutput, TSnapshot = TInput>(
       }
 
       if (phase === 'settled') {
-        // Already resolved: fire compensate, then reset.
+        // Already resolved: detach and reset the phase now, then compensate.
+        // Completion touches neither phaseRef nor state so a later call keeps
+        // its own phase.
         // REV-4: attach .catch so compensation failures (refetch error, 409, etc.)
         // do not become unhandled rejections. Surface via onCompensateError.
-        void compensate()
-          .then(() => {
-            phaseRef.current = 'idle';
-            setState('idle');
-          })
-          .catch((err: unknown) => {
-            phaseRef.current = 'idle';
-            setState('idle');
-            optsRef.current.onCompensateError?.(err);
-          });
+        void compensate().catch((err: unknown) => {
+          optsRef.current.onCompensateError?.(err);
+        });
         return;
       }
 
