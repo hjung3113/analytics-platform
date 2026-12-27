@@ -210,7 +210,11 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         run: expectOutcome(send({ ...base, context: { ...base.context, scopeId: null } }), 'forbidden', 'a Scope-requiring endpoint has no site to read'),
       });
     }
-    const mandatoryFields = (spec.requiredContext ?? []).flatMap(key => CONTEXT_FIELDS[key]);
+    // A chunk request always requires valid time bounds, even when time is listed only in requiredAnyContext.
+    const mandatoryFields = [
+      ...(spec.requiredContext ?? []).flatMap(key => CONTEXT_FIELDS[key]),
+      ...(spec.chunk !== undefined ? CONTEXT_FIELDS.time : []),
+    ];
     for (const emptySet of SET_KEYS.filter(key => applied.includes(key))) {
       // A set alternative is the sole present alternative unless another field is independently required.
       const isolateAlternative = alternativeFields.has(emptySet)
