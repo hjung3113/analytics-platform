@@ -138,6 +138,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
       descriptionRichContent: sanitized,
       sourceContext: input.source_context,
       traceId: input.trace_id ?? null,
+      screenContext: input.screen_context ?? null,
       ownerUserId: owner.owner_user_id,
       ownerTeamId: owner.owner_team_id,
     });
@@ -183,6 +184,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
         analytics_area_id: row.analyticsAreaId,
         reporter_id: row.reporterId,
         source_context: row.sourceContext,
+        has_screen_context: row.screenContext !== null,
         attachment_ids: input.attachment_ids ?? [],
       },
     });
@@ -265,6 +267,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
       ...routing,
       source_context: row.sourceContext,
       trace_id: row.traceId,
+      screen_context: row.screenContext,
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
       next_actions: [],

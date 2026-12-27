@@ -1038,6 +1038,13 @@ a request can hold a connection or wait for one. Operator pools (`seed`, migrati
 (workspace_id, correlation_id)` for the operational lookup, and the app role gets the column-level `SELECT` above. Existing
 rows keep `trace_id = NULL`.
 
+## VOC screen context (#4694, migration 0184)
+
+`voc.vocs.screen_context jsonb NULL` holds the optional screen context (`{ screen, items, path }`) captured when a VOC is
+filed. Existing rows keep `screen_context = NULL` and are not rewritten. Write-once at insert (no repository update path);
+`voc.vocs` already grants table-level `SELECT, INSERT, UPDATE` to `platform_app`, so no extra grants are needed. Contract:
+[api/voc.md](../../../docs/architecture/platform-api/api/voc.md#voc-create-and-conversation-contract).
+
 ## Model spec tables and software release order (#1196 a, migration 0091)
 
 Adds `knowledge.model_spec_revision`, `spec_module`, `spec_event`, `spec_event_relation` (design v0.6 §15.2; reads and grants in `docs/architecture/platform-api/api/log-knowledge.md` §Model spec reads) and `knowledge.software_version.release_order integer NOT NULL DEFAULT 0` with `CHECK (release_order >= 1)` and the index `(workspace_id, model_id, release_order)` (not unique). The migration backfills existing rows `1..n` per model by `created_at, id` before the CHECK is added; a `BEFORE INSERT` trigger turns a `0` (the default) into the model's max + 1 under a per-model advisory lock. `platform_app` gets `SELECT, INSERT` on the four spec tables only; a second trigger keeps children insert-only on `draft` revisions. No seed rows.

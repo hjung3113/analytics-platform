@@ -13,6 +13,7 @@
 // Tasks 4–7 will append additional table exports to this file.
 
 import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
+import type { VocScreenContext } from '@ap/feature-shared';
 import {
   ATTACHMENT_INTAKE_PROFILES,
   ATTACHMENT_PARENT_KINDS,
@@ -93,6 +94,8 @@ export const vocs = vocSchema.table(
     sourceContext: text('source_context', { enum: SOURCE_CONTEXTS }).notNull(),
     // Client error correlation id the reporter attached (#606); a lookup key only.
     traceId: text('trace_id'),
+    // Screen context captured when filing (#4694); write-once at create, NULL on legacy/absent rows.
+    screenContext: jsonb('screen_context').$type<VocScreenContext | null>(),
     // cluster_id reserved per spec; no FK (cluster service out of scope).
     clusterId: uuid('cluster_id'),
     archivedAt: timestamp('archived_at', { withTimezone: true }),

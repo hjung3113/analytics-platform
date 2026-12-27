@@ -5,11 +5,15 @@ import { LinkedAttachmentSchema } from './attachment.js';
 import { conversationEntrySchema } from './conversation.js';
 import { vocFollowUpStateSchema } from './follow-up-state.js';
 import { reporterFacingStatusEnumSchema, severityEnumSchema, vocListItemSchema } from './list-item.js';
+import { vocScreenContextSchema } from './screen-context.js';
 
 // Postponement is a list-only projection; preserve the existing detail read surface.
 const vocDetailBaseSchema = vocListItemSchema.omit({ review_postponed_at: true });
 export const vocDetailEnvelopeSchema = vocDetailBaseSchema.extend({
   follow_up: vocFollowUpStateSchema.optional(),
+  // Screen context captured at filing (#4694). Internal detail only (reporter and staff with voc.read);
+  // null on legacy rows or VOCs filed without screen context. Never on public/summary/list responses.
+  screen_context: vocScreenContextSchema.nullable().optional(),
   // Operational readers only (#606): identity of the client error report whose correlation id equals
   // `trace_id`, from `platform.client_errors` in the same workspace. Absent for reporter-arm and public
   // readers; null when the VOC has no trace id. Never carries message, stack or URL.

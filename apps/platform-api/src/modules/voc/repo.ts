@@ -3,6 +3,7 @@
 // other voc.* tables stay behind their own repos. Mirrors the AA module
 // shape so callers can be reviewed against the same template.
 
+import type { VocScreenContext } from '@ap/feature-shared';
 import type { VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
 import { type SQL, and, count, eq, sql } from 'drizzle-orm';
 
@@ -123,6 +124,7 @@ export interface InsertVocInput {
   descriptionRichContent: unknown;
   sourceContext: VocSourceContext;
   traceId?: string | null;
+  screenContext?: VocScreenContext | null;
 }
 
 /** Set-based insert for the throwaway preview scale seed. */
@@ -388,6 +390,7 @@ export async function insertVoc(tx: Tx, input: InsertVocInput) {
       descriptionRichContent: input.descriptionRichContent as object,
       sourceContext: input.sourceContext,
       traceId: input.traceId ?? null,
+      screenContext: input.screenContext ?? null,
       ownerUserId: input.ownerUserId ?? null,
       ownerTeamId: input.ownerTeamId ?? null,
       // defaults handle: severity=null, reporterFacingStatus='received',

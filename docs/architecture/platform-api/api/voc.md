@@ -144,12 +144,27 @@ analytics_area_id optional
 source_context optional enum: direct_use | proxy_report | operational_discovery | stakeholder_request
 attachment_ids optional uuid[] (max 10, pre-uploaded via POST /attachments)
 trace_id optional string (#606): the client correlation id an error screen shows, `client-` prefix, [A-Za-z0-9._-], at most 80 characters
+screen_context optional strict object (#4694): `{ screen: string | null, items: { label: string, value: string }[], path: string | null }`
 ```
 
 `trace_id` absent stays absent (stored `null`). An invalid value returns `422 validation.failed` at path `trace_id`. It is
 part of the idempotency request hash: replaying the same key with the same `trace_id` replays the first response; a
 different `trace_id` under the same key is `409 conflict.idempotency_key_reuse`. The column `voc.vocs.trace_id` is
 nullable, indexed `(workspace_id, trace_id)`, and a lookup key only — knowing an id grants nothing.
+
+**Screen context (#4694).** `screen_context` is optional on `POST /vocs`, write-once at creation, and stored in nullable
+`voc.vocs.screen_context jsonb` (existing rows stay `NULL`). Bounds: at most 50 `items`, `screen` 1–200 chars (when non-null),
+item `label` 1–100 chars, item `value` and `path` at most 65,536 chars (the bound of the addresses the platform already stores; a page value is
+a part of the address). Text with NUL or an unpaired surrogate is refused. Unknown keys on the object or
+any item are refused (`422 validation.failed`); oversized inputs are refused, never truncated or dropped. `path` is an
+address without an origin: it resolves to a fixed origin, its pathname starts with a single `/` and holds no `//` or `\`
+(written, percent-encoded or after dot segments), and it has no `#`, control character or outer whitespace. Create echoes `screen_context` (including on
+idempotency replay) and records only `has_screen_context: boolean` in `voc_created` audit detail (never the content). Both
+`PATCH /vocs/:id` and `PATCH /vocs/:id/description` refuse `screen_context` with `422 validation.unexpected_field`, and a
+description edit leaves it unchanged. `deriveVocEmbeddingText` ignores `screen_context`. On reads, `screen_context` is
+returned only on the internal full-detail envelope (`GET /vocs/:id` and post-write transaction detail responses) to the
+reporter and staff with `voc.read`; it is never present on public detail/list, summary («권한 제한»), internal list rows,
+similar-VOC or cluster responses, notifications, logs, or Finding/Task request drafts.
 
 **Trace id on reads (#606).** `VocListItem` and the detail envelope carry `trace_id: string | null` for every reader of the
 full VOC (the reporter's own view and the operational/triage view). The public projection (`/vocs/public`, `/vocs/public/:id`)
