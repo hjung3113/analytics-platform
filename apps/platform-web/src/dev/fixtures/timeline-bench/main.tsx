@@ -45,13 +45,13 @@ function Scatter() {
 }
 type Sum = { id: string; n: number; sec: number };
 const sums: PlatformColumn<Sum>[] = [{ id: 'id', header: '행', size: 200 }, { id: 'n', header: '횟수', align: 'right', size: 80 }, { id: 'sec', header: '합계 (초)', align: 'right', size: 100 }];
+const sumsIn = (range: [number, number]): Sum[] => {
+  const by = bars.rows.map(r => ({ id: r.id, n: 0, sec: 0 }));
+  for (const i of within(range)) { const s = by[bars.row[i]!]!; s.n++; s.sec += (Math.min(bars.end[i]!, range[1]) - Math.max(bars.start[i]!, range[0])) / 1000; }
+  return by.map(s => ({ ...s, sec: Math.round(s.sec * 10) / 10 }));
+};
 function Compare() {
-  const range = useInterval();
-  const rows = useMemo(() => {
-    const by = bars.rows.map(r => ({ id: r.id, n: 0, sec: 0 }));
-    for (const i of within(range)) { const s = by[bars.row[i]!]!; s.n++; s.sec += (Math.min(bars.end[i]!, range[1]) - Math.max(bars.start[i]!, range[0])) / 1000; }
-    return by.map(s => ({ ...s, sec: Math.round(s.sec * 10) / 10 }));
-  }, [range]);
+  const range = useInterval(), rows = useMemo(() => sumsIn(range), [range]);
   return <PlatformDataTable<Sum> title="행별 합계" ariaLabel="행별 합계" columns={sums} getRowId={r => r.id} rows={rows} preferenceKey="bench-sum" pageSize={400} height={260} />;
 }
 
@@ -60,16 +60,18 @@ let settle = 0;
 const shown = (view: [number, number]) => { if (!followsView) return; clearTimeout(settle); settle = window.setTimeout(() => choose(view), 150); };
 
 /** The planned shape in its smallest form: a canvas that a wheel redraws without React. Names of the visible rows only. */
+let shownView = (): View => ({ a: 0, b: ALL, scroll: 0, rowHeight: 24 });
 function NewTimeline() {
   const box = useRef<HTMLDivElement>(null), names = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const host = box.current!, canvas = host.querySelector('canvas')!, painter = strip2d(canvas, byRow(bars));
     const view: View = { a: 0, b: ALL, scroll: 0, rowHeight: 24 }, labels: HTMLDivElement[] = [];
+    shownView = () => ({ ...view });
     let raf = 0, H = 0, W = 0;
     const paint = () => {
       raf = 0; painter.draw(view);
       const first = Math.floor(view.scroll / view.rowHeight), count = Math.ceil(H / view.rowHeight) + 1;
-      while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-xs text-text-primary'; label.style.width = `${GUTTER}px`; names.current!.append(label); labels.push(label); }
+      while (labels.length < count) { const label = document.createElement('div'); label.dataset.name = ""; label.style.width = `${GUTTER}px`; names.current!.append(label); labels.push(label); }
       labels.forEach((label, i) => { const row = bars.rows[first + i], name = i < count && row ? row.id : ''; if (label.textContent !== name) label.textContent = name; label.style.transform = `translateY(${(first + i) * view.rowHeight - view.scroll}px)`; });
     };
     const ask = () => { raf ||= requestAnimationFrame(paint); };
@@ -88,7 +90,7 @@ function NewTimeline() {
     host.addEventListener('wheel', wheel, { passive: false });
     return () => { size.disconnect(); host.removeEventListener('wheel', wheel); cancelAnimationFrame(raf); };
   }, []);
-  return <div ref={box} data-timeline className="relative h-[420px] overflow-hidden"><canvas className="block" /><div ref={names} className="absolute inset-0 overflow-hidden" /></div>;
+  return <div ref={box} data-timeline="new"><canvas /><div ref={names} /></div>;
 }
 const TOKENS = ['chart-series-1', 'chart-series-2', 'chart-series-3', 'chart-series-4', 'chart-series-5'] as const;
 function CurrentTimeline() {
@@ -105,39 +107,75 @@ const WORKSPACE = declaredWorkspace({
   key: 'timeline-bench', label: text('시간선'), primary: 'timeline',
   roles: {
     timeline: panel('시간선', () => query.get('timeline') === 'current' ? <CurrentTimeline /> : <NewTimeline />),
-    list: panel('구간 안', () => <List />), scatter: panel('산점도', () => <Scatter />), compare: panel('행별 합계', () => <Compare />),
+    list: panel('구간 안', () => <div data-panel="list"><List /></div>), scatter: panel('산점도', () => <div data-panel="scatter"><Scatter /></div>), compare: panel('행별 합계', () => <div data-panel="compare"><Compare /></div>),
   },
   layout: column([60, tabs('timeline')], [40, split([34, tabs('list')], [33, tabs('scatter')], [33, tabs('compare')])]),
 });
 function Screen() {
-  return <main className="flex h-dvh flex-col p-4"><DeclaredWorkspace {...WORKSPACE} /></main>;
+  return <main data-bench-screen><DeclaredWorkspace {...WORKSPACE} /></main>;
 }
 createRoot(document.getElementById('root')!).render(<I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}><Screen /></PlatformProvider></I18nProvider>);
+
+const nextFrame = () => new Promise<number>(resolve => requestAnimationFrame(() => resolve(performance.now())));
+const round = (v: number) => Math.round(v * 10) / 10;
+const spread = (values: number[]) => { const s = [...values].sort((a, b) => a - b); return { p50: round(s[Math.floor(s.length * 0.5)]!), p95: round(s[Math.floor(s.length * 0.95)]!), max: round(s.at(-1)!) }; };
 
 /** One wheel step per frame on the timeline, the way a hand turns the wheel; then a pause, as a hand stops. */
 async function wheel(move: 'zoom' | 'pan' | 'scroll', frames = 90) {
   const own = document.querySelector<HTMLElement>('[data-timeline] [data-lane-scroll]');
   const target = own?.querySelector('canvas') ?? document.querySelector<HTMLElement>('[data-timeline] canvas')!, at = target.getBoundingClientRect();
-  const gaps: number[] = [], long: number[] = [], watch = new PerformanceObserver(list => { for (const e of list.getEntries()) long.push(e.duration); });
+  const turnWheel = (deltaX: number, deltaY: number, ctrlKey = false) => target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: at.left + 700, clientY: at.top + 150, ctrlKey, deltaX, deltaY }));
+  // The whole period has nowhere to slide to: a pan starts at an eighth of it.
+  const near = Math.log(8) / Math.log(1.0015);
+  if (move === 'pan') { turnWheel(0, -near, true); await nextFrame(); await nextFrame(); await new Promise(resolve => setTimeout(resolve, 400)); }
+  const gaps: number[] = [], long: number[] = [], places = new Set<string>(), watch = new PerformanceObserver(list => { for (const e of list.getEntries()) long.push(e.duration); });
   watch.observe({ type: 'longtask' });
-  const next = () => new Promise<number>(resolve => requestAnimationFrame(() => resolve(performance.now())));
-  let last = await next();
+  let last = await nextFrame();
   for (let i = 0; i < frames + 60; i++) {
     const turn = i < frames / 2 ? -1 : 1;
     // Today's timeline scrolls natively, which a scripted wheel does not start.
     if (own && move === 'scroll') own.scrollTop -= i < frames ? turn * 120 : 0;
-    else if (i < frames) target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: at.left + 700, clientY: at.top + 150, ctrlKey: move === 'zoom', shiftKey: false, deltaX: move === 'pan' ? -turn * 60 : 0, deltaY: move === 'pan' ? 0 : turn * (move === 'zoom' ? 60 : -120) }));
-    const now = await next(); gaps.push(now - last); last = now;
+    else if (i < frames) turnWheel(move === 'pan' ? -turn * 60 : 0, move === 'pan' ? 0 : turn * (move === 'zoom' ? 60 : -120), move === 'zoom');
+    const now = await nextFrame(); gaps.push(now - last); last = now;
+    if (i < frames && !own) { const v = shownView(); places.add(`${v.a} ${v.b} ${v.scroll}`); }
     if (i >= frames) await new Promise(resolve => setTimeout(resolve, 5));
   }
   watch.disconnect();
-  const s = gaps.slice(1, frames).sort((a, b) => a - b), round = (v: number) => Math.round(v * 10) / 10;
-  return { p50: round(s[Math.floor(s.length * 0.5)]!), p95: round(s[Math.floor(s.length * 0.95)]!), max: round(Math.max(...gaps)), longTasks: long.length, longest: round(Math.max(0, ...long)) };
+  if (move === 'pan') { turnWheel(0, near * 2, true); await nextFrame(); }
+  if (!own && places.size < frames / 3) throw new Error(`${move} showed only ${places.size} different views in ${frames} frames`);
+  return { ...spread(gaps.slice(1, frames)), max: round(Math.max(...gaps)), longTasks: long.length, longest: round(Math.max(0, ...long)) };
 }
-/** Moves the chosen interval in small steps, one per frame, as a drag of its edge does. */
+/** Moves the chosen interval in small steps, one per frame, as a drag of its edge does: the time between frames, not until a panel has caught up. */
 async function drag(frames = 40) {
-  const gaps: number[] = []; let last = performance.now(); const [a, b] = interval;
-  for (let i = 0; i < frames; i++) { choose([a + i * 5000, b + i * 5000]); await new Promise(resolve => requestAnimationFrame(resolve)); const now = performance.now(); gaps.push(now - last); last = now; }
-  const s = gaps.sort((x, y) => x - y); return { p50: Math.round(s[Math.floor(s.length * 0.5)]!), p95: Math.round(s[Math.floor(s.length * 0.95)]!), max: Math.round(s.at(-1)!) };
+  const gaps: number[] = [], [a, b] = interval; let last = await nextFrame();
+  for (let i = 0; i < frames; i++) { choose([a + i * 5000, b + i * 5000]); const now = await nextFrame(); gaps.push(now - last); last = now; }
+  return spread(gaps);
 }
-Object.assign(window, { bench: { wheel, drag } });
+// The scatter is drawn on a canvas, so its redraws are seen where the chart library clears it.
+let scatterDrawn = 0;
+const clear = CanvasRenderingContext2D.prototype.clearRect;
+CanvasRenderingContext2D.prototype.clearRect = function (...area) { if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest('[data-panel="scatter"]')) scatterDrawn = performance.now(); clear.apply(this, area); };
+const cells = (panel: string, id: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel="${panel}"] [data-row-id]`)].filter(row => row.dataset.rowId === id).flatMap(row => [...row.children].map(cell => cell.textContent?.trim().replaceAll(',', '')));
+/** Resolves with the time at which both tables show `range` and the scatter has drawn for the last time (it draws nothing more for 300 ms). */
+async function panelsShow(range: [number, number], since: number, limit = 20_000) {
+  const first = String(within(range)[0]), sum = sumsIn(range)[0]!; let tables = 0;
+  for (;;) {
+    const now = await nextFrame();
+    tables ||= cells('list', first).length && cells('compare', sum.id).includes(String(sum.sec)) ? now : 0;
+    if (tables && scatterDrawn >= since && now - scatterDrawn > 300) return Math.max(tables, scatterDrawn);
+    if (now - since > limit) throw new Error(`the panels did not show the interval in ${limit} ms`);
+  }
+}
+/** Chooses another interval once, as letting go of its edge does, and waits until all three panels show it. */
+async function release(times = 10) {
+  const took: number[] = [], [a, b] = interval;
+  for (let i = 1; i <= times; i++) {
+    const next: [number, number] = [a + i * 7 * MINUTE % (ALL / 3), b + i * 7 * MINUTE % (ALL / 3)];
+    await new Promise(resolve => setTimeout(resolve, 100));
+    const start = performance.now(); choose(next); took.push(await panelsShow(next, start) - start);
+  }
+  return spread(took);
+}
+/** From the start of the document until the timeline and the first interval's panels are on screen. The bars are made in between. */
+const opened = () => panelsShow(interval, 0).then(Math.round);
+Object.assign(window, { bench: { wheel, drag, release, opened } });

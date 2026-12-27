@@ -2,3 +2,10 @@
 @import "@ap/ui/styles.css";
 @import "@ap/components/styles.css";
 @source "./main.tsx";
+
+/* Plain rules, not utility classes: the app's own style build reads every source file and would ship a class that only this page uses. */
+[data-bench-screen] { display: flex; height: 100dvh; flex-direction: column; padding: 16px; }
+[data-timeline="new"] { position: relative; height: 420px; overflow: hidden; }
+[data-timeline="new"] > canvas { display: block; }
+[data-timeline="new"] > div { position: absolute; inset: 0; overflow: hidden; }
+[data-timeline="new"] [data-name] { position: absolute; left: 0; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: rgb(var(--text-primary)); }
