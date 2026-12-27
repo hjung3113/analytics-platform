@@ -34,7 +34,7 @@ function TargetHistory({ target }: { target: Target }) {
   const query = useMenuQuery(itemsEndpoint, { page, pageSize: 10, sorting: [{ id: 'createdAt', desc: true }], targetKind: target.kind, targetKey: target.externalKey });
   return <div className="space-y-3"><p className="text-sm">{formatTarget(target, c)}</p><QueryView query={query}>{data => <><ul className="space-y-2">{data.rows.map(row => <li key={row.id}><PlatformLink className="text-sm text-accent-primary hover:underline" href={linkTo('improvement-item', { params: { itemId: row.id }, returnTo: true })}>IM-{row.itemNo} · {row.problem} · {row.actionDate ?? c.unset}</PlatformLink></li>)}</ul><div className="flex gap-2"><Button variant="secondary" size="sm" disabled={page === 0} onClick={() => setPage(p => p - 1)}>{c.previous}</Button><Button variant="secondary" size="sm" disabled={(page + 1) * 10 >= data.total} onClick={() => setPage(p => p + 1)}>{c.next}</Button></div></>}</QueryView></div>;
 }
-function DetailBody({ item }: { item: ItemRow }) {
+function DetailBody({ item, onReload }: { item: ItemRow; onReload: () => void }) {
   const c = useCopy(), { can } = usePlatform();
   const [selectedTarget, setTarget] = useState(0);
   const target = item.targets[selectedTarget];
@@ -48,7 +48,7 @@ function DetailBody({ item }: { item: ItemRow }) {
       <EffectCheck item={item} days={days} onDaysChange={value => { setDays(value); setComparison(null); }} comparison={comparison} selected={!!compareLink} onSelect={() => setComparison(comparison.href)} />
       <Section title={c.targetHistory}>{item.restricted ? <p className="text-sm text-text-secondary">{c.restrictedDetail}</p> : item.targets.length ? <><div className="flex flex-wrap gap-2">{item.targets.map((t, i) => <Button key={`${t.kind}:${t.externalKey}`} size="sm" variant={i === selectedTarget ? 'secondary' : 'ghost'} aria-pressed={i === selectedTarget} onClick={() => setTarget(i)}>{formatTarget(t, c)}</Button>)}</div>{target && <TargetHistory key={`${target.kind}:${target.externalKey}`} target={target} />}</> : <p className="text-sm text-text-secondary">{c.noTarget}</p>}</Section>
     </div>
-    <aside className="min-w-0 border-l border-border-subtle pl-5"><Section title={c.status}><ItemStatus status={item.status} />{can(MANAGE_PERMISSION) ? <StatusMoves item={item} compareLink={compareLink} /> : <p className="text-sm text-text-secondary">{c.denied}</p>}{item.dropReason && <p className="break-words text-sm">{item.dropReason}</p>}</Section><ChangeHistory key={item.id} itemId={item.id} /></aside>
+    <aside className="min-w-0 border-l border-border-subtle pl-5"><Section title={c.status}><ItemStatus status={item.status} />{can(MANAGE_PERMISSION) ? <StatusMoves item={item} compareLink={compareLink} onReload={onReload} /> : <p className="text-sm text-text-secondary">{c.denied}</p>}{item.dropReason && <p className="break-words text-sm">{item.dropReason}</p>}</Section><ChangeHistory key={item.id} itemId={item.id} /></aside>
   </div>;
 }
 export default function ImprovementDetail() {
@@ -57,6 +57,6 @@ export default function ImprovementDetail() {
   const item = query.response?.outcome === 'ok' ? query.response.data : null;
   return <PlatformPage title={item ? `IM-${item.itemNo} · ${c.title}` : c.title} description={c.description} primaryAction={<PlatformLink className="text-sm text-accent-primary hover:underline" href={linkTo('improvement-items')}>{c.list}</PlatformLink>}>
     <ReturnLink />
-    <QueryView query={query}>{data => data ? <DetailBody key={data.id} item={data} /> : <p role="status">{c.notFound}</p>}</QueryView>
+    <QueryView query={query}>{data => data ? <DetailBody key={data.id} item={data} onReload={query.refetch} /> : <p role="status">{c.notFound}</p>}</QueryView>
   </PlatformPage>;
 }

@@ -964,8 +964,8 @@ describe('the failure notice of a save (#4784)', () => {
   it.each([
     ['ko', 'create', '저장 여부를 확인하지 못했습니다', '다시 시도하면 같은 요청을 보내 저장 여부를 확인합니다. 이미 저장됐어도 하나만 남습니다. 확인될 때까지 입력은 고칠 수 없습니다.'],
     ['en', 'create', 'Save outcome is unknown', 'Try again resends the same request to confirm it. Only one item is kept even if it was already saved. The input stays locked until then.'],
-    ['ko', 'move', '저장 여부를 확인하지 못했습니다', '목록을 확인한 뒤 다시 시도하세요.'],
-    ['en', 'move', 'Save outcome is unknown', 'Check the list before trying again.'],
+    ['ko', 'move', '저장 여부를 확인하지 못했습니다', '다시 시도하면 같은 요청을 보내 저장 여부를 확인합니다. 확인될 때까지 입력은 고칠 수 없습니다.'],
+    ['en', 'move', 'Save outcome is unknown', 'Try again resends the same request to confirm it. The input stays locked until then.'],
   ])('%s %s: an unknown outcome never says the save failed', async (lang, screenName, title, body) => {
     inLanguage(lang);
     const en = lang === 'en', menuAction = async () => answer({ outcome: 'unknown' });
