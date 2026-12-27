@@ -67,4 +67,58 @@ describe('idempotency response byte bound', () => {
       ).rejects.toThrow(/responseBodyMaxBytes/);
     },
   );
+
+  it('runIdempotent stores the projected receipt when toStoredBody is provided (C2)', async () => {
+    const rows = new Map<string, { requestHash: string; responseStatus: number; responseBody: unknown }>();
+    const tx = {
+      execute: async () => ({ rows: [] }),
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => {
+              const hit = rows.get('a:k');
+              return hit ? [hit] : [];
+            },
+          }),
+        }),
+      }),
+      insert: () => ({
+        values: (row: { requestHash: string; responseStatus: number; responseBody: unknown }) => ({
+          onConflictDoNothing: async () => {
+            if (!rows.has('a:k')) rows.set('a:k', row);
+          },
+        }),
+      }),
+    } as unknown as Tx;
+
+    const large = { id: 'voc-1', screen_context: { path: `/${'x'.repeat(20 * 1024)}` } };
+    const first = await service.runIdempotent(
+      tx,
+      'a',
+      'k',
+      'hash-1',
+      async () => ({ status: 201, body: large }),
+      {
+        toStoredBody: (body) => ({ id: body.id }),
+        beforeReplay: async ({ body }) => ({ ...body, screen_context: large.screen_context }),
+      },
+    );
+    expect(first).toEqual({ status: 201, body: large });
+    expect(rows.get('a:k')?.requestHash).toBe('hash-1');
+    expect(rows.get('a:k')?.responseBody).toEqual({ id: 'voc-1' });
+
+    const replay = await service.runIdempotent<typeof large>(
+      tx,
+      'a',
+      'k',
+      'hash-1',
+      async () => {
+        throw new Error('handler must not re-run on replay');
+      },
+      {
+        beforeReplay: async ({ body }) => ({ ...body, screen_context: large.screen_context }),
+      },
+    );
+    expect(replay).toEqual({ status: 201, body: large });
+  });
 });

@@ -16,7 +16,7 @@ import {
 } from '../../attachments/index.js';
 import { lockManagedSystem } from '../../managed-systems/index.js';
 import { canCreateVoc, listVocCreateTargets } from '../../permissions/voc-create-policy.js';
-import { insertVoc } from '../repo.js';
+import { insertVoc, selectVocScreenContext } from '../repo.js';
 import { operatorOnlyVocFields } from '../reporter-projection.js';
 import { resolveOwner } from '../responsibility.js';
 import type { CreateVocActor, VocEnvelope, VocServiceDeps } from '../service.js';
@@ -301,7 +301,12 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
           return { status: 201, body: envelope };
         },
         {
+          toStoredBody: (body) => {
+            const { screen_context: _omitted, ...receipt } = body;
+            return receipt;
+          },
           beforeReplay: async ({ body }) => {
+            const screenContext = await selectVocScreenContext(tx, actor.workspace_id, body.id);
             const effectiveScope = await actorEffectiveScope(tx, {
               ...actor,
               role_level: actor.role_level ?? 'user',
@@ -311,7 +316,9 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
               effectiveScope,
               managedSystemId: body.primary_managed_system_id,
             });
-            if (!isReporterArm) return;
+            if (!isReporterArm) {
+              return { ...body, screen_context: screenContext };
+            }
             const { severity, analytics_area_id, owner_user_id, owner_team_id, ...reporter } = body;
             return {
               ...reporter,
@@ -321,6 +328,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
                 ownerUserId: owner_user_id ?? null,
                 ownerTeamId: owner_team_id ?? null,
               }, isReporterArm),
+              screen_context: screenContext,
             };
           },
         },

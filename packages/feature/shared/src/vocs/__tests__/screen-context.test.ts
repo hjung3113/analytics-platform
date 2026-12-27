@@ -22,6 +22,7 @@ import {
   VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH,
   VOC_SCREEN_CONTEXT_SCREEN_MAX_LENGTH,
   VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH,
+  VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH,
   vocScreenContextSchema,
 } from '../screen-context.js';
 
@@ -93,15 +94,32 @@ describe('vocScreenContextSchema (#4694)', () => {
   });
 
   it('accepts values right at the configured bounds', () => {
+    const halfTotal = VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH;
     const atBounds = {
       screen: 's'.repeat(VOC_SCREEN_CONTEXT_SCREEN_MAX_LENGTH),
       items: Array.from({ length: VOC_SCREEN_CONTEXT_MAX_ITEMS }, (_, i) => ({
         label: `k${i}`.padEnd(VOC_SCREEN_CONTEXT_LABEL_MAX_LENGTH, 'a'),
-        value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH),
+        value: i < 2 ? 'v'.repeat(halfTotal) : '',
       })),
       path: `/${'p'.repeat(VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH - 1)}`,
     };
     expect(vocScreenContextSchema.parse(atBounds)).toEqual(atBounds);
+  });
+
+  it('refuses combined item values over 128 Ki characters at path items (C4)', () => {
+    const overTotal = {
+      ...VALID_SCREEN_CONTEXT,
+      items: [
+        { label: 'a', value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH) },
+        { label: 'b', value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH) },
+        { label: 'c', value: 'x' },
+      ],
+    };
+    const parsed = vocScreenContextSchema.safeParse(overTotal);
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) {
+      expect(parsed.error.issues[0]?.path).toEqual(['items']);
+    }
   });
 
   it.each([
@@ -203,13 +221,14 @@ describe('vocScreenContextSchema (#4694)', () => {
   });
 });
 
-describe('screen_context holds every address and value the app can make (#4694)', () => {
+describe('screen_context matches share-snapshot address bounds and refuses oversized paths (#4694)', () => {
   const longCondition = `/mars/productivity?v=1&f=${'x'.repeat(9000)}`;
 
   it('uses the bound of the addresses the platform already stores', () => {
     expect(VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH).toBe(SHARE_SNAPSHOT_HREF_MAX_BYTES);
     // A page value is a part of the address, so it can be as long as the address.
     expect(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH).toBe(VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH);
+    expect(VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH).toBe(2 * VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH);
   });
 
   it.each([

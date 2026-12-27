@@ -399,3 +399,18 @@ export async function insertVoc(tx: Tx, input: InsertVocInput) {
     .returning();
   return inserted[0];
 }
+
+export async function selectVocScreenContext(
+  tx: Tx,
+  workspaceId: string,
+  vocId: string,
+): Promise<VocScreenContext | null> {
+  const rows = await tx.execute<{ screen_context: VocScreenContext | null }>(sql`
+    select screen_context
+    from ${vocs}
+    where id = ${vocId}
+      and workspace_id = ${workspaceId}
+    limit 1
+  `);
+  return rows.rows[0]?.screen_context ?? null;
+}

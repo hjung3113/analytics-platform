@@ -12,6 +12,9 @@ export const VOC_SCREEN_CONTEXT_SCREEN_MAX_LENGTH = 200;
 export const VOC_SCREEN_CONTEXT_LABEL_MAX_LENGTH = 100;
 export const VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH = 64 * 1024;
 export const VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH = VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH;
+// Page values come from the address (at most 64 Ki), the other values are short labels, so real screens stay well below,
+// and in 3-byte text values and address still leave room for the description under 1 MiB.
+export const VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH = 2 * VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH;
 
 const FIXED_ORIGIN = 'https://screen-context.invalid';
 // Reject C0/DEL/C1 control characters (including \t, \n, \r, \0 which browsers strip before resolving URLs).
@@ -59,7 +62,17 @@ export const vocScreenContextPathSchema = z
 export const vocScreenContextSchema = z
   .object({
     screen: plainText(1, VOC_SCREEN_CONTEXT_SCREEN_MAX_LENGTH).nullable(),
-    items: z.array(vocScreenContextItemSchema).max(VOC_SCREEN_CONTEXT_MAX_ITEMS),
+    items: z
+      .array(vocScreenContextItemSchema)
+      .max(VOC_SCREEN_CONTEXT_MAX_ITEMS)
+      .refine(
+        (items) =>
+          items.reduce((sum, item) => sum + item.value.length, 0) <=
+          VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH,
+        {
+          message: `total length of item values must be at most ${VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH}`,
+        },
+      ),
     path: vocScreenContextPathSchema.nullable(),
   })
   .strict();

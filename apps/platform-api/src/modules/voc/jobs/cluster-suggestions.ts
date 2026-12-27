@@ -285,7 +285,7 @@ async function hashesMatch(
   )
     return false;
   const result = await tx.execute<
-    PairVoc & {
+    Pick<PairVoc, 'id' | 'title' | 'description_rich_content'> & {
       source_hash: string;
       watermark: string;
       provider: string;
@@ -293,7 +293,7 @@ async function hashesMatch(
       dimensions: number;
     }
   >(sql`
-    SELECT v.*,e.source_hash,e.updated_at::text AS watermark,e.provider,e.model,e.dimensions
+    SELECT v.id,v.title,v.description_rich_content,e.source_hash,e.updated_at::text AS watermark,e.provider,e.model,e.dimensions
     FROM voc.vocs v JOIN voc.voc_embeddings e ON e.voc_id=v.id AND e.workspace_id=v.workspace_id
     WHERE v.workspace_id=${ws} AND v.id IN (${p.a},${p.b}) AND e.embedding_version=${version} AND v.primary_managed_system_id=${ms}
       AND v.archived_at IS NULL AND e.updated_at>=v.updated_at ORDER BY v.id`);

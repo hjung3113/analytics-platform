@@ -10,6 +10,7 @@ import {
   VOC_SCREEN_CONTEXT_MAX_ITEMS,
   VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH,
   VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH,
+  VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH,
 } from '@ap/feature-shared';
 
 import { loadConfig } from '../../../config.js';
@@ -271,6 +272,17 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
         items: [{ label: 'k', value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH + 1) }],
       },
     ],
+    [
+      'combined item values over 128 Ki bound',
+      {
+        ...SAMPLE_SCREEN_CONTEXT,
+        items: [
+          { label: 'a', value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH) },
+          { label: 'b', value: 'v'.repeat(VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH) },
+          { label: 'c', value: 'x' },
+        ],
+      },
+    ],
     ['path over bound', { ...SAMPLE_SCREEN_CONTEXT, path: `/${'p'.repeat(VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH)}` }],
     ['full https path', { ...SAMPLE_SCREEN_CONTEXT, path: 'https://evil.example/mars' }],
     ['protocol-relative //', { ...SAMPLE_SCREEN_CONTEXT, path: '//evil.example/mars' }],
@@ -411,5 +423,197 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
     expect(detail.statusCode, detail.body).toBe(200);
     expect(detail.json().screen_context).toBeNull();
     expect(detail.json().description_rich_content).toEqual(legacyDoc);
+  });
+
+  it('replays POST /vocs when screen_context exceeds 16 KiB and replays an old receipt without screen_context (C2)', async () => {
+    const largeContext = {
+      screen: SCREEN_SENTINEL,
+      items: [
+        { label: LABEL_SENTINEL, value: 'v'.repeat(18 * 1024) },
+        { label: 'total-check', value: 'w'.repeat(Math.min(1024, VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH)) },
+      ],
+      path: `/mars/screen-ctx-sentinel?q=${'p'.repeat(4 * 1024)}`,
+    };
+    const key = randomUUID();
+    const fixed = {
+      title: 'large ctx replay title',
+      description_rich_content: doc('large ctx replay body'),
+      screen_context: largeContext,
+    };
+
+    const first = await postVoc(fixed, key);
+    expect(first.statusCode, first.body).toBe(201);
+    expect(Buffer.byteLength(first.body, 'utf8')).toBeGreaterThan(16 * 1024);
+    expect(first.json().screen_context).toEqual(largeContext);
+
+    const replay = await postVoc(fixed, key);
+    expect(replay.statusCode, replay.body).toBe(201);
+    expect(replay.json()).toEqual(first.json());
+
+    const vocCount = await migrate.pool.query<{ count: string }>(
+      `select count(*)::text as count from voc.vocs where id = $1`,
+      [first.json().id],
+    );
+    expect(vocCount.rows[0]?.count).toBe('1');
+
+    // Old receipt without screen_context key still replays cleanly.
+    const oldKey = randomUUID();
+    const oldFixed = {
+      title: 'old receipt title',
+      description_rich_content: doc('old receipt body'),
+    };
+    const createdOld = await postVoc(oldFixed, oldKey);
+    expect(createdOld.statusCode, createdOld.body).toBe(201);
+    await migrate.pool.query(
+      `update core.idempotency_keys
+         set response_body = response_body - 'screen_context'
+       where key = $1`,
+      [oldKey],
+    );
+    const oldReplay = await postVoc(oldFixed, oldKey);
+    expect(oldReplay.statusCode, oldReplay.body).toBe(201);
+    expect(oldReplay.json().id).toBe(createdOld.json().id);
+    expect(oldReplay.json().screen_context).toBeNull();
+  });
+
+  it('rebuilds no-follow-up POST and DELETE replays under current read access after voc.read revocation (C1)', async () => {
+    const revocableExtId = `${SLUG}-nfu-revocable-${randomUUID().slice(0, 8)}`;
+    const revocable = await insertActorRow(migrate, {
+      workspaceId: WORKSPACE_ID,
+      externalId: revocableExtId,
+      roleLevel: 'developer',
+    });
+    const revocableCookie = await loginAs(app, revocableExtId);
+    try {
+      await grantCapability(
+        migrate,
+        WORKSPACE_ID,
+        revocable.id,
+        'voc.triage',
+        managedSystemId,
+        adminActorId,
+      );
+      await grantCapability(
+        migrate,
+        WORKSPACE_ID,
+        revocable.id,
+        'voc.read',
+        managedSystemId,
+        adminActorId,
+      );
+
+      const created = await postVoc({ screen_context: SAMPLE_SCREEN_CONTEXT });
+      expect(created.statusCode, created.body).toBe(201);
+      const vocId = created.json().id as string;
+
+      // Make VOC eligible for no-follow-up (high severity).
+      const triageRes = await app.inject({
+        method: 'PATCH',
+        url: `/vocs/${vocId}`,
+        headers: hdr(adminCookie, {
+          'idempotency-key': randomUUID(),
+          'if-match': created.json().updated_at as string,
+        }),
+        payload: { severity: 'high' },
+      });
+      expect(triageRes.statusCode, triageRes.body).toBe(200);
+
+      // 1. POST no-follow-up with voc.read + voc.triage → returns full detail with screen_context.
+      const postKey = randomUUID();
+      const post1 = await app.inject({
+        method: 'POST',
+        url: `/vocs/${vocId}/no-follow-up`,
+        headers: hdr(revocableCookie, { 'idempotency-key': postKey }),
+        payload: { reason: 'confirmed duplicate' },
+      });
+      expect(post1.statusCode, post1.body).toBe(200);
+      expect(post1.json().screen_context).toEqual(SAMPLE_SCREEN_CONTEXT);
+
+      // Revoke voc.read while keeping voc.triage.
+      await migrate.pool.query(
+        `delete from permission.permission_grants
+         where actor_id = $1 and capability = 'voc.read'`,
+        [revocable.id],
+      );
+
+      const freshGet = await get(`/vocs/${vocId}`, revocableCookie);
+      expect(freshGet.statusCode, freshGet.body).toBe(200);
+      assertNoScreenContextInBody(freshGet.body);
+
+      // Retry POST with same key → summary without screen_context, no second audit write.
+      const post2 = await app.inject({
+        method: 'POST',
+        url: `/vocs/${vocId}/no-follow-up`,
+        headers: hdr(revocableCookie, { 'idempotency-key': postKey }),
+        payload: { reason: 'confirmed duplicate' },
+      });
+      expect(post2.statusCode, post2.body).toBe(200);
+      assertNoScreenContextInBody(post2.body);
+      expect(Object.keys(post2.json()).sort()).toEqual(Object.keys(freshGet.json()).sort());
+
+      const postAudits = await migrate.pool.query<{ count: string }>(
+        `select count(*)::text as count from core.audit_log
+         where event_type = 'voc_no_follow_up_recorded' and subject_id = $1`,
+        [vocId],
+      );
+      expect(postAudits.rows[0]?.count).toBe('1');
+
+      // 2. Grant voc.read back, DELETE no-follow-up, revoke voc.read, retry DELETE.
+      await grantCapability(
+        migrate,
+        WORKSPACE_ID,
+        revocable.id,
+        'voc.read',
+        managedSystemId,
+        adminActorId,
+      );
+      const delKey = randomUUID();
+      const del1 = await app.inject({
+        method: 'DELETE',
+        url: `/vocs/${vocId}/no-follow-up`,
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${revocableCookie}`,
+          'idempotency-key': delKey,
+        },
+      });
+      expect(del1.statusCode, del1.body).toBe(200);
+      expect(del1.json().screen_context).toEqual(SAMPLE_SCREEN_CONTEXT);
+
+      // Also verify legacy full receipt stored in idempotency_keys is rebuilt without leaking.
+      await migrate.pool.query(
+        `update core.idempotency_keys set response_body = $1::jsonb where key = $2`,
+        [del1.body, delKey],
+      );
+      await migrate.pool.query(
+        `delete from permission.permission_grants
+         where actor_id = $1 and capability = 'voc.read'`,
+        [revocable.id],
+      );
+
+      const del2 = await app.inject({
+        method: 'DELETE',
+        url: `/vocs/${vocId}/no-follow-up`,
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${revocableCookie}`,
+          'idempotency-key': delKey,
+        },
+      });
+      expect(del2.statusCode, del2.body).toBe(200);
+      assertNoScreenContextInBody(del2.body);
+
+      const delAudits = await migrate.pool.query<{ count: string }>(
+        `select count(*)::text as count from core.audit_log
+         where event_type = 'voc_no_follow_up_withdrawn' and subject_id = $1`,
+        [vocId],
+      );
+      expect(delAudits.rows[0]?.count).toBe('1');
+    } finally {
+      await migrate.pool.query('delete from permission.permission_grants where actor_id = $1', [
+        revocable.id,
+      ]);
+      await migrate.pool.query('delete from core.sessions where actor_id = $1', [revocable.id]);
+      await migrate.pool.query('delete from core.audit_log where actor_id = $1', [revocable.id]);
+      await migrate.pool.query('delete from core.actors where id = $1', [revocable.id]);
+    }
   });
 });

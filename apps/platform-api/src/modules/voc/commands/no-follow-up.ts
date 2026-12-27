@@ -1,4 +1,5 @@
 import type { RecordVocNoFollowUpRequest } from '@ap/feature-shared';
+import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { runIdempotentCommand } from '../../core/idempotency/idempotent-command.js';
 import { lockManagedSystem } from '../../managed-systems/index.js';
@@ -13,6 +14,20 @@ import { selectVocForUpdate } from '../repo.js';
 import type { VocServiceDeps } from '../service.js';
 
 export function createVocNoFollowUpCommands(deps: VocServiceDeps) {
+  async function lockAndAuthorizeNoFollowUp(tx: Tx, actor: ReadActorContext, vocId: string) {
+    const row = await selectVocForUpdate(tx, actor.workspace_id, vocId);
+    if (!row) throw new HttpError('not_found.record', 'VOC not found');
+    await assertVocTriage(tx, deps.checkService, actor, row.primaryManagedSystemId);
+    if (row.archivedAt !== null)
+      throw new HttpError('conflict.record_archived', 'VOC is archived');
+    const parent = await lockManagedSystem(tx, actor.workspace_id, row.primaryManagedSystemId);
+    if (!parent) throw new HttpError('not_found.record', 'managed system not found');
+    if (parent.archived_at !== null)
+      throw new HttpError('conflict.parent_archived', 'parent managed system is archived', {
+        fields: [{ path: ['primary_managed_system_id'], code: 'parent_archived' }],
+      });
+  }
+
   async function noFollowUpCommand(args: {
     actor: ReadActorContext;
     vocId: string;
@@ -29,21 +44,16 @@ export function createVocNoFollowUpCommands(deps: VocServiceDeps) {
       requestHash: args.requestHash,
       status: 200,
       recoveryWorkspaceId: actor.workspace_id,
+      toStoredBody: () => ({ id: vocId }),
+      onReplay: async (tx) => {
+        await lockAndAuthorizeNoFollowUp(tx, actor, vocId);
+        return deps.vocReadService.composeDetailEnvelope({ tx, actor, vocId });
+      },
       work: async (tx) => {
         const captured = await deps.recoveryRecorder?.capture(tx, actor.workspace_id, [
           { type: 'voc', id: vocId },
         ]);
-        const row = await selectVocForUpdate(tx, actor.workspace_id, vocId);
-        if (!row) throw new HttpError('not_found.record', 'VOC not found');
-        await assertVocTriage(tx, deps.checkService, actor, row.primaryManagedSystemId);
-        if (row.archivedAt !== null)
-          throw new HttpError('conflict.record_archived', 'VOC is archived');
-        const parent = await lockManagedSystem(tx, actor.workspace_id, row.primaryManagedSystemId);
-        if (!parent) throw new HttpError('not_found.record', 'managed system not found');
-        if (parent.archived_at !== null)
-          throw new HttpError('conflict.parent_archived', 'parent managed system is archived', {
-            fields: [{ path: ['primary_managed_system_id'], code: 'parent_archived' }],
-          });
+        await lockAndAuthorizeNoFollowUp(tx, actor, vocId);
         const state = await readVocFollowUpState(tx, actor.workspace_id, vocId, true);
         if (input ? !state.can_record : !state.can_withdraw) {
           throw new HttpError('conflict.stale_write', 'VOC follow-up action unavailable', {

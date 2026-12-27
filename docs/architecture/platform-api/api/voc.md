@@ -155,7 +155,10 @@ nullable, indexed `(workspace_id, trace_id)`, and a lookup key only — knowing 
 **Screen context (#4694).** `screen_context` is optional on `POST /vocs`, write-once at creation, and stored in nullable
 `voc.vocs.screen_context jsonb` (existing rows stay `NULL`). Bounds: at most 50 `items`, `screen` 1–200 chars (when non-null),
 item `label` 1–100 chars, item `value` and `path` at most 65,536 chars (the bound of the addresses the platform already stores; a page value is
-a part of the address). Text with NUL or an unpaired surrogate is refused. Unknown keys on the object or
+a part of the address), and all item `value`s together at most 131,072 chars (128 Ki, reported at `screen_context.items`, so 3-byte text
+values plus the address still leave room for the description under the 1 MiB request limit). The app can hold an address over 64 KiB in
+memory (`platform.address-state.test.tsx`); the server refuses it with a field error, and the form of the next release must say so.
+Text with NUL or an unpaired surrogate is refused. Unknown keys on the object or
 any item are refused (`422 validation.failed`); oversized inputs are refused, never truncated or dropped. `path` is an
 address without an origin: it resolves to a fixed origin, its pathname starts with a single `/` and holds no `//` or `\`
 (written, percent-encoded or after dot segments), and it has no `#`, control character or outer whitespace. Create echoes `screen_context` (including on
