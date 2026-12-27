@@ -1171,7 +1171,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return () => { container.style.scrollPaddingTop = previous; };
   }, [stackActive, visible]);
 
-  // Maximize in stack mode (D7): the box is the visible height under the toolbar and the workspace top goes under the sticky chrome; restoring returns the scroll position.
+  // Maximize in stack mode (D7): the box is the visible height under the toolbar and above the bottom chips, and the workspace top goes under the sticky chrome; restoring returns the scroll position.
   const hasRows = rows !== undefined;
   const maximizing = hasRows && maximizedId !== null;
   const wasMaximizing = useRef(false);
