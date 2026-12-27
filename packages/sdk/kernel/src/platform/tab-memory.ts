@@ -7,10 +7,11 @@ import { routeKey, type Place } from './tab-stamp';
 export type { Place };
 
 /**
- * How long a payload lives. `session`: until another adapter, person or session snapshot. `renewal`: also until the same session is renewed, which may
- * allow less. A payload names one of the two and cleans up nothing itself.
+ * How long a payload lives. `user`: until another adapter or person (kept work outlives a renewal of the same session).
+ * `session`: until another adapter, person or session snapshot. `renewal`: also until the same session is renewed, which may
+ * allow less. A payload names one of the three and cleans up nothing itself.
  */
-export type TabGeneration = { readonly session: string; readonly renewal: string };
+export type TabGeneration = { readonly user: string; readonly session: string; readonly renewal: string };
 /** The destination place's own normalised conditions and declared page pairs; `null` means not known yet (an unread short address). */
 export type PlaceDestination = { readonly global: GlobalContext; readonly page: readonly Pair[] };
 /** Whether arriving at `destination` of the same screen and Scope would lose a costly part of kept work (`null`: unread short address). */
@@ -122,7 +123,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   return {
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
     enter(generation: TabGeneration) {
-      if (current?.renewal !== generation.renewal) { works = []; forgetViews(); }
+      if (current?.user !== generation.user) works = [];
+      else if (current.renewal !== generation.renewal) works = works.map(work => (work.drawn ? { ...work, drawn: false } : work));
+      if (current?.renewal !== generation.renewal) forgetViews();
       if (current?.session !== generation.session) shown = null;
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
@@ -142,6 +145,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       return () => { attached = false; sync(); };
     },
     of(generation: TabGeneration) {
+      const isUserCurrent = () => current?.user === generation.user;
       const isCurrent = () => current?.renewal === generation.renewal;
       const isSessionCurrent = () => current?.session === generation.session;
       let payloads = seen.get(generation.session);
@@ -178,12 +182,13 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (owned && samePlace(owned, at)) displayOwners.delete(mount);
           },
         },
-        /** What a person made in a screen. Lives for the `renewal`. */
+        /** What a person made in a screen. Lives for the `user` (adapter + person); outlives a renewal of the same session. */
         work: {
-          read: (at: WorkPlace): unknown => (isCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
+          read: (at: WorkPlace): unknown => (isUserCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
           /** `mount` draws the screen, or drew it last: its late answer still changes the work it left, and nothing once that work is gone or drawn again. Whether it was taken. */
           put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean, loses?: WorkLoses): boolean {
-            if (!isCurrent()) return false;
+            if (!isUserCurrent()) return false;
+            if (drawn && !isCurrent()) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
             if (drawn && shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return false;
             const kept = works.find(work => samePlace(work, at));
@@ -223,9 +228,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           },
           /** Whether this window deleted that view and has not heard of it since. */
           isDeleted: (id: string): boolean => isCurrent() && views.deleted.has(id),
-          /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return. */
+          /** Delivers a late save answer to kept work, whether its tab is hidden, closed, or drawn again after a return or renewal. */
           send(at: WorkPlace, message: unknown): boolean {
-            if (!isCurrent()) return false;
+            if (!isUserCurrent()) return false;
             const kept = works.find(work => samePlace(work, at));
             if (!kept?.onMessage) return false;
             const taken = kept.onMessage(message) !== false;

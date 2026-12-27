@@ -679,6 +679,11 @@ function useSavedViewController(
   const publishChange = useCallback(() => {
     if (isCurrentGeneration()) changes?.publish();
   }, [changes, isCurrentGeneration]);
+  const hasTabs = app?.internal.mainTabs === true;
+  // A save (overwrite or save-as) sent before a renewal of the same user's session still updates the renewed screen's list in a `mainTabs` host (#4746).
+  const publishSaveChange = useCallback(() => {
+    if (isCurrentGeneration() || (hasTabs && !records.ended)) changes?.publish();
+  }, [changes, isCurrentGeneration, hasTabs, records]);
   const defaultRead = useRef<{ gen: object; tick: number; result: Promise<string | null> } | null>(null);
   const readDefault = useCallback(() => {
     if (!store) return Promise.resolve(null);
@@ -1342,7 +1347,7 @@ function useSavedViewController(
         }
         if (result.ok) {
           if (receipt && consent.handover !== null) settleHandover(entryGen, consent.handover);
-          publishChange();
+          publishSaveChange();
         }
         if (!result.ok && result.reason === 'conflict') {
           // Keep the version the store refused (never raises open.version); cleared when open.version changes (#4745).
@@ -1424,7 +1429,7 @@ function useSavedViewController(
           if (repeated && result.reason === 'invalid' && result.detail === 'not-found' && !stale(at)) refresh();
           return result;
         }
-        publishChange();
+        publishSaveChange();
         const { view } = result.value;
         const shownNow = !stale(at);
         if (shownNow) {
@@ -1477,7 +1482,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.id, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishSaveChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.id, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);

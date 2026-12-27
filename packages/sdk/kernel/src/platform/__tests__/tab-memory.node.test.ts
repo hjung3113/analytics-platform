@@ -5,7 +5,7 @@ import { createTabMemory, screenName, type EntryPlace, type Place, type PlaceDes
 
 // The transitions of what a live tab remembers (#4523). Each row starts from two tabs that both keep work and a «최근 본 화면» row.
 const FIRST = screenName('first', {}), SECOND = screenName('second', {}), OTHER = screenName('second', { id: '1' });
-const NOW: TabGeneration = { session: 's1', renewal: 's1:0' };
+const NOW: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:0' };
 const DEST_A: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '1']] };
 const DEST_COND: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-02T00:00:00', to: '2026-09-03T00:00:00' }, page: [['step', '1']] };
 const DEST_PAGE: PlaceDestination = { global: { ...emptyGlobal, scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00' }, page: [['step', '2']] };
@@ -151,22 +151,53 @@ it('a host that is taken down asks about nothing, also when a screen leaves afte
   expect(asks()).toBe(false);
 });
 
-it.each<[string, TabGeneration, seen: boolean[]]>([
-  ['the same session renewed', { session: 's1', renewal: 's1:1' }, ALL],
-  ['another adapter, person or session snapshot', { session: 's2', renewal: 's2:0' }, NONE],
-])('%s: a read of the new generation finds nothing before it is committed', (_name, next, seen) => {
+it.each<[string, TabGeneration, work: boolean[], seen: boolean[]]>([
+  ['the same session renewed (permission revision)', { user: 'u1', session: 's1', renewal: 's1:1' }, ALL, ALL],
+  ['the same person on a new session snapshot', { user: 'u1', session: 's2', renewal: 's2:0' }, ALL, NONE],
+  ['another adapter or person', { user: 'u2', session: 's2', renewal: 's2:0' }, NONE, NONE],
+])('%s: reads and writes follow the three lifetimes', (_name, next, work, seen) => {
   const { store, memory, kept, main, asks } = left();
   const drafts = memory.drafts.of('a');
   const later = store.of(next);
-  expect(kept(later)).toEqual({ work: NONE, seen });
+  expect(kept(later)).toEqual({ work, seen });
   expect(later.drafts.of('a') === drafts).toBe(seen === ALL);
   store.enter(next);
   store.attach();
-  expect(asks()).toBe(false);
-  // What belonged to the one before writes nothing any more.
-  memory.work.put(MAIN, main, 'late', true, false);
-  memory.work.put(MAIN, {}, 'late', true, true);
-  expect([kept().work, kept(later).work, asks()]).toEqual([NONE, NONE, false]);
+  expect(asks()).toBe(work === ALL);
+  // A drawn write from the old generation is always refused; a late non-drawn write of the same user/adapter still reaches the work it left.
+  expect(memory.work.put(MAIN, {}, 'late-drawn', true, true)).toBe(false);
+  expect(memory.work.put(MAIN, main, 'late', true, false)).toBe(work === ALL);
+  expect([kept().work, kept(later).work, asks()]).toEqual([work, work, work === ALL]);
+});
+
+it('enter on a renewal marks drawn work as not drawn so the next mount takes it and old leave does not drop it', () => {
+  const { store, memory, asks } = left();
+  const m1 = {};
+  memory.arrive(LEFT_WITH);
+  memory.work.put(MAIN, m1, 'mine', true, true);
+  const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
+  const next = store.of(renewed);
+  // Before enter: same user already reads the kept work on first render.
+  expect(next.work.read(MAIN)).toBe('mine');
+  store.enter(renewed);
+  // Old mount's cleanup leave runs after enter: must not drop kept work.
+  memory.work.leave(MAIN, m1);
+  expect(next.work.read(MAIN)).toBe('mine');
+  // Because it is marked not drawn, it asks via the guard until the new mount draws it.
+  expect(asks()).toBe(true);
+});
+
+it('a late send of an earlier person or adapter never reaches the next person\'s work at the same place', () => {
+  const { store, memory } = left();
+  const nextGen: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+  store.enter(nextGen);
+  const next = store.of(nextGen);
+  let received = 0;
+  next.arrive(LEFT_WITH);
+  next.work.put(MAIN, {}, 'u2 work', true, true);
+  next.work.attach(MAIN, () => { received += 1; return true; });
+  expect(memory.work.send(MAIN, 'late-from-u1')).toBe(false);
+  expect(received).toBe(0);
 });
 
 describe('the work of one mount', () => {
@@ -297,7 +328,7 @@ describe('whether the shown tab has unsaved work in a place', () => {
   it('is false for a generation that is over', () => {
     const one = left();
     one.memory.arrive(LEFT_WITH);
-    one.store.enter({ session: 's1', renewal: 's1:1' });
+    one.store.enter({ user: 'u1', session: 's1', renewal: 's1:1' });
     expect(both(one)).toEqual([false, false]);
   });
 });
@@ -501,13 +532,13 @@ describe('tab display state (#4754)', () => {
     memory.display.enter(MAIN, mount);
     memory.display.put(MAIN, mount, 'ws-1', 'kept');
 
-    const renewed: TabGeneration = { session: 's1', renewal: 's1:1' };
+    const renewed: TabGeneration = { user: 'u1', session: 's1', renewal: 's1:1' };
     const renewedMem = store.of(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
     store.enter(renewed);
     expect(renewedMem.display.read(MAIN, 'ws-1')).toBe('kept');
 
-    const otherSession: TabGeneration = { session: 's2', renewal: 's2:0' };
+    const otherSession: TabGeneration = { user: 'u1', session: 's2', renewal: 's2:0' };
     const otherMem = store.of(otherSession);
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
     store.enter(otherSession);

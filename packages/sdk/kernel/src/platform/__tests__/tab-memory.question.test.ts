@@ -9,7 +9,7 @@ const entry = (tab: string, menu = 'first'): TabEntry => ({ kind: 'menu', tab, m
 
 /** Hidden tabs `a`, whose work the view `v` holds, and `b`, whose work no view holds. `c` is shown. */
 function hidden() {
-  const guard = createNavigationGuard(), tabs = createTabMemory(guard), generation = { session: 's', renewal: 's:0' }, memory = tabs.of(generation);
+  const guard = createNavigationGuard(), tabs = createTabMemory(guard), generation = { user: 'u1', session: 's', renewal: 's:0' }, memory = tabs.of(generation);
   tabs.enter(generation);
   tabs.serve(STORE);
   onTestFinished(tabs.attach());

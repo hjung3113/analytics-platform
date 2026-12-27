@@ -59,7 +59,7 @@ function Frame({ depth, drawsPanels }: { depth: number; drawsPanels: boolean }) 
   views = useSavedViews();
   tabs = useMainTab();
   leave = useLeaveRequest();
-  return platform.route?.menu.id === 'demo' && drawsPanels && !pageAway ? <Panels key={tabs.screenKey} depth={depth} /> : null;
+  return platform.route?.menu.id === 'demo' && drawsPanels && !pageAway ? <Panels key={`${tabs.screenKey}|${platform.revision}`} depth={depth} /> : null;
 }
 
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await new Promise(done => setTimeout(done, 0)); });

@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, spaceId, type AnalysisSelection, type MenuViewPanels, type PanelInstance } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { useMainTabOptional } from '@ap/kernel/host';
+import { useMainTabOptional, useScreenSessionGeneration } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useLeaveRequest, useSavedViews, useToastsForTest, type SavedViews } from '@ap/kernel/testing';
 import { panelSlots, type PanelSlotRules } from '../model';
 import type { OpenPanel } from '../projection';
@@ -75,11 +75,12 @@ function Harness({ rules = LINKED, status = 'ready', hold = { time: RANGE }, dir
   return null;
 }
 let tabs: ReturnType<typeof useMainTabOptional>;
-/** Another live tab is another screen, as in an outlet. */
+/** Another live tab or renewed session is another screen, as in `RouteOutlet`. */
 function Tabbed(props: Props) {
   tabs = useMainTabOptional();
+  const sessionGen = useScreenSessionGeneration();
   const menuId = usePlatform().route?.menu.id;
-  return menuId === 'other' ? null : <Harness key={tabs?.screenKey} {...props} />;
+  return menuId === 'other' ? null : <Harness key={`${tabs?.screenKey ?? ''}|${sessionGen}`} {...props} />;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
 /** The server renews the session: the same user, at another revision. */
@@ -1067,10 +1068,10 @@ describe('live tabs (#4523)', () => {
     await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: true }); });
   });
 
-  it('a save answered after the session was renewed credits nothing', async () => {
+  it('a save-as answered after the session was renewed keeps the unsaved panels as Mine (#4746)', async () => {
     const { answer } = await saving('new');
-    await leaveAndReturn(async () => { await renew(); await answer(); expect(reloadAsks()).toBe(false); });
-    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO], null]);
+    await leaveAndReturn(async () => { await renew(); await answer(); expect(reloadAsks()).toBe(true); });
+    expect([slots(), views.unsavedPanels]).toEqual([[ONE, TWO, ADDED], 'costly']);
   });
 
   /** The write itself waits, so a view opened again meanwhile is still the older version. */
@@ -1090,9 +1091,6 @@ describe('live tabs (#4523)', () => {
 
   // The view is open again from the version before the write, so nothing here holds what the write stored.
   it.each<[string, (answer: () => Promise<void>) => Promise<void>]>([
-    ['a renewed session', async answer => { await renew(); await answer(); await later(); }],
-    ['a session renewed while the tab was hidden', async answer => { await leaveAndReturn(renew); await answer(); await later(); }],
-    ['a session renewed and answered while the tab was hidden', async answer => { await renew(); await later(); await leaveAndReturn(answer); }],
     ['a Scope change', async answer => { await otherScope(); await answer(); await later(); }],
     ['a Scope change, answered while the tab was hidden', async answer => { await otherScope(); await later(); await leaveAndReturn(answer); }],
     ['the same view opened again', async answer => { await open('view'); await answer(); await later(); }],
@@ -1130,11 +1128,11 @@ describe('live tabs (#4523)', () => {
     expect([slots(), views.unsavedPanels, views.state.modified]).toEqual([[ONE, TWO], null, false]);
   });
 
-  it('a renewed session ends what a tab kept: its panels open from their view', async () => {
+  it('a renewed session keeps what a tab kept: its unsaved panels stay (#4746)', async () => {
     await opened();
     await act(async () => { panels.addChart(madeChart('chart')); });
     await leaveAndReturn(renew);
-    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig'], null]);
+    expect([slots(), views.unsavedPanels]).toEqual([['trend', 'orig', 'saved-instance-chart'], 'costly']);
   });
 
   it('a refused edit is lost with the screen, so its tab asks', async () => {
