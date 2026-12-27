@@ -39,7 +39,7 @@ export type EndpointSpec<P, T> = {
   };
   /** Whether to merge the time-domain assessment (§6.3). */
   mergeTimeDomain: boolean;
-  /** Time-windowed chunk read: params must include `from`, `to`, `version`; requires `context.time: 'apply'` and `limits.maxRows`. */
+  /** Time-windowed chunk read: params must include `from`, `to`, `version`; requires `context.time: 'apply'`. */
   chunk?: ChunkSpec;
   /** Columnar wire packing after row-cap judgment; allowed on any non-paged row-array endpoint. */
   columns?: ColumnsSpec;

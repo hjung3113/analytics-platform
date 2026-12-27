@@ -59,7 +59,7 @@ export interface EndpointDeclarationSpec {
    * Registered only with `requiresScope`, an applied time and the deployment's Site guarantees (ADR-0172).
    */
   mergeTimeDomain: boolean;
-  /** Time-windowed chunk read: params must include `from`, `to`, `version`; requires `context.time: 'apply'` and `limits.maxRows`. */
+  /** Time-windowed chunk read: params must include `from`, `to`, `version`; requires `context.time: 'apply'`. */
   chunk?: { maxMinutes: number };
   /** Columnar wire packing after row-cap judgment; allowed on any non-paged row-array endpoint. */
   columns?: { dictionary: readonly string[] };

@@ -122,7 +122,6 @@ function endpointProblems(
       problems.push(`${at}: chunk.maxMinutes must be a positive integer`);
     }
     if (spec.context.time !== 'apply') problems.push(`${at}: chunk needs context.time = apply`);
-    if (limits?.maxRows === undefined) problems.push(`${at}: chunk needs limits.maxRows`);
     for (const key of ['from', 'to', 'version'] as const) {
       if (!spec.paramKeys.includes(key)) problems.push(`${at}: chunk needs paramKey ${key}`);
     }

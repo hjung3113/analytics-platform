@@ -63,7 +63,6 @@ afterEach(() => {
 describe('mock-server chunk & columns', () => {
   it.each([
     ['chunk without context.time apply', chunkSpec({ context: {} }), /context\.time = apply/],
-    ['chunk without limits.maxRows', chunkSpec({ limits: {} }), /limits\.maxRows/],
     ['chunk without version paramKey', { ...chunkSpec(), paramKeys: { from: true, to: true } } as unknown as EndpointSpec<ChunkParams, unknown>, /paramKey version/],
     ['chunk with paging key', { ...chunkSpec(), paramKeys: { from: true, to: true, version: true, page: true } } as unknown as EndpointSpec<ChunkParams, unknown>, /paged endpoint/],
     ['chunk with non-positive maxMinutes', chunkSpec({ chunk: { maxMinutes: 0 } }), /maxMinutes/],
@@ -79,6 +78,14 @@ describe('mock-server chunk & columns', () => {
       registry,
       latency: 0,
     })).toThrow(pattern);
+  });
+
+  it('accepts chunk registration without limits.maxRows', () => {
+    expect(() => createMockAdapter({
+      endpoints: [defineMockEndpoint(chunkSpec({ limits: undefined }), { handle: () => [] })],
+      registry,
+      latency: 0,
+    })).not.toThrow();
   });
 
   it.each([

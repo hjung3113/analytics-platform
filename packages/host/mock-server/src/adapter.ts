@@ -205,9 +205,6 @@ export function createMockAdapter(o: {
       if (spec.context.time !== 'apply') {
         throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs context.time = apply`);
       }
-      if (spec.limits?.maxRows === undefined) {
-        throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs limits.maxRows`);
-      }
       for (const key of ['from', 'to', 'version'] as const) {
         if (!(key in spec.paramKeys)) {
           throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs paramKey ${key}`);

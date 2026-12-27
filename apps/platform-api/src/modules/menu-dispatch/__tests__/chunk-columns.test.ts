@@ -3,6 +3,7 @@ import { packColumnarRows } from '@ap/contract-schemas/columnar';
 
 import type { PlatformActor } from '../../platform-port/permissions.js';
 import type { Connector, ConnectorFactories, RoutingLog } from '../connectors/types.js';
+import { declaredContribution } from '../declared-endpoints.js';
 import { type DeclarationBundle, validateDeclarationBundle } from '../declarations-file.js';
 import { createMenuForwarder, MenuUpstreamError } from '../forwarder.js';
 import { createMenuDispatchRegistry, MenuDispatchRegistrationError } from '../registry.js';
@@ -12,6 +13,8 @@ import { routedBootProblems } from '../routing.js';
 import type { Call } from '../bundle/calls.js';
 import type { Routing } from '../bundle/routing.js';
 import type { EndpointDeclarationSpec, MenuEndpointDeclaration } from '../types.js';
+import { menuSnapshotFor } from '../../../test-support/menu-snapshot.js';
+import { stubCheckService } from '../../../test-support/platform-route-stubs.js';
 import { routedBundle } from './bundle-fixtures.js';
 
 const ACTOR = {
@@ -377,6 +380,67 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     // Dictionary index out of bounds
     await expect(callForwarder({ count: 1, columns: { state: { values: ['RUN'], at: [1] } } })).rejects.toMatchObject({ kind: 'unavailable' });
   });
+
+  it('boots a chunk + columns endpoint without maxRows on an envelope destination and validates its column answer', async () => {
+    const bundle: DeclarationBundle = {
+      endpoints: [{
+        id: 'syn.bars',
+        menuId: 'syn',
+        paramKeys: ['from', 'to', 'version'],
+        permission: 'syn:view',
+        requiresScope: true,
+        context: { time: 'apply' },
+        kinds: ['coverage'],
+        mergeTimeDomain: false,
+        chunk: { maxMinutes: 30 },
+        columns: { dictionary: ['state'] },
+      }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      targets: { 'env-1': { kind: 'http', baseUrl: 'https://upstream.example' } },
+      endpointOwners: {
+        'syn.bars': {
+          unroutedRooms: 'error',
+          routes: [{ sites: ['SITE-A'], targets: ['env-1'] }],
+          call: { mode: 'envelope' },
+        },
+      },
+    };
+    let upstreamPayload: unknown = {
+      count: 2,
+      columns: { ts: [1000, 2000], state: { values: ['RUN'], at: [0, 0] } },
+    };
+    const forwarder = createMenuForwarder({
+      baseUrl: 'https://default.example',
+      timeoutMs: 5000,
+      signer: { sign: () => 'tok' },
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ outcome: 'ok', data: upstreamPayload, assessments: [], trust: null, correlationId: 'corr-env-chunk' }),
+      }),
+    });
+    const contribution = declaredContribution({
+      bundle,
+      snapshot: menuSnapshotFor(bundle),
+      forwarder,
+      checkService: stubCheckService(true),
+    });
+    const registry = createMenuDispatchRegistry([contribution], { scopeResolver: SCOPE_RESOLVER });
+    const shape = judgeQueryShape({
+      endpoint: 'syn.bars',
+      context: { scopeId: 'SITE-A', ...PERIOD },
+      params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
+    }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+
+    const ok = await runQuery(shape, ACTOR, 'corr-env-chunk', undefined, async () => 'sv-1');
+    expect(ok.outcome).toBe('ok');
+    expect(ok.data).toEqual(upstreamPayload);
+
+    upstreamPayload = { count: 2, columns: { ts: [1000] } };
+    await expect(runQuery(shape, ACTOR, 'corr-env-chunk', undefined, async () => 'sv-1')).rejects.toMatchObject({ kind: 'unavailable' });
+  });
 });
 
 describe('wallclockMs projection', () => {
@@ -417,7 +481,6 @@ describe('boot refusals for 1, 2, 3', () => {
 
   it.each([
     ['chunk without context.time apply', chunkSpec({ context: {} }), /context\.time = apply/],
-    ['chunk without limits.maxRows', chunkSpec({ limits: {} }), /limits\.maxRows/],
     ['chunk without from paramKey', chunkSpec({ paramKeys: ['to', 'version'] }), /paramKey from/],
     ['chunk without to paramKey', chunkSpec({ paramKeys: ['from', 'version'] }), /paramKey to/],
     ['chunk without version paramKey', chunkSpec({ paramKeys: ['from', 'to'] }), /paramKey version/],
