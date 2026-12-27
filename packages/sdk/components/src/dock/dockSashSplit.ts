@@ -19,13 +19,14 @@ export function bindSplitGesture(params: {
   descriptor: SplitSeparatorDescriptor;
   origin: DragPoint;
   dimensions: Box;
+  scrollbarHeight?: number;
   geometry: ReturnType<typeof dockGeometry>;
   generation: string;
   revision: number;
 }): BoundGestureAdapter | null {
-  const { root, source, descriptor, origin: originPoint, dimensions, geometry, generation, revision } = params;
+  const { root, source, descriptor, origin: originPoint, dimensions, scrollbarHeight, geometry, generation, revision } = params;
   const { boundary, address } = descriptor;
-  const split = measureDock(geometry, dimensions).splits.find(item =>
+  const split = measureDock(geometry, dimensions, { scrollbarHeight }).splits.find(item =>
     item.path.length === boundary.path.length && item.path.every((index, at) => index === boundary.path[at]));
   const branch = source.parentElement;
   const first = split?.tracks[boundary.index];
