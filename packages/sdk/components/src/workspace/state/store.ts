@@ -1,5 +1,4 @@
-import { awaitsViewport } from './rows';
-import { sameStored, sameStoredIgnoringWaiting } from './sameState';
+import { sameStored } from './sameState';
 import { applyWorkspaceCommands, isFitDrop, openScope, owedPreference, type LocalEdit, type ScopeOpening } from './scope';
 import {
   browserWorkspaceStorage,
@@ -38,8 +37,6 @@ export type PaneView = Readonly<{
   opening: Opening;
   state: WorkspaceState;
   edit: LocalEdit | null;
-  /** Pre-command state when a reset/preset without an area still waits for observation to tell if anything changed. */
-  pendingEdit?: WorkspaceState;
   declaration: Declaration;
   removedSeq: number | null;
 }>;
@@ -419,32 +416,13 @@ export function readWorkspaceRecord(
  * The view once commands made `next` of its state, whether that stores anything else, and the token when it is an edit. Other row limits alone only draw
  * the rows anew, except a completed row drag/key resize which still marks the arrangement as the person's.
  */
-function viewAfter(base: PaneView, next: WorkspaceState, mint: MintPolicy, commands: readonly Command[], areaKnown: boolean): { view: PaneView; storesOther: boolean; minted: LocalEdit | null } {
+function viewAfter(base: PaneView, next: WorkspaceState, mint: MintPolicy, commands: readonly Command[]): { view: PaneView; storesOther: boolean; minted: LocalEdit | null } {
   const storesOther = !sameStored(base.state, next);
-  const waitsOnly = storesOther
-    && !areaKnown
-    && commands.some(command => command.type === 'reset' || command.type === 'preset')
-    && next.layout.mode === 'stack'
-    && next.layout.rows.some(({ px }) => px === undefined)
-    && sameStoredIgnoringWaiting(base.state, next);
-  if (waitsOnly) {
-    return {
-      view: { ...base, rev: ++nextRev, state: next, pendingEdit: base.pendingEdit ?? base.state },
-      storesOther: false,
-      minted: null,
-    };
-  }
   const canOwn = mint === 'always' || base.edit !== null || base.opening.opened.hasStoredState;
   const minted = storesOther && canOwn ? { consumed: false } : null;
   const dragged = !storesOther && commands.some(isRowResize) && canOwn;
   const edit = minted ?? base.edit ?? (dragged ? { consumed: true } : null);
-  return { view: { ...base, rev: ++nextRev, state: next, edit, pendingEdit: undefined }, storesOther, minted };
-}
-
-function resolvePendingEdit(view: PaneView, env: PaneEnv): PaneView {
-  if (view.pendingEdit === undefined || env.viewport === null || awaitsViewport(view.state, env.spec)) return view;
-  const resolved = !sameStored(view.pendingEdit, view.state);
-  return { ...view, edit: resolved && view.edit === null ? { consumed: false } : view.edit, pendingEdit: undefined };
+  return { view: { ...base, rev: ++nextRev, state: next, edit }, storesOther, minted };
 }
 
 export function createMemoryHandle(
@@ -461,11 +439,7 @@ export function createMemoryHandle(
       if (scopeChanged) pane.seenFit = undefined;
       sawArea(pane, view.opening.scope, env.viewport);
       pane.envIdentity = view.declaration.identity;
-      if (scopeChanged || view.rev === prevView.rev) {
-        const resolved = resolvePendingEdit(view, env);
-        pane.view = resolved;
-        if (resolved !== view) onView?.(resolved, false);
-      }
+      if (scopeChanged || view.rev === prevView.rev) pane.view = view;
     },
     dispatch(commands, measure, mint = 'always') {
       const base = pane.view;
@@ -478,7 +452,7 @@ export function createMemoryHandle(
       const ctx = contextOf(pane, base.opening.scope, spec, viewport);
       const next = applyWorkspaceCommands(base.state, commands, ctx);
       if (next === base.state) return;
-      pane.view = viewAfter(base, next, mint, commands, ctx.viewport !== null || ctx.lastFit !== undefined).view;
+      pane.view = viewAfter(base, next, mint, commands).view;
       onView?.(pane.view, false);
     },
     newest: () => pane.view,
@@ -563,11 +537,9 @@ export function holdWorkspace(
       } else if (view.rev !== prevView.rev) {
         return;
       } else {
-        const resolved = resolvePendingEdit(view, env);
-        pane.at = Math.max(pane.at, resolved.opening.at);
-        pane.view = resolved;
+        pane.at = Math.max(pane.at, view.opening.at);
+        pane.view = view;
         if (pane.pendingRaw) pane.pendingRaw = null;
-        if (resolved !== view) state.onView(resolved, false);
       }
       const stamp = heldEntry.editedAt.get(scope) ?? 0;
       if (stamp > pane.at) {
@@ -592,7 +564,7 @@ export function holdWorkspace(
       const ctx = contextOf(pane, base.opening.scope, spec, viewport);
       const next = applyWorkspaceCommands(base.state, commands, ctx);
       if (next === base.state) return;
-      const { view, storesOther, minted } = viewAfter(base, next, mint, commands, ctx.viewport !== null || ctx.lastFit !== undefined);
+      const { view, storesOther, minted } = viewAfter(base, next, mint, commands);
       pane.view = view;
       if (storesOther) pane.pendingRaw = null;
       if (minted && env.writable && env.keys && state.scope !== NOT_ENTERED) {

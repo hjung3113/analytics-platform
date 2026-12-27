@@ -280,7 +280,8 @@ function checkRecorded(before: Session, after: Session, d: Declared, label: stri
   for (const row of rowsOf(after)) for (const id of row.panels) {
     const asked = d.prefs[id as PanelId];
     if (row.px === undefined) {
-      expect(preferredSeen?.[id], `law 5, ${label}: unsized row ${id} must not record anew`).toBe(asked === undefined ? undefined : before.state.preferredSeen?.[id]);
+      const cleared = act?.do === 'preset' || act?.do === 'reset';
+      expect(preferredSeen?.[id], `law 5, ${label}: unsized row ${id} must not record anew`).toBe(cleared || asked === undefined ? undefined : before.state.preferredSeen?.[id]);
       continue;
     }
     expect(preferredSeen?.[id], `law 5, ${label}: ${id} stands in a row and asks ${asked}`).toBe(asked);
@@ -388,6 +389,8 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
   }) as [Side, Side];
   /** By scope, the stored heights that differ between the two histories, each because it comes from the screen. */
   const free: Record<string, Differing[]> = {};
+  /** By scope, panels whose automatic row was frozen in one history only, so their `preferredSeen` differs by law 5 precedence. */
+  const frozenAuto: Record<string, Set<string>> = {};
   /** The rows whose number this event worked out from the screen. */
   let spent: string[][] = [];
   /** The scopes where only one history follows the default arrangement, so that only the arrangement on screen is comparable. */
@@ -399,7 +402,12 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
     const { scope } = mine;
     if (law(1)) {
       // Automatic rows that only one history has frozen are the look of its screen.
-      if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) end('automatic rows frozen', sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []));
+      if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) {
+        const unsized = sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []);
+        end('automatic rows frozen', unsized);
+        const set = frozenAuto[scope] ?? (frozenAuto[scope] = new Set());
+        for (const { panels } of unsized) for (const id of panels) set.add(id);
+      }
       // An opening reads what was saved, which can still differ where the two screens had become the same.
       const [saved, other] = [mine, theirs].map(({ records }) => JSON.parse(records[scope] ?? '{"layout":{"mode":"stack","rows":[]}}') as WorkspaceState) as [WorkspaceState, WorkspaceState];
       const from = [...free[scope] ?? [], ...opens ? differences(saved, other) : []];
@@ -410,8 +418,9 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       const undone = !mine.state.hiddenLayout !== !theirs.state.hiddenLayout && from.some(({ holder }) => holder === 'undo');
       const unexplained = rows.filter(cell => !now.includes(cell) && !(undone && cell.holder === 'undo') && ![...from, ...now].some(source => comesFrom(cell, source, cell.holder === 'whole' && rowsOf(mine).filter(row => meets(row, cell)).length > 1)));
       expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
-      const autoDiffers = isAutomatic(mine, d) !== isAutomatic(theirs, d);
-      const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) || autoDiffers ? {} : { seen: state.preferredSeen ?? {} }) });
+      const ignored = frozenAuto[scope];
+      const filteredSeen = (prefs: WorkspaceState['preferredSeen']) => Object.fromEntries(Object.entries(prefs ?? {}).filter(([id]) => !ignored?.has(id)));
+      const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: filteredSeen(state.preferredSeen) }) });
       expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
       // Whether a preset or reset changes a proportion is seen at the last known fit height, which can be another one in each history. Then the rows differ. Nothing else is an edit in one history.
       const unlike = mine.edited !== theirs.edited || mine.opened.hasStoredState !== theirs.opened.hasStoredState;
@@ -498,6 +507,9 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
           checkDragged(side.drags, side.s, dAct, side.area, label);
         });
         d = dAct;
+        if ((a.do === 'preset' || a.do === 'reset') && sides[0].s.state.layout.mode === 'stack') {
+          for (const { panels } of rowsOf(sides[0].s)) for (const id of panels) frozenAuto[sides[0].s.scope]?.delete(id);
+        }
         spend(before, d);
         if (a.do === 'mode' && a.mode === 'stack' && before.some(s => s.state.layout.mode === 'fit')) {
           const sizes = before.map(({ state }) => JSON.stringify(state.layout.mode === 'fit' && state.layout.root.type === 'branch' ? state.layout.root.sizes : []));
@@ -546,6 +558,7 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       side.drags = anewDefault || e.on === 'open' ? [] : side.drags.flatMap(old => followDrag(old, s0, side.s, d, declared, side.history.undo));
       checkDragged(side.drags, side.s, d, side.area, label);
     });
+    if (e.on === 'declare' && before.every(s => followsDefault(s, dBefore, d))) frozenAuto[sides[0].s.scope]?.clear();
     if (e.on === 'declare' && !before.every(s => followsDefault(s, dBefore, d))) spend(before, dBefore);
     // Only the history without that edit follows the new default, or finds nothing stored.
     const follows = before.map(s => e.on === 'declare' ? followsDefault(s, dBefore, d) : s.edited);

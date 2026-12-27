@@ -326,7 +326,7 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
   const raised = layout.rows.flatMap((row, index): StackRow[] => {
     const old = itemAt(earlier, index).px;
     const asked = old === undefined ? undefined : newlyAsked(before, row.node, spec);
-    return asked === undefined || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(itemAt(earlier, index), asked, earlier, ctx)];
+    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(itemAt(earlier, index), asked, earlier, ctx)];
   });
   if (!raised.length) return state;
   const absent = absenceIn(whole, new Set(layoutPanelOrder(layout)), state, spec);

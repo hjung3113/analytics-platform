@@ -320,7 +320,7 @@ export function allocateStackRows(
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
   const hasWaiting = layout.rows.some(({ px }) => px === undefined);
-  const savedEntering = enteringWeights.get(layout);
+  const savedEntering = resolvePreset || idle ? enteringWeights.get(layout) : undefined;
   const weights = entering
     ?? (savedEntering?.length === layout.rows.length ? savedEntering : undefined)
     ?? (resolvePreset && hasWaiting && !automatic ? presetEnteringWeights(state, spec) : undefined);

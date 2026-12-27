@@ -58,7 +58,7 @@ describe('N1 storage: a flushed waiting edit writes its settled heights on first
 describe.each([['without steps', false], ['with steps', true]] as const)('N2: remembered fit height is scoped to one opening, %s', (_, steps) => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it.each<Command>([{ type: 'reset' }, { type: 'preset', id: 'base' }])('$type in a newly entered scope B waits for B’s own observation (1240 -> 310, 860 -> no edit)', command => {
+  it.each<Command>([{ type: 'reset' }, { type: 'preset', id: 'base' }])('$type in a newly entered scope B waits for B’s own observation (1240 -> 310, 860 -> 215)', command => {
     vi.useFakeTimers();
     const map = new Map<string, string>();
     let writeCount = 0;
@@ -94,11 +94,11 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N2: re
 
       // Dispatch reset/preset while scope B has no observation yet.
       handle.dispatch([command], () => null);
-      // Must NOT have settled to 215 from scope A's fitBaseline 860, and must NOT have written yet.
+      // Must NOT have settled to 215 from scope A's fitBaseline 860; replacing stored 215 by waiting is an edit at once.
       expect(rowsIn(view.state.layout).map(({ px }) => px)).toEqual([302, undefined]);
-      expect(view.edit).toBeNull();
+      expect(view.edit).not.toBeNull();
       vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
-      expect(writeCount).toBe(0);
+      expect(writeCount).toBe(useStorage ? 1 : 0);
 
       // Now scope B gets its first valid observation.
       const vpB: Viewport = { visible: 600, fitBaseline: fitB, oneRow: 300 };
@@ -110,12 +110,12 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N2: re
       return { px: rowsIn(view.state.layout).map(({ px }) => px), edited: view.edit !== null, writes: writeCount };
     };
 
-    // Scope B observes 1240 -> 1240 / 4 = 310 (!== 215) -> edit + write.
-    expect(runFor(1240, true)).toEqual({ px: [302, 310], edited: true, writes: 1 });
+    // Scope B observes 1240 -> 1240 / 4 = 310 (waiting write + settled write).
+    expect(runFor(1240, true)).toEqual({ px: [302, 310], edited: true, writes: 2 });
     expect(runFor(1240, false)).toEqual({ px: [302, 310], edited: true, writes: 0 });
-    // Scope B observes 860 -> 860 / 4 = 215 (=== 215) -> no edit, no write.
-    expect(runFor(860, true)).toEqual({ px: [302, 215], edited: false, writes: 0 });
-    expect(runFor(860, false)).toEqual({ px: [302, 215], edited: false, writes: 0 });
+    // Scope B observes 860 -> 860 / 4 = 215 (still an edit from the unmeasured reset; stored heights end equal).
+    expect(runFor(860, true)).toEqual({ px: [302, 215], edited: true, writes: 2 });
+    expect(runFor(860, false)).toEqual({ px: [302, 215], edited: true, writes: 0 });
   });
 });
 
@@ -177,5 +177,58 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N5: dr
     handle.dispatch([{ type: 'reset' }], () => vp1000);
     expect(view.edit).toBeNull();
     handle.release();
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-A: narrow reset before any measurement is kept across leave and reopen, %s', (_, steps) => {
+  afterEach(() => { vi.useRealTimers(); });
+
+  it.each(['scopeChange', 'release', 'pagehide'] as const)('keeps reset when leaving via %s before first measurement', leaveBy => {
+    vi.useFakeTimers();
+    const map = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => { map.set(key, value); },
+    };
+    const d: Declared = { steps, shown: {}, prefs: {}, minimum: 200, revision: 0 };
+    const spec = specOf(d);
+    const savedA = record([[upper, 200]]);
+    const keys = { current: `test:fix6a-${steps}-${leaveBy}` };
+    map.set(`${keys.current}:scopes`, JSON.stringify([['A', JSON.stringify(savedA)]]));
+
+    const owner = createPaneOwner();
+    let view!: PaneView;
+    const handle = holdWorkspace(keys, storage, next => { view = next; }, owner);
+    const env = (viewport: Viewport | null) => ({ spec, viewport, keys, writable: true });
+
+    // Open scope A narrow (no measurement yet) with stored main=200px.
+    const openA = openScope({ spec, viewport: null }, savedA);
+    view = { rev: 1, opening: { scope: 'A', opened: openA, own: true, at: 0 }, state: openA.state, edit: null, declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null };
+    handle.present(view, env(null));
+
+    // Reset while narrow: must be an edit at once.
+    handle.dispatch([{ type: 'reset' }], () => null);
+    expect(view.edit).not.toBeNull();
+
+    // Leave before any measurement and before debounce timer fires.
+    if (leaveBy === 'scopeChange') {
+      const openB = openScope({ spec, viewport: null }, null);
+      view = { rev: 2, opening: { scope: 'B', opened: openB, own: false, at: 0 }, state: openB.state, edit: null, declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null };
+      handle.present(view, env(null));
+      handle.release();
+    } else if (leaveBy === 'release') {
+      handle.release();
+    } else {
+      window.dispatchEvent(new Event('pagehide'));
+      handle.release();
+    }
+
+    // Reopen scope A from storage in a wide window (fitBaseline 860): reset must be kept, not stale 200px.
+    const scopes = new Map<string, string>(JSON.parse(map.get(`${keys.current}:scopes`)!));
+    const storedAfter = JSON.parse(scopes.get('A')!);
+    expect(storedAfter.layout.rows[0].px).toBeUndefined();
+    const reopened = openScope({ spec, viewport: { visible: 600, fitBaseline: 860, oneRow: 300 } }, storedAfter);
+    // Single automatic row stays without px in storage (never reverts to 200px).
+    expect(rowsIn(reopened.state.layout).map(({ px }) => px)).toEqual([undefined]);
   });
 });

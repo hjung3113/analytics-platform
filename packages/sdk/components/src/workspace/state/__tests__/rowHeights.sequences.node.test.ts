@@ -774,3 +774,91 @@ describe.each([['without steps', false], ['with steps', true]] as const)('R3: un
     expect(dragged.state.preferredSeen).toEqual({ low: 900 });
   });
 });
+
+// ---- FIX6 regression tests (A, B, C) -------------------------------------------------------------------------------------------------------
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-A: reset/preset before first measurement is an edit at once and survives reopen, %s', (_, steps) => {
+  it('keeps reset of stored 200px main row when leaving before any measurement (seed 3660)', () => {
+    const start: Start = { record: record([[upper, 200]]), area: null };
+    const afterReset = run(steps, start, [act({ type: 'reset' })]);
+    expect(afterReset.edited).toBe(true);
+    expect(afterReset.stored).toEqual([['main', undefined]]);
+    // Leave before any measurement and reopen at 600: single automatic row stays undefined (drawn at oneRow 300), not stale 200.
+    const reopened = run(steps, start, [act({ type: 'reset' }), { open: 'A', area: 600 }]);
+    expect(rows(reopened)).toEqual({ stored: [['main', undefined]], drawn: [300] });
+  });
+});
+
+describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-B: preset clears stale preferredSeen when rows become automatic, %s', (_, steps) => {
+  it('gives equal stored state and undefined preferredSeen on measured and unmeasured histories (seed 90210)', () => {
+    const seq: Step[] = [
+      act({ type: 'move', panelId: 'detail', target: { panelId: 'main', position: 'center' } }),
+      act({ type: 'preset', id: 'base' }),
+    ];
+    const measured = run(steps, { shown: { detail: true, third: true }, prefs: { third: 301 }, area: 300 }, seq);
+    const unmeasured = run(steps, { shown: { detail: true, third: true }, prefs: { third: 301 }, area: null }, seq);
+    expect(measured.stored).toEqual([['main', undefined], ['detail', undefined]]);
+    expect(unmeasured.stored).toEqual([['main', undefined], ['detail', undefined]]);
+    expect(measured.state.preferredSeen).toBeUndefined();
+    expect(unmeasured.state.preferredSeen).toBeUndefined();
+  });
+
+  it('clears preferredSeen after declare + preset on measured and unmeasured histories (seed 8675309)', () => {
+    const seq: Step[] = [
+      act({ type: 'move', panelId: 'detail', target: { panelId: 'main', position: 'center' } }),
+      { declare: { prefs: { third: 301 }, revision: 1 } },
+      { declare: { shown: { detail: true, third: true }, revision: 2 } },
+      act({ type: 'preset', id: 'base' }),
+    ];
+    const measured = run(steps, { shown: { detail: true }, area: 300 }, seq);
+    const unmeasured = run(steps, { shown: { detail: true }, area: null }, seq);
+    expect(measured.state.preferredSeen).toBeUndefined();
+    expect(unmeasured.state.preferredSeen).toBeUndefined();
+  });
+});
+
+describe('FIX6-C: unmeasured panel arrival and withdrawal with steps does not send a sized row back to waiting (seed 4242)', () => {
+  const start: Start = { shown: { third: true }, prefs: { main: 301 }, area: null };
+
+  it('keeps third at 360px when low arrives and leaves while unmeasured', () => {
+    const afterArrival = run(true, start, [{ declare: { shown: { third: true, low: true } } }]);
+    expect(afterArrival.stored).toEqual([['main', 301], ['third', 360], ['low', 360]]);
+    const afterWithdrawal = run(true, start, [
+      { declare: { shown: { third: true, low: true } } },
+      { declare: { shown: { third: true } } },
+    ]);
+    expect(afterWithdrawal.stored).toEqual([['main', 301], ['third', 360]]);
+  });
+
+  it('keeps third at 360px when observed before low leaves', () => {
+    const afterWithdrawal = run(true, start, [
+      { declare: { shown: { third: true, low: true } } },
+      area(300),
+      { declare: { shown: { third: true } } },
+    ]);
+    expect(rows(afterWithdrawal)).toEqual({ stored: [['main', 301], ['third', 360]], drawn: [300, 300] });
+  });
+});
+
+describe('FIX6-D: seed 8675309 and seed 57721 counterexamples', () => {
+  it('seed 8675309: dragged third stays 200 after extra leaves with revise', () => {
+    const res = run(true, { shown: { peer: true, third: true, extra: true }, area: 301 }, [
+      { declare: { shown: { third: true, extra: true }, prefs: { third: 302 } } },
+      act({ type: 'resizeRow', index: 1, px: 200 }),
+      { declare: { shown: { third: true }, revision: 1 } },
+    ]);
+    expect(rows(res)).toEqual({ stored: [['main', 300], ['third', 200]], drawn: [300, 200] });
+  });
+
+  it('seed 57721: reopen after hide tab and resize row 0 keeps wholeLayout in both histories', () => {
+    const stepsSeq = (a2: Area): Step[] => [
+      { open: 'B', area: 301 },
+      act(hide('tab')),
+      area(a2),
+      act({ type: 'resizeRow', index: 0, px: 249 }),
+      { open: 'B', area: a2 },
+    ];
+    const h0 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(null));
+    const h1 = run(true, { shown: { detail: true }, prefs: { detail: 901 }, area: 301 }, stepsSeq(303));
+    expect(rowsIn(h0.state.wholeLayout).map(({ panels }) => panels)).toEqual(rowsIn(h1.state.wholeLayout).map(({ panels }) => panels));
+  });
+});

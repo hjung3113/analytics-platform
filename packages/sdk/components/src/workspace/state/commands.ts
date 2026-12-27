@@ -169,6 +169,14 @@ function move(state: WorkspaceState, { ids, target, tabIndex, native }: Placemen
   return mark(next, ids, target);
 }
 
+function dropPreferredSeen(state: WorkspaceState, ids: ReadonlySet<string>): WorkspaceState {
+  if (!state.preferredSeen) return state;
+  const kept = Object.entries(state.preferredSeen).filter(([id]) => !ids.has(id));
+  if (kept.length === Object.keys(state.preferredSeen).length) return state;
+  const { preferredSeen: _seen, ...base } = state;
+  return kept.length ? { ...base, preferredSeen: Object.fromEntries(kept) } : base;
+}
+
 function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
   const { spec } = ctx;
   const preset = presetOf(spec, id);
@@ -178,7 +186,10 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   const layout: Layout = rows ? { mode: 'stack', rows } : { mode: 'fit', root };
   const arranged = { ...restore(state), preset: preset?.id ?? id, layout };
   const stage = normalizeWorkspace(arranged, { ...ctx, viewport: null }, 'entry');
-  return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
+  const allocated = allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
+  if (allocated.layout.mode !== 'stack' || !allocated.preferredSeen) return allocated;
+  const unsized = new Set(allocated.layout.rows.flatMap(({ node, px }) => px === undefined ? panelOrder(node) : []));
+  return unsized.size ? dropPreferredSeen(allocated, unsized) : allocated;
 }
 
 function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
