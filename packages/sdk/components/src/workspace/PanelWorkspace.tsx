@@ -456,7 +456,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const read = () => readWorkspaceRecord(keys, storage, scopeKey);
   const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, presetIds, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight, panel.preserveStackRowHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision, rowMinimum };
+  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision, rowMinimum, rowPlacement: { sharedRows, panelSplits: splitUnits } };
   const removedSeq = validRemovedSeq(removedPanels);
   const handover = persistenceScope === undefined ? undefined : persistenceHandover;
   const captured = handover?.captured;
@@ -576,7 +576,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       && !opening.opened.hasStoredState && edit === null;
     const current = { state: afterDeletes, opened: opening.opened };
     const reconciled = followDefault || declarationChanged
-      ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, seen: before.layout, rowMinimum: before.rowMinimum }, ctx) : { ...current, stores: false };
+      ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, seen: before.layout, rowMinimum: before.rowMinimum, rowPlacement: seenPanels.rowPlacement }, ctx) : { ...current, stores: false };
     const deletedChange = afterDeletes !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
     const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable

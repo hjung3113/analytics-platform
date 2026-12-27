@@ -105,7 +105,8 @@ export function enter(s: Session, scope: string, before: Declared, d: Declared, 
 export const followsDefault = (s: Session, before: Declared, d: Declared) => before.revision !== d.revision && !s.opened.hasStoredState && !s.edited;
 
 export function declare(s: Session, before: Declared, d: Declared, area: Area): Session {
-  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, area)) }, d, area);
+  const previous = specOf(before);
+  return observe({ ...s, ...reconcileWorkspaceDeclaration(s, { followsDefault: followsDefault(s, before, d), seen: s.state.layout, rowMinimum: previous.rowMinimum, rowPlacement: previous }, ctxOf(d, area)) }, d, area);
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {

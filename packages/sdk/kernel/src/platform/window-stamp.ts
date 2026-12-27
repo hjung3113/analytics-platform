@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import { addressPath, addressStateReference } from '../context/address-state-location';
+import { addressPath, addressStateReference } from '../context/address-state-reference';
 import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isSharePath } from '../registry/registry';
 

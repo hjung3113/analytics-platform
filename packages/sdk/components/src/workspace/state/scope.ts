@@ -3,7 +3,7 @@ import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
 import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
 import { sameStored } from './sameState';
-import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import type { Command, Ctx, RowPlacement, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type ScopeOpening = Readonly<{ state: WorkspaceState; hasStoredState: boolean }>;
 type Opened = Readonly<{ state: WorkspaceState; opened: ScopeOpening }>;
@@ -29,9 +29,9 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
  * The state after the menu declared other panels, heights or a new default layout. An arrangement nobody touched opens anew from the new
  * default. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
  */
-export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen, rowMinimum }: { followsDefault: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum'] }, ctx: Ctx): Opened & { stores: boolean } {
+export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen, rowMinimum, rowPlacement }: { followsDefault: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum']; rowPlacement?: RowPlacement }, ctx: Ctx): Opened & { stores: boolean } {
   const read = (viewport: Ctx['viewport']) => followsDefault ? readWorkspace(null, ctx.spec, { ...ctx, viewport })
-    : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum } }, 'live', seen);
+    : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum, rowPlacement } }, 'live', seen);
   const next = read(ctx.viewport);
   // A declaration arriving with the first measurement owes only its own changes.
   const owed = ctx.viewport && state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined) ? read(null) : next;

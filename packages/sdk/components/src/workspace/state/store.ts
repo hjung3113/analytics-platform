@@ -12,7 +12,7 @@ import {
   type RefusedWrites,
   type WorkspaceKeys,
 } from './storage';
-import type { Command, Ctx, Viewport, WorkspaceSpec, WorkspaceState } from './types';
+import type { Command, Ctx, RowPlacement, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
 export type Scope = string | null;
 
@@ -22,6 +22,7 @@ export type Declaration = Readonly<{
   defaultLayoutRevision?: string;
   /** The minimums its rows are drawn with. */
   rowMinimum?: WorkspaceSpec['rowMinimum'];
+  rowPlacement?: RowPlacement;
 }>;
 
 export type Opening = Readonly<{
