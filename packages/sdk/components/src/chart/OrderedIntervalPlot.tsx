@@ -161,6 +161,15 @@ export function OrderedIntervalPlot(props: PlotProps) {
   const spacer = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; order: number; view: [number, number]; plotWidth: number; pointer: number } | null>(null);
   useLayoutEffect(() => { drag.current = null; }, [props.gestureClears]);
+  useEffect(() => {
+    // The release of a drag may go to another window, and then nothing else would end it.
+    const drop = () => {
+      const held = drag.current; drag.current = null;
+      if (held && canvas.current?.hasPointerCapture?.(held.pointer)) canvas.current.releasePointerCapture(held.pointer);
+    };
+    window.addEventListener('blur', drop);
+    return () => { window.removeEventListener('blur', drop); };
+  }, []);
   const windowCache = useRef<{
     items: readonly OrderedTrackItem[];
     lanes: PlotProps['lanes'];
@@ -788,8 +797,8 @@ export function OrderedIntervalPlot(props: PlotProps) {
             onPointerDown={(event) => {
               const box = event.currentTarget.getBoundingClientRect();
               const frame = activePainted();
-              // Another finger does not take over a drag that is still held.
-              if (drag.current && drag.current.pointer !== event.pointerId) return;
+              // Another finger does not take over a drag the canvas still holds.
+              if (drag.current && drag.current.pointer !== event.pointerId && event.currentTarget.hasPointerCapture?.(drag.current.pointer) !== false) return;
               if (event.button !== 0 || event.clientX - box.left < ORDER_GUTTER || !frame) return;
               const { view: startView, plotWidth: startPlotWidth } = frame.layout;
               drag.current = {

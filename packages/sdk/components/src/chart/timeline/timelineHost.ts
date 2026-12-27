@@ -171,8 +171,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
   function pointerDown(event: PointerEvent) {
-    // Another finger does not take over a drag that is still held.
-    if (!drawn || (drag && drag.pointer !== event.pointerId) || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < GUTTER) return;
+    // Another finger does not take over a drag the canvas still holds.
+    if (!drawn || (drag && drag.pointer !== event.pointerId && canvas.hasPointerCapture?.(drag.pointer) !== false) || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < GUTTER) return;
     drag = { pointer: event.pointerId, x: event.clientX, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false };
     canvas.setPointerCapture?.(event.pointerId); root.focus({ preventScroll: true });
   }
@@ -232,6 +232,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   canvas.addEventListener('pointerdown', pointerDown); canvas.addEventListener('pointermove', pointerMove);
   canvas.addEventListener('pointerup', endDrag); canvas.addEventListener('pointercancel', endDrag); canvas.addEventListener('lostpointercapture', endDrag); canvas.addEventListener('pointerleave', pointerLeave);
   scroll.addEventListener('scroll', scrollView, { passive: true }); window.addEventListener('resize', resize);
+  // The release of a drag may go to another window, and then nothing else would end it.
+  window.addEventListener('blur', dropDrag);
   resize();
   return {
     color, schedule, resize, setView, zoom, clearHover, dropDrag,
@@ -258,7 +260,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       destroyed = true; dropDrag(); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
       canvas.removeEventListener('wheel', wheel); canvas.removeEventListener('pointerdown', pointerDown); canvas.removeEventListener('pointermove', pointerMove);
       canvas.removeEventListener('pointerup', endDrag); canvas.removeEventListener('pointercancel', endDrag); canvas.removeEventListener('lostpointercapture', endDrag); canvas.removeEventListener('pointerleave', pointerLeave);
-      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', resize);
+      scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', resize); window.removeEventListener('blur', dropDrag);
     },
   };
 }

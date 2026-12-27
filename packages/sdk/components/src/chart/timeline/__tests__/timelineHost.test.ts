@@ -64,11 +64,23 @@ it('follows only the pointer that started the drag', () => {
 it('keeps the range of the first finger when a second one comes down and lifts', () => {
   const onSelect = vi.fn(), { point, held } = timeline({ mode: true, range: null, onSelect }); flush();
   point('pointerdown', 200, 1); point('pointermove', 300, 1);
-  point('pointerdown', 500, 2); point('pointermove', 550, 2); point('pointerup', 550, 2);
+  point('pointerdown', 500, 2); point('pointermove', 550, 2); point('pointerup', 550, 2); point('lostpointercapture', 550, 2);
   expect(onSelect).not.toHaveBeenCalled(); expect([...held]).toEqual([1]);
   point('pointerup', 300, 1);
   expect(onSelect).toHaveBeenCalledTimes(1);
   const [from, to] = onSelect.mock.calls[0] as [number, number]; expect(from).toBeLessThan(to); expect(held.size).toBe(0);
+});
+
+it('ends a drag whose release went to another window, so the next press picks a range', () => {
+  const onSelect = vi.fn(), { point, held } = timeline({ mode: true, range: null, onSelect }); flush();
+  point('pointerdown', 200, 1); point('pointermove', 300, 1);
+  window.dispatchEvent(new Event('blur')); expect(held.size).toBe(0);
+  point('pointerdown', 200, 2); point('pointermove', 300, 2); point('pointerup', 300, 2);
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  // The pointer can also be gone without a word: then the canvas no longer holds it.
+  point('pointerdown', 200, 3); held.clear();
+  point('pointerdown', 400, 4); point('pointermove', 500, 4); point('pointerup', 500, 4);
+  expect(onSelect).toHaveBeenCalledTimes(2);
 });
 
 it('lets go of the pointer when other data comes during a drag', () => {
