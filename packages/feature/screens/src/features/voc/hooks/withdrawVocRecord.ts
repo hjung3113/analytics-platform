@@ -53,9 +53,10 @@ function stripDetailConversation(query: Query): void {
 
 function askObservedConversations(client: QueryClient, vocId: string): void {
   for (const query of findVocConversationQueries(client, vocId)) {
+    reasked.delete(query);
     if (query.getObserversCount() > 0) {
       void query.fetch().catch(() => undefined);
-      if (query.promise !== undefined) {
+      if (query.state.fetchStatus === 'fetching' && query.promise !== undefined) {
         reasked.set(query, query.promise);
       }
     }
@@ -65,12 +66,17 @@ function askObservedConversations(client: QueryClient, vocId: string): void {
 function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: string): void {
   deciding.add(detailQuery);
   let active = true;
+  let expired = false;
+  let reasking = false;
 
-  const end = (): void => {
+  const end = (clearConversations = true): void => {
     if (!active) return;
     active = false;
     clearTimeout(timer);
     unsubscribe();
+    if (clearConversations) {
+      clearVocConversations(client, vocId);
+    }
     deciding.delete(detailQuery);
   };
 
@@ -80,6 +86,7 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
 
   const timer = setTimeout(() => {
     if (!active) return;
+    expired = true;
     dropAnswer(detailQuery);
   }, VOC_REFUSAL_DECISION_LIMIT_MS);
 
@@ -107,10 +114,12 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
     const actionType = event.action.type;
     if (actionType !== 'success' && actionType !== 'error' && actionType !== 'setState') return;
     if (actionType === 'success') {
-      end();
       const data = detailQuery.state.data;
       if (typeof data === 'object' && data !== null && 'title' in data) {
+        end(false);
         askObservedConversations(client, vocId);
+      } else {
+        end();
       }
       return;
     }
@@ -119,7 +128,16 @@ function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: st
       dropAnswer(detailQuery);
       return;
     }
-    ask();
+    if (reasking) return;
+    reasking = true;
+    try {
+      if (expired && detailQuery.state.data !== undefined) {
+        dropAnswer(detailQuery);
+      }
+      ask();
+    } finally {
+      reasking = false;
+    }
   });
 
   ask();
@@ -148,6 +166,9 @@ export function withdrawVocRecord(
       refusing.promise !== undefined &&
       reasked.get(refusing) === refusing.promise;
 
+    for (const query of findVocConversationQueries(client, normalizedId)) {
+      reasked.delete(query);
+    }
     clearVocConversations(client, normalizedId);
 
     const detailQuery = findVocDetailQuery(client, normalizedId);

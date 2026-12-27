@@ -1,5 +1,6 @@
 import { type ConversationPage, conversationPageSchema } from '@ap/feature-shared';
 import { type UseInfiniteQueryResult, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 import { apiRequest } from '../../../lib/api/client';
 import { apiPath } from '../../../lib/api/path';
 import {
@@ -25,7 +26,7 @@ export function useVocConversation(
   const normalizedId = normalizeVocId(vocId);
   const queryKey = vocConversationQueryKey(normalizedId, kind);
 
-  return useInfiniteQuery({
+  const query = useInfiniteQuery({
     queryKey,
     queryFn: async ({ pageParam, signal }) => {
       const cursor = pageParam as string;
@@ -50,4 +51,22 @@ export function useVocConversation(
     enabled: () => Boolean(vocId) && !isVocRecordDeciding(client, normalizedId),
     staleTime: 10_000,
   });
+
+  return useMemo(
+    () =>
+      new Proxy(query, {
+        get(target, prop, receiver) {
+          if (prop === 'fetchNextPage') {
+            return (...args: Parameters<typeof target.fetchNextPage>) =>
+              isVocRecordDeciding(client, normalizedId) ? Promise.resolve(target) : target.fetchNextPage(...args);
+          }
+          if (prop === 'refetch') {
+            return (...args: Parameters<typeof target.refetch>) =>
+              isVocRecordDeciding(client, normalizedId) ? Promise.resolve(target) : target.refetch(...args);
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      }),
+    [client, normalizedId, query],
+  );
 }

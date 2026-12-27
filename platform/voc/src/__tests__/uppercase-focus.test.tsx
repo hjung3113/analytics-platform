@@ -56,7 +56,7 @@ const ROW = {
 
 const DETAIL = {
   ...ROW,
-  description_rich_content: { type: 'doc', content: [] },
+  description_rich_content: { type: 'doc', content: [] as { type: string; content: { type: string; text: string }[] }[] },
   similar: { items: [] },
   next_actions: [],
   next_reporter_states: { allowed: ['reviewing'], forbidden: {} },
@@ -84,6 +84,8 @@ describe('uppercase focus normalization (#4845 T13, T14)', () => {
   it('T13: triage route with uppercase focus opens the lowercase row, shows no missing notice, and uses one canonical key on write', async () => {
     const patchPaths: string[] = [];
     const detailGetPaths: string[] = [];
+    const detailGetsAfterPatch: string[] = [];
+    let patched = false;
     let currentDetail = { ...DETAIL };
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -103,12 +105,21 @@ describe('uppercase focus normalization (#4845 T13, T14)', () => {
       if (pathname === `${API}/analytics-areas`) return Response.json({ items: [] });
       if (pathname.toLowerCase() === `${API}/vocs/${VOC_ID}` && method === 'GET') {
         detailGetPaths.push(pathname);
+        if (patched) detailGetsAfterPatch.push(pathname);
         return Response.json(currentDetail);
       }
       if (pathname.toLowerCase() === `${API}/vocs/${VOC_ID}` && method === 'PATCH') {
         patchPaths.push(pathname);
-        currentDetail = { ...currentDetail, triage_state: 'triaged' };
-        return Response.json(currentDetail);
+        patched = true;
+        const patchResponse = { ...currentDetail, triage_state: 'triaged' };
+        currentDetail = {
+          ...patchResponse,
+          description_rich_content: {
+            type: 'doc',
+            content: [{ type: 'paragraph', content: [{ type: 'text', text: '확정 후 다시 읽은 본문' }] }],
+          },
+        };
+        return Response.json(patchResponse);
       }
       if (pathname.toLowerCase().startsWith(`${API}/vocs/${VOC_ID}/`)) {
         return Response.json({ items: [], actors: [], page: { has_more: false } });
@@ -122,15 +133,25 @@ describe('uppercase focus normalization (#4845 T13, T14)', () => {
 
     mountAt(`/flow/triage?focus=${VOC_ID_UPPER}&managedSystem=${SYSTEM}`);
 
-    expect(await screen.findByRole('heading', { name: ROW.title }, LAZY_MOUNT_WAIT)).toBeTruthy();
+    expect((await screen.findAllByText(ROW.display_id, undefined, LAZY_MOUNT_WAIT)).length).toBeGreaterThan(0);
     expect(screen.queryByText('요청한 VOC를 이 대기열에서 찾을 수 없습니다.')).toBeNull();
+    expect(await screen.findByRole('heading', { name: ROW.title }, { timeout: 2_000 })).toBeTruthy();
 
-    // Perform a triage write (confirm) and verify one canonical lowercase key is used
+    // Perform a triage write (confirm) and verify one canonical lowercase key is used and re-read
     const confirmBtn = await screen.findByRole('button', { name: /확정/ });
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(patchPaths).toEqual([`${API}/vocs/${VOC_ID}`]));
+    await waitFor(() => expect(detailGetsAfterPatch).toEqual([`${API}/vocs/${VOC_ID}`]));
+    await waitFor(() =>
+      expect(featureQueryClient.getQueryData(['voc', VOC_ID])).toMatchObject({
+        triage_state: 'triaged',
+        description_rich_content: {
+          type: 'doc',
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '확정 후 다시 읽은 본문' }] }],
+        },
+      }),
+    );
     expect(detailGetPaths.every((p) => p === `${API}/vocs/${VOC_ID}`)).toBe(true);
-    expect(featureQueryClient.getQueryData(['voc', VOC_ID])).toBeDefined();
     expect(featureQueryClient.getQueryData(['voc', VOC_ID_UPPER])).toBeUndefined();
   });
 

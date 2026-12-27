@@ -178,6 +178,7 @@ describe('VOC auxiliary queries withdraw cached data on 403/404 (#4845)', () => 
 
     await waitFor(() => {
       expect(screen.queryByTestId('public-update-review-button')).not.toBeInTheDocument();
+      expect(client.getQueryState(['voc-public-update-candidates', VOC_ID])?.status).toBe('error');
     }, { timeout: 1000 });
     expect(client.getQueryData(['voc-public-update-candidates', VOC_ID])).toBeUndefined();
 
