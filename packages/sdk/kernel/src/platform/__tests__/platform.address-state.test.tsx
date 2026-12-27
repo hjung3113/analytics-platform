@@ -573,6 +573,23 @@ it('keeps the departure\'s own address when the browser numbers it but ignores t
   await waitFor(() => expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([next]));
 });
 
+it('copies the short address of a long one that the browser kept, also after Back from the settings window', async () => {
+  const start = path + '?v=1&tag=start';
+  window.history.replaceState(null, '', start);
+  const ignored = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
+  const { frame, store } = mount(start);
+  ignored.mockRestore();
+  expect(visible()).toBe(start);
+  await expect(frame().ensureAddressStored!()).resolves.toBe(window.location.origin + short(start));
+  expect(vi.mocked(store.put).mock.calls.map(([logical]) => logical)).toEqual([start]);
+
+  act(() => { frame().setSettingsOpen(true); });
+  expect(frame().settingsOpen).toBe(true);
+  await act(async () => { window.history.back(); await waitFor(() => expect(frame().settingsOpen).toBe(false)); });
+  expect(frame().pageParams('tag')).toEqual(['start']);
+  await expect(frame().ensureAddressStored!()).resolves.toBe(window.location.origin + short(start));
+});
+
 it('reduces a 12-equipment logical address to a fixed-size visible address', () => {
   const ids = Array.from({ length: 12 }, (_, index) => 'eq-' + String(index).padStart(32, '0'));
   const logical = '/mars/hw-time?v=1' + ids.map(id => '&equipmentId=' + id).join('');

@@ -430,7 +430,10 @@ export function createAddressStateLocation(options: Options) {
       if (raw === null || !active || !policy) throw new Error('No current state address');
       const fragment = base.readFragment?.() ?? '';
       const sameAddress = () => base.read() === raw && (base.readFragment?.() ?? '') === fragment;
-      const current = resolved(raw, policy);
+      // The browser can keep a long address that should have become short; its copy is short all the same.
+      const long = explicitV1Href(raw);
+      const shown = resolved(raw, policy);
+      const current = shown ?? (isAddressStateHref(long) && admits(policy, long) ? { id: addressStateId(long), href: long } : undefined);
       if (!current) {
         if (isOversizedV1(raw) && admits(policy, raw)) return base.absoluteUrl(withPersonalSettings(raw, false)) + fragment;
         throw new Error('No current state address');
@@ -440,7 +443,7 @@ export function createAddressStateLocation(options: Options) {
       const entry = href === current.href ? current : { id: addressStateId(href), href };
       if (!isReadyToCopy(cache.get(entry.id))) await confirmPut(policy, entry, sameAddress);
       if (!active || !admits(policy, entry.href) || !sameAddress()) throw new Error('Address changed while storing');
-      return base.absoluteUrl(entry === current ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
+      return base.absoluteUrl(entry === shown ? raw : addressPath(raw) + '?' + ADDRESS_STATE_KEY + '=' + entry.id) + fragment;
     },
     start() {
       if (retired) return stop;
