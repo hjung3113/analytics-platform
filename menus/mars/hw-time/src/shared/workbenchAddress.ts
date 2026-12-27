@@ -10,6 +10,12 @@ export const TABLE_VIEW_KEY = 'tableView';
 export const TABLE_VIEW_RUNS = 'runs';
 export const WORKBENCH_PAGE_KEYS = [COMPARE_SOURCE_KEY, COMPARE_ACTIVE_KEY, DISTRIBUTION_LINK_KEY] as const;
 
+/** Whether `raw` names a Module and a Motion, as the address of a trend does. Whether they exist needs the hierarchy. */
+export function isTrendTarget(raw: string): boolean {
+  const parts = raw.split('/');
+  return parts.length === 2 && parts.every(isHwTimeHierarchyId);
+}
+
 export type EquipmentComparisonTarget = { equipmentId: string; params: HwTimeRunParams };
 
 export function comparisonSubjectId({ equipmentId, params }: EquipmentComparisonTarget): string {

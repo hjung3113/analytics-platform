@@ -45,7 +45,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
   const { onReturn } = useTabScroll(shown, stacked);
-  const { registry, toast, navigate, pageNavigation } = useHostPlatformSelector(({ registry, toast, navigate, pageNavigation }) => ({ registry, toast, navigate, pageNavigation }), 'shallow');
+  const { registry, canOpen, toast, navigate, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, navigate, pageNavigation }) => ({ registry, canOpen, toast, navigate, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);
@@ -96,7 +96,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
 
   // The one tab of a person without a list yet has a name too, for its layout.
   const named = useMemo(() => tabs ?? startTabs(null, shown), [tabs, shown]);
-  const names = useMemo(() => tabNames(registry, [...named.board.sheets, ...named.closed.map(({ sheet }) => sheet)], copies, { lang, tx, unknown: text.unknown }), [registry, named, copies, lang, tx, text]);
+  const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
   /** The address of a tab's first screen; the start screen where it has none any more. */

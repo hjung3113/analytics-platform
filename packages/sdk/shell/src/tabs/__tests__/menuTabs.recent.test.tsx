@@ -16,10 +16,10 @@ it.each([
   await act(async () => { host.setPage({ part: '1' }); });
   expect(seen()).toEqual(['1', 'all']);
   await before();
-  await click(card('메뉴 c').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+  await click(card('메뉴 c1').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
   expect(title()).toBe('메뉴 b');
   await click(screen.getByRole('button', { name: '실행 취소' }));
-  await click(card('메뉴 c'));
+  await click(card('메뉴 c1'));
   await settle();
   expect([title(), seen()]).toEqual(['메뉴 c', ['1']]);
 });
