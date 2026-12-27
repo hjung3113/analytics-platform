@@ -11,6 +11,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
+import { workspaceStorageKeys } from '../state/storage';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 
 const text = (ko: string) => ({ ko, en: ko });
@@ -81,6 +82,7 @@ async function mountSteps(steps: Record<string, PanelWorkspaceProps>, start: str
 
 const go = (step: string) => userEvent.click(screen.getByRole('button', { name: `step ${step}` }));
 const shows = (...groups: string[][]) => waitFor(() => { expect(groupsOnScreen()).toEqual(groups); });
+const stackRowHeights = () => Array.from(document.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
 
 describe('PanelWorkspace compact front tab carry-over (#4754 A)', () => {
   it.each([
@@ -735,6 +737,90 @@ describe('PanelWorkspace compact front tab survival across tab switches (#4754 B
     await shows(['overview', 'extra', 'detail', 'notes']);
     expect(activeTabs()).toEqual(['extra']);
   });
+
+  it.each([false, true])('C11: a remembered front at zero width matches a direct wide opening (declaration changes: %s)', async changeMinimum => {
+    const ids = ['overview', 'notes', 'detail', 'extra'];
+    const stack = branch('column', [75, group('overview', 'notes')], [25, group('detail', 'extra')]);
+    const compact = group(...ids);
+    const props = withCompactLayout(ids, compact, {
+      presets: [{ id: 'base', label: text('Base'), layout: stack }],
+    });
+    const key = workspaceStorageKeys(sessionA.user.id, 'first', props.persistKey).current;
+    const adapter = testAdapter({ session: () => sessionA });
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    function Screen({ minimum }: { minimum: number }) {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (route?.menu.id !== 'first') return <div>other screen</div>;
+      const panels = props.panels.map(panel => panel.id === 'detail' ? { ...panel, minHeight: minimum } : panel);
+      return <PanelWorkspace key={tabs.screenKey} {...props} panels={panels} />;
+    }
+    function App({ useNewMinimum }: { useNewMinimum: boolean }) {
+      const [minimum, setMinimum] = useState(useNewMinimum ? 170 : 160);
+      useLayoutEffect(() => { if (useNewMinimum) setMinimum(170); }, [useNewMinimum]);
+      return <I18nProvider>
+        <PlatformProvider adapter={adapter} registry={registry} mainTabs>
+          <Screen minimum={minimum} />
+        </PlatformProvider>
+      </I18nProvider>;
+    }
+    async function open(returnToTab: boolean) {
+      window.history.replaceState(null, '', '/mars/first?v=1');
+      sessionStorage.setItem(`platform:tab:${sessionA.user.id}`, 'a');
+      const storage = memoryStorage();
+      vi.stubGlobal('localStorage', storage);
+      storage.setItem(key, JSON.stringify({
+        version: 2, preset: 'base', layout: {
+          mode: 'stack', rows: [
+            { node: { ...group('overview', 'notes'), active: 'overview' }, px: 302 },
+            { node: { ...group('detail', 'extra'), active: 'detail' } },
+          ],
+        },
+      }));
+      const setItem = vi.spyOn(storage, 'setItem');
+      const writes = () => setItem.mock.calls.filter(([writtenKey]) => writtenKey === key).map(([, value]) => value);
+
+      vi.stubGlobal('innerHeight', returnToTab ? 420 : 908);
+      observer.resize(returnToTab ? 700 : 1200, returnToTab ? 420 : 908);
+      const view = render(<App useNewMinimum={!returnToTab && changeMinimum} />);
+      try {
+        await settle(() => {});
+        if (returnToTab) {
+          await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+          expect(activeTabs()).toEqual(['extra']);
+          await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+          expect(screen.getByText('other screen')).toBeInTheDocument();
+          observer.resize(0, 420);
+          await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+          expect(activeTabs()).toEqual(['extra']);
+          expect(stackRowHeights()).toEqual([]);
+          expect(writes()).toEqual([]);
+          act(() => {
+            vi.stubGlobal('innerHeight', 908);
+            fireEvent(window, new Event('resize'));
+            observer.resize(1200, 908);
+            view.rerender(<App useNewMinimum={changeMinimum} />);
+          });
+        }
+        await waitFor(() => { expect(stackRowHeights()).toHaveLength(2); });
+        const heights = stackRowHeights();
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        act(() => vi.advanceTimersByTime(300));
+        expect(writes()).toEqual([]);
+        fireEvent.keyDown(screen.getByRole('tab', { name: 'notes' }), { key: 'Enter' });
+        act(() => vi.advanceTimersByTime(300));
+        expect(writes()).toHaveLength(1);
+        return { heights, writes: writes() };
+      } finally {
+        view.unmount();
+        vi.useRealTimers();
+        setItem.mockRestore();
+      }
+    }
+    const direct = await open(false);
+    expect(direct.heights).toEqual([302, 215]);
+    expect(await open(true)).toEqual(direct);
+  });
 });
 
 describe('PanelWorkspace compact reset and width-0 reveal (#4754 C5/C6)', () => {
@@ -1010,5 +1096,35 @@ describe('PanelWorkspace compact front chosen commands and width-0 row settling 
     fireEvent(window, new Event('resize'));
     act(() => { observer.resize(1200, 700); });
     await waitFor(() => expect(rowHeights()).toEqual(expectedHeights));
+  });
+
+  it('C11: switches from Fit to Stack at width zero and sizes rows from the first wide viewport', async () => {
+    // The observer has no height. Only the mode command's synchronous dock read sees the provisional height.
+    observer.resize(0, 0);
+    const ids = ['overview', 'notes', 'detail', 'extra'];
+    const stack = branch('column', [75, group('overview', 'notes')], [25, group('detail', 'extra')]);
+    render(<I18nProvider>
+      <PanelWorkspace {...withCompactLayout(ids, group(...ids), {
+        initialMode: 'fit',
+        stackPreset: 'stack',
+        presets: [{ id: 'base', label: text('Base'), layout: group(...ids) }, { id: 'stack', label: text('Stack'), layout: stack }],
+      })} />
+    </I18nProvider>);
+    await screen.findByRole('tab', { name: 'overview' });
+    const dock = document.querySelector<HTMLElement>('[data-workspace-dock]')!;
+    const rect = vi.spyOn(dock, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 0, 420));
+    try {
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
+      expect(stackRowHeights()).toEqual([]);
+    } finally {
+      rect.mockRestore();
+    }
+    act(() => {
+      vi.stubGlobal('innerHeight', 908);
+      fireEvent(window, new Event('resize'));
+      observer.resize(1200, 908);
+    });
+    expect(stackRowHeights()).toEqual([645, 215]);
   });
 });

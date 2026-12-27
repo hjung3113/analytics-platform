@@ -437,14 +437,15 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const compactSpec = useCompactLayout
     ? { ...presets.find(preset => preset.id === initialPreset) ?? firstPreset, layout: compactLayout }
     : compactLayout === undefined ? presets.find(preset => preset.id === compactPreset) : undefined;
+  const hasCompactArrangement = compactSpec !== undefined;
   // Below `compactBelow` the declared compact arrangement is shown in memory.
   // Only the side of `compactBelow` (and whether width was measured) is state: a resize that stays on one side re-renders nothing (#823).
   // A workspace that finds kept fronts was narrow when left: start narrow so the first commit already shows the compact arrangement (#4754).
   const [widthMode, setWidthMode] = useState<'pending-wide' | 'pending-narrow' | 'wide' | 'narrow'>(() =>
-    tabDisplay?.left !== undefined && compactSpec !== undefined ? 'pending-narrow' : 'pending-wide');
+    tabDisplay?.left !== undefined && hasCompactArrangement ? 'pending-narrow' : 'pending-wide');
   const narrow = widthMode === 'narrow' || widthMode === 'pending-narrow';
   const measured = widthMode === 'wide' || widthMode === 'narrow';
-  const widthReady = measured || compactSpec === undefined;
+  const widthReady = measured || !hasCompactArrangement;
   const canMeasureRows = widthReady && !narrow;
   // The next time the workspace is wide it measures again, also at the same visible height.
   if (!canMeasureRows && viewport !== null) setViewport(null);
@@ -630,16 +631,22 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<{ scope: string | null; px: number } | null>(null);
+  const canSampleFit = useCallback(
+    () => !hasCompactArrangement || (canMeasureRows && !narrowNow.current),
+    [hasCompactArrangement, canMeasureRows],
+  );
   useLayoutEffect(() => {
     const element = fitSlot.current;
-    if (!element || stackActive) return;
-    const read = (height: number) => { if (height > 0) lastFit.current = { scope: scopeKey, px: Math.floor(height) }; };
+    if (!element || stackActive || !canSampleFit()) return;
+    const read = (height: number) => {
+      if (height > 0 && canSampleFit()) lastFit.current = { scope: scopeKey, px: Math.floor(height) };
+    };
     read(element.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) read(entry.contentRect.height); });
     observer.observe(element);
     return () => { observer.disconnect(); };
-  }, [stackActive, scopeKey]);
+  }, [stackActive, scopeKey, canSampleFit]);
   useRegisterPageFlow(stackActive);
 
   const onView = useCallback((next: PaneView, reopened: boolean) => {
@@ -833,12 +840,12 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   useEffect(() => { previouslyCommittedPanels.current = seenPanels.ids; }, [seenPanels.ids]);
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
-    if (mode === 'stack' && fitSlot.current && !live.current.stackActive) {
+    if (mode === 'stack' && fitSlot.current && !live.current.stackActive && canSampleFit()) {
       const height = fitSlot.current.getBoundingClientRect().height;
       if (height > 0) lastFit.current = { scope: live.current.scopeKey, px: Math.floor(height) };
     }
     dispatch({ type: 'mode', mode });
-  }, [dispatch]);
+  }, [dispatch, canSampleFit]);
 
   // The automatic heights are a viewport projection. Only fixed or inherited heights enter storage.
   useLayoutEffect(() => {
