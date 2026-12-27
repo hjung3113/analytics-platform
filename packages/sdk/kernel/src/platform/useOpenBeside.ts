@@ -19,12 +19,12 @@ export type OpenBeside = {
 
 /** Opening another menu beside the main screen («옆에 열기», #4523). Null inside a pane or a preview and in a host without `mainTabs`. */
 export function useOpenBeside(): OpenBeside | null {
-  const writeSide = useContext(MainTabContext)?.writeSide;
+  const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
   const { registry, canOpen, paneId, resolveLink, route, global } = useHostPlatformOptional() ?? {};
   const [menuId, from, to] = [route?.menu.id, global?.from ?? null, global?.to ?? null];
   return useMemo(() => {
-    if (!writeSide || !registry || !canOpen || !resolveLink || paneId !== null || menuId === undefined) return null;
+    if (!tabs || !registry || !canOpen || !resolveLink || paneId !== null || menuId === undefined) return null;
     const menus = placeableMenus(registry, canOpen).map(menu => ({ menu, usesPeriod: menu.context.time === 'apply' }));
     return {
       menus,
@@ -35,13 +35,17 @@ export function useOpenBeside(): OpenBeside | null {
         const link = target && resolveLink(targetId, applied ? { global: applied } : {});
         if (link?.kind !== 'link') return false;
         const at = link.href.indexOf('?');
-        return writeSide(screenKey, {
-          menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
-          ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
+        return tabs.writeSide(screenKey, {
+          do: 'open',
+          over: tabs.sides()[0]?.id ?? null,
+          screen: {
+            menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
+            ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
+          },
         }, { kind: 'navigate', opens: true });
       },
     };
-  }, [writeSide, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);
+  }, [tabs, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);
 }
 
 /**

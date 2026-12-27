@@ -1,5 +1,5 @@
 import { PlatformSubscriptionSource, useMainBound } from './subscriptions';
-import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useInsertionEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createAnalysisSelectionAvailability } from '../context/analysisSelectionAvailability';
 import { hasDotSegment, isAppPath } from '../context/location';
 import { createPageNavigation } from '../context/pageNavigation';
@@ -82,6 +82,8 @@ export function PaneScreenProvider({ onChange, ...pane }: Omit<PaneProps, 'write
   return <PaneScreenBody {...pane} write={write} />;
 }
 
+const noSubscribe = () => () => {};
+
 /**
  * The screen beside the main screen's first one (ADR-0190): a pane whose screen lives in the history entry. A write is one Back step at
  * the same address, or a replace. Unlike a board pane, a write that would drop unsaved input waits for the person's answer. Draws nothing
@@ -89,17 +91,21 @@ export function PaneScreenProvider({ onChange, ...pane }: Omit<PaneProps, 'write
  * a destination that cannot be drawn in a pane.
  */
 export function SideScreenProvider({ paneLabel, onLeave, children }: { paneLabel?: string; onLeave: (href: string) => void; children: ReactNode }) {
-  const { screenKey, side } = useMainTab();
+  const { screenKey } = useMainTab();
   const tabs = useContext(MainTabContext);
+  const first = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => tabs?.sides()[0] ?? null);
+  const sideId = first?.id ?? null;
+  const side = first?.screen ?? null;
   const route = side && routeKey(side);
-  // A writer of this pane belongs to the tab, menu and path values it was drawn for; conditions and Scope are what it writes.
+  // A writer of this pane belongs to the tab, side id, menu and path values it was drawn for; conditions and Scope are what it writes.
   const readLive = useCallback(() => {
-    const shown = tabs?.screenKey() === screenKey ? tabs.side() : null;
+    if (sideId === null || tabs?.screenKey() !== screenKey) return null;
+    const shown = tabs.sides().find(item => item.id === sideId)?.screen ?? null;
     return shown && routeKey(shown) === route ? shown : null;
-  }, [tabs, screenKey, route]);
-  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => tabs?.writeSide(screenKey, keepCarried(next, readLive()), {
+  }, [tabs, screenKey, sideId, route]);
+  const write = useCallback<PaneWrite>((next, how, { kind, amends, run, admit, onWritten }) => (sideId === null ? false : tabs?.writeSide(screenKey, { do: 'edit', id: sideId, screen: keepCarried(next, readLive()) }, {
     replace: how === 'replace', kind, amends, run, authority: () => readLive() !== null, onWritten: () => { admit(); onWritten?.(); },
-  }) ?? false, [tabs, screenKey, readLive]);
+  }) ?? false), [tabs, screenKey, sideId, readLive]);
   if (!side) return null;
   return <SideScreenContext.Provider value={true}>
     <PaneScreenBody key={screenKey} paneId={`side:${screenKey}`} paneLabel={paneLabel} screen={side} write={write} readLive={readLive} recentStore={tabs?.sideRecent(screenKey)} onLeave={onLeave}>{children}</PaneScreenBody>

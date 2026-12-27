@@ -825,3 +825,22 @@ it('arrives at the first screen again when Back leaves its tab, though both entr
   await go(-1);
   expect([tabs.screenKey, here(), tabs.side, arrived === before]).toEqual(['', '/mars/first?v=1', null, false]);
 });
+
+it('keeps the neighbour side screen when a discard handler closes the first one while a confirmed setSide waits (2.1)', async () => {
+  const hiding: PaneScreen = { menuId: 'hiding', params: {}, query: '' };
+  window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+  guardOptions = { onDiscard: () => { flushSync(() => shown.right!.setDraft('')); tabs.setSide(null); } };
+  load();
+  expect(tabs.side).toEqual(third);
+  dirty('right');
+  act(() => { tabs.setSide(hiding); });
+  expect(leave).not.toBeNull();
+  await settle(() => leave!.confirm());
+  expect(leave).toBeNull();
+  expect(tabs.side).toEqual(second);
+  const saved = stamped() as (PaneScreen & { id?: string })[];
+  expect(saved).toHaveLength(2);
+  expect(saved[0]).toEqual({ ...second, id: 'b' });
+  expect(saved[1]).toEqual({ ...hiding, id: expect.any(String) });
+  expect(saved[1]?.id).not.toBe('b');
+});

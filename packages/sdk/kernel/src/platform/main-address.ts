@@ -14,7 +14,7 @@ import { readHistoryIdx, readHistorySeg, type AddressChange } from './navigation
 import type { OriginRecord } from './return-origin';
 import { hasSeveralTabs, keepWindowTab, openingTab } from './tab-id';
 import type { PaneScreen } from './PaneProviders';
-import { besideChange, besideOf, readTabStamp, sameSide, stepOf, withTabStamp, type TabStamp } from './tab-stamp';
+import { besideChange, besideOf, readTabStamp, sameSide, stepOf, withTabStamp, type SideScreen, type TabStamp } from './tab-stamp';
 import type { HostPlatform } from './types';
 import { readOver, saysBack, splitWindow, windowHref, withOver, type ScreenOver } from './window-stamp';
 
@@ -40,6 +40,7 @@ const openOverlay = 'dialog[open], [role="dialog"]:not([aria-modal="false"]):not
 const boardOrWindow = '[data-pane-id], [data-board-host], [data-floating-window]';
 const segmentSuffixLength = 8;
 const segmentFractionOffset = '0.'.length;
+const NO_SIDES: readonly SideScreen[] = [];
 
 function isAnalysisUndo(event: KeyboardEvent) {
   if (event.defaultPrevented || event.repeat || event.isComposing || event.shiftKey || event.altKey
@@ -147,6 +148,8 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   const shownTab = (owner: TabOwner) => (entry.stamp?.owner === owner.id ? entry.stamp.tab : homeTab(owner));
   /** The screen drawn beside the first one for `owner`; another person's entry has none. */
   const side = (owner: TabOwner): PaneScreen | null => (entry.stamp?.owner === owner.id ? besideOf(entry.stamp) : null);
+  /** Every side screen of the shown entry for `owner`; another person's entry has none. */
+  const sides = (owner: TabOwner): readonly SideScreen[] => (entry.stamp?.owner === owner.id ? entry.stamp.side : NO_SIDES);
 
   function report(name: string, defer?: 'until-layout') {
     const error = new Error(name);
@@ -262,7 +265,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
   function admitWrite(request: WriteRequest, env: AddressEnvironment): WriteAdmission {
     const { addressState, addressPolicy, location, guard } = env;
     const { options } = request;
-    const sideOnly = options.side !== undefined || options.settings !== undefined;
+    const sideOnly = options.sideEdit !== undefined || options.settings !== undefined;
     const readUrl = () => readEntry(location).url ?? '';
     /** A pending focus request is the first screen's, so a write beside or over it never takes it away. */
     const refused = (cancelFocus = false, report?: 'NavTargetRefused' | 'NavMovedUnderWrite'): WriteAdmission => ({ kind: 'refused', cancelFocus: cancelFocus && !sideOnly, report });
@@ -277,6 +280,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     if (addressState && !addressState.allowsWrite(addressPolicy, raw)) return refused();
     const from = seen();
     const asked = prepareWrite(from, request, raw, env);
+    if (!asked) return refused();
     const { url, tabChanged, guarded } = asked;
     const beside = besideChange(from.stamp, asked.stamp);
     const loses = () => env.losesWork?.(url, asked.stamp, asked.hidden) === true;
@@ -298,6 +302,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
     const next = sideOnly ? asks() : raw;
     if (!mayWrite()) return refused();
     const target = options.run ? prepareWrite(seen(), request, next, now) : asked;
+    if (!target) return refused();
     if (now.addressState && !now.addressState.allowsWrite(now.addressPolicy, windowHref(target.url, target.window))) return refused();
     const stamping = now.location.readState !== undefined;
     const state = now.location.readState?.();
@@ -342,7 +347,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
             dispatch({ kind: 'write', request: { ...request, options: { ...request.options, kind: 'confirmed-leave', via } } });
           } });
         }
-        if (plan.request.options.side === undefined) pageNavigation.cancel();
+        if (plan.request.options.sideEdit === undefined) pageNavigation.cancel();
         return false;
       case 'ready': {
         if (plan.focus) {
@@ -581,6 +586,7 @@ function createMainAddress(initial: MainAddressEntry, policy: Pick<AddressOption
       announce();
     },
     side,
+    sides,
     forgetSelection() {
       memos.invalidate('selection');
       if (traversal.kind === 'undo' || traversal.kind === 'closing') traversal = { kind: 'idle' };
