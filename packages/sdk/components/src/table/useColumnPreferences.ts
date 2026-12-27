@@ -47,6 +47,8 @@ type PreferenceSlot = {
   touched: boolean;
   /** The user's last change or reset of the column groups in this slot, a new object each time; gone with the slot (#4592). */
   groupsEdit?: object;
+  /** True once a group edit, apply, or reset replaced groups in this slot; keeps pre-read server groups from reappearing. */
+  groupsTouched?: boolean;
   value: Preferences;
 };
 
@@ -57,16 +59,17 @@ export function openSlot(owner: SlotOwner, value: Preferences): PreferenceSlot {
 export function adoptStored(slot: PreferenceSlot, stored: JsonValue | undefined, fallback: Preferences): PreferenceSlot {
   const baseline = JSON.stringify(stored ?? null);
   if (slot.baseline === baseline) return slot;
-  return {
-    ...slot,
-    baseline,
-    value: slot.touched ? slot.value : sanitize(stored as Parameters<typeof sanitize>[0] ?? null, fallback),
-  };
+  const sanitized = sanitize(stored as Parameters<typeof sanitize>[0] ?? null, fallback);
+  if (!slot.touched) return { ...slot, baseline, value: sanitized };
+  if (slot.baseline === null && !slot.groupsTouched && slot.value.groups === undefined && sanitized.groups !== undefined) {
+    return { ...slot, baseline, value: { ...slot.value, groups: sanitized.groups } };
+  }
+  return { ...slot, baseline };
 }
 
-export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) => Preferences, editsGroups = false): PreferenceSlot {
+export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) => Preferences, editsGroups = false, preserveGroups = !editsGroups): PreferenceSlot {
   const value = update(slot.value);
-  return value === slot.value ? slot : { ...slot, touched: true, value, ...(editsGroups && { groupsEdit: {} }) };
+  return value === slot.value ? slot : { ...slot, touched: true, value, ...(editsGroups && { groupsEdit: {} }), ...(!preserveGroups && { groupsTouched: true }) };
 }
 
 /**
@@ -107,13 +110,21 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   // Writes follow user changes only (#823): nothing on mount; a column width drag reports every move and is written
   // 300 ms after its last change, or on pagehide/unmount; visibility, pin and reset are written at once. Memory-only when storage refuses.
   // The pending write remembers the controller (account generation) it was made under; a later generation never receives it.
-  const pending = useRef<{ key: string; value: Preferences; controller: PreferenceController | null; mode: 'now' | 'later' } | null>(null);
+  const pending = useRef<{
+    key: string;
+    value: Preferences;
+    controller: PreferenceController | null;
+    mode: 'now' | 'later';
+    merge?: (current: JsonValue | undefined) => JsonValue;
+  } | null>(null);
   const flush = useCallback(() => {
     const next = pending.current;
     pending.current = null;
     if (!next) return;
-    if (next.controller) next.controller.setTable(next.key, next.value as unknown as JsonValue);
-    else writeLocalStorage(next.key, JSON.stringify(next.value));
+    if (next.controller) {
+      if (next.merge && next.controller.updateTable) next.controller.updateTable(next.key, next.merge);
+      else next.controller.setTable(next.key, next.value as unknown as JsonValue);
+    } else writeLocalStorage(next.key, JSON.stringify(next.value));
   }, []);
   useEffect(() => {
     const intent = pending.current;
@@ -134,16 +145,31 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   const groupsReady = !controller || (controllerState.status === 'ready' && slot.baseline !== null);
   return useMemo(() => {
     // Capture owner and value together in the event, before a batched identity change can reset state.
-    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later', editsGroups = false) => {
+    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later', editsGroups = false, preserveGroups = !editsGroups) => {
       if (preview) return;
       const key = controller ? preferenceKey : localKey;
       const previous = pending.current;
       const sameOwner = previous?.key === key && previous.controller === controller;
       if (previous && !sameOwner) flush();
-      const base = sameOwner ? { ...slot, value: previous.value } : slot;
-      const edited = editSlot(base, update, editsGroups);
+      const baseValue = sameOwner
+        ? (!slot.groupsTouched && previous.value.groups === undefined && slot.value.groups !== undefined
+          ? { ...previous.value, groups: slot.value.groups }
+          : previous.value)
+        : slot.value;
+      const base = sameOwner ? { ...slot, value: baseValue } : slot;
+      const edited = editSlot(base, update, editsGroups, preserveGroups);
       if (edited === base) return;
-      pending.current = { key, value: edited.value, controller, mode };
+      const prevMerge = sameOwner ? previous.merge : undefined;
+      const shouldMerge = controller !== null && preserveGroups && !base.groupsTouched && (!groupsReady || prevMerge !== undefined);
+      const merge = shouldMerge
+        ? (current: JsonValue | undefined): JsonValue => {
+          const basePrefs = prevMerge
+            ? (prevMerge(current) as unknown as Preferences)
+            : sanitize(current as Parameters<typeof sanitize>[0] ?? null, fallback);
+          return update(basePrefs) as unknown as JsonValue;
+        }
+        : undefined;
+      pending.current = { key, value: edited.value, controller, mode, ...(merge && { merge }) };
       setSlot(edited);
     };
     const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
@@ -164,7 +190,7 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
       if (JSON.stringify(pr.groups) === JSON.stringify(groups)) return pr;
       const { groups: _groups, ...rest } = pr;
       return groups === undefined ? rest : { ...rest, groups };
-    }, 'now');
+    }, 'now', false, false);
     /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */
     const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now', true);
     return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
