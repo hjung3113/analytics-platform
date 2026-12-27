@@ -818,7 +818,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it.each(['disabled', 'inert'] as const)('5. %s waits for removal without taking focus', async kind => {
+  it.each(['disabled', 'inert'] as const)('5. a %s control waits for removal or hands over focus to the target', async kind => {
     function Scene({ phase }: { phase: 'active' | 'off' | 'gone' }) {
       const targetRef = useRef<HTMLButtonElement>(null);
       const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current });
@@ -833,14 +833,15 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     }
     const { rerender } = render(<Scene phase="active" />);
     const btn = screen.getByRole('button', { name: '작업' });
+    const target = screen.getByRole('button', { name: '복구 대상' });
     btn.focus();
 
     rerender(<Scene phase="off" />);
     modelHiddenBlur(btn, 'both');
     await waitThroughCheck();
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(kind === 'inert' ? target : document.body);
 
     rerender(<Scene phase="gone" />);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' })));
+    await waitFor(() => expect(target).toHaveFocus());
   });
 });

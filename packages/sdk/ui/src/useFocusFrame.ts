@@ -12,7 +12,7 @@ export interface FocusFrameOptions {
   name: string | { labelledBy: string };
   /** Default 'region'. */
   role?: 'region' | 'group' | 'tabpanel' | 'dialog';
-  /** Read when the control has gone, is hidden, or a focus move failed. Default: the frame itself. */
+  /** Read when the control has gone, is hidden or still inert at the check, or a focus move failed. Default: the frame itself. */
   target?: () => HTMLElement | null | undefined;
   /** The frame's content is concealed for now. A loss waits until this ends. */
   suspended?: boolean;
@@ -32,7 +32,7 @@ interface Claim {
   moving?: boolean;
   /** A press landed outside every frame of the chain. Focus on `BODY` after that is where the person put it. */
   left?: boolean;
-  /** Seen behind `inert` or a suspended frame: held rather than lost (unlike `[hidden]` alone, e.g. an inactive tab), so it takes focus back when usable again. */
+  /** An inert hold or suspension was seen. The control can regain focus if the hold ends before handoff. */
   held?: boolean;
 }
 
@@ -93,15 +93,14 @@ class FocusTracker {
     this.schedule();
   }
 
-  /**
-   * Behind `inert` or a suspended frame means held rather than lost, so focus returns to the control once the hold ends.
-   * Recorded at the sign too because a short hold (e.g. a fast re-read) can end before `check` runs.
-   */
+  /** Record short holds at the sign or mutation delivery. Wait only for suspension or when every mounted frame is inert. */
   private isHeld(claim: Claim) {
-    const behind = (claim.control.isConnected && claim.control.closest('[inert]') !== null)
-      || claim.chain.some(({ element, options }) => element !== null && options.suspended === true);
-    if (behind) claim.held = true;
-    return behind;
+    const suspended = claim.chain.some(({ element, options }) => element !== null && options.suspended === true);
+    const inert = claim.control.isConnected && claim.control.closest('[inert]') !== null;
+    const allFramesInert = claim.chain.every(({ element }) => !element || element.closest('[inert]') !== null)
+      && claim.chain.some(({ element }) => element !== null);
+    if (suspended || inert || allFramesInert) claim.held = true;
+    return suspended || allFramesInert;
   }
 
   owns(element: HTMLElement) {
@@ -148,7 +147,7 @@ class FocusTracker {
     const { control, chain, moving, left, held } = claim;
     if (left) { this.end(); return; }
     if (this.isHeld(claim)) return;
-    const shown = control.isConnected && !control.closest('[hidden]') && (typeof control.checkVisibility !== 'function' || control.checkVisibility());
+    const shown = control.isConnected && !control.closest('[hidden], [inert]') && (typeof control.checkVisibility !== 'function' || control.checkVisibility());
     if (shown && !moving) {
       // Disabled: wait until it goes. Usable: somebody put focus on `BODY`, unless the frame was holding it.
       if (!canHoldFocus(control)) return;
@@ -228,6 +227,8 @@ export function focusFrameOwnsFocus(frame: HTMLElement | null): boolean {
  *
  * The frame acts two tasks after the last sign of a loss, and only if focus is still on `BODY`: a layout effect, a focus handler or a closing overlay goes first.
  * The frame leaves focus on `BODY` when it ends there after an outside press or an empty-area press that closes an owned nonmodal overlay without returning focus.
+ * If the control is still inert at the check, focus goes to the first eligible target or frame, from inner to outer, and stays there after the hold.
+ * If the hold has already ended, focus returns to the usable control. A suspended frame or an entirely inert frame chain waits for the hold to end before recovering focus.
  * A disabled control that stays in place is not lost until it leaves. One document per frame: a portal into another document is not followed.
  * When a frame closes, focus inside an iframe in an owned portal does not count as the frame's focus.
  */

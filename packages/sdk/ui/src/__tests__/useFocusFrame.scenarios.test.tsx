@@ -424,7 +424,7 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     expect(active()).toBe(document.body);
   });
 
-  it.each([['a long', true], ['a short', false]])('%s hold behind `hidden` and `inert` gives focus back to the control, never to the frame', async (_label, long) => {
+  it.each([['a long', true], ['a short', false]])('%s hold behind `hidden` and `inert` gives focus to the frame or restores the control', async (_label, long) => {
     const scene = (held: boolean) => <Frame label="패널">
       {held && <p>읽는 중</p>}
       <div hidden={held} inert={held}><button type="button">남는 것</button></div>
@@ -434,11 +434,12 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     trail = [];
     view.rerender(scene(true));
     act(() => { nativeBlur(byName('남는 것'), null); });
-    if (long) { await settle(); expect(active()).toBe(document.body); }
+    const destination = long ? frameOf('패널') : byName('남는 것');
+    if (long) { await settle(); expect(active()).toBe(destination); }
     view.rerender(scene(false));
     await settle();
-    expect(trail).not.toContain(frameOf('패널'));
-    expect(active()).toBe(byName('남는 것'));
+    expect(trail).not.toContain(long ? byName('남는 것') : frameOf('패널'));
+    expect(active()).toBe(destination);
   });
 
   it('a control that CSS no longer shows is lost', async () => {
@@ -451,24 +452,29 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     expect(active()).toBe(frameOf('패널'));
   });
 
-  it.each(['short', 'long'])('C12: attribute changes alone end a %s inert hold', async duration => {
+  it.each(['short', 'long'])('C12: a %s inert hold gives focus to the frame or restores the control', async duration => {
     render(<Frame label="패널"><div><button type="button">남는 것</button></div></Frame>);
     const control = byName('남는 것');
     const wrapper = control.parentElement!;
+    const frame = frameOf('패널');
     control.focus();
     wrapper.setAttribute('inert', '');
     act(() => { nativeBlur(control, null); });
     if (duration === 'long') {
-      // The control must stay unfocused through a completed check while inert.
       await settle();
-      expect(active()).toBe(document.body);
+      expect(frame).toHaveFocus();
     }
     wrapper.removeAttribute('inert');
-    await waitFor(() => expect(control).toHaveFocus());
-    expect(trail).not.toContain(frameOf('패널'));
+    if (duration === 'long') {
+      await settle();
+      expect(frame).toHaveFocus();
+    } else {
+      await waitFor(() => expect(control).toHaveFocus());
+      expect(trail).not.toContain(frame);
+    }
   });
 
-  it.each(['short', 'long'])('C19: a %s inert hold started during blur gives focus back to the control', async duration => {
+  it.each(['short', 'long'])('C19: a %s inert hold started during blur gives focus to the frame or restores the control', async duration => {
     render(<Frame label="패널"><div><button type="button">남는 것</button></div></Frame>);
     const control = byName('남는 것');
     const wrapper = control.parentElement!;
@@ -488,10 +494,29 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
       // Let the observer see the hold, then release it before either timer task.
       await Promise.resolve();
     }
-    expect(active()).toBe(document.body);
+    expect(active()).toBe(duration === 'long' ? frame : document.body);
     wrapper.removeAttribute('inert');
     wrapper.hidden = false;
     standIn.remove();
+    if (duration === 'long') {
+      await settle();
+      expect(frame).toHaveFocus();
+    } else {
+      await waitFor(() => expect(control).toHaveFocus());
+      expect(trail).not.toContain(frame);
+    }
+  });
+
+  it('waits while the only frame is inert and returns focus to the control when it can take focus', async () => {
+    render(<Frame label="패널"><button type="button">남는 것</button></Frame>);
+    const control = byName('남는 것');
+    const frame = frameOf('패널');
+    control.focus();
+    frame.setAttribute('inert', '');
+    act(() => { nativeBlur(control, null); });
+    await settle();
+    expect(document.body).toHaveFocus();
+    frame.removeAttribute('inert');
     await waitFor(() => expect(control).toHaveFocus());
     expect(trail).not.toContain(frame);
   });

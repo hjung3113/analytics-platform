@@ -130,4 +130,37 @@ describe('DetailDrawer focus ownership at close (#4819)', () => {
     await waitFor(() => expect(control).toHaveFocus());
     expect(taken).not.toHaveBeenCalled();
   });
+
+  it.each(['long', 'short'])('a %s read inside a visible drawer hands over or restores focus', async duration => {
+    const scene = (reading: boolean) => tree(
+      <DetailDrawer title="상세" onClose={() => {}} focusOnOpen={false} tabs={[{
+        id: 'a', label: '속성', regions: {
+          reading,
+          body: reading ? <p>읽는 중</p> : <button type="button">본문</button>,
+        },
+      }]} />,
+    );
+    const view = render(scene(false));
+    const dialog = await screen.findByRole('dialog');
+    const control = within(dialog).getByRole('button', { name: '본문' });
+    act(() => { control.focus(); });
+    const taken = vi.spyOn(dialog, 'focus');
+    view.rerender(scene(true));
+    expect(dialog).toBeVisible();
+    expect(control).not.toBeVisible();
+    expect(control.closest('[inert]')).not.toBeNull();
+    act(() => { control.blur(); });
+    if (duration === 'long') {
+      await settle();
+      expect(dialog).toHaveFocus();
+    }
+    view.rerender(scene(false));
+    await settle();
+    if (duration === 'long') {
+      expect(dialog).toHaveFocus();
+    } else {
+      expect(control).toHaveFocus();
+      expect(taken).not.toHaveBeenCalled();
+    }
+  });
 });
