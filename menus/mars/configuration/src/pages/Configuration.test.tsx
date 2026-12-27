@@ -3,8 +3,10 @@ import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PageFilterField, PanelWorkspaceProps, QueryBarExtension, TreeMatrixProps } from '@ap/components';
-import { encodeFilterParams, parseQuery, buildQuery, emptyGlobal, type MatrixColumn } from '@ap/contracts';
-import { I18nProvider } from '@ap/kernel';
+import { Settings } from 'lucide-react';
+import { encodeFilterParams, parseQuery, buildQuery, emptyGlobal, groupId, menuPermission, spaceId, type MatrixColumn } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { testAdapter, testSpace } from '@ap/kernel/testing';
 import { DEFAULT_LEVELS, LEGACY_EQUIPMENT_KEY, PAGE_KEYS, SAVED_VIEW_SUPPORT, HW_DAYS_KEY, HW_TREND_ITEM_KEY, STRUCTURAL_COLUMN, TREND_ITEM_KEY, type TreeRow } from '../endpoints';
 import { manifests } from '../index';
 import Configuration from './Configuration';
@@ -36,7 +38,12 @@ vi.mock('@ap/components', async original => ({ ...await original<object>(),
 }));
 let root: Root;
 let host: HTMLDivElement;
-const draw = () => act(() => root.render(<I18nProvider><Configuration /></I18nProvider>));
+const registry = createRegistry({
+  permissions: [menuPermission('analytics:view')], spaces: [testSpace({ homeMenuId: 'configuration' })],
+  groups: [{ id: groupId('configuration'), space: spaceId('mars'), label: { ko: '설정', en: 'Configuration' }, icon: Settings }], menus: manifests,
+});
+const adapter = testAdapter();
+const draw = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><Configuration /></PlatformProvider></I18nProvider>));
 beforeEach(() => { vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true); state.page = {}; state.equipment = [EQ_A, EQ_B]; vi.clearAllMocks(); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(() => { act(() => root.unmount()); host.remove(); });
 describe('Configuration page', () => {
