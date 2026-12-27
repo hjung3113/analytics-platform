@@ -14,7 +14,8 @@ export type RunValueSettings = Pick<RunScatterSettings, 'color' | 'value'>;
 export type RunBound = { lower?: number; upper?: number };
 const CATEGORY_JITTER = 0.6;
 const STATUS_COLORS: Record<HtmJudgement['status'], ThemeColorToken> = {
-  over: 'chart-status-critical', under: 'chart-status-warn', normal: 'chart-status-good', unjudgeable: 'chart-series-4',
+  // eslint-disable-next-line shadcn/no-raw-colors -- theme token name for the chart spec, not a class
+  over: 'chart-status-critical', under: 'chart-status-warn', normal: 'chart-status-good', unjudgeable: 'accent-neutral',
 };
 
 /** Sums checked Motions and rolls up only their server judgements via the shared rule. */
