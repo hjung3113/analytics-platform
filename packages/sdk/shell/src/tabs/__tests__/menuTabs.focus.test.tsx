@@ -72,6 +72,18 @@ describe('focus after a way to another tab (#4523)', () => {
     }
   });
 
+  it('gives focus to the hidden tab that is left where two are closed before the row is drawn again (#4748)', async () => {
+    await abc();
+    act(() => { card('메뉴 c').focus(); });
+    fireEvent.contextMenu(card('메뉴 c'));
+    await menuItem('복제');
+    await click(card('메뉴 b'));
+    const closers = [closer('메뉴 c'), closer('메뉴 a')];
+    act(() => { for (const one of closers) one.click(); });
+    await settle();
+    expect([where(), title()]).toEqual(['card 1 메뉴 c(2)', '메뉴 b']);
+  });
+
   it.each(table)('$name', async ({ given, when, at }) => {
     await given();
     await when();

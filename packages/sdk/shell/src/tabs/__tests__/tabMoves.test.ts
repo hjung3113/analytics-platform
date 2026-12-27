@@ -192,9 +192,12 @@ describe('generated walks', () => {
       if (closes) expect(end.tabs!.closed[0].sheet.id, say).toBe(action.id);
       expect(new Set(left).size, say).toBe(left.length);
       if (write.do === 'open' || write.do === 'here') expect(end.focus, say).toBeNull();
-      if (end.focus !== null && typeof end.focus === 'object') expect([left.length > 1, left.includes(end.focus.card)], say).toEqual([true, true]);
-      // A close of a hidden tab leads to a hidden one, so that one more never closes the shown one (#4748). Any other move leads to the shown card.
-      if (end.focus !== null && typeof end.focus === 'object') expect(end.focus.card === stopOf(end.tabs!.board.sheets, end.shown.tab), say).toBe(!(closes && action.id !== shown.tab) || (!left.includes(shown.tab) && end.focus.card === left[0]));
+      // A closed hidden tab gives focus to the hidden one after it, else before it, so that one more Delete never closes the shown one (#4748). Any other card is the shown one's.
+      if (closes && action.id !== shown.tab) {
+        const at = sheets.findIndex(({ id }) => id === action.id);
+        const [before, after] = [sheets.slice(0, at), sheets.slice(at + 1)].map(side => side.map(({ id }) => id).filter(id => id !== shown.tab));
+        expect(end.focus, say).toEqual(left.length > 1 ? { card: after.at(0) ?? before.at(-1) } : 'title');
+      } else if (end.focus !== null && typeof end.focus === 'object') expect([left.length > 1, left.includes(end.focus.card), end.focus.card], say).toEqual([true, true, stopOf(end.tabs!.board.sheets, end.shown.tab)]);
       if (['show', 'close', 'duplicate', 'reopen'].includes(action.do) && !answer.full) expect(end.focus, say).not.toBeNull();
       const { focus: _focus, ...then } = end;
       state = then;
