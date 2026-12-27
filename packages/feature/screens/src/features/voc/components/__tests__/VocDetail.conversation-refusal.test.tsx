@@ -1770,6 +1770,344 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     expect(screen.getByText('최신 담당자 답변')).toBeInTheDocument();
   });
 
+  const tableDoc = (rows: string[][]) => ({
+    type: 'doc',
+    content: [
+      {
+        type: 'table',
+        content: rows.map((cells) => ({
+          type: 'tableRow',
+          content: cells.map((text) => ({
+            type: 'tableCell',
+            content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+          })),
+        })),
+      },
+    ],
+  });
+
+  const detailsDoc = (summary: string, body: string) => ({
+    type: 'doc',
+    content: [
+      {
+        type: 'details',
+        attrs: { open: false },
+        content: [
+          { type: 'detailsSummary', content: [{ type: 'text', text: summary }] },
+          { type: 'detailsContent', content: [{ type: 'paragraph', content: [{ type: 'text', text: body }] }] },
+        ],
+      },
+    ],
+  });
+
+  const entryWithDoc = (
+    id: string,
+    kind: 'public_update' | 'reporter_reply' | 'internal_comment',
+    bodyDoc: Record<string, unknown>,
+    createdAt = '2026-07-22T01:00:00.000Z',
+  ): ConversationEntry => ({ ...entry(id, kind, '', createdAt), body_rich_content: bodyDoc }) as unknown as ConversationEntry;
+
+  function stubClipboard() {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    const prevSecure = Object.getOwnPropertyDescriptor(window, 'isSecureContext');
+    const prevClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    return {
+      writeText,
+      restore: () => {
+        if (prevSecure) Object.defineProperty(window, 'isSecureContext', prevSecure);
+        else Reflect.deleteProperty(window, 'isSecureContext');
+        if (prevClipboard) Object.defineProperty(navigator, 'clipboard', prevClipboard);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      },
+    };
+  }
+
+  function selectFirstTwoTableCells(table: HTMLElement) {
+    const selection = window.getSelection();
+    const cells = table.querySelectorAll('td');
+    const firstText = cells.item(0)?.querySelector('p')?.firstChild;
+    const secondText = cells.item(1)?.querySelector('p')?.firstChild;
+    if (!selection || !firstText || !secondText) {
+      throw new Error('Expected selection and two table cell text nodes');
+    }
+    act(() => {
+      selection.setBaseAndExtent(firstText, 0, secondText, 1);
+    });
+  }
+
+  it.each(['public', 'internal'] as const)(
+    'C3d: held %s timeline blocks 표 복사 before loading commits',
+    async (tab) => {
+      const clipboard = stubClipboard();
+      const rows = [
+        ['항목', '값'],
+        ['행1', '내용1'],
+      ];
+      const kind = tab === 'internal' ? 'internal_comment' : 'public_update';
+      const tableEntry = entryWithDoc(uid(41), kind, tableDoc(rows));
+      const queryKey = ['voc-conversation', VOC_1, tab === 'internal' ? 'internal_comment' : undefined] as const;
+
+      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
+      conversationAnswer = (path) => {
+        const isInternal = path.includes('kind=internal_comment');
+        if ((tab === 'internal') === isInternal) {
+          return json({ items: [tableEntry], page: { has_more: false } });
+        }
+        return json({ items: [], page: { has_more: false } });
+      };
+
+      const decidingDetail = deferred<Response>();
+      let unsub: (() => void) | undefined;
+      try {
+        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+        if (tab === 'internal') {
+          fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+          fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+        }
+
+        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
+        await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+        detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+        conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+        let actedDuringHold = false;
+        let holdActiveAtAction = false;
+        let connectedAtAction = false;
+        unsub = client.getQueryCache().subscribe(() => {
+          if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && copyBtn.isConnected) {
+            actedDuringHold = true;
+            holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+            connectedAtAction = copyBtn.isConnected;
+            fireEvent.click(copyBtn);
+          }
+        });
+
+        await client.refetchQueries({ queryKey });
+        await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
+
+        expect(actedDuringHold).toBe(true);
+        expect(holdActiveAtAction).toBe(true);
+        expect(connectedAtAction).toBe(true);
+        expect(clipboard.writeText).not.toHaveBeenCalled();
+      } finally {
+        unsub?.();
+        decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+        clipboard.restore();
+      }
+    },
+  );
+
+  it('C3d: held internal timeline keeps collapsed block closed when summary is clicked before loading commits', async () => {
+    const collapsedEntry = entryWithDoc(uid(42), 'internal_comment', detailsDoc('접힌 요약', '숨긴 내부 내용'));
+    const queryKey = ['voc-conversation', VOC_1, 'internal_comment'] as const;
+
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [collapsedEntry]));
+    conversationAnswer = (path) =>
+      path.includes('kind=internal_comment')
+        ? json({ items: [collapsedEntry], page: { has_more: false } })
+        : json({ items: [], page: { has_more: false } });
+
+    const decidingDetail = deferred<Response>();
+    let unsub: (() => void) | undefined;
+    try {
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+      fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+      fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+
+      const summary = await screen.findByText('접힌 요약');
+      const details = summary.closest('details') as HTMLDetailsElement;
+      expect(details).not.toBeNull();
+      expect(details.open).toBe(false);
+      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+      detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+      let actedDuringHold = false;
+      let holdActiveAtAction = false;
+      let connectedAtAction = false;
+      let openRightAfterClick = true;
+      unsub = client.getQueryCache().subscribe(() => {
+        if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && summary.isConnected) {
+          actedDuringHold = true;
+          holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+          connectedAtAction = summary.isConnected;
+          fireEvent.click(summary);
+          openRightAfterClick = details.open;
+        }
+      });
+
+      await client.refetchQueries({ queryKey });
+      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
+
+      expect(actedDuringHold).toBe(true);
+      expect(holdActiveAtAction).toBe(true);
+      expect(connectedAtAction).toBe(true);
+      expect(openRightAfterClick).toBe(false);
+      expect(details.open).toBe(false);
+    } finally {
+      unsub?.();
+      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+    }
+  });
+
+  it('C3d: held timeline prevents copy and sets no table text on clipboardData for a multi-cell table selection before loading commits', async () => {
+    const rows = [
+      ['항목', '값'],
+      ['행1', '내용1'],
+    ];
+    const tableEntry = entryWithDoc(uid(43), 'public_update', tableDoc(rows));
+    const queryKey = ['voc-conversation', VOC_1, undefined] as const;
+
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
+    conversationAnswer = () => json({ items: [tableEntry], page: { has_more: false } });
+
+    const decidingDetail = deferred<Response>();
+    let unsub: (() => void) | undefined;
+    try {
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      await screen.findByRole('button', { name: '표 복사' });
+      await waitFor(() => expect(client.getQueryData(queryKey)).toBeDefined());
+
+      const table = detailPane().getByRole('table');
+      const richRoot = table.closest('.rich-content') as HTMLElement;
+      selectFirstTwoTableCells(table);
+
+      detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+      let actedDuringHold = false;
+      let holdActiveAtAction = false;
+      let connectedAtAction = false;
+      let copyPrevented = false;
+      const copiedData: Record<string, string> = {};
+      unsub = client.getQueryCache().subscribe(() => {
+        if (!actedDuringHold && withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1) && richRoot.isConnected) {
+          actedDuringHold = true;
+          holdActiveAtAction = withdrawVocRecordModule.isVocRecordDeciding(client, VOC_1);
+          connectedAtAction = richRoot.isConnected;
+          const notPrevented = fireEvent.copy(richRoot, {
+            clipboardData: {
+              setData: (type: string, value: string) => {
+                copiedData[type] = value;
+              },
+            },
+          });
+          copyPrevented = !notPrevented;
+        }
+      });
+
+      await client.refetchQueries({ queryKey });
+      await waitFor(() => expect(screen.getByText('대화 불러오는 중')).toBeInTheDocument());
+
+      expect(actedDuringHold).toBe(true);
+      expect(holdActiveAtAction).toBe(true);
+      expect(connectedAtAction).toBe(true);
+      expect(copyPrevented).toBe(true);
+      expect(copiedData).toEqual({});
+    } finally {
+      window.getSelection()?.removeAllRanges();
+      unsub?.();
+      decidingDetail.resolve(json({ code: 'permission.denied', message: 'denied' }, 403));
+    }
+  });
+
+  it.each(['public', 'internal'] as const)(
+    'C3d guard: %s timeline 표 복사 copies table TSV in an ordinary readable opening',
+    async (tab) => {
+      const clipboard = stubClipboard();
+      const rows = [
+        ['항목', '값'],
+        ['행1', '내용1'],
+      ];
+      const kind = tab === 'internal' ? 'internal_comment' : 'public_update';
+      const tableEntry = entryWithDoc(uid(44), kind, tableDoc(rows));
+      detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
+      conversationAnswer = (path) => {
+        const isInternal = path.includes('kind=internal_comment');
+        return (tab === 'internal') === isInternal
+          ? json({ items: [tableEntry], page: { has_more: false } })
+          : json({ items: [], page: { has_more: false } });
+      };
+
+      try {
+        mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+        if (tab === 'internal') {
+          fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+          fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+        }
+
+        const copyBtn = await screen.findByRole('button', { name: '표 복사' });
+        await act(async () => {
+          fireEvent.click(copyBtn);
+        });
+        expect(clipboard.writeText).toHaveBeenCalledWith('항목\t값\n행1\t내용1');
+      } finally {
+        clipboard.restore();
+      }
+    },
+  );
+
+  it('C3d guard: internal timeline collapsed block opens on summary click in an ordinary readable opening', async () => {
+    const collapsedEntry = entryWithDoc(uid(45), 'internal_comment', detailsDoc('접힌 요약', '숨긴 내부 내용'));
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [collapsedEntry]));
+    conversationAnswer = (path) =>
+      path.includes('kind=internal_comment')
+        ? json({ items: [collapsedEntry], page: { has_more: false } })
+        : json({ items: [], page: { has_more: false } });
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+    fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+
+    const summary = await screen.findByText('접힌 요약');
+    const details = summary.closest('details') as HTMLDetailsElement;
+    expect(details.open).toBe(false);
+
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+  });
+
+  it('C3d guard: multi-cell table selection copy sets TSV and HTML on clipboardData in an ordinary readable opening', async () => {
+    const rows = [
+      ['항목', '값'],
+      ['행1', '내용1'],
+    ];
+    const tableEntry = entryWithDoc(uid(46), 'public_update', tableDoc(rows));
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [tableEntry]));
+    conversationAnswer = () => json({ items: [tableEntry], page: { has_more: false } });
+
+    try {
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      await screen.findByRole('button', { name: '표 복사' });
+
+      const table = detailPane().getByRole('table');
+      const richRoot = table.closest('.rich-content') as HTMLElement;
+      selectFirstTwoTableCells(table);
+
+      const copiedData: Record<string, string> = {};
+      const notPrevented = fireEvent.copy(richRoot, {
+        clipboardData: {
+          setData: (type: string, value: string) => {
+            copiedData[type] = value;
+          },
+        },
+      });
+      expect(notPrevented).toBe(false);
+      expect(copiedData['text/plain']).toBe('항목\t값');
+      expect(copiedData['text/html']).toContain('<table');
+    } finally {
+      window.getSelection()?.removeAllRanges();
+    }
+  });
+
   it('C3b: conversation data that slipped into cache during hold is cleared on a 503 decision end', async () => {
     const view = await openAndWaitReady();
 
