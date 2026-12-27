@@ -104,6 +104,15 @@ it('names every column and puts each value under its header', async () => {
   expect(cell(await rowOf('전체 조회'), '요청 범위')).toHaveTextContent('전체');
 });
 
+it('says that an older request was for one item, not for its whole system', async () => {
+  const one = { requested_object_type: 'finding', requested_object_id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc' };
+  rows = [row('pending', '한 건만 봅니다', one), row('approved', '시스템 없는 한 건', { ...one, requested_managed_system_id: null })];
+  await mountHistory();
+  const pending = await rowOf('한 건만 봅니다');
+  await waitFor(() => expect(cell(pending, '요청 범위')).toHaveTextContent(/^Alpha · 항목 1건$/));
+  expect(cell(await rowOf('시스템 없는 한 건'), '요청 범위')).toHaveTextContent(/^항목 1건$/);
+});
+
 it('puts requests that wait for an answer first, then open ones, then the rest, each in server order', async () => {
   rows = [
     row('approved', 'a'), row('pending', 'b'), row('needs_more_info', 'c'), row('rejected', 'd'),

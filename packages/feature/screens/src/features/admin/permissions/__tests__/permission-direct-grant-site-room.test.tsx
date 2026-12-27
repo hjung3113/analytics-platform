@@ -26,7 +26,7 @@ const workspace = candidate('workspace.read');
 
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
-async function openForm(candidates: object[], groups: object[] = []) {
+async function openForm(candidates: object[], groups: object[] = [], sites: () => Response = () => Response.json({ sites: [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'R1', granted: false }] }] })) {
   const urls: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -35,7 +35,7 @@ async function openForm(candidates: object[], groups: object[] = []) {
     if (url.startsWith('/permission-groups')) return Response.json({ items: groups });
     if (url === DECLARED) return Response.json({ items: [{ id: EDIT, display_name: '샘플 편집', sensitive: false, requestable: true, grant_scope: 'site_room' }] });
     if (url.includes('grant-options')) return Response.json({ recipient: { id: ACTOR, display_name: '요청자', role_level: 'user' }, self_policy: 'allowed', self_approval_required: false, candidates });
-    if (url.startsWith(CANDIDATES)) return Response.json({ sites: [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'R1', granted: false }] }] });
+    if (url.startsWith(CANDIDATES)) return sites();
     throw new Error(url);
   }));
   render(<QueryClientProvider client={new QueryClient()}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
@@ -94,6 +94,18 @@ it('keeps the checked permission in the footer while the Site and process are se
   expect(screen.getByRole('button', { name: '권한 부여' })).toHaveAccessibleDescription(`${permission} · 공정을 선택하세요.`);
   await pick('공정', 'R1');
   expect(footer).toHaveTextContent(`${permission} · Site S1 · 공정 R1`);
+});
+
+it.each([
+  ['could not be read', () => new Response('{}', { status: 500 }), 'Site·공정 후보를 불러오지 못했습니다.'],
+  ['are none', () => Response.json({ sites: [] }), '선택할 수 있는 Site가 없습니다'],
+])('says in the footer that the Sites %s, not to select one', async (_name, sites, notice) => {
+  const { pick } = await openForm([read], [], sites);
+  await pick('범위 종류', 'Site·공정');
+  const footer = screen.getByTestId('direct-grant-selected');
+  await waitFor(() => expect(footer).toHaveTextContent(`Site·공정 조회 · ${notice}`));
+  expect(footer).not.toHaveTextContent('선택하세요');
+  expect(screen.getByRole('button', { name: '권한 부여' })).toHaveAccessibleDescription(`Site·공정 조회 · ${notice}`);
 });
 
 it('blocks the grant on a deny of the chosen right', async () => {

@@ -872,7 +872,9 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
                   const returnAction = row.status === 'approved' ? resolveReturn?.(row.return_route_intent) : null;
                   const capability = getCapabilityDisplayLabel(row.requested_capability, declared, lang);
                   const scopeTarget = requestedScopeTargetLabel(row, lang);
-                  const system = scopeTarget ?? systemName(row.requested_managed_system_id);
+                  // An older request can be for one item. The server names no item here, so the row says how much was asked for.
+                  const oneItem = Boolean(row.requested_object_id);
+                  const system = scopeTarget ?? [oneItem && row.requested_managed_system_id === null ? null : systemName(row.requested_managed_system_id), oneItem ? columnCopy.oneItem : null].filter(Boolean).join(' · ');
                   // A Site can carry requests for several capabilities; Site read keeps the short name.
                   const rowLabel = scopeTarget !== null && row.requested_capability === 'scope.read' ? scopeTarget : `${capability} · ${system}`;
                   return <TableRow

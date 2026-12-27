@@ -728,11 +728,15 @@ function DirectGrantFields({
   const missingScope = scopeDraft === null ? null : scopeTargetMissing(scopeDraft);
   const scopeReady = scopeDraft === null || (missingScope === null && (scopeCatalog.data === undefined ||
     evaluateScopeTarget({ isPending: false, isError: false, data: scopeCatalog.data }, scopeDraft, 'grant').kind === 'ready'));
+  // With no Site or process on offer the form shows no field to choose in, so the footer gives that cause.
+  const offeredScope = scopeDraft === null || !showScopeTarget ? null : evaluateScopeTarget(scopeCatalog, scopeDraft, 'grant', { copy: scopeCopy });
   const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
   let missingScopeNotice: string | null = null;
   let selectedSummary = directGrant.noneSelected;
   if (scopeDraft && selectedCandidate) {
-    if (missingScope === 'site') {
+    if (missingScope !== null && offeredScope !== null && (offeredScope.kind === 'loading' || offeredScope.kind === 'error' || offeredScope.kind === 'no-sites' || offeredScope.kind === 'no-rooms')) {
+      missingScopeNotice = offeredScope.notice;
+    } else if (missingScope === 'site') {
       missingScopeNotice = scopeDraft.kind === 'site_room' ? scopeCopy.siteAndRoomMissing : scopeCopy.siteMissing;
     } else if (missingScope === 'room') {
       missingScopeNotice = scopeCopy.roomMissing;
