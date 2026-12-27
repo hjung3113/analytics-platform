@@ -38,12 +38,12 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
     if (held === null) return;
     const check = () => { if (focusedKey() !== held) setHeld(null); };
     check();
-    // Focus going to another element ends in `focusin`. The window losing focus keeps the document's active element, so the row stays.
-    const left = (event: FocusEvent) => { if (!event.relatedTarget) queueMicrotask(check); };
-    // Captured, so a control that stops the event still counts.
-    document.addEventListener('focusin', check, true);
-    document.addEventListener('focusout', left);
-    return () => { document.removeEventListener('focusin', check, true); document.removeEventListener('focusout', left); };
+    // Decided once a move of focus is over: a control may send it back to the row. Captured, so one that stops the event still counts.
+    let timer = 0;
+    const moved = () => { clearTimeout(timer); timer = window.setTimeout(check); };
+    document.addEventListener('focusin', moved, true);
+    document.addEventListener('focusout', moved, true);
+    return () => { clearTimeout(timer); document.removeEventListener('focusin', moved, true); document.removeEventListener('focusout', moved, true); };
   });
   const virtual = useVirtualizer({ count, scrollPaddingStart, rangeExtractor: range => {
     const drawn = defaultRangeExtractor(range);

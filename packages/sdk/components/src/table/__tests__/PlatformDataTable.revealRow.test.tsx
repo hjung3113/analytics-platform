@@ -184,7 +184,7 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
     expect(drawn()).not.toContain('r0');
   });
 
-  it('lets the held row go as soon as focus moves to the pinned row or out of the table', async () => {
+  it('lets the held row go when focus moves to the pinned row or out of the table', async () => {
     // The pinned row's own button keeps its focus event to itself.
     const props = { onSelectCell: () => {}, pinnedRowId: 'r0', rowAction: (row: Row) => <button type="button" onFocus={event => event.stopPropagation()}>{`동작 ${row.id}`}</button> } as Given;
     const view = render(<><button type="button">밖</button>{ui(props)}</>);
@@ -196,10 +196,26 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
       act(() => { cellOf('r1').focus(); });
       await show(target);
       expect(drawn()).toContain('r1');
-      act(() => { leave().focus(); });
+      // The virtualizer renders once more when scrolling ends; after that only the move of focus can let the row go.
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)); });
+      await act(async () => { leave().focus(); await new Promise(resolve => setTimeout(resolve)); });
       expect(drawn()).not.toContain('r1');
       expect(document.activeElement === leave()).toBe(true);
     }
+  });
+
+  it('keeps the held row when a control sends focus straight back to it', async () => {
+    const back = () => { document.querySelector<HTMLElement>('[data-row-id="r1"] button')?.focus(); };
+    const props = { pinnedRowId: 'r0', rowAction: (row: Row) => <button type="button" onFocus={row.id === 'r0' ? back : undefined}>{`동작 ${row.id}`}</button> } as Given;
+    const view = render(ui(props));
+    const edited = await screen.findByRole('button', { name: '동작 r1' });
+    act(() => { edited.focus(); });
+    view.rerender(ui({ ...props, revealRowId: 'r42' }));
+    await settle();
+    act(() => { screen.getByRole('button', { name: '동작 r0' }).focus(); });
+    await settle();
+    expect(drawn()).toContain('r42');
+    expect(document.activeElement === edited).toBe(true);
   });
 
   it('keeps focus on its cell when a collapsed group above it opens for the row', async () => {
