@@ -3,7 +3,7 @@ import { House } from 'lucide-react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildQuery, emptyGlobal, groupId, spaceId, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
-import { useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews } from '../../host';
+import { ScreenContentLoading, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews } from '../../host';
 import { createRegistry, I18nProvider, PlatformProvider, useSavedViewSupport, useUnsavedGuard } from '../../index';
 import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 import { useSavedViewPanels } from '../useSavedViewPanels';
@@ -89,6 +89,7 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold, validat
   let views!: ReturnType<typeof useSavedViews>;
   let leave!: ReturnType<typeof useLeaveRequest>;
   let dirty!: (value: boolean) => void;
+  let setPageLoading!: (value: boolean) => void;
   let setSlot!: (next: { value: MenuViewPanels | null; unsaved?: 'easy' | 'costly' | null; lifetime?: object }) => void;
   let open!: ReturnType<typeof useMyMenus>['open'];
   let selectionRequest!: ReturnType<typeof useMyMenus>['selectionRequest'];
@@ -117,7 +118,9 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold, validat
   // Minimal host: registers only `value`, `lifetime`, `unsaved`, and `onOpen` (no `current`, no `onViewIdChange`).
   function Probe() {
     const [on, setOn] = useState(false);
+    const [pageLoading, keepPageLoading] = useState(false);
     dirty = setOn;
+    setPageLoading = keepPageLoading;
     useUnsavedGuard(on, { leaves: 'address' });
     host = useHostPlatform();
     views = useSavedViews();
@@ -125,6 +128,7 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold, validat
     const myMenus = useMyMenus();
     open = myMenus.open;
     selectionRequest = myMenus.selectionRequest;
+    if (pageLoading) return <ScreenContentLoading />;
     if (hideBodyOnInvalidScope && host.scope.scopeId !== null && host.scope.status !== 'valid') return null;
     return <PanelBody />;
   }
@@ -144,6 +148,7 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold, validat
     get leave() { return leave; },
     get selectionRequest() { return selectionRequest; },
     dirty: (v = true) => act(() => dirty(v)),
+    setPageLoading: (v: boolean) => act(() => setPageLoading(v)),
     setWork: (value: MenuViewPanels | null, unsaved: 'easy' | 'costly' | null = value ? 'easy' : null) =>
       act(() => setSlot({ value, unsaved })),
     openMyMenu: (id: string, address = '/?scopeId=MEM', options?: Parameters<NonNullable<typeof open>>[3]) =>
@@ -1225,5 +1230,267 @@ describe('My Menu arrival while another view is selected (#4880)', () => {
     const withoutPick = await runWithW(false);
     expect(withPick).toEqual(withoutPick);
     expect(withPick).toEqual({ blocks: [], ok: true, savedPanels: panelsW });
+  });
+
+  it('section 12: X missing from ready list answers identically across Scope failed/valid × with/without pick, and retry/open/give-up still work', async () => {
+    const xAddress = '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'x']]);
+
+    const runSaveCheck = async (scopeKind: 'failed' | 'valid', withPick: boolean) => {
+      const test = setup({
+        hideBodyOnInvalidScope: true,
+        validateScope: async () => {
+          if (scopeKind === 'failed') throw new Error('scope error');
+          return { status: 'valid', grantedRooms: [] };
+        },
+      });
+      test.store.rows.delete('x');
+      window.sessionStorage.setItem(key, 'x');
+      let releaseY!: () => void;
+      if (withPick) test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+      test.mount();
+      if (withPick) test.openMyMenu('y', xAddress);
+      else act(() => test.host.navigate(xAddress));
+      await test.ready();
+      await waitFor(() => expect(test.host.scope.status).toBe(scopeKind === 'failed' ? 'error' : 'valid'));
+      await test.flush();
+      const blocks = test.blockTexts();
+      const refused = test.views.startSave().refused;
+      let saveRes!: Awaited<ReturnType<typeof test.views.saveAs>>;
+      await act(async () => { saveRes = await test.views.saveAs({ name: `S12-${scopeKind}-${withPick}`, kind: 'menu-view' }); });
+      releaseY?.();
+      cleanup();
+      window.sessionStorage.clear();
+      return { blocks, refused, saveOk: saveRes.ok, saveReason: saveRes.ok ? null : saveRes.reason };
+    };
+
+    const failedNoPick = await runSaveCheck('failed', false);
+    const failedWithPick = await runSaveCheck('failed', true);
+    const validNoPick = await runSaveCheck('valid', false);
+    const validWithPick = await runSaveCheck('valid', true);
+    const expected = { blocks: [], refused: null, saveOk: true, saveReason: null };
+    expect({ failedNoPick, failedWithPick, validNoPick, validWithPick }).toEqual({
+      failedNoPick: expected,
+      failedWithPick: expected,
+      validNoPick: expected,
+      validWithPick: expected,
+    });
+    expect(failedWithPick).toEqual(failedNoPick);
+    expect(validWithPick).toEqual(validNoPick);
+    expect(failedWithPick).toEqual(validWithPick);
+
+    // Failed Scope + pick: retry valid still reads and opens Y.
+    let scopeFails = true;
+    const failedRetry = setup({
+      hideBodyOnInvalidScope: true,
+      validateScope: async () => {
+        if (scopeFails) throw new Error('scope error');
+        return { status: 'valid', grantedRooms: [] };
+      },
+    });
+    failedRetry.store.rows.delete('x');
+    window.sessionStorage.setItem(key, 'x');
+    const getSpy = vi.spyOn(failedRetry.store, 'get');
+    failedRetry.mount();
+    failedRetry.openMyMenu('y', xAddress);
+    await failedRetry.ready();
+    await waitFor(() => expect(failedRetry.host.scope.status).toBe('error'));
+    await failedRetry.flush();
+    expect(failedRetry.blockTexts()).toEqual([]);
+    expect(failedRetry.views.startSave().refused).toBeNull();
+    expect(getSpy).not.toHaveBeenCalled();
+    scopeFails = false;
+    act(() => failedRetry.host.retryScope());
+    await waitFor(() => expect(failedRetry.host.scope.status).toBe('valid'));
+    await waitFor(() => failedRetry.selection('y'));
+    expect(getSpy).toHaveBeenCalledWith('y');
+    expect(failedRetry.panelOpens).toHaveBeenCalledWith(panelsY, 'y');
+    cleanup();
+    window.sessionStorage.clear();
+
+    // Valid Scope + pick: Y opens afterwards when its read finishes.
+    const validOpens = setup();
+    validOpens.store.rows.delete('x');
+    window.sessionStorage.setItem(key, 'x');
+    let releaseOpenY!: () => void;
+    validOpens.store.getHold.set('y', new Promise(resolve => { releaseOpenY = resolve; }));
+    validOpens.mount();
+    validOpens.openMyMenu('y', xAddress);
+    await validOpens.ready();
+    await validOpens.flush();
+    expect(validOpens.blockTexts()).toEqual([]);
+    expect(validOpens.views.startSave().refused).toBeNull();
+    await act(async () => { releaseOpenY(); });
+    await waitFor(() => validOpens.selection('y'));
+    expect(validOpens.panelOpens).toHaveBeenCalledWith(panelsY, 'y');
+    cleanup();
+    window.sessionStorage.clear();
+
+    // Valid Scope + pick: Y given up clears the stale ID and hands nothing over.
+    const validGivenUp = setup();
+    validGivenUp.store.rows.delete('x');
+    window.sessionStorage.setItem(key, 'x');
+    let releaseGiveUpY!: () => void;
+    validGivenUp.store.getHold.set('y', new Promise(resolve => { releaseGiveUpY = resolve; }));
+    validGivenUp.mount();
+    validGivenUp.openMyMenu('y', xAddress);
+    await validGivenUp.ready();
+    await validGivenUp.flush();
+    expect(validGivenUp.blockTexts()).toEqual([]);
+    expect(validGivenUp.views.startSave().refused).toBeNull();
+    act(() => validGivenUp.host.navigate('/?scopeId=MEM&filter=other'));
+    await waitFor(() => expect(window.sessionStorage.getItem(key)).toBe(''));
+    validGivenUp.selection(null);
+    expect(validGivenUp.panelOpens).not.toHaveBeenCalled();
+    await act(async () => { releaseGiveUpY(); });
+    await validGivenUp.flush();
+    expect(validGivenUp.panelOpens).not.toHaveBeenCalled();
+    validGivenUp.selection(null);
+  });
+
+  it.each(['failed', 'valid'] as const)('section 12: X in ready list but denied allows saving (%s Scope)', async scopeKind => {
+    const xAddress = '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'x']]);
+    const test = setup({
+      hideBodyOnInvalidScope: true,
+      validateScope: async () => {
+        if (scopeKind === 'failed') throw new Error('scope error');
+        return { status: 'valid', grantedRooms: [] };
+      },
+    });
+    const origList = test.store.list.bind(test.store);
+    test.store.list = async q => (await origList(q)).map(item => (!item.denied && item.view.id === 'x' ? { id: 'x', denied: true, reason: 'scope' as const } : item));
+    window.sessionStorage.setItem(key, 'x');
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    test.mount();
+    test.openMyMenu('y', xAddress);
+    await test.ready();
+    await waitFor(() => expect(test.host.scope.status).toBe(scopeKind === 'failed' ? 'error' : 'valid'));
+    await test.flush();
+    expect(test.views.menuViews.some(item => item.denied && item.id === 'x')).toBe(true);
+    expect(test.blockTexts()).toEqual([]);
+    expect(test.views.startSave().refused).toBeNull();
+    await act(async () => {
+      expect(await test.views.saveAs({ name: `Denied-${scopeKind}`, kind: 'menu-view' })).toMatchObject({ ok: true });
+    });
+    releaseY();
+  });
+
+  it('section 13: list being read again (refresh) blocks with loading even when X was absent from earlier ready list', async () => {
+    const xAddress = '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'x']]);
+    const test = setup();
+    test.store.rows.delete('x');
+    window.sessionStorage.setItem(key, 'x');
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    test.mount();
+    test.openMyMenu('y', xAddress);
+    await test.ready();
+    await test.flush();
+    expect(test.blockTexts()).toEqual([]);
+
+    // Hold the next list read and trigger refresh: list is on its way again.
+    let releaseSecondList!: () => void;
+    test.store.listHold = new Promise(resolve => { releaseSecondList = resolve; });
+    act(() => test.views.refresh());
+    await test.flush();
+    expect(test.blockTexts()).toEqual([LOADING_KO]);
+    expect(test.views.startSave().refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    await act(async () => {
+      expect(await test.views.saveAs({ name: 'WhileRereading', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    });
+
+    releaseSecondList();
+    releaseY();
+  });
+
+  it.each(['valid', 'failed'] as const)('section 13: list failed with pick blocks with %s-Scope reason', async scopeKind => {
+    const xAddress = '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'x']]);
+    const test = setup({
+      hideBodyOnInvalidScope: true,
+      validateScope: async () => {
+        if (scopeKind === 'failed') throw new Error('scope error');
+        return { status: 'valid', grantedRooms: [] };
+      },
+    });
+    test.store.rows.delete('x');
+    test.store.list = async () => { throw new Error('list failed'); };
+    window.sessionStorage.setItem(key, 'x');
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    test.mount();
+    test.openMyMenu('y', xAddress);
+    await waitFor(() => expect(test.host.scope.status).toBe(scopeKind === 'failed' ? 'error' : 'valid'));
+    await waitFor(() => expect(test.views.status).toBe('unavailable'));
+    await test.flush();
+    expect(test.blockTexts()).toEqual([scopeKind === 'valid' ? LOADING_KO : FAILED_KO]);
+    expect(test.views.startSave().refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    await act(async () => {
+      expect(await test.views.saveAs({ name: `ListFail-${scopeKind}`, kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    });
+    releaseY();
+  });
+
+  it('section 13: ready list of an earlier Scope does not clear blocking for a pick on a new Scope while its list is loading', async () => {
+    const test = setup({ startOn: '/?scopeId=MEM' });
+    test.store.rows.delete('x');
+    window.sessionStorage.setItem(key, 'x');
+    test.mount();
+    await test.ready();
+    await test.flush();
+
+    // Leave to another menu and re-enter on a different Scope with a pick while the new Scope's list is held.
+    act(() => test.host.navigate('/plain'));
+    await test.flush();
+    window.sessionStorage.setItem(key, 'x');
+    let releaseList!: () => void;
+    test.store.listHold = new Promise(resolve => { releaseList = resolve; });
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    test.openMyMenu('y', '/?scopeId=FDRY');
+    await test.flush();
+    expect(test.blockTexts()).toEqual([LOADING_KO]);
+    expect(test.views.startSave().refused).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    await act(async () => {
+      expect(await test.views.saveAs({ name: 'NewScopeLoading', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+    });
+    releaseList();
+    releaseY();
+  });
+
+  it('section 13 (without a pick): view just saved and absent from an earlier ready list is still found via orderListAndRead', async () => {
+    // A cross-menu pick starts a new `gen`, so `fresh` from an earlier write never carries into a pick arrival; tested without a pick on the same `gen`.
+    const test = setup({ startOn: '/?scopeId=MEM' });
+    const origList = test.store.list.bind(test.store);
+    let createdId = '';
+    test.store.list = async q => {
+      const items = await origList(q);
+      return items.filter(item => !item.denied && item.view.id !== createdId);
+    };
+    test.mount();
+    await test.ready();
+    // Create a new menu view with panels (via store.save so list stays on its earlier seq without it), then select it so `fresh.seq > loaded.seq`.
+    const created = await test.store.save({
+      schemaVersion: 1, kind: 'menu-view', name: 'JustSaved', menuId: 'home', menuSchemaVersion: 1,
+      context: period, page: [['filter', 'fresh']], savedScopeId: 'MEM', chartOptions: {}, layout: null, panels: panelsX,
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    createdId = created.value.view.id;
+    await act(async () => {
+      expect(await test.views.select(createdId)).toMatchObject({ ok: true });
+    });
+    await test.flush();
+    // Ready list does not contain `createdId`, yet `orderListAndRead` resolves it from `fresh`.
+    expect(test.views.status).toBe('ready');
+    expect(test.views.menuViews.some(item => !item.denied && item.view.id === createdId)).toBe(false);
+    test.selection(createdId);
+    // With the page body away on the same `gen`, saving answers `unavailable` (as with X), not free.
+    test.setPageLoading(true);
+    await test.flush();
+    expect(test.blockTexts()).toEqual([]);
+    expect(test.views.startSave().refused).toMatchObject({ ok: false, reason: 'unavailable' });
+    await act(async () => {
+      expect(await test.views.saveAs({ name: 'JustSavedAway', kind: 'menu-view' })).toMatchObject({ ok: false, reason: 'unavailable' });
+    });
   });
 });

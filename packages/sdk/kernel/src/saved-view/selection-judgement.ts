@@ -33,6 +33,11 @@ type SelectionJudgement =
   | { kind: 'keep'; state: SelectionState; delivery: 'none' | 'consider-default' }
   | { kind: 'keep'; state: SelectionState; delivery: 'restore'; view: Extract<SavedView, { kind: 'menu-view' }> };
 
+/** Whether a ready list has established that the selected ID has no view (#4880). */
+export function selectedViewGone(list: SelectionArrival['list'], selected: Pick<Selected, 'id' | 'view'>): boolean {
+  return list === 'ready' && selected.id !== null && selected.view === null;
+}
+
 /** Whether the applied conditions are other ones than the view holds. */
 export function differs(view: SavedView, applied: Applied, support: SavedViewSupport, anchor: string | null, scope: string | null): boolean {
   return viewState({
@@ -80,7 +85,7 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   }
   state.entry = arrival.entry;
   state.arrival = arrival.arrival;
-  if (selected.id !== null && (view === null || mismatch)) {
+  if (selectedViewGone(arrival.list, selected) || (selected.id !== null && mismatch)) {
     return { kind: 'clear', state, delivery: arriving && !arrival.picked ? 'consider-default' : 'none' };
   }
   if ((arriving || emptied) && view?.kind === 'menu-view' && view.menuSchemaVersion === support.menuSchemaVersion) {

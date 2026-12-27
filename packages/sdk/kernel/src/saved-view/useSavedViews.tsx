@@ -16,7 +16,7 @@ import { PANELS_SLOT, useMainScreenPanelSlots, type SavedViewPanelsOutcome, type
 import { resolveSavedViewSupport } from './useSavedViewSupport';
 import { collectSaveBlocks, slotScreenKey } from './table-slots';
 import { LEGACY_ENTRY_POLICY, OWNER_ENTRY_POLICY, sameSelectionKey, type EntryKey, type EntryPolicy, type SelectionKey } from './entry-decision';
-import { differs, judgeSelection, type SelectionState } from './selection-judgement';
+import { differs, judgeSelection, selectedViewGone, type SelectionState } from './selection-judgement';
 import { isOpenable, sameContent, samePanels, sameTables, useOpenRecords, type OpenView } from './open-view';
 import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
 import { memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
@@ -838,6 +838,8 @@ function useSavedViewController(
   ): 'no' | 'awaiting' | 'away' => {
     if (!at.listReading || at.paneId !== null || !panelSlots) return 'no';
     if (at.selectedId === null) return 'no';
+    const listStatus = sync.screen === at.screen ? sync.status : at.status;
+    if (selectedViewGone(at.status === 'ready' ? 'ready' : 'unavailable', { id: at.selectedId, view: at.selected?.view ?? null }) && listStatus === 'ready') return 'no';
     const record = at.readRecord(at.selectedId);
     if (openViewPanelsOf(at.selectedId, at.selected, record) === 'without') return 'no';
     if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return 'no';
@@ -851,10 +853,7 @@ function useSavedViewController(
       || slot.vacated;
     if (!hasSlot && !away) return 'no';
     const awaiting = judgementState.current.arrival !== at.arrival && !record?.takenBy.has(at.arrival);
-    if (awaiting) {
-      const asking = isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection);
-      const listStatus = sync.screen === at.screen ? sync.status : at.status;
-      if (asking && isScopeFailed(at.host.scope) && listStatus === 'ready') return away ? 'away' : 'no';
+    if (awaiting && !(isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && isScopeFailed(at.host.scope) && listStatus === 'ready')) {
       return 'awaiting';
     }
     return away ? 'away' : 'no';
