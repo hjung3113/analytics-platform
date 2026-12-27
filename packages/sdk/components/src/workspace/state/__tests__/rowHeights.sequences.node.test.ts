@@ -57,6 +57,59 @@ const rows = (result: Rows): Rows => ({ stored: result.stored, drawn: result.dra
 describe('#3647: declarations restore only the shared row whose members change', () => {
   const pair = split('row', [1, 1], group('detail'), group('peer'));
 
+  it.each(['saved tab group', 'center drop'] as const)('C1: a declared tab replacement keeps 400 after a %s', (setup) => {
+    const before: Declared = { steps: false, shown: { detail: true, peer: true }, prefs: {}, minimum: 200, revision: 0 };
+    const start = ctxOf(before, 900);
+    const spec = { ...start.spec, primaryId: 'detail' };
+    const ctx = { ...start, spec };
+    const lower: [ReturnType<typeof split>, number] = setup === 'center drop' ? [pair, 840] : [group('detail', 'peer'), 400];
+    const opened = openScope(ctx, record([[upper, 480], lower], memory(840)));
+    const prior = setup === 'center drop' ? applyWorkspaceCommands(opened.state, [
+      { type: 'engineEdit', edit: { kind: 'drop', panels: ['peer'], whole: false, target: { panelId: 'detail', position: 'center' } } },
+      { type: 'resizeRow', index: 1, px: 400 },
+    ], ctx) : opened.state;
+    expect(rowsIn(prior.layout).map(({ panels, px }) => [panels, px])).toEqual([[['main', 'tab'], 480], [['detail', 'peer'], 400]]);
+    const next = ctxOf({ ...before, shown: { detail: true, extra: true } }, 900);
+    const { state } = reconcileWorkspaceDeclaration({ state: prior, opened },
+      { followsDefault: false, seen: prior.layout, rowMinimum: spec.rowMinimum, rowPlacement: spec },
+      { ...next, spec: { ...next.spec, primaryId: 'detail' } });
+    expect(rowsIn(state.layout).map(({ panels, px }) => [panels, px])).toEqual([[['main', 'tab'], 480], [['detail', 'extra'], 400]]);
+  });
+
+  it('C5: reopening without a manually split ordinary track keeps 400', () => {
+    const before: Declared = { steps: false, shown: { detail: true }, prefs: {}, minimum: 200, revision: 0 };
+    const prior = run(false, { shown: before.shown, area: 900, record: record([[upper, 480], [group('detail'), 840]], memory(840)) }, [
+      act({ type: 'split', panelId: 'tab', target: { panelId: 'detail', position: 'right' } }),
+      act({ type: 'resizeRow', index: 1, px: 400 }),
+    ]).state;
+    expect(rowsIn(prior.layout).map(({ panels, px }) => [panels, px])).toEqual([[['main'], 480], [['detail', 'tab'], 400]]);
+    expect(prior.sharedRows?.details?.height).toBe(840);
+    expect(prior.memory?.marked).toContain('tab');
+    const next = ctxOf({ ...before, shown: { detail: true, extra: true } }, 900);
+    const spec = { ...next.spec, panelIds: next.spec.panelIds.filter(id => id !== 'tab') };
+    const { state } = openScope({ ...next, spec }, JSON.parse(serializePreference(prior)));
+    expect(rowsIn(state.layout).map(({ panels, px }) => [panels, px])).toEqual([[['main', 'extra'], 480], [['detail'], 400]]);
+  });
+
+  it.each([
+    { evidence: 'without membership evidence', widths: undefined, height: 400 },
+    { evidence: 'with remembered shared widths', widths: { detail: 450_000, peer: 550_000 }, height: 840 },
+  ])('reopens a row missing a track $evidence', ({ widths, height }) => {
+    const result = run(false, { shown: { detail: true }, area: 900,
+      record: record([[upper, 480], [pair, 400]], { sharedRows: { details: { height: 840, widths } } }) }, []);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', height]], drawn: [480, height] });
+  });
+
+  it('C2: a resident ordinary tab does not mask a separate shared track leaving', () => {
+    const result = run(false, { shown: { detail: true, peer: true }, area: 900,
+      record: record([[upper, 480], [pair, 840]], memory(840)) }, [
+      act({ type: 'engineEdit', edit: { kind: 'drop', panels: ['tab'], whole: false, target: { panelId: 'detail', position: 'center' } } }),
+      act({ type: 'resizeRow', index: 1, px: 400 }),
+      { declare: { shown: { detail: true } } },
+    ]);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', 840]], drawn: [480, 840] });
+  });
+
   it('keeps 200 on opening when a separate peer row disappears (seed 3548)', () => {
     const result = run(false, { shown: { detail: true }, area: null,
       record: record([[upper, 200], [group('detail'), 200], [group('peer'), undefined]], memory(201)),

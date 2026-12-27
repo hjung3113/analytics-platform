@@ -429,13 +429,12 @@ export function reconcileStage(
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
   const divided = layout;
-  const ordinaryArrivals = new Set(ordinary);
-  layout = restoreSharedRowHeights(layout, state, ctx, ordinaryArrivals, reservedShared, restored, spec.awayIds ? opened.whole : null, origin);
-  const arranged = layout;
+  const { layout: arranged, heights } = restoreSharedRowHeights(layout, state, ctx, reservedShared, restored, spec.awayIds ? opened.whole : null, origin);
+  layout = arranged;
   const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
   const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout }, spec) ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
   const waits = ({ node }: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, node));
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits, ordinary: ordinaryArrivals });
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits, arrivingTabs: new Set(ordinary), restoring: heights });
   layout = sized.layout;
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.

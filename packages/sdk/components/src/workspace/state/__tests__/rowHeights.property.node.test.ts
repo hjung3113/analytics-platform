@@ -58,7 +58,20 @@ const measured = (height: number) => ({ visible: height, fitBaseline: height, on
 const vp = (height: number | null) => height === null ? null : measured(height);
 const ctxOf = (d: Decl, vis: number | null): Ctx => ({ spec: specOf(d), viewport: vp(vis) });
 
-type Row = { panels: string[]; px: number | undefined; apart: boolean; splitTrack: boolean; shared: boolean; min: number; pref: number | undefined };
+const tracksOf = (node: Node): string[][] =>
+  (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelsOf);
+const ownTracks = (tracks: string[][], d: Decl, recorded: string[] = []) => {
+  const declared = [...members(d), ...recorded];
+  if (d.split && tracks.some(track => track.includes('detail'))) declared.push('x');
+  return tracks.filter(track => track.some(id => declared.includes(id)));
+};
+const oneToOne = (own: string[][], before: string[][], after: string[][]) => own.every(track => {
+  const panels = new Set(track);
+  const [match, ...others] = after.filter(other => other.some(id => panels.has(id)));
+  return match !== undefined && !others.length && before.every(other => other === track || !other.some(id => match.includes(id)));
+});
+
+type Row = { panels: string[]; tracks: string[][]; px: number | undefined; shared: boolean; min: number; pref: number | undefined };
 /** `justSplit`: the sizing pass includes a newly declared split in its shared row. */
 function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
   if (state.layout.mode !== 'stack') return [];
@@ -68,8 +81,7 @@ function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
     const groups = n.type === 'branch' && n.dir === 'row' ? n.children : [n];
     const single = groups.every(child => child.type === 'group' && child.panels.length === 1);
     const panels = panelsOf(n);
-    const splitTrack = groups.some(child => child.type === 'group' && child.panels.length === 1 && child.panels[0] === 'x');
-    return { panels, px, apart: single, splitTrack, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
+    return { panels, tracks: tracksOf(n), px, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
   });
 }
 const layoutIds = (state: WorkspaceState): string[] => state.layout.mode === 'stack'
@@ -155,7 +167,7 @@ function drawnRows(s: Session, d: Decl, vis: number): (number | undefined)[] {
 // ---- stored bytes ------------------------------------------------------------------------------------------
 type Px = number | 'bad' | undefined;
 type Stored = {
-  variant: 'absent' | 'broken' | 'empty' | 'none' | 'pair' | 'single' | 'gone' | 'triple' | 'apart'; mode: 'stack' | 'fit';
+  variant: 'absent' | 'broken' | 'empty' | 'none' | 'pair' | 'single' | 'gone' | 'triple' | 'apart' | 'tabbed' | 'placed'; mode: 'stack' | 'fit';
   primaryPx: Px; secondPx: Px; thirdPx: Px; mem: number | undefined; seen: Partial<Record<'detail' | 'peer', number>>;
 };
 function storedState(s: Stored): unknown {
@@ -166,6 +178,8 @@ function storedState(s: Stored): unknown {
   const lower: [Node, Px][] = s.variant === 'pair' ? [[row(g('detail'), g('peer')), s.secondPx]]
     : s.variant === 'single' ? [[g('detail'), s.secondPx]]
     : s.variant === 'gone' ? [[row(g('detail'), g('gone')), s.secondPx]]
+    : s.variant === 'tabbed' ? [[g('detail', 'peer'), s.secondPx]]
+    : s.variant === 'placed' ? [[row(g('detail'), g('extra')), s.secondPx]]
     : s.variant === 'triple' ? [[row(g('detail'), g('peer'), g('third')), s.secondPx]]
     : s.variant === 'apart' ? [[g('detail'), s.secondPx], [g('peer'), s.thirdPx]] : [];
   const rows = [{ node: g('main', 'tab'), ...px(s.primaryPx) }, ...lower.map(([node, value]) => ({ node, ...px(value) }))];
@@ -174,14 +188,15 @@ function storedState(s: Stored): unknown {
     version: 2, preset: 'base',
     layout: s.mode === 'stack' ? { mode: 'stack', rows }
       : { mode: 'fit', root: rows.length === 1 ? rows[0]!.node : { type: 'branch', dir: 'column', sizes: rows.map(() => 1), children: rows.map(({ node }) => node) } },
-    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem } } }),
+    ...(s.mem === undefined ? {} : { sharedRows: { details: { height: s.mem, ...(s.variant === 'gone' ? { widths: { detail: 500_000, gone: 500_000 } } : {}) } } }),
+    ...(s.variant === 'placed' ? { memory: { marked: ['extra'] } } : {}),
     ...(Object.keys(seen).length ? { preferredSeen: seen } : {}),
   };
 }
 
 // ---- O2: an opening keeps every value that has a stored source, whatever the viewport or the measurement timing.
 function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: string) {
-  const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] }; sharedRows?: { details?: { height?: number } }; preferredSeen?: Record<string, number> };
+  const saved = input as undefined | { layout: { mode: string; rows?: { node: Node; px?: number }[] } } & Pick<WorkspaceState, 'sharedRows' | 'preferredSeen' | 'memory'>;
   const coldFirst = settle(read(input, d, null), d, v1);
   const baselineRows = rowsOf(coldFirst.state, d);
   const storedRows = saved?.layout.mode === 'stack' && Array.isArray(saved.layout.rows) ? saved.layout.rows : [];
@@ -189,23 +204,10 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
   const remembered = saved?.sharedRows?.details?.height;
   const raise = saved !== undefined && newPref(catalog(d), saved.preferredSeen ?? {}, d);
   const savedIds = storedRows.flatMap(({ node }) => panelsOf(node));
-  const sharedIds = members(d);
-  const available = catalog(d);
   const arrivingTabs = ['tab', 'extra'].filter(id => !savedIds.includes(id));
-  const tracks = (node: Node) => node.type === 'branch' && node.dir === 'row' ? node.children : [node];
-  const ownTracks = (node: Node, ignored: readonly string[] = []) => tracks(node)
-    .map(track => track.type === 'group' ? track.panels.filter(id => !ignored.includes(id)) : []);
-  const sharedMembers = (groups: string[][]) => {
-    const ids = groups.flat();
-    return ids.filter(id => sharedIds.includes(id) || (id === 'x' && d.split && ids.includes('detail') && groups.some(group => group.length === 1 && group[0] === 'x')));
-  };
-  const priorRows = storedRows.map(({ node, px }) => {
-    const groups = ownTracks(node);
-    const own = sharedMembers(groups);
-    // A missing singleton track in an old shared row can be a retired member of the declaration.
-    if (own.length && groups.every(group => group.length === 1)) own.push(...groups.flat().filter(id => !available.includes(id)));
-    return { own, px };
-  });
+  const recorded = Object.keys(saved?.sharedRows?.details?.widths ?? {})
+    .filter(id => !catalog(d).includes(id) && !saved?.memory?.marked?.includes(id));
+  const priorRows = storedRows.map(({ node, px }) => ({ tracks: tracksOf(node), px }));
   for (const [opening, visible] of [
     [coldFirst, v1], [openSession(input, d, v1), v1],
     [settle(read(input, d, null), d, v2), v2], [openSession(input, d, v2), v2],
@@ -220,14 +222,13 @@ function checkOpening(input: unknown, d: Decl, v1: number, v2: number, label: st
           const ids = panelsOf(node);
           return ids.length === r.panels.length && ids.every(id => r.panels.includes(id));
         });
-        const layout = opening.state.layout;
-        if (layout.mode !== 'stack') return;
-        const groups = ownTracks(layout.rows[index]!.node as Node, arrivingTabs);
-        const own = sharedMembers(groups);
-        const shared = own.length > 0 && groups.every(group => group.length === 1) && own.length === groups.length;
-        const storedPx = validPx ? priorRows.find(({ own: prior, px }) =>
-          px !== undefined && prior.length === own.length && own.every(id => prior.includes(id)))?.px : undefined;
-        if (shared && remembered !== undefined) {
+        const own = ownTracks(r.tracks, d);
+        const shared = own.length === r.tracks.length;
+        const storedPx = validPx ? priorRows.find(({ tracks, px }) => px !== undefined
+          && oneToOne(own, r.tracks, tracks) && oneToOne(ownTracks(tracks, d, recorded), tracks, r.tracks))?.px : undefined;
+        // Sizing a row without a stored height still follows the initial placement.
+        const initialShared = shared && r.tracks.every(track => track.filter(id => !arrivingTabs.includes(id)).length === 1);
+        if (shared && remembered !== undefined && (storedPx !== undefined || overlapping.length || initialShared)) {
           expect(r.px, `${label}: shared row ${r.panels.join('+')} uses its stored height or memory`).toBe(keep(storedPx ?? remembered, r.min));
         } else if (exact) {
           expect(r.px, `${label}: exact stored row keeps its px`).toBe(keep(exact.px!, r.min));
@@ -326,7 +327,7 @@ const step: fc.Arbitrary<Step> = fc.oneof(
 );
 const px: fc.Arbitrary<Px> = fc.oneof(fc.constant(undefined), fc.constant('bad' as const), height, height, height);
 const stored: fc.Arbitrary<Stored> = fc.record({
-  variant: fc.constantFrom('absent', 'broken', 'empty', 'none', 'pair', 'pair', 'single', 'single', 'gone', 'triple', 'apart', 'apart'),
+  variant: fc.constantFrom('absent', 'broken', 'empty', 'none', 'pair', 'pair', 'single', 'single', 'gone', 'triple', 'apart', 'apart', 'tabbed', 'placed'),
   mode: fc.constantFrom('stack', 'stack', 'stack', 'fit'),
   primaryPx: px, secondPx: px, thirdPx: px, mem: fc.option(height, { nil: undefined }),
   seen: fc.record({ detail: fc.constantFrom(undefined, 480, 900), peer: fc.constantFrom(undefined, 480, 900) }),
@@ -444,13 +445,12 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     }
     const userResize = resized.includes(index);
     const memberArrivals = arrived.filter(id => r.panels.includes(id) && members(d).includes(id));
-    const own = (row: Row | undefined, declaration: Decl) => row?.panels.filter(id => members(declaration).includes(id)
-      || (id === 'x' && declaration.split && row.splitTrack && row.panels.includes('detail'))) ?? [];
-    const currentMembers = own(r, d);
-    const previousMembers = own(predecessor, d0);
-    const shared = r.apart && currentMembers.length === r.panels.length;
-    const changedMembers = previousMembers.length !== currentMembers.length || previousMembers.some(id => !currentMembers.includes(id));
-    const sibling = A.some(other => other !== r && other.apart && own(other, d).length === other.panels.length);
+    const currentMembers = ownTracks(r.tracks, d);
+    const previousTracks = predecessor?.tracks ?? [];
+    const previousMembers = ownTracks(previousTracks, d0);
+    const shared = currentMembers.length === r.tracks.length;
+    const changedMembers = !oneToOne(previousMembers, previousTracks, r.tracks) || !oneToOne(currentMembers, r.tracks, previousTracks);
+    const sibling = A.some(other => other !== r && ownTracks(other.tracks, d).length === other.tracks.length);
     const marks = current.k === 'declare' && shared && memBefore !== undefined && before.state.layout.mode === 'stack'
       && changedMembers && (!previousMembers.length || !sibling);
     const besideReturn = arrived.some(id => !members(d).includes(id) && hadRecord(id));
@@ -614,6 +614,8 @@ const stackMode = cmd({ type: 'mode', mode: 'stack' });
 const reopen = (vis: number | null, v2: number): Step => ({ k: 'reopen', vis, scoped: false, v2 });
 const topDrop = cmd({ type: 'engineEdit', edit: { kind: 'drop', panels: ['peer'], whole: false, target: { panelId: 'main', position: 'top' } } } as Cmd);
 export const examples: Record<string, [Stored, Decl, number | null, number, Step[]]> = {
+  'C1 declared tab replaced': [{ ...base, variant: 'tabbed' }, pair, 900, 1000, [declare({ peer: false, extra: true })]],
+  'C5 manual track absent on opening': [{ ...base, variant: 'placed' }, { ...none, low: true }, 900, 1000, []],
   // #3660: a reset to the arrangement already stored still ends the opening cap.
   'reset ends the cap of an unchanged arrangement': [{ ...one, variant: 'absent' }, { ...none, prefs: { main: 480 } }, 899, 899,
     [cmd({ type: 'reset' }), reopen(300, 300), viewport(899), cmd({ type: 'reset' })]],
