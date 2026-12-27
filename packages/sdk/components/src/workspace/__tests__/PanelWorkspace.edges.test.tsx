@@ -9,6 +9,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { DrillLayout } from '../../archetypes/DrillLayout';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
+import { DOCK_GAP } from '../../dock/layoutGeometry';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
 import type { Edge } from '../../dock/engine/tree';
 import { workspaceStorageKeys } from '../state/storage';
@@ -1060,6 +1061,23 @@ describe('all four edges take a collapsed panel (#4934)', () => {
       await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR));
       await userEvent.click(within(await openMenu()).getByRole('menuitem', { name: '아래로 접기' }));
       await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR - ROW));
+    });
+
+    it('shares what the chip row leaves between an automatic pair, and an edit keeps the other row as it was drawn', async () => {
+      const pair = PROPS.panels.concat({ id: 'extra', title: { ko: '추가', en: 'Extra' }, placement: 'below', render: () => <div>extra</div> });
+      const half = (room: number) => { const total = 800 - TOOLBAR - room - DOCK_GAP; return [total / 2, total / 2]; };
+      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={pair} initialMode="stack" edges={['bottom']} /></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(heights()).toEqual(half(0)));
+      await userEvent.click(document.querySelector<HTMLElement>('[role="tab"][data-tab-panel-id="selector"]')!);
+      await userEvent.click(within(await openMenu()).getByRole('menuitem', { name: '아래로 접기' }));
+      await waitFor(() => expect(heights()).toEqual(half(ROW)));
+      await settle();
+      expect(storedPx()).toEqual([undefined, undefined]);
+      const [, companion] = heights();
+      fireEvent.keyDown(document.querySelector('[data-dock-row-separator="0"]')!, { key: 'Home' });
+      await waitFor(() => expect(heights()).toEqual([200, companion]));
+      await settle();
+      expect(storedPx()).toEqual([200, companion]);
     });
 
     it('holds the bottom peek and the drop band above the row', async () => {

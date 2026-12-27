@@ -445,7 +445,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const visible = useVisibleAreaHeight(root, true);
   const maxRow = visible ?? DEFAULT_VISIBLE;
   const [bottomRoom, setBottomRoom] = useState(0);
-  // The most a resize or a maximized panel gets: what the bottom chips leave. The chips never change how a row is drawn or stored.
+  // The most a resize or a maximized panel gets: what the bottom chips leave. A row with its own height is drawn and stored as without them.
   const clearRow = Math.max(0, maxRow - bottomRoom);
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const useCompactLayout = compactLayout !== undefined && compactPreset === undefined;
@@ -686,7 +686,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   useLayoutEffect(() => attach?.(() => handleRef.current?.newest() ?? null), [attach, handleRef]);
   // Only a committed opening uses it up.
   useEffect(() => { if (captured) handover?.onTaken(captured); }, [captured, handover]);
-  /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and bottom chips with their gaps, and page bottom padding. */
+  /** px that automatic rows (one, or a pair) fill of what the page shows: the scroll container less the workspace offset, toolbar and bottom chips with their gaps, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
     const container = element ? scrollContainerOf(element) : null;
