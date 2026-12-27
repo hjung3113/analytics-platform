@@ -433,10 +433,12 @@ export function reconcileStage(
     layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
   }
   const idle = origin === 'live' && !edited && (layout === state.layout || (!!spec.awayIds && alreadyShown(layout, state.layout)
-    && layoutRows(layout).every(({ px }, index) => px === layoutRows(state.layout)[index]?.px)));
+    && (layoutRows(state.layout).some(({ px }) => px === undefined)
+      || layoutRows(layout).every(({ px }, index) => px === layoutRows(state.layout)[index]?.px))));
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, preset: origin === 'opened' && layout === state.layout, keepWaiting: idle });
+  const waiting = idle || (origin === 'opened' && layout === state.layout);
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting });
   const unanswered = layout;
   layout = sized.layout;
   for (const [id, split] of splits) {
@@ -475,7 +477,7 @@ export function reconcileStage(
   const onScreen = keepLimits(raised.layout, state.layout, ctx);
   const kept = spec.awayIds ? onScreen : notLowered(onScreen, divided, ctx);
   const staged = kept === raised.layout ? raised : { ...raised, layout: kept };
-  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: unanswered }, { ...staged, wholeLayout: opened.whole }, ctx).wholeLayout : undefined;
+  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: unanswered }, { ...staged, wholeLayout: opened.whole }, ctx, waiting).wholeLayout : undefined;
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;

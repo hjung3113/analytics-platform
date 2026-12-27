@@ -8,7 +8,7 @@ import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { withoutNames } from './lending';
 import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
-import { normalizeWorkspace } from './read';
+import { allocatePresetRows, normalizeWorkspace } from './read';
 import { keepSameState } from './sameState';
 import { allocateStackRows, applyRowMinimums, automaticRows, carryAutomaticRows, carryRows, clampRow, drawnPx, enteringStackWeights, fitFromStack, fitRows, layoutForDisplay, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows, withDeclaredPreferencesSeen } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
@@ -186,7 +186,7 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
   const layout: Layout = rows ? { mode: 'stack', rows } : { mode: 'fit', root };
   const arranged = { ...restore(state), preset: preset?.id ?? id, layout };
   const stage = normalizeWorkspace(arranged, { ...ctx, viewport: null }, 'entry');
-  const allocated = allocateStackRows(stage, ctx, { preset: true });
+  const allocated = allocatePresetRows(stage, ctx);
   if (allocated.layout.mode !== 'stack' || !allocated.preferredSeen) return allocated;
   const unsized = new Set(allocated.layout.rows.flatMap(({ node, px }) => px === undefined ? panelOrder(node) : []));
   return unsized.size ? dropPreferredSeen(allocated, unsized) : allocated;
@@ -473,7 +473,7 @@ export function hasDeletedPanelEntries(state: WorkspaceState, ids: readonly stri
 /** A declaration comes before a command: the whole layout does not take in what the screen does by itself during one. */
 function answerPreferences(state: WorkspaceState, ctx: Ctx): WorkspaceState {
   if (state.layout.mode !== 'stack' || !state.layout.rows.some(({ node, px }) => px !== undefined && newlyAsked(state, node, ctx.spec) !== undefined)) return state;
-  return carryRaised(state, allocateStackRows(state, ctx, { keepWaiting: true }), ctx);
+  return carryRaised(state, allocateStackRows(state, ctx, { waiting: true }), ctx, true);
 }
 
 /** A workspace with steps keeps the places of all panels in the whole layout, which also reopens a hidden one: it needs no undo record. */
@@ -569,7 +569,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx): Works
       return { ...state, maximized: { panelId: command.panelId, restore: { openEdges: [] } } };
     case 'restore': return restore(state);
     case 'measure': case 'constraints': case 'restoreRows': {
-      const sized = carryRaised(state, allocateStackRows(state, ctx, { preset: true, keepWaiting: true }), ctx);
+      const sized = carryRaised(state, allocateStackRows(state, ctx, { waiting: true }), ctx, true);
       return sized.wholeLayout === state.wholeLayout ? sized : withWhole(sized, wholeOf(sized));
     }
     case 'stage': return normalizeWorkspace(state, ctx);

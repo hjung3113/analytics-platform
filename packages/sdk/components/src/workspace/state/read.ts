@@ -4,9 +4,9 @@ import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
-import { allocateStackRows, fitRows } from './rows';
+import { allocateStackRows, fitRows, presetEnteringWeights } from './rows';
 import { reconcileStage } from './stage';
-import { agreesWithLayout, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
+import { agreesWithLayout, carryRaised, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
 
 function repairedLayout(layout: Layout): Layout | null {
@@ -38,7 +38,13 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
     ...(spec.features?.corners ? { shell: { align: spec.features.corners } } : {}),
   };
   const stage = reconcileStage(raw, { ...ctx, viewport: null }, undefined, { origin: 'entry' });
-  return allocateStackRows(stage, ctx, { preset: true });
+  return allocatePresetRows(stage, ctx);
+}
+
+/** Staging can add rows the preset never placed. Those start at their own heights. */
+export function allocatePresetRows(stage: WorkspaceState, ctx: Ctx): WorkspaceState {
+  const waiting = presetEnteringWeights(stage, ctx.spec) !== undefined;
+  return carryRaised(stage, allocateStackRows(stage, ctx, { waiting }), ctx, waiting);
 }
 
 /**

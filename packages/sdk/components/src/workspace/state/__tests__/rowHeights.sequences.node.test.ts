@@ -2,7 +2,9 @@
 // `rowHeights.laws` holds for any order of events; these are the orders in which a height was once lost, cut or drawn too high.
 import { describe, expect, it } from 'vitest';
 import { LIMIT } from '../../../dock/engine/rowLimit';
-import { MAX_STORED_ROW_PX } from '../rows';
+import { MAX_STORED_ROW_PX, layoutWithRowPx } from '../rows';
+import { wholeOf } from '../wholeLayout';
+import { expectedWaitingPx } from './rowHeightLimits';
 import { sameStored } from '../sameState';
 import { openScope } from '../scope';
 import { serializePreference } from '../storage';
@@ -18,7 +20,7 @@ type Step =
 type Rows = { stored: [string, number | undefined][]; drawn: (number | undefined)[] };
 type Start = Partial<Omit<Declared, 'steps'>> & { record?: object; area: Area };
 
-const record = (rows: [node: ReturnType<typeof split>, px: number][], rest: object = {}) =>
+const record = (rows: [node: ReturnType<typeof split>, px: number | undefined][], rest: object = {}) =>
   ({ version: 2, preset: 'base', layout: { mode: 'stack', rows: rows.map(([node, px]) => ({ node, px })) }, ...rest });
 const upper = group('main', 'tab');
 const memory = (height: number) => ({ sharedRows: { details: { height } } });
@@ -696,6 +698,58 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N1: wa
     expect(rows(run(steps, start, [act({ type: 'reset' }), act({ type: 'activate', panelId: 'tab' }), area(600)]))).toEqual({
       stored: [['main', 302], ['third', 215]], drawn: [302, 215],
     });
+  });
+
+  it('C14: the first measurement and a new minimum settle the preset share together', () => {
+    const result = run(steps, { ...start, thirdMinimum: 200 }, [
+      act({ type: 'reset' }), { declare: { thirdMinimum: 210 }, area: 600 },
+    ]);
+    expect(rows(result)).toEqual({ stored: [['main', 302], ['third', 215]], drawn: [302, 215] });
+    expect(rowsIn(wholeOf(result.state)).map(({ px }) => px)).toEqual([302, 215]);
+  });
+
+  it.runIf(steps)('C14: a command answering a new preference also settles the waiting preset share', () => {
+    const d: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const opening = open('A', { A: JSON.stringify(dragged) }, d, null);
+    const waiting = dispatch(opening, [{ type: 'reset' }], d, null);
+    expect(rowsIn(waiting.state.layout).map(({ px }) => px)).toEqual([302, undefined]);
+    const next = dispatch(waiting, [{ type: 'activate', panelId: 'tab' }], { ...d, prefs: { main: 440 } }, 600);
+    expect(rowsIn(next.state.layout).map(({ px }) => px)).toEqual([440, 215]);
+    expect(rowsIn(wholeOf(next.state)).map(({ px }) => px)).toEqual([440, 215]);
+    expect(next.state.preferredSeen?.main).toBe(440);
+  });
+
+  it.runIf(steps)('C15: only the matching row in the whole layout takes the first measurement', () => {
+    const d: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const absentPeer = split('row', [1, 1], lower, group('peer'));
+    const cases = [
+      { node: lower, expected: 215, extra: [{ node: group('peer'), px: 420 }] },
+      { node: absentPeer, expected: undefined, extra: [] },
+    ];
+    for (const { node, expected, extra } of cases) {
+      const stored = record([[upper, 302], [lower, undefined]], {
+        ...seen, wholeLayout: { mode: 'stack', rows: [{ node: upper, px: 302 }, { node }, ...extra] },
+      });
+      const waiting = open('A', { A: JSON.stringify(stored) }, d, null);
+      expect(waiting.state.wholeLayout).toBeDefined();
+      const observed = observe(waiting, d, 600);
+      expect(rowsIn(observed.state.layout).map(({ px }) => px)).toEqual([302, 215]);
+      expect(rowsIn(observed.state.wholeLayout).map(({ px }) => px)).toEqual([302, expected, ...extra.map(({ px }) => px)]);
+    }
+  });
+
+  it('C15: a preset group with reordered tabs keeps its share, rounded to the nearest pixel', () => {
+    // The lower 3:1 preset share of 862 is 215.5, rounded up to 216.
+    const d: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0, fitHeight: 862 };
+    const waiting = open('A', { A: JSON.stringify(record([[group('tab', 'main'), 302], [lower, undefined]], seen)) }, d, null);
+    expect(rowsIn(waiting.state.layout).map(({ px }) => px)).toEqual([302, undefined]);
+    const expected = expectedWaitingPx(waiting, d);
+    expect(expected).toEqual([302, 216]);
+    const shown = layoutWithRowPx(waiting.state, ctxOf(d, 600));
+    const settled = observe(waiting, d, 600);
+    for (const layout of [shown, settled.state.layout, wholeOf(settled.state)]) {
+      expect(rowsIn(layout).map(({ px }) => px)).toEqual(expected);
+    }
   });
 
   it('C10: own Fit 2:3 unmeasured -> Stack stores 360/360 at once, unchanged by tab choice and reopen before/after measurement', () => {
