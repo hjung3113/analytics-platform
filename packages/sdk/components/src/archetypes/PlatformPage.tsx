@@ -473,8 +473,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     issues: queryBarExtension?.issues?.map(({ key }) => key),
     titleMenu: headerMenu,
   });
-  const { controls: headControls, watch: headWatch } = pageExtension.focus;
-  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch }), [headControls, headWatch]);
+  const { controls: headControls, watch: headWatch, isMoving: headIsMoving } = pageExtension.focus;
+  const headFocus = useMemo(() => ({ controls: headControls, watch: headWatch, isMoving: headIsMoving }), [headControls, headWatch, headIsMoving]);
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
   const failedKey = queryResult?.failed && errorGuidance(queryResult.message).blocked ? 'sharedOutcomeBlocked' : 'stateError';

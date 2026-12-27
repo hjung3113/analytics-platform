@@ -38,7 +38,7 @@ export const WorkspaceQueryBarContext = createContext<{
   setToolbarTarget: (target: HTMLDivElement | null) => void;
   legacyFolded?: boolean;
   /** Carries keyboard focus over a place change of the page head. */
-  focus?: Pick<PageHeadFocus, 'controls' | 'watch'>;
+  focus?: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'>;
   live?: { pinnedTarget: HTMLDivElement | null };
   line?: ContextLinePage;
 } | null>(null);
@@ -184,7 +184,7 @@ function ContextLine(props: LineProps & {
   status: ReactNode;
   setParameterTarget: (node: HTMLDivElement | null) => void;
   setToolbarTarget: (node: HTMLDivElement | null) => void;
-  focus: { controls: PageHeadFocus['controls']; watch: PageHeadFocus['watch'] } | undefined;
+  focus: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'> | undefined;
 }) {
   const head = useContext(PageLineHeadContext);
   const oneLine = head !== null;
@@ -290,10 +290,11 @@ function ContextLine(props: LineProps & {
   };
   // The last notice or page.extension can leave while its trigger or open layer has focus: the whole root unmounts, so focus is read on ref detach (#3600, #3684).
   const noticeContent = useRef<HTMLDivElement>(null);
-  const watchNoticeTrigger = useDetachFocusFallback(focusLineFallback, () => [noticeContent.current]);
+  const focusAfterEditor = () => { if (!props.focus?.isMoving()) focusLineFallback(); };
+  const watchNoticeTrigger = useDetachFocusFallback(focusAfterEditor, () => [noticeContent.current]);
   const pagePopoverContent = useRef<HTMLDivElement>(null);
   const pageInlineRegion = useRef<HTMLElement | null>(null);
-  const watchPageEditorTrigger = useDetachFocusFallback(focusLineFallback, () => [pagePopoverContent.current, pageInlineRegion.current]);
+  const watchPageEditorTrigger = useDetachFocusFallback(focusAfterEditor, () => [pagePopoverContent.current, pageInlineRegion.current]);
   const hasPageEditor = Boolean(page.extension);
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
   const chips: Chip[] = [...query.map(item => ({ ...item, tone: 'query' as const })), ...page.summary.map(item => ({ ...item, tone: 'page' as const }))];
@@ -470,7 +471,7 @@ function ContextLine(props: LineProps & {
       {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
         pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={folded.has('page') ? pageMenu : moreTrigger} extension={page.extension}
         menu={folded.has('page') ? pageMenu : undefined} watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}
-        triggerRef={page.extension.focus.controls.lineTrigger} watchEditor={page.extension.focus.watch.lineEditor}>
+        triggerRef={page.extension.focus.controls.lineTrigger} watchButton={page.extension.focus.watch.lineButton} watchEditor={page.extension.focus.watch.lineEditor}>
         {pageText}
       </LineEditor>}
       {!folded.has('conditions') && conditions}
@@ -483,16 +484,16 @@ function ContextLine(props: LineProps & {
         pinnable={false} align="end" contentClassName="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
         content={<>{page.noticeStatus}<ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></>}
         fallback={folded.has('notes') ? pageMenu : moreTrigger} menu={folded.has('notes') ? pageMenu : undefined}
-        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent} triggerRef={props.focus?.controls.lineNotes} watchEditor={props.focus?.watch.lineEditor}>
+        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent} triggerRef={props.focus?.controls.lineNotes} watchButton={props.focus?.watch.lineButton} watchEditor={props.focus?.watch.lineEditor}>
         <Info className="size-4" aria-hidden />{page.notes.length}
       </LineEditor>}
       {(!oneLine || props.actionsNeeded) && !folded.has('actions') && actions}
       {head?.tail(pageMenu, <>
         {folded.has('actions') && actions}
         {folded.has('selection') && selected}
-        {folded.has('page') && <FoldedEditorTrigger editor={pageEditor} handle={pageName} className={chip.page} menu={pageMenu}>{pageText}</FoldedEditorTrigger>}
+        {folded.has('page') && <FoldedEditorTrigger editor={pageEditor} handle={pageName} className={chip.page} menu={pageMenu} watchButton={props.focus?.watch.lineButton}>{pageText}</FoldedEditorTrigger>}
         {folded.has('conditions') && conditions}
-        {folded.has('notes') && <FoldedEditorTrigger editor={notesEditor} handle={noticeLabel} className={chip.query} menu={pageMenu}><Info className="size-4" aria-hidden />{noticeLabel}</FoldedEditorTrigger>}
+        {folded.has('notes') && <FoldedEditorTrigger editor={notesEditor} handle={noticeLabel} className={chip.query} menu={pageMenu} watchButton={props.focus?.watch.lineButton}><Info className="size-4" aria-hidden />{noticeLabel}</FoldedEditorTrigger>}
         {folded.has('status') && status}
         <div ref={adoptTools} className="contents" />{!props.actionsNeeded && actions}
       </>)}
@@ -527,18 +528,19 @@ function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | nul
 }
 
 /** The trigger of an editor that stays on the line while its button is in the page's `⋯`. */
-function FoldedEditorTrigger({ editor, handle, className, menu, children }: {
+function FoldedEditorTrigger({ editor, handle, className, menu, watchButton, children }: {
   editor: ReturnType<typeof useLineEditor>; handle: string; className: string; menu: RefObject<HTMLButtonElement | null>; children: ReactNode;
+  watchButton?: PageHeadFocus['watch']['lineButton'];
 }) {
   const leaveMenu = useContext(LeavePageMenuContext);
-  return <button type="button" className={cn(className, FOCUS)} title={handle} aria-label={handle} aria-haspopup={editor.inline ? false : 'dialog'}
+  return <button ref={watchButton} type="button" className={cn(className, FOCUS)} title={handle} aria-label={handle} aria-haspopup={editor.inline ? false : 'dialog'}
     aria-expanded={editor.shown} aria-controls={editor.id} onClick={() => {
       // An editor that opens takes focus itself; the press that closes one leaves the menu open.
       if (editor.toggle(menu.current)) leaveMenu();
     }}>{children}</button>;
 }
 
-function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, triggerRef, watchEditor, pinnable = true, align = 'start', contentClassName }: {
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, triggerRef, watchButton, watchEditor, pinnable = true, align = 'start', contentClassName }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
@@ -556,7 +558,8 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   inlineRegionRef?: React.RefObject<HTMLElement | null>;
   /** The page head's own hold on this trigger and editor. */
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
-  watchEditor?: (node: HTMLElement | null) => (() => void) | undefined;
+  watchButton?: PageHeadFocus['watch']['lineButton'];
+  watchEditor?: PageHeadFocus['watch']['lineEditor'];
   pinnable?: boolean;
   align?: 'start' | 'end';
   contentClassName?: string;
@@ -615,7 +618,15 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
     if (triggerRef) triggerRef.current = node;
     if (handleRef) handleRef.current = node;
     watchTrigger?.(node);
-  }, [trigger, triggerRef, handleRef, watchTrigger]);
+    const unwatch = watchButton?.(node);
+    return () => {
+      unwatch?.();
+      watchTrigger?.(null);
+      trigger.current = null;
+      if (triggerRef) triggerRef.current = null;
+      if (handleRef) handleRef.current = null;
+    };
+  }, [trigger, triggerRef, handleRef, watchTrigger, watchButton]);
   // The body carries the watcher of a pinnable editor; this one has only its popover.
   const watchContent = pinnable ? undefined : watchEditor;
   const setContent = useCallback((node: HTMLDivElement | null) => {

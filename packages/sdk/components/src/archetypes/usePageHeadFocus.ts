@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useInsertionEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { isPageHeadShown, type PageHeadPlace, type PageHeadValue } from './pageHeadState';
 
 type ControlRef = RefObject<HTMLButtonElement | null>;
@@ -36,6 +36,8 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
 }) {
   const [controls] = useState(makeControls);
   const left = useRef<Left | null>(null);
+  const placeNow = useRef(place);
+  useInsertionEffect(() => { placeNow.current = place; });
 
   /** Call while the surface is still in the document (a ref's cleanup). `owns`: the focused element is one of the head's own there. */
   const leave = useCallback((from: PageHeadPlace, owns: (active: Element) => boolean) => {
@@ -72,12 +74,19 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
       rowPopover: surface('row'),
       /** The line's popovers and its temporary or pinned editor. */
       lineEditor: surface('line'),
+      /** A button of the head on the line or in its `⋯`: it can leave a line that stays, as on a live page. */
+      lineButton: surface('line'),
       /** The rest of the row and the line belongs to others: only the head's controls count. */
       row: () => leave('row', isOne(controls.rowTrigger)),
-      line: () => leave('line', isOne(controls.lineTrigger, controls.lineNotes, controls.lineMenu)),
+      line: () => leave('line', isOne(controls.lineMenu)),
     };
   });
-  return { controls, watch, settle };
+  /** Focus is on its way to another place, so the place it left does not catch it with a fallback of its own. Read in a layout effect. */
+  const isMoving = useCallback(() => {
+    const to = placeNow.current;
+    return Boolean(left.current && to && to !== 'flow' && to !== left.current.from);
+  }, []);
+  return { controls, watch, isMoving, settle };
 }
 
 export type PageHeadFocus = ReturnType<typeof usePageHeadFocus>;

@@ -303,6 +303,15 @@ describe('focus on a control of the head when the page moves it', () => {
   const MENU = '더보기';
   const UNPIN = '편집기 고정 해제';
   const at = (name: string | RegExp) => (page: Page) => page.focus(name);
+  /** A line that fits one of its parts at most. */
+  const narrowLine = () => {
+    const isRow = (element: Element | null) => element?.hasAttribute('data-workspace-query-row') === true;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? 40 : 0; });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const parent = this.parentElement;
+      return isRow(parent) && parent ? new DOMRect(0, 0, ([...parent.children].indexOf(this) + 1) * 60, 32) : new DOMRect(0, 0, 0, 0);
+    });
+  };
   const temporaryOnLine = async (page: Page) => { await page.press(EXPAND); await page.set({ place: 'line' }); };
   const pinned = (name: string | RegExp = CONDITIONS) => async (page: Page) => { await page.press(name); await page.press(PIN); };
 
@@ -341,6 +350,31 @@ describe('focus on a control of the head when the page moves it', () => {
     expect(screen.getByRole('button', { name: want })).toHaveFocus();
   });
 
+  it.each([['page conditions', {}, CONDITIONS], ['notes', { notesOnly: true }, NOTES]] as const)('goes to the head from the %s button inside `⋯`', async (_, shape, name) => {
+    narrowLine();
+    try {
+      const page = await mount({ place: 'line', oneLine: true, ...shape });
+      await page.press(MENU);
+      await page.focus(name);
+      await page.set({ place: 'head' });
+      expect(screen.getByRole('button', { name: EXPAND })).toHaveFocus();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it.each<[string, Partial<Shape>, (page: Page) => Promise<unknown>, string]>([
+    ['the conditions button', {}, at(CONDITIONS), EXPAND],
+    ['the notes button', { notesOnly: true }, at(NOTES), EXPAND],
+    ['the conditions popover', {}, page => page.press(CONDITIONS), PIN],
+    ['the notes popover', { notesOnly: true }, page => page.press(NOTES), EXPAND],
+    ['the pin of a pinned editor', {}, pinned(), UNPIN],
+  ])('goes to the head from %s when the line of a live page stays', async (_, shape, before, want) => {
+    const page = await mount(shape, { mode: 'live' });
+    await before(page);
+    await page.set({ summary: false });
+    expect(document.querySelector('[data-workspace-query-row]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: want })).toHaveFocus();
+  });
+
   it('leaves focus outside the head alone, also after the person left a control of the head', async () => {
     const page = await mount({ place: 'line' });
     await page.focus(CONDITIONS);
@@ -361,13 +395,7 @@ describe('focus on a control of the head when the page moves it', () => {
   });
 
   it.each([['닫기', false], [UNPIN, true]] as const)('goes to «%s» of the open editor although the button beside it folds into `⋯`', async (want, pin) => {
-    // A line that fits one of its parts at most.
-    const isRow = (element: Element | null) => element?.hasAttribute('data-workspace-query-row') === true;
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? 40 : 0; });
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      const parent = this.parentElement;
-      return isRow(parent) && parent ? new DOMRect(0, 0, ([...parent.children].indexOf(this) + 1) * 60, 32) : new DOMRect(0, 0, 0, 0);
-    });
+    narrowLine();
     try {
       const page = await mount({ oneLine: true });
       await page.press(EXPAND);
