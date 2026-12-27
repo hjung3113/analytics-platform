@@ -1186,11 +1186,13 @@ describe('conversation command answer updates the VOC detail and lists like a de
       }
 
       // After retry succeeds, both entries show.
+      // The re-read of the other post can still run: the button ignores a press until it has failed too. Only then may a read succeed,
+      // or its automatic retry would take the answer of the press.
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: '다시 시도' })).not.toHaveAttribute('aria-disabled');
+      });
       detailAnswers[VOC_1] = () => json(bothPostsVoc);
-      // The re-read of the other post can still run: the button ignores a press until that one has settled.
-      const retry = screen.getByRole('button', { name: '다시 시도' });
-      await waitFor(() => expect(retry).not.toHaveAttribute('aria-disabled'));
-      fireEvent.click(retry);
+      fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
 
       await waitFor(() => {
         expect(screen.queryByText(REREAD_ERROR)).not.toBeInTheDocument();
