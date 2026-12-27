@@ -121,7 +121,9 @@ export default function ImprovementItems() {
   // An effect does it after the commit, so the unmounting sheet/dialog focus scopes cannot steal it back.
   const createButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
-  const closeCreate = () => { returnFocus.current = true; setPage({ focus: null, origin: null, originPage: null }); };
+  // A lost answer rereads the list once, maybe before the server stored the item. The person is sent to this list to look for it, so closing reads it again (#4784).
+  const [rereads, setRereads] = useState(0);
+  const closeCreate = (unconfirmed = false) => { returnFocus.current = true; if (unconfirmed) setRereads(n => n + 1); setPage({ focus: null, origin: null, originPage: null }); };
   useEffect(() => {
     if (creating || !returnFocus.current) return;
     returnFocus.current = false;
@@ -142,7 +144,7 @@ export default function ImprovementItems() {
     <Tabs value={validView ? view : 'all'} onValueChange={value => chooseView(value as View)}>
       {/* The «mine» preset explanation is static (the active conditions stay visible on the table's filter line), so it sits behind ⓘ at the tab row end (#2306). */}
       <div className="flex items-center gap-1"><TabsList><TabsTrigger value="mine">{c.mine}</TabsTrigger><TabsTrigger value="all">{c.all}</TabsTrigger><TabsTrigger value="unlinked">{c.unlinked}</TabsTrigger></TabsList>{view === 'mine' && <InfoTip label={c.mineHintLabel}>{c.mineHint}</InfoTip>}</div>
-      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
+      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable key={rereads} q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
     </Tabs>
   </PlatformPage>;
 }

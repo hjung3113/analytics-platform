@@ -12,7 +12,7 @@ import { QuestPicker, type PickedQuest } from './QuestReference';
 import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-failure';
 type CreateResult = Awaited<ReturnType<ReturnType<typeof useMenuAction<CreateInput, { itemId: string }>>['run']>>;
 type SentRequest = { sent: string; resend: (() => Promise<CreateResult>) | null; unconfirmed: boolean };
-export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: () => void }) {
+export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: (unconfirmed?: boolean) => void }) {
   const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const { navigate, linkTo, toast, registry } = usePlatform();
   const create = useMenuAction(itemCreate);
@@ -58,7 +58,7 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
   // A confirmed in-drawer discard turns the guard off first and closes after that commit, so the shell never asks a second time (UX-1).
   const [discarded, setDiscarded] = useState(false);
   useUnsavedGuard(dirty && createdId === null && !discarded, { leaves: 'address', ...(unconfirmed ? { message: c.createUnknownClose } : {}) });
-  const closeAfterDiscard = useEffectEvent(() => onClose());
+  const closeAfterDiscard = useEffectEvent(() => onClose(unconfirmed));
   useEffect(() => { if (discarded) closeAfterDiscard(); }, [discarded]);
   const openCreated = useEffectEvent((itemId: string) => navigate(linkTo('improvement-item', { params: { itemId } })));
   useEffect(() => { if (createdId) openCreated(createdId); }, [createdId]);

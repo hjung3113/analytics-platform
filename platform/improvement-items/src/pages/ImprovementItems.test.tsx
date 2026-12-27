@@ -1095,12 +1095,12 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     expect(document.activeElement === screen.getByPlaceholderText('문제·조치 검색')).toBe(true);
   });
 
-  /** Zero rows, then a create whose answer is lost; `after` is what the list reads from then on. */
-  const loseTheAnswer = async (after: ApiResponse<unknown>) => {
-    let sent = false;
+  /** Zero rows, then a create whose answer is lost; `after` is what the list reads from then on. `late`: the server stores it only after the list was read again. */
+  const loseTheAnswer = async (after: ApiResponse<unknown>, late = false) => {
+    let sent = false, reads = 0;
     mount({ url: `${base}&view=all`, overrides: {
-      menuQuery: async request => request.endpoint !== 'improvement.items' ? response({ supported: false, items: [], page: 0, hasMore: false }) : sent ? after : response({ rows: [], total: 0 }),
-      menuAction: async () => { sent = true; throw new Error('connection lost'); },
+      menuQuery: async request => request.endpoint !== 'improvement.items' ? response({ supported: false, items: [], page: 0, hasMore: false }) : (reads += 1, sent) ? after : response({ rows: [], total: 0 }),
+      menuAction: async () => { sent = !late; throw new Error('connection lost'); },
     } });
     await screen.findByText(NONE);
     fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
@@ -1110,15 +1110,17 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     await screen.findByText('저장 여부를 확인하지 못했습니다');
+    await waitFor(() => expect(reads).toBe(2));
+    sent = true;
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   };
 
-  it('shows the row a create with a lost answer left behind', async () => {
+  it.each([['before', false], ['after', true]] as const)('shows the row a create with a lost answer left behind, stored %s the list was read again', async (_when, late) => {
     const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
     try {
-      await loseTheAnswer(response({ rows: [row], total: 1 }));
+      await loseTheAnswer(response({ rows: [row], total: 1 }), late);
       expect(await screen.findByText('test problem')).toBeTruthy();
       expect(screen.queryByText(NONE)).toBeNull();
     } finally { height.mockRestore(); }
@@ -1259,11 +1261,26 @@ describe('what a retry in the create drawer sends (#4784)', () => {
     await screen.findByText('저장 여부를 확인하지 못했습니다');
     act(() => { listeners.forEach(l => l()); });
     press('다시 시도');
-    expect(await screen.findByText('접속 정보가 바뀌어 같은 요청을 다시 보낼 수 없습니다. 창을 닫고 목록에서 저장됐는지 확인하세요.')).toBeTruthy();
+    expect(await screen.findByText('접속 정보가 바뀌어 같은 요청을 다시 보낼 수 없습니다. 창을 닫고 «전체» 목록에서 저장됐는지 확인하세요.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
     expect(field('문제 · 필수').readOnly).toBe(true);
     fireEvent.click(button('저장'));
     expect(menuAction).toHaveBeenCalledTimes(1);
+  });
+
+  it('a Quest lookup still on its way when the save is sent never changes the locked draft', async () => {
+    let complete!: (r: ApiResponse<Quest | null>) => void;
+    const menuAction = vi.fn(async (_request: Sent) => answer('unknown'));
+    mount({ search: async () => response({ supported: false, items: [], page: 0, hasMore: false }), quest: () => new Promise(resolve => { complete = resolve; }), overrides: { menuAction: menuAction as unknown as PlatformAdapter['menuAction'] }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
+    fireEvent.change(await screen.findByLabelText('과제(Quest) ID 직접 입력'), { target: { value: 'Q7' } });
+    fireEvent.click(button('과제(Quest) 확인'));
+    type('문제 · 필수', 'problem');
+    press('저장');
+    await screen.findByText('저장 여부를 확인하지 못했습니다');
+    await act(async () => { complete(response({ id: 'Q7', title: 'late quest', status: 'Active' })); });
+    expect(within(screen.getByRole('region', { name: '과제(Quest)' })).queryByRole('button', { name: '제거' })).toBeNull();
+    await retryAgain(menuAction, 2);
+    expect(menuAction.mock.calls[1]![0]).toEqual(menuAction.mock.calls[0]![0]);
   });
 
   it('when the session changes while the first save is on its way, the save is not called failed and no second item can be sent', async () => {
@@ -1282,7 +1299,7 @@ describe('what a retry in the create drawer sends (#4784)', () => {
     expect(menuAction).toHaveBeenCalledTimes(1);
   });
 
-  it.each([['ko', '문제 · 필수', '저장', '저장됐는지 확인하지 못했습니다. 다시 남기기 전에 목록에서 확인하세요.', '버리고 닫기'], ['en', 'Problem · Required', 'Save', 'We could not confirm the save. Check the list before recording it again.', 'Discard and close']])('%s: closing with an unknown outcome stays possible and says the save is not confirmed', async (lang, problem, save, text, confirm) => {
+  it.each([['ko', '문제 · 필수', '저장', '저장됐는지 확인하지 못했습니다. 다시 남기기 전에 «전체» 목록에서 확인하세요.', '버리고 닫기'], ['en', 'Problem · Required', 'Save', 'We could not confirm the save. Look under All before recording it again.', 'Discard and close']])('%s: closing with an unknown outcome stays possible and says the save is not confirmed', async (lang, problem, save, text, confirm) => {
     const storage = memoryStorage(); storage.setItem('platform:lang', lang); vi.stubGlobal('localStorage', storage);
     const onClose = vi.fn();
     mount({ overrides: { menuAction: async () => answer('unknown') }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={onClose} /> });
