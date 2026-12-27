@@ -86,7 +86,11 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     const to = placeNow.current;
     return Boolean(left.current && to && to !== 'flow' && to !== left.current.from);
   }, []);
-  return { controls, watch, isMoving, settle };
+  /** The line drew itself again and stays the head's place: a button that only folded is not on its way anywhere. */
+  const stayOnLine = useCallback(() => {
+    if (left.current?.from === 'line' && placeNow.current === 'line') left.current = null;
+  }, []);
+  return { controls, watch, isMoving, stayOnLine, settle };
 }
 
 export type PageHeadFocus = ReturnType<typeof usePageHeadFocus>;

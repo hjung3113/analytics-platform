@@ -303,14 +303,16 @@ describe('focus on a control of the head when the page moves it', () => {
   const MENU = '더보기';
   const UNPIN = '편집기 고정 해제';
   const at = (name: string | RegExp) => (page: Page) => page.focus(name);
-  /** A line that fits one of its parts at most. */
-  const narrowLine = () => {
+  /** A line that fits one of its parts at most, until it is given more room. */
+  const narrowLine = (from = 40) => {
+    let room = from;
     const isRow = (element: Element | null) => element?.hasAttribute('data-workspace-query-row') === true;
-    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? 40 : 0; });
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return isRow(this) ? room : 0; });
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       const parent = this.parentElement;
       return isRow(parent) && parent ? new DOMRect(0, 0, ([...parent.children].indexOf(this) + 1) * 60, 32) : new DOMRect(0, 0, 0, 0);
     });
+    return (width: number) => { room = width; };
   };
   const temporaryOnLine = async (page: Page) => { await page.press(EXPAND); await page.set({ place: 'line' }); };
   const pinned = (name: string | RegExp = CONDITIONS) => async (page: Page) => { await page.press(name); await page.press(PIN); };
@@ -373,6 +375,21 @@ describe('focus on a control of the head when the page moves it', () => {
     await page.set({ summary: false });
     expect(document.querySelector('[data-workspace-query-row]')).not.toBeNull();
     expect(screen.getByRole('button', { name: want })).toHaveFocus();
+  });
+
+  it.each([['into', 2000, 40], ['out of', 40, 2000]] as const)('forgets a notes button that only folded %s `⋯`, so a later move does not take focus', async (_, from, to) => {
+    const resize = narrowLine(from);
+    try {
+      const page = await mount({ oneLine: true, notesOnly: true }, { mode: 'live' });
+      if (from < to) await page.press(MENU);
+      await page.focus(NOTES);
+      resize(to);
+      await page.set({});
+      await act(async () => { (document.activeElement as HTMLElement).blur(); });
+      await page.set({ summary: false });
+      expect(screen.getByRole('button', { name: EXPAND })).toBeInTheDocument();
+      expect(document.activeElement === document.body).toBe(true);
+    } finally { vi.restoreAllMocks(); }
   });
 
   it('leaves focus outside the head alone, also after the person left a control of the head', async () => {
