@@ -15,7 +15,7 @@ export function useKnownSaveFailure(): (result: Pick<ActionResponse<unknown>, 'o
   };
 }
 
-export type SaveFailure = { title: string; body: ReactNode };
+export type SaveFailure = { title: string; body: ReactNode; fieldsOnly?: boolean };
 
 /** The failure on show. `attempt` changes with every `fail`, also for the same words; it is the `key` of the notice, so each finished attempt is a new alert. */
 export function useSaveFailure() {
