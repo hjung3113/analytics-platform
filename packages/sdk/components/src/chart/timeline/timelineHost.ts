@@ -4,7 +4,7 @@ import { clampView, HEADER_HEIGHT, laneTickLabel, niceTicks } from '../laneTimel
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 
 /** The time, size and scroll one frame is drawn with. */
-export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number };
+export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number };
 export type TimelineElements = {
   root: HTMLElement; scroll: HTMLDivElement; canvas: HTMLCanvasElement; overlay: HTMLCanvasElement; axis: HTMLCanvasElement;
   spacer: HTMLDivElement; tooltip: HTMLDivElement;
@@ -22,10 +22,13 @@ export type TimelineScene = {
   /** Width kept for the row names. */
   gutter: number;
   /**
-   * The gestures of an analysis timeline: a drag picks the range and calls `onRange` while it moves, Shift+drag and Shift+wheel move the
-   * time, Ctrl+Shift+wheel changes the row height. Omitted, a drag moves the time and only the brush picks a range.
+   * The gestures of an analysis timeline: a drag picks the range and calls `onRange` while it moves (and with the earlier range when it is
+   * cancelled), Shift+drag and Shift+wheel move the time, Ctrl+Shift+wheel changes the row height. Omitted, a drag moves the time and only
+   * the brush picks a range.
    */
-  analysis?: { onRange: (from: number, to: number) => void; resizeRows: (steps: number, y: number) => void };
+  analysis?: { onRange: (range: AxisRange | null) => void; resizeRows: (steps: number, y: number) => void };
+  /** Whether a frame is so full that it is drawn with one canvas px per CSS px while the view moves, and sharp once it rests. Omitted, always sharp. */
+  coarse?: () => boolean;
   domain: () => readonly [number, number];
   /** Height of all rows. */
   contentHeight: () => number;
@@ -58,6 +61,10 @@ export function inPlot(ctx: CanvasRenderingContext2D, { gutter, plotWidth, heigh
   draw();
   ctx.restore();
 }
+/** The height of the rows in a timeline of this height (360 px when it is not given), its axis taken off. */
+export const plotHeight = (boxHeight: number | undefined) => Math.max(24, (boxHeight !== undefined && Number.isFinite(boxHeight) ? boxHeight : 360) - HEADER_HEIGHT);
+/** How long the view must rest before a coarse frame is drawn again sharp. */
+const REST_MS = 120;
 export const timelineX = ({ view, gutter, plotWidth }: TimelineFrame) => (time: number) => gutter + (time - view[0]) / (view[1] - view[0]) * plotWidth;
 export const canvasFont = (style: CSSStyleDeclaration) => `${style.fontSize || '12px'} ${style.fontFamily || 'sans-serif'}`;
 
@@ -76,7 +83,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   /** The frame on screen; null until the current rows have been painted, which closes every hit and gesture. */
   let drawn: TimelineFrame | null = null;
   let hoverOfFrame = false;
-  let drag: { pointer: number; x: number; time: number; view: [number, number]; plotWidth: number; moved: boolean; /** Decided when the pointer went down, by its keys. */ picks: boolean } | null = null;
+  let drag: { pointer: number; x: number; time: number; view: [number, number]; plotWidth: number; moved: boolean; /** Decided when the pointer went down, by its keys. */ picks: boolean; /** The range to go back to when the drag is cancelled. */ range: AxisRange | null } | null = null;
   let tooltipFrame: number | null = null;
   let lastHover: string | null = null;
   // Resolved once per theme/resize, never once per bar.
@@ -93,8 +100,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
     const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
-    const requestedHeight = scene.boxHeight(); const contentHeight = scene.contentHeight();
-    const nextHeight = Math.max(24, (requestedHeight !== undefined && Number.isFinite(requestedHeight) ? requestedHeight : 360) - HEADER_HEIGHT);
+    const contentHeight = scene.contentHeight(); const nextHeight = plotHeight(scene.boxHeight());
     const key = `${nextWidth}|${nextHeight}|${window.devicePixelRatio || 1}|${contentHeight}`;
     if (key === sizeKey) return;
     sizeKey = key; width = nextWidth; height = nextHeight;
@@ -103,23 +109,30 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     scroll.style.overscrollBehavior = contentHeight > height ? '' : 'auto';
     restyle();
   }
-  function setup(target: HTMLCanvasElement, h: number) {
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+  let resting: ReturnType<typeof setTimeout> | null = null;
+  /** The view moved: a full frame stays coarse until nothing has moved for a while. */
+  function moved() {
+    if (resting !== null) clearTimeout(resting);
+    resting = scene.coarse?.() ? setTimeout(() => { resting = null; schedule(); }, REST_MS) : null;
+  }
+  const sharp = () => Math.max(1, window.devicePixelRatio || 1);
+  const rowsRatio = () => resting !== null && scene.coarse?.() ? 1 : sharp();
+  function setup(target: HTMLCanvasElement, h: number, dpr: number) {
     target.width = Math.round(width * dpr); target.height = Math.round(h * dpr);
     target.style.width = `${width}px`; target.style.height = `${h}px`;
     const ctx = target.getContext('2d');
     if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, h); }
     return ctx;
   }
-  const nextFrame = (): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: scroll.scrollTop });
+  const nextFrame = (): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: scroll.scrollTop, ratio: rowsRatio() });
   function frame() {
     raf = null; if (destroyed) return;
     if (dataDirty) { dataDirty = false; overlayDirty = false; drawData(); drawOverlay(); }
     else if (overlayDirty) { overlayDirty = false; drawOverlay(); }
   }
   function drawData() {
-    const header = setup(axis, HEADER_HEIGHT); const ctx = setup(canvas, height);
-    const style = getComputedStyle(root); const next = nextFrame();
+    const next = nextFrame(); const header = setup(axis, HEADER_HEIGHT, sharp()); const ctx = setup(canvas, height, next.ratio);
+    const style = getComputedStyle(root);
     if (header) drawTicks(header, next, style);
     scene.drawHeader(header, next);
     if (!ctx) {
@@ -148,9 +161,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   /** Marks, the range band, then the selection outline, on a canvas above the data layer: the outline is never covered by a later mark. */
   function drawOverlay() {
-    const top = setup(overlay, height);
+    const next = nextFrame(); const top = setup(overlay, height, next.ratio);
     if (!top) return;
-    const next = nextFrame();
     scene.drawMarks(top, next);
     const band = brushDraft ?? brush?.range;
     if (band) inPlot(top, next, () => {
@@ -161,7 +173,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; }
   function dropHover() { clearHover(); scene.onHover(null); }
-  function setView(next: [number, number]) { view = clampView(next, whole()); tooltip.hidden = true; schedule(); }
+  function setView(next: [number, number]) { view = clampView(next, whole()); tooltip.hidden = true; moved(); schedule(); }
   function zoom(factor: number, anchor = 0.5) {
     const [from, to] = scene.domain(); const span = view[1] - view[0]; const next = Math.min(to - from, Math.max(Math.min(1, to - from), span * factor));
     const start = view[0] + span * anchor - next * anchor; setView([start, start + next]);
@@ -188,19 +200,21 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const ratio = Math.max(0, Math.min(1, (clientX - canvas.getBoundingClientRect().left - gutter) / Math.max(1, tPlotWidth)));
     return tView[0] + ratio * (tView[1] - tView[0]);
   }
+  const pick = ([a, b]: readonly [number, number]) => analysis?.onRange([Math.min(a, b), Math.max(a, b)]);
   function pointerDown(event: PointerEvent) {
     // Another finger does not take over a drag the canvas still holds.
     if (!drawn || (drag && drag.pointer !== event.pointerId && canvas.hasPointerCapture?.(drag.pointer) !== false) || event.button !== 0 || event.clientX - canvas.getBoundingClientRect().left < gutter) return;
-    // A drag that ended without a word leaves its band behind.
+    // A drag that ended without a word leaves its band and its range behind. The range it gives back arrives only with the next render.
+    const range = drag?.moved && drag.picks ? drag.range : brush?.range ?? null;
     dropDrag();
-    drag = { pointer: event.pointerId, x: event.clientX, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false, picks: Boolean(analysis) && !event.shiftKey };
+    drag = { pointer: event.pointerId, x: event.clientX, time: timeAt(event.clientX, drawn.view, drawn.plotWidth), view: [...drawn.view], plotWidth: drawn.plotWidth, moved: false, picks: Boolean(analysis) && !event.shiftKey, range };
     canvas.setPointerCapture?.(event.pointerId); root.focus({ preventScroll: true });
   }
   function pointerMove(event: PointerEvent) {
     if (drag) {
       if (event.pointerId !== drag.pointer) return;
       const delta = event.clientX - drag.x; drag.moved ||= Math.abs(delta) > RANGE_BRUSH_DRAG_THRESHOLD;
-      if (drag.moved && drag.picks) { brushDraft = [drag.time, timeAt(event.clientX, drag.view, drag.plotWidth)]; schedule(false); analysis?.onRange(...brushDraft); return; }
+      if (drag.moved && drag.picks) { brushDraft = [drag.time, timeAt(event.clientX, drag.view, drag.plotWidth)]; schedule(false); pick(brushDraft); return; }
       if (drag.moved && brush?.mode) { brushDraft = [drag.time, timeAt(event.clientX, drag.view, drag.plotWidth)]; schedule(false); return; }
       if (drag.moved) { const offset = delta / Math.max(1, drag.plotWidth) * (drag.view[1] - drag.view[0]); setView([drag.view[0] - offset, drag.view[1] - offset]); }
       return;
@@ -226,7 +240,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function endDrag(event: PointerEvent) {
     if (!drag || event.pointerId !== drag.pointer) return;
     if (drag.moved && drag.picks) {
-      if (event.type === 'pointerup') analysis?.onRange(drag.time, timeAt(event.clientX, drag.view, drag.plotWidth));
+      if (event.type === 'pointerup') pick([drag.time, timeAt(event.clientX, drag.view, drag.plotWidth)]); else analysis?.onRange(drag.range);
     } else if (brush?.mode) {
       // Brush mode: a drag picks a range and a click does nothing (as on OrderedIntervalTrack); a cancelled drag leaves no range.
       if (drag.moved && event.type === 'pointerup') brush.onSelect(drag.time, timeAt(event.clientX, drag.view, drag.plotWidth));
@@ -242,11 +256,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function dropDrag() {
     const held = drag; drag = null;
     if (brushDraft) { brushDraft = null; schedule(false); }
+    if (held?.moved && held.picks) analysis?.onRange(held.range);
     // After `drag` is cleared, so `lostpointercapture` finds nothing to end.
     if (held && canvas.hasPointerCapture?.(held.pointer)) canvas.releasePointerCapture(held.pointer);
   }
   function pointerLeave() { if (!drag) dropHover(); }
-  function scrollView() { tooltip.hidden = true; schedule(); }
+  function scrollView() { tooltip.hidden = true; moved(); schedule(); }
   const observer = new ResizeObserver(resize); observer.observe(scroll);
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
@@ -282,7 +297,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       const span = view[1] - view[0]; setView([center - span / 2, center + span / 2]);
     },
     destroy() {
-      destroyed = true; dropDrag(); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
+      destroyed = true; dropDrag(); if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();
       canvas.removeEventListener('wheel', wheel); canvas.removeEventListener('pointerdown', pointerDown); canvas.removeEventListener('pointermove', pointerMove);
       canvas.removeEventListener('pointerup', endDrag); canvas.removeEventListener('pointercancel', endDrag); canvas.removeEventListener('lostpointercapture', endDrag); canvas.removeEventListener('pointerleave', pointerLeave);
       scroll.removeEventListener('scroll', scrollView); window.removeEventListener('resize', resize); window.removeEventListener('blur', dropDrag);

@@ -1,0 +1,280 @@
+import type { ThemeColorToken } from '@ap/ui/theme';
+import { itemAt } from '../../itemAt';
+import { CHART_MARKS, strokeTimelineRect } from '../chartMarks';
+import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from '../laneTimelineOverlays';
+import type { AxisRange } from '../useRangeBrush';
+import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
+import { canvasFont, createTimelineHost, inPlot, plotHeight, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
+import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
+import { barAt, barBox, drawStrip, type BarPlace, type StripFrame } from './timelineStrip';
+import type { TimelineData, TimelinePaint } from './timelineTypes';
+import { DEFAULT_ROW, LEAST_HAND_ROW, LEAST_ROW, MOST_ROW, type TimelineViewState, type TimelineViewStore } from './timelineView';
+
+/** Room for a row name such as a pair of Modules with its motion. */
+export const NAME_GUTTER = 176;
+/** A row this low has no room for its name; every so many rows then carry one, this far apart. */
+const NAME_PITCH = 16;
+/** One turn of the wheel on the row height. */
+const ROW_STEP = 1.15;
+/** A mark round a bar is at least this wide and high, so that it is seen on the lowest rows. */
+const LEAST_MARK = 6;
+const HATCH = 8;
+
+/** What the timeline reads from React; `update()` takes the same on every render. */
+export type TimelineState = {
+  data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
+  /** Row names as they fit the gutter. */
+  names: readonly string[];
+  selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined;
+  noData: string; loading: string;
+  describe: (place: BarPlace) => string; formatTick: (time: number) => string | undefined; describeTimes: (from: number, to: number) => string;
+  onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
+};
+
+/** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
+export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, view: TimelineViewStore) {
+  let state = first; const { root, scroll, spacer, canvas } = elements;
+  let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
+  view.revision = first.data.revision;
+  /** How far, in rows, the top of the view stands under the top of its row. */
+  let topPart = 0;
+  let focus: BarPlace | null = null;
+  /** What the frame on screen was drawn from: hits and texts read this, not later values. */
+  let drawn: { layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame } | null = null;
+
+  function rowHeight() {
+    if (shown.rowHeight !== 'all') return shown.rowHeight;
+    return Math.max(LEAST_ROW, Math.min(DEFAULT_ROW, plotHeight(state.height) / Math.max(1, state.layout.rows.length)));
+  }
+  const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({ view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio });
+
+  // The bars as one line of pixels a row, on a sheet that is stretched to the rows.
+  const sheet = document.createElement('canvas'), sheetContext = sheet.getContext('2d'), swatch = document.createElement('canvas');
+  swatch.width = swatch.height = 1;
+  const swatchContext = swatch.getContext('2d', { willReadFrequently: true });
+  let image: ImageData | null = null, buffer: Uint8Array | undefined;
+  /** Pixel values by strip value, 0 being empty; read again after a theme or palette change. */
+  let colors: Uint32Array | null = null;
+  function pixelColors() {
+    if (colors) return colors;
+    colors = new Uint32Array(state.paint.palette.length + 1);
+    if (!swatchContext) return colors;
+    for (const [i, { colorToken }] of state.paint.palette.entries()) {
+      swatchContext.clearRect(0, 0, 1, 1); swatchContext.fillStyle = host.color(colorToken); swatchContext.fillRect(0, 0, 1, 1);
+      colors[i + 1] = itemAt(new Uint32Array(swatchContext.getImageData(0, 0, 1, 1).data.buffer), 0);
+    }
+    return colors;
+  }
+  function drawBars(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
+    const strip = drawStrip(state.layout, state.paint, stripFrame(frame), buffer), { width, lines, pixels } = strip; buffer = pixels;
+    if (!sheetContext || !lines.length || !width) return;
+    if (!image || image.width !== width || image.height < lines.length) {
+      image = new ImageData(width, Math.max(lines.length, image?.width === width ? image.height : 0));
+      sheet.width = width; sheet.height = image.height;
+    }
+    const out = new Uint32Array(image.data.buffer), table = pixelColors(), size = width * lines.length;
+    for (let i = 0; i < size; i++) out[i] = table[itemAt(pixels, i)] ?? 0;
+    sheetContext.putImageData(image, 0, 0, 0, 0, width, lines.length);
+    ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+    const left = Math.round(frame.gutter * frame.ratio);
+    for (const [i, line] of lines.entries()) ctx.drawImage(sheet, 0, i, width, 1, left, line.top, width, line.height);
+    ctx.restore();
+  }
+
+  /** Lines at 45° over a sunken ground, the look of missing data everywhere else. */
+  function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
+    ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
+    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = host.color('border-strong'); ctx.lineWidth = 1; ctx.beginPath();
+    // From a fixed origin: neighbouring rows join, and the lines stand still while the edge of the gap moves.
+    for (let at = Math.floor((x + y) / HATCH) * HATCH; at < x + width + y + height; at += HATCH) { ctx.moveTo(at - y, y); ctx.lineTo(at - y - height, y + height); }
+    ctx.stroke(); ctx.restore();
+  }
+  function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
+    const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [];
+    const span = (from: number, to: number) => { const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)); return right > left ? { left, right } : null; };
+    for (const [from, to] of state.layout.loading) {
+      const box = span(from, to); if (!box) continue;
+      ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.loading, from: box.left, to: box.right });
+    }
+    for (const { from, to, rowIds } of state.data.gaps ?? []) {
+      const box = span(from, to); if (!box) continue;
+      if (!rowIds) { hatch(ctx, box.left, 0, box.right - box.left, height); words.push({ text: state.noData, from: box.left, to: box.right }); continue; }
+      const high = rowHeight();
+      for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, box.left, y, box.right - box.left, high); }
+    }
+    return () => {
+      ctx.font = canvasFont(style); ctx.textBaseline = 'top';
+      for (const { text, from, to } of words) {
+        const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
+        const at = (from + to - wide) / 2;
+        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20); ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
+      }
+    };
+  }
+  let rowNumbers: { rows: TimelineLayout['rows']; byId: Map<string, number> } | null = null;
+  function rowNumber(id: string) {
+    if (rowNumbers?.rows !== state.layout.rows) rowNumbers = { rows: state.layout.rows, byId: new Map(state.layout.rows.map((row, i) => [row.id, i])) };
+    return rowNumbers.byId.get(id);
+  }
+  function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
+    const last = drawn, write = drawGround(ctx, frame, style);
+    drawBars(ctx, frame); write();
+    drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
+    return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
+  }
+
+  // Names of the rows in sight, moved only when other rows come into it.
+  const labels: HTMLDivElement[] = []; let named = '';
+  let nameList: readonly string[] | null = null;
+  function drawNames({ scroll: top, height }: TimelineFrame) {
+    const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), from = Math.floor(top / high / every) * every, to = Math.min(state.layout.rows.length, Math.ceil((top + height) / high));
+    const key = `${high}|${from}|${to}`; if (key === named && nameList === state.names) return;
+    named = key; nameList = state.names;
+    const count = Math.max(0, Math.ceil((to - from) / every)), size = Math.max(high, NAME_PITCH);
+    while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); }
+    for (const [i, label] of labels.entries()) {
+      const row = from + i * every; label.hidden = i >= count; if (label.hidden) continue;
+      label.textContent = state.names[row] ?? ''; label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${Math.max(0, row * high + (high - size) / 2)}px`;
+    }
+  }
+
+  const boxesOf = ({ chunk, bar, rows }: BarPlaces, frame: TimelineFrame): OverlayBox[] => rows.flatMap(row => {
+    const box = barBox(state.layout, stripFrame(frame), { chunk, bar, row }); if (!box) return [];
+    const wide = Math.max(0, LEAST_MARK - box.width), high = Math.max(0, LEAST_MARK - box.height);
+    return [{ x: frame.gutter + box.x - wide / 2, y: box.y - high / 2, width: box.width + wide, height: box.height + high }];
+  });
+  let marks: { overlays: readonly ValidOverlay[]; layout: TimelineLayout; resolved: ResolvedOverlays<BarPlaces> } | null = null;
+  function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
+    const { overlays, layout } = state; if (!overlays.length) return;
+    if (marks?.overlays !== overlays || marks.layout !== layout) {
+      const bars = findBars(layout, overlays.flatMap(overlay => overlay.kind === 'segments' ? overlay.segmentIds : []));
+      marks = { overlays, layout, resolved: resolveOverlays(overlays, layout.rows, id => bars.get(id)) };
+    }
+    drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: canvasFont(getComputedStyle(root)) });
+  }
+  function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[]) {
+    ctx.strokeStyle = host.color(token); ctx.lineWidth = width; ctx.setLineDash(dash);
+    for (const box of boxesOf(bar, frame)) strokeTimelineRect(ctx, box.x, box.y, box.width, box.height, width / 2);
+  }
+  function drawSelection(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
+    const chosen = state.selectedId === null ? undefined : placesOf(state.layout, state.selectedId), at = focus;
+    if (chosen || at) inPlot(ctx, frame, () => {
+      ctx.save();
+      if (chosen) outline(ctx, frame, chosen, 'chart-selection-outline', CHART_MARKS.rangeOutlineWidth, []);
+      if (at) outline(ctx, frame, { ...at, rows: [at.row] }, 'focus-ring', 2, [4, 2]);
+      ctx.restore();
+    });
+  }
+
+  function placeAt(x: number, y: number) { return drawn && x >= NAME_GUTTER ? barAt(drawn.layout, drawn.paint, drawn.strip, x - NAME_GUTTER, y) : null; }
+  function hoverAt(x: number, y: number): TimelineHover {
+    const place = placeAt(x, y); if (place) return { text: state.describe(place), ofFrame: false };
+    if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
+    const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = state.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
+    const waiting = state.layout.loading.find(([from, to]) => time >= from && time < to), gap = state.data.gaps?.find(({ from, to, rowIds }) => time >= from && time < to && (!rowIds || (row && rowIds.includes(row.id))));
+    return { text: waiting ? `${state.loading} · ${state.describeTimes(waiting[0], waiting[1])}` : gap ? `${state.noData} · ${state.describeTimes(gap.from, gap.to)}` : null, ofFrame: true };
+  }
+
+  /** Puts a row, and a part of it, at the top. */
+  function scrollTo(row: number, part: number) { scroll.scrollTop = Math.max(0, (row + part) * rowHeight()); }
+  /** Another row height; the row at `y` of the plot stays where it is. */
+  function setRowHeight(next: number | 'all', y: number) {
+    if (next === shown.rowHeight) return;
+    const at = (scroll.scrollTop + y) / rowHeight(); shown = { ...shown, rowHeight: next };
+    host.resize(); scroll.scrollTop = Math.max(0, at * rowHeight() - y); host.schedule();
+  }
+  function resizeRows(steps: number, y: number) {
+    const now = rowHeight(), next = Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, now * ROW_STEP ** steps));
+    // «All rows» may stand lower than a hand can go: from there a step can only make them higher.
+    if (steps < 0 ? next < now : next > now) setRowHeight(next, y);
+  }
+  function apply(next: Partial<TimelineViewState>) {
+    if (next.rowHeight !== undefined) setRowHeight(next.rowHeight === 'all' ? 'all' : Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, next.rowHeight)), 0);
+    if (next.topRowId !== undefined) { const row = next.topRowId === null ? 0 : rowNumber(next.topRowId); if (row !== undefined) scrollTo(row, 0); shown = { ...shown, topRowId: next.topRowId }; }
+    if (next.time === null) host.showAll(); else if (next.time) host.setView([next.time[0], next.time[1]]);
+  }
+  function revealPlace({ chunk, bar, row }: BarPlace) {
+    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view(), seen = start < to && end > from;
+    host.reveal(row * rowHeight(), rowHeight(), seen ? (from + to) / 2 : (start + end) / 2);
+  }
+  function revealBar(id: string) {
+    const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();
+    const row = bar?.rows.reduce<number | undefined>((best, next) => best === undefined || Math.abs(next - top) < Math.abs(best - top) ? next : best, undefined);
+    if (!bar || row === undefined) return false;
+    revealPlace({ ...bar, row }); return true;
+  }
+  function onFrame() {
+    if (!drawn) return;
+    const top = drawn.strip.scroll / drawn.strip.rowHeight, row = state.layout.rows[Math.floor(top)];
+    // Without rows there is no place to note: the one asked for waits for them.
+    if (row) topPart = top - Math.floor(top);
+    shown = { ...shown, time: host.view(), topRowId: row?.id ?? shown.topRowId }; view.report(shown);
+  }
+
+  const host = createTimelineHost(elements, {
+    gutter: NAME_GUTTER, analysis: { onRange: range => { state.onRange(range); }, resizeRows }, coarse: () => rowHeight() < LEAST_HAND_ROW,
+    domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
+    tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; },
+    drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt,
+    press: (x, y) => { focus = null; const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
+    onFrame, onHover: text => { state.onHover(text); },
+  }, { mode: false, range: first.range, onSelect: () => {} });
+  host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
+  const start = shown.topRowId === null ? undefined : rowNumber(shown.topRowId); if (start !== undefined) scrollTo(start, 0);
+  const unnamed = () => { drawNamesNow(); };
+  function drawNamesNow() { drawNames({ view: host.view() as [number, number], gutter: NAME_GUTTER, width: 0, plotWidth: 0, height: plotHeight(state.height), scroll: scroll.scrollTop, ratio: 1 }); }
+  unnamed();
+  const detach = view.attach({ apply, revealBar });
+
+  /** The row to put at the top of other rows: the one that was there, else the next of the old ones that is still there. */
+  function sameTop(old: TimelineLayout['rows']): number | undefined {
+    if (shown.topRowId === null) return undefined;
+    const own = rowNumber(shown.topRowId); if (own !== undefined) return own;
+    for (let i = old.findIndex(row => row.id === shown.topRowId); i >= 0 && i < old.length; i++) { const row = rowNumber(itemAt(old, i).id); if (row !== undefined) { topPart = 0; return row; } }
+    return undefined;
+  }
+  function update(next: TimelineState) {
+    const last = state; state = next;
+    if (next.data.revision !== last.data.revision) {
+      // Another query: nothing of the old one stays to be hit, and the place starts again.
+      view.revision = next.data.revision; shown = view.initial; topPart = 0; focus = null; drawn = null; colors = null;
+      host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
+      scrollTo((shown.topRowId === null ? undefined : rowNumber(shown.topRowId)) ?? 0, 0);
+    } else {
+      if (next.layout !== last.layout) {
+        if (focus) { const id = focus.chunk.barId(focus.bar), row = focus.row, same = placesOf(next.layout, id); focus = same?.rows.length ? { ...same, row: same.rows.includes(row) ? row : itemAt(same.rows, 0) } : null; }
+        host.resize();
+        if (next.layout.rows !== last.layout.rows) scrollTo(sameTop(last.layout.rows) ?? 0, topPart);
+        host.schedule();
+      }
+      if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1]) host.setView([...host.view()]);
+      if (next.data.gaps !== last.data.gaps || next.names !== last.names) host.schedule();
+      if (next.height !== last.height) host.resize();
+    }
+    if (next.paint !== last.paint) { colors = null; host.schedule(); }
+    if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
+    host.setBrush({ mode: false, range: next.range, onSelect: () => {} });
+  }
+  return {
+    update, revealBar, zoom: host.zoom, showAll: host.showAll, view: host.view, showRange: (range: AxisRange) => { host.setView([range[0], range[1]]); },
+    setRowHeight: (next: number | 'all') => { setRowHeight(next, 0); }, resizeRows: (steps: number) => { resizeRows(steps, plotHeight(state.height) / 2); },
+    /** The keyboard's place after a key, brought into sight. */
+    moveFocus(key: FocusKey): BarPlace | null {
+      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), host.view());
+      if (focus) { revealPlace(focus); host.schedule(false); }
+      return focus;
+    },
+    focus: () => focus,
+    clearFocus() { if (focus) { focus = null; host.schedule(false); } },
+    /** The bar under a place of the page, and the place of the page a bar is at. */
+    barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
+    pointOf(place: BarPlace) {
+      const box = canvas.getBoundingClientRect(), bar = drawn && barBox(drawn.layout, drawn.strip, place);
+      return bar ? { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) } : null;
+    },
+    rowAt: (clientY: number) => Math.floor((clientY - canvas.getBoundingClientRect().top + scroll.scrollTop) / rowHeight()),
+    clearHover: host.clearHover, dragging: host.dragging, dropDrag: host.dropDrag,
+    destroy() { detach(); host.destroy(); for (const label of labels) label.remove(); },
+  };
+}

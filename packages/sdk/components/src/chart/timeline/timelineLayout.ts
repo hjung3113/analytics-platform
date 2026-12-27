@@ -87,16 +87,31 @@ export function barsIn(layout: TimelineLayout, from: number, to: number): Timeli
   return found.sort((a, b) => itemAt(a.chunk.start, a.bar) - itemAt(b.chunk.start, b.bar));
 }
 
-/** Where a bar is drawn: its rows, none when it is on no row. `undefined` when no chunk with rows has it. */
-export function placesOf({ rows, chunks }: TimelineLayout, id: string): (TimelineBar & { rows: number[] }) | undefined {
-  for (const { chunk, placement, elsewhere } of chunks) for (let bar = 0; bar < chunk.start.length; bar++) {
-    if (elsewhere.has(bar) || chunk.barId(bar) !== id) continue;
-    const places: number[] = [];
-    if ('bar' in placement) placement.bar.forEach((other, place) => { if (other === bar) places.push(itemAt(placement.row, place)); });
-    else places.push(itemAt(placement.row, bar));
-    return { chunk, bar, rows: places.filter(row => row < rows.length).sort((a, b) => a - b) };
+/** The rows a bar of a chunk is on, from the top. */
+export function rowsOf({ rows, chunks }: TimelineLayout, chunk: TimelineChunk, bar: number): number[] {
+  const placement = chunks.find(part => part.chunk === chunk)?.placement, places: number[] = [];
+  if (!placement) return places;
+  if ('bar' in placement) placement.bar.forEach((other, place) => { if (other === bar) places.push(itemAt(placement.row, place)); });
+  else places.push(itemAt(placement.row, bar));
+  return places.filter(row => row < rows.length).sort((a, b) => a - b);
+}
+export type BarPlaces = TimelineBar & { rows: number[] };
+/** Where these bars are drawn. A bar that no chunk with rows has is left out; one on no row has no rows. One pass over the ids, however many are asked. */
+export function findBars(layout: TimelineLayout, ids: Iterable<string>): Map<string, BarPlaces> {
+  const wanted = new Set(ids), found = new Map<string, BarPlaces>();
+  for (const { chunk, elsewhere } of layout.chunks) for (let bar = 0; bar < chunk.start.length && wanted.size; bar++) {
+    const id = chunk.barId(bar);
+    if (elsewhere.has(bar) || !wanted.delete(id)) continue;
+    found.set(id, { chunk, bar, rows: rowsOf(layout, chunk, bar) });
   }
-  return undefined;
+  return found;
+}
+const lastPlaces = new WeakMap<TimelineLayout, { id: string; places: BarPlaces | undefined }>();
+/** Where a bar is drawn: its rows, none when it is on no row. `undefined` when no chunk with rows has it. The last answer is kept: the picture and the text ask for the same bar. */
+export function placesOf(layout: TimelineLayout, id: string): BarPlaces | undefined {
+  const last = lastPlaces.get(layout); if (last?.id === id) return last.places;
+  const places = findBars(layout, [id]).get(id); lastPlaces.set(layout, { id, places });
+  return places;
 }
 
 /** The palette number of a bar: 0 while its chunk has no colours. */

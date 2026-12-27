@@ -27,6 +27,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 function timeline(brush: TimelineBrush | null = null) {
   let domain: [number, number] = [0, 1000]; const frames: TimelineFrame[] = [], pressed = vi.fn();
   const scene: TimelineScene = {
+    gutter: 112,
     domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
     drawHeader: () => {}, drawRows: (_, frame) => { frames.push(frame); return false; }, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {},
     hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {},
