@@ -21,6 +21,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseWith } from '../../../../test/parse-with';
 
 import {
   SCOPE_ACTOR,
@@ -122,7 +123,7 @@ beforeEach(() => {
       if (method === 'GET' && path === '/permissions/denies')
         return { data: parser.parse(listPermissionDeniesResponseSchema.parse({ items: [] })) };
       if (method === 'GET' && path.startsWith('/permissions/grant-options'))
-        return { data: parser.parse(scopeGrantOptionsBody(SCOPE_ACTOR, 'Actor One')) };
+        return { data: await parseWith(parser, scopeGrantOptionsBody(SCOPE_ACTOR, 'Actor One')) };
       if (method === 'GET' && path === '/permission-requests/scope-candidates')
         return { data: parser.parse(scopeCandidatesBody()) };
       if (method === 'POST' && path === '/permissions/grants') {

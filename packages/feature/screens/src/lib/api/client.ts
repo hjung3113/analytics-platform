@@ -96,6 +96,12 @@ const MUTATION_METHODS = new Set(['POST', 'PATCH', 'DELETE']);
  */
 export type ApiParser<T> = ((data: unknown) => T) | { parse(data: unknown): T };
 
+/**
+ * A parser in a file of its own (#4924), for reads only: {@link apiRequest} starts loading it with the request and gives out nothing
+ * unparsed. A write takes its parser ready: a file that fails to load after the server committed would report a saved write as failed.
+ */
+export type LazyApiParser<T> = { load(): Promise<ApiParser<T>> };
+
 /** Raw transport outcome before any success-payload typing is applied. */
 interface RawApiResponse {
   status: number;
@@ -300,14 +306,39 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
  * `lib/api/api-unparsed-allowlist.txt` for the audited legacy exceptions).
  */
 export async function apiRequest<T>(
+  method: 'GET',
+  path: string,
+  parser: LazyApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
   method: string,
   path: string,
   parser: ApiParser<T>,
+  opts?: ApiClientOptions,
+): Promise<ApiResponse<T>>;
+export async function apiRequest<T>(
+  method: string,
+  path: string,
+  source: ApiParser<T> | LazyApiParser<T>,
   opts: ApiClientOptions = {},
 ): Promise<ApiResponse<T>> {
+  const transport = mounted;
+  const loading = 'load' in source ? source.load() : undefined;
+  // The request can fail first; the load's own failure is read below.
+  loading?.catch(() => undefined);
   const raw = await sendRequest(method, path, opts);
   if (raw.notModified) return rawToResponse(raw, undefined as T);
 
+  let parser = source as ApiParser<T>;
+  if (loading !== undefined) {
+    // The wait for the file is part of the read: a generation replaced or a caller gone meanwhile ends as it does during the request.
+    const loaded = await loading.catch((error: unknown) => ({ error }));
+    opts.signal?.throwIfAborted();
+    if (transport.isSuperseded()) return new Promise<never>(() => {});
+    if ('error' in loaded) throw loaded.error;
+    parser = loaded;
+  }
   const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
   const endpoint = endpointOf(method.toUpperCase(), path);
   let json: unknown;
