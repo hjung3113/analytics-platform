@@ -44,6 +44,10 @@ export type TimelineScene = {
   drawRows: (ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) => boolean;
   /** The rows could not be drawn: nothing on screen can be hit. */
   drawnNothing: () => void;
+  /** The colour under the rows. With it their canvas is opaque, which the browser lays over the page faster. Omitted, the page shows through. */
+  ground?: ThemeColorToken;
+  /** Whether the overlay canvas has anything but the range band to show. Empty it is taken off the page, which spares the browser a layer as large as the rows. Omitted, it always stays. */
+  marked?: () => boolean;
   /** Drawn on the overlay canvas, under and over the range band. */
   drawMarks: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
   drawSelection: (ctx: CanvasRenderingContext2D, frame: TimelineFrame) => void;
@@ -91,7 +95,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function color(token: ThemeColorToken) {
     let value = resolved.get(token); if (!value) { value = readColorToken(token, root); resolved.set(token, value); } return value;
   }
-  function restyle() { resolved = new Map(); scene.restyle(); schedule(); }
+  let fontNow: string | null = null;
+  /** The font of the canvas texts, read once per theme/resize: reading it after the page changed makes the browser work out all styles there and then. */
+  const font = () => fontNow ??= canvasFont(getComputedStyle(root));
+  function restyle() { resolved = new Map(); fontNow = null; scene.restyle(); schedule(); }
   /** `data` redraws axis, data layer and overlay layer; otherwise only the overlay layer. One frame serves both. */
   function schedule(data = true) {
     if (data) dataDirty = true; else overlayDirty = true;
@@ -118,9 +125,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
   const rowsRatio = () => resting !== null && scene.coarse?.() ? 1 : sharp();
   function setup(target: HTMLCanvasElement, h: number, dpr: number) {
-    target.width = Math.round(width * dpr); target.height = Math.round(h * dpr);
-    target.style.width = `${width}px`; target.style.height = `${h}px`;
-    const ctx = target.getContext('2d');
+    const [wide, high] = [Math.round(width * dpr), Math.round(h * dpr)], ctx = target.getContext('2d');
+    // A new size takes new memory for the canvas; the same size only clears it.
+    if (ctx && target.width === wide && target.height === high && typeof ctx.reset === 'function') ctx.reset();
+    else { target.width = wide; target.height = high; target.style.width = `${width}px`; target.style.height = `${h}px`; }
     if (ctx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, h); }
     return ctx;
   }
@@ -133,22 +141,23 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function drawData() {
     const next = nextFrame(); const header = setup(axis, HEADER_HEIGHT, sharp()); const ctx = setup(canvas, height, next.ratio);
     const style = getComputedStyle(root);
-    if (header) drawTicks(header, next, style);
+    if (header) drawTicks(header, next);
     scene.drawHeader(header, next);
     if (!ctx) {
       drawn = null; scene.drawnNothing();
       if (hoverOfFrame) dropHover();
       return;
     }
+    if (scene.ground) { ctx.fillStyle = color(scene.ground); ctx.fillRect(0, 0, width, height); }
     let changed = false;
     inPlot(ctx, next, () => { changed = scene.drawRows(ctx, next, style); });
     const last = drawn; drawn = next;
     scene.onFrame?.();
     if (hoverOfFrame && last && (changed || last.view[0] !== next.view[0] || last.view[1] !== next.view[1] || last.scroll !== next.scroll || last.plotWidth !== next.plotWidth || last.height !== next.height)) dropHover();
   }
-  function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame, style: CSSStyleDeclaration) {
+  function drawTicks(header: CanvasRenderingContext2D, next: TimelineFrame) {
     const { plotWidth } = next; const x = timelineX(next);
-    header.font = canvasFont(style);
+    header.font = font();
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     header.fillStyle = color('text-secondary'); header.textBaseline = 'middle';
     let previousEnd = gutter;
@@ -161,10 +170,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   /** Marks, the range band, then the selection outline, on a canvas above the data layer: the outline is never covered by a later mark. */
   function drawOverlay() {
+    const band = brushDraft ?? brush?.range;
+    overlay.hidden = !band && scene.marked?.() === false; if (overlay.hidden) return;
     const next = nextFrame(); const top = setup(overlay, height, next.ratio);
     if (!top) return;
     scene.drawMarks(top, next);
-    const band = brushDraft ?? brush?.range;
     if (band) inPlot(top, next, () => {
       const x = timelineX(next);
       paintRangeBand(top, color('chart-selection-outline'), x(Math.min(band[0], band[1])), x(Math.max(band[0], band[1])), height);
@@ -274,7 +284,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   window.addEventListener('blur', dropDrag);
   resize();
   return {
-    color, schedule, resize, setView, zoom, clearHover, dropDrag,
+    color, font, schedule, resize, setView, zoom, clearHover, dropDrag,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     /** Whether a drag is under way. */

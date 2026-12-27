@@ -75,11 +75,16 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       sheet.width = width; sheet.height = image.height;
     }
     const out = new Uint32Array(image.data.buffer), table = pixelColors(), size = width * lines.length;
-    for (let i = 0; i < size; i++) out[i] = table[itemAt(pixels, i)] ?? 0;
+    for (let i = 0; i < size; i++) out[i] = table[pixels[i] ?? 0] ?? 0;
     sheetContext.putImageData(image, 0, 0, 0, 0, width, lines.length);
     ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
     const left = Math.round(frame.gutter * frame.ratio);
-    for (const [i, line] of lines.entries()) ctx.drawImage(sheet, 0, i, width, 1, left, line.top, width, line.height);
+    // Lines that stand against each other go in one call: low rows have no gap between them.
+    for (let i = 0; i < lines.length;) {
+      const { top } = itemAt(lines, i); let next = i, bottom = top;
+      do { const line = itemAt(lines, next++); bottom = line.top + line.height; } while (lines[next]?.top === bottom);
+      ctx.drawImage(sheet, 0, i, width, next - i, left, top, width, bottom - top); i = next;
+    }
     ctx.restore();
   }
 
@@ -93,7 +98,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (let at = Math.floor((x + y) / HATCH) * HATCH; at < x + width + y + height; at += HATCH) { ctx.moveTo(at - y, y); ctx.lineTo(at - y - height, y + height); }
     ctx.stroke(); ctx.restore();
   }
-  function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
+  function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [];
     const span = (from: number, to: number) => { const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)); return right > left ? { left, right } : null; };
     for (const [from, to] of state.layout.loading) {
@@ -105,7 +110,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.failed, from: box.left, to: box.right });
       // A dashed frame: loading has none and missing data has lines across, so the three differ without their colours.
       // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-      ctx.save(); ctx.strokeStyle = host.color('border-strong'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(box.left + 0.5, 0.5, Math.max(0, box.right - box.left - 1), height - 1); ctx.restore();
+      ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(box.left + 0.5, 0.5, Math.max(0, box.right - box.left - 1), height - 1); ctx.restore();
     }
     for (const { from, to, rowIds } of state.data.gaps ?? []) {
       const box = span(from, to); if (!box) continue;
@@ -114,7 +119,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, box.left, y, box.right - box.left, high); }
     }
     return () => {
-      ctx.font = canvasFont(style); ctx.textBaseline = 'top';
+      ctx.font = host.font(); ctx.textBaseline = 'top';
       for (const { text, from, to } of words) {
         const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
         const at = (from + to - wide) / 2;
@@ -137,9 +142,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     if (rowNumbers?.rows !== state.layout.rows) rowNumbers = { rows: state.layout.rows, byId: new Map(state.layout.rows.map((row, i) => [row.id, i])) };
     return rowNumbers.byId.get(id);
   }
-  function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
-    const last = drawn, write = drawGround(ctx, frame, style);
+  function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
+    const last = drawn;
     drawNames(frame); drawGroups(ctx, frame);
+    const write = drawGround(ctx, frame);
     drawBars(ctx, frame); write();
     drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
     return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
@@ -154,18 +160,24 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
 
   // Names of the rows in sight, moved only when other rows come into it.
-  const labels: HTMLDivElement[] = []; let named = '';
+  const labels: HTMLDivElement[] = [], written: string[] = []; let named = '';
   let namedBy: TimelineState['nameOf'] | null = null;
   function drawNames({ scroll: top, height }: TimelineFrame) {
-    const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), from = Math.floor(top / high / every) * every, to = Math.min(state.layout.rows.length, Math.ceil((top + height) / high));
+    const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), size = Math.max(high, NAME_PITCH), from = Math.floor(top / high / every) * every;
+    // A name on rows lower than itself starts at its row; the last ones have no room under them.
+    const { length } = state.layout.rows, to = Math.min(length, Math.ceil((top + height) / high), size > high ? Math.floor(length - size / high) + 1 : length);
     const key = `${high}|${from}|${to}`; if (key === named && namedBy === state.nameOf) return;
     named = key; namedBy = state.nameOf;
-    const count = Math.max(0, Math.ceil((to - from) / every)), size = Math.max(high, NAME_PITCH);
-    while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); }
-    for (const [i, label] of labels.entries()) {
-      const row = from + i * every; label.hidden = i >= count; if (label.hidden) continue;
-      writeName(label, state.layout.rows[row]?.label ?? '', state.nameOf(row)); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${Math.max(0, row * high + (high - size) / 2)}px`;
+    const count = Math.max(0, Math.ceil((to - from) / every));
+    while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); written.push(''); }
+    // A row keeps its label while it is in sight, so a scroll writes only the rows that came in.
+    const used = new Set<number>();
+    for (let row = from; row < to; row += every) {
+      const at = row / every % labels.length, label = itemAt(labels, at), short = state.nameOf(row), name = state.layout.rows[row]?.label ?? '', mark = `${row}|${high}|${short}|${name}`; used.add(at);
+      label.hidden = false; if (written[at] === mark) continue;
+      written[at] = mark; writeName(label, name, short); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${row * high}px`;
     }
+    for (const [at, label] of labels.entries()) if (!used.has(at)) label.hidden = true;
   }
 
   const boxesOf = ({ chunk, bar, rows }: BarPlaces, frame: TimelineFrame): OverlayBox[] => rows.flatMap(row => {
@@ -180,7 +192,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const bars = findBars(layout, overlays.flatMap(overlay => overlay.kind === 'segments' ? overlay.segmentIds : []));
       marks = { overlays, layout, resolved: resolveOverlays(overlays, layout.rows, id => bars.get(id)) };
     }
-    drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: canvasFont(getComputedStyle(root)) });
+    drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: host.font() });
   }
   function outline(ctx: CanvasRenderingContext2D, frame: TimelineFrame, bar: BarPlaces, token: ThemeColorToken, width: number, dash: number[]) {
     ctx.strokeStyle = host.color(token); ctx.lineWidth = width; ctx.setLineDash(dash);
@@ -243,10 +255,10 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
 
   const host = createTimelineHost(elements, {
-    gutter: NAME_GUTTER, analysis: { onRange: range => { state.onRange(range); }, resizeRows }, coarse: () => rowHeight() < LEAST_HAND_ROW,
+    gutter: NAME_GUTTER, ground: 'surface-card', analysis: { onRange: range => { state.onRange(range); }, resizeRows }, coarse: () => rowHeight() < LEAST_HAND_ROW,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; },
-    drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt,
+    drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => { focus = null; const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });

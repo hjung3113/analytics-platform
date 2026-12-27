@@ -118,7 +118,7 @@ export function Timeline(props: TimelineProps) {
     if (!root.current || !scroll.current || !canvas.current || !overlay.current || !axis.current || !spacer.current || !tooltip.current) return;
     try {
       if (typeof ResizeObserver === 'undefined') throw new Error('ResizeObserver is missing');
-      for (const target of [axis.current, canvas.current, overlay.current]) if (!target.getContext('2d')) throw new Error('Canvas 2d context is missing');
+      for (const target of [axis.current, canvas.current, overlay.current]) if (!target.getContext('2d', { alpha: target !== canvas.current })) throw new Error('Canvas 2d context is missing');
       engine.current = createTimelineRenderer({ root: root.current, scroll: scroll.current, canvas: canvas.current, overlay: overlay.current, axis: axis.current, spacer: spacer.current, tooltip: tooltip.current }, state, view);
     } catch (cause) {
       reportChartUnavailable(cause);
@@ -189,7 +189,7 @@ export function Timeline(props: TimelineProps) {
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
       {paint.palette.map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><StateSwatch kind="rect" colorToken={colorToken} />{label}</span>)}
       {Boolean(data.gaps?.length) && <span className={CHART_LEGEND_ITEM}><span aria-hidden className="surface-hatched size-3" />{m('chartNoData')}</span>}
-      {layout.failed.length > 0 && <span className={CHART_LEGEND_ITEM}><span aria-hidden className="size-3 border border-dashed border-border-strong bg-surface-sunken" />{m('timelineFailed')}</span>}
+      {layout.failed.length > 0 && <span className={CHART_LEGEND_ITEM}><span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />{m('timelineFailed')}</span>}
     </div>
     <p id={helpId} className="sr-only">{m('timelineHelp')}</p>
     {unavailable ? <ChartUnavailable /> : <div className="scrollbar-panel overflow-x-auto">

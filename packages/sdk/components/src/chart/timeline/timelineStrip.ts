@@ -1,6 +1,6 @@
 import { itemAt } from '../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../chartMarks';
-import { barsInRow, type TimelineLayout } from './timelineLayout';
+import type { TimelineLayout } from './timelineLayout';
 import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 
 /** Rows go down to this height, and an overlapped bar gets a line of its own while the line is at least this high. */
@@ -28,10 +28,10 @@ function takeLines(bars: RowBars) {
   let first = 0; let until = -Infinity;
   const close = (last: number) => { lines.fill(Math.min(255, Math.max(1, free.length)), first, last); };
   for (let i = 0; i < count; i++) {
-    const from = itemAt(start, i);
+    const from = start[i] ?? 0, to = end[i] ?? 0;
     if (from >= until) { close(i); first = i; free.length = 0; }
-    let at = free.findIndex(time => time <= from); if (at < 0) at = free.length;
-    free[at] = itemAt(end, i); line[i] = Math.min(254, at); until = Math.max(until, itemAt(end, i));
+    let at = 0; while (at < free.length && itemAt(free, at) > from) at++;
+    free[at] = to; line[i] = Math.min(254, at); if (to > until) until = to;
   }
   close(count);
 }
@@ -40,15 +40,19 @@ function takeLines(bars: RowBars) {
 export function rowBars(layout: TimelineLayout, row: number): RowBars {
   let rows = rowsOf.get(layout); if (!rows) rowsOf.set(layout, rows = []);
   const kept = rows[row]; if (kept) return kept;
-  const numbers = new Map(layout.chunks.map(({ chunk }, i) => [chunk, i]));
-  const chunk: number[] = [], bar: number[] = [];
-  barsInRow(layout, row, -Infinity, Infinity, (part, i) => { chunk.push(numbers.get(part) ?? 0); bar.push(i); });
-  const count = bar.length;
-  const bars: RowBars = { count, start: new Float64Array(count), end: new Float64Array(count), latest: new Float64Array(count), chunk: Uint16Array.from(chunk), bar: Uint32Array.from(bar), line: new Uint8Array(count), lines: new Uint8Array(count) };
-  for (let i = 0, max = -Infinity; i < count; i++) {
-    const part = itemAt(layout.chunks, itemAt(bars.chunk, i)).chunk, at = itemAt(bars.bar, i);
-    bars.start[i] = itemAt(part.start, at); bars.end[i] = itemAt(part.end, at); bars.latest[i] = max = Math.max(max, itemAt(part.end, at));
+  // Made while the rows scroll into sight, so in one pass over arrays of the full size.
+  let room = 0; for (const { index } of layout.chunks) room += itemAt(index.from, row + 1) - itemAt(index.from, row);
+  const start = new Float64Array(room), end = new Float64Array(room), latest = new Float64Array(room), chunk = new Uint16Array(room), bar = new Uint32Array(room);
+  let count = 0, max = -Infinity;
+  for (const [number, { chunk: part, index, elsewhere }] of layout.chunks.entries()) {
+    const { carried, start: starts, end: ends } = part;
+    for (let i = itemAt(index.from, row), last = itemAt(index.from, row + 1); i < last; i++) {
+      const at = index.bar[i] ?? 0; if (at < carried && elsewhere.has(at)) continue;
+      const until = ends[at] ?? 0; if (until > max) max = until;
+      start[count] = starts[at] ?? 0; end[count] = until; latest[count] = max; chunk[count] = number; bar[count++] = at;
+    }
   }
+  const bars: RowBars = { count, start, end, latest, chunk, bar, line: new Uint8Array(count), lines: new Uint8Array(count) };
   takeLines(bars);
   return rows[row] = bars;
 }
@@ -91,18 +95,30 @@ export function drawStrip(layout: TimelineLayout, paint: TimelinePaint, frame: S
     pixels.fill(0, at, at + width); lines.push({ row, ...lineBox(frame, row, line, count) });
     return at;
   };
+  // The whole time over all rows walks every bar of the query, so this loop reads the arrays bare and does what `barSpan` does in place.
+  const [viewFrom, viewTo] = frame.view, { dpr } = frame, scale = width / (viewTo - viewFrom), least = Math.round(1.5 * dpr);
   for (let row = first; row < last; row++) {
-    const bars = rowBars(layout, row), whole = add(row, 0, 1); let split: Map<number, number> | null = null;
-    for (let i = firstAt(bars, frame.view[0]); i < bars.count; i++) {
-      const start = itemAt(bars.start, i); if (start > frame.view[1]) break;
-      const end = itemAt(bars.end, i); if (end < frame.view[0]) continue;
-      const count = itemAt(bars.lines, i); let line = whole;
-      if (isSplit(frame.rowHeight, count)) {
-        const key = count * 256 + itemAt(bars.line, i); split ??= new Map();
-        line = split.get(key) ?? add(row, itemAt(bars.line, i), count); split.set(key, line);
+    const bars = rowBars(layout, row), whole = add(row, 0, 1), splits = frame.rowHeight >= 2 * LEAST_LINE; let split: Map<number, number> | null = null;
+    const { count, start: starts, end: ends, chunk: chunks, bar: numbers, lines: shares } = bars;
+    let color: Uint8Array | undefined, chunkOfColor = -1;
+    // The px the bar before this one covered on the whole row, and its value: another bar inside them that is not above it changes nothing.
+    let lastFrom = 0, lastTo = 0, lastValue = 0;
+    for (let i = firstAt(bars, viewFrom); i < count; i++) {
+      const start = starts[i] ?? 0; if (start > viewTo) break;
+      const end = ends[i] ?? 0; if (end < viewFrom) continue;
+      const chunk = chunks[i] ?? 0; if (chunk !== chunkOfColor) { color = colors[chunk]; chunkOfColor = chunk; }
+      const value = (color ? color[numbers[i] ?? 0] ?? 0 : 0) + 1;
+      const from = Math.round((start - viewFrom) * scale), length = Math.round((end - viewFrom) * scale) - from;
+      const to = Math.min(width, from + (length <= least ? least : Math.max(least, length - pieceGapTrim(length / dpr) * dpr))), left = Math.max(0, from);
+      let line = whole;
+      if (splits && isSplit(frame.rowHeight, shares[i] ?? 1)) {
+        const share = shares[i] ?? 1, key = share * 256 + itemAt(bars.line, i); split ??= new Map();
+        line = split.get(key) ?? add(row, itemAt(bars.line, i), share); split.set(key, line);
+      } else {
+        if (value <= lastValue && left >= lastFrom && to <= lastTo) continue;
+        lastFrom = left; lastTo = to; lastValue = value;
       }
-      const { from, to } = barSpan(frame, start, end), color = colors[itemAt(bars.chunk, i)], value = (color ? itemAt(color, itemAt(bars.bar, i)) : 0) + 1;
-      for (let x = line + Math.max(0, from), stop = line + Math.min(width, to); x < stop; x++) if (itemAt(pixels, x) < value) pixels[x] = value;
+      for (let x = line + left, stop = line + to; x < stop; x++) if ((pixels[x] ?? 0) < value) pixels[x] = value;
     }
   }
   return { width, lines, pixels };
