@@ -11,8 +11,8 @@ export const SPLIT_CARD = 'min-w-0 rounded-lg border border-border-pane bg-surfa
 /** Space around and between the two cards, px: `p-2` and `gap-2` of `SPLIT_AREA`. */
 const GAP = 8;
 export const SPLIT_AREA = 'flex gap-2 bg-surface-pane-floor p-2';
-/** The handle between two screens, in the colour of their border: the default one has nearly the floor's colour. */
-export const SPLIT_GRIP = 'bg-border-pane';
+/** The handle between two screens. It is a control, so it needs 3:1 on the floor, which `border-pane` and the default colour do not reach. */
+export const SPLIT_GRIP = 'bg-border-control';
 /** One of two cards that stand over each other; the caller sets `--stacked-min-height` (`STACKED_PANE_MIN_HEIGHT`). */
 export const STACKED_CARD = 'h-[calc(50%-0.75rem)] min-h-(--stacked-min-height) shrink-0';
 
