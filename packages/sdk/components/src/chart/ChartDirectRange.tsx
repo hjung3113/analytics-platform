@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import type { ECharts } from 'echarts/core';
 import { useMessages } from '@ap/kernel';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { changeRange, RANGE_RELEASE, settleRange, springRange, type RangeGrip, type RangeIndices } from './directRange';
 import type { Selection } from './useChartRange';
 
@@ -69,7 +69,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange,
   brushing: boolean;
   onSettle?: (range: Selection | null, by: 'pointer' | 'key') => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const [host, setHost] = useState<HTMLElement | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const live = useRef({ categories, value, onChange, onSettle });

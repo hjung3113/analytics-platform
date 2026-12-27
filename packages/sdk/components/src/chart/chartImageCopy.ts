@@ -1,7 +1,7 @@
 import type { ECharts } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import { readColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { downloadBlob } from '../table/download';
 import { chartAxisTextStyle, rowAxisFont } from './chartMarks';
 import { wrapText } from './chartTextFit';
@@ -36,10 +36,10 @@ const IMAGE_COPY_KEY = {
   copied: 'chartImageCopied',
   downloaded: 'chartImageDownloaded',
   failed: 'chartImageFailed',
-} as const satisfies Record<ImageCopyOutcome, keyof typeof COMPONENTS_MESSAGES>;
+} as const satisfies Record<ImageCopyOutcome, keyof typeof CHART_MESSAGES>;
 
 export function imageCopyText(outcome: ImageCopyOutcome, lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
+  return formatText(CHART_MESSAGES[IMAGE_COPY_KEY[outcome]], lang);
 }
 
 const blobToDataUrl = (blob: Blob) => new Promise<string>((resolve, reject) => {
@@ -53,7 +53,7 @@ const PRINT_GUARD_MS = 60_000;
 let printBusyUntil = 0;
 
 export function imagePrintFailedText(lang: Lang): string {
-  return formatText(COMPONENTS_MESSAGES.chartPrintFailed, lang);
+  return formatText(CHART_MESSAGES.chartPrintFailed, lang);
 }
 
 /**

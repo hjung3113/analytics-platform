@@ -1,6 +1,6 @@
 import { memo, useMemo } from 'react';
 import { useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { ChartRow } from './analysisChartData';
 import { useSameValue } from './chartDrawing';
 import type { HeatmapSpec } from './heatmapOption';
@@ -35,7 +35,7 @@ const NameGroup = memo(function NameGroup({ names, axis, heading, missing, colum
  * so it is not selected, counted or exported. Mount it only in an open table, after the cells' row group.
  */
 export function HeatmapEmptyNames({ spec, rows, columnCount }: { spec: HeatmapSpec; rows: readonly ChartRow[]; columnCount: number }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const columns = useNamesWithoutCell(spec.xLabels, rows, 'x');
   const rowNames = useNamesWithoutCell(spec.yLabels, rows, 'y');
   const shared = { missing: m('chartNoData'), columnCount };

@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { ChartSeries } from './AnalysisChartFrame';
 
 /** Why a slot of a chart holds no reading: its value is null, or no record was given for it. */
@@ -7,7 +7,7 @@ export type AbsentState = 'null' | 'none';
 /** The one classification of a chart slot `(series, x)`. */
 export type SlotState = 'finite' | 'null' | 'none' | 'not-applicable' | 'no-share';
 
-export const absentLabel = (state: AbsentState, lang: Lang) => formatText(COMPONENTS_MESSAGES[state === 'null' ? 'chartNotMeasured' : 'chartNoData'], lang);
+export const absentLabel = (state: AbsentState, lang: Lang) => formatText(CHART_MESSAGES[state === 'null' ? 'chartNotMeasured' : 'chartNoData'], lang);
 /** The absent states among the slots that a chart draws, in the order of their keys. A slot without a record is `undefined`. */
 export function absentStates(slots: Iterable<number | null | undefined>): AbsentState[] {
   let isNull = false;
@@ -68,7 +68,7 @@ export function classifySlot(
 /** The word for a non-finite slot state in tables and tooltips. */
 export function slotAbsentText(state: Exclude<SlotState, 'finite'>, lang: Lang): string {
   switch (state) {
-    case 'not-applicable': return formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
+    case 'not-applicable': return formatText(CHART_MESSAGES.chartNotApplicable, lang);
     case 'no-share': return '—';
     case 'none': return absentLabel('none', lang);
     case 'null': return absentLabel('null', lang);
