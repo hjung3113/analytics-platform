@@ -869,8 +869,8 @@ Both commands require a UUIDv4 `Idempotency-Key`, use the mutation rate tier,
 and return HTTP 200 with the existing detail-or-summary write-response matrix.
 Route, method, subject and parsed input distinguish intents. A replay checks `voc.triage` and
 both archive guards again and answers with the detail or summary built under current access. The stored
-receipt is the first answer without `screen_context`, the shape the previous release replays (#4694); an
-answer over 16 KiB is not stored, so its retry returns `conflict.idempotency_key_reuse`.
+receipt is the first answer without `screen_context`, the shape the previous release replays (#4694). When
+that receipt is over 16 KiB, its body is not stored and a retry returns `conflict.idempotency_key_reuse`.
 
 Both check workspace ownership and deny-first `voc.triage` inside the transaction.
 An Admin explicit deny returns `permission.denied`; Developer missing, expired or
