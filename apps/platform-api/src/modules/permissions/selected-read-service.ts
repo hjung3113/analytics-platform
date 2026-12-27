@@ -1,8 +1,9 @@
 import { overlappingDenies } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
-import { requestScope, requestedScopeFields, grantedScopeFields, scopeFields, findCoveringSiteGrant, inScopeCatalog } from './site-scope-policy.js';
+import { requestScope, requestedScopeFields, grantedScopeFields, scopeFields, findCoveringSiteGrant, validateSiteScope } from './site-scope-policy.js';
 import {
   CAPABILITY_LABELS,
+  type CapabilityName,
   type PermissionRequestAdminDetail,
   type PermissionRequestOwnerDetail,
   type PermissionRiskIndicator,
@@ -142,6 +143,24 @@ export function createSelectedReadService(deps: {
     };
   }
 
+  function isValidSiteRequest(cap: CapabilityName, row: RequestRow): boolean {
+    try {
+      validateSiteScope(
+        cap,
+        requestScope(row),
+        row.requestedManagedSystemId,
+        row.requestedObjectType,
+        row.requestedObjectId,
+        deps.scopeCatalog,
+        'requested_',
+        capabilities,
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   async function ownerDetail(
     actor: ActorContext,
     id: string,
@@ -169,21 +188,27 @@ export function createSelectedReadService(deps: {
           });
         }
         const cap = capability(row);
-        const editable_scope_candidates = row.requestedScopeKind !== 'managed_system'
-          ? (inScopeCatalog(requestScope(row), deps.scopeCatalog) ? [{ managed_system_id: null, ...scopeFields(requestScope(row)) }] : [])
-          : await supportedScopeCandidates(
-          tx,
-          actor.workspace_id,
-          cap,
-          capabilities,
-        );
+        const isSiteRoomRequest = row.requestedScopeKind !== 'managed_system';
+        const isSiteRoomCap = capabilities.meta(cap).grantScope === 'site_room';
+        const unitMatches = isSiteRoomRequest === isSiteRoomCap;
+        const editable_scope_candidates = !unitMatches
+          ? []
+          : isSiteRoomRequest
+            ? (isValidSiteRequest(cap, row) ? [{ managed_system_id: null, ...scopeFields(requestScope(row)) }] : [])
+            : await supportedScopeCandidates(
+                tx,
+                actor.workspace_id,
+                cap,
+                capabilities,
+              );
         return permissionRequestOwnerDetailSchema.parse({
           ...(await common(tx, actor, row)),
           latest_admin_question,
           latest_admin_decision,
           editable_scope_candidates,
-          allowed_actions:
-            row.status === 'pending'
+          allowed_actions: !unitMatches
+            ? (open ? ['withdraw'] : [])
+            : row.status === 'pending'
               ? ['edit', 'withdraw']
               : row.status === 'needs_more_info'
                 ? ['supplement', 'withdraw']
@@ -244,11 +269,21 @@ export function createSelectedReadService(deps: {
         };
         if (row.requestedScopeKind !== 'managed_system') {
           const target = requestScope(row);
-          const known = inScopeCatalog(target, deps.scopeCatalog);
-          const covering = known ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities, cap) : undefined;
+          const validTarget = isValidSiteRequest(cap, row);
           const matching_denies = cap === 'scope.read'
             ? []
             : await overlappingDenies(tx, actor.workspace_id, requester.id, cap, null);
+          const roleAllowed = !capabilities.excludesRole(cap, requester.role_level)
+            && (!isCapability(cap) || roleLevelMayHold(cap, requester.role_level));
+          // The same conditions `grantedRooms` judges with: unit and catalog, current Role Level, explicit deny, active grant.
+          const covering = validTarget && roleAllowed && matching_denies.length === 0
+            ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities, cap)
+            : undefined;
+          const decision = matching_denies.length > 0
+            ? ({ allow: false, reason: 'explicit_deny', requestable: null } as const)
+            : covering
+              ? ({ allow: true, via: 'direct_grant', grant_id: covering.id } as const)
+              : ({ allow: false, reason: 'no_grant', requestable: null } as const);
           const risk_indicators: PermissionRiskIndicator[] = [];
           if (capabilities.meta(cap).sensitive)
             risk_indicators.push({ code: 'sensitive_capability', evidence: { capability: cap } });
@@ -263,14 +298,12 @@ export function createSelectedReadService(deps: {
           const policy = await getResolvedWorkspaceSettings(tx, actor.workspace_id);
           const is_requester = actor.actor_id === requester.id;
           const open = row.status === 'pending' || row.status === 'needs_more_info';
-          const roleAllowed = !capabilities.excludesRole(cap, requester.role_level)
-            && (!isCapability(cap) || roleLevelMayHold(cap, requester.role_level));
-          const canApprove = known && roleAllowed && matching_denies.length === 0
+          const canApprove = validTarget && roleAllowed && matching_denies.length === 0
             && !(is_requester && policy.permission_self_approval === 'forbidden');
           return permissionRequestAdminDetailSchema.parse({
             ...(await common(tx, actor, row)), requester,
             effective_access: {
-              decision: covering ? { allow: true, via: 'direct_grant', grant_id: covering.id } : { allow: false, reason: 'no_grant', requestable: null },
+              decision,
               scope: { kind: 'scoped', managed_system_ids: [] },
               ...scopeFields(target),
               expires_at: covering?.expiresAt?.toISOString() ?? null, granted_managed_system_id: null,
@@ -278,7 +311,7 @@ export function createSelectedReadService(deps: {
             },
             administrative_authority: { capability: 'workspace.admin', allowed: true, is_requester,
               permission_self_approval: policy.permission_self_approval, self_approval_required: is_requester && policy.permission_self_approval === 'allowed' },
-            approval_scope_candidates: known ? [{ managed_system_id: null, ...scopeFields(target) }] : [],
+            approval_scope_candidates: validTarget ? [{ managed_system_id: null, ...scopeFields(target) }] : [],
             matching_denies, risk_indicators,
             allowed_actions: open ? [...(canApprove ? ['approve'] : []), 'reject', 'need_more_info'] : [],
           });
@@ -359,6 +392,7 @@ export function createSelectedReadService(deps: {
         const canApprove =
           approval_scope_candidates.length > 0 && matching_denies.length === 0 &&
           !(is_requester && policy.permission_self_approval === 'forbidden');
+        const canDeny = capabilities.meta(cap).grantScope !== 'site_room';
         return permissionRequestAdminDetailSchema.parse({
           ...(await common(tx, actor, row)),
           requester,
@@ -379,7 +413,7 @@ export function createSelectedReadService(deps: {
           matching_denies,
           risk_indicators,
           allowed_actions: open
-            ? [...(canApprove ? ['approve'] : []), 'reject', 'need_more_info', 'deny']
+            ? [...(canApprove ? ['approve'] : []), 'reject', 'need_more_info', ...(canDeny ? ['deny'] : [])]
             : [],
         });
       },

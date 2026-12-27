@@ -123,4 +123,53 @@ describe('site_room grantScope meta and boot validation (#4873)', () => {
     );
     expect(rooms).toEqual([]);
   });
+
+  it('evaluates the expiry cutoff after actor and deny waits, right before reading grants', async () => {
+    const order: string[] = [];
+    let selectCount = 0;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => {
+            selectCount += 1;
+            const step = selectCount;
+            if (step === 1) {
+              return {
+                limit: async () => {
+                  order.push('actor');
+                  return [{ id: '00000000-0000-0000-0000-000000000002', role_level: 'developer', actor_type: 'internal_member' }];
+                },
+              };
+            }
+            if (step === 2) {
+              return {
+                limit: async () => {
+                  order.push('deny');
+                  return [];
+                },
+              };
+            }
+            order.push('grants');
+            return Promise.resolve([]);
+          },
+        }),
+      }),
+    };
+    const registry = createCapabilityRegistry([{ id: EDIT, grantScope: 'site_room' }]);
+    const rooms = await resolveGrantedRooms(
+      fakeDb as never,
+      { actor_id: '00000000-0000-0000-0000-000000000002', workspace_id: '00000000-0000-0000-0000-000000000001', role_level: 'developer' },
+      EDIT,
+      {
+        catalog,
+        capabilities: registry,
+        now: () => {
+          order.push('cutoff');
+          return new Date('2026-12-27T00:00:00Z');
+        },
+      },
+    );
+    expect(rooms).toEqual([]);
+    expect(order).toEqual(['actor', 'deny', 'cutoff', 'grants']);
+  });
 });

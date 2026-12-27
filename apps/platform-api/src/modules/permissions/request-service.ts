@@ -294,8 +294,10 @@ export function createRequestService(deps: RequestServiceDeps) {
 
     return await db.transaction(async (tx) => {
       await lockRecoveryCommand(tx, actor.workspace_id);
-      await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
-      const run = async () => ({ status: 201, body: await insertRequest(tx, actor, body, capability, capabilities) });
+      const locked = await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
+      if (!locked) throw new HttpError('not_found.record', 'requester not found');
+      const currentActor: ActorContext = { ...actor, role_level: locked.role_level };
+      const run = async () => ({ status: 201, body: await insertRequest(tx, currentActor, body, capability, capabilities) });
 
       return options.idempotencyKey
         ? idempotencyService.runIdempotent(
@@ -331,8 +333,10 @@ export function createRequestService(deps: RequestServiceDeps) {
     const requestHash = hashRequestBody({ action: 'create_batch', ...body });
     return await db.transaction(async (tx) => {
       await lockRecoveryCommand(tx, actor.workspace_id);
-      await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
-      await validateGroupBatch(tx, actor, checkService, { id: body.permission_group_id,
+      const locked = await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
+      if (!locked) throw new HttpError('not_found.record', 'requester not found');
+      const currentActor: ActorContext = { ...actor, role_level: locked.role_level };
+      await validateGroupBatch(tx, currentActor, checkService, { id: body.permission_group_id,
         capabilities: body.items.map((item) => item.requested_capability), purpose: 'request' });
       const run = async () => {
         const batchId = randomUUID();
@@ -341,7 +345,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           const { items: _items, ...shared } = body;
           const row: CreatePermissionRequestBody = { ...shared, ...item };
           try {
-            items.push(await insertRequest(tx, actor, row, item.requested_capability as CapabilityName, capabilities, batchId, index === 0));
+            items.push(await insertRequest(tx, currentActor, row, item.requested_capability as CapabilityName, capabilities, batchId, index === 0));
           } catch (error) {
             if (error instanceof HttpError) throw new HttpError(error.code, `row ${index + 1}: ${error.message}`, batchItemDetail(error.detail, index));
             throw error;
@@ -376,7 +380,9 @@ export function createRequestService(deps: RequestServiceDeps) {
 
     const execute = async (tx: Tx) => {
       await lockRecoveryCommand(tx, actor.workspace_id);
-      await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
+      const locked = await lockWorkspaceActor(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id });
+      if (!locked) throw new HttpError('not_found.record', 'permission request not found');
+      const currentActor: ActorContext = { ...actor, role_level: locked.role_level };
       // Owner authorization precedes replay, including Admin callers.
       const owned = await tx
         .select({ id: permissionRequests.id })
@@ -468,7 +474,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           requestedManagedSystemId,
           requestedObjectType,
           requestedObjectId,
-          { recipientRole: actor.role_level, scope, scopeCatalog: deps.scopeCatalog, capabilities },
+          { recipientRole: currentActor.role_level, scope, scopeCatalog: deps.scopeCatalog, capabilities },
         );
         validateRequestExpiration(requestedExpiration);
 
@@ -481,7 +487,7 @@ export function createRequestService(deps: RequestServiceDeps) {
           const decision = scope.kind !== 'managed_system'
             ? { allow: Boolean(await findCoveringSiteGrant(tx, actor.workspace_id, actor.actor_id, scope, capabilities, capability)) }
             : await checkService.checkCapability(
-            actor,
+            currentActor,
             capability,
             {
               workspace_id: actor.workspace_id,
@@ -625,13 +631,14 @@ export function createRequestService(deps: RequestServiceDeps) {
     return db.transaction(async (tx) => {
       await lockRecoveryCommand(tx, actor.workspace_id);
       const locked = await lockRequestBatch(tx, actor, batchId, { ownerOnly: true });
+      const currentActor: ActorContext = locked.requester ? { ...actor, role_level: locked.requester.role_level } : actor;
       const run = async () => {
         const rows = locked.rows.filter((row) => row.status === 'needs_more_info');
         assertBatchRevisions(rows, body.expected_revisions);
         const items = [];
         for (const row of rows) {
           try {
-            const result = await submitMoreInfoRequest(actor, row.id, { expected_revision: row.revision, reason: body.note }, {}, 'submit_more_info', { tx });
+            const result = await submitMoreInfoRequest(currentActor, row.id, { expected_revision: row.revision, reason: body.note }, {}, 'submit_more_info', { tx });
             items.push({ id: result.body.id, status: result.body.status, revision: result.body.revision });
           } catch (error) {
             if (error instanceof HttpError) throw new HttpError(error.code, error.message, { ...error.detail, request_id: row.id });

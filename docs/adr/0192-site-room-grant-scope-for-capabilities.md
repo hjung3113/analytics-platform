@@ -16,7 +16,7 @@
 1. **부여 단위는 레지스트리 메타다.** 플랫폼(`grantScopeFor`)과 선언(`capabilities` 행) 모두 `grantScope: 'workspace' | 'site_room'`을 가진다(기본 `workspace`, `scope.read`는 `site_room`). 부여 단위를 묻는 코드는 `scope.read` 이름 비교 대신 이 메타를 묻는다.
 2. **단위를 섞지 않는다.** `site_room` 권한은 `site`·`site_room` 부여만 받고 workspace·Managed System 부여는 거절한다. `workspace` 권한은 서버에서 `site`·`site_room` 부여를 거절한다(DB CHECK는 `ext.` 접두어만 보므로 서버 검증이 경계다).
 3. **메뉴를 열지 못하고 Admin 우회가 없다.** 메뉴 권한 행이 `site_room` 권한을 가리키거나, `site_room` 선언에 `adminModuleBypass`가 `none`이 아니면 기동 실패다. `checkCapability`와 세션 권한 목록은 예전 workspace 부여 행이 남아 있어도 `site_room` 권한을 허용하지 않는다.
-4. **공정 판정 함수 `grantedRooms(actor, capability, { tx })`를 둔다.** `ScopeGrant` 모양으로 답하며 순서는 «토큰 규칙(`tokenDenial`) → 현재 Role Level → 권한 전체 명시 거부 → 유효한 부여 → 카탈로그에 있는 공정»이다. `readActiveSiteScopeGrants`와 `grantedRoomsBySite`를 공유하고, 주어진 `tx`에서 읽어 커밋 직전 재판정에 쓸 수 있다. `workspace` 권한을 묻으면 예외를 던진다.
+4. **공정 판정 함수 `grantedRooms(actor, capability, { tx })`를 둔다.** `ScopeGrant` 모양으로 답하며 순서는 «토큰 규칙(`tokenDenial`) → 현재 Role Level → 권한 전체 명시 거부 → 유효한 부여 → 카탈로그에 있는 공정»이다. 현재 Role Level은 `ActorContext`가 아니라 같은 핸들(`tx`가 있으면 그 트랜잭션)의 DB(`actor-lookup.ts`)에서 읽고 없는 Actor는 빈 결과를 받는다. 만료 기준 시각은 Actor·거부 조회를 마친 뒤 부여를 읽기 직전에 잡는다. 역할 변경과 쓰기를 직렬화해야 하는 호출자는 같은 `tx`에서 Actor 잠금(`lockWorkspaceActor`)을 먼저 잡는다. `readActiveSiteScopeGrants`와 `grantedRoomsBySite`를 공유하며 `workspace` 권한을 묻으면 예외를 던진다.
 5. **토큰 전용(`tokenOnly`) 규칙을 공유한다.** 플랫폼 권한의 `CAPABILITY_META.tokenOnly`와 `tokenDenial`이 이미 있으므로 `grantedRooms`도 같은 `tokenDenial`을 탄다. 선언 묶음은 기존처럼 `tokenOnly`를 거부한다.
 6. **명시 거부와 부서 규칙.** 공정 신청에서는 명시 거부(`deny`)를 막고 반려(`reject`)만 받는다(권한 전체 거부가 써지는 것을 방지). 부서 규칙은 첫 버전에서 `scope.read` 외의 `site_room` 권한이 든 그룹을 거절한다.
 7. **Site 전체 부여는 나중에 추가되는 공정도 포함한다.** 읽기 권한보다 수정 권한에서 영향이 크므로, 확신이 없으면 Site 전체 대신 개별 공정을 부여한다.
@@ -35,5 +35,5 @@
 
 ## 결과
 
-- `scope.read`의 뜻과 기존 시험은 그대로 유지되고, 마이그레이션 `0184` 뒤 이전 서버로 되돌려도 새 `ext.` 공정 행은 아무 권한도 주지 않고 목록·상세가 깨지지 않는다.
-- 권한 신청·부여 화면이 `site_room` 선언 권한에 Site·공정 입력을 여는 작업은 후속 화면 작업으로 이어진다.
+- `scope.read`의 뜻과 기존 시험은 그대로 유지된다. 마이그레이션 `0184` 뒤 이전 서버로 되돌리는 일은 이전 묶음에 그 이름이 없을 때 안전하다. 이전 묶음이 같은 이름을 `workspace`로 선언하면 이전 서버가 열린 Site·공정 신청을 승인 가능으로 보이거나 권한 전체 명시 거부를 저장할 수 있으므로, 현재 서버에서 해당 열린 Site·공정 신청을 먼저 닫은 뒤 되돌린다.
+- 권한 신청·부여 화면은 `site_room` 선언 권한에도 Site·공정 입력을 열어 `scope.read`와 같은 흐름으로 신청·승인·직접 부여할 수 있다.

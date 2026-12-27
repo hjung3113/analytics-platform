@@ -653,14 +653,7 @@ catalog in #1844d; no catalog means every site/room write fails closed with
 `422 validation.failed`, message `scope catalog is not configured` and the kind
 field path. Existing Managed System flows do not depend on this catalog.
 
-Only `scope.read` accepts `site` and `site_room`; it never accepts
-`managed_system`. Every other capability retains `managed_system`. Input fields
-are optional without schema defaults; services resolve omitted kind to
-`managed_system`. Managed System payloads keep their existing keys and values.
-Site/room responses add scope fields and retain the nullable Managed System field.
-Site scope includes future rooms added to that site's catalog. Site/room writes
-reject Managed System or object authorization fields and unknown catalog values
-with `validation.failed` and the relevant field path.
+`scope.read` and declared capabilities with `grantScope: 'site_room'` ([ADR-0192](../../../adr/0192-site-room-grant-scope-for-capabilities.md), [05-permission-policy.md](../05-permission-policy.md#declared-capabilities-adr-0157-1902)) accept `site` and `site_room` and never accept `managed_system`. Every `workspace`-scoped capability retains `managed_system` and rejects `site` and `site_room`. Input fields are optional without schema defaults; services resolve omitted kind to `managed_system`. Managed System payloads keep their existing keys and values. Site/room responses add scope fields and retain the nullable Managed System field. Site scope includes future rooms added to that site's catalog. Site/room writes reject Managed System or object authorization fields and unknown catalog values with `validation.failed` and the relevant field path.
 
 ### Request and decision fields
 
@@ -688,17 +681,27 @@ Omitted values retain the requested target. A site request may narrow to a room
 in the same site; changing site, changing a requested room or widening a room to
 a site is refused. Approval validates both the requested and resulting targets
 against the current catalog. Success adds both requested and granted scope fields.
-Rejection and needs-more-info retain the requested fields. Explicit deny for
-`scope.read` is `validation.failed`; selected review never offers that action.
-Selected admin `effective_access` adds `scope_kind`, `scope_site`, `scope_room`
-and, when held, `granted_scope_*`. Its legacy Managed System `scope` is always
+Rejection and needs-more-info retain the requested fields. Explicit deny is
+`validation.failed` for `scope.read`, any `site`/`site_room` request, and any
+`site_room` capability (even on an older `managed_system` request); selected
+review never offers `deny` in those cases. When a request's scope kind does not
+match the capability's current `grantScope` (in either direction), selected
+review offers no approval, edit or supplement candidate and no `deny`; an admin
+can still reject it and the owner withdraw it. Selected admin `effective_access`
+for a site/room request reflects the authoritative room judgment (current Role
+Level, capability-wide explicit deny as `explicit_deny`, current `grantScope`,
+active grant) and adds `scope_kind`, `scope_site`, `scope_room` and, when held,
+`granted_scope_*`. Its legacy Managed System `scope` is always
 `{ kind: "scoped", managed_system_ids: [] }` for these targets, never `kind: "all"`.
 Keeping the existing union avoids forcing screen consumers to adapt in this API node. A site request is never a workspace-scope risk.
 
 ### Candidate read
 
-`GET /permission-requests/scope-candidates` requires a valid workspace-member
-session and returns the caller's coverage, never another actor's grants:
+`GET /permission-requests/scope-candidates` (optional query `?capability=<name>`,
+default `scope.read`) requires a valid workspace-member session and returns the
+caller's coverage for that registered `site_room` capability, never another
+actor's grants. An unknown `capability` returns `422 validation.unknown_capability`;
+a non-`site_room` capability returns `422 validation.failed` at `capability`:
 
 ```json
 {
@@ -737,9 +740,11 @@ for Site and room grants. For example:
 ```
 
 The response retains the existing grant item fields and adds `scope_kind`,
-`scope_site`, `scope_room`. Grant options add a `scope.read` candidate with
-`scope_kinds: ["site", "site_room"]`, `managed_system_id: null`,
-`governance_required: false`, `preflight: { "state": "available" }`.
+`scope_site`, `scope_room`. Grant options add a candidate with
+`scope_kinds: ["site", "site_room"]`, `managed_system_id: null` for `scope.read`
+(`governance_required: false`, `preflight: { "state": "available" }`) and for
+each declared `site_room` capability the recipient's Role Level may hold (with
+`preflight` reflecting any active capability-wide deny).
 The kind list, rather than the null Managed System field, identifies supported
 site/room targets. This advisory candidate does not enumerate rooms or replace
 write-time target preflight.
@@ -754,7 +759,8 @@ Approval and direct grant share `writePermissionGrant`, including exact-kind/sit
 room predecessor identity, fresh-ID expired reissue, recipient serialization,
 transactional audit and idempotency. Every site/room lifecycle audit carries scope
 fields; approval also records requested/granted targets. Any Role Level can hold
-`scope.read`; Admin self-grant uses the existing policy/envelope and self_grant
+`scope.read`, while declared `site_room` capabilities enforce their `roleLevels`
+allow-list; Admin self-grant uses the existing policy/envelope and self_grant
 audit. Resolver calls observe writes immediately. Production session snapshot and
 sessionVersion polling integration remain #1844d's assembly responsibility.
 

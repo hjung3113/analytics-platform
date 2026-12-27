@@ -33,6 +33,7 @@ import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext, noteSessionOnlyDenial } from '../../lib/auth-context.js';
+import { findWorkspaceActor } from '../auth/index.js';
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY } from './capability-registry.js';
 import { isGrantEligibleForAuthorization } from './department-rule-policy.js';
@@ -349,7 +350,12 @@ export function createCheckService(deps: CheckServiceDeps) {
     }));
   }
 
-  /** Authoritative room-level judgment for a `site_room` capability; reads on `tx` when given. */
+  /**
+   * Authoritative room-level judgment for a `site_room` capability; reads on `tx` when given.
+   * Reads the actor's current Role Level from the database on the same handle and takes the expiry
+   * cutoff right before the grant read (after actor and deny lookups). Callers whose write must
+   * serialize with a role change must hold the actor lock (`lockWorkspaceActor`) on `tx` first.
+   */
   async function grantedRooms(
     actor: ActorContext,
     capability: CapabilityName,
@@ -358,7 +364,7 @@ export function createCheckService(deps: CheckServiceDeps) {
     return resolveGrantedRooms(options.tx ?? deps.db, actor, capability, {
       catalog: deps.scopeCatalog,
       capabilities,
-      at: now(),
+      now,
     });
   }
 
@@ -760,7 +766,13 @@ export function applyAdminModuleBypass(
 
 /**
  * Authoritative room-level judgment for a `site_room` capability (ADR-0192):
- * token rule -> current Role Level -> capability-wide explicit deny -> active grants -> catalog.
+ * token rule -> current Role Level (read from DB on `db`/`tx`, not `ActorContext`) ->
+ * capability-wide explicit deny -> active grants (expiry cutoff taken right before the grant read,
+ * after actor and deny waits) -> catalog.
+ *
+ * Judges the actor's role and active grants as visible on `db` at the moment of each read; a
+ * missing actor gets no rooms. Callers whose write must serialize with a role change must hold
+ * the actor lock (`lockWorkspaceActor`) on the same `tx` before calling.
  * Throws when asked for a `workspace` (non-`site_room`) or unregistered capability.
  */
 export async function resolveGrantedRooms(
@@ -771,6 +783,7 @@ export async function resolveGrantedRooms(
     catalog?: ScopeCatalog | undefined;
     capabilities?: CapabilityRegistry | undefined;
     at?: Date | undefined;
+    now?: (() => Date) | undefined;
   } = {},
 ): Promise<{ site: string; rooms: string[] }[]> {
   const capabilities = options.capabilities ?? PLATFORM_CAPABILITY_REGISTRY;
@@ -779,13 +792,18 @@ export async function resolveGrantedRooms(
     throw new Error(`grantedRooms requires a site_room capability, got ${capability}`);
   }
   if (tokenDenial(capability, { capabilities })) return [];
+  if (!options.catalog) return [];
+  const current = await findWorkspaceActor(db, {
+    workspaceId: actor.workspace_id,
+    actorId: actor.actor_id,
+  });
+  if (!current) return [];
   if (
-    capabilities.excludesRole(capability, actor.role_level) ||
-    (isCapability(capability) && !roleLevelMayHold(capability, actor.role_level))
+    capabilities.excludesRole(capability, current.role_level) ||
+    (isCapability(capability) && !roleLevelMayHold(capability, current.role_level))
   ) {
     return [];
   }
-  if (!options.catalog) return [];
   const [deny] = await db
     .select({ id: permissionDenies.id })
     .from(permissionDenies)
@@ -800,13 +818,14 @@ export async function resolveGrantedRooms(
     )
     .limit(1);
   if (deny) return [];
+  const at = options.at ?? options.now?.();
   const rows = await readActiveSiteScopeGrants(
     db,
     actor.workspace_id,
     [actor.actor_id],
     capabilities,
     capability,
-    options.at,
+    at,
   );
   return [...grantedRoomsBySite(options.catalog, rows)].flatMap(([site, rooms]) =>
     rooms.length ? [{ site, rooms }] : [],

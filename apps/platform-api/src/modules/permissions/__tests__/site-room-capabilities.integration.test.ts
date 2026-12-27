@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
+import { actors } from '../../../db/schema/core.js';
 import { permissionGrants } from '../../../db/schema/permission.js';
 import { runAsToken } from '../../../lib/auth-context.js';
 import { buildServer } from '../../../server.js';
@@ -51,11 +52,18 @@ const registry = createCapabilityRegistry([
   { id: WS_CAP, displayName: 'Sample workspace', sensitive: false, sessionOnly: false, roleLevels: ['admin', 'developer'], grantScope: 'workspace' },
 ]);
 
+const flippedRegistry = createCapabilityRegistry([
+  { id: EDIT, displayName: 'Sample edit', sensitive: true, sessionOnly: false, roleLevels: ['admin', 'developer'], grantScope: 'workspace' },
+  { id: EDIT_SESSION, displayName: 'Sample session edit', sensitive: false, sessionOnly: true, roleLevels: ['admin', 'developer'], grantScope: 'site_room' },
+  { id: WS_CAP, displayName: 'Sample workspace', sensitive: false, sessionOnly: false, roleLevels: ['admin', 'developer'], grantScope: 'site_room' },
+]);
+
 describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
   let handle: DbHandle;
   let migrate: DbHandle;
   let app: FastifyInstance;
   let checkService: ReturnType<typeof createCheckService>;
+  let services: ReturnType<typeof createPermissionServices>;
   const actorIds: string[] = [];
   let admin: { id: string; cookie: string };
   let dev: { id: string; cookie: string };
@@ -98,22 +106,42 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
     handle = createDb(APP_URL);
     migrate = createDb(MIGRATE_URL);
     checkService = createCheckService({ db: handle.db, capabilities: registry, scopeCatalog: catalog });
+    services = createPermissionServices({
+      db: handle.db,
+      checkService,
+      scopeCatalog: catalog,
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
+      idempotencyService: createIdempotencyService(),
+      notify: createNotificationNotifier(createNoopNotificationDispatcher()),
+      resolveWorkspaceSettings: getResolvedWorkspaceSettings,
+      sourceSummaryProviders: createSourceSummaryProviderRegistry([]),
+    });
+    const flippedCheckService = createCheckService({ db: handle.db, capabilities: flippedRegistry, scopeCatalog: catalog });
+    const flippedServices = createPermissionServices({
+      db: handle.db,
+      checkService: flippedCheckService,
+      scopeCatalog: catalog,
+      auditService: createAuditService(CORE_AUDIT_EVENTS),
+      idempotencyService: createIdempotencyService(),
+      notify: createNotificationNotifier(createNoopNotificationDispatcher()),
+      resolveWorkspaceSettings: getResolvedWorkspaceSettings,
+      sourceSummaryProviders: createSourceSummaryProviderRegistry([]),
+    });
     app = await buildServer({ config: loadConfig(), dbHandle: handle });
     await app.register(permissionsRoutes, {
       prefix: '/sr-test',
       workspaceId: WORKSPACE,
       sessionService: createSessionService({ db: handle.db, workspaceId: WORKSPACE }),
       checkService,
-      ...createPermissionServices({
-        db: handle.db,
-        checkService,
-        scopeCatalog: catalog,
-        auditService: createAuditService(CORE_AUDIT_EVENTS),
-        idempotencyService: createIdempotencyService(),
-        notify: createNotificationNotifier(createNoopNotificationDispatcher()),
-        resolveWorkspaceSettings: getResolvedWorkspaceSettings,
-        sourceSummaryProviders: createSourceSummaryProviderRegistry([]),
-      }),
+      ...services,
+      rateLimitConfig: { mutation: app.rateLimitConfig.mutation, sensitive: app.rateLimitConfig.sensitive },
+    });
+    await app.register(permissionsRoutes, {
+      prefix: '/sr-flipped',
+      workspaceId: WORKSPACE,
+      sessionService: createSessionService({ db: handle.db, workspaceId: WORKSPACE }),
+      checkService: flippedCheckService,
+      ...flippedServices,
       rateLimitConfig: { mutation: app.rateLimitConfig.mutation, sensitive: app.rateLimitConfig.sensitive },
     });
     await app.ready();
@@ -232,6 +260,7 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
     expect(await checkService.grantedRooms(actorOf(dev.id, 'developer'), EDIT)).toEqual([
       { site: 'S1', rooms: ['R1'] },
     ]);
+    await migrate.db.update(actors).set({ roleLevel: 'user' }).where(eq(actors.id, dev.id));
     expect(await checkService.grantedRooms(actorOf(dev.id, 'user'), EDIT)).toEqual([]);
   });
 
@@ -385,14 +414,16 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
       site: 'S1',
     });
 
-    // scope-candidates for scope.read shows S1 granted, but for EDIT shows S1 NOT granted
+    // scope-candidates for scope.read shows S1 granted and S2 not granted; EDIT shows neither granted
     const readCand = await app.inject({
       method: 'GET',
       url: '/sr-test/permission-requests/scope-candidates?capability=scope.read',
       headers: headers(dev),
     });
     expect(readCand.statusCode, readCand.body).toBe(200);
-    expect(readCand.json().sites[0].siteGranted).toBe(true);
+    const readSites = readCand.json().sites as Array<{ site: string; siteGranted: boolean }>;
+    expect(readSites.find((s) => s.site === 'S1')?.siteGranted).toBe(true);
+    expect(readSites.find((s) => s.site === 'S2')?.siteGranted).toBe(false);
 
     const editCand = await app.inject({
       method: 'GET',
@@ -400,7 +431,9 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
       headers: headers(dev),
     });
     expect(editCand.statusCode, editCand.body).toBe(200);
-    expect(editCand.json().sites[0].siteGranted).toBe(false);
+    const editSites = editCand.json().sites as Array<{ site: string; siteGranted: boolean }>;
+    expect(editSites.find((s) => s.site === 'S1')?.siteGranted).toBe(false);
+    expect(editSites.find((s) => s.site === 'S2')?.siteGranted).toBe(false);
 
     // dev can still request EDIT on S1/R1 despite holding scope.read on S1
     const req = await requestGrant({
@@ -456,5 +489,276 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
       },
     });
     expect(ruleRes.statusCode, ruleRes.body).toBe(422);
+  });
+
+  // C1: grantedRooms reads current Role Level from DB on tx (not ActorContext); missing actor gets []
+  it('C1a. grantedRooms reads current DB Role Level on tx even with a stale ActorContext', async () => {
+    const devDirect = await directGrant({ scope_kind: 'site_room', scope_site: 'S1', scope_room: 'R1' });
+    expect(devDirect.statusCode, devDirect.body).toBe(201);
+    const staleDev = actorOf(dev.id, 'developer');
+
+    await migrate.db.transaction(async (tx) => {
+      await tx.update(actors).set({ roleLevel: 'user' }).where(eq(actors.id, dev.id));
+      expect(await checkService.grantedRooms(staleDev, EDIT, { tx })).toEqual([]);
+      throw new Error('rollback-c1-tx');
+    }).catch((err: unknown) => {
+      if (!(err instanceof Error) || err.message !== 'rollback-c1-tx') throw err;
+    });
+
+    // Non-existent actor gets no rooms
+    expect(await checkService.grantedRooms(actorOf(randomUUID(), 'developer'), EDIT)).toEqual([]);
+  });
+
+  // C1: request create, batch create, edit, supplement use the role returned by lockWorkspaceActor
+  it('C1b. request create and edit reject an actor demoted in DB before the actor lock', async () => {
+    const existing = await requestGrant({
+      requested_scope_kind: 'site_room',
+      requested_scope_site: 'S1',
+      requested_scope_room: 'R1',
+    });
+    expect(existing.statusCode, existing.body).toBe(201);
+    const reqId = existing.json().id as string;
+
+    // Demote dev in DB while caller still carries stale developer ActorContext
+    await migrate.db.update(actors).set({ roleLevel: 'user' }).where(eq(actors.id, dev.id));
+    const staleDev = actorOf(dev.id, 'developer');
+
+    await expect(
+      services.requestService.createRequest(staleDev, {
+        requested_capability: EDIT,
+        requested_scope_kind: 'site_room',
+        requested_scope_site: 'S1',
+        requested_scope_room: 'R2',
+        reason: 'Stale create after demotion',
+      }),
+    ).rejects.toMatchObject({ code: 'validation.failed' });
+
+    await expect(
+      services.requestService.createRequestBatch(staleDev, {
+        items: [{
+          requested_capability: EDIT,
+          requested_scope_kind: 'site_room',
+          requested_scope_site: 'S1',
+          requested_scope_room: 'R2',
+        }],
+        reason: 'Stale batch create after demotion',
+      }),
+    ).rejects.toMatchObject({ code: 'validation.failed' });
+
+    await expect(
+      services.requestService.submitMoreInfoRequest(
+        staleDev,
+        reqId,
+        { expected_revision: 1, reason: 'Stale edit after demotion' },
+        {},
+        'edit',
+      ),
+    ).rejects.toMatchObject({ code: 'validation.failed' });
+  });
+
+  // C2: Admin detail reflects real judgment for demoted requester with a grant and for grant + explicit deny on same target
+  it('C2a. admin detail shows no allow when requester is demoted or explicitly denied on the same granted target', async () => {
+    // 1. Demoted requester with active grant on the same target S1/R1
+    const req1 = await requestGrant({
+      requested_scope_kind: 'site_room',
+      requested_scope_site: 'S1',
+      requested_scope_room: 'R1',
+    });
+    expect(req1.statusCode, req1.body).toBe(201);
+    const req1Id = req1.json().id as string;
+
+    await migrate.db.insert(permissionGrants).values({
+      workspaceId: WORKSPACE,
+      actorId: dev.id,
+      capability: EDIT,
+      scopeKind: 'site_room',
+      scopeSite: 'S1',
+      scopeRoom: 'R1',
+      grantedByActorId: admin.id,
+      sensitiveReason: 'Synthetic grant on same target',
+    });
+
+    await migrate.db.update(actors).set({ roleLevel: 'user' }).where(eq(actors.id, dev.id));
+
+    const demotedDetail = await app.inject({
+      method: 'GET',
+      url: `/sr-test/permissions/requests/${req1Id}`,
+      headers: headers(admin),
+    });
+    expect(demotedDetail.statusCode, demotedDetail.body).toBe(200);
+    const demotedBody = demotedDetail.json();
+    expect(demotedBody.effective_access.decision).toEqual({
+      allow: false,
+      reason: 'no_grant',
+      requestable: null,
+    });
+    expect(demotedBody.effective_access.expires_at).toBeNull();
+    expect(demotedBody.effective_access.granted_scope_kind).toBeUndefined();
+    expect(demotedBody.allowed_actions).not.toContain('approve');
+    expect(demotedBody.allowed_actions).not.toContain('deny');
+
+    // 2. Active grant + capability-wide explicit deny on the SAME target S1/R1
+    const dev2 = await createPerson('developer');
+    const req2 = await requestGrant({
+      requested_scope_kind: 'site_room',
+      requested_scope_site: 'S1',
+      requested_scope_room: 'R1',
+    }, dev2);
+    expect(req2.statusCode, req2.body).toBe(201);
+    const req2Id = req2.json().id as string;
+
+    await migrate.db.insert(permissionGrants).values({
+      workspaceId: WORKSPACE,
+      actorId: dev2.id,
+      capability: EDIT,
+      scopeKind: 'site_room',
+      scopeSite: 'S1',
+      scopeRoom: 'R1',
+      grantedByActorId: admin.id,
+      sensitiveReason: 'Synthetic grant on same target',
+    });
+    await denyCapability(handle, WORKSPACE, dev2.id, EDIT, null, admin.id);
+
+    const deniedDetail = await app.inject({
+      method: 'GET',
+      url: `/sr-test/permissions/requests/${req2Id}`,
+      headers: headers(admin),
+    });
+    expect(deniedDetail.statusCode, deniedDetail.body).toBe(200);
+    const deniedBody = deniedDetail.json();
+    expect(deniedBody.effective_access.decision).toEqual({
+      allow: false,
+      reason: 'explicit_deny',
+      requestable: null,
+    });
+    expect(deniedBody.effective_access.expires_at).toBeNull();
+    expect(deniedBody.effective_access.granted_scope_kind).toBeUndefined();
+    expect(deniedBody.allowed_actions).not.toContain('approve');
+    expect(deniedBody.allowed_actions).not.toContain('deny');
+  });
+
+  // C2: Unit changed in both directions — detail allowed_actions matches real decision & owner endpoints
+  it('C2b. unit mismatch in both directions removes approve/edit/supplement/deny and matches decision endpoints', async () => {
+    // Direction A: site_room request when capability is now workspace (EDIT on /sr-flipped)
+    const srReq = await requestGrant({
+      requested_scope_kind: 'site_room',
+      requested_scope_site: 'S1',
+      requested_scope_room: 'R1',
+    });
+    expect(srReq.statusCode, srReq.body).toBe(201);
+    const srReqId = srReq.json().id as string;
+    await migrate.db.insert(permissionGrants).values({
+      workspaceId: WORKSPACE,
+      actorId: dev.id,
+      capability: EDIT,
+      scopeKind: 'site_room',
+      scopeSite: 'S1',
+      scopeRoom: 'R1',
+      grantedByActorId: admin.id,
+      sensitiveReason: 'Synthetic grant before unit switch',
+    });
+
+    const flippedAdminA = await app.inject({
+      method: 'GET',
+      url: `/sr-flipped/permissions/requests/${srReqId}`,
+      headers: headers(admin),
+    });
+    expect(flippedAdminA.statusCode, flippedAdminA.body).toBe(200);
+    const adminBodyA = flippedAdminA.json();
+    expect(adminBodyA.effective_access.decision.allow).toBe(false);
+    expect(adminBodyA.approval_scope_candidates).toEqual([]);
+    expect(adminBodyA.allowed_actions).not.toContain('approve');
+    expect(adminBodyA.allowed_actions).not.toContain('deny');
+    expect(adminBodyA.allowed_actions).toContain('reject');
+
+    const flippedOwnerA = await app.inject({
+      method: 'GET',
+      url: `/sr-flipped/permission-requests/${srReqId}`,
+      headers: headers(dev),
+    });
+    expect(flippedOwnerA.statusCode, flippedOwnerA.body).toBe(200);
+    expect(flippedOwnerA.json().editable_scope_candidates).toEqual([]);
+    expect(flippedOwnerA.json().allowed_actions).toEqual(['withdraw']);
+
+    // Compare against real decision endpoints on /sr-flipped
+    const approveA = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permissions/requests/${srReqId}/approve`,
+      headers: headers(admin),
+      payload: { expected_revision: 1, reason: 'Approve mismatched site_room request' },
+    });
+    expect(approveA.statusCode, approveA.body).toBe(422);
+
+    const denyA = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permissions/requests/${srReqId}/deny`,
+      headers: headers(admin),
+      payload: { expected_revision: 1, reason: 'Deny mismatched site_room request' },
+    });
+    expect(denyA.statusCode, denyA.body).toBe(422);
+
+    const rejectA = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permissions/requests/${srReqId}/reject`,
+      headers: headers(admin),
+      payload: { expected_revision: 1, reason: 'Reject mismatched site_room request' },
+    });
+    expect(rejectA.statusCode, rejectA.body).toBe(200);
+
+    // Direction B: workspace request when capability is now site_room (WS_CAP on /sr-flipped)
+    const wsReq = await requestGrant({
+      requested_capability: WS_CAP,
+      requested_scope_kind: 'managed_system',
+    });
+    expect(wsReq.statusCode, wsReq.body).toBe(201);
+    const wsReqId = wsReq.json().id as string;
+
+    const flippedAdminB = await app.inject({
+      method: 'GET',
+      url: `/sr-flipped/permissions/requests/${wsReqId}`,
+      headers: headers(admin),
+    });
+    expect(flippedAdminB.statusCode, flippedAdminB.body).toBe(200);
+    const adminBodyB = flippedAdminB.json();
+    expect(adminBodyB.effective_access.decision.allow).toBe(false);
+    expect(adminBodyB.approval_scope_candidates).toEqual([]);
+    expect(adminBodyB.allowed_actions).not.toContain('approve');
+    expect(adminBodyB.allowed_actions).not.toContain('deny');
+    expect(adminBodyB.allowed_actions).toContain('reject');
+
+    const flippedOwnerB = await app.inject({
+      method: 'GET',
+      url: `/sr-flipped/permission-requests/${wsReqId}`,
+      headers: headers(dev),
+    });
+    expect(flippedOwnerB.statusCode, flippedOwnerB.body).toBe(200);
+    expect(flippedOwnerB.json().editable_scope_candidates).toEqual([]);
+    expect(flippedOwnerB.json().allowed_actions).toEqual(['withdraw']);
+
+    // Compare against real decision endpoints on /sr-flipped
+    const approveB = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permissions/requests/${wsReqId}/approve`,
+      headers: headers(admin),
+      payload: { expected_revision: 1, reason: 'Approve mismatched workspace request' },
+    });
+    expect(approveB.statusCode, approveB.body).toBe(422);
+
+    const denyB = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permissions/requests/${wsReqId}/deny`,
+      headers: headers(admin),
+      payload: { expected_revision: 1, reason: 'Deny mismatched workspace request' },
+    });
+    expect(denyB.statusCode, denyB.body).toBe(422);
+
+    // Owner withdraw works on /sr-flipped
+    const withdrawB = await app.inject({
+      method: 'POST',
+      url: `/sr-flipped/permission-requests/${wsReqId}/cancel`,
+      headers: headers(dev),
+      payload: { expected_revision: 1 },
+    });
+    expect(withdrawB.statusCode, withdrawB.body).toBe(200);
   });
 });
