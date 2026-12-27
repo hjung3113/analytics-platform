@@ -133,12 +133,13 @@ The script prints the manifest's backup time (`createdAt`) and the count of acti
 
 **Switch traffic.** Put the three printed values `RELEASE_POSTGRES_VOLUME=…`, `RELEASE_MINIO_VOLUME=…` and `STORAGE_S3_BUCKET=…`, each on its own line, into
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
+From then on the commands of the old project read these values too: before you start the old project again, put its old values back.
 With a declaration bundle, also select the snapshot and bundle of the restored backend image ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
 `RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio STORAGE_S3_BUCKET=platform-attachments docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate </dev/null`
 (the script prints the exact command). It names both volumes and the bucket and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
-`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
+`RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched (not with [a fixed place](#fixed-place)), and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
 replaced only after verification and kept as `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (the script prints the path).
 
@@ -180,7 +181,7 @@ A restore into a new project whose name already had a pin file also keeps that f
 it is. It prints no way back, because no live stack was replaced.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
-keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged, so the live stack keeps running (or, after
+keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged (unless a volume has [a fixed place](#fixed-place)), so the live stack keeps running (or, after
 `--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
 env problem → fix `.env.production`) and restore into a new `--project` name. If the script warns that it could not stop the target, stop it with the printed
 command first, before you start the live stack. Ctrl-C during the cleanup ends a hung `docker` call; the script still prints its text and releases the lock.
@@ -391,7 +392,7 @@ To move data to another volume or folder, either do it as a separate step **befo
      If a volume setting was changed (the two variables, a compose file or an override), or the start failed, name the earlier volumes again, correct what made the start fail, then start `postgres` and `minio`
      with the command it prints, which moves them back. Only when that command has succeeded, run `upgrade.sh` again for the same version and project, with the env file, compose file and
      override used for that command (`--env-file`, `--compose-file`, `BK_COMPOSE_OVERRIDE`), or start the backend if it was running when
-     the script started. If no volume setting was changed, or that does not help, restore the backup it names into a new project.
+     the script started. If no volume setting was changed, or that does not help, restore the backup it names into a new project (read [A volume with a fixed place](#fixed-place) first if your own compose file has one).
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
@@ -439,9 +440,10 @@ The script reads the data path of `minio` only from the words of its `command`. 
 <a id="fixed-place"></a>**A volume with a fixed place: `restore.sh` does not see it.** When a compose file fixes the place of `release-postgres-data` or `release-minio-data` (`device` in `driver_opts`: a folder, a share, a disk; or options of a volume plugin), a new volume name does not give a new place: the restore would write into the data that is there, also into the data of the running installation. The shipped compose file has none. Before every restore with a file of your own, look at these two volumes in it and in every file it includes. If one has `driver_opts` or a `driver` other than `local`:
 
 - Do not use `--replace-live`. The command of its way back uses the same `--compose-file`, so it needs the old place, and the restore needs a new one.
-- Restore into a new project, with a copy of the files as `--compose-file` in which the two volumes have no `driver` and no `driver_opts`. Leave the files of the installation as they are.
-- If the restored data must be in a fixed place too, write that place into the copy without any variable, also not in an `include` path: the verification and the switch-over run with different values. The place must be empty, and no installation may use it, also not a stopped one.
-- Keep the copy: the switch-over and every later command of the restored project use it, and the commands of the old installation use the old files.
+- Restore into a new project, with two copies beside the originals: the compose file (and what it includes), in which the two volumes have no `driver` and no `driver_opts`, as `--compose-file`; and the env file, for example `.env.restored.local` (git-ignored), as `--env-file`.
+- The restored data is then in ordinary Docker volumes. There is no procedure for a restore into a fixed place.
+- Put the three printed values only into the env copy. Use the two copies, in place of the originals, in every command of the restored project: the access step before traffic, the switch-over, `backup.sh`, `upgrade.sh`. Back them up with its pin file.
+- Do not change the original compose, env and pin files. The old installation starts with them and its old project name; the three variables must not be exported in the shell then.
 
 **Any other value that you gave only in the shell (a password, a port) must be given again when you run a printed command in another shell.**
 
@@ -585,7 +587,7 @@ order by id desc limit 5` (inside the postgres container). Migrations are applie
   If the failed run raised the job queue schema version while the previous backend container is still there, it refuses and
   prints the commands to run first
   ([Job queue schema version](#job-queue-schema-version)).
-- *Restore the matched set* (with a declaration bundle, select the previous snapshot and bundle before you start or restore the previous images, [Upgrade](#upgrade), «Declaration-backed release inputs»): if the failed run found the backend stopped, go back as described [there](#the-backend-was-not-running-when-the-script-started). Otherwise retag the `:pre-<ts>` images (backend, migrate, web) to `:local` (a restored installation must not start the previous images from its unchanged pin file once any pending migration was applied: restore the backup into a new project, which writes that project's own pin file; the script prints which case applies) and `restore.sh` the backup the upgrade printed, as above.
+- *Restore the matched set* (with a declaration bundle, select the previous snapshot and bundle before you start or restore the previous images, [Upgrade](#upgrade), «Declaration-backed release inputs»): if the failed run found the backend stopped, go back as described [there](#the-backend-was-not-running-when-the-script-started). Otherwise retag the `:pre-<ts>` images (backend, migrate, web) to `:local` (a restored installation must not start the previous images from its unchanged pin file once any pending migration was applied: restore the backup into a new project, which writes that project's own pin file; the script prints which case applies) and `restore.sh` the backup the upgrade printed, as above (with [a fixed place](#fixed-place), not with the printed `--env-file` and `--compose-file`).
 - The identity cutover is resumable only for its own case (pre-0076 → platform identity) and not part of this script.
 
 Do not start the backend by hand on a partially migrated database.
