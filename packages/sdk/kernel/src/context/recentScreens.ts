@@ -8,7 +8,7 @@ import { activeConditionPreset } from '../query/condition-preset';
 import { canonicalHistoryQuery } from '../query/query-history';
 import type { MenuEntry } from '../registry/registry';
 import { drillGap, drillLevelKeys } from './drillReset';
-import { drillValueLabel } from './drillValueLabel';
+import { drillValueLabel, drillViewLabel } from './drillValueLabel';
 import type { DrillTrailStep } from './drill';
 
 /** The most rows of «최근 본 화면», with the shown screen. */
@@ -120,8 +120,8 @@ export type ScreenRecent = {
   open: RecentScreens['open'];
 };
 
-/** `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. Neither opens. */
-export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; current: boolean; older: boolean; basisRejected: boolean };
+/** `view`: the name `drill.viewLabel` gives it. `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. An `older` or `basisRejected` row does not open. */
+export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; view?: string; current: boolean; older: boolean; basisRejected: boolean };
 export type RecentScreens = {
   /** The shown screen first, then the ones the person left by a drill, a path step or another view, newest first. */
   screens: RecentScreenRow[];
@@ -159,6 +159,7 @@ export function useRecentScreens(): RecentScreens {
     screens: offeredScreens(shown, left).map((screen): RecentScreenRow => ({
       id: screen.id, global: screen.global, page: screen.page, current: screen === shown, older: screen.conditions !== shown.conditions,
       basisRejected: screen !== shown && recent.basisRejected(screen),
+      view: drillViewLabel(drill ?? undefined, screen.page, lang),
       trail: (drill?.levels ?? []).flatMap(level => {
         const [value, basis] = valuesOf(screen.page, drillLevelKeys(level)).map(([first]) => first);
         return value === undefined ? [] : [{ key: level.key, label: level.label, value, ...drillValueLabel(level, value, lang), ...(basis === undefined ? {} : { basis }) }];

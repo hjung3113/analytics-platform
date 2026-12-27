@@ -15,6 +15,11 @@ export const HW_TIME_NEW_PANEL_LABELS = {
   unjudgeable: { ko: '판정 불가', en: 'Unjudgeable' },
 } as const;
 
+/** The other views of a step (`drill.viewKeys`). */
+export const HW_TIME_VIEW_LABELS = {
+  runs: { ko: '회차 원본', en: 'Source runs' },
+} as const;
+
 export const HW_TIME_OVERVIEW_LABELS = {
   moduleType: { ko: 'Module 타입', en: 'Module type' },
   modules: { ko: 'Module', en: 'Module' },
