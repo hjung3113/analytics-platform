@@ -164,7 +164,22 @@ export default function DockEngine(props: DockEngineProps) {
     () => (rows ? JSON.stringify([topLevelRows(layout).map(panelOrder), rows.heights, rows.minimums]) : ''),
     [layout, rows],
   );
-  useDockFloat(surface, props.readOnly || !floating?.panels.length, layoutScope, props.gestureScope, sashGeneration, panelMap, minPanelSize, edit);
+  // A peek has no float drag or resize handles; closing it on an outside press must not cancel a floating drag that press started.
+  const peekId = floating?.peekId;
+  const draggableFloats = useMemo(
+    () => (floating?.panels ?? []).filter(panel => panel.panelId !== peekId),
+    [floating?.panels, peekId],
+  );
+  const floatGeneration = useMemo(
+    () => JSON.stringify([
+      drawing,
+      minPanelSize,
+      panels.filter(({ id }) => id !== peekId).map(({ id, minWidth, minHeight }) => [id, minWidth, minHeight]),
+      draggableFloats,
+    ]),
+    [drawing, minPanelSize, panels, peekId, draggableFloats],
+  );
+  useDockFloat(surface, props.readOnly || !draggableFloats.length, layoutScope, props.gestureScope, floatGeneration, panelMap, minPanelSize, edit);
   const commitDrop = (drop: MoveEdit) => {
     flushSync(() => edit(drop));
     const [panelId] = drop.panels;
