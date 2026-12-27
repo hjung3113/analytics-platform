@@ -60,7 +60,8 @@ export const TABLE: Row[] = [
   ['a menu beside the shown one that another tab shows first', { do: 'pick', menu: 'c' }, 'none', 'a|c|*b+c', 'side'],
   ['a menu beside the shown one that another tab shows first', { do: 'pick', menu: 'a' }, 'show', '*a|c|b+c', 'caller'],
   ['a menu beside the shown one that another tab shows first', { do: 'close', tab: 3 }, 'swap', 'a|*c', 'card 2'],
-  ['a menu beside the shown one that another tab shows first', { do: 'close', tab: 1 }, 'none', 'c|*b+c', 'card 2'],
+  ['a menu beside the shown one that another tab shows first', { do: 'close', tab: 1 }, 'none', 'c|*b+c', 'card 1'],
+  ['a menu beside the shown one that another tab shows first', { do: 'close', tab: 2 }, 'none', 'a|*b+c', 'card 1'],
   ['a menu beside the shown one that another tab shows first', { do: 'duplicate', tab: 3 }, 'show', 'a|c|b+c|*b+c', 'card 4'],
 
   ['a menu only beside another in a hidden tab', { do: 'pick', menu: 'c' }, 'show', '*a+c|b', 'side'],
