@@ -26,6 +26,7 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/((ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx|text\.ts)$/.test(id) },
   // Their readers are lazy already, so a static import of these words is the only way back into the start (#4648, #4900).
   { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock|workspace\/panels)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
+  { label: 'chart drawing', test: id => /\/packages\/sdk\/components\/src\/chart\/chartMarks\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
   // The frame of the settings window opens at once; everything else in its folder loads on first use, new files too (#4648).
