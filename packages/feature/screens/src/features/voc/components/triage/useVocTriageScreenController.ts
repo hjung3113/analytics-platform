@@ -114,10 +114,10 @@ export function useVocTriageScreenController({
   }
 
   function handleOptimisticRemove(vocId: string, input?: TriageInput): void {
-    const item = items.find((voc) => voc.id === vocId);
-    if (!item) return;
     advance(vocId, true);
-    optimisticRemove(vocId, input);
+    if (items.some((voc) => voc.id === vocId)) {
+      optimisticRemove(vocId, input);
+    }
   }
 
   function handleOptimisticPostpone(vocId: string, input?: TriageInput): void {
