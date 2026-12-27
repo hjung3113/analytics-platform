@@ -1106,7 +1106,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
   /** Stands in for the shell's question before a move that loses the draft. */
   function Leave() { const request = useLeaveRequest(); return request && <button type="button" onClick={request.confirm}>leave</button>; }
   /** Zero rows, then a create whose answer is lost and a drawer that is left. `commit` is the moment the server stores the item: the list answers `after` from then on. */
-  const loseTheAnswer = async (after: ApiResponse<unknown> | ((page: number, read: number) => ApiResponse<unknown> | Promise<ApiResponse<unknown>>), { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back' | 'two back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => unknown } = {}) => {
+  const loseTheAnswer = async (after: ApiResponse<unknown> | ((page: number, read: number) => ApiResponse<unknown> | Promise<ApiResponse<unknown>>), { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen, readsBefore = 1 }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back' | 'two back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => unknown; /** List reads made by the time the drawer opens. */ readsBefore?: number } = {}) => {
     let stored = false, session = testSession(['platform:view', MANAGE_PERMISSION]);
     const reads = vi.fn(), listeners = new Set<() => void>();
     mount({ url: base + query, children: <main tabIndex={-1}><ImprovementItems /><Leave /></main>, overrides: {
@@ -1123,7 +1123,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     } });
     await screen.findByText(query.includes('q=') ? '조건에 맞는 결과가 없습니다' : NONE);
     await beforeOpen?.();
-    const read = reads.mock.calls.length;
+    expect(reads).toHaveBeenCalledTimes(readsBefore);
     fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
     fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'test problem' } });
     fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
@@ -1133,7 +1133,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     if (menuAction) await screen.findByRole('button', { name: '저장 중…' });
     else {
       await screen.findByText('저장 여부를 확인하지 못했습니다');
-      await waitFor(() => expect(reads).toHaveBeenCalledTimes(read + 1));
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(readsBefore + 1));
     }
     expect(screen.queryByText(LEFT)).toBeNull();
     if (leave !== 'close') await back(leave === 'back' ? 1 : 2);
@@ -1221,7 +1221,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
   });
 
   it('a Back that leaves the drawer and the search together reads the list it lands on once', async () => {
-    const { reads } = await loseTheAnswer(response({ rows: [], total: 0 }), { leave: 'two back', beforeOpen: async () => {
+    const { reads } = await loseTheAnswer(response({ rows: [], total: 0 }), { leave: 'two back', readsBefore: 2, beforeOpen: async () => {
       const box = screen.getByPlaceholderText('문제·조치 검색');
       fireEvent.change(box, { target: { value: 'word' } });
       fireEvent.keyDown(box, { key: 'Enter' });
