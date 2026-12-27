@@ -34,7 +34,8 @@ const SHARED = { kind: 'groups', groupIds: ['g1'] };
 const NAME = '새 화면';
 const SHARE_FAILED = `"${NAME}" 뷰는 저장했지만 공유 대상은 바꾸지 못했습니다.`;
 const REQUEST_FAILED = `"${NAME}" 뷰는 저장했지만 공식 등록을 신청하지 못했습니다.`;
-const AGAIN = '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.';
+const UNKNOWN = '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.';
+const AGAIN = '잠시 뒤 다시 시도하세요.';
 const CONFLICT = '다른 곳에서 먼저 바뀌었습니다. 바뀐 저장본을 불러왔습니다. 내용을 확인하고 다시 저장하세요.';
 const FORBIDDEN = '저장할 권한이 없습니다. 입력은 그대로입니다.';
 const PRIVATE_FACT = `"${NAME}" 뷰는 지금 나만 볼 수 있습니다.`;
@@ -70,14 +71,14 @@ const mount = async (store: FakeSavedViewStore) => {
   await waitFor(() => expect(scopeStatus).toBe('valid'));
 };
 
-type Write = 'setVisibility' | 'requestOfficial';
+type Write = 'save' | 'setVisibility' | 'requestOfficial';
 /** The next `write` meets `fault`; the ones after it are answered as usual. */
 function onNext(store: FakeSavedViewStore, write: Write, fault: (send: () => Promise<unknown>) => Promise<unknown>) {
   const real = store[write] as (...args: unknown[]) => Promise<unknown>;
   Object.assign(store, { [write]: async (...args: unknown[]) => {
     Object.assign(store, { [write]: real });
     // The list that the save asked for is read before this write lands, so only a later read can show it.
-    await new Promise(done => setTimeout(done, 20));
+    if (write !== 'save') await new Promise(done => setTimeout(done, 20));
     return fault(() => real(...args));
   } });
 }
@@ -151,6 +152,11 @@ async function start({ share = false, waiting = false } = {}) {
   return { user, store };
 }
 const expectSwitched = () => waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${picked.name}`));
+const discard = async (user: User) => {
+  await user.click(saveDialog().getByRole('button', { name: '취소' }));
+  await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /버리/ }));
+  await noDialog();
+};
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false');
@@ -158,6 +164,95 @@ beforeEach(() => {
   window.sessionStorage.clear();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)', form => {
+  it.each([
+    ['save dialog', {}],
+    ['share step', { share: true }],
+    ['a pick waits', { waiting: true }],
+    ['a pick waits for the share step', { share: true, waiting: true }],
+  ])('%s: a second press does not store the view twice, and the first error says outcome is unknown', async (_name, how) => {
+    const { user, store } = await start(how);
+    loseNext(store, 'save', form);
+    const press = 'share' in how ? pressShare : pressSave;
+    await press(user);
+    await answered();
+    const text = await alertText();
+    expect(text).toBe(UNKNOWN);
+    expect(text).not.toContain('저장하지 못했습니다');
+    await press(user);
+    await noDialog();
+    if ('waiting' in how && how.waiting) await expectSwitched();
+    expect(made(store).map(view => view.name)).toEqual([NAME]);
+    if ('share' in how && how.share) {
+      expect(made(store)).toMatchObject([{ name: NAME, visibility: SHARED }]);
+      expect(toasts()).toEqual([SHARE_DONE]);
+    } else {
+      expect(toasts()).toEqual([`"${NAME}" 뷰를 저장했습니다.`]);
+    }
+  }, 15_000);
+
+  it('another name on the second try: stores both views, and the first is already in the list', async () => {
+    const { user, store } = await start();
+    loseNext(store, 'save', form);
+    await pressSave(user);
+    expect(await alertText()).toBe(UNKNOWN);
+    await user.type(saveDialog().getByLabelText('뷰 이름'), ' 2');
+    await pressSave(user);
+    await noDialog();
+    expect(made(store).map(view => view.name)).toEqual([NAME, `${NAME} 2`]);
+    expect(await listed(user, NAME)).toHaveLength(2);
+  }, 15_000);
+
+  it('dialog closed: the list shows the stored view before the save is started anew', async () => {
+    const { user, store } = await start();
+    loseNext(store, 'save', form);
+    await pressSave(user);
+    expect(await alertText()).toBe(UNKNOWN);
+    await discard(user);
+    expect(made(store)).toHaveLength(1);
+    expect(await listed(user)).toHaveLength(1);
+  }, 15_000);
+
+  it.each([
+    ['save dialog', false],
+    ['share step', true],
+  ])('%s: a repeat answered invalid/not-found shows savedViewGone and the next press saves a new view', async (_name, share) => {
+    const { user, store } = await start({ share });
+    loseNext(store, 'save', form);
+    const press = share ? pressShare : pressSave;
+    await press(user);
+    expect(await alertText()).toBe(UNKNOWN);
+    const [first] = made(store);
+    expect(first).toBeDefined();
+    store.rows.delete(first!.id);
+    await press(user);
+    expect(await alertText()).toBe(GONE);
+    expect(made(store)).toEqual([]);
+    await press(user);
+    await noDialog();
+    expect(made(store)).toHaveLength(1);
+    expect(made(store)[0]?.id).not.toBe(first!.id);
+    if (share) expect(made(store)[0]?.visibility).toEqual(SHARED);
+  }, 15_000);
+
+  it.each([
+    ['save dialog', false],
+    ['share step', true],
+  ])('%s: a repeat that returns a copy with other panels leaves screen panels unsaved and skips the waiting switch', async (_name, share) => {
+    const { user, store } = await start({ share, waiting: true });
+    const press = share ? pressShare : pressSave;
+    loseNext(store, 'save', form);
+    await press(user);
+    expect(await alertText()).toBe(UNKNOWN);
+    change(store, { panels: panelsOf('theirs') });
+    await press(user);
+    await noDialog();
+    expect(selector()).not.toHaveAccessibleName(`저장된 뷰: ${picked.name}`);
+    expect(screen.getByText('패널: trend')).toBeInTheDocument();
+    expect(made(store)).toHaveLength(1);
+  }, 15_000);
+});
 
 describe.each(FORMS)('the share is stored and its answer lost (%s)', form => {
   it('the list shows the group once the step is closed, by the person or by its own end', async () => {

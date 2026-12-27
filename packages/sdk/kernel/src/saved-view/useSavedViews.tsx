@@ -22,6 +22,7 @@ import { deliverPanels, receiptOf, type OutgoingPanels } from './panel-receipt';
 import { mainSelectionKey, memory, openVersionKey, readKept, readOpenVersion, writeSelected } from './selection-storage';
 import { jsonEqual } from '../json-equal';
 import { createEntryRunner, type EntryIO, type EntryRunner } from './entry-runner';
+import { createFirstSave } from './first-save';
 
 /** `held` awaits the leave decision; `cancelled` was superseded. Both are silent and preserve the current selection. */
 export type SelectOutcome = { ok: true; unsupported: readonly Unsupported[]; /** Context keys, and held-set panel input keys (#2862), a view saved in another Scope did not apply here (#2175); each key once. */ excludedByScope: readonly string[] } | { ok: false; reason: RestoreFailure | 'unavailable' | 'denied' | 'held' | 'cancelled' };
@@ -40,8 +41,9 @@ export type SaveInput = {
  * screen has not taken the view again since, so what it shows is not the view's (#4733). `saving`: an overwrite of the open view has no answer yet, so this one
  * was not sent; what is on the screen stays, and the next one after the answer saves it (#4523). `list-unread`: the store refused an overwrite and the newer
  * copy could not be read from the list (#4745). `newer-copy`: a newer copy became known before sending, so nothing was sent and the shell asks again (#4745).
+ * `save-unknown`: a first save was sent and its answer was lost (`unavailable` or threw), so the store may already hold the view (#4803).
  */
-type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SCHEMA | typeof NOT_REOPENED | typeof SAVING | typeof LIST_UNREAD | typeof NEWER_COPY;
+type SaveResult = Result<SavedViewEntry> | typeof SAVE_BLOCKED | typeof STALE_SCHEMA | typeof NOT_REOPENED | typeof SAVING | typeof LIST_UNREAD | typeof NEWER_COPY | typeof SAVE_UNKNOWN;
 /** What differs between the newest known stored copy and what this save would write (#4745). */
 type OverwriteNewerCopy = {
   /** Whether the stored copy is newer than the one the screen opened. False where it is the same one and the save asks because the hand-over of its panels had not ended; other losses can come with either (#4857). */
@@ -210,6 +212,7 @@ const NOT_REOPENED = { ok: false, reason: 'unavailable', code: 'not-reopened' } 
 const SAVING = { ok: false, reason: 'unavailable', code: 'saving' } as const;
 const LIST_UNREAD = { ok: false, reason: 'unavailable', code: 'list-unread' } as const;
 const NEWER_COPY = { ok: false, reason: 'conflict', code: 'newer-copy' } as const;
+const SAVE_UNKNOWN = { ok: false, reason: 'unavailable', code: 'save-unknown' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
 const REOPENING_LOADING: Text = { ko: '뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.', en: 'The panels of this view are being loaded again. Save when that is done.' };
 const REOPENING_FAILED: Text = { ko: '뷰의 패널을 다시 불러오지 못했습니다. 뷰 목록에서 다시 시도하거나 뷰를 다시 여세요.', en: 'The panels of this view could not be loaded again. Try again in the view list or open the view again.' };
@@ -1155,6 +1158,7 @@ function useSavedViewController(
 
     const openedAt = opens.current;
     const changed = watchPanels();
+    const firstSave = createFirstSave();
     const holder = () => panelSlots?.heldBy(PANELS_SLOT, PANELS_SLOT) ?? null;
     /** Whether the menu view this start saved still holds the panels. Null until one is saved with a receipt. */
     let holds: (() => boolean) | null = null;
@@ -1345,42 +1349,50 @@ function useSavedViewController(
         if (unready || left() || missingNow === 'away') return OFF;
         const receipt = receiptOf(outgoing);
         const { at, unmoved } = begin();
-        let result: Result<SavedViewEntry>;
-        try { result = await store.save(checked.value as SavedViewDraft); } catch { return OFF; }
-        if (result.ok) {
-          publishChange();
-          const { view } = result.value;
-          const shownNow = !stale(at);
-          if (shownNow) {
-            if (unmoved() && (input.isCurrent?.() ?? true)) {
-              settleHandover(entryGen);
-              if (view.kind === 'condition-set') {
-                panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
-              } else if (receipt && isNewest(view) && !records.ended) {
-                const delivered = deliverPanels(receipt, { viewId: view.id, opens: true }, {
-                  slots: panelSlots,
-                  work: null,
-                  unmovedHost: () => true,
-                });
-                if (delivered) {
-                  const by = holder();
-                  holds = () => holder() === by;
-                } else {
-                  holds = () => false;
-                }
-              } else if (receipt) {
+        const sentDraft = checked.value as SavedViewDraft;
+        const sentPanels = sentDraft.kind === 'menu-view' ? (sentDraft.panels ?? null) : null;
+        const { result, unknown, repeated } = await firstSave.send(store, sentDraft);
+        if (unknown) {
+          if (!stale(at)) refresh();
+          return SAVE_UNKNOWN;
+        }
+        if (!result.ok) {
+          if (repeated && result.reason === 'invalid' && result.detail === 'not-found' && !stale(at)) refresh();
+          return result;
+        }
+        publishChange();
+        const { view } = result.value;
+        const shownNow = !stale(at);
+        if (shownNow) {
+          if (unmoved() && (input.isCurrent?.() ?? true)) {
+            settleHandover(entryGen);
+            const panelsMatch = !repeated || (view.kind === 'menu-view' && !view.panelsUnreadable && jsonEqual(view.panels ?? null, sentPanels));
+            if (view.kind === 'condition-set') {
+              panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
+            } else if (receipt && isNewest(view) && !records.ended && panelsMatch) {
+              const delivered = deliverPanels(receipt, { viewId: view.id, opens: true }, {
+                slots: panelSlots,
+                work: null,
+                unmovedHost: () => true,
+              });
+              if (delivered) {
+                const by = holder();
+                holds = () => holder() === by;
+              } else {
                 holds = () => false;
               }
-              if (view.kind !== 'custom-group') takeContent(view, scopeId);
-              recordFresh(at, result.value);
-              deliverSelection({ kind: 'select', id: view.id });
             } else if (receipt) {
               holds = () => false;
             }
-            refresh();
+            if (view.kind !== 'custom-group') takeContent(view, scopeId);
+            recordFresh(at, result.value);
+            deliverSelection({ kind: 'select', id: view.id });
           } else if (receipt) {
             holds = () => false;
           }
+          refresh();
+        } else if (receipt) {
+          holds = () => false;
         }
         return result;
       },
