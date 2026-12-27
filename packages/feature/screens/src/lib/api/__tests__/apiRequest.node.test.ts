@@ -317,6 +317,32 @@ describe('apiRequest with a parser in its own file (#4924)', () => {
     expect(((await catchError(read)) as Error).name).toBe('AbortError');
   });
 
+  it.each(['still mounted', 'replaced as well'])('rejects a read aborted in the very turn its file arrives, session %s', async (session) => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    let superseded = false;
+    configureApiClient({ basePath: '', isSuperseded: () => superseded });
+    const file = heldParser();
+    const caller = new AbortController();
+    const parse = vi.fn((data: unknown) => thingSchema.parse(data));
+    const read = apiRequest('GET', '/things', file.parser, { signal: caller.signal });
+    expect(await settled(read)).toBe(false);
+    file.resolve(parse);
+    queueMicrotask(() => {
+      caller.abort();
+      superseded = session === 'replaced as well';
+    });
+    expect(await settled(read)).toBe(true);
+    expect(((await catchError(read)) as Error).name).toBe('AbortError');
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it('takes no plain object for a late parser', () => {
+    const load = async () => thingSchema;
+    // @ts-expect-error -- only an instance is a late parser, so what the types accept is what the client recognises.
+    const parser: LazyApiParser<Thing> = { load };
+    expect(parser).not.toBeInstanceOf(LazyApiParser);
+  });
+
   it('answers a 304 and a 401 without waiting for the file', async () => {
     global.fetch = mockFetch({ ok: false, status: 304, headers: { etag: 'W/"v1"' } });
     await expect(apiRequest('GET', '/things', heldParser().parser, { ifNoneMatch: 'W/"v1"' })).resolves.toMatchObject({

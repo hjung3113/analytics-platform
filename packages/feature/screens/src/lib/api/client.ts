@@ -349,6 +349,8 @@ export async function apiRequest<T>(
   if (loading !== undefined) {
     // The wait for the file is part of the read: a caller gone or a generation replaced meanwhile ends as it does during the request.
     const loaded = await unlessAborted(loading, opts.signal);
+    // The file can win the race in the turn the caller aborts.
+    opts.signal?.throwIfAborted();
     if (transport.isSuperseded()) return new Promise<never>(() => {});
     if (!loaded.ok) throw loaded.error;
     parser = loaded.parser;
