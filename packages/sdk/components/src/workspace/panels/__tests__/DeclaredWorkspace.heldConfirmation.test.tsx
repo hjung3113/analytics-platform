@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  contextCapabilities, EQUIPMENT_SELECTION_DIMENSION, groupId, NO_FEATURES,
+  CHART_PANEL_OUTPUT_KEY, contextCapabilities, EQUIPMENT_SELECTION_DIMENSION, groupId, NO_FEATURES,
   type MenuChartFields, type PanelDeclaration, type PanelInstance, type Session,
 } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
@@ -230,7 +230,7 @@ describe('DeclaredWorkspace held confirmation states', () => {
   const chartInstance: PanelInstance = {
     id: 'chart-1',
     source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipmentId', type: 'category' }, measures: [{ field: 'quantity' }] } },
-    inputs: [], outputs: [],
+    inputs: [], outputs: [{ key: CHART_PANEL_OUTPUT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }],
   };
   type Step = Pick<OpenPanel, 'problem' | 'confirmAction'>;
   const DRAWN: Step = { problem: null, confirmAction: null };
@@ -249,8 +249,8 @@ describe('DeclaredWorkspace held confirmation states', () => {
       roles: { primary: { title: text('기준 차트'), render: () => <p>기준</p> } },
       layout: tabs('primary', '*'),
       panels: { ...fakePanels([open]), retryConfirm: recover, keepConfirmed: recover },
-      bodies: { detail: { title: text('세부 표'), render: () => <p>본문</p> } },
-      charts: { body: () => <p>본문</p> },
+      bodies: { detail: { title: text('세부 표'), render: () => <button type="button">본문 단추</button> } },
+      charts: { body: () => <button type="button">본문 단추</button> },
     })} />;
   }
 
@@ -260,7 +260,7 @@ describe('DeclaredWorkspace held confirmation states', () => {
     render(
       <I18nProvider>
         <PlatformProvider adapter={testAdapter({ session: () => session })} registry={REGISTRY}>
-          <DetailPanelSlotProvider><button type="button">밖</button><Recovering {...props} /></DetailPanelSlotProvider>
+          <DetailPanelSlotProvider><button type="button">밖</button><Recovering {...props} /><button type="button">뒤</button></DetailPanelSlotProvider>
         </PlatformProvider>
       </I18nProvider>,
     );
@@ -284,6 +284,10 @@ describe('DeclaredWorkspace held confirmation states', () => {
   ] as const)('keeps keyboard focus in the pane when «%s» of a %s panel goes away', async (name, kind, from, to) => {
     const pane = await pressRecovery({ kind, from, to }, name);
     expect(document.activeElement).toBe(pane);
+    if (to.problem === null) {
+      await userEvent.setup().tab();
+      expect(document.activeElement).toBe(within(pane as HTMLElement).getByRole('button', { name: '본문 단추' }));
+    }
   });
 
   it('leaves focus the user moved elsewhere as the button goes away', async () => {

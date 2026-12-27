@@ -175,3 +175,25 @@ it('moves from the outer tab into its own body before a nested header and back a
   fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
   expect(tab).toHaveFocus();
 });
+
+it('moves from a focused panel into its own controls, and past it only when it has none', async () => {
+  const panels = [
+    { id: 'full', title: 'Full', render: () => <button>In full</button> },
+    { id: 'empty', title: 'Empty', render: () => 'No control' },
+    { id: 'last', title: 'Last', render: () => 'Last' },
+  ];
+  render(<I18nProvider><DockLayout label="Layout" layout={row([30, 30, 40], group(['full']), group(['empty']), group(['last']))} panels={panels}
+    onLayoutChange={vi.fn()} separatorLabel={() => ''} /></I18nProvider>);
+  const inFull = await screen.findByRole('button', { name: 'In full' });
+  const full = inFull.closest<HTMLElement>('[data-dock-panel]')!;
+  act(() => { full.focus(); });
+  fireEvent.keyDown(full, { key: 'Tab' });
+  expect(inFull).toHaveFocus();
+  act(() => { full.focus(); });
+  fireEvent.keyDown(full, { key: 'Tab', shiftKey: true });
+  expect(screen.getByRole('tab', { name: 'Full' })).toHaveFocus();
+  const empty = screen.getByText('No control').closest<HTMLElement>('[data-dock-panel]')!;
+  act(() => { empty.focus(); });
+  fireEvent.keyDown(empty, { key: 'Tab' });
+  expect(screen.getByRole('tab', { name: 'Last' })).toHaveFocus();
+});
