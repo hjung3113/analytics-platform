@@ -246,9 +246,7 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     const kept = !unchanged.includes(false);
     // A row just made beside rows with a height has none yet. It counts as a new row, so the others keep theirs.
     const sizes = own.every(({ px }) => px === undefined) ? undefined : own.map((given, at): RowSize => {
-      // Only a height that a minimum raised on screen stays out of the whole layout.
-      const raised = given.px === keepRowPx(0, given.node, spec) || !!split;
-      const mine = unchanged[at] && raised ? old?.[at] : undefined;
+      const mine = unchanged[at] ? old?.[at] : undefined;
       // Only an unknown area leaves a row without a height here, so the default height waits for its limit.
       // The same height on screen can have lost its limit to a drag, or be drawn lower than it was here.
       return mine && mine.px !== given.px ? mine : sizeOf(given.px === undefined ? answerRow(given, NEW_ROW_HEIGHT, { spec, viewport: null }) : given);

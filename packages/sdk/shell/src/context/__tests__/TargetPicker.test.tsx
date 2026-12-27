@@ -526,3 +526,32 @@ it.each([
   fireEvent.click(button);
   expect(apply).toHaveBeenCalledWith({ roomNames: null, lineNames: ['L1'] });
 });
+
+it('removes customGroup when its last picked group is unticked, keeping other conditions and allowing save and apply', async () => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const store = createFakeSavedViewStore([customGroup('g1', 'Photo set', { fixed: ['E1'] })]);
+  const session = testSession(['platform:view']);
+  const apply = vi.fn();
+  render(<I18nProvider><PlatformProvider registry={registry} savedViews={store} equipmentAxes={equipmentAxes} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => facts })}>
+    <TargetPicker global={baseGlobal} cap={{ ...noContext, condition: 'apply' }} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  fireEvent.click(within(dialog).getByRole('button', { name: /제조사 2개/ }));
+  fireEvent.click(within(dialog).getByRole('button', { name: 'A만 선택' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: /커스텀 조회 그룹/ }));
+  const checkbox = await within(dialog).findByRole('checkbox', { name: 'Photo set' });
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+  fireEvent.click(checkbox);
+  expect(checkbox).not.toBeChecked();
+  expect(within(dialog).queryByText(/분류마다/)).toBeNull();
+  expect(within(dialog).getByRole('button', { name: '그룹으로 저장' })).toBeEnabled();
+  expect(within(dialog).getByRole('button', { name: '제조사 A' })).toBeVisible();
+  const applyButton = await within(dialog).findByRole('button', { name: '조건 적용 · 1대' });
+  await waitFor(() => expect(applyButton).toBeEnabled());
+  fireEvent.click(applyButton);
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ condition: { maker: ['A'] } });
+});

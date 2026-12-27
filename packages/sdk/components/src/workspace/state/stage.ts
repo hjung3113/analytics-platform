@@ -434,22 +434,16 @@ export function reconcileStage(
   }
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
-  const finalLayout = splits.reduce(
-    (current, [id, split]) => insert(current, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout,
-    layout,
-  );
-  const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
-  const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout: finalLayout }, spec)
-    ? presetEnteringWeights({ ...state, layout: finalLayout }, spec) : undefined;
-  const finalNode = (row: StackRow) => finalLayout.mode === 'stack' && layout.mode === 'stack'
-    ? (finalLayout.rows[layout.rows.indexOf(row)]?.node ?? row.node) : row.node;
-  const waits = (row: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, finalNode(row)));
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
-  const unanswered = layout;
-  layout = sized.layout;
+  // A height is the answer of the row as it will be, so the split panels are in it first.
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
+  const arranged = layout;
+  const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
+  const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout }, spec) ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
+  const waits = ({ node }: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, node));
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
+  layout = sized.layout;
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
     // With steps, only an older version wrote them, and the screen of one step does not say that a place is gone.
@@ -483,7 +477,7 @@ export function reconcileStage(
   const onScreen = keepLimits(raised.layout, state.layout, ctx);
   const kept = spec.awayIds ? onScreen : notLowered(onScreen, divided, ctx);
   const staged = kept === raised.layout ? raised : { ...raised, layout: kept };
-  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: unanswered }, { ...staged, wholeLayout: opened.whole }, ctx, waits).wholeLayout : undefined;
+  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: arranged }, { ...staged, wholeLayout: opened.whole }, ctx, waits).wholeLayout : undefined;
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;

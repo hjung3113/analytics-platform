@@ -13,7 +13,8 @@ const noDetail = () => undefined;
  */
 export default function FeatureInbox() {
   const { pageParam, setPage } = usePlatform();
-  const focus = pageParam('focus');
+  const rawFocus = pageParam('focus');
+  const focus = rawFocus?.toLowerCase() ?? null;
   const managedSystem = pageParam('managedSystem');
   return <FeatureScreenPage route={inboxRoute} isValid={isVocSearchValueValid} useSearch={useInboxSearch} useHere={useInboxHere}
     detail={focus !== null && <VocDetailDrawer key={focus} vocId={focus} {...(managedSystem !== null ? { managedSystemId: managedSystem } : {})} onClose={() => setPage({ focus: null })} />}>

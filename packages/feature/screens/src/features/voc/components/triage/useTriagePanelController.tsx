@@ -1,8 +1,10 @@
 import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidates';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { normalizeVocId } from '../../../../lib/cross-system/vocQueryKeys';
 import { useHostNotice } from '../../../../lib/host/host-seam';
-import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../../lib/query/refused-read';
+import type { FindingSeverity, VocListItem, VocOwnerCandidates } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -59,9 +61,11 @@ export function useTriagePanelController({
     voc,
     panelDrafts,
   );
-  const ownerCandidatesQuery = useQuery({
-    queryKey: ['voc', voc.id, 'owner-candidates'] as const,
+  const ownerCandidatesQuery = useQuery<VocOwnerCandidates>({
+    queryKey: ['voc', normalizeVocId(voc.id), 'owner-candidates'] as const,
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<VocOwnerCandidates>(),
   });
   const actors = ownerCandidatesQuery.data?.actors;
   const vocDetailQuery = useVocDetail(voc.id);
