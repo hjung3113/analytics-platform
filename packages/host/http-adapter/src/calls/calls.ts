@@ -112,7 +112,14 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
     const result = converted(raw.kind === 'timeout' ? 'timeout' : 'error', failed.code, failed.correlationId);
     const transient = raw.kind === 'timeout' || raw.kind === 'network'
       || (raw.kind === 'response' && (raw.status === 504 || (raw.status === 503 && raw.retryAfterSeconds !== undefined)));
-    return transient ? { ...result, recovery: { retryable: true } } : result;
+    const capacity = raw.kind === 'response' && raw.status === 429
+      ? { reason: 'rate_limit' as const, ...(raw.retryAfterSeconds === undefined ? {} : { retryAfterSeconds: raw.retryAfterSeconds }) }
+      : undefined;
+    return {
+      ...result,
+      ...(transient ? { recovery: { retryable: true } } : {}),
+      ...(capacity ? { capacity } : {}),
+    };
   }
   const correlationId = raw.kind === 'response' ? raw.correlationId : '';
   const parsed = body(raw);

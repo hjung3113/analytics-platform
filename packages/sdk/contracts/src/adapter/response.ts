@@ -40,6 +40,13 @@ export type QueryRecovery = {
   deniedScope?: Exclude<PermissionRequestTarget, { kind: 'permission' }>;
 };
 
+export type ResponseCapacityReason = 'busy' | 'rate_limit';
+export type ResponseCapacity<R extends ResponseCapacityReason = ResponseCapacityReason> = {
+  reason: R;
+  /** Server delay in whole seconds, when supplied. */
+  retryAfterSeconds?: number;
+};
+
 export type ApiResponse<T> = {
   outcome: Outcome;
   data: T | null;
@@ -48,6 +55,8 @@ export type ApiResponse<T> = {
   correlationId: string;
   message?: string;
   recovery?: QueryRecovery;
+  /** Adapter-derived capacity signal (for example HTTP 429 rate limit); never populated from a 200 envelope body. */
+  capacity?: ResponseCapacity<'rate_limit'>;
 };
 
 /**

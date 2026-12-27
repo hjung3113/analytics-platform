@@ -486,7 +486,7 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
 // The gate and identity of a screen-bound menu read. `spec.id` and the projected Context name what is asked; the lent instance
 // keeps one lent panel's answer out of another. The validation ID, only where the answer depends on Scope grants (`requiresScope`
 // or a chosen custom group), drops answers from before a revalidation. Callers add params; the lifecycle adds the session.
-function useMenuReadIdentity<P, T>(spec: EndpointSpec<P, T>) {
+export function useMenuReadIdentity<P, T>(spec: EndpointSpec<P, T>) {
   const platform = useMenuRequestInputs();
   const scopeValidationId = useScopeValidationId();
   const queryEngine = useQueryEngine();
