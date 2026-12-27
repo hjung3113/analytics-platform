@@ -15,6 +15,7 @@ import { VocHeaderActions } from '../detail/DetailHeader';
 import { SummaryPermissionBody } from '../detail/SummaryPermissionView';
 import { VOC_TRIAGE_PUBLIC_UPDATE_COPY } from '../../../../lib/copy/voc';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import type { MeResponse } from '../../../../lib/api/me';
 import { TRIAGE_STATE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
@@ -191,7 +192,7 @@ export function VocTriageScreen({
     (voc: VocListItem, dismissUndo: () => void): void => {
       if (!mayPublishPublicUpdate || publicUpdateSessionRef.current !== null) return;
       void queryClient.invalidateQueries({
-        queryKey: ['voc', voc.id],
+        queryKey: vocDetailQueryKey(voc.id),
         exact: true,
         refetchType: 'none',
       });
@@ -289,7 +290,7 @@ export function VocTriageScreen({
   // queue, its panel stays until the person selects another VOC or the queue context changes.
   const shownContext = queueContext ?? activeTab;
   const holdsSummary = (id: string): boolean => {
-    const cached = queryClient.getQueryData<VocDetailResult>(['voc', id]);
+    const cached = queryClient.getQueryData<VocDetailResult>(vocDetailQueryKey(id));
     return cached !== undefined && !('title' in cached);
   };
   const [firstShown, setFirstShown] = useState<{ id: string; context: string } | null>(null);

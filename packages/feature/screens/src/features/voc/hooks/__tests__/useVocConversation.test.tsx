@@ -117,15 +117,15 @@ describe('useVocConversation', () => {
 
   test('retrying fetchNextPage after a next-page error preserves page 1 and resends the same cursor', async () => {
     const urls: string[] = [];
-    let failSecondPage = true;
+    let remainingSecondPageFailures = 2; // initial attempt + 1 automatic transient retry
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       urls.push(url);
       if (!url.includes('cursor=')) {
         return jsonResponse({ items: [ENTRY], page: { cursor: 'cursor-abc', has_more: true } });
       }
-      if (failSecondPage) {
-        failSecondPage = false;
+      if (remainingSecondPageFailures > 0) {
+        remainingSecondPageFailures -= 1;
         return jsonResponse({ error: { code: 'internal_error', message: 'boom' } }, 500);
       }
       return jsonResponse({ items: [ENTRY_2], page: { has_more: false } });
@@ -151,9 +151,10 @@ describe('useVocConversation', () => {
       await result.current.fetchNextPage();
     });
     await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
-    expect(urls).toHaveLength(3);
+    expect(urls).toHaveLength(4);
     expect(urls[1]).toContain('cursor=cursor-abc');
     expect(urls[2]).toContain('cursor=cursor-abc');
+    expect(urls[3]).toContain('cursor=cursor-abc');
     expect(result.current.isError).toBe(false);
     expect(result.current.isFetchNextPageError).toBe(false);
     expect(result.current.data?.pages[0]?.items[0]?.id).toBe(ENTRY.id);

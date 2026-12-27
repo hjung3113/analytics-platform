@@ -10,9 +10,10 @@
 // Focus follows the SDK AuditTimeline, which reads audit events and so cannot draw these entries.
 
 import type { ConversationEntry } from '@ap/feature-shared';
-import { Button, EmptyState } from '@ap/ui';
+import { Button, EmptyState, SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
@@ -360,10 +361,12 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     const entries = answerFirst ? [...visible].reverse() : visible;
     const control = this.renderControl(visible.length < merged.length);
+    const withdrawing = query?.isError === true && withdrawsRecord(query.error);
+    const showSkeleton = entries.length === 0 && (query?.isPending === true || withdrawing);
 
     return (
       <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
-        {query?.isError && !query.isFetchNextPageError && (
+        {query?.isError && !query.isFetchNextPageError && !withdrawing && (
           <LoadFailure>
             <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
               다시 시도
@@ -372,7 +375,22 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         )}
 
         {answerFirst && control}
-        {entries.length === 0 ? <EmptyState size="sm" title="아직 대화가 없습니다." /> : this.renderList(entries)}
+        {showSkeleton ? (
+          <div className="flex flex-col gap-3 py-3" aria-label="대화 불러오는 중">
+            <SkeletonBlocks
+              blocks={[
+                { kind: 'line', width: 'third' },
+                { kind: 'body', size: 'compact', width: 'full' },
+                { kind: 'line', width: 'half' },
+                { kind: 'body', size: 'compact', width: 'full' },
+              ]}
+            />
+          </div>
+        ) : entries.length === 0 ? (
+          <EmptyState size="sm" title="아직 대화가 없습니다." />
+        ) : (
+          this.renderList(entries)
+        )}
         {!answerFirst && control}
       </div>
     );

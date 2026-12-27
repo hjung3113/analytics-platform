@@ -18,6 +18,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 
 import { ApiError } from '../../../lib/api/types';
 import { useHostNotice } from '../../../lib/host/host-seam';
+import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -134,7 +135,7 @@ export function useTriageCommand({
         }
         if (output && !isTriageFullOutput(output)) {
           void queryClient.invalidateQueries({
-            queryKey: ['voc', input.vocId],
+            queryKey: vocDetailQueryKey(input.vocId),
             refetchType: 'active',
           });
         }

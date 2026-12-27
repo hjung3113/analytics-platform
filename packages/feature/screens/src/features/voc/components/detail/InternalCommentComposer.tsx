@@ -31,6 +31,7 @@ import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDr
 import { MentionPickerButton } from '../../../cross-system/mentions/MentionPickerButton';
 import { extractMentions } from '../../../cross-system/mentions/extractMentions';
 import { insertMention } from '../../../cross-system/mentions/insertMention';
+import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { useVocInternalCommentMutation } from '../../hooks/useVocInternalCommentMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
@@ -189,7 +190,7 @@ export function InternalCommentComposer({
 
   const mutation = useVocInternalCommentMutation({
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+      queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
         setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));

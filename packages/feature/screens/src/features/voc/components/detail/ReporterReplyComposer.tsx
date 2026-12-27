@@ -39,6 +39,7 @@
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
+import { vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
@@ -211,7 +212,7 @@ export function ReporterReplyComposer({
 
   const mutation = useVocReporterReplyMutation({
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+      queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
         setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
