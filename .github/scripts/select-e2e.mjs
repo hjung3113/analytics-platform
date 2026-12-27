@@ -74,7 +74,7 @@ const WATCHED = [
   { path: source('packages/sdk/components/src/(?:workspace|dock)|menus/mars/hw-time/src'), specs: ['hw-time-motion-range.spec.ts', '4493-baseline-hwtime-geometry.spec.ts'] },
   // #3660: a workspace PR that ran only those left four tests in these two specs failing on main. They check saved layouts and row heights on other menus.
   { path: sdkSource('components/src/workspace'), specs: ['contract-board.spec.ts', '4493-baseline-hosts.spec.ts'] },
-  // #4903: the only platform/ screen here, because all of its screen code is in its own package. Widen when a screen package change fails E2E on main.
+  // #4903: the only platform/ screen here, because all of its screen code is in its own package. If a screen package change fails E2E on main, decide again whether to add that screen.
   { path: source('platform/improvement-items/src'), specs: ['contract-improvement-items.spec.ts', 'contract-improvement-analysis-entry.spec.ts'] },
   { path: new RegExp(`^${HELD_TABLE_FIXTURE}/`), specs: [HELD_TABLE_SPEC] },
   { path: new RegExp(`^${HELD_SURFACES_FIXTURE}/`), specs: [HELD_SURFACES_SPEC] },
@@ -327,7 +327,7 @@ function selfTest() {
     `${H}docs/hw-time.md`, `${H}CHANGELOG.md`, `${H}package.json`, 'menus/mars/equipment/src/pages/a.tsx']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
-  // #4903: the improvement-items screen runs the two specs that open it. The other platform/ screens still run none on a PR.
+  // #4903: the improvement-items screen runs the two specs that open it. No other platform/ source selects these two.
   const I = 'platform/improvement-items/';
   const IMPROVEMENT_SPECS = 'contract-improvement-analysis-entry.spec.ts contract-improvement-items.spec.ts';
   const ownFiles = execFileSync('git', ['-C', repo, 'ls-files', '-z', 'platform/*/src/*'], { encoding: 'utf8' }).split('\0').filter(Boolean);
@@ -335,7 +335,7 @@ function selfTest() {
   const improvementSources = screens.filter(f => f.startsWith(I));
   check('watch: this repository has improvement-items sources and other platform/ sources', [improvementSources.length > 0, screens.length > improvementSources.length], [true, true]);
   check('watch: every improvement-items source selects its two specs', improvementSources.filter(f => pr([f], all).e2e !== IMPROVEMENT_SPECS), []);
-  check('watch: no other platform/ source selects a spec', screens.filter(f => !f.startsWith(I) && pr([f], all).e2e !== 'none'), []);
+  check('watch: no other platform/ source selects either of them', screens.filter(f => !f.startsWith(I) && pr([f], all).e2e.split(' ').some(n => IMPROVEMENT_SPECS.split(' ').includes(n))), []);
   for (const f of [`${I}src/__tests__/helpers.tsx`, `${I}src/manifest.test.ts`, `${I}src/AGENTS.md`, `${I}README.md`, `${I}package.json`]) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
