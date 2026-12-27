@@ -143,8 +143,8 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
       }
       case 'show': {
         const { sheet, replace } = write;
-        const [, side] = screensOf(sheet);
-        main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
+        const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
       case 'none': land(shown.tab);

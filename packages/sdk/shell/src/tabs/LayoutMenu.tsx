@@ -5,7 +5,7 @@ import { useHostPlatformSelector, useMainTab, type TabNote } from '@ap/kernel/ho
 import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Popover, PopoverContent, PopoverTrigger, useImeEnterGuard } from '@ap/ui';
 import { boardText } from '../board/text';
 import { SHELL_MESSAGES } from '../messages';
-import { MAX_SCREENS } from './liveTabs';
+import { DRAWN_SCREENS } from './liveTabs';
 import { FOCUS_RING, RAIL_BUTTON } from './railButton';
 import type { TabName } from './tabNames';
 import { tabsText } from './text';
@@ -245,7 +245,7 @@ function Row({ row: { id, name, about, titles, number, when, screens, tab, chang
   const menu = useRef<HTMLButtonElement>(null);
   const picked = useRunOnClose();
   const helpId = useId();
-  const does = opens === 'board' ? text.opensBoard(screens.length > MAX_SCREENS ? screens.length : null, removed) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
+  const does = opens === 'board' ? text.opensBoard(screens.length > DRAWN_SCREENS ? screens.length : null, removed) : tab === null ? text.opensNew : changed ? text.goesToChanged : text.goesTo;
   const menuName = text.menuOf(twin ? `${name} (${about})` : name);
   return <li className="flex items-center gap-1">
     <button type="button" data-layout={id} aria-label={`${name}, ${about}, ${does}`} title={`${name}\n${about}`} onClick={onOpen}

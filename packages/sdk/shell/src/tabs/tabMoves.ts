@@ -1,7 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
-import type { Board, Sheet } from '../board/boardModel';
+import { boardVersionFor, type Board, type Sheet } from '../board/boardModel';
 import { sheetHref } from '../board/boardPresentation';
-import { closeTab, MAX_LIVE_TABS, MAX_SCREENS, openLinkTo, projectionOf, returnTab, screensOf, sheetOf, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
+import { closeTab, DRAWN_SCREENS, MAX_LIVE_TABS, openLinkTo, projectionOf, returnTab, screensOf, sheetFromLayout, showTab, startTabs, withLink, type LiveTabs, type ShownTab } from './liveTabs';
 
 /**
  * Where each action on the live tabs leads and where focus is then (#4523). `planMove` is the only place that decides it; `WindowTabs` carries the
@@ -44,16 +44,16 @@ export type TabMove = {
   flash?: boolean;
   /** No more tabs may be opened. Nothing else happens. */
   full?: boolean;
-  /** A layout that only the board shows whole (`needsBoard`) opens at this address of it. Nothing else happens. */
+  /** A layout that still opens on the board in round A (`opensOnBoard`) opens at this address of it. Nothing else happens. */
   boardHref?: string;
 };
 
 /** Whether the app still has the menu of a screen, with the params that the screen names. */
 export type HasMenu = (screen: PaneScreen) => boolean;
-/** One of the screens is of a menu that the app no longer has. No tab can show it. */
+/** One of the screens is of a menu that the app no longer has. */
 export const hasRemoved = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => !screens.every(hasMenu);
-/** A layout that only the board shows whole: it has more screens than a tab, or a removed one, which the board shows as unavailable beside the others. */
-export const needsBoard = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => screens.length > MAX_SCREENS || hasRemoved(screens, hasMenu);
+/** Round A temporary switch: layouts above `DRAWN_SCREENS` or with a removed menu still open on the board until round B draws them. */
+export const opensOnBoard = (screens: readonly PaneScreen[], hasMenu: HasMenu): boolean => screens.length > DRAWN_SCREENS || hasRemoved(screens, hasMenu);
 
 /** The open tab that has the layout `sheet` and can be shown. One whose own screens are of a removed menu cannot: the layout then opens in a new tab, which takes the link. */
 export const openTabOf = (tabs: LiveTabs, sheet: string, hasMenu: HasMenu): string | undefined => {
@@ -113,10 +113,16 @@ function planPick(state: TabsState, action: Extract<TabAction, { do: 'pick' | 'r
   return gives ? { write: { do: 'here' }, list: same, focus: 'caller' } : { write: { do: 'open' }, list: held => held ?? now, focus: 'caller' };
 }
 
+const sideIdsOf = (sheet: Sheet): string[] => sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [id] : []));
 const showing = (sheet: Sheet, { replace, list = same }: { replace?: boolean; list?: TabMove['list'] } = {}): TabMove => ({
   write: { do: 'show', sheet, replace },
   // The screens are the ones the entry is given, so the card is there with them.
-  list: held => { const next = list(held); return next && showTab(next, { tab: sheet.id, screens: screensOf(sheet) }); },
+  list: held => {
+    const next = list(held);
+    if (!next) return next;
+    const sideIds = sideIdsOf(sheet);
+    return showTab(next, sideIds.length > 0 ? { tab: sheet.id, screens: screensOf(sheet), sideIds } : { tab: sheet.id, screens: screensOf(sheet) });
+  },
   focus: 'tab',
 });
 
@@ -136,7 +142,11 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       if (!sheet) return stay('tab');
       if (full) return { ...stay('caller'), full: true };
       const copy = { ...sheet, id: action.newId };
-      return showing(copy, { list: held => held && { ...held, board: { ...held.board, sheets: [...held.board.sheets, copy] } } });
+      return showing(copy, { list: held => {
+        if (!held) return held;
+        const sheets = [...held.board.sheets, copy];
+        return { ...held, board: { ...held.board, v: boardVersionFor(sheets), sheets } };
+      } });
     }
     case 'reopen': {
       const closed = now.closed.find(({ sheet }) => sheet.id === action.id);
@@ -149,15 +159,17 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const seen = saved && projectionOf(saved);
       if (!seen || seen.screens.length === 0) return stay('caller');
       const hasMenu: HasMenu = screen => facts.addressOf(screen) !== null;
-      if (needsBoard(seen.screens, hasMenu)) return { ...stay('caller'), boardHref: sheetHref(action.id) };
+      if (opensOnBoard(seen.screens, hasMenu)) return { ...stay('caller'), boardHref: sheetHref(action.id) };
       const linked = openTabOf(now, action.id, hasMenu);
       if (linked !== undefined) return planMove(state, { do: 'show', id: linked }, facts);
       if (full) return { ...stay('caller'), full: true };
-      const sheet = sheetOf(seen, action.newId);
+      const sheet = sheetFromLayout(saved, action.newId, hasMenu);
+      if (!sheet) return stay('caller');
       return showing(sheet, { list: held => {
         const { board, ...rest } = held ?? now;
         const links = rest.links?.filter(link => link.sheet !== action.id);
-        return withLink({ ...rest, links, board: { ...board, sheets: [...board.sheets, sheet] } }, sheet.id, { sheet: action.id, seen });
+        const sheets = [...board.sheets, sheet];
+        return withLink({ ...rest, links, board: { ...board, v: boardVersionFor(sheets), sheets } }, sheet.id, { sheet: action.id, seen });
       } });
     }
     case 'close': {

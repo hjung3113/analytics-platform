@@ -6,6 +6,8 @@ import { useHostPlatformOptional, useScreenPlace } from './platform';
 import { useTabKey } from './useMainTab';
 
 const noSubscribe = () => () => {};
+/** At most seven side screens beside the first one (eight screens in a tab). */
+const MAX_SIDE_SCREENS = 7;
 
 type Period = { [K in 'from' | 'to']: NonNullable<GlobalContext[K]> };
 export type OpenBeside = {
@@ -36,10 +38,15 @@ export function useOpenBeside(): OpenBeside | null {
         if (applied && !periodFromTimeRange(applied, { from, to })) return false;
         const link = target && resolveLink(targetId, applied ? { global: applied } : {});
         if (link?.kind !== 'link') return false;
+        const current = tabs.sides();
+        const over = current.length <= 1
+          ? current[0]?.id ?? null
+          : current.find(item => item.screen.menuId === targetId)?.id ?? null;
+        if (over === null && current.length >= MAX_SIDE_SCREENS) return false;
         const at = link.href.indexOf('?');
         return tabs.writeSide(screenKey, {
           do: 'open',
-          over: tabs.sides()[0]?.id ?? null,
+          over,
           screen: {
             menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
             ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
