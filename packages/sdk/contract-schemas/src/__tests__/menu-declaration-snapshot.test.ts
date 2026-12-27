@@ -80,6 +80,25 @@ describe('menu declaration snapshot', () => {
     expect(weaker.digest).not.toBe(snapshot.digest);
   });
 
+  it('emits chunk and columns when declared, moves the digest, and leaves endpoints without them unchanged', () => {
+    const base = menuDeclarationSnapshot(input);
+    const chunked = defineEndpoint<{ from: string; to: string; version: string }, unknown>({
+      ...rows,
+      id: 'syn.bars',
+      paramKeys: { from: true, to: true, version: true },
+      chunk: { maxMinutes: 30 },
+      columns: { dictionary: ['state'] },
+    });
+    const withChunk = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, chunked] });
+    expect(menuDeclarationSnapshotSchema.parse(withChunk)).toEqual(withChunk);
+    expect(withChunk.endpoints.find((row) => row.id === 'syn.rows')).toEqual(base.endpoints.find((row) => row.id === 'syn.rows'));
+    expect(withChunk.endpoints.find((row) => row.id === 'syn.bars')).toMatchObject({
+      chunk: { maxMinutes: 30 },
+      columns: { dictionary: ['state'] },
+    });
+    expect(withChunk.digest).not.toBe(base.digest);
+  });
+
   it.each([
     ['menu', { ...input, menus: [...menus, menus[0]!] }, 'menu syn'],
     ['endpoint', { ...input, endpoints: [rows, { ...rows }] }, 'endpoint syn.rows'],

@@ -117,6 +117,24 @@ function endpointProblems(
     }
     if (spec.context.time !== 'apply') problems.push(`${at}: limits.maxHours needs context.time = apply`);
   }
+  if (spec.chunk !== undefined) {
+    if (!Number.isSafeInteger(spec.chunk.maxMinutes) || spec.chunk.maxMinutes <= 0) {
+      problems.push(`${at}: chunk.maxMinutes must be a positive integer`);
+    }
+    if (spec.context.time !== 'apply') problems.push(`${at}: chunk needs context.time = apply`);
+    if (limits?.maxRows === undefined) problems.push(`${at}: chunk needs limits.maxRows`);
+    for (const key of ['from', 'to', 'version'] as const) {
+      if (!spec.paramKeys.includes(key)) problems.push(`${at}: chunk needs paramKey ${key}`);
+    }
+    if (PAGING_KEYS.some((key) => spec.paramKeys.includes(key))) {
+      problems.push(`${at}: chunk is refused on a paged endpoint (page/pageSize/cursor)`);
+    }
+  }
+  if (spec.columns !== undefined) {
+    if (PAGING_KEYS.some((key) => spec.paramKeys.includes(key))) {
+      problems.push(`${at}: columns is refused on a paged endpoint (page/pageSize/cursor)`);
+    }
+  }
   if (new Set(spec.paramKeys).size !== spec.paramKeys.length) {
     problems.push(`${at}: duplicate paramKeys`);
   }

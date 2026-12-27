@@ -7,6 +7,7 @@
 // the route answers with 502/504 and no upstream body text.
 
 import { apiResponseSchema, assessmentSchema, trustSchema } from '@ap/contract-schemas';
+import { isValidColumnarRows, type ColumnsSpec } from '@ap/contract-schemas/columnar';
 import { z } from 'zod/v4';
 
 import type { IdentityTokenSigner } from './identity-token.js';
@@ -101,7 +102,7 @@ export interface RoutedEnvelopeDestination {
 }
 export interface MenuForwarder {
   /** `limits` is sent to the upstream, which judges it on the equipment it resolves (real-server-checklist §3). */
-  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination; limits?: { maxEquipment: number } }): Promise<UntypedEndpointResult>;
+  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination; limits?: { maxEquipment: number }; columns?: ColumnsSpec }): Promise<UntypedEndpointResult>;
 }
 
 /** Server-owned evidence for equipment matching this query, independent of the envelope provider's reply. */
@@ -186,7 +187,7 @@ export function createMenuForwarder({
 }): MenuForwarder {
   const normalizedBaseUrl = normalizeMenuUpstreamBaseUrl(baseUrl);
   return {
-    async forward({ endpointId, path, args, routed, limits }) {
+    async forward({ endpointId, path, args, routed, limits, columns }) {
       const destination = routed ? new URL(normalizeMenuUpstreamBaseUrl(routed.baseUrl)) : destinationOf(normalizedBaseUrl, path);
       const token = signer.sign({
         sub: args.actor.actor_id,
@@ -224,6 +225,13 @@ export function createMenuForwarder({
       const parsed = envelopeSchema.safeParse(body);
       if (!parsed.success || parsed.data.correlationId !== args.correlationId) throw new MenuUpstreamError('unavailable');
       const envelope = parsed.data;
+      const columnarAnswered = columns !== undefined && (envelope.outcome === 'ok' || envelope.outcome === 'empty');
+      if (columnarAnswered) {
+        if (!isValidColumnarRows(envelope.data)) throw new MenuUpstreamError('unavailable');
+        if (envelope.outcome === 'empty' && (envelope.data.count !== 0 || Object.keys(envelope.data.columns).length !== 0)) {
+          throw new MenuUpstreamError('unavailable');
+        }
+      }
       // An upstream denial target reaches the access-request dialog only when it names this request's own Site, and
       // for a room one of the submitted rooms; anything else is not evidence about this denial (#2595 review C3).
       const { deniedScope: upstreamDeniedScope, ...rest } = envelope.recovery ?? {};
@@ -248,6 +256,7 @@ export function createMenuForwarder({
       return {
         outcome: envelope.outcome,
         data: envelope.data,
+        ...(columnarAnswered ? { preColumnar: true as const } : {}),
         assessments: sanitizeDiagnostics ? envelope.assessments.map(({ detail: _detail, ...assessment }) => assessment) : envelope.assessments,
         trust: envelope.trust,
         ...(message !== undefined ? { message } : {}),

@@ -38,7 +38,7 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 - **대상(`targets`):** id → `{ kind, … }`. `kind`는 `http`·`sql` 둘이다(결정 7·8). 비밀(토큰·DB 접속 문자열)은 묶음에 쓰지 않고 파일 경로로 가리키며, 기동 때 읽고 실패하면 기동 실패다. 오류·로그에 비밀과 접속 문자열을 싣지 않는다.
 - **값 대응표(선택, 대상 또는 경로에):** 플랫폼의 site·room 값 ↔ 그 시스템의 표기. 나가는 바인딩과 들어오는 행 확인에 같은 표를 쓴다. 표를 둔 대상에서 표에 없는 값은 닫힌 쪽이다(나가는 값이면 요청 실패, 들어오는 행이면 Scope 위반으로 본다). 이유: 플랫폼 Scope 값이 한 시스템의 표기에 맞춰지지 않게 한다.
 - **문자열 행은 지금 그대로다.** `"endpointId": "/path"`는 기본 상류(`MENU_UPSTREAM_BASE_URL`)의 envelope 전달이다. `targets`를 쓰지 않는 묶음은 지금과 같은 바이트로 동작한다(기본 동작 불변). `MENU_UPSTREAM_BASE_URL`·`MENU_IDENTITY_KEY_FILE`·`MENU_IDENTITY_KEY_ID`는 envelope로 가는 행(문자열 행이나 envelope 대상)이 하나라도 있을 때만 필수다.
-- **라우팅 객체:** `{ routes, call, scopeCheck, merge?, unroutedRooms? }`.
+- **라우팅 객체:** `{ routes, call, scopeCheck, versionCheck?, merge?, unroutedRooms? }`.
   - `routes`: `{ sites?, rooms?, targets: [id, …] }`의 목록. 라우팅 키는 Scope 키(site, room)뿐이다 — 코어가 판정한 값이라서다.
   - **N site → 1 대상:** 한 경로가 `sites`에 여럿을 적는다. 대상은 요청의 site를 바인딩 값으로 받는다.
   - **1 site → N 대상(선언 키로 하나 고르기):** 같은 site의 경로를 `rooms`로 나눈다. 요청의 room들이 한 경로에만 걸치면 그 대상 하나에만 묻는다.
@@ -55,7 +55,9 @@ Site는 공장의 최상위 조직 단위이자 Scope 부여 키다. 어느 서�
 - `unroutedRooms`: `"skip"` / `"error"`; 생략은 `"error"`다. `coverage` assessment kind와 구분하기 위해 누락 room 처리의 이름을 따로 둔다. `"skip"`은 이 엔드포인트의 데이터가 선언된 room에만 있다는 배포자의 선언이다.
 - 라우팅 객체의 `call`은 자기 `call`이 없는 경로의 기본값이다. 그런 경로가 있는데 기본값이 없거나, 모든 경로가 덮어써 기본값이 쓰이지 않으면 기동 실패다. 쓰이지 않는 기본값은 대상이 없어 판정할 dialect도 없기 때문이다.
 - `merge.sort`: `{ field, direction: "asc" | "desc", unique?: boolean }[]`. 마지막 항목에 `unique: true`가 필수다. 행 식별자의 이름을 플랫폼이 추측하지 않도록 배포자가 동률 깨기 키를 명시한다.
-- HTTP `mapped`: 경로 조각 `{name}`의 바인딩 표는 `pathParams`다. 이름 집합은 경로 변수와 정확히 같아야 한다. `arrayStyle`은 `{ mode: "repeat" }` 또는 `{ mode: "join", separator }`다. `response.fields`는 `{ out: { from: "/pointer", type?: "number" | "string" | "wallclock" } }`다.
+- HTTP `mapped`: 경로 조각 `{name}`의 바인딩 표는 `pathParams`다. 이름 집합은 경로 변수와 정확히 같아야 한다. `arrayStyle`은 `{ mode: "repeat" }` 또는 `{ mode: "join", separator }`다. `response.fields`는 `{ out: { from: "/pointer", type?: "number" | "string" | "wallclock" | "wallclockMs" } }`다. `wallclockMs`는 시간대 없는 `YYYY-MM-DD[ T]HH:mm:ss[.소수]`를 UTC 자릿수 기준 정수 epoch ms로 바꾸며 밀리초보다 가는 소수는 반올림하지 않고 자른다. 없는 날짜나 시간대가 붙은 값은 `wallclock`과 같이 거부한다.
+- `versionCheck`: `{ lookup, field }`. 코어가 응답을 만드는 `chunk` 엔드포인트에 필수이고 그 밖의 엔드포인트에서는 거부한다. `lookup`은 비 envelope 호출이며 대상 종류·바인딩·SQL 규칙을 본 호출과 같이 검사한다. `chunk` 엔드포인트는 Site당 경로-대상 쌍 하나만 허용하고 `merge`와 `scopeCheck.mode: "drop-rows"`를 거부한다. 실행 시 같은 마감과 취소 신호 안에서 첫 데이터 행을 읽기 전과 마지막 행을 읽은 뒤 두 번 `lookup`을 실행한다. 정확히 한 행의 `field` 텍스트가 `params.version`과 같아야 통과하며, 아니면 행 없이 `error`와 `message: "chunk_version_changed"`로 답하고 `recovery.retryable: false`를 붙이지 않는다. 조회 실패와 시간 초과는 데이터 호출 실패와 같다.
+- **구간 원천이 지켜야 할 불변식:** 구간(part)은 한 번에 통째로 교체한다. 한 번 쓴 버전 이름은 다시 쓰지 않는다. 막대(bar) 하나가 바뀌면 그 막대가 걸친 모든 구간의 버전을 함께 바꾼다.
 - SQL 프로시저의 `listJoin`은 인자 이름 → 구분자 표다. 대상 `pool`은 `{ max, concurrency }`, DB 응용 이름은 `applicationName`이다. SQL도 `response.fields`를 사용한다.
 - `paramTypes`의 `maxLength`·`maxItems`·`enum`은 선택 필드이며, 주어지면 양의 상한과 선언 형에 맞는 enum 값이어야 한다. 문자열 배열은 `maxLength`를 항목 길이, `maxItems`를 항목 수에 쓴다. `kinds` 생략은 빈 kind 목록이다.
 - 비밀 파일은 선언 검증 뒤 읽는다. setup의 `targetSecrets`는 JSON·로그 검사에 내용이 드러나지 않는 값이며 연결기만 명시적으로 꺼낸다. 단일 대상 라우팅은 연결기 factory가 있을 때만 기동하며, factory 없는 종류는 `connector kind <k> is not available`로 거부한다. fan-out·`merge.partial`·페이지의 지원 조건은 아래 병합 계약을 따른다.

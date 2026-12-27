@@ -31,6 +31,14 @@ const limitsSchema = z.strictObject({
   maxEquipment: z.number().int().positive().optional(),
 });
 
+const chunkSchema = z.strictObject({
+  maxMinutes: z.number().int().positive(),
+});
+
+const columnsSchema = z.strictObject({
+  dictionary: z.array(z.string()),
+});
+
 /** The limits a string-owner row keeps: its upstream judges everything else. */
 export function legacyLimits({ maxHours, maxEquipment }: z.infer<typeof limitsSchema>): { maxHours?: number; maxEquipment?: number } {
   return { ...(maxHours === undefined ? {} : { maxHours }), ...(maxEquipment === undefined ? {} : { maxEquipment }) };
@@ -54,6 +62,8 @@ const endpointSchema = z.strictObject({
   requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   limits: limitsSchema.optional(),
   mergeTimeDomain: z.boolean(),
+  chunk: chunkSchema.optional(),
+  columns: columnsSchema.optional(),
 });
 
 /**
@@ -64,6 +74,7 @@ const endpointSchema = z.strictObject({
 const endpointRowSchema = endpointSchema.partial({
   menuId: true, paramKeys: true, kinds: true, permission: true, requiresScope: true,
   context: true, requiredContext: true, requiredAnyContext: true, mergeTimeDomain: true,
+  chunk: true, columns: true,
 });
 
 const actionSchema = z.strictObject({
@@ -149,7 +160,7 @@ export type DeclarationBundle = {
 export type DeclarationBundleInput = Omit<DeclarationBundle, 'endpoints'> & { readonly endpoints: readonly DeclaredEndpointRow[] };
 export type { Binding, ParamType } from './bundle/bindings.js';
 export type { Call } from './bundle/calls.js';
-export type { Route, Routing, ScopeCheck } from './bundle/routing.js';
+export type { Route, Routing, ScopeCheck, VersionCheck } from './bundle/routing.js';
 export type { Target, ValueMap } from './bundle/targets.js';
 
 export class DeclarationBundleError extends Error {

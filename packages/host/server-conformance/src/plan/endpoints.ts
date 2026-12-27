@@ -10,6 +10,9 @@ import { ADDRESS_STATE_PORT_METHODS } from './ports/address-states';
 import { SHARE_SNAPSHOT_PORT_METHODS } from './ports/share-snapshots';
 import { planSelectionPortChecks } from './ports/selection-ports';
 
+const shiftWallClockSeconds = (value: string, deltaSeconds: number): string =>
+  new Date(new Date(`${value}Z`).getTime() + deltaSeconds * 1000).toISOString().slice(0, 19);
+
 /** The checks one harness implies, derived synchronously from the declarations (stable test names). */
 export function planServerConformance(harness: ServerConformanceHarness): ConformanceCheck[] {
   const send = (req: unknown) => () => harness.adapter.menuQuery(req as MenuQuery);
@@ -140,6 +143,35 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         uses: ['menuQuery'],
         run: expectOutcome(send({ ...base, context: { ...base.context, from: null } }), 'error', 'an applied period must be absolute'),
       });
+    }
+    if (spec.chunk !== undefined && typeof base.context.from === 'string' && typeof base.context.to === 'string') {
+      const ctxFrom = base.context.from;
+      const ctxTo = base.context.to;
+      const baseParams = (typeof c.params === 'object' && c.params !== null ? c.params : {}) as Record<string, unknown>;
+      const validVersion = typeof baseParams.version === 'string' && baseParams.version.trim().length > 0 ? baseParams.version : 'v1';
+      const tooLongTo = shiftWallClockSeconds(ctxFrom, spec.chunk.maxMinutes * 60 + 1);
+      const wideTo = tooLongTo > ctxTo ? tooLongTo : ctxTo;
+      const chunkRefusals: readonly [string, Record<string, unknown>, Partial<GlobalContext>?][] = [
+        ['chunk from before context.from → error', { ...baseParams, from: shiftWallClockSeconds(ctxFrom, -1), to: ctxTo, version: validVersion }],
+        ['chunk to after context.to → error', { ...baseParams, from: ctxFrom, to: shiftWallClockSeconds(ctxTo, 1), version: validVersion }],
+        ['chunk window longer than maxMinutes → error', { ...baseParams, from: ctxFrom, to: tooLongTo, version: validVersion }, { to: wideTo }],
+        ['chunk reversed window (from >= to) → error', { ...baseParams, from: ctxTo, to: ctxFrom, version: validVersion }],
+        ['chunk impossible calendar date → error', { ...baseParams, from: '2026-02-30T00:00:00', to: '2026-02-30T00:10:00', version: validVersion }],
+        ['chunk blank version → error', { ...baseParams, from: ctxFrom, to: shiftWallClockSeconds(ctxFrom, 60), version: '   ' }],
+        ['chunk version over 200 chars → error', { ...baseParams, from: ctxFrom, to: shiftWallClockSeconds(ctxFrom, 60), version: 'v'.repeat(201) }],
+      ];
+      for (const [label, params, contextOver] of chunkRefusals) {
+        checks.push({
+          id: name(label),
+          mode: 'granted',
+          uses: ['menuQuery'],
+          run: expectOutcome(
+            send({ ...base, ...(contextOver ? { context: { ...base.context, ...contextOver } } : {}), params }),
+            'error',
+            label,
+          ),
+        });
+      }
     }
     if (spec.context.metric === 'apply') {
       checks.push({

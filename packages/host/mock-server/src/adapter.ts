@@ -196,6 +196,32 @@ export function createMockAdapter(o: {
       if (!spec.requiresScope) throw new MockRegistrationError(`endpoint ${spec.id}: limits.maxEquipment needs requiresScope`);
     }
 
+    const paged = 'page' in spec.paramKeys || 'pageSize' in spec.paramKeys || 'cursor' in spec.paramKeys;
+    if (spec.chunk !== undefined) {
+      const { maxMinutes } = spec.chunk;
+      if (!Number.isSafeInteger(maxMinutes) || maxMinutes <= 0) {
+        throw new MockRegistrationError(`endpoint ${spec.id}: chunk.maxMinutes must be a positive integer`);
+      }
+      if (spec.context.time !== 'apply') {
+        throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs context.time = apply`);
+      }
+      if (spec.limits?.maxRows === undefined) {
+        throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs limits.maxRows`);
+      }
+      for (const key of ['from', 'to', 'version'] as const) {
+        if (!(key in spec.paramKeys)) {
+          throw new MockRegistrationError(`endpoint ${spec.id}: chunk needs paramKey ${key}`);
+        }
+      }
+      if (paged) {
+        throw new MockRegistrationError(`endpoint ${spec.id}: chunk is refused on a paged endpoint (page·pageSize·cursor)`);
+      }
+    }
+
+    if (spec.columns !== undefined && paged) {
+      throw new MockRegistrationError(`endpoint ${spec.id}: columns is refused on a paged endpoint (page·pageSize·cursor)`);
+    }
+
     endpoints.set(spec.id, endpoint);
   }
 

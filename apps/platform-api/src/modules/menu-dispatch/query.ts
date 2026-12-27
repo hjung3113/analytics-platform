@@ -6,6 +6,7 @@ import type { RequestReads } from '../platform-port/permissions.js';
 // only the order and the generic checks. It never reads a table.
 
 import { apiResponseSchema, menuQueryContextSchema } from '@ap/contract-schemas';
+import { chunkParamsProblem, packColumnarRows } from '@ap/contract-schemas/columnar';
 import { z } from 'zod/v4';
 
 import { MenuUpstreamError } from './forwarder.js';
@@ -168,6 +169,10 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   // Absent optional params are allowed; required values are the declaration's own `validate`.
   for (const key of Object.keys(params)) {
     if (!spec.paramKeys.includes(key)) return failUndeclared(`${spec.id} takes no param ${key}`);
+  }
+  if (spec.chunk !== undefined) {
+    const chunkProblem = chunkParamsProblem(spec.chunk, context, params);
+    if (chunkProblem !== null) return fail(chunkProblem);
   }
   const judged = declaration.validate(params);
   if (!judged.ok) return fail(judged.message);
@@ -385,6 +390,20 @@ async function runQuerySteps(
       return answer('error', { message: `${declaration.spec.id} declares maxRows but returned no rows` });
     }
     if ((result.rowsRead ?? result.data.length) > maxRows) return answer('too_large');
+  }
+  if (declaration.spec.columns !== undefined && (result.outcome === 'ok' || result.outcome === 'empty')) {
+    if (!result.preColumnar) {
+      if (!Array.isArray(result.data)) throw new MenuUpstreamError('unavailable');
+      const packed = packColumnarRows(result.data, declaration.spec.columns);
+      if (packed === null) throw new MenuUpstreamError('unavailable');
+      return answer(packed.count === 0 ? 'empty' : 'ok', {
+        data: packed,
+        assessments: result.assessments ?? [],
+        trust: result.trust ?? null,
+        ...(result.message !== undefined ? { message: result.message } : {}),
+        ...(result.recovery !== undefined ? { recovery: result.recovery } : {}),
+      });
+    }
   }
   return answer(result.outcome, {
     data: result.data ?? null,

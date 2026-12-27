@@ -28,6 +28,8 @@ export type SnapshotEndpoint = {
   kinds: AssessmentKind[];
   limits?: { maxHours?: number; maxRows?: number; maxEquipment?: number };
   mergeTimeDomain: boolean;
+  chunk?: { maxMinutes: number };
+  columns?: { dictionary: string[] };
 };
 export type SnapshotAction = {
   id: string;
@@ -94,6 +96,8 @@ function endpointRow(spec: AnyEndpointSpec): SnapshotEndpoint {
     kinds: [...spec.kinds],
     ...(spec.limits === undefined ? {} : { limits: { ...spec.limits } }),
     mergeTimeDomain: spec.mergeTimeDomain,
+    ...(spec.chunk === undefined ? {} : { chunk: { ...spec.chunk } }),
+    ...(spec.columns === undefined ? {} : { columns: { dictionary: [...spec.columns.dictionary] } }),
   };
 }
 

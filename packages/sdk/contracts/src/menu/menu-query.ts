@@ -1,6 +1,7 @@
 import type { AssessmentKind } from '../adapter/response.js';
 import type { Capability, ContextKey, Permission } from './menu.js';
 import type { Condition, GlobalContext } from '../links/url.js';
+import type { ChunkSpec, ColumnsSpec } from './columnar.js';
 
 /** Menu endpoint declaration shared by the client and server. */
 export type EndpointSpec<P, T> = {
@@ -38,6 +39,10 @@ export type EndpointSpec<P, T> = {
   };
   /** Whether to merge the time-domain assessment (§6.3). */
   mergeTimeDomain: boolean;
+  /** Time-windowed chunk read: params must include `from`, `to`, `version`; requires `context.time: 'apply'` and `limits.maxRows`. */
+  chunk?: ChunkSpec;
+  /** Columnar wire packing after row-cap judgment; allowed on any non-paged row-array endpoint. */
+  columns?: ColumnsSpec;
   /** Phantom types only; no runtime value. */
   readonly _types?: { params: P; data: T };
 };

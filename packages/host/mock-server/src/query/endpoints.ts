@@ -1,4 +1,4 @@
-import { emptyGlobal, projectContext } from '@ap/contracts';
+import { chunkParamsProblem, emptyGlobal, projectContext } from '@ap/contracts';
 import type { ApiResponse, EndpointSpec, GlobalContext } from '@ap/contracts';
 import { nextCorrelation, requiredContextProblem, serve, type EndpointOutcome, type MockResponseMetadata } from '../server';
 import { contextShapeError } from '../access/context-validation';
@@ -156,6 +156,11 @@ export async function serveEndpoint(
   const requiredError = requiredContextProblem(endpoint.spec, req.context);
   if (requiredError !== null) return requestError(requiredError);
 
+  if (endpoint.spec.chunk !== undefined) {
+    const chunkProblem = chunkParamsProblem(endpoint.spec.chunk, req.context, req.params);
+    if (chunkProblem !== null) return requestError(chunkProblem);
+  }
+
   // Build handler input from the validated projection; emptyGlobal keeps non-applied fields neutral.
   // No non-applied request key reaches scope resolution, time-domain checks, or the handler.
   const requestedContext = { ...emptyGlobal, ...req.context } as GlobalContext;
@@ -175,6 +180,7 @@ export async function serveEndpoint(
       requiresScope: endpoint.spec.requiresScope,
       maxHours: endpoint.spec.limits?.maxHours,
       maxRows: endpoint.spec.limits?.maxRows,
+      columns: endpoint.spec.columns,
       maxFixedEquipment: endpoint.maxFixedEquipment,
       maxEquipment: endpoint.spec.limits?.maxEquipment,
       mergeTimeDomain: endpoint.spec.mergeTimeDomain,

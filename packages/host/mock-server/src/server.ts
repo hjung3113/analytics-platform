@@ -2,7 +2,7 @@
  * Mock request validation + response envelope (docs/06 §19): exclusive `outcome` plus declared `assessments[]`.
  * Every page query goes through `serve()` so Scope/room grants are re-validated per request (§6.2).
  */
-import { MENU_ID_PATTERN, missingRequiredContext, parseDateTime, periodHours, readQueryRecovery, shift, type AnyEndpointSpec, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
+import { MENU_ID_PATTERN, missingRequiredContext, packColumnarRows, parseDateTime, periodHours, readQueryRecovery, shift, type AnyEndpointSpec, type ApiResponse, type ClientErrorReport, type Assessment, type AssessmentKind, type ColumnsSpec, type Condition, type EntityRef, type GlobalContext, type Permission, type QueryRecovery, type ScopeCheck, type SpaceId, type Trust, type UsageEvent, type UsageNextDestination, type UsageNextQuery, type UsageNextScreens, type UsageRange, type UsageSummary, type UsageVia, menuPermission } from '@ap/contracts';
 import { EQUIPMENT, SITES, TIME_DOMAIN_ASSERTIONS, activeWorld, type Equipment, type RoleId, type TimeDomainAssertion } from './world';
 
 export function requiredContextProblem(
@@ -162,6 +162,8 @@ export type ServeOptions<T> = {
    * page), so a selection narrowed by ids passes. A non-array under a declared cap is a declaration misuse.
    */
   maxRows?: number;
+  /** Columnar wire packing applied after the row-cap judgment. */
+  columns?: ColumnsSpec;
   /** @internal Engine-only; menu handlers declare maxFixedEquipment on their endpoint. */
   maxFixedEquipment?: number;
   /** @internal The declaration's `limits.maxEquipment`: the named Selection and the resolved equipment must both be within it. */
@@ -417,10 +419,21 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     if (!Array.isArray(data)) return { ...base, outcome: 'error', message: 'endpoint declares limits.maxRows but the handler did not return an array' };
     if (data.length > o.maxRows) return { ...base, outcome: 'too_large', message: `Result has ${data.length} rows, over the declared maxRows ${o.maxRows}` };
   }
+  let wireData: T = data;
+  let columnarEmpty = false;
+  if (o.columns !== undefined && s !== 'malformed') {
+    const rowsToPack = mart && s === 'empty' ? [] : data;
+    if (!Array.isArray(rowsToPack)) return { ...base, outcome: 'error', message: 'unavailable' };
+    const packed = packColumnarRows(rowsToPack, o.columns);
+    if (packed === null) return { ...base, outcome: 'error', message: 'unavailable' };
+    wireData = packed as T;
+    columnarEmpty = packed.count === 0;
+  }
   const empty = (mart && s === 'empty')
+    || columnarEmpty
     || (s !== 'malformed' && o.isEmpty?.(data) === true);
   if (mart && o.responseMetadata) {
-    const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
+    const envelope = { correlationId, data: wireData, outcome: empty ? 'empty' : 'ok' } as const;
     const kinds = [...new Set(o.kinds)];
     if (s === 'malformed') return { ...envelope, trust: null, assessments: kinds.map(unknownAssessment) };
     const { trust, assessments: evidence } = o.responseMetadata(data);
@@ -438,7 +451,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;
   return finish({
     correlationId,
-    data,
+    data: wireData,
     empty,
     scenario: mart ? s : 'normal',
     mart,

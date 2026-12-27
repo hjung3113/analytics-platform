@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  defineEndpoint, groupId, packColumnarRows,
+  type Capability, type ContextKey, type EndpointSpec, type MenuMeta,
+} from '@ap/contracts';
+import { createMockAdapter } from '../adapter';
+import { defineMockEndpoint, MockRegistrationError, MockRequestError } from '../query/endpoints';
+import { getRole, setRole, setScenario } from '../server';
+import type { RoleId } from '../world';
+
+const PERIOD = { from: '2026-09-25T00:00:00', to: '2026-09-25T08:00:00' };
+const allUnsupported: Record<ContextKey, Capability> = {
+  time: 'unsupported', roomNames: 'unsupported', line: 'unsupported', prcGroup: 'unsupported', condition: 'unsupported', selection: 'unsupported',
+  lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported',
+};
+
+const registry = {
+  menus: [{
+    id: 'owner',
+    group: groupId('analytics'),
+    label: { ko: '메뉴', en: 'Menu' },
+    description: { ko: '', en: '' },
+    path: '/owner',
+    permission: 'platform:view',
+    requiresScope: true,
+    context: { ...allUnsupported, time: 'apply' as const },
+    pageType: 'analysis' as const,
+    features: { export: false, savedView: false, annotate: false, compare: false },
+    pageKeys: [],
+  } satisfies MenuMeta],
+};
+
+type ChunkParams = { from: string; to: string; version: string };
+
+function chunkSpec(over: Partial<EndpointSpec<ChunkParams, unknown>> = {}): EndpointSpec<ChunkParams, unknown> {
+  return defineEndpoint<ChunkParams, unknown>({
+    id: 'syn.bars',
+    menuId: 'owner',
+    paramKeys: { from: true, to: true, version: true },
+    permission: 'platform:view',
+    requiresScope: true,
+    context: { time: 'apply' },
+    kinds: ['coverage'],
+    limits: { maxRows: 2 },
+    mergeTimeDomain: false,
+    chunk: { maxMinutes: 30 },
+    columns: { dictionary: ['state'] },
+    ...over,
+  });
+}
+
+let previousRole: RoleId;
+beforeEach(() => {
+  previousRole = getRole();
+  setRole('engineer');
+  setScenario('normal');
+});
+afterEach(() => {
+  setScenario('normal');
+  setRole(previousRole);
+});
+
+describe('mock-server chunk & columns', () => {
+  it.each([
+    ['chunk without context.time apply', chunkSpec({ context: {} }), /context\.time = apply/],
+    ['chunk without limits.maxRows', chunkSpec({ limits: {} }), /limits\.maxRows/],
+    ['chunk without version paramKey', { ...chunkSpec(), paramKeys: { from: true, to: true } } as unknown as EndpointSpec<ChunkParams, unknown>, /paramKey version/],
+    ['chunk with paging key', { ...chunkSpec(), paramKeys: { from: true, to: true, version: true, page: true } } as unknown as EndpointSpec<ChunkParams, unknown>, /paged endpoint/],
+    ['chunk with non-positive maxMinutes', chunkSpec({ chunk: { maxMinutes: 0 } }), /maxMinutes/],
+    ['columns with paging key', { ...chunkSpec({ chunk: undefined, limits: undefined }), paramKeys: { page: true, pageSize: true } } as unknown as EndpointSpec<ChunkParams, unknown>, /columns is refused on a paged endpoint/],
+  ])('refuses registration for %s', (_label, spec, pattern) => {
+    expect(() => createMockAdapter({
+      endpoints: [defineMockEndpoint(spec, { handle: () => [] })],
+      registry,
+      latency: 0,
+    })).toThrow(MockRegistrationError);
+    expect(() => createMockAdapter({
+      endpoints: [defineMockEndpoint(spec, { handle: () => [] })],
+      registry,
+      latency: 0,
+    })).toThrow(pattern);
+  });
+
+  it.each([
+    ['1s before context.from', { from: '2026-09-24T23:59:59', to: '2026-09-25T00:10:00', version: 'v1' }, '2026-09-24T23:59:59'],
+    ['1s after context.to', { from: '2026-09-25T07:50:00', to: '2026-09-25T08:00:01', version: 'v1' }, '2026-09-25T08:00:01'],
+    ['too long', { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:01', version: 'v1' }, '2026-09-25T00:30:01'],
+    ['reversed', { from: '2026-09-25T01:00:00', to: '2026-09-25T00:30:00', version: 'v1' }, '2026-09-25T01:00:00'],
+    ['impossible date', { from: '2026-02-30T00:00:00', to: '2026-02-30T00:10:00', version: 'v1' }, '2026-02-30'],
+    ['blank version', { from: '2026-09-25T00:00:00', to: '2026-09-25T00:10:00', version: '  ' }, '  '],
+  ])('refuses %s before permission without calling handle or echoing value', async (_label, params, secret) => {
+    setRole('viewer');
+    const handle = vi.fn(() => []);
+    const adapter = createMockAdapter({
+      endpoints: [defineMockEndpoint(chunkSpec({ permission: 'console:access' }), { handle })],
+      registry: { menus: [{ ...registry.menus[0]!, permission: 'console:access' }] },
+      latency: 0,
+    });
+    const res = await adapter.menuQuery({ endpoint: 'syn.bars', context: { scopeId: 'MEM', ...PERIOD }, params });
+    expect(res.outcome).toBe('error');
+    expect(res.data).toBeNull();
+    expect(res.message).not.toContain(secret);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it('packs columns matching server output, enforces maxRows before packing, handles zero rows and chunk_version_changed', async () => {
+    const rows = [
+      JSON.parse('{"ts":1,"state":"IDLE","__proto__":"a"}'),
+      JSON.parse('{"state":null,"ts":2,"__proto__":"b"}'),
+    ];
+    let mode: 'ok' | 'over' | 'empty' | 'uneven' | 'version' = 'ok';
+    const adapter = createMockAdapter({
+      endpoints: [defineMockEndpoint(chunkSpec({ columns: { dictionary: ['state', '__proto__'] } }), {
+        handle: () => {
+          if (mode === 'version') throw new MockRequestError('chunk_version_changed');
+          if (mode === 'empty') return [];
+          if (mode === 'over') return [...rows, { ts: 3, state: 'RUN', __proto__: 'c' }];
+          if (mode === 'uneven') return [{ ts: 1, state: 'RUN' }, { ts: 2, other: 'X' }];
+          return rows;
+        },
+      })],
+      registry,
+      latency: 0,
+    });
+    const req = {
+      endpoint: 'syn.bars',
+      context: { scopeId: 'MEM', ...PERIOD },
+      params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
+    };
+
+    const ok = await adapter.menuQuery(req);
+    expect(ok.outcome).toBe('ok');
+    expect(ok.data).toEqual(packColumnarRows(rows, { dictionary: ['state', '__proto__'] }));
+
+    mode = 'over';
+    const over = await adapter.menuQuery(req);
+    expect(over.outcome).toBe('too_large');
+    expect(over.data).toBeNull();
+
+    mode = 'empty';
+    const empty = await adapter.menuQuery(req);
+    expect(empty.outcome).toBe('empty');
+    expect(empty.data).toEqual({ count: 0, columns: {} });
+
+    mode = 'uneven';
+    const uneven = await adapter.menuQuery(req);
+    expect(uneven.outcome).toBe('error');
+    expect(uneven.data).toBeNull();
+
+    mode = 'version';
+    const version = await adapter.menuQuery(req);
+    expect(version.outcome).toBe('error');
+    expect(version.message).toBe('chunk_version_changed');
+    expect(version.data).toBeNull();
+    expect(version.recovery).toBeUndefined();
+  });
+});

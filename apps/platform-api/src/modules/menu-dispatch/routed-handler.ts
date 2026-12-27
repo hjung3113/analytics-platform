@@ -47,6 +47,15 @@ export function projectRow(row: unknown, call: Call): unknown {
         const date = new Date(`${wall}Z`);
         if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== wall) throw new MenuUpstreamError('unavailable');
         value = wall;
+      } else if (field.type === 'wallclockMs') {
+        const match = typeof source === 'string' ? /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.(\d+))?$/.exec(source) : null;
+        if (!match) throw new MenuUpstreamError('unavailable');
+        const wall = `${match[1]}T${match[2]}`;
+        const date = new Date(`${wall}Z`);
+        if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 19) !== wall) throw new MenuUpstreamError('unavailable');
+        const fraction = match[3] ?? '';
+        const ms = fraction === '' ? 0 : Number(fraction.slice(0, 3).padEnd(3, '0'));
+        value = date.getTime() + ms;
       }
     }
     return [name, value];
@@ -179,7 +188,14 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
   if (target?.kind === 'http' && 'mode' in call && call.mode === 'envelope') {
     if (!deps.forwarder) throw new MenuUpstreamError('unavailable');
     const maxEquipment = endpoint.limits?.maxEquipment;
-    return deps.forwarder.forward({ endpointId: endpoint.id, path: '', args, routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms }, ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }) });
+    return deps.forwarder.forward({
+      endpointId: endpoint.id,
+      path: '',
+      args,
+      routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms },
+      ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }),
+      ...(endpoint.columns === undefined ? {} : { columns: endpoint.columns }),
+    });
   }
   const factory = target && deps.connectorFactories[target.kind];
   if (!target || !factory) throw new MenuUpstreamError('unavailable');
@@ -214,6 +230,16 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
         }
       }
     }
+    const checkVersion = async (): Promise<boolean> => {
+      if (!owner.versionCheck) return true;
+      const resolved: unknown[] = [];
+      await readRows(connector, leg(owner.versionCheck.lookup), signal, deadlineAt, 2, (row) => resolved.push(row));
+      if (resolved.length !== 1) return false;
+      const raw = pointerValue(resolved[0], owner.versionCheck.field);
+      if (raw === undefined || raw === null || !['string', 'number', 'bigint', 'boolean'].includes(typeof raw)) return false;
+      return String(raw) === args.params.version;
+    };
+    if (owner.versionCheck && !(await checkVersion())) return { outcome: 'error', data: null, assessments: [], trust: null, message: 'chunk_version_changed' };
     let rowsRead = 0;
     const rows: unknown[] = [];
     await readRows(connector, leg(call), signal, deadlineAt, rowCap, (row) => {
@@ -226,6 +252,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       if (allowed) rows.push(projectRow(row, call));
       if (rowsRead === rowCap) onOverflow?.();
     });
+    if (owner.versionCheck && !(await checkVersion())) return { outcome: 'error', data: null, assessments: [], trust: null, message: 'chunk_version_changed' };
     return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   } catch (error) {
     if (error instanceof ScopeFailure) throw error;
