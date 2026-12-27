@@ -33,6 +33,7 @@ vi.mock('@ap/ui', async (importActual) => {
   };
 });
 
+import { VOC_TRIAGE_PAGING_COPY } from '../../../../lib/copy/voc-views';
 import { FeatureScreenRoot } from '../../../../global-screens/FeatureScreenRoot';
 import type { HostSeam } from '../../../../lib/host/host-seam';
 import { createFeatureQueryClient } from '../../../../lib/query/query-client';
@@ -512,6 +513,82 @@ describe('row leaves with no detail read running', () => {
   });
 });
 
+describe('what ends the wait besides the detail', () => {
+  const rowsOf = (...ids: string[]) => ids.map((id) => listRow(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC'));
+
+  it('a refused later page takes the panel away with the queue', async () => {
+    let hold = false;
+    let detailHeld = false;
+    const first = deferred<Response>();
+    const detail = deferred<Response>();
+    installTransport({
+      triage: (url) => {
+        if (url.searchParams.get('cursor')) {
+          hold = true;
+          return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+        }
+        return hold ? first.promise : json({ items: rowsOf(VOC_1, VOC_2), page: { has_more: true, cursor: 'next' } });
+      },
+      detail: (id) => (detailHeld && id === VOC_1 ? detail.promise : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC'))),
+    });
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    await screen.findByText('첫 번째 VOC 본문');
+    detailHeld = true;
+    act(() => {
+      void client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    await waitFor(() => expect(detailRequests(VOC_1)).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole('button', { name: VOC_TRIAGE_PAGING_COPY.more }));
+    await waitFor(() => expect(screen.queryByText('첫 번째 VOC 본문')).toBeNull());
+    expect(screen.queryByTestId('triage-panel-column')).toBeNull();
+    // Neither the detail nor the first page has answered yet.
+    await act(async () => first.resolve(json({ items: rowsOf(VOC_2), page: { has_more: false } })));
+    expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
+  });
+
+  it.each(['while its detail is read', 'after its summary'] as const)(
+    'the selected VOC takes the panel back from the one shown in its place, %s',
+    async (when) => {
+      let rows = rowsOf(VOC_1, VOC_2);
+      let detailHeld = false;
+      const detail = deferred<Response>();
+      installTransport({
+        triage: () => json({ items: rows, page: { has_more: false } }),
+        detail: (id) => (detailHeld && id === VOC_2 ? detail.promise : json(detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC'))),
+      });
+      const answerQueue = async (...ids: string[]) => {
+        rows = rowsOf(...ids);
+        await act(async () => {
+          await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+        });
+      };
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      await screen.findByText('첫 번째 VOC 본문');
+      await answerQueue(VOC_2);
+      await screen.findByText('두 번째 VOC 본문');
+
+      detailHeld = true;
+      act(() => {
+        void client.refetchQueries({ queryKey: ['voc', VOC_2], exact: true });
+      });
+      await answerQueue();
+      expect(screen.getByText('두 번째 VOC 본문')).toBeInTheDocument();
+      if (when === 'after its summary') {
+        await act(async () => detail.resolve(json(summaryEnvelope(VOC_2))));
+        await screen.findByText('VOC-102');
+      }
+
+      await answerQueue(VOC_1);
+      expect(await screen.findByText('첫 번째 VOC 본문')).toBeInTheDocument();
+      expect(screen.queryByText('두 번째 VOC 본문')).toBeNull();
+      expect(screen.queryByText('VOC-102')).toBeNull();
+      expect(currentSearch.selected).toBe(VOC_1);
+      expect(within(screen.getByRole('tabpanel')).getByRole('button', { name: /VOC-101/ })).toHaveAttribute('aria-selected', 'true');
+    },
+  );
+});
+
 describe('interruptions during the wait', () => {
   it('selecting another VOC during the wait switches to it at once', async () => {
     let hold = false;
@@ -655,10 +732,11 @@ describe('interruptions during the wait', () => {
     expect(currentSearch.selected).toBe(VOC_2);
     expect(requestedUrls.some((r) => r.method === 'PATCH' && r.url.pathname === `/vocs/${VOC_1}`)).toBe(true);
 
-    // Even if the PATCH returns a stale-write/permission refusal, the panel stays on VOC_2 without sticking.
+    // A stale write selects the VOC again. Its row is still gone from the queue, so the next one keeps the panel.
     await act(async () => {
       patch.resolve(json({ code: 'conflict.stale_write', message: 'stale' }, 409));
     });
+    await waitFor(() => expect(currentSearch.selected).toBe(VOC_1));
     expect(await screen.findByText('두 번째 VOC 본문')).toBeInTheDocument();
     expect(screen.queryByText('첫 번째 VOC 본문')).toBeNull();
   });

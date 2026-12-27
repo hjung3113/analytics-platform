@@ -63,6 +63,8 @@ export interface VocTriageScreenProps {
   queueError?: boolean;
   /** #935: retry handler for a failed queue read, wired to the load-error state's button. */
   onRetryQueue?: () => void;
+  /** False while there is no queue answer to read rows from: before the first one, and after a refusal withdrew it. */
+  queueAnswered?: boolean;
   /** Exclusion context: tab and Managed System scope, independent of selection/pin. */
   queueContext?: string;
   /** True only after a successful, non-placeholder queue read, with no fetch in flight. */
@@ -133,6 +135,7 @@ export function VocTriageScreen({
   queuePending,
   queueError,
   onRetryQueue,
+  queueAnswered = true,
   queueContext,
   queueSettled,
   queueTotal,
@@ -306,14 +309,19 @@ export function VocTriageScreen({
   } | null>(null);
   const sameSelection = shown !== null && shown.selectedId === selectedId;
   const sameContext = shown !== null && shown.context === shownContext;
-  const waitingForDetail =
+  // A refused queue withdraws the row, which is not an answer without it. A VOC shown in place of the selected one gives way when that returns.
+  const keepsShown =
     sameSelection &&
     sameContext &&
+    queueAnswered &&
+    (selectedId === null || shown.id === selectedId || !liveQueue.some((voc) => voc.id === selectedId));
+  const waitingForDetail =
+    keepsShown &&
     shown.voc !== null &&
     !items.some((voc) => voc.id === shown.id) &&
     !holdsSummary(shown.id) &&
     isDetailFetching(shown.id);
-  const keepsShownSummary = sameSelection && sameContext && holdsSummary(shown.id);
+  const keepsShownSummary = keepsShown && holdsSummary(shown.id);
   const keepsSelectedSummary = selectedId !== null && holdsSummary(selectedId);
   const shownId =
     waitingForDetail || keepsShownSummary
