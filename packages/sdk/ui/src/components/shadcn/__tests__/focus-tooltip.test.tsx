@@ -239,6 +239,31 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(opened).toEqual(disabledReason ? [] : ['press', 'Enter', ' ', 'ArrowDown']);
   });
 
+  it('reaches the button inside an `asChild` trigger: its handlers, every description and its native title', async () => {
+    const user = userEvent.setup();
+    const [click, key] = [vi.fn(), vi.fn((event: React.KeyboardEvent) => event.key)];
+    render(<>
+      <DropdownMenu modal={false}>
+        <FocusTooltip label="묶기" hover="instant" describedBy="given" disabledReason="지금은 고를 수 없음">
+          <DropdownMenuTrigger asChild><button type="button" title="원래 이름" aria-describedby="own" onClickCapture={click} onKeyDownCapture={key}><svg /></button></DropdownMenuTrigger>
+        </FocusTooltip>
+        <DropdownMenuContent><DropdownMenuItem>Module</DropdownMenuItem></DropdownMenuContent>
+      </DropdownMenu>
+      <span id="own" hidden>자기 설명</span><span id="given" hidden>받은 설명</span>
+    </>);
+    const trigger = screen.getByRole('button', { name: '묶기' });
+    expect(trigger).toHaveAccessibleDescription('자기 설명 받은 설명 지금은 고를 수 없음');
+    expect(trigger).toHaveAttribute('aria-disabled', 'true');
+    expect(trigger).not.toHaveAttribute('title');
+    await user.click(trigger);
+    act(() => { trigger.focus(); });
+    await user.keyboard('{Enter}{ArrowDown}{Tab}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(click).not.toHaveBeenCalled();
+    // A key that does not press the control still reaches its own handler.
+    expect(key.mock.results.map(result => result.value as string)).toEqual(['Tab']);
+  });
+
   it('holds its own capture handler and the form it would submit', async () => {
     const user = userEvent.setup();
     const [submit, capture] = [vi.fn((event: React.FormEvent) => event.preventDefault()), vi.fn()];

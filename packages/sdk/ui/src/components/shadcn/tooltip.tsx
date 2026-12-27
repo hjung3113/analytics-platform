@@ -86,7 +86,7 @@ export interface FocusTooltipProps {
   shortcut?: string;
   /**
    * Why the control cannot act now, shown under the name and read as its description. The control stays focusable with `aria-disabled` and
-   * neither a press nor Enter or Space acts, a menu trigger included. Do not also set `disabled`: a disabled button gets neither focus nor hover.
+   * neither a click nor Enter or Space acts, a menu trigger included. Like a `disabled` button it still reports `pointerdown`, prevented. Do not also set `disabled`: a disabled button gets neither focus nor hover.
    */
   disabledReason?: string;
 }
@@ -95,6 +95,18 @@ const hold = (event: React.SyntheticEvent) => { event.preventDefault(); event.st
 /** Enter and Space press a control; the arrows also open one that has a popup. */
 const activates = ({ key, currentTarget }: React.KeyboardEvent) => key === 'Enter' || key === ' '
   || ((key === 'ArrowDown' || key === 'ArrowUp') && currentTarget.hasAttribute('aria-haspopup'));
+
+type Control = React.ReactElement<React.HTMLAttributes<HTMLElement> & { asChild?: boolean }>;
+/**
+ * Changes the element that ends up on the page: through `asChild` an outer element only adds to an inner one, whose own values win.
+ * `change` receives that element's props and the descriptions declared at every level.
+ */
+function changeControl(element: Control, change: (own: React.HTMLAttributes<HTMLElement>, descriptions: string[]) => React.HTMLAttributes<HTMLElement>, outer: string[] = []): Control {
+  const { asChild, children } = element.props, descriptions = [...outer, element.props['aria-describedby'] ?? ''];
+  return asChild && React.isValidElement(children)
+    ? React.cloneElement(element, {}, changeControl(children as Control, change, descriptions))
+    : React.cloneElement(element, change(element.props, descriptions));
+}
 
 /**
  * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`), and closes on blur.
@@ -124,21 +136,21 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
       {disabledReason && <span className="block text-xs text-text-secondary">{disabledReason}</span>}
     </>
     : label;
-  // Set on the control itself: a value it declares would win over one passed through the trigger, and its handlers would run first.
-  const own = children as React.ReactElement<React.HTMLAttributes<HTMLElement>>;
-  const described = [...new Set([own.props['aria-describedby'], describedBy, disabledReason && reasonId].flatMap(ids => ids?.split(' ') ?? []))].join(' ');
-  const control = React.cloneElement(own, {
-    ...(described && { 'aria-describedby': described }),
-    ...(instant && { title: undefined }),
-    ...(disabledReason && {
-      'aria-disabled': true,
-      // The look of a `disabled` button, which this one cannot be.
-      className: cn(own.props.className, 'cursor-default opacity-50'),
-      onClickCapture: hold,
-      onKeyDownCapture: event => { if (activates(event)) hold(event); },
-      // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
-      onPointerDownCapture: event => { event.preventDefault(); },
-    }),
+  const control = changeControl(children as Control, (own, descriptions) => {
+    const described = [...new Set([...descriptions, describedBy ?? '', disabledReason ? reasonId : ''].flatMap(ids => ids.split(' ')).filter(Boolean))].join(' ');
+    return {
+      ...(described && { 'aria-describedby': described }),
+      ...(instant && { title: undefined }),
+      ...(disabledReason && {
+        'aria-disabled': true,
+        // The look of a `disabled` button, which this one cannot be.
+        className: cn(own.className, 'cursor-default opacity-50'),
+        onClickCapture: hold,
+        onKeyDownCapture: event => { if (activates(event)) hold(event); else own.onKeyDownCapture?.(event); },
+        // Menu and select triggers open on press and skip a prevented one. It still reaches the document, so an open popover closes.
+        onPointerDownCapture: event => { event.preventDefault(); own.onPointerDownCapture?.(event); },
+      }),
+    };
   });
   const tooltip = (trigger: React.ReactElement) => <TooltipProvider delayDuration={0}>
     <Tooltip open={open === 'focus'} disableHoverableContent>

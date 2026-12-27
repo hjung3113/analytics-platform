@@ -13,7 +13,7 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 - `hover="instant"`: 마우스나 펜을 올리면 같은 모양의 이름표가 지연 없이 보인다. 이때 컨트롤이 선언한 것을 포함해 네이티브 `title`은 없고, 컨트롤이 `aria-label`을 선언하지 않으면 `label`이 접근 가능한 이름이다. 터치에는 열리지 않고, 누르거나 벗어나거나 Esc를 누르면 닫힌다. 포인터로 열린 이름표는 Esc를 가로채지 않으므로, 포커스가 있는 팝오버가 첫 Esc에 닫힌다.
 - `shortcut`: 이름 뒤에 키나 조작을 `kbd`로 보인다. OS 표기는 `shortcutLabel`로 만들고, 실제 키는 컨트롤에 `aria-keyshortcuts`로 선언한다.
-- `disabledReason`: 지금 쓸 수 없는 이유를 이름 아래에 보이고 보조 기술에는 설명으로 준다. 컨트롤은 `aria-disabled`로 포커스를 받지만 누름, Enter, Space가 동작하지 않는다. 메뉴를 여는 컨트롤도 열리지 않는다. 컨트롤이 이미 선언한 설명은 이유와 함께 읽힌다. `disabled`를 함께 쓰면 포커스와 hover를 받지 못하므로 쓰지 않는다. 보이는 글로 이유를 둘 자리가 있으면 `Button`의 `disabledReason`을 쓴다.
+- `disabledReason`: 지금 쓸 수 없는 이유를 이름 아래에 보이고 보조 기술에는 설명으로 준다. 컨트롤은 `aria-disabled`로 포커스를 받지만 클릭, Enter, Space가 동작하지 않는다. 메뉴를 여는 컨트롤도 열리지 않는다. `disabled` 버튼처럼 `pointerdown`은 기본 동작이 막힌 채 전달된다. 컨트롤이 이미 선언한 설명은 이유와 함께 읽힌다. `asChild` 트리거로 감싼 버튼에도 똑같이 적용한다. `disabled`를 함께 쓰면 포커스와 hover를 받지 못하므로 쓰지 않는다. 보이는 글로 이유를 둘 자리가 있으면 `Button`의 `disabledReason`을 쓴다.
 
 `ShortHash`(`@ap/ui`)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
 

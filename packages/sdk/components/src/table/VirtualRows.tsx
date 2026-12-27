@@ -2,7 +2,11 @@ import { useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode,
 import { defaultRangeExtractor, useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 import { stickyRowsHeight } from './useRevealRow';
 
-export type VirtualRowsHandle = { scrollToIndex: (index: number) => void };
+export type VirtualRowsHandle = {
+  scrollToIndex: (index: number) => void;
+  /** Keeps the row that has keyboard focus mounted, wherever the next rows put it, until focus leaves it. A requested scroll does so itself. */
+  holdFocusedRow: () => void;
+};
 
 /**
  * The table's virtual row area. The sticky row and body share one range for grid tab stops.
@@ -22,18 +26,29 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
   renderItems: (items: VirtualItem[], measure: (node: Element | null) => void, mounted: readonly string[]) => ReactNode;
 }) {
   const [scrollPaddingStart, setScrollPaddingStart] = useState(0);
-  // A requested scroll keeps the row that has keyboard focus mounted for as long as it has focus, so asking for another row never moves focus.
-  const held = useRef<string | null>(null);
-  const focusedIndex = () => {
-    const port = scrollElement.current;
-    const item = port?.contains(document.activeElement) ? document.activeElement?.closest<HTMLElement>('[data-index]') : null;
-    return item ? Number(item.dataset.index) : null;
+  // Asking for another row never moves focus: the row that has it stays mounted, by its key, until focus leaves it.
+  const [held, setHeld] = useState<string | null>(null);
+  const focusedKey = () => {
+    const port = scrollElement.current, active = document.activeElement;
+    const index = Number((port?.contains(active) ? active?.closest<HTMLElement>('[data-index]')?.dataset.index : undefined) ?? NaN);
+    return index < count ? getKey(index) : null;
   };
+  const holdFocusedRow = () => setHeld(focusedKey());
+  useLayoutEffect(() => {
+    if (held === null) return;
+    const check = () => { if (focusedKey() !== held) setHeld(null); };
+    check();
+    // Focus going to another element ends in `focusin`. The window losing focus keeps the document's active element, so the row stays.
+    const left = (event: FocusEvent) => { if (!event.relatedTarget) queueMicrotask(check); };
+    document.addEventListener('focusin', check);
+    document.addEventListener('focusout', left);
+    return () => { document.removeEventListener('focusin', check); document.removeEventListener('focusout', left); };
+  });
   const virtual = useVirtualizer({ count, scrollPaddingStart, rangeExtractor: range => {
     const drawn = defaultRangeExtractor(range);
-    const focused = held.current === null ? null : focusedIndex();
-    if (focused === null || focused >= count || getKey(focused) !== held.current) { held.current = null; return drawn; }
-    return drawn.includes(focused) ? drawn : [...drawn, focused].sort((a, b) => a - b);
+    if (held === null || drawn.some(index => getKey(index) === held)) return drawn;
+    for (let index = 0; index < count; index++) if (getKey(index) === held) return [...drawn, index].sort((a, b) => a - b);
+    return drawn;
   }, getScrollElement: () => scrollElement.current, estimateSize: () => rowHeight, overscan: 8, getItemKey: getKey });
   useLayoutEffect(() => { virtual.measure(); }, [rowHeight]); // eslint-disable-line react-hooks/exhaustive-deps -- `virtual` is stable; a size change re-measures the cached rows
   // In the commit that mounts the table the virtualizer has no scrollport yet (an ancestor's ref attaches after these effects) and drops
@@ -42,8 +57,7 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
   // Centre in the part below the sticky rows: the virtualizer centres in the whole scrollport, so half their height moves the target up.
   const centre = (index: number) => {
     const padding = virtual.scrollElement instanceof HTMLElement ? -stickyRowsHeight(virtual.scrollElement) / 2 : 0;
-    const focused = focusedIndex();
-    held.current = focused === null || focused >= count ? null : getKey(focused);
+    holdFocusedRow();
     setScrollPaddingStart(padding);
     virtual.setOptions({ ...virtual.options, scrollPaddingStart: padding });
     virtual.scrollToIndex(index, { align: 'center' });
@@ -51,7 +65,7 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
   useImperativeHandle(handle, () => ({ scrollToIndex: index => {
     if (virtual.scrollElement) centre(index);
     else waiting.current = index;
-  } }));
+  }, holdFocusedRow }));
   useLayoutEffect(() => {
     if (waiting.current === null || !virtual.scrollElement) return;
     centre(waiting.current);

@@ -724,6 +724,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
       if (!row) return 'absent';
       const group = groupColumn && groupKeyOfRow(groupColumn, row.original);
       if (group === undefined || !collapsed.has(group)) return 'shown';
+      rowsHandle.current?.holdFocusedRow();
       toggleGroup(group);
       return 'opening';
     },

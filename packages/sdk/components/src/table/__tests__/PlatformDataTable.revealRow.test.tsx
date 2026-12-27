@@ -146,6 +146,16 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
     expect(moved).toHaveBeenCalled();
   });
 
+  it('finds the row by its id in rows that arrive while it waits', async () => {
+    const { turn, set } = mountHeld();
+    await set({ revealRowId: 'r35' });
+    await set({ revealRowId: 'r35', rows: [...ROWS] });
+    const moved = vi.spyOn(port(), 'scrollTo');
+    turn(4);
+    await settle();
+    expect(moved).toHaveBeenCalled();
+  });
+
   it('gives up when the pages are cut another way while it waits', async () => {
     const { asked, turn, set } = mountHeld();
     await set({ revealRowId: 'r38' });
@@ -172,6 +182,38 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
     view.rerender(ui({ onSelectCell: () => {}, revealRowId: 'r20' } as Given));
     await settle();
     expect(drawn()).not.toContain('r0');
+  });
+
+  it('lets the held row go as soon as focus moves to the pinned row or out of the table', async () => {
+    const props = { onSelectCell: () => {}, pinnedRowId: 'r0' } as Given;
+    const view = render(<><button type="button">밖</button>{ui(props)}</>);
+    const show = async (id: string) => { view.rerender(<><button type="button">밖</button>{ui({ ...props, revealRowId: id })}</>); await settle(); };
+    const cellOf = (row: string) => document.querySelector<HTMLElement>(`[data-row-id="${row}"] [data-table-focus-column]`)!;
+    await screen.findByText('row 1');
+    for (const [target, leave] of [['r40', () => cellOf('r0')], ['r41', () => screen.getByRole('button', { name: '밖' })]] as const) {
+      await act(async () => { port().scrollTop = 0; fireEvent.scroll(port()); });
+      act(() => { cellOf('r1').focus(); });
+      await show(target);
+      expect(drawn()).toContain('r1');
+      act(() => { leave().focus(); });
+      expect(drawn()).not.toContain('r1');
+      expect(document.activeElement === leave()).toBe(true);
+    }
+  });
+
+  it('keeps focus on its cell when a collapsed group above it opens for the row', async () => {
+    const view = render(ui({ onSelectCell: () => {} } as Given));
+    await screen.findByText('row 0');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^그룹/ }));
+    await user.click(await screen.findByRole('menuitemradio', { name: 'Kind' }));
+    fireEvent.click(await screen.findByRole('button', { expanded: true, name: /A/ }));
+    const cell = screen.getByText('row 30').closest<HTMLElement>('[data-table-focus-column]')!;
+    act(() => { cell.focus(); });
+    view.rerender(ui({ onSelectCell: () => {}, revealRowId: 'r5' } as Given));
+    await settle();
+    expect(drawn()).toContain('r5');
+    expect(document.activeElement === cell).toBe(true);
   });
 
   it('opens the collapsed group that holds the row', async () => {
