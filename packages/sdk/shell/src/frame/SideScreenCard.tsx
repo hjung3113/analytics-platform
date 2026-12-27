@@ -50,7 +50,7 @@ export function SideScreenCard({ screen, tab, drawnTab, openings, hidden, workin
     };
   }, []);
   return <section ref={root} aria-label={label} tabIndex={-1} hidden={hidden} inert={hidden} data-side-screen data-working={working === 'side'}
-    onFocus={onWork} onPointerDownCapture={onWork} className={cn(SPLIT_CARD, 'relative overflow-hidden', working === 'side' ? 'border-border-selected' : 'border-border-subtle', className, hidden && 'hidden')}>
+    onFocus={onWork} onPointerDownCapture={onWork} className={cn(SPLIT_CARD, 'relative overflow-hidden', className, hidden && 'hidden')}>
     <Button type="button" variant="ghost" size="icon-sm" aria-label={m('sideScreenClose')} title={m('sideScreenClose')} onClick={onClose}
       className="absolute right-2 top-2 z-30"><X className="size-3.5" aria-hidden /></Button>
     <TransientOverlayScope active={!hidden}><div data-side-scroll className="h-full overflow-y-auto">{admitted ? <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={true}><SideScreenBody label={label} /></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
