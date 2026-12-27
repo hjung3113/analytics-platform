@@ -326,7 +326,7 @@ it('refuses an edit or close of an id that is gone, without cancelling a waiting
   expect(prepareWrite({ ...entry, stamp: stampThree }, closeReq, start, sideEnv)).toBeNull();
 
   const { store, binding } = mountAddress();
-  binding.guard.register(() => ({ leaves: 'address' }), 'side');
+  binding.guard.register(() => ({ leaves: 'address' }), 'side:side');
   binding.pageNavigation.advance(destination, 'page');
   let written = true;
   act(() => { written = store.dispatch({ kind: 'write', request: closeReq }); });

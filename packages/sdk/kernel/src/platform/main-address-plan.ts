@@ -9,7 +9,7 @@ import type { Invalidation, OriginMemo, SelectionOrigin, SelectionStep } from '.
 import type { Arrival, MainAddressEntry, MainTraversal, ReadArrival, ShareNotice } from './main-address';
 import { readHistoryIdx, readHistorySeg, withHistoryIdx, type AddressChange } from './navigationGuard';
 import { originPosition, recordOrigin, type createOriginProofs, type OriginRecord } from './return-origin';
-import { applySideEdit, besideChange, newStep, readTabStamp, sameSide, stepOf, withTabStamp, type SideEdit, type TabStamp } from './tab-stamp';
+import { applySideEdit, newStep, readTabStamp, sameSide, sidesChange, stepOf, withTabStamp, type SideEdit, type TabStamp } from './tab-stamp';
 import { continuesVisit } from './visit';
 import { canHoldWindow, splitWindow, windowHref, type ScreenOver } from './window-stamp';
 
@@ -430,7 +430,8 @@ export function settlePop(entry: Position, position: Position, traversal: Traver
 
 export function popChange(entry: MainAddressEntry, browser: BrowserPop): AddressChange {
   const tabChanged = browser.stamp !== undefined && entry.stamp !== undefined && browser.stamp.tab !== entry.stamp.tab;
-  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: browser.loses }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), side: besideChange(entry.stamp, browser.stamp) };
+  const sides = sidesChange(entry.stamp, browser.stamp);
+  return { from: entry.arrival.url, to: browser.url, hiddenKeys: browser.hiddenKeys, ...(tabChanged && { tabChanged }), ...(browser.loses && { loses: browser.loses }), ...(browser.keepsTabWork && { keepsTabWork: browser.keepsTabWork }), ...(sides && { sides }) };
 }
 
 /**

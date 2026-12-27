@@ -1,4 +1,4 @@
-import { useState, type ComponentProps } from 'react';
+import { useContext, useState, type ComponentProps } from 'react';
 import { flushSync } from 'react-dom';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
@@ -7,6 +7,7 @@ import { addressStateId, groupId, spaceId } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useUnsavedGuard, type UnsavedGuardOptions } from '../../index';
 import { SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTab, type LeaveRequest, type PaneScreen } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
+import { MainTabContext, type MainTabs } from '../contexts';
 import { useMainMetadata, useScreenMetadata } from '../subscriptions';
 
 const features = { export: false, savedView: false, annotate: false, compare: false };
@@ -843,4 +844,269 @@ it('keeps the neighbour side screen when a discard handler closes the first one 
   expect(saved[0]).toEqual({ ...second, id: 'b' });
   expect(saved[1]).toEqual({ ...hiding, id: expect.any(String) });
   expect(saved[1]?.id).not.toBe('b');
+});
+
+describe('multiple side screens by id (round B, #4523)', () => {
+  const hiding: PaneScreen = { menuId: 'hiding', params: {}, query: '' };
+  type MultiProbe = { platform: ReturnType<typeof useHostPlatform>; draft: string; setDraft: (v: string) => void; note: string; setNote: (v: string) => void };
+
+  function mountMulti(initialSides: (PaneScreen & { id?: string })[], extra?: { adapter?: ReturnType<typeof testAdapter>; pin?: readonly string[] }) {
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: initialSides } }, '', '/mars/first?v=1');
+    const probes: Record<string, MultiProbe> = {};
+    const renders: Record<string, number> = {};
+    let mainTabsApi!: MainTabs;
+    let hostTabs!: ReturnType<typeof useMainTab>;
+    let req: LeaveRequest | null = null;
+    let guardOpts: Record<string, UnsavedGuardOptions> = {};
+    const disc = vi.fn();
+
+    function Slot({ slotId }: { slotId: string }) {
+      renders[slotId] = (renders[slotId] ?? 0) + 1;
+      const [draft, setDraft] = useState('');
+      const [note, setNote] = useState('');
+      const opts = guardOpts[slotId] ?? {};
+      useUnsavedGuard(draft !== '', { ...opts, onDiscard: () => { opts.onDiscard?.(); disc(slotId); } });
+      probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+      return null;
+    }
+
+    function Observer() {
+      mainTabsApi = useContext(MainTabContext)!;
+      hostTabs = useMainTab();
+      req = useLeaveRequest();
+      return null;
+    }
+
+    function Host({ tick = 0 }: { tick?: number }) {
+      void tick;
+      const ids = extra?.pin ?? initialSides.map((s, i) => s.id ?? (i === 0 ? 'side' : `side-${i + 1}`));
+      return <>
+        <Observer />
+        <Slot slotId="main" />
+        {ids.map(id => (
+          <SideScreenProvider key={id} side={id} onLeave={onLeave}><Slot slotId={id} /></SideScreenProvider>
+        ))}
+      </>;
+    }
+
+    const adapter = extra?.adapter ?? testAdapter({ session: () => session });
+    const tree = (tick = 0) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Host tick={tick} /></PlatformProvider></I18nProvider>;
+    const view = render(tree(0));
+    return {
+      view,
+      rerender: (tick: number) => view.rerender(tree(tick)),
+      probes,
+      renders,
+      tabs: () => hostTabs,
+      mainTabs: () => mainTabsApi,
+      leave: () => req,
+      discarded: disc,
+      setGuardOptions: (id: string, opts: UnsavedGuardOptions) => { guardOpts = { ...guardOpts, [id]: opts }; },
+      closeId: (id: string) => mainTabsApi.writeSide(hostTabs.screenKey, { do: 'close', id }, { kind: 'navigate' }),
+    };
+  }
+
+  it('keeps untouched side screen objects and render counts across an edit of the 2nd and Back (2.5)', async () => {
+    const m = mountMulti([third, { ...second, id: 'b' }, { ...hiding, id: 'c' }]);
+    const before = m.tabs().sides;
+    expect(before.map(s => s.id)).toEqual(['side', 'b', 'c']);
+    const rSide = m.renders.side!, rC = m.renders.c!;
+
+    act(() => { m.probes.b!.platform.setPage({ q: 'edited' }); });
+    const afterEdit = m.tabs().sides;
+    expect(afterEdit[0]).toBe(before[0]);
+    expect(afterEdit[2]).toBe(before[2]);
+    expect(afterEdit[1]).not.toBe(before[1]);
+    expect(m.renders.side).toBe(rSide);
+    expect(m.renders.c).toBe(rC);
+
+    await go(-1);
+    const afterBack = m.tabs().sides;
+    expect(afterBack[0]).toBe(before[0]);
+    expect(afterBack[2]).toBe(before[2]);
+    expect(m.renders.side).toBe(rSide);
+    expect(m.renders.c).toBe(rC);
+  });
+
+  it('guards only the dirty side id: closing the 1st does not ask, closing or Back dropping the 2nd asks once, unrelated render keeps the question, reorder does not ask', async () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+
+    // Closing the 1st does not ask.
+    act(() => { expect(m.closeId('side')).toBe(true); });
+    expect([m.leave(), m.tabs().sides.map(s => s.id)]).toEqual([null, ['b']]);
+
+    // Closing the 2nd asks once.
+    act(() => { expect(m.closeId('b')).toBe(false); });
+    const firstQuestion = m.leave();
+    expect(firstQuestion).not.toBeNull();
+
+    // Unrelated render keeps the open question.
+    act(() => { m.rerender(1); });
+    expect(m.leave()).toBe(firstQuestion);
+    act(() => firstQuestion!.cancel());
+    expect(m.leave()).toBeNull();
+
+    // Back that drops the 2nd asks once.
+    const m2 = (() => {
+      cleanup();
+      const inst = mountMulti([third]);
+      act(() => {
+        inst.mainTabs().writeSide(inst.tabs().screenKey, { do: 'open', over: null, screen: second }, { kind: 'navigate', opens: true });
+      });
+      return inst;
+    })();
+    const secondId = m2.tabs().sides[1]!.id;
+    // Mount a provider for the newly opened id by using a fresh render with pin.
+    expect(secondId).not.toBe('side');
+
+    cleanup();
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third] } }, '', '/mars/first?v=1');
+    window.history.pushState({ apIdx: 1, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+    const m3 = (() => {
+      const probes: Record<string, MultiProbe> = {};
+      let req: LeaveRequest | null = null;
+      function Slot({ slotId }: { slotId: string }) {
+        const [draft, setDraft] = useState('');
+        const [note, setNote] = useState('');
+        useUnsavedGuard(draft !== '');
+        probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+        return null;
+      }
+      function Host() {
+        req = useLeaveRequest();
+        return <><Slot slotId="main" /><SideScreenProvider side="side" onLeave={onLeave}><Slot slotId="side" /></SideScreenProvider><SideScreenProvider side="b" onLeave={onLeave}><Slot slotId="b" /></SideScreenProvider></>;
+      }
+      render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+      return { probes, leave: () => req };
+    })();
+    act(() => { m3.probes.b!.setDraft('dirty-b'); });
+    await go(-1);
+    expect(m3.leave()).not.toBeNull();
+    act(() => m3.leave()!.cancel());
+    expect(m3.leave()).toBeNull();
+
+    // Back to a reorder of the same ids does not ask.
+    cleanup();
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [{ ...second, id: 'b' }, { ...third, id: 'side' }] } }, '', '/mars/first?v=1');
+    window.history.pushState({ apIdx: 1, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...second, id: 'b' }] } }, '', '/mars/first?v=1');
+    const m4 = (() => {
+      const probes: Record<string, MultiProbe> = {};
+      let req: LeaveRequest | null = null;
+      let hostTabs!: ReturnType<typeof useMainTab>;
+      function Slot({ slotId }: { slotId: string }) {
+        const [draft, setDraft] = useState('');
+        const [note, setNote] = useState('');
+        useUnsavedGuard(draft !== '');
+        probes[slotId] = { platform: useHostPlatform(), draft, setDraft, note, setNote };
+        return null;
+      }
+      function Host() {
+        hostTabs = useMainTab();
+        req = useLeaveRequest();
+        return <><Slot slotId="main" /><SideScreenProvider side="side" onLeave={onLeave}><Slot slotId="side" /></SideScreenProvider><SideScreenProvider side="b" onLeave={onLeave}><Slot slotId="b" /></SideScreenProvider></>;
+      }
+      render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+      return { probes, leave: () => req, tabs: () => hostTabs };
+    })();
+    act(() => { m4.probes.b!.setDraft('dirty-b'); });
+    await go(-1);
+    expect(m4.leave()).toBeNull();
+    expect(m4.tabs().sides.map(s => s.id)).toEqual(['b', 'side']);
+  });
+
+  it('2.3 (a): closing the 1st while a question about the 2nd is open drops the question and keeps the 2nd and its input', () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.navigate('/mars/hiding'); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { expect(m.closeId('side')).toBe(true); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'second']]);
+    expect(m.probes.b!.draft).toBe('dirty-b');
+  });
+
+  it('2.3 (b): discard handler of the 2nd closes the 1st; navigate of the 2nd lands under its own id and the 1st stays closed in the written entry', () => {
+    const m = mountMulti([third, { ...second, id: 'b' }]);
+    m.setGuardOptions('b', { onDiscard: () => { flushSync(() => m.probes.b!.setDraft('')); m.closeId('side'); } });
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.navigate('/mars/hiding'); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { m.leave()!.confirm(); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'hiding']]);
+    const saved = stamped() as (PaneScreen & { id?: string })[];
+    expect(saved).toEqual([{ ...hiding, id: 'b' }]);
+  });
+
+  it('2.3 (c): discard handler of the 2nd closes the 1st; an amending write of the 2nd is refused with NavMovedUnderWrite', () => {
+    const reported = vi.fn();
+    const adapter = testAdapter({ session: () => session, reportClientError: reported });
+    const m = mountMulti([third, { ...second, id: 'b' }], { adapter });
+    m.setGuardOptions('b', { leaves: 'address', onDiscard: () => { flushSync(() => m.probes.b!.setDraft('')); m.closeId('side'); } });
+    act(() => { m.probes.b!.setDraft('dirty-b'); });
+    act(() => { m.probes.b!.platform.setPage({ q: 'amend' }); });
+    expect(m.leave()).not.toBeNull();
+    act(() => { m.leave()!.confirm(); });
+    expect(m.leave()).toBeNull();
+    expect(m.tabs().sides.map(s => [s.id, s.screen.query])).toEqual([['b', '']]);
+    expect(reported.mock.calls.map(([e]) => (e as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('2.3 (d): host run closes a neighbour; the write is refused with NavMovedUnderWrite', () => {
+    const reported = vi.fn();
+    const adapter = testAdapter({ session: () => session, reportClientError: reported });
+    const m = mountMulti([third, { ...second, id: 'b' }], { adapter });
+    let written: boolean | undefined;
+    act(() => {
+      written = m.probes.b!.platform.navigate('/mars/hiding', { run: () => { m.closeId('side'); return true; } });
+    });
+    expect(written).toBe(false);
+    expect(m.tabs().sides.map(s => [s.id, s.screen.menuId])).toEqual([['b', 'second']]);
+    expect(reported.mock.calls.map(([e]) => (e as { name: string }).name)).toEqual(['NavMovedUnderWrite']);
+  });
+
+  it('keeps component state separate for two side screens with the same menu when the first closes, uses id in paneId, and refuses late writes of closed or replaced ids (2.12)', () => {
+    // Un-pinned SideScreenProvider shows the first; when 'side' closes and 'b' (same menu) moves up, React key changes so state does not leak.
+    window.history.replaceState({ apIdx: 0, apSeg: 's', apTab: { v: 1, owner, tab: 'a', side: [third, { ...third, id: 'b' }] } }, '', '/mars/first?v=1');
+    let unpinned!: { note: string; setNote: (v: string) => void; paneId: string | null };
+    let hostTabs!: ReturnType<typeof useMainTab>;
+    function StateProbe() {
+      const [note, setNote] = useState('');
+      const { paneId } = useHostPlatform();
+      unpinned = { note, setNote, paneId };
+      return null;
+    }
+    function UnpinnedHost() {
+      hostTabs = useMainTab();
+      return <SideScreenProvider onLeave={onLeave}><StateProbe /></SideScreenProvider>;
+    }
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs><UnpinnedHost /></PlatformProvider></I18nProvider>);
+    expect(unpinned.paneId).toBe('side:');
+    act(() => { unpinned.setNote('state-of-first'); });
+    expect(unpinned.note).toBe('state-of-first');
+    act(() => { hostTabs.setSide(null); });
+    expect(unpinned.paneId).toBe('side::b');
+    expect(unpinned.note).toBe('');
+
+    // Two pinned providers: late write of closed id and of same id with another menu are refused.
+    cleanup();
+    const m = mountMulti([third, { ...third, id: 'b' }]);
+    expect(m.probes.side!.platform.paneId).toBe('side:');
+    expect(m.probes.b!.platform.paneId).toBe('side::b');
+    const staleClosed = m.probes.side!.platform;
+    act(() => { m.closeId('side'); });
+    const onWrittenClosed = vi.fn();
+    act(() => { staleClosed.setPage({ q: 'late' }, { onWritten: onWrittenClosed }); });
+    expect(onWrittenClosed).not.toHaveBeenCalled();
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: third }]);
+
+    const staleReplaced = m.probes.b!.platform;
+    act(() => { m.probes.b!.platform.navigate('/mars/second'); });
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: second }]);
+    const onWrittenReplaced = vi.fn();
+    act(() => { staleReplaced.setPage({ q: 'late' }, { onWritten: onWrittenReplaced }); });
+    expect(onWrittenReplaced).not.toHaveBeenCalled();
+    expect(m.tabs().sides).toEqual([{ id: 'b', screen: second }]);
+  });
 });

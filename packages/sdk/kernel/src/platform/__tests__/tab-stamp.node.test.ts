@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { isRecord } from '@ap/contracts';
 import { enterPane } from '../../links/detail-expansion';
 import type { PaneScreen } from '../PaneProviders';
-import { besideChange, besideOf, normalizeSides, readTabStamp, sameSide, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
+import { besideOf, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
 
 const s = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const first = s('first', '?v=1&q=a');
@@ -82,7 +82,7 @@ describe('tab-stamp side screen ids (2.8)', () => {
     expect(readTabStamp(entry([{ ...first, id: { bad: true } }]))?.side).toEqual([{ id: 'side', screen: first }]);
   });
 
-  it('compares ids in order in sameSide, keeps besideOf as the first screen and besideChange as today', () => {
+  it('compares ids in order in sameSide, keeps besideOf as the first screen, and names what changed by id', () => {
     const a: SideScreen[] = [{ id: 'side', screen: first }, { id: 'b', screen: second }];
     const b: SideScreen[] = [{ id: 'side', screen: first }, { id: 'c', screen: second }];
     const reordered: SideScreen[] = [{ id: 'b', screen: second }, { id: 'side', screen: first }];
@@ -93,8 +93,9 @@ describe('tab-stamp side screen ids (2.8)', () => {
     const stampB: TabStamp = { owner: 'o', tab: 'a', side: b };
     expect(besideOf(stampA)).toEqual(first);
     expect(besideOf(undefined)).toBeNull();
-    expect(besideChange(stampA, stampA)).toBeUndefined();
-    expect(besideChange(stampA, stampB)).toEqual({ from: first, to: first });
+    expect(sidesChange(stampA, stampA)).toBeUndefined();
+    expect(sidesChange(stampA, { ...stampA, side: reordered })).toBeUndefined();
+    expect(sidesChange(stampA, stampB)).toEqual([{ id: 'b', from: second, to: null }, { id: 'c', from: null, to: second }]);
   });
 
   it('normalizes mixed PaneScreen and { id?, screen } lists with unique ids', () => {

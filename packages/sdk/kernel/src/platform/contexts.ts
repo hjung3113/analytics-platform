@@ -109,8 +109,8 @@ export type MainTabs = {
   sides: () => readonly SideScreen[];
   /** How many times a screen was opened beside the first one or in place of the one there, a new range for the same menu included. An edit made in it, or Back, is no opening. */
   sideOpenings: () => number;
-  /** The record of what was seen in the side screen of the tab of `screenKey`. */
-  sideRecent: (screenKey: string) => RecentScreensStore;
+  /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
+  sideRecent: (screenKey: string, id: string) => RecentScreensStore;
   /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
   forget: (tab: string) => void;
   /** The tabs the person has, and the closed ones they can open again. */
@@ -128,8 +128,8 @@ export type TabWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boo
 export type TabOpenOptions = Pick<CommitOptions, 'onWritten'> & Pick<ScreenNavigationOptions, 'focus' | 'via'> & { side?: readonly SideScreenInput[] };
 export type SideWriteOptions = Pick<CommitOptions, 'onWritten'> & { replace?: boolean };
 export const MainTabContext = createContext<MainTabs | null>(null);
-/** True inside the screen beside the main one, whose unsaved input is asked about like the main screen's. */
-export const SideScreenContext = createContext(false);
+/** The side screen's id inside `SideScreenProvider`, or null outside it. Never empty while mounted. */
+export const SideScreenContext = createContext<string | null>(null);
 /** True in what the analysis board itself draws; a menu screen inside it is false again (#4641). Read it through `useFailurePlace`. */
 export const BoardFailureContext = createContext(false);
 /** The accepted Back/Forward arrival, stable through repairs of its history entry. */

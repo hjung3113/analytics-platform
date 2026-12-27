@@ -11,8 +11,13 @@ import type { ScreenOver } from './window-stamp';
 export const TAB_STATE_KEY = 'apTab';
 const TAB_STATE_VERSION = 1;
 
+/** One place of a live tab: `'main'` or `'side:<id>'`. Used as the key everywhere. */
+export type Place = 'main' | `side:${string}`;
+export const sidePlace = (id: string): Place => `side:${id}`;
 /** One side screen in memory, with its tab-local id. The flat optional `id` exists only in the history entry. */
 export type SideScreen = { id: string; screen: PaneScreen };
+/** One side screen that changed between two entries. */
+export type SideChange = { id: string; from: PaneScreen | null; to: PaneScreen | null; opens?: boolean };
 /** A side screen passed to tab commands: a bare screen or one that already names its id. */
 export type SideScreenInput = PaneScreen | { id?: string; screen: PaneScreen };
 /** One change to the list of side screens, carried as data and applied at each write preparation. */
@@ -139,11 +144,35 @@ export function applySideEdit(sides: readonly SideScreen[], edit: SideEdit): Sid
 
 /** Which menu at which path values, whatever its conditions. */
 export const routeKey = ({ menuId, params }: PaneScreen) => JSON.stringify([menuId, Object.entries(params).sort(([a], [b]) => a.localeCompare(b))]);
-const sideKey = (side: readonly SideScreen[]) => JSON.stringify(side.map(({ id, screen }) => [id, routeKey(screen), screen.query, screen.carried]));
+const itemKey = ({ id, screen }: SideScreen) => JSON.stringify([id, routeKey(screen), screen.query, screen.carried]);
+const sameSideItem = (a: SideScreen, b: SideScreen) => itemKey(a) === itemKey(b);
+const sideKey = (side: readonly SideScreen[]) => JSON.stringify(side.map(itemKey));
+/** Reuses held items with the same id and equal content; reuses the array when every item is kept in the same order. */
+export function reuseSides(next: readonly SideScreen[], held: readonly SideScreen[]): readonly SideScreen[] {
+  if (next.length === 0 && held.length === 0) return held;
+  const byId = new Map(held.map(item => [item.id, item]));
+  const reused = next.map(item => {
+    const prev = byId.get(item.id);
+    return prev && sameSideItem(prev, item) ? prev : item;
+  });
+  return reused.length === held.length && reused.every((item, i) => item === held[i]) ? held : reused;
+}
 /** The screen drawn beside the first one. A stamp holds a list; one is drawn (#4523). */
 export const besideOf = (stamp: TabStamp | undefined): PaneScreen | null => stamp?.side[0]?.screen ?? null;
 export const sameSide = (a: readonly SideScreen[], b: readonly SideScreen[]) => sideKey(a) === sideKey(b);
-/** What a move between two entries does to the screen beside the first one; undefined where it stays. */
-export function besideChange(from: TabStamp | undefined, to: TabStamp | undefined): { from: PaneScreen | null; to: PaneScreen | null } | undefined {
-  if (from && to && !sameSide(from.side, to.side)) return { from: besideOf(from), to: besideOf(to) };
+/** Side screens that changed between two entries, by id. A reorder of the same ids produces no change. */
+export function sidesChange(from: TabStamp | undefined, to: TabStamp | undefined): SideChange[] | undefined {
+  if (!from || !to) return undefined;
+  const oldById = new Map(from.side.map(item => [item.id, item]));
+  const newById = new Map(to.side.map(item => [item.id, item]));
+  const changes: SideChange[] = [];
+  for (const item of from.side) {
+    const next = newById.get(item.id);
+    if (!next) changes.push({ id: item.id, from: item.screen, to: null });
+    else if (!sameSideItem(item, next)) changes.push({ id: item.id, from: item.screen, to: next.screen });
+  }
+  for (const item of to.side) {
+    if (!oldById.has(item.id)) changes.push({ id: item.id, from: null, to: item.screen });
+  }
+  return changes.length > 0 ? changes : undefined;
 }

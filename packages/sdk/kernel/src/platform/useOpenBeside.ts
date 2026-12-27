@@ -1,9 +1,11 @@
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, useSyncExternalStore } from 'react';
 import { periodFromTimeRange, type GlobalContext } from '@ap/contracts';
 import { placeableMenus, type MenuEntry } from '../registry/registry';
-import { MainTabContext } from './contexts';
+import { MainTabContext, SideScreenContext } from './contexts';
 import { useHostPlatformOptional, useScreenPlace } from './platform';
-import { useMainTabOptional, useTabKey } from './useMainTab';
+import { useTabKey } from './useMainTab';
+
+const noSubscribe = () => () => {};
 
 type Period = { [K in 'from' | 'to']: NonNullable<GlobalContext[K]> };
 export type OpenBeside = {
@@ -54,18 +56,23 @@ export function useOpenBeside(): OpenBeside | null {
  */
 export function useSideBySide(): boolean {
   const place = useScreenPlace();
-  const side = useMainTabOptional()?.side;
-  return place === 'side' || (place === 'main' && !!side);
+  const tabs = useContext(MainTabContext);
+  const hasSide = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => (tabs ? tabs.sides().length > 0 : false));
+  return place === 'side' || (place === 'main' && hasSide);
 }
 
 /**
- * On the screen beside the first one, while its period is still the range it was opened with: the menu the range was selected in, and
+ * On a screen beside the first one, while its period is still the range it was opened with: the menu the range was selected in, and
  * `clear`, which puts back the period the first screen had then. Null anywhere else and once the period was changed.
  */
 export function useCarriedPeriod(): { source: MenuEntry | undefined; clear: () => void } | null {
-  const place = useScreenPlace();
-  const carried = useMainTabOptional()?.side?.carried;
+  const sideId = useContext(SideScreenContext);
+  const tabs = useContext(MainTabContext);
+  const carried = useSyncExternalStore(
+    tabs?.subscribe ?? noSubscribe,
+    () => (sideId !== null && tabs ? tabs.sides().find(item => item.id === sideId)?.screen.carried ?? null : null),
+  );
   const { registry, setGlobal } = useHostPlatformOptional() ?? {};
-  return useMemo(() => (place === 'side' && carried && registry && setGlobal
-    ? { source: registry.has(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [place, carried, registry, setGlobal]);
+  return useMemo(() => (sideId !== null && carried && registry && setGlobal
+    ? { source: registry.has(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [sideId, carried, registry, setGlobal]);
 }
