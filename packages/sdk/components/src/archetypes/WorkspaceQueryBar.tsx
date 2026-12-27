@@ -212,6 +212,8 @@ function ContextLine(props: LineProps & {
   const pageMenu = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
   const hasNotes = page.notes.length > 0;
+  // The line of a live page outlives its notes; their popover ends with them.
+  if (!hasNotes && notesEditor.shown) notesEditor.setState('closed');
   const pageLabel = m('page');
   const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [firstQuery] = query;

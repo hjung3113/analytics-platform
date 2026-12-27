@@ -1,7 +1,7 @@
 import type { PageExtensionSurface } from './usePageExtension';
 
-/** Where the head's controls are: the page head, the folded query bar, or the conditions line. */
-export type PageHeadPlace = 'head' | 'row' | 'line';
+/** Where the head's controls are: the page head, the folded query bar, or the conditions line. On a flow page (`flow`) the content is simply part of the page: nothing opens or closes, only its use counts. */
+export type PageHeadPlace = 'head' | 'row' | 'line' | 'flow';
 /**
  * The one open/closed state of a screen's page head and page conditions (#4622). It outlives a change of place.
  * `auto`: opened by itself, in the head only. `open`: opened by the person. `used`: an open head whose content was used.
@@ -10,8 +10,8 @@ export type PageHeadPlace = 'head' | 'row' | 'line';
 export type PageHeadValue = 'closed' | 'auto' | 'open' | 'used' | 'kept' | 'pinned' | 'away';
 export type PageHeadAct = 'open' | 'close' | 'use' | 'pin' | 'unpin';
 
-const PLACES: Partial<Record<PageExtensionSurface, PageHeadPlace>> = { inline: 'head', head: 'row', line: 'line' };
-/** Null on a flow page and while there is no head: nothing opens or closes there. */
+const PLACES: Partial<Record<PageExtensionSurface, PageHeadPlace>> = { inline: 'head', head: 'row', line: 'line', flow: 'flow' };
+/** Null while there is no head. */
 export const pageHeadPlace = (surface: PageExtensionSurface) => PLACES[surface] ?? null;
 
 export const isPageHeadShown = (value: PageHeadValue) => value !== 'closed' && value !== 'away';
@@ -23,7 +23,7 @@ export function actOnPageHead(value: PageHeadValue, act: PageHeadAct, place: Pag
     case 'close': return 'closed';
     case 'pin': return 'pinned';
     case 'unpin': return place === 'head' ? 'kept' : 'open';
-    case 'use': return place === 'head' && (value === 'auto' || value === 'open') ? 'used' : value;
+    case 'use': return place === 'head' && (value === 'auto' || value === 'open') || place === 'flow' && value === 'closed' ? 'used' : value;
   }
 }
 

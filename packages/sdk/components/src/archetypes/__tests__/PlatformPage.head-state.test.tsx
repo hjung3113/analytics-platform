@@ -28,14 +28,14 @@ const STORED = 'platform:page-head-collapsed:v1:u1:home';
 const menu = (id: string, path: string) => testMenu({
   id, path, group: groupId('overview'), pageType: 'analysis', context: { ...noContext, time: 'apply' }, query: { mode: 'apply' },
 });
-const registry = createRegistry({
+const registryOf = (mode: 'apply' | 'live') => createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
-  menus: [{ ...menu('home', '/'), primary: true }, { ...menu('other', '/other'), primary: false }],
+  menus: [{ ...menu('home', '/'), primary: true, query: { mode } }, { ...menu('other', '/other'), primary: false }],
 });
 
 type Issue = 'grain' | 'line';
-type Shape = { place: 'head' | 'row' | 'line'; issues: Issue[]; notesOnly: boolean; textOnly: boolean };
+type Shape = { place: 'head' | 'row' | 'line'; issues: Issue[]; notesOnly: boolean; textOnly: boolean; reason: string; summary: boolean };
 
 function Bar({ folded }: { folded: boolean }) {
   useReportQueryBarStatus({ folded, editing: false, reasonKeys: [] });
@@ -50,13 +50,13 @@ function Bar({ folded }: { folded: boolean }) {
 const panels = [{ id: 'chart', primary: true, title: { ko: '차트', en: 'Chart' }, render: () => <p>chart</p> }];
 const presets = [{ id: 'default', label: { ko: '기본', en: 'Default' }, layout: { type: 'group' as const, panels: ['chart'] } }];
 
-function Screen({ place, issues, notesOnly, textOnly }: Shape) {
+function Screen({ place, issues, notesOnly, textOnly, reason, summary, flow }: Shape & { flow: boolean }) {
   const { route } = useHostPlatform();
   tabs = useMainTabOptional();
   if (route?.menu.id !== 'home') return <p>다른 화면</p>;
-  return <PlatformPage key={tabs?.screenKey} layout="fill" contextExtension={notesOnly ? undefined : textOnly ? <p>글만 있는 조건</p> : <label>메모<input type="text" /></label>}
+  return <PlatformPage key={tabs?.screenKey} layout={flow ? 'flow' : 'fill'} contextExtension={notesOnly ? undefined : textOnly ? <p>글만 있는 조건</p> : <label>메모<input type="text" /></label>}
     contextNotes={notesOnly ? [<p key="n">안내 글</p>] : []}
-    queryBarExtension={{ appliedPageSummary: [{ key: 'grain', label: '집계', value: '시간' }], issues: issues.map(key => ({ key, label: key, reason: '잘못된 값' })) }}>
+    queryBarExtension={{ appliedPageSummary: summary ? [{ key: 'grain', label: '집계', value: '시간' }] : undefined, issues: issues.map(key => ({ key, label: key, reason })) }}>
     {place === 'line'
       ? <PanelWorkspace persistKey="head-state" label={{ ko: '작업 영역', en: 'Workspace' }} initialPreset="default" initialMode="fit" panels={panels} presets={presets} />
       : <p>body</p>}
@@ -69,12 +69,13 @@ const settle = (move: () => void = () => {}) => act(async () => {
   for (let i = 0; i < 6; i += 1) await new Promise(done => setTimeout(done, 0));
 });
 
-async function mount(from: Partial<Shape> = {}, { stored, mainTabs = false }: { stored?: boolean; mainTabs?: boolean } = {}) {
+async function mount(from: Partial<Shape> = {}, { stored, mainTabs = false, mode = 'apply', flow = false }: { stored?: boolean; mainTabs?: boolean; mode?: 'apply' | 'live'; flow?: boolean } = {}) {
   if (stored !== undefined) localStorage.setItem(STORED, String(stored));
   const adapter = testAdapter({ session: () => session });
-  let shape: Shape = { place: 'head', issues: [], notesOnly: false, textOnly: false, ...from };
+  let shape: Shape = { place: 'head', issues: [], notesOnly: false, textOnly: false, reason: '잘못된 값', summary: true, ...from };
+  const registry = registryOf(mode);
   const page = () => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} mainTabs={mainTabs} slots={{ contextBar: <Bar folded={shape.place === 'row'} /> }}>
-    <Screen {...shape} />
+    <Screen {...shape} flow={flow} />
   </PlatformProvider></I18nProvider>;
   const { rerender } = render(page());
   await settle();
@@ -129,6 +130,41 @@ describe('the stored choice', () => {
     await page.set({ place: 'head' });
     await page.press(COLLAPSE);
     expect([form(), stored()]).toEqual(['closed', 'true']);
+  });
+});
+
+it('keeps the last choice on the screen when the browser refuses to store it', async () => {
+  const page = await mount({}, { stored: false });
+  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError'); });
+  await page.press(COLLAPSE);
+  await page.set({ place: 'row' });
+  await page.set({ place: 'head' });
+  expect([form(), stored()]).toEqual(['closed', 'false']);
+});
+
+describe('a live page, where the applied values can come late or leave for a while', () => {
+  it('keeps the editor and focus of page conditions in use on a flow page when the line takes them', async () => {
+    const page = await mount({ summary: false }, { mode: 'live', flow: true });
+    await page.write();
+    await page.set({ summary: true });
+    expect(form()).toBe('temporary');
+    expect(screen.getByRole('textbox', { name: '메모' })).toHaveFocus();
+  });
+
+  it('starts the line closed when the page conditions of a flow page were not used', async () => {
+    const page = await mount({ summary: false }, { mode: 'live', flow: true });
+    await page.set({ summary: true });
+    expect(form()).toBe('closed');
+  });
+
+  it('does not open the notes again after they left the line', async () => {
+    const page = await mount({ notesOnly: true }, { mode: 'live' });
+    await page.press('안내 1');
+    expect(form()).toBe('popover');
+    await page.set({ summary: false });
+    await page.set({ summary: true });
+    expect(screen.getByRole('button', { name: '안내 1' })).toBeVisible();
+    expect(form()).toBe('closed');
   });
 });
 
@@ -205,6 +241,15 @@ describe('an invalid key', () => {
     await page.set({ place: 'head' });
     expect([form(), stored()]).toEqual(['head', 'true']);
   });
+});
+
+it('takes an invalid key for the same one when only the words of its reason change', async () => {
+  const page = await mount({ issues: ['grain'] });
+  await page.press(COLLAPSE);
+  await page.set({ reason: 'Invalid value' });
+  await page.set({ place: 'row' });
+  await page.set({ place: 'head' });
+  expect(form()).toBe('closed');
 });
 
 describe('another in-app tab and back', () => {

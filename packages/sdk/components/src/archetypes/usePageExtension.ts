@@ -26,6 +26,8 @@ type Presentation = {
   value: PageHeadValue;
   /** Invalid keys that were showing when the person closed the head; each opens it again only after it was fixed. */
   dismissed: readonly string[];
+  /** The head's last stored choice on this screen, also when the browser refused to store it. */
+  choice: { owner: string; collapsed: boolean } | null;
   tab: TabDisplay<readonly string[]> | null;
 };
 const NONE: readonly string[] = [];
@@ -51,11 +53,13 @@ export function usePageExtension({ surface, pageKey, enabled, workspacePage, men
   const preference = `platform:page-head-collapsed:${menuId}`;
   const tab = useTabDisplay<readonly string[]>('page-head-dismissed');
   const place = pageHeadPlace(surface);
-  const opensItself = (dismissed: readonly string[]) => () =>
-    Boolean(issues?.some(issue => !dismissed.includes(issue))) || !readCollapsed(preference, userId);
-  const begin = (dismissed: readonly string[]): Presentation =>
-    ({ pageKey, surface, enabled, value: arrivePageHead(place, opensItself(dismissed)), dismissed, tab });
-  const [presentation, setPresentation] = useState(() => begin(tab?.left ?? NONE));
+  const owner = `${userId}:${menuId}`;
+  type Kept = Pick<Presentation, 'dismissed' | 'choice'>;
+  const opensItself = ({ dismissed, choice }: Kept) => () =>
+    Boolean(issues?.some(issue => !dismissed.includes(issue))) || !(choice?.owner === owner ? choice.collapsed : readCollapsed(preference, userId));
+  const begin = ({ dismissed, choice }: Kept): Presentation =>
+    ({ pageKey, surface, enabled, value: arrivePageHead(place, opensItself({ dismissed, choice })), dismissed, choice, tab });
+  const [presentation, setPresentation] = useState(() => begin({ dismissed: tab?.left ?? NONE, choice: null }));
 
   let current = presentation;
   // The tab keeps what the person closed; without tabs it ends with the screen.
@@ -63,9 +67,9 @@ export function usePageExtension({ surface, pageKey, enabled, workspacePage, men
   else if (!tab && current.pageKey !== pageKey) current = { ...current, dismissed: NONE };
   if (issues && current.dismissed.some(issue => !issues.includes(issue))) current = { ...current, dismissed: current.dismissed.filter(issue => issues.includes(issue)) };
   const from = pageHeadPlace(current.surface);
-  if (current.pageKey !== pageKey || current.enabled !== enabled || current.surface !== surface && (!from || !place)) current = begin(current.dismissed);
+  if (current.pageKey !== pageKey || current.enabled !== enabled || current.surface !== surface && (!from || !place)) current = begin(current);
   else if (current.surface !== surface && from && place) {
-    current = { ...current, surface, value: movePageHead(current.value, from, place, { editor: enabled, workspacePage, opensItself: opensItself(current.dismissed) }) };
+    current = { ...current, surface, value: movePageHead(current.value, from, place, { editor: enabled, workspacePage, opensItself: opensItself(current) }) };
   }
   if (current !== presentation) setPresentation(current);
   const { dismissed, value } = current;
@@ -104,9 +108,12 @@ export function usePageExtension({ surface, pageKey, enabled, workspacePage, men
     else act(value === 'pinned' ? 'unpin' : 'open');
   };
   /** The stored choice, `platform:page-head-collapsed:v1:<userId>:<menuId>`: only the head's own «펼치기» and «접기» write it. */
-  const storeCollapsed = (collapsed: boolean) => writeCollapsed(preference, userId, collapsed);
+  const storeCollapsed = (collapsed: boolean) => {
+    writeCollapsed(preference, userId, collapsed);
+    setPresentation(previous => ({ ...previous, choice: { owner, collapsed } }));
+  };
   return {
-    host, adopt, captureFocus, recordInteraction, ownedEvents, state, shown, setState, storeCollapsed, owner: `${userId}:${menuId}`, overlayActive, watchHead, watchPopover, headPin, lineTrigger, linePin, lineClose,
+    host, adopt, captureFocus, recordInteraction, ownedEvents, state, shown, setState, storeCollapsed, owner, overlayActive, watchHead, watchPopover, headPin, lineTrigger, linePin, lineClose,
   };
 }
 

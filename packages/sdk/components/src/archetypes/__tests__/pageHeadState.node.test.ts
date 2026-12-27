@@ -36,12 +36,18 @@ it('starts the line of a live page closed over an opened, unused head', () => {
   expect(movePageHead('used', 'head', 'line', live)).toBe('kept');
 });
 
+it('carries page conditions in use, and nothing else, from a flow page to the line', () => {
+  const live = { editor: true, workspacePage: false, opensItself: open };
+  expect((['closed', 'used', 'kept', 'pinned'] as const).map(value => movePageHead(value, 'flow', 'line', live))).toEqual(['closed', 'kept', 'kept', 'pinned']);
+});
+
 it('opens by itself in the head only', () => {
-  expect((['head', 'row', 'line', null] as const).map(place => arrivePageHead(place, open))).toEqual(['auto', 'closed', 'closed', 'closed']);
+  expect((['head', 'row', 'line', 'flow', null] as const).map(place => arrivePageHead(place, open))).toEqual(['auto', 'closed', 'closed', 'closed', 'closed']);
 });
 
 it('counts use only for an open head, and unpins to the editor of the place', () => {
   expect((['auto', 'open', 'kept', 'pinned'] as const).map(value => actOnPageHead(value, 'use', 'head'))).toEqual(['used', 'used', 'kept', 'pinned']);
   expect(actOnPageHead('open', 'use', 'line')).toBe('open');
+  expect((['closed', 'kept', 'pinned'] as const).map(value => actOnPageHead(value, 'use', 'flow'))).toEqual(['used', 'kept', 'pinned']);
   expect((['head', 'row', 'line'] as const).map(place => actOnPageHead('pinned', 'unpin', place))).toEqual(['kept', 'open', 'open']);
 });

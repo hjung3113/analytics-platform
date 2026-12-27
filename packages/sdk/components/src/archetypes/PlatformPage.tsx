@@ -470,7 +470,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const renderExtension = headVisible && contextExtension != null && typeof contextExtension !== 'boolean';
   const pageExtension = usePageExtension({
     surface: extensionSurface, pageKey: extensionKey, enabled: renderExtension, workspacePage, menuId: menu.id,
-    issues: queryBarExtension?.issues?.map(({ key, reason }) => JSON.stringify([key, reason])),
+    issues: queryBarExtension?.issues?.map(({ key }) => key),
   });
   const hasExtension = Boolean(contextExtension) && !gate;
   const legacyQueryRowReady = !workspaceActive && parameterTarget !== null;
