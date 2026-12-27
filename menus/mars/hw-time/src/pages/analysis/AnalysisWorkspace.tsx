@@ -21,7 +21,7 @@ import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, resolveTrendTarget, typeCheck, typeForTrend } from '../../shared/hierarchy';
 import { useHwTimeDrillRules } from '../../shared/useHwTimeDrillRules';
 import { describeRecentScreen } from '../../shared/recentScreen';
-import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
+import { admittedComparisons, COMPARE_ACTIVE_KEY, COMPARE_SOURCE_KEY, comparisonSubjectId, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, isTrendTarget, readComparisonTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS, type EquipmentComparisonTarget } from '../../shared/workbenchAddress';
 import RawTablePanel, { useRawTableColumns } from '../table/RawTablePanel';
 import { TableRowDetailDrawer, type TableRowDetail } from '../table/TableRowDetailDrawer';
 import { drillParams, levelOf, levelRowsOf } from '../table/tableData';
@@ -523,10 +523,7 @@ export function AnalysisWorkspace() {
     { key: 'focus', label: HW_TIME_MESSAGES.tablePageOpenRow, valid: raw => HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'verdict', label: N.verdict, valid: raw => verdictCodec.decode(raw) !== null },
     { key: 'date', label: N.date, valid: raw => validPanelDate(raw, context.from, context.to) },
-    { key: 'trend', label: S.trend, valid: raw => {
-      const parts = raw.split('/');
-      return parts.length === 2 && parts.every(isHierarchyId);
-    } },
+    { key: 'trend', label: S.trend, valid: isTrendTarget },
     { key: MOTION_EQUIPMENT_KEY, label: S.selectionEquipment, repeated: true, valid: raw => !selectionRejected && HW_TIME_EQUIPMENT_ID_PATTERN.test(raw) },
     { key: 'row', label: HW_TIME_WORKSPACE_MESSAGES.activeRow, valid: raw => {
       if (HW_TIME_EQUIPMENT_ID_PATTERN.test(raw)) return true;

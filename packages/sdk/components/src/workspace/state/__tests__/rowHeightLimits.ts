@@ -8,7 +8,7 @@ import { allot } from '../../../dock/engine/shares';
 import { removePanels } from '../../../dock/engine/edit';
 import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import type { WorkspaceState } from '../types';
-import { matchesPlacement } from '../placement';
+import { matchesPlacement, sameStructure } from '../placement';
 import { carryWhole, project, wholeOf } from '../wholeLayout';
 import { declaredIds, FIT_HEIGHT, heightsPreset, MEMBERS, minimumOf, preferenceOf, specOf, type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
 
@@ -209,7 +209,7 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
   const fitBack = (rows: Row[], on: Row[], at: Declared) => rows.map((row): Row => {
     const parts = on.filter(other => meet(other, row));
     // While no row on screen changes, the row they are parts of keeps its limit too.
-    const kept = history.whole?.find(other => same(other, row) && other.px === row.px);
+    const kept = history.whole?.find(other => sameStructure(other.node, row.node) && other.px === row.px);
     if (kept && parts.every(part => old.some(other => same(other, part) && sameSize(other, part)))) return { ...row, limit: kept.limit };
     return joined(row, parts, at);
   });
@@ -236,25 +236,39 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
   };
   // A row of the whole layout that the command only arranged anew shares out the same height and limit by its new weights.
   const rearranged = rowsOf(command ? s.state.wholeLayout : undefined).flatMap(row => {
-    const own = oldWhole.find(other => same(other, row) && other.px === row.px);
-    return own ? shownRows({ ...row, limit: own.limit }, shown, s.state, d) : [];
+    const own = oldWhole.find(other => same({ panels: other.panels.filter(id => !moved.includes(id)) }, row)
+      || same(other, row));
+    return own?.px === undefined ? [] : shownRows({ ...row, px: own.px, limit: own.limit }, shown, s.state, d);
   });
   const sizeOf = (row: Row, at: number): Size => {
     const { px, panels } = row;
-    if (px === undefined) return {};
     // «A number the person dragged has no limit.»
     if (at === dragged?.row) return { px: Math.max(dragged.px, minimumOf(d, panels)) };
     // «New row of an edit: an answer.» A group moves with its row.
-    if (same(row, { panels: moved }) && !asGroup) return given(px, area);
+    if (same(row, { panels: moved }) && !asGroup) return px === undefined ? {} : given(px, area);
     // A panel that moved to a group or a side of another row takes the height of that row.
     const own = same(row, { panels: moved }) ? moved : panels.filter(id => !moved.includes(id));
     // When a step reopens a placed row, an unplaced neighbour cannot make the row inherit that neighbour's former limit.
-    const returning = stepped && d.steps && !command && oldWhole.some(other => other.px === px
-      && other.panels.some(id => own.includes(id) && !wasShown.has(id)));
+    const returning = stepped && d.steps && !command ? oldWhole.find(other => other.px !== undefined
+      && other.panels.some(id => own.includes(id) && !wasShown.has(id))) : undefined;
+    const projected = returning ? shownRows(returning, shown, s.state, d) : [];
+    const returnedRow = projected.find(other => other.panels.every(id => panels.includes(id)));
     const near = old.filter(other => meet(other, { panels: own })
       && (!returning || other.panels.some(id => own.includes(id) && held.has(id)) || !next.some(nextRow => nextRow !== row && meet(nextRow, other))));
     const [first] = near;
     const alone = near.length === 1 && first && next.filter(other => meet(other, first)).length === 1 ? first : undefined;
+    if (returnedRow?.px !== undefined) {
+      const asked = askedAnew(s0, d, panels);
+      const height = Math.max(returnedRow.px, minimumOf(d, panels), asked ?? 0);
+      // A minimum-only raise already on the screen keeps its limit when an unplaced sibling gets its own row.
+      const kept = alone ?? (near.length === 1 && height > returnedRow.px && asked === undefined ? first : undefined);
+      if (kept?.px === height && divided(near).length < 2) return { px: height, limit: kept.limit };
+      const floor = alone?.px !== undefined && alone.px < height ? before(alone) : 0;
+      if (height === returnedRow.px) return floored(returnedRow, floor);
+      const previouslyDrawn = alone?.px === returnedRow.px ? before(alone) : before(returnedRow, alone ?? row);
+      return given(height, area, Math.max(floor, previouslyDrawn));
+    }
+    if (px === undefined) return {};
     // With steps, a panel nobody placed opens at its declared place again when the row it was in goes on without it.
     if (s.state.wholeLayout && !alone && near.length > 0 && !panels.some(id => held.has(id))) return given(px, area);
     const parts = (near.length > 1 || (stepped && d.steps) ? [] : divided(near)).filter(other => meet(other, row));
@@ -277,7 +291,11 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
     const lower = [...(alone ? [alone] : []), ...records.filter(other => other.panels.every(id => panels.includes(id)) && (!alone || (stepped && other.px !== alone.px)))].filter(other => (other.px ?? Infinity) < px);
     // The row a record gave back is the one that is raised.
     const returned = recorded !== undefined && recorded < px ? heightAt({ px: recorded, limit: left.get(id)?.limit }, area ?? 0) : 0;
-    return given(px, area, Math.max(returned, ...lower.map(other => before(other, alone))));
+    // A moved panel can lend a height to a waiting destination before the destination's minimum raises it.
+    const lent = area === null && alone && alone.px === undefined && meet(row, { panels: moved })
+      && old.some(other => other.px !== undefined && meet(other, { panels: moved }));
+    const waitingFloor = lent ? before(alone) : 0;
+    return given(px, area, Math.max(returned, waitingFloor, ...lower.map(other => before(other, alone))));
   };
   const screen = next.map((row, at): Row => ({ ...row, ...sizeOf(row, at) }));
 
@@ -287,6 +305,25 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
     if (px === undefined) return row;
     const own = oldWhole.filter(other => meet(other, row));
     const parts = screen.filter(other => meet(other, row));
+    const predecessor = !command && own.find(other => same(other, row));
+    const [part] = parts;
+    if (predecessor && part && parts.length === 1) {
+      const asked = askedAnew(s0, d, part.panels);
+      if (asked !== undefined && asked > (predecessor.px ?? 0)) {
+        const projected = shownRows(predecessor, shown, s.state, d);
+        const [fromWhole] = projected;
+        if (part.px === asked || (predecessor.px === undefined && fromWhole && projected.length === 1 && same(fromWhole, part))) {
+          return { ...row, px: part.px, limit: part.limit };
+        }
+        const unchangedStep = wasShown.size === visible.length && visible.every(id => wasShown.has(id));
+        const overlapped = old.filter(other => meet(other, part));
+        const [previous] = overlapped;
+        const standing = overlapped.length === 1 && previous && !screen.some(next => next !== part && meet(previous, next)) ? previous : part;
+        const earlier = standing !== part && (unchangedStep || standing.px === fromWhole?.px) ? standing : fromWhole;
+        const least = earlier?.px !== undefined && earlier.px < asked ? before(earlier, standing) : 0;
+        return { ...row, ...given(asked, area, least) };
+      }
+    }
     const carried = own.find(other => other.px === px && parts.every(part => meet(part, other)));
     if (carried) return { ...row, limit: carried.limit };
     if (parts.length > 1 || parts[0]?.px === px) return fitBack([row], screen, d)[0] ?? row;

@@ -300,7 +300,7 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean } = {},
+  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean) } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
@@ -308,10 +308,11 @@ export function allocateStackRows(
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
   const automatic = automaticRows(state, spec);
-  const weights = entering ?? (waiting && !automatic && layout.rows.some(({ px }) => px === undefined) ? presetEnteringWeights(state, spec) : undefined);
+  const waitsForShare = typeof waiting === 'function' ? waiting : () => waiting;
+  const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(state, spec) : undefined);
   const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = weights && fit !== undefined ? weights.map(weight => roundProduct(extent, weight, sumWeights(weights))) : [];
-  const waits = viewport === null && fit === undefined && waiting;
+  const unmeasured = viewport === null && fit === undefined;
   let next = state;
   let sharedRows = state.sharedRows;
   const answersOf = new Map<string, number>();
@@ -323,7 +324,10 @@ export function allocateStackRows(
     if (height === undefined) {
       if ((origin === 'stored' || origin === 'opened') && sharedHeight !== undefined) height = sharedHeight;
       else if (!answers || automatic) return row;
-      else height = sharedHeight ?? asked ?? allocations[index] ?? (waits ? undefined : NEW_ROW_HEIGHT);
+      else {
+        const waits = waitsForShare(row);
+        height = sharedHeight ?? asked ?? (entering || waits ? allocations[index] : undefined) ?? (unmeasured && waits ? undefined : NEW_ROW_HEIGHT);
+      }
       if (height === undefined) return row;
     }
 

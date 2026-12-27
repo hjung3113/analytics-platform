@@ -195,11 +195,11 @@ const samePanels = (left: { panels: string[] }, right: { panels: string[] }) => 
 const meets = (left: { panels: string[] }, right: { panels: string[] }) => left.panels.some(id => right.panels.includes(id));
 const isMember = (id: string) => (MEMBERS as readonly string[]).includes(id);
 const rowsOf = (s: Session) => rowsIn(s.state.layout);
-function cellsOf(state: WorkspaceState): Cell[] {
+function cellsOf(state: WorkspaceState, whole = state.wholeLayout): Cell[] {
   const rows = (holder: string, layout: Layout | undefined) => rowsIn(layout).map(({ panels, px }): Cell => ({ holder, panels, px }));
   const place = (holder: string, id: string, share: Slot['share'] | undefined): Cell[] => share && 'px' in share ? [{ holder, panels: [id], px: share.px }] : [];
   return [
-    ...rows('screen', state.layout), ...rows('whole', wholeOf(state)), ...rows('kept', state.otherMode?.layout), ...rows('undo', state.hiddenLayout?.base),
+    ...rows('screen', state.layout), ...rows('whole', whole), ...rows('kept', state.otherMode?.layout), ...rows('undo', state.hiddenLayout?.base),
     ...(state.memory?.departures ?? []).flatMap(({ panelId, slot }) => place('left', panelId, slot.share)),
     ...Object.entries(state.panels ?? {}).flatMap(([id, { slot }]) => place('hidden', id, slot?.share)),
     { holder: 'memory', panels: [], px: state.sharedRows?.details?.height },
@@ -210,7 +210,7 @@ type Differing = Omit<Cell, 'px'> & { px: [number | undefined, number | undefine
 function differences(mine: WorkspaceState, theirs: WorkspaceState): Differing[] {
   const cells = new Map<string, Differing>();
   [mine, theirs].forEach((state, side) => {
-    for (const { holder, panels, px } of cellsOf(state)) {
+    for (const { holder, panels, px } of cellsOf(state, wholeOf(state))) {
       const key = JSON.stringify([holder, [...panels].sort()]);
       const cell = cells.get(key) ?? { holder, panels, px: [undefined, undefined] };
       cell.px[side as 0 | 1] = px;
@@ -275,9 +275,14 @@ function checkRecorded(before: Session, after: Session, d: Declared, label: stri
   const recorded = Object.entries(preferredSeen ?? {}).filter(([id, px]) => px !== before.state.preferredSeen?.[id]).map(([id]) => id);
   expect(recorded.filter(id => !rowsOf(after).some(({ panels, px }) => px !== undefined && panels.includes(id))), `law 5, ${label}: recorded without a sized row`).toEqual([]);
   if (layout.mode === 'fit') return;
+  const wholeRows = rowsIn(wholeLayout);
   const undone = act?.do === 'show' && !!before.state.hiddenLayout?.hidden.includes(act.id);
   for (const row of rowsOf(after)) for (const id of row.panels) {
     const asked = d.prefs[id as PanelId];
+    const exact = wholeRows.find(other => samePanels(other, row));
+    if (exact && recorded.includes(id)) {
+      expect(exact.px, `law 5, ${label}: recorded ${id} without a sized whole row`).toBeDefined();
+    }
     if (row.px === undefined) {
       const cleared = act?.do === 'preset' || act?.do === 'reset';
       expect(preferredSeen?.[id], `law 5, ${label}: unsized row ${id} must not record anew`).toBe(cleared || asked === undefined ? undefined : before.state.preferredSeen?.[id]);
@@ -288,8 +293,9 @@ function checkRecorded(before: Session, after: Session, d: Declared, label: stri
     const frozen = act !== undefined && unsizedIn(before).some(old => old.panels.includes(id));
     if (undone || frozen) continue;
     const memory = row.apart && row.panels.every(isMember) ? sharedRows?.details?.height : undefined;
-    const holders = [row.px, rowsIn(wholeLayout).find(({ panels }) => panels.includes(id))?.px, memory];
-    for (const px of holders) expect(px ?? asked, `law 5, ${label}: ${id} asked ${asked}, in ${JSON.stringify(holders)}`).toBeGreaterThanOrEqual(asked);
+    const projected = wholeRows.find(({ panels }) => panels.includes(id))?.px;
+    const holders = [row.px, ...(exact ? [exact.px] : projected === undefined ? [] : [projected]), ...(memory === undefined ? [] : [memory])];
+    for (const px of holders) expect(px, `law 5, ${label}: ${id} asked ${asked}, in ${JSON.stringify(holders)}`).toBeGreaterThanOrEqual(asked);
   }
 }
 
@@ -300,7 +306,9 @@ function ordinaryArrivals(before: Session, after: Session): string[] {
   const rest = removePanels(layout, new Set(panelsOf(before).filter(id => !now.includes(id)))).layout;
   return now.filter(id => !panelsOf(before).includes(id)).filter(id => {
     const record = memory?.departures?.find(({ panelId }) => panelId === id);
-    if (record && rest && !flattenOf(record.slot) && matchesPlacement(rest, record)) return false;
+    const group = locatePanel(after.state.layout, id)?.group.panels;
+    const followedSlot = record && ('tab' in record.slot || group?.length === 1);
+    if (followedSlot && rest && !flattenOf(record.slot) && matchesPlacement(rest, record)) return false;
     return id === 'extra' || !!record || !!memory?.marked?.includes(id);
   });
 }
@@ -578,9 +586,16 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         if (firstMeasurement && waitingIn(s0, dBefore).length) {
           counts.simultaneous += 1;
           const expected = expectedWaitingPx(s0, d);
+          const waiting = waitingIn(s0, dBefore);
           for (const row of rowsOf(side.s)) {
-            if (!waitingIn(s0, dBefore).some(old => samePanels(old, row))) continue;
+            if (!waiting.some(old => samePanels(old, row))) continue;
             expect(row.px, `law 4, ${label}: a measurement and minimum together`).toBe(observedHeight(expected, s0, row));
+          }
+          const wholeBefore = rowsIn(s0.state.wholeLayout);
+          if (wholeBefore.length) {
+            expect(rowsIn(side.s.state.wholeLayout ?? side.s.state.layout), `law 4, ${label}: whole layout at a measurement and minimum`).toEqual(
+              wholeBefore.map(row => ({ ...row, px: row.px ?? (waiting.some(old => samePanels(old, row)) ? observedHeight(expected, s0, row) : undefined) })),
+            );
           }
         }
         if (e.areas && side.area !== null) side.history = settleHistory(side.history, side.area);
@@ -601,6 +616,168 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
     compare(label, e.on === 'open', before, dBefore, true);
   });
 }
+
+it('C17: a previously answered preference still sizes the exact waiting whole row on return', () => {
+  run(
+    { rows: 'detail', main: 250, lower: 200, memory: null, seen: { detail: 900 }, hidden: false },
+    { steps: true, shown: { third: true }, prefs: { detail: 300 }, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'act', acts: [{ do: 'reorder' }, { do: 'dropBelow', id: 'main', row: 0 }] },
+      { on: 'declare', shown: { third: false, detail: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('C17: remembered height and an older preference fill a returning whole row together', () => {
+  run(
+    { rows: 'detail', main: 200, lower: 250, memory: 200, seen: { detail: 900 }, hidden: false },
+    { steps: true, shown: { third: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'act', acts: [{ do: 'reorder' }] },
+      { on: 'declare', shown: { peer: true, detail: true }, prefs: { detail: 300 }, revise: true },
+    ],
+  );
+});
+
+it('C19 104729: a surviving part takes its share of the refitted whole row when its siblings go away', () => {
+  run(
+    { rows: 'column', main: 200, lower: 250, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { detail: true, peer: false, third: true, low: false, extra: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'act', acts: [{ do: 'move', id: 'main', to: 'extra', at: 'top', whole: false }, { do: 'resizeToStored', row: 0 }] },
+      { on: 'declare', shown: {}, prefs: {}, revise: false, minimum: 700 },
+      { on: 'act', acts: [{ do: 'move', id: 'third', to: 'detail', at: 'center', whole: false }, { do: 'dropBelow', id: 'main', row: 2 }] },
+      { on: 'declare', shown: { third: false, detail: false }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('C19 54321: a part keeps its share of a whole-row limit after a sibling is moved', () => {
+  run(
+    { rows: 'column', main: 200, lower: 850, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { detail: true, peer: false, third: true, low: false, extra: false }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'declare', shown: { extra: true }, prefs: {}, revise: true },
+      { on: 'act', acts: [{ do: 'drop', id: 'main', to: 'third', at: 'top', whole: true }, { do: 'dropBelow', id: 'detail', row: 2 }] },
+    ],
+  );
+});
+
+it('a preference raised under a minimum lends its draw to a later split', () => {
+  run(
+    { rows: 'column', main: 200, lower: 250, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { detail: true }, prefs: {}, minimum: 700, revision: 0 },
+    [300, 300],
+    [
+      { on: 'declare', shown: {}, prefs: { third: 900 }, revise: true },
+      { on: 'declare', shown: { third: true }, prefs: {}, revise: true },
+      { on: 'declare', shown: { extra: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('moving a sibling after a minimum-only raise preserves the whole limit', () => {
+  run(
+    { rows: 'column', main: 250, lower: 250, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { peer: true, third: true }, prefs: {}, minimum: 700, revision: 0 },
+    [300, 300],
+    [
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: true },
+      { on: 'declare', shown: { extra: true }, prefs: {}, revise: true },
+      { on: 'act', acts: [{ do: 'move', id: 'peer', to: 'main', at: 'center', whole: false }] },
+    ],
+  );
+});
+
+it('a shared remembered height can be the first whole-row answer above its preference', () => {
+  run(
+    { rows: 'pair', main: 250, lower: 250, memory: 304, seen: {}, hidden: false },
+    { steps: true, shown: { low: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'act', acts: [{ do: 'reorder' }, { do: 'hide', id: 'main' }] },
+      { on: 'declare', shown: { detail: true }, prefs: { detail: 300 }, revise: true },
+      { on: 'declare', shown: { peer: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('a raised whole row keeps the prior screen draw when its minimum later falls', () => {
+  run(
+    { rows: 'none', main: 200, lower: 250, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: { low: true }, prefs: {}, minimum: 200, revision: 0 },
+    [400, 300],
+    [
+      { on: 'declare', shown: { third: true }, prefs: {}, revise: true },
+      { on: 'declare', shown: {}, prefs: { detail: 480 }, revise: false, minimum: 700 },
+      { on: 'act', acts: [{ do: 'hide', id: 'low' }, { do: 'move', id: 'main', to: 'main', at: 'center', whole: false }] },
+      { on: 'area', areas: [300, 300] },
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: true },
+      { on: 'declare', shown: {}, prefs: {}, revise: false, minimum: 200, areas: [300, 300] },
+    ],
+  );
+});
+
+it('a returning row answers a preference from the screen draw, even if its away record was taller', () => {
+  run(
+    { rows: 'none', main: 250, lower: 200, memory: 200, seen: {}, hidden: false },
+    { steps: true, shown: {}, prefs: {}, minimum: 200, revision: 0 },
+    [900, 300],
+    [
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: false },
+      { on: 'act', acts: [{ do: 'resize', row: 0, px: 250 }, { do: 'hide', id: 'main' }] },
+      { on: 'declare', shown: { detail: false }, prefs: {}, revise: true },
+      { on: 'area', areas: [300, 300] },
+      { on: 'declare', shown: { third: true }, prefs: { detail: 900 }, revise: true },
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it('a panel coming back as an ordinary tab leaves an unrelated shared row at its own height', () => {
+  run(
+    { rows: 'detail', main: 250, lower: 250, memory: 250, seen: {}, hidden: false },
+    { steps: false, shown: { low: true, peer: true }, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'declare', shown: { detail: true }, prefs: {}, revise: true },
+      { on: 'act', acts: [{ do: 'move', id: 'low', to: 'detail', at: 'bottom', whole: false }, { do: 'move', id: 'main', to: 'main', at: 'center', whole: false }] },
+      { on: 'declare', shown: { low: false }, prefs: {}, revise: false },
+      { on: 'act', acts: [{ do: 'dropBelow', id: 'detail', row: 0 }] },
+      { on: 'declare', shown: { low: true, peer: false }, prefs: {}, revise: false },
+    ],
+  );
+});
+
+it('a returning whole row supplies its limit when the former screen row splits', () => {
+  run(
+    { rows: 'column', main: 200, lower: 360, memory: null, seen: {}, hidden: false },
+    { steps: true, shown: {}, prefs: {}, minimum: 200, revision: 0 },
+    [300, 300],
+    [
+      { on: 'area', areas: [300, 300] },
+      { on: 'declare', shown: { third: true }, prefs: {}, revise: true },
+      { on: 'declare', shown: { peer: true }, prefs: {}, revise: false },
+      { on: 'declare', shown: { extra: true }, prefs: {}, revise: true },
+    ],
+  );
+});
+
+it.each([false, true])('a command preserves the minimum draw of its waiting destination (steps %s)', steps => {
+  run(
+    { rows: 'none', main: 250, lower: 200, memory: null, seen: {}, hidden: false },
+    { steps, shown: { detail: true, third: true }, prefs: { main: 300 }, minimum: 700, revision: 0 },
+    [300, null],
+    [
+      { on: 'act', acts: [{ do: 'move', id: 'main', to: 'third', at: 'center', whole: false }, { do: 'hide', id: 'main' }] },
+      { on: 'declare', shown: {}, prefs: {}, revise: false, minimum: 200, areas: [300, 300] },
+    ],
+  );
+});
 
 it('a waiting joined limit is resolved from its parts even when each part fits at first measurement', () => {
   run(

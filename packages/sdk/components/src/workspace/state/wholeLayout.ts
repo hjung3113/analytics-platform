@@ -318,21 +318,25 @@ function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout 
  * is the one that holds panels of the raised row. A raised row of panels nobody placed has none there. When the row of the whole stands on screen as
  * the rows of a column, the others of that column keep their heights.
  */
-export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: Ctx, waiting = false): WorkspaceState {
+export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: Ctx, waiting: boolean | ((row: StackRow) => boolean) = false): WorkspaceState {
   const { spec } = ctx;
   const { layout, wholeLayout: whole } = state;
   if (!spec.awayIds || whole?.mode !== 'stack' || layout.mode !== 'stack' || before.layout.mode !== 'stack') return state;
   const { rows: earlier } = before.layout;
   const raised = layout.rows.flatMap((row, index): StackRow[] => {
-    const old = itemAt(earlier, index).px;
-    const asked = old === undefined ? undefined : newlyAsked(before, row.node, spec);
-    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(itemAt(earlier, index), asked, earlier, ctx)];
+    const old = itemAt(earlier, index);
+    const preferred = newlyAsked(before, row.node, spec);
+    // A returning panel can already have answered its preference. Give the unsized holder the height the screen uses now.
+    const first = preferred === undefined && row.px !== undefined && rowPreferred(row.node, spec) !== undefined
+      && whole.rows.some(other => other.px === undefined && samePanels(other.node, row.node));
+    const asked = first ? row.px : preferred;
+    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(old, asked, earlier, ctx)];
   });
   const settled = waiting && ctx.viewport !== null ? layout.rows.filter((row, at) => {
     const old = earlier[at];
     const shared = sharedDeclaration(row.node, spec.sharedRows);
     return row.px !== undefined && old !== undefined && old.px === undefined && samePanels(row.node, old.node)
-      && rowPreferred(row.node, spec) === undefined && (!shared || before.sharedRows?.[shared.id]?.height === undefined);
+      && (typeof waiting !== 'function' || waiting(old)) && rowPreferred(row.node, spec) === undefined && (!shared || before.sharedRows?.[shared.id]?.height === undefined);
   }) : [];
   if (!raised.length && !settled.length) return state;
   const absent = absenceIn(whole, new Set(layoutPanelOrder(layout)), state, spec);

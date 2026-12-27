@@ -153,13 +153,25 @@ describe('generated steps and edits', () => {
 
   // Here P2 is stricter than the dock: the space a panel frees or takes changes the share or the height of one that is not beside it, also when the
   // same command runs with no panel absent. Each is named with its turn, so that P2 itself allows nothing more.
-  it.each([[3743, 7], [4356, 3], [5287, 5], [6840, 3], [6840, 6], [10296, 4], [12020, 1], [12164, 6]])('P2 seed %i turn %i changes what the dock changes without absent panels', (seed, at) => {
+  it.each([[3743, 7], [4356, 3], [5287, 5], [6840, 3], [6840, 6], [12020, 1], [12164, 6]])('P2 seed %i turn %i changes what the dock changes without absent panels', (seed, at) => {
     const turn = play(seed)[at]!;
     const { command, before, here, there, seen } = turn;
     const ctx = { ...here.ctx, spec: { ...here.ctx.spec, panelIds: panelsOf(wholeOf(before)), awayIds: new Set<string>() } };
     const { panels: _panels, wholeLayout: _wholeLayout, ...open } = before;
     const alone = visit(applyCommand({ ...open, layout: wholeOf(before) }, command!, ctx), there.ctx);
     expect(changedElsewhere(turn)).toBeTruthy();
+    expect(difference(seen.layout, alone.layout), `${show(seen)} <> ${show(alone)}`).toBeUndefined();
+  });
+
+  it('P2 a drag leaves the previously answered whole-row height alone when its tab is away', () => {
+    const turn = play(10296)[4]!;
+    const { command, before, here, there, visited, seen } = turn;
+    const ctx = { ...here.ctx, spec: { ...here.ctx.spec, panelIds: panelsOf(wholeOf(before)), awayIds: new Set<string>() } };
+    const { panels: _panels, wholeLayout: _wholeLayout, ...open } = before;
+    const alone = visit(applyCommand({ ...open, layout: wholeOf(before) }, command!, ctx), there.ctx);
+    expect(changedElsewhere(turn)).toBeUndefined();
+    expect([visited.layout, seen.layout, wholeOf(before), wholeOf(seen)].map(layout =>
+      layout.mode === 'stack' ? layout.rows[0]?.px : undefined)).toEqual([300, 300, 300, 300]);
     expect(difference(seen.layout, alone.layout), `${show(seen)} <> ${show(alone)}`).toBeUndefined();
   });
 
