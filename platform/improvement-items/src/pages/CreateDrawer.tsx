@@ -1,15 +1,15 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type MouseEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea } from '@ap/ui';
+import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea } from '@ap/ui';
 import { itemCreate, type CreateInput, type Origin, type Target } from '../endpoints';
-import { createErrors, formatTarget, mapCreateFieldErrors, type CreateFieldKey } from '../model';
+import { createErrors, formatTarget, mapCreateFieldErrors, targetKey, type CreateFieldKey } from '../model';
 import { originContextTooLarge, originSubjectKeys, suggestedTargets } from '../origin';
 import { OriginSummary } from './OriginSummary';
 import { useCopy } from '../messages';
 import { DraftButton } from './parts';
 import { QuestPicker, type PickedQuest } from './QuestReference';
-import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-failure';
+import { useKnownSaveFailure, useSaveFailure } from './save-failure';
 import { useSaveRequest } from './use-save-request';
 type CreateResult = Awaited<ReturnType<ReturnType<typeof useMenuAction<CreateInput, { itemId: string }>>['run']>>;
 export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: { origin: Origin | null; onClose: () => void; /** Whether a request is out that may have been stored. The list says so after the drawer is gone, however it went. */ onUnconfirmed?: (unconfirmed: boolean) => void }) {
@@ -28,18 +28,36 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
   const [serverOriginTooLarge, setServerOriginTooLarge] = useState(false);
   const originTooLarge = originContextTooLarge(origin) || serverOriginTooLarge;
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<CreateFieldKey, string>>>({});
-  const [targetErrors, setTargetErrors] = useState<Record<number, string>>({});
+  const [targetErrors, setTargetErrors] = useState<Record<string, string>>({});
   const [focusTarget, setFocusTarget] = useState<{ id: string; token: number } | null>(null);
-  const clearFieldError = (field: CreateFieldKey) => setFieldErrors(prev => (field in prev ? { ...prev, [field]: undefined } : prev));
-  const focusFirstInvalid = (fields: Partial<Record<CreateFieldKey, string>>, perTarget: Record<number, string>) => {
-    const firstTargetIndex = Object.keys(perTarget).map(Number).filter(n => perTarget[n]).sort((a, b) => a - b)[0];
+  const sentTargetKeys = useRef<string[]>([]);
+  const clearNoticeIfResolved = (nextFields: Partial<Record<CreateFieldKey, string>>, nextTargets: Record<string, string>) => {
+    if (failure?.fieldsOnly && !Object.values(nextFields).some(Boolean) && !Object.values(nextTargets).some(Boolean)) clear();
+  };
+  const clearFieldError = (field: CreateFieldKey) => {
+    if (!fieldErrors[field]) return;
+    const nextFields = { ...fieldErrors, [field]: undefined };
+    setFieldErrors(nextFields);
+    clearNoticeIfResolved(nextFields, targetErrors);
+  };
+  /** A target that is replaced or removed takes its own refusal with it, and the refusal of the list. */
+  const clearTargetError = (target: Pick<Target, 'kind' | 'externalKey'>) => {
+    const nextFields = { ...fieldErrors, origin: undefined };
+    const nextTargets = Object.fromEntries(Object.entries(targetErrors).filter(([k]) => k !== targetKey(target)));
+    setFieldErrors(nextFields);
+    setTargetErrors(nextTargets);
+    clearNoticeIfResolved(nextFields, nextTargets);
+  };
+  const focusById = (id: string) => setFocusTarget(prev => ({ id, token: (prev?.token ?? 0) + 1 }));
+  const focusFirstInvalid = (fields: Partial<Record<CreateFieldKey, string>>, perTarget: Record<string, string>, list: readonly Target[] = targets) => {
+    const firstTargetIndex = list.findIndex(t => Boolean(perTarget[targetKey(t)]));
     const id = fields.problem ? `${uid}-problem`
       : fields.action ? `${uid}-action`
-      : firstTargetIndex !== undefined ? `${uid}-target-${firstTargetIndex}`
+      : firstTargetIndex >= 0 ? `${uid}-target-${firstTargetIndex}`
       : fields.origin ? `${uid}-key`
       : fields.quest ? `${uid}-quest`
       : null;
-    if (id) setFocusTarget(prev => ({ id, token: (prev?.token ?? 0) + 1 }));
+    if (id) focusById(id);
   };
   useEffect(() => {
     if (!focusTarget) return;
@@ -61,17 +79,17 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
       const cause = result.outcome === 'forbidden' ? c.denied : knownFailure(result);
       fail({ title: c.unknownTitle, body: <>{c.createUnknownBody}{cause && <> {cause}</>}</> });
     },
-    onRejected: result => {
+    onRejected: (result, canMoveFocus) => {
       if (result.outcome === 'invalid' && result.fieldErrors.length > 0) {
-        const mapped = mapCreateFieldErrors(result.fieldErrors, targets.length, c);
+        const mapped = mapCreateFieldErrors(result.fieldErrors, sentTargetKeys.current, c);
         if (mapped.originTooLarge) setServerOriginTooLarge(true);
         const hasFieldErrors = Object.values(mapped.fields).some(Boolean) || Object.values(mapped.targets).some(Boolean);
         setFieldErrors(mapped.fields);
         setTargetErrors(mapped.targets);
         if (mapped.fields.origin) setTargetOpen(true);
-        if (hasFieldErrors) focusFirstInvalid(mapped.fields, mapped.targets);
+        if (hasFieldErrors && canMoveFocus) focusFirstInvalid(mapped.fields, mapped.targets);
         if (mapped.originTooLarge && !hasFieldErrors && !mapped.hasGeneral) { fail(null); return; }
-        fail({ title: c.failedTitle, body: mapped.hasGeneral ? c.failedBody : c.checkFields });
+        fail({ title: c.failedTitle, body: mapped.hasGeneral ? c.failedBody : c.checkFields, fieldsOnly: !mapped.hasGeneral && hasFieldErrors });
         return;
       }
       setFieldErrors({});
@@ -119,20 +137,28 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
       return;
     }
     clear();
+    sentTargetKeys.current = targets.map(targetKey);
     saveRequest.send(() => create.run(draft), draftKey);
   }
-  const removeTarget = (index: number) => {
+  const addTarget = () => {
+    if (!key.trim() || !name.trim()) { setTargetError(true); return; }
+    const added: Target = { kind, externalKey: key.trim(), displayName: name.trim() };
+    setTargets(ts => [...ts.filter(t => targetKey(t) !== targetKey(added)), added]);
+    setKey('');
+    setName('');
+    setTargetError(false);
+    clearTargetError(added);
+  };
+  const removeTarget = (index: number, event: MouseEvent<HTMLButtonElement>) => {
+    const removed = targets[index];
+    if (!removed) return;
+    const held = holdsFocus(event);
     setTargets(ts => ts.filter((_, n) => n !== index));
-    clearFieldError('origin');
-    setTargetErrors(prev => {
-      const next: Record<number, string> = {};
-      for (const [k, v] of Object.entries(prev)) {
-        const n = Number(k);
-        if (n < index) next[n] = v;
-        else if (n > index) next[n - 1] = v;
-      }
-      return next;
-    });
+    clearTargetError(removed);
+    if (held) {
+      if (index < targets.length - 1) focusById(`${uid}-target-${index}`);
+      else { setTargetOpen(true); focusById(`${uid}-key`); }
+    }
   };
   return <><Sheet open onOpenChange={open => { if (!open) requestClose(); }}><SheetContent closeLabel={c.cancel} className="flex w-full flex-col sm:max-w-xl"><SheetHeader><SheetTitle>{c.create}</SheetTitle><SheetDescription>{c.createDescription}</SheetDescription></SheetHeader>
     <form className="flex min-h-0 flex-1 flex-col" noValidate onSubmit={e => { e.preventDefault(); if (!locked) save(); }}>
@@ -143,22 +169,24 @@ export function CreateDrawer({ origin: initialOrigin, onClose, onUnconfirmed }: 
         <FormField id={`${uid}-action`} label={c.action} error={fieldErrors.action}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" rows={2} maxLength={2000} value={action} onChange={e => { setAction(e.target.value); clearFieldError('action'); }} />}</FormField>
         <section aria-label={c.savedTargets} className="space-y-2"><h3 className="text-sm font-semibold">{c.savedTargets}</h3>
           {suggestions.length > 50 && <p className="text-xs text-text-secondary">{c.targetSuggestionLimit}</p>}
-          <ul className="max-h-40 space-y-1 overflow-y-auto">{targets.map((t, i) => <li key={`${t.kind}:${t.externalKey}`} className="space-y-1 text-sm"><div className="flex items-center justify-between gap-2"><span className="min-w-0 flex-1 break-all">{formatTarget(t, c)}</span><DraftButton id={`${uid}-target-${i}`} locked={locked} variant="ghost" size="sm" aria-label={`${formatTarget(t, c)} ${c.remove}`} aria-invalid={targetErrors[i] ? true : undefined} aria-describedby={targetErrors[i] ? `${uid}-target-${i}-error` : undefined} onClick={() => removeTarget(i)}>{c.remove}</DraftButton></div>{targetErrors[i] && <p id={`${uid}-target-${i}-error`} className="text-xs text-text-danger-label break-keep">{targetErrors[i]}</p>}</li>)}</ul>
+          <ul className="max-h-40 space-y-1 overflow-y-auto">{targets.map((t, i) => { const k = targetKey(t); const err = targetErrors[k]; return <li key={k} className="space-y-1 text-sm"><div className="flex items-center justify-between gap-2"><span className="min-w-0 flex-1 break-all">{formatTarget(t, c)}</span><DraftButton id={`${uid}-target-${i}`} locked={locked} variant="ghost" size="sm" aria-label={`${formatTarget(t, c)} ${c.remove}`} aria-invalid={err ? true : undefined} aria-describedby={err ? `${uid}-target-${i}-error` : undefined} onClick={event => removeTarget(i, event)}>{c.remove}</DraftButton></div>{err && <p id={`${uid}-target-${i}-error`} className="text-xs text-text-danger-label break-keep">{err}</p>}</li>; })}</ul>
           {targets.length === 0 && <p className="text-sm text-text-secondary">{c.noTarget}</p>}
           <Button type="button" variant="ghost" size="sm" aria-expanded={targetOpen} aria-controls={`${uid}-targets`} onClick={() => setTargetOpen(!targetOpen)}>{c.target} · {targets.length || c.noTarget}<ChevronDown className={targetOpen ? 'size-4 rotate-180' : 'size-4'} aria-hidden /></Button>
           <div id={`${uid}-targets`} hidden={!targetOpen} className="space-y-3">
           <FormField id={`${uid}-kind`} label={c.targetKind}>{control => <Select value={kind} open={kindOpen && !locked} onOpenChange={open => setKindOpen(open && !locked)} onValueChange={v => { if (!locked) setKind(v as Target['kind']); }}><SelectTrigger {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="equipment">{c.equipment}</SelectItem><SelectItem value="process">{c.process}</SelectItem></SelectContent></Select>}</FormField>
           <div className="grid grid-cols-2 gap-3"><FormField id={`${uid}-key`} label={c.targetKey} hint={kind === 'equipment' ? c.equipmentKeyHelp : c.processKeyHelp} error={fieldErrors.origin}>{control => <Input {...control} readOnly={locked} className="read-only:cursor-not-allowed" maxLength={200} value={key} onChange={e => { setKey(e.target.value); clearFieldError('origin'); }} />}</FormField><FormField id={`${uid}-name`} label={c.targetName}>{control => <Input {...control} readOnly={locked} className="read-only:cursor-not-allowed" maxLength={200} value={name} onChange={e => setName(e.target.value)} />}</FormField></div>
-          <DraftButton locked={locked} variant="secondary" disabled={targets.length >= 50} onClick={() => { if (!key.trim() || !name.trim()) { setTargetError(true); return; } setTargets(ts => [...ts.filter(t => t.kind !== kind || t.externalKey !== key.trim()), { kind, externalKey: key.trim(), displayName: name.trim() }]); setKey(''); setName(''); setTargetError(false); clearFieldError('origin'); }}>{c.addTarget}</DraftButton>
+          <DraftButton locked={locked} variant="secondary" disabled={targets.length >= 50} onClick={addTarget}>{c.addTarget}</DraftButton>
           {targetError && <p role="alert">{c.invalidTarget}</p>}
           </div>
         </section>
         <QuestPicker selected={quest} onSelect={next => { setQuest(next); clearFieldError('quest'); }} locked={locked} error={fieldErrors.quest} focusId={`${uid}-quest`} />
       </div>
-      {/* Outside the scrolling fields, so a failed save and its way forward show from any scroll position (#4784). On a low window this area scrolls before the buttons give way. */}
-      {(originTooLarge || failure) && <div className="max-h-1/2 min-h-0 space-y-3 overflow-y-auto px-1 py-3">
-        {originTooLarge && <SaveFailureNotice key={`origin:${attempt}`} tone="red" title={c.origin}><p>{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={event => { excludedByFocus.current = holdsFocus(event); setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); clear(); saveRequest.clear(); }}>{c.excludeOrigin}</Button></SaveFailureNotice>}
-        {failure && <SaveFailureNotice key={`save:${attempt}`} tone="red" title={failure.title}><p>{failure.body}</p>{saveRequest.canRetry && <Button type="button" variant="secondary" disabled={create.pending} onClick={event => { if (holdsFocus(event)) saveButton.current?.focus(); saveRequest.retry(); }}>{c.retry}</Button>}</SaveFailureNotice>}
+      {/* Outside the scrolling fields, so a failed save and its way forward show from any scroll position (#4784). On a low window this area scrolls before the buttons give way. One alert region speaks per attempt even when originTooLarge and failure coincide. */}
+      {(originTooLarge || failure) && <div className="max-h-1/2 min-h-0 overflow-y-auto px-1 py-3">
+        <div key={attempt} role="alert" className="space-y-3">
+          {originTooLarge && <Callout tone="red" title={c.origin}><p>{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={event => { excludedByFocus.current = holdsFocus(event); setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); clear(); saveRequest.clear(); }}>{c.excludeOrigin}</Button></Callout>}
+          {failure && <Callout tone="red" title={failure.title}><p>{failure.body}</p>{saveRequest.canRetry && <Button type="button" variant="secondary" disabled={create.pending} onClick={event => { if (holdsFocus(event)) saveButton.current?.focus(); saveRequest.retry(); }}>{c.retry}</Button>}</Callout>}
+        </div>
       </div>}
       {/* While a save is on its way or not confirmed the button is marked, not natively disabled, so it keeps the focus; the form refuses a second submit. */}
       <div className="flex shrink-0 justify-end gap-2 border-t border-border-subtle pt-3"><Button type="button" variant="secondary" disabled={create.pending} onClick={requestClose}>{c.cancel}</Button><Button ref={saveButton} type="submit" disabled={!create.ready} aria-disabled={locked || undefined} aria-busy={create.pending || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">{create.pending ? c.saving : c.save}</Button></div>

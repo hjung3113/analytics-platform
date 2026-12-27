@@ -4,11 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, groupId, type ActionResponse, type ApiResponse, type FieldError, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { manifests } from '../index';
-import { MANAGE_PERMISSION, type ItemRow, type QuestSearchPage } from '../endpoints';
-import ImprovementDetail from './ImprovementDetail';
-import { CreateDrawer } from './CreateDrawer';
-import { StatusMoves } from './StatusMove';
+import { manifests } from '../../index';
+import { MANAGE_PERMISSION, type ItemRow, type QuestSearchPage } from '../../endpoints';
+import ImprovementDetail from '../ImprovementDetail';
+import { CreateDrawer } from '../CreateDrawer';
 
 type ActionAnswer = ActionResponse<unknown>;
 type SentAction = { action: string; idempotencyKey: string; expectedVersion?: string; input: Record<string, unknown> };
@@ -254,7 +253,9 @@ describe('StatusMove server field refusals (#4889)', () => {
     fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
     const note = within(dialog).getByLabelText('판단 메모');
     const compare = within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' });
-    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    const confirm = within(dialog).getByRole('button', { name: '상태 변경 확인' });
+    confirm.focus();
+    fireEvent.click(confirm);
 
     await waitFor(() => expect(note.getAttribute('aria-invalid')).toBe('true'));
     expect(compare.getAttribute('aria-invalid')).toBe('true');
@@ -409,7 +410,7 @@ describe('StatusMove sends only what is on the screen (#4889)', () => {
     const listeners = new Set<() => void>();
     let finish!: (v: ActionAnswer) => void;
     const menuAction = vi.fn(() => new Promise<ActionAnswer>(r => { finish = r; }));
-    mountDrawer(<StatusMoves item={{ ...baseItem, status: 'open', action: null }} />, {
+    mountDetail({ ...baseItem, status: 'open', action: null }, {
       menuAction: menuAction as unknown as PlatformAdapter['menuAction'],
       subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; },
     });
@@ -459,7 +460,7 @@ describe('StatusMove fits a low window (#4889)', () => {
     // DialogContent has height limit and flex-col layout.
     expect(dialog.classList.contains('flex')).toBe(true);
     expect(dialog.classList.contains('flex-col')).toBe(true);
-    expect([...dialog.classList].some(c => c.startsWith('max-h-'))).toBe(true);
+    expect(dialog.classList.contains('max-h-11/12')).toBe(true);
 
     const form = alert.closest('form')!;
     const action = within(dialog).getByLabelText('조치 · 필수');
@@ -469,8 +470,366 @@ describe('StatusMove fits a low window (#4889)', () => {
 
     expect(fieldArea.classList.contains('min-h-0')).toBe(true);
     expect(fieldArea.classList.contains('overflow-y-auto')).toBe(true);
+    expect(fieldArea.classList.contains('px-1')).toBe(true);
+    expect(fieldArea.classList.contains('py-1')).toBe(true);
+    expect(fieldArea.classList.contains('-mx-1')).toBe(true);
     expect(fieldArea.contains(alert)).toBe(false);
+    expect(notice.classList.contains('overflow-y-auto')).toBe(true);
+    expect(notice.classList.contains('min-h-0')).toBe(true);
+    expect(notice.classList.contains('max-h-1/2')).toBe(true);
     expect(notice.nextElementSibling === footer).toBe(true);
     expect(footer.classList.contains('shrink-0')).toBe(true);
+  });
+});
+
+describe('W-4889-FIX regressions (C3-C13)', () => {
+  it('C3: keeps an unconfirmed notice above status buttons after close, reloads on demand for a late commit, and moves focus on dismiss', async () => {
+    let detailReads = 0;
+    const oldItem: ItemRow = { ...baseItem, status: 'open', action: null, version: '1' };
+    const committed: ItemRow = { ...baseItem, status: 'in_progress', action: 'late repair', version: '2' };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint === 'improvement.itemDetail') {
+        detailReads += 1;
+        // First three reads (initial mount, Kernel invalidation after unknown, close refetch) all see the old state;
+        // the commit lands afterwards and is seen when the user presses the reload button.
+        return ok(detailReads >= 4 ? committed : oldItem);
+      }
+      return ok({ rows: [], total: 0 });
+    });
+    const menuAction = vi.fn(async () => answer('unknown'));
+    mountDetail(oldItem, { menuAction, menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('조치 · 필수'), { target: { value: 'late repair' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Notice stays above status buttons and still shows old status until reloaded again.
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('상태가 바뀌었는지 확인하지 못했습니다');
+    const reloadBtn = within(alert).getByRole('button', { name: '최신 상태 다시 불러오기' });
+    expect(screen.queryByText('late repair')).toBeNull();
+
+    // Pressing the reload button fetches again and shows the late-committed status, while keeping the notice so it can be pressed again.
+    fireEvent.click(reloadBtn);
+    expect(await screen.findByText('late repair')).toBeTruthy();
+    expect(within(screen.getByRole('alert')).getByRole('button', { name: '최신 상태 다시 불러오기' })).toBeTruthy();
+
+    // Dismissing with focus moves focus to the first status button.
+    const dismissBtn = within(screen.getByRole('alert')).getByRole('button', { name: '닫기' });
+    dismissBtn.focus();
+    fireEvent.click(dismissBtn);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.activeElement === screen.getByRole('button', { name: '조치 완료' })).toBe(true);
+  });
+
+  it('C3: clears the unconfirmed detail notice when a status dialog is opened again', async () => {
+    const oldItem: ItemRow = { ...baseItem, status: 'open', action: null, version: '1' };
+    const menuAction = vi.fn(async () => answer('unknown'));
+    mountDetail(oldItem, { menuAction });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('조치 · 필수'), { target: { value: 'repair' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    await screen.findByRole('alert');
+
+    fireEvent.click(screen.getByRole('button', { name: '조치 중' }));
+    await screen.findByRole('dialog');
+    expect(screen.queryByText('상태가 바뀌었는지 확인하지 못했습니다')).toBeNull();
+  });
+
+  it('C4: keeps MoveDialog, its lock, and its retry intact when a background detail re-read fails', async () => {
+    let detailReads = 0;
+    const oldItem: ItemRow = { ...baseItem, status: 'open', action: null, version: '1' };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint === 'improvement.itemDetail') {
+        detailReads += 1;
+        if (detailReads >= 2) return { outcome: 'error' as const, data: null, assessments: [], trust: null, correlationId: 'e' };
+        return ok(oldItem);
+      }
+      return ok({ rows: [], total: 0 });
+    });
+    const answers = [answer('unknown'), answer('ok', { data: { version: '2' }, version: '2' })];
+    const menuAction = vi.fn(async (_req: SentAction) => answers.shift()!);
+    mountDetail(oldItem, { menuAction: menuAction as unknown as PlatformAdapter['menuAction'], menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    const actionInput = within(dialog).getByLabelText('조치 · 필수') as HTMLTextAreaElement;
+    fireEvent.change(actionInput, { target: { value: 'keep me' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
+
+    // Even though QueryView received an error on the background re-read, the dialog stays open, locked, with the same draft and retry.
+    expect(within(dialog).getByLabelText('조치 · 필수') === actionInput).toBe(true);
+    expect(actionInput.value).toBe('keep me');
+    expect(actionInput.readOnly).toBe(true);
+    const retryBtn = within(dialog).getByRole('button', { name: '다시 시도' });
+    fireEvent.click(retryBtn);
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
+    expect(menuAction.mock.calls[1]![0].idempotencyKey).toBe(menuAction.mock.calls[0]![0].idempotencyKey);
+  });
+
+  it('C5: keys target errors by kind+externalKey so replacing a target drops its error without shifting onto other targets', async () => {
+    const menuAction = vi.fn(async () => invalid(
+      { path: ['targets', '0', 'displayName'], code: 'malformed' },
+      { path: ['targets', '1', 'externalKey'], code: 'too_long' },
+    ));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1', 'EQ2'] } }} onClose={() => {}} />, { menuAction });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    const eq1Remove = screen.getByRole('button', { name: '설비 · EQ1 제거' });
+    const eq2Remove = screen.getByRole('button', { name: '설비 · EQ2 제거' });
+    await waitFor(() => expect(eq1Remove.getAttribute('aria-invalid')).toBe('true'));
+    expect(eq2Remove.getAttribute('aria-invalid')).toBe('true');
+
+    // Open target editor and replace EQ1 (same kind + externalKey, clean displayName).
+    fireEvent.click(screen.getByRole('button', { name: /대상 · 2/ }));
+    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
+    fireEvent.change(screen.getByLabelText('표시 이름'), { target: { value: 'EQ1-clean' } });
+    fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
+
+    // EQ1's error is gone; EQ2 keeps its own error (too_long), not EQ1's malformed error.
+    const newEq1Remove = screen.getByRole('button', { name: '설비 · EQ1-clean · EQ1 제거' });
+    const keptEq2Remove = screen.getByRole('button', { name: '설비 · EQ2 제거' });
+    expect(newEq1Remove.getAttribute('aria-invalid')).toBeNull();
+    expect(keptEq2Remove.getAttribute('aria-invalid')).toBe('true');
+    expect(describedText(keptEq2Remove)).toContain('200자');
+  });
+
+  it('C6: does not steal focus when the user moved focus while CreateDrawer save was in flight', async () => {
+    let settle!: (v: ActionAnswer) => void;
+    const menuAction = vi.fn(() => new Promise<ActionAnswer>(r => { settle = r; }));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    const problem = await screen.findByLabelText('문제 · 필수');
+    const action = screen.getByLabelText('조치');
+    fireEvent.change(problem, { target: { value: 'problem' } });
+    const saveBtn = screen.getByRole('button', { name: '저장' });
+    saveBtn.focus();
+    fireEvent.click(saveBtn);
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(1));
+
+    // User moves focus to action before the response lands.
+    action.focus();
+    expect(document.activeElement === action).toBe(true);
+    await act(async () => { settle(invalid({ path: ['problem'], code: 'too_long' })); });
+
+    await waitFor(() => expect(problem.getAttribute('aria-invalid')).toBe('true'));
+    expect(document.activeElement === action).toBe(true);
+  });
+
+  it('C6: does not steal focus when the user moved focus while StatusMove save was in flight', async () => {
+    let settle!: (v: ActionAnswer) => void;
+    const menuAction = vi.fn(() => new Promise<ActionAnswer>(r => { settle = r; }));
+    mountDetail({ ...baseItem, status: 'in_progress' }, { menuAction });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 완료' }));
+    const dialog = await screen.findByRole('dialog');
+    const action = within(dialog).getByLabelText('조치 · 필수');
+    const date = within(dialog).getByLabelText('조치일 · 필수');
+    const confirm = within(dialog).getByRole('button', { name: '상태 변경 확인' });
+    confirm.focus();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(1));
+
+    // User moves focus to date before the response lands.
+    date.focus();
+    expect(document.activeElement === date).toBe(true);
+    await act(async () => { settle(invalid({ path: ['action'], code: 'too_long' })); });
+
+    await waitFor(() => expect(action.getAttribute('aria-invalid')).toBe('true'));
+    expect(document.activeElement === date).toBe(true);
+  });
+
+  it('C7: keeps the sent comparison checkbox visible while locked even if a background re-read changes actionDate', async () => {
+    let detailReads = 0;
+    const doneItem: ItemRow = { ...baseItem, status: 'done', actionDate: '2026-11-04', version: '1' };
+    const changedDate: ItemRow = { ...doneItem, actionDate: '2026-11-10', version: '2' };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint === 'improvement.itemDetail') {
+        detailReads += 1;
+        return ok(detailReads >= 2 ? changedDate : doneItem);
+      }
+      return ok({ rows: [], total: 0 });
+    });
+    const menuAction = vi.fn(async () => answer('unknown'));
+    mountDetail(doneItem, { menuAction, menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('combobox', { name: '효과 확인 결과 · 필수' }));
+    fireEvent.click(await screen.findByRole('option', { name: '효과 있음' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+
+    await within(dialog).findByText('저장 여부를 확인하지 못했습니다');
+    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
+    // Checkbox stays visible and checked while the locked dialog is open.
+    const checkbox = within(dialog).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' });
+    expect(checkbox.getAttribute('data-state')).toBe('checked');
+    expect(checkbox.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('C8: toggling the comparison checkbox marks the dialog dirty, while a background re-read does not', async () => {
+    let current: ItemRow = { ...baseItem, status: 'done', action: 'before', version: '1' };
+    const listeners = new Set<() => void>();
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => ok(r.endpoint === 'improvement.itemDetail' ? current : { rows: [], total: 0 }));
+    mountDetail(current, { menuQuery, subscribe: l => { listeners.add(l); return () => { listeners.delete(l); }; } });
+    fireEvent.click(await screen.findByRole('button', { name: '효과 확인에 이 비교 사용' }));
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
+    const dialog = await screen.findByRole('dialog');
+
+    // A background re-read that changes action/actionDate does not make the untouched dialog dirty.
+    current = { ...current, action: 'changed in background', actionDate: '2026-11-12', version: '2' };
+    act(() => { listeners.forEach(l => l()); });
+    await waitFor(() => expect(menuQuery).toHaveBeenCalledTimes(4));
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Reopen and toggle only the comparison checkbox: now closing prompts.
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인에 이 비교 사용' }));
+    fireEvent.click(screen.getByRole('button', { name: '효과 확인됨' }));
+    const reopened = await screen.findByRole('dialog');
+    fireEvent.click(within(reopened).getByRole('checkbox', { name: '선택한 비교 링크 함께 저장' }));
+    fireEvent.keyDown(reopened, { key: 'Escape' });
+    expect(await screen.findByText('작성 중인 내용을 버릴까요?')).toBeTruthy();
+  });
+
+  it('C9: keeps confirm focusable during conflict so «최신 내용 확인» hands focus on, and shows illegalTransition if the new status disallows the move', async () => {
+    let current: ItemRow = { ...baseItem, status: 'in_progress', version: '1' };
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => ok(r.endpoint === 'improvement.itemDetail' ? current : { rows: [], total: 0 }));
+    const menuAction = vi.fn(async () => answer('conflict', { version: '2' }));
+    mountDetail(current, { menuAction, menuQuery });
+
+    fireEvent.click(await screen.findByRole('button', { name: '조치 완료' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    const reloadBtn = await within(dialog).findByRole('button', { name: '최신 내용 확인' });
+    const confirm = within(dialog).getByRole('button', { name: '상태 변경 확인' }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    expect(confirm.getAttribute('aria-disabled')).toBe('true');
+
+    // New version is already `done`, so moving to `done` is illegal.
+    current = { ...current, status: 'done', version: '2' };
+    reloadBtn.focus();
+    fireEvent.click(reloadBtn);
+
+    await waitFor(() => expect(within(dialog).queryByRole('button', { name: '최신 내용 확인' })).toBeNull());
+    expect(document.activeElement === confirm).toBe(true);
+    expect(within(dialog).getByRole('alert').textContent).toContain('현재 상태에서는 이 변경을 진행할 수 없습니다.');
+  });
+
+  it('C10: removing a refused target moves focus to the next target remove button, or to the target key input when last', async () => {
+    const menuAction = vi.fn(async () => invalid(
+      { path: ['targets', '0', 'externalKey'], code: 'malformed' },
+      { path: ['targets', '1', 'externalKey'], code: 'malformed' },
+    ));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1', 'EQ2'] } }} onClose={() => {}} />, { menuAction });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    const eq1Remove = screen.getByRole('button', { name: '설비 · EQ1 제거' });
+    await waitFor(() => expect(document.activeElement === eq1Remove).toBe(true));
+
+    // Removing first target moves focus to the next target's remove button (EQ2).
+    fireEvent.click(eq1Remove);
+    const eq2Remove = screen.getByRole('button', { name: '설비 · EQ2 제거' });
+    await waitFor(() => expect(document.activeElement === eq2Remove).toBe(true));
+
+    // Removing the last target opens the target editor and moves focus to the external key input.
+    fireEvent.click(eq2Remove);
+    const keyInput = await screen.findByRole('textbox', { name: '외부 키' });
+    await waitFor(() => expect(document.activeElement === keyInput).toBe(true));
+  });
+
+  it('C10: removing a refused Quest moves focus to the search input or direct ID input', async () => {
+    const menuAction = vi.fn(async () => invalid({ path: ['questId'], code: 'too_long' }));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    fireEvent.click(await screen.findByRole('button', { name: /Q7/ }));
+    fireEvent.change(screen.getByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    const questSection = screen.getByRole('region', { name: '과제(Quest)' });
+    const removeQuest = within(questSection).getByRole('button', { name: '제거' });
+    await waitFor(() => expect(document.activeElement === removeQuest).toBe(true));
+
+    fireEvent.click(removeQuest);
+    const searchInput = within(questSection).getByRole('searchbox', { name: '과제(Quest) 제목 또는 ID 검색' });
+    expect(document.activeElement === searchInput).toBe(true);
+
+    // Direct ID mode: removing a refused Quest moves focus to the direct ID input.
+    fireEvent.click(within(questSection).getByRole('button', { name: /Q7/ }));
+    fireEvent.click(within(questSection).getByRole('button', { name: '과제(Quest) ID 직접 입력' }));
+    const saveBtn = screen.getByRole('button', { name: '저장' });
+    saveBtn.focus();
+    fireEvent.click(saveBtn);
+    const removeAgain = within(questSection).getByRole('button', { name: '제거' });
+    await waitFor(() => expect(document.activeElement === removeAgain).toBe(true));
+    fireEvent.click(removeAgain);
+    const idInput = within(questSection).getByLabelText('과제(Quest) ID 직접 입력');
+    expect(document.activeElement === idInput).toBe(true);
+  });
+
+  it('C13: editing the last marked field clears a fields-only notice without a new alert, while a general notice stays', async () => {
+    const answers = [
+      invalid({ path: ['problem'], code: 'too_long' }),
+      invalid({ path: ['problem'], code: 'too_long' }, { path: ['assigneeId'], code: 'not_found' }),
+    ];
+    const menuAction = vi.fn(async () => answers.shift()!);
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    const problem = await screen.findByLabelText('문제 · 필수');
+    fireEvent.change(problem, { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    await screen.findByText('표시된 입력을 수정한 뒤 다시 시도하세요.');
+    fireEvent.change(problem, { target: { value: 'fixed problem' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    // Mixed (field + general): editing problem keeps the general notice and does not remount the alert.
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    const mixedAlert = await screen.findByRole('alert');
+    expect(mixedAlert.textContent).toContain('입력을 확인하거나 잠시 뒤 다시 시도하세요.');
+    fireEvent.change(problem, { target: { value: 'fixed again' } });
+    expect(screen.getByRole('alert') === mixedAlert).toBe(true);
+  });
+
+  it('C13: in StatusMove, editing the last marked field clears a fields-only notice without a new alert', async () => {
+    const menuAction = vi.fn(async () => invalid({ path: ['actionDate'], code: 'malformed' }));
+    mountDetail({ ...baseItem, status: 'in_progress' }, { menuAction });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 완료' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+
+    await within(dialog).findByText('표시된 입력을 수정한 뒤 다시 시도하세요.');
+    fireEvent.change(within(dialog).getByLabelText('조치일 · 필수'), { target: { value: '2026-11-06' } });
+    expect(within(dialog).queryByRole('alert')).toBeNull();
+  });
+
+  it('speaks only one alert when one answer carries both origin.context:too_long and another refusal', async () => {
+    const menuAction = vi.fn(async () => invalid(
+      { path: ['origin', 'context'], code: 'too_long' },
+      { path: ['problem'], code: 'too_long' },
+    ));
+    mountDrawer(<CreateDrawer origin={{ menuId: 'analysis', context: { selection: ['EQ1'] } }} onClose={() => {}} />, { menuAction });
+    const problem = await screen.findByLabelText('문제 · 필수');
+    fireEvent.change(problem, { target: { value: 'problem' } });
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+
+    await waitFor(() => expect(problem.getAttribute('aria-invalid')).toBe('true'));
+    const alerts = screen.getAllByRole('alert');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.textContent).toContain('8KiB');
+    expect(alerts[0]!.textContent).toContain('표시된 입력을 수정한 뒤 다시 시도하세요.');
   });
 });

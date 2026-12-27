@@ -9,7 +9,7 @@ import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-f
 import { useSaveRequest } from './use-save-request';
 type MoveResult = Awaited<ReturnType<ReturnType<typeof useMenuAction<unknown, { version: string }>>['run']>>;
 const MOVE_FIELD_ORDER: readonly MoveFieldKey[] = ['action', 'actionDate', 'effect', 'note', 'compareLink', 'reason'];
-function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: (unconfirmed: boolean) => void }) {
+export function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: (unconfirmed: boolean) => void }) {
   const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const statusAction = useMenuAction(itemSetStatus), reopenAction = useMenuAction(itemReopen), latest = useMenuFetch(detailEndpoint);
   const { toast } = usePlatform();
@@ -21,7 +21,12 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
   const [focusTarget, setFocusTarget] = useState<{ id: string; token: number } | null>(null);
   const [saveComparison, setSaveComparison] = useState(!!compareLink);
   const [effectOpen, setEffectOpen] = useState(false);
-  const clearFieldError = (field: MoveFieldKey) => setFieldErrors(prev => (field in prev ? { ...prev, [field]: undefined } : prev));
+  const clearFieldError = (field: MoveFieldKey) => {
+    if (!fieldErrors[field]) return;
+    const next = { ...fieldErrors, [field]: undefined };
+    setFieldErrors(next);
+    if (failure?.fieldsOnly && !Object.values(next).some(Boolean)) clear();
+  };
   const fieldIdOf = (field: MoveFieldKey) => field === 'actionDate' ? `${uid}-date` : field === 'compareLink' ? `${uid}-compare` : `${uid}-${field}`;
   const focusFirstInvalid = (fields: Partial<Record<MoveFieldKey, string>>) => {
     const first = MOVE_FIELD_ORDER.find(key => Boolean(fields[key]));
@@ -54,16 +59,17 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
       const cause = result.outcome === 'forbidden' ? c.denied : knownFailure(result);
       fail({ title: c.unknownTitle, body: <>{c.moveUnknownBody}{cause && <> {cause}</>}</> });
     },
-    onRejected: result => {
+    onRejected: (result, canMoveFocus) => {
       if (result.outcome === 'conflict') { setConflict(true); setFieldErrors({}); fail({ title: c.moveTitle, body: c.conflict }); return; }
       if (result.outcome === 'invalid' && result.fieldErrors.length > 0) {
         const mapped = mapMoveFieldErrors(move, Boolean(currentComparison), result.fieldErrors, c);
         const hasFieldErrors = Object.values(mapped.fields).some(Boolean);
         setFieldErrors(mapped.fields);
-        if (hasFieldErrors) focusFirstInvalid(mapped.fields);
+        if (hasFieldErrors && canMoveFocus) focusFirstInvalid(mapped.fields);
         fail({
           title: c.failedTitle,
           body: mapped.illegalTransition ? c.illegalTransition : mapped.hasGeneral ? c.failedBody : c.checkFields,
+          fieldsOnly: !mapped.illegalTransition && !mapped.hasGeneral && hasFieldErrors,
         });
         return;
       }
@@ -75,8 +81,8 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
   const locked = saveRequest.locked || reviewing;
   const { unconfirmed } = saveRequest;
   const legal = move === 'reopen' ? !!REOPEN[base.status] : FORWARD[base.status].includes(move);
-  // Unsaved-edit guard (#1388): any field changed from what the dialog opened with, or an unconfirmed save.
-  const dirty = action !== (item.action ?? '') || actionDate !== (item.actionDate ?? '') || effect !== '' || note !== '' || reason !== '';
+  // Unsaved-edit guard (#1388): any field changed from what the dialog opened with (including comparison choice), or an unconfirmed save.
+  const dirty = action !== (item.action ?? '') || actionDate !== (item.actionDate ?? '') || effect !== '' || note !== '' || reason !== '' || (move === 'verified' && Boolean(currentComparison) && saveComparison !== Boolean(compareLink));
   const [discard, setDiscard] = useState(false);
   const [discarded, setDiscarded] = useState(false);
   const unconfirmedClose = useRef(false);
@@ -115,7 +121,7 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
       <div className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-1">
         <div className="flex flex-wrap items-center gap-2"><ItemStatus status={base.status} /><span>→ {move === 'reopen' ? c.statuses[REOPEN[base.status] ?? base.status] : c.statuses[move]}</span></div>
         {reviewed && <div role="status" className="space-y-2 rounded-md border border-border-subtle bg-surface-sunken p-3 text-sm text-text-secondary"><p>{c.recheck}</p><p>{base.problem}</p><p>{c.action}: {base.action ?? c.unset}</p><p>{c.actionDate}: {base.actionDate ?? c.unset}</p></div>}
-        {!legal && <p role="alert">{c.failed}</p>}
+        {!legal && <p role="alert">{c.illegalTransition}</p>}
         {['in_progress', 'done'].includes(move) && <FormField id={`${uid}-action`} label={c.requiredAction} error={fieldErrors.action}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" maxLength={2000} value={action} onChange={e => { setAction(e.target.value); clearFieldError('action'); }} />}</FormField>}
         {move === 'done' && <FormField id={`${uid}-date`} label={c.requiredDate} error={fieldErrors.actionDate}>{control => <Input {...control} readOnly={locked} className="read-only:cursor-not-allowed" type="date" value={actionDate} onChange={e => { setDate(e.target.value); clearFieldError('actionDate'); }} />}</FormField>}
         {move === 'verified' && <><FormField id={`${uid}-effect`} label={c.result} error={fieldErrors.effect}>{control => <Select value={effect} open={effectOpen && !locked} onOpenChange={open => setEffectOpen(open && !locked)} onValueChange={v => { if (!locked) { setEffect(v as Effect); clearFieldError('effect'); } }}><SelectTrigger {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed"><SelectValue placeholder={c.resultPlaceholder} /></SelectTrigger><SelectContent>{Object.entries(c.effects).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>}</FormField><FormField id={`${uid}-note`} label={c.note} error={fieldErrors.note}>{control => <Textarea {...control} readOnly={locked} className="read-only:cursor-not-allowed" value={note} maxLength={2000} onChange={e => { setNote(e.target.value); clearFieldError('note'); }} />}</FormField>{currentComparison && <FormField id={`${uid}-compare`} label={c.comparisonSave} error={fieldErrors.compareLink}>{control => <Checkbox {...control} aria-disabled={locked || undefined} className="aria-disabled:cursor-not-allowed" checked={saveComparison} onCheckedChange={v => { if (!locked) { setSaveComparison(v === true); clearFieldError('compareLink'); } }} />}</FormField>}</>}
@@ -127,13 +133,12 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
         setReviewing(true);
         void latest.fetch({ itemId: base.id }).then(r => { if (r.outcome === 'ok' && r.data) { setBase(r.data); setConflict(false); setReviewed(true); saveRequest.clear(); setFieldErrors({}); clear(); } else fail(unread); }).catch(() => fail(unread)).finally(() => setReviewing(false));
       }}>{c.reload}</Button>}{saveRequest.canRetry && <Button type="button" variant="secondary" disabled={busy} onClick={event => { if (holdsFocus(event)) confirmButton.current?.focus(); saveRequest.retry(); }}>{c.retry}</Button>}</SaveFailureNotice></div>}
-      <DialogFooter className="shrink-0"><Button type="button" variant="secondary" disabled={busy} onClick={requestClose}>{c.cancel}</Button><Button ref={confirmButton} type="submit" disabled={conflict || !legal || !(move === 'reopen' ? reopenAction.ready : statusAction.ready)} aria-disabled={locked || undefined} aria-busy={busy || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">{busy ? c.saving : c.confirm}</Button></DialogFooter>
+      <DialogFooter className="shrink-0"><Button type="button" variant="secondary" disabled={busy} onClick={requestClose}>{c.cancel}</Button><Button ref={confirmButton} type="submit" disabled={!(move === 'reopen' ? reopenAction.ready : statusAction.ready)} aria-disabled={locked || conflict || !legal || undefined} aria-busy={busy || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50">{busy ? c.saving : c.confirm}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>
   <Dialog open={discard} onOpenChange={setDiscard}><DialogContent closeLabel={c.cancel}><DialogHeader><DialogTitle>{c.discard}</DialogTitle><DialogDescription>{unconfirmed ? c.moveUnknownClose : c.discardMoveDescription}</DialogDescription></DialogHeader><DialogFooter><Button variant="secondary" onClick={() => setDiscard(false)}>{c.continueEditing}</Button><Button variant="destructive" onClick={() => { unconfirmedClose.current = unconfirmed; setDiscarded(true); }}>{c.discardConfirm}</Button></DialogFooter></DialogContent></Dialog></>;
 }
-export function StatusMoves({ item, compareLink = null, onReload }: { item: ItemRow; compareLink?: string | null; onReload?: () => void }) {
+export function StatusMoves({ status, onSelect }: { status: Status; onSelect: (move: Status | 'reopen') => void }) {
   const c = useCopy();
-  const [move, setMove] = useState<Status | 'reopen' | null>(null);
-  return <><div className="flex flex-wrap gap-2">{FORWARD[item.status].map((s, i) => <Button key={s} variant={i === 0 && s !== 'dropped' ? 'primary' : 'secondary'} size="sm" onClick={() => setMove(s)}>{c.statuses[s]}</Button>)}{REOPEN[item.status] && <Button variant="secondary" size="sm" onClick={() => setMove('reopen')}>{c.reopen}</Button>}</div>{move && <MoveDialog key={`${item.id}:${move}`} item={item} move={move} compareLink={compareLink} onClose={unconfirmed => { setMove(null); if (unconfirmed) onReload?.(); }} />}</>;
+  return <div className="flex flex-wrap gap-2">{FORWARD[status].map((s, i) => <Button key={s} variant={i === 0 && s !== 'dropped' ? 'primary' : 'secondary'} size="sm" onClick={() => onSelect(s)}>{c.statuses[s]}</Button>)}{REOPEN[status] && <Button variant="secondary" size="sm" onClick={() => onSelect('reopen')}>{c.reopen}</Button>}</div>;
 }

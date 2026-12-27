@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ActionResult } from '@ap/contracts';
 
 export type SaveRequestResult<R> = Pick<ActionResult<unknown>, 'outcome'> & {
@@ -21,8 +21,8 @@ export interface UseSaveRequestOptions<R extends SaveRequestResult<R>> {
   onSuccess: (result: R) => void;
   /** Called when the outcome is unknown, a held resend answered error/forbidden, or the session changed in flight (`result === null`). */
   onUnknown: (result: R | null) => void;
-  /** Called when the answer proves nothing was stored (invalid, conflict, not_found, or non-held error/forbidden). */
-  onRejected: (result: R) => void;
+  /** Called when the answer proves nothing was stored (invalid, conflict, not_found, or non-held error/forbidden). `canMoveFocus` is true only when focus stayed where it was at send time (or fell to `body`). */
+  onRejected: (result: R, canMoveFocus: boolean) => void;
 }
 
 /**
@@ -40,11 +40,17 @@ export function useSaveRequest<R extends SaveRequestResult<R>>({
   onRejected,
 }: UseSaveRequestOptions<R>) {
   const [request, setRequest] = useState<SentRequest<R> | null>(null);
+  const focusAtSend = useRef<Element | null>(null);
   const unconfirmed = request?.unconfirmed === true;
   const locked = pending || unconfirmed;
 
   // A refused request belongs to the draft it sent: once that draft is edited, the primary submit is the only way on.
   if (request && !locked && draftKey !== request.sent) setRequest(null);
+
+  const shouldMoveFocus = () => {
+    const active = document.activeElement;
+    return !active || active === document.body || active === focusAtSend.current;
+  };
 
   function settle(result: R, sent: string, held: SentRequest<R> | null) {
     if (isSuccess(result)) {
@@ -60,7 +66,7 @@ export function useSaveRequest<R extends SaveRequestResult<R>>({
       return;
     }
     setRequest(result.outcome !== 'conflict' && result.retry ? { sent, resend: result.retry, unconfirmed: false } : null);
-    onRejected(result);
+    onRejected(result, shouldMoveFocus());
   }
 
   /** Rejected delivery: the session changed while the request was on its way. It is not cancelled, so it may be stored, and the Kernel never sends it again. */
@@ -70,12 +76,14 @@ export function useSaveRequest<R extends SaveRequestResult<R>>({
   }
 
   function send(run: () => Promise<R>, sent = draftKey) {
+    focusAtSend.current = document.activeElement;
     setRequest(null);
     void run().then(result => settle(result, sent, null)).catch(() => expire(sent));
   }
 
   function retry() {
     if (!request?.resend) return;
+    focusAtSend.current = document.activeElement;
     const { sent, resend, unconfirmed: held } = request;
     void resend().then(result => settle(result, sent, held ? request : null)).catch(() => expire(sent));
   }

@@ -3,6 +3,7 @@ import { START_MESSAGES } from './start-text';
 import { formatWallClock } from '@ap/contracts';
 import type { ColumnFilter, FieldError } from '@ap/contracts';
 import type { Effect, Origin, Quest, Status, Target } from './endpoints';
+export const targetKey = (target: Pick<Target, 'kind' | 'externalKey'>): string => `${target.kind}:${target.externalKey}`;
 export function formatTarget(target: Target, labels: Record<Target['kind'], string>): string {
   const name = `${labels[target.kind]} · ${target.displayName}`;
   return target.displayName === target.externalKey ? name : `${name} · ${target.externalKey}`;
@@ -56,15 +57,17 @@ export type FieldErrorCopy = {
 export type CreateFieldKey = 'problem' | 'action' | 'origin' | 'quest';
 export type CreateFieldErrorMap = {
   fields: Partial<Record<CreateFieldKey, string>>;
-  targets: Record<number, string>;
+  targets: Record<string, string>;
   originTooLarge: boolean;
   hasGeneral: boolean;
 };
 
+const TARGET_FIELDS = new Set(['kind', 'externalKey', 'displayName']);
+
 /** Maps `itemCreate` server `fieldErrors` to visible drawer fields; unknown paths or codes stay in `hasGeneral`. */
-export function mapCreateFieldErrors(errors: readonly FieldError[], targetCount: number, copy: FieldErrorCopy): CreateFieldErrorMap {
+export function mapCreateFieldErrors(errors: readonly FieldError[], targetKeys: readonly string[], copy: FieldErrorCopy): CreateFieldErrorMap {
   const fields: Partial<Record<CreateFieldKey, string>> = {};
-  const targets: Record<number, string> = {};
+  const targets: Record<string, string> = {};
   let originTooLarge = false, hasGeneral = false;
   for (const { path, code } of errors) {
     if (path.length === 2 && path[0] === 'origin' && path[1] === 'context' && code === 'too_long') { originTooLarge = true; continue; }
@@ -84,10 +87,11 @@ export function mapCreateFieldErrors(errors: readonly FieldError[], targetCount:
       if (text) fields.origin ??= text; else hasGeneral = true;
       continue;
     }
-    if (path[0] === 'targets' && path.length >= 2) {
-      const index = Number(path[1]);
+    if (path[0] === 'targets' && (path.length === 2 || (path.length === 3 && path[2] !== undefined && TARGET_FIELDS.has(path[2])))) {
+      const idx = path[1];
+      const key = idx !== undefined && /^(0|[1-9]\d*)$/.test(idx) ? targetKeys[Number(idx)] : undefined;
       const text = code === 'duplicate' ? copy.targetDuplicate : code === 'too_long' ? copy.targetTooLong : code === 'malformed' ? copy.targetMalformed : code === 'required' ? copy.targetFieldRequired : null;
-      if (Number.isInteger(index) && index >= 0 && index < targetCount && text) targets[index] ??= text;
+      if (key !== undefined && text) targets[key] ??= text;
       else hasGeneral = true;
       continue;
     }
