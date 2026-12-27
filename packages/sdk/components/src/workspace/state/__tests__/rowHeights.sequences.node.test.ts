@@ -719,6 +719,30 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N1: wa
     expect(next.state.preferredSeen?.main).toBe(440);
   });
 
+  it('C18: a tab arriving in another preset row leaves the lower row waiting', () => {
+    const reset = act({ type: 'reset' });
+    const arrival = { declare: { shown: { third: true, extra: true } } };
+    const opening = { ...start, presetExtra: true };
+    const pending = run(steps, opening, [reset, arrival]);
+    expect(rowsIn(pending.state.layout).map(({ panels, px }) => [[...panels].sort(), px])).toEqual([
+      [['extra', 'main', 'tab'], 302], [['third'], undefined],
+    ]);
+    const measured = run(steps, opening, [reset, arrival, area(600)]);
+    expect(measured.stored).toEqual([['main', 302], ['third', 215]]);
+  });
+
+  it.runIf(steps).each([null, 600])('C17: a waiting row answers its preference in both holders at area %s', area => {
+    const stored = record([[upper, 302], [lower, undefined]], {
+      ...seen, wholeLayout: record([[upper, 302], [lower, undefined], [group('peer'), 420]]).layout,
+    });
+    const result = run(steps, { ...start, record: stored }, [
+      act({ type: 'activate', panelId: 'tab' }), { declare: { prefs: { main: 302, third: 480 } }, area },
+    ]);
+    expect(result.stored).toEqual([['main', 302], ['third', 480]]);
+    expect(result.state.preferredSeen?.third).toBe(480);
+    expect(rowsIn(result.state.wholeLayout).map(({ px }) => px)).toEqual([302, 480, 420]);
+  });
+
   it.runIf(steps)('C15: only the matching row in the whole layout takes the first measurement', () => {
     const d: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
     const absentPeer = split('row', [1, 1], lower, group('peer'));
@@ -732,9 +756,10 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N1: wa
       });
       const waiting = open('A', { A: JSON.stringify(stored) }, d, null);
       expect(waiting.state.wholeLayout).toBeDefined();
-      const observed = observe(waiting, d, 600);
-      expect(rowsIn(observed.state.layout).map(({ px }) => px)).toEqual([302, 215]);
-      expect(rowsIn(observed.state.wholeLayout).map(({ px }) => px)).toEqual([302, expected, ...extra.map(({ px }) => px)]);
+      for (const measured of [observe(waiting, d, 600), declare(waiting, d, { ...d, thirdMinimum: 210 }, 600)]) {
+        expect(rowsIn(measured.state.layout).map(({ px }) => px)).toEqual([302, 215]);
+        expect(rowsIn(measured.state.wholeLayout).map(({ px }) => px)).toEqual([302, expected, ...extra.map(({ px }) => px)]);
+      }
     }
   });
 

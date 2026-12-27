@@ -25,6 +25,7 @@ export type Declared = {
   /** The height one row fills the area with, which automatic rows share. */
   oneRow?: number;
   fitHeight?: number;
+  presetExtra?: boolean;
 };
 /** What the workspace knows of its area; `null` while it is narrow or not measured yet. */
 export type Area = number | null;
@@ -49,7 +50,7 @@ export function specOf(d: Declared): WorkspaceSpec {
   const [top = [], bottom = []] = heightsPreset.rows;
   const members = split('row', [1, 1, 1], ...bottom.map(ids => group(...ids)));
   const panelIds = declaredIds(d);
-  const preset = (id: string, sizes: number[]) => ({ id, layout: split('column', sizes, group(...top.flat()), members) });
+  const preset = (id: string, sizes: number[]) => ({ id, layout: split('column', sizes, group(...top.flat(), ...(d.presetExtra ? ['extra'] : [])), members) });
   return {
     primaryId: 'main', panelIds: d.deleted ? panelIds.filter(id => !d.deleted?.includes(id)) : panelIds, initialMode: 'stack', initialPreset: d.revision % 2 ? 'wide' : 'base',
     presets: [preset('base', heightsPreset.weights.base), preset('wide', heightsPreset.weights.wide)],
