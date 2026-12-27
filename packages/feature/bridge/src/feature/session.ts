@@ -97,7 +97,7 @@ export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { st
 
 const TONE = { success: 'info', info: 'info', warning: 'warning', error: 'danger' } as const;
 
-/** The platform uses its own undo window. Infinity uses the Kernel action default and stays until acted on or dismissed. */
+/** The platform uses its own undo window. For a notice with an action, Infinity uses the Kernel action default and stays until acted on or dismissed; a notice without an action gets the Kernel default. */
 export function notifyFeature(toast: HostPlatform['toast'], { tone, message, description, action, durationMs }: HostNotice): string {
   const duration = durationMs ?? (action ? UNDO_WINDOW_MS : undefined);
   return String(toast(message, { tone: TONE[tone], detail: description, action, durationMs: Number.isFinite(duration) ? duration : undefined }));
