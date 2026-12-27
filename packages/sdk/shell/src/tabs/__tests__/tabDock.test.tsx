@@ -220,6 +220,35 @@ describe('closing a side screen', () => {
     expect(document.activeElement).toBe(pane('p1'));
   });
 
+  it.each([
+    ['the tab left in its group', row([30, 30, 40], group('p0'), group('p2', 'p1'), group('p3')), 'p1'],
+    ['the nearest group after its own is gone', row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3'))), 'p3'],
+  ])('Delete on a tab of a dock that stays gives focus to %s', async (_, tree, next) => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], tree));
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await settle();
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
+    expect(document.activeElement).toBe(tabOf(next));
+  });
+
+  it('a refused Delete leaves nothing behind: the close button of the card still goes to the first screen', async () => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
+    type('p2', 'kept');
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /계속|머무|취소/ }));
+    await settle();
+    type('p2', '');
+    act(() => { closeOf('p2').focus(); });
+    await click(closeOf('p2'));
+    const again = screen.queryByRole('alertdialog');
+    if (again) await click(within(again).getByRole('button', { name: '변경 버리고 이동' }));
+    await settle();
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
+    expect(document.activeElement).toBe(pane(''));
+  });
+
   it('Delete on a dock tab in the first screen group that leaves a plain pair focuses the first screen', async () => {
     await openLayout(layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p2'), group('p1'))));
     act(() => { tabOf('p2').focus(); });
