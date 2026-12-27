@@ -1,5 +1,6 @@
 import { type QueryClient, type QueryFunctionContext, type UseQueryResult, useQuery, useQueryClient } from '@tanstack/react-query';
 import { isFinalAnswer, withdrawOnRefusal } from '../query/refused-read';
+import { clearVocConversations } from './clearVocConversations';
 import { fetchVocDetail } from './fetchVocDetail';
 import type { VocDetailResult } from './vocDetailSchema';
 import { ALL_VOC_LIST_FAMILIES, OPERATOR_VOC_LIST_FAMILIES, removeVocFromLists } from './vocListRemoval';
@@ -40,11 +41,13 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
           void query.promise.then(
             () => {
               removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
+              clearVocConversations(client, normalizedId);
             },
             () => undefined,
           );
         } else {
           removeVocFromLists(client, normalizedId, OPERATOR_VOC_LIST_FAMILIES);
+          clearVocConversations(client, normalizedId);
         }
       }
       return answer;
@@ -53,6 +56,7 @@ export function vocDetailQueryOptions(client: QueryClient, id: string) {
     // A refusal or a 401 is the answer; anything else, 408 and 429 included, is asked once more.
     retry: (failureCount: number, error: unknown) => !isFinalAnswer(error) && failureCount < 1,
     behavior: withdrawOnRefusal<VocDetailResult>(() => {
+      clearVocConversations(client, normalizedId);
       removeVocFromLists(client, normalizedId, ALL_VOC_LIST_FAMILIES);
       return [];
     }),

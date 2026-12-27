@@ -12,8 +12,8 @@
 import type { ConversationEntry } from '@ap/feature-shared';
 import { Button, EmptyState, SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
-import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { useVocConversation } from '../../hooks/useVocConversation';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
@@ -344,39 +344,49 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   private renderList(entries: E[]): React.ReactElement {
     const { renderEntry, listClassName } = this.props;
     const items = entries.map((entry) => <React.Fragment key={entry.id}>{renderEntry(entry)}</React.Fragment>);
-    return listClassName === undefined ? (
-      <div ref={this.list as React.RefObject<HTMLDivElement | null>} className="flex flex-col">
+    return (
+      <EntryListBody listRef={this.list} listClassName={listClassName}>
         {items}
-      </div>
-    ) : (
-      <ul ref={this.list as React.RefObject<HTMLUListElement | null>} className={listClassName}>
-        {items}
-      </ul>
+      </EntryListBody>
     );
   }
 
   override render(): React.ReactElement {
-    const { query } = this.props;
+    const { query, hasMore = false } = this.props;
     const { answerFirst } = this;
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     const entries = answerFirst ? [...visible].reverse() : visible;
-    const control = this.renderControl(visible.length < merged.length);
-    const withdrawing = query?.isError === true && withdrawsRecord(query.error);
-    const showSkeleton = entries.length === 0 && (query?.isPending === true || withdrawing);
+    const hasHidden = visible.length < merged.length;
+    const hasMorePages = query?.data ? query.hasNextPage === true : hasMore;
+    const showLoadMore = hasHidden || hasMorePages;
+    const busy = query?.isFetchingNextPage || undefined;
 
-    return (
-      <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
-        {query?.isError && !query.isFetchNextPageError && !withdrawing && (
-          <LoadFailure>
-            <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
-              다시 시도
-            </Button>
-          </LoadFailure>
-        )}
-
-        {answerFirst && control}
-        {showSkeleton ? (
-          <div className="flex flex-col gap-3 py-3" aria-label="대화 불러오는 중">
+    let body: React.ReactElement;
+    if (entries.length > 0) {
+      // D1, D2, D3
+      const control = this.renderControl(hasHidden);
+      body = (
+        <>
+          {query?.isError && !query.isFetchNextPageError && (
+            <LoadFailure>
+              <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
+                다시 시도
+              </Button>
+            </LoadFailure>
+          )}
+          {answerFirst && control}
+          {this.renderList(entries)}
+          {!answerFirst && control}
+        </>
+      );
+    } else if (query?.isPending) {
+      // D4: loading only — no paging control, no empty text, status outside busy region
+      body = (
+        <>
+          <span role="status" className="sr-only">
+            대화 불러오는 중
+          </span>
+          <div aria-busy="true" className="flex flex-col gap-3 py-3">
             <SkeletonBlocks
               blocks={[
                 { kind: 'line', width: 'third' },
@@ -386,12 +396,42 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
               ]}
             />
           </div>
-        ) : entries.length === 0 ? (
-          <EmptyState size="sm" title="아직 대화가 없습니다." />
-        ) : (
-          this.renderList(entries)
-        )}
-        {!answerFirst && control}
+        </>
+      );
+    } else if (query?.isError) {
+      // D5: failure line only — retry is fetchNextPage for a next-page error, else refetch
+      body = query.isFetchNextPageError ? (
+        <LoadFailure>
+          <Button
+            ref={this.retryNextPage}
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={BUSY_BUTTON_CLASS}
+            aria-disabled={busy}
+            onClick={this.fetchNextPage}
+          >
+            다시 시도
+          </Button>
+        </LoadFailure>
+      ) : (
+        <LoadFailure>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void query.refetch()}>
+            다시 시도
+          </Button>
+        </LoadFailure>
+      );
+    } else if (query && showLoadMore) {
+      // D6: no visible entries, success, more pages -> paging control only
+      body = this.renderControl(false);
+    } else {
+      // D7: no entries, success and no more pages, or no query
+      body = <EmptyState size="sm" title="아직 대화가 없습니다." />;
+    }
+
+    return (
+      <div ref={this.root} tabIndex={-1} className="flex flex-col outline-hidden">
+        {body}
       </div>
     );
   }
@@ -421,9 +461,32 @@ export function ConversationEntries({
   );
 }
 
+function EntryListBody({
+  listRef,
+  listClassName,
+  children,
+}: {
+  listRef: React.RefObject<HTMLElement | null>;
+  listClassName?: string | undefined;
+  children: React.ReactNode;
+}): React.ReactElement {
+  useFocusHandOver(listRef);
+  return listClassName === undefined ? (
+    <div ref={listRef as React.RefObject<HTMLDivElement | null>} className="flex flex-col">
+      {children}
+    </div>
+  ) : (
+    <ul ref={listRef as React.RefObject<HTMLUListElement | null>} className={listClassName}>
+      {children}
+    </ul>
+  );
+}
+
 function LoadFailure({ children }: { children: React.ReactNode }): React.ReactElement {
+  const ref = React.useRef<HTMLDivElement>(null);
+  useFocusHandOver(ref);
   return (
-    <div role="alert" className="flex items-center justify-center gap-2 py-2 text-sm text-text-muted">
+    <div ref={ref} role="alert" className="flex items-center justify-center gap-2 py-2 text-sm text-text-muted">
       <span>대화를 불러오지 못했습니다.</span>
       {children}
     </div>

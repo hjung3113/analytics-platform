@@ -1,5 +1,5 @@
 import type { ConversationEntry, VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { type QueryClient, QueryClientProvider, focusManager, onlineManager } from '@tanstack/react-query';
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 configure({ asyncUtilTimeout: 1500 });
 import * as React from 'react';
@@ -25,9 +25,12 @@ vi.mock('@ap/ui', async (importActual) => {
   };
 });
 
+import { createFeatureQueryClient, shouldRetryQuery } from '../../../../lib/query/query-client';
+import { vocDetailQueryOptions } from '../../../../lib/cross-system/useVocDetail';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
 import { tanstackHost } from '../../../../test/host-adapters/lib/host/tanstack-host';
 import { VocDetailPanel } from '../../../../test/host-adapters/features/voc/components/detail/VocDetailPanel';
+import { useVocConversation } from '../../hooks/useVocConversation';
 import { useVocList } from '../../hooks/useVocList';
 import { useVocListPages } from '../../hooks/useVocListPages';
 import { VocReadingPane } from '../public/VocReadingPane';
@@ -230,7 +233,8 @@ function ListsAndOperatorDetail({ vocId, onClose = () => undefined }: { vocId: s
 }
 
 beforeEach(() => {
-  client = new QueryClient({ defaultOptions: { queries: { retryDelay: 10 } } });
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retry: shouldRetryQuery, retryDelay: 10 } });
   detailRequests = 0;
   conversationRequests = 0;
   publicUpdatePostCount = 0;
@@ -304,6 +308,15 @@ beforeEach(() => {
         detailRequests += 1;
         return detailAnswer(path, init);
       }
+      if (lowerPath === `/vocs/${VOC_2}` && method === 'GET') {
+        return detailAnswer(path, init);
+      }
+      if (lowerPath.startsWith(`/vocs/${VOC_2}/conversation`)) {
+        return json({ items: [], page: { has_more: false } });
+      }
+      if (lowerPath.startsWith(`/vocs/${VOC_2}/public-update-candidates`)) {
+        return json({ items: [] });
+      }
       if (path.startsWith('/vocs?')) return twoRows();
       if (path === '/nav/counts') return json({});
       return json({ code: 'internal.unexpected', message: 'unhandled' }, 500);
@@ -350,7 +363,7 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     // Public tab entries gone at once, skeleton shown, no failure line, heading and draft stay
     await waitFor(() => {
       expect(screen.queryByText('공개 대화 항목')).not.toBeInTheDocument();
-      expect(screen.getByLabelText('대화 불러오는 중')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('대화 불러오는 중');
     });
     expect(screen.queryByText('아직 대화가 없습니다.')).not.toBeInTheDocument();
     expect(screen.queryByText('대화를 불러오지 못했습니다.')).not.toBeInTheDocument();
@@ -372,7 +385,7 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     await waitFor(() => expect(detailRequests).toBeGreaterThanOrEqual(2));
   });
 
-  it('keeps draft and focus and asks conversation again when detail answers readable within 5 s', async () => {
+  it('T12: keeps draft and focus and asks conversation again for an entry only in the conversation response', async () => {
     await openAndWaitReady();
 
     const editor = screen.getByTestId('editor-public-update') as HTMLTextAreaElement;
@@ -389,19 +402,19 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByLabelText('대화 불러오는 중')).toBeInTheDocument();
+      expect(screen.getByRole('status')).toHaveTextContent('대화 불러오는 중');
     });
 
-    // Now conversation will return updated entries once asked again
+    const convBeforeRecovery = conversationRequests;
+    // Entry exists ONLY in the conversation response (detail has empty inline timeline)
     conversationAnswer = () =>
-      json({ items: [entry(uid(3), 'public_update', '다시 읽은 공개 대화')], page: { has_more: false } });
-    decidingDetail.resolve(
-      json(detailEnvelope(VOC_1, '첫 번째 VOC', [entry(uid(3), 'public_update', '다시 읽은 공개 대화')])),
-    );
+      json({ items: [entry(uid(3), 'public_update', '대화 응답 전용 항목')], page: { has_more: false } });
+    decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
 
     await waitFor(() => {
-      expect(screen.getByText('다시 읽은 공개 대화')).toBeInTheDocument();
+      expect(screen.getByText('대화 응답 전용 항목')).toBeInTheDocument();
     });
+    expect(conversationRequests).toBe(convBeforeRecovery + 1);
     expect((screen.getByTestId('editor-public-update') as HTMLTextAreaElement).value).toBe('유지할 답변');
     expect(document.activeElement).toBe(editor);
   });
@@ -824,39 +837,66 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     });
   });
 
-  it('drops the body and asks once when deciding detail is cancelled with nothing running', async () => {
-    await openAndWaitReady();
+  it.each(['cancel', 'reset'] as const)(
+    'T8: deciding detail %s with nothing running asks once more, keeps the hold, and keeps the original 5 s limit',
+    async (kind) => {
+      await openAndWaitReady();
 
-    const firstDeciding = deferred<Response>();
-    const afterCancel = deferred<Response>();
-    let n = 0;
-    detailAnswer = (_p, init) => {
-      n += 1;
-      return abortableResponse(n === 1 ? firstDeciding : afterCancel, init?.signal);
-    };
-    conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+      vi.useFakeTimers();
+      const firstDeciding = deferred<Response>();
+      const afterInterruption = deferred<Response>();
+      let n = 0;
+      detailAnswer = (_p, init) => {
+        n += 1;
+        return abortableResponse(n === 1 ? firstDeciding : afterInterruption, init?.signal);
+      };
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
 
-    await act(async () => {
-      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
-    });
-    await waitFor(() => expect(n).toBe(1));
+      await act(async () => {
+        void client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(n).toBe(1);
 
-    // Another caller cancels the deciding detail read without starting a replacement
-    await act(async () => {
-      await client.cancelQueries({ queryKey: ['voc', VOC_1], exact: true });
-    });
+      // Advance 3 s into the original 5 s decision window
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3_000);
+      });
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument();
 
-    // Body must be dropped (loading) and a replacement read asked once
-    await waitFor(() => {
-      expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument();
-      expect(screen.getByLabelText('VOC 상세 불러오는 중')).toBeInTheDocument();
+      const convBeforeInterrupt = conversationRequests;
+      await act(async () => {
+        if (kind === 'cancel') {
+          await client.cancelQueries({ queryKey: ['voc', VOC_1], exact: true });
+        } else {
+          client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true })?.reset();
+        }
+        await vi.advanceTimersByTimeAsync(1);
+      });
+
+      // Asked once more, still held (no conversation GET on focus)
       expect(n).toBe(2);
-    });
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(conversationRequests).toBe(convBeforeInterrupt);
 
-    conversationAnswer = () => json({ items: [], page: { has_more: false } });
-    afterCancel.resolve(json(detailEnvelope(VOC_1, '취소 후 재조회 제목', [])));
-    await waitFor(() => expect(detailPane().getByRole('heading', { name: '취소 후 재조회 제목' })).toBeInTheDocument());
-  });
+      // Original 5 s limit fires 2 s later (not reset to a fresh 5 s)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_100);
+      });
+      expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument();
+
+      conversationAnswer = () => json({ items: [], page: { has_more: false } });
+      await act(async () => {
+        afterInterruption.resolve(json(detailEnvelope(VOC_1, '중단 후 재조회 제목', [])));
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(detailPane().getByRole('heading', { name: '중단 후 재조회 제목' })).toBeInTheDocument();
+    },
+  );
 
   it('marks detail unavailable with fixed requests on repeated refusal after readable detail, but not while deciding', async () => {
     await openAndWaitReady();
@@ -974,7 +1014,7 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
   });
 
-  it('guard C11: closing after the body leaves on refusal shows no stale dirty prompt', async () => {
+  it('regression: closing after the body leaves on conversation-triggered refusal shows no stale dirty prompt', async () => {
     const onClose = vi.fn();
     mount(<ListsAndOperatorDetail vocId={VOC_1} onClose={onClose} />);
     await waitFor(() => {
@@ -1003,4 +1043,444 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
+
+  it('guard G11: closing after the detail own re-read answers 404 calls onClose once with no prompt', async () => {
+    const onClose = vi.fn();
+    mount(<ListsAndOperatorDetail vocId={VOC_1} onClose={onClose} />);
+    await waitFor(() => {
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument();
+    });
+
+    const editor = screen.getByTestId('editor-public-update') as HTMLTextAreaElement;
+    fireEvent.change(editor, { target: { value: '미저장 초안' } });
+
+    detailAnswer = () => json({ code: 'not_found.record', message: 'gone' }, 404);
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument();
+    });
+
+    const closeBtn = screen.getByRole('button', { name: /닫기|선택 해제/ });
+    fireEvent.click(closeBtn);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it.each(['focus', 'reconnect', 'terminal-refusal'] as const)(
+    'T1: retired detail retry firing in a hidden tab does not block a later %s re-read (C1)',
+    async (trigger) => {
+      client.setDefaultOptions({ queries: { retry: shouldRetryQuery, retryDelay: 200 } });
+      await openAndWaitReady();
+
+      vi.useFakeTimers();
+      // 1. Background detail re-read gets 503 and enters 200 ms retry wait
+      let detailCalls = 0;
+      detailAnswer = () => {
+        detailCalls += 1;
+        if (detailCalls === 1) return json({ code: 'service.unavailable', message: 'busy' }, 503);
+        return json(detailEnvelope(VOC_1, '복구된 VOC', []));
+      };
+      await act(async () => {
+        void client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(detailCalls).toBe(1);
+
+      // 2. While detail is in retry wait, conversation gets 404 -> cancels old retryer and starts deciding read
+      const decidingDetail = deferred<Response>();
+      detailAnswer = () => decidingDetail.promise;
+      conversationAnswer = () => json({ code: 'not_found.record', message: 'gone' }, 404);
+      await act(async () => {
+        void client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+        await vi.advanceTimersByTimeAsync(10);
+      });
+
+      if (trigger === 'terminal-refusal') {
+        // Re-ask also gets 404 -> detail settled refused without data
+        await act(async () => {
+          decidingDetail.resolve(json(detailEnvelope(VOC_1, '복구된 VOC', [])));
+          await vi.advanceTimersByTimeAsync(20);
+        });
+        expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument();
+      } else {
+        // Detail recovered in full and conversation succeeded
+        conversationAnswer = () => json({ items: [], page: { has_more: false } });
+        await act(async () => {
+          decidingDetail.resolve(json(detailEnvelope(VOC_1, '복구된 VOC', [])));
+          await vi.advanceTimersByTimeAsync(20);
+        });
+        expect(detailPane().getByRole('heading', { name: '복구된 VOC' })).toBeInTheDocument();
+      }
+      detailAnswer = () => json(detailEnvelope(VOC_1, '재조회 VOC', []));
+
+      // 3. Hide tab and advance past the old 200 ms retry delay + 30 s staleTime
+      await act(async () => {
+        focusManager.setFocused(false);
+        await vi.advanceTimersByTimeAsync(31_000);
+      });
+
+      const detailBefore = detailRequests;
+      if (trigger === 'reconnect') {
+        await act(async () => {
+          onlineManager.setOnline(false);
+          onlineManager.setOnline(true);
+          await vi.advanceTimersByTimeAsync(10);
+        });
+      } else {
+        await act(async () => {
+          focusManager.setFocused(true);
+          await vi.advanceTimersByTimeAsync(10);
+        });
+      }
+
+      expect(detailRequests).toBeGreaterThan(detailBefore);
+    },
+  );
+
+  it('T1 companion: genuine offline pause is kept and resumes by itself when the connection returns', async () => {
+    await openAndWaitReady();
+
+    onlineManager.setOnline(false);
+    const detailBefore = detailRequests;
+    detailAnswer = () => json(detailEnvelope(VOC_1, '오프라인 복구 제목', []));
+
+    await act(async () => {
+      void client.invalidateQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+
+    const query = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+    expect(query?.state.fetchStatus).toBe('paused');
+    expect(detailRequests).toBe(detailBefore);
+
+    await act(async () => {
+      onlineManager.setOnline(true);
+    });
+
+    await waitFor(() => expect(detailPane().getByRole('heading', { name: '오프라인 복구 제목' })).toBeInTheDocument());
+    expect(detailRequests).toBe(detailBefore + 1);
+  });
+
+  it('T6: re-ask getting 503 then 404 on its retry settles detail unavailable with fixed counts', async () => {
+    await openAndWaitReady();
+
+    const decidingDetail = deferred<Response>();
+    let phase: 'first' | 'reask-503' | 'reask-404' = 'first';
+    detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+    conversationAnswer = () => {
+      if (phase === 'first') return json({ code: 'permission.denied', message: 'denied' }, 403);
+      if (phase === 'reask-503') {
+        phase = 'reask-404';
+        return json({ code: 'service.unavailable', message: 'busy' }, 503);
+      }
+      return json({ code: 'not_found.record', message: 'gone' }, 404);
+    };
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+    });
+
+    const detailBefore = detailRequests;
+    const convBefore = conversationRequests;
+    phase = 'reask-503';
+    decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
+
+    await waitFor(() => {
+      expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument();
+    });
+    expect(detailRequests).toBe(detailBefore);
+    expect(conversationRequests).toBe(convBefore + 2);
+  });
+
+  it.each(['close-last-observer', 'remove-query', 'client-clear'] as const)(
+    'T10: %s during deciding writes nothing when a late 200 detail answer arrives',
+    async (ownerEnd) => {
+      const view = await openAndWaitReady();
+
+      const decidingDetail = deferred<Response>();
+      detailAnswer = () => decidingDetail.promise;
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+      });
+
+      const detailQuery = client.getQueryCache().find({ queryKey: ['voc', VOC_1], exact: true });
+      expect(detailQuery).toBeDefined();
+
+      if (ownerEnd === 'close-last-observer') {
+        view.unmount();
+      } else if (ownerEnd === 'remove-query') {
+        client.removeQueries({ queryKey: ['voc', VOC_1], exact: true });
+      } else {
+        client.clear();
+      }
+
+      const convAfterEnd = conversationRequests;
+      await act(async () => {
+        decidingDetail.resolve(json(detailEnvelope(VOC_1, '늦은 응답 제목', [])));
+        await Promise.resolve();
+      });
+
+      expect(client.getQueryData(['voc', VOC_1])).toBeUndefined();
+      expect(detailQuery?.state.data).toBeUndefined();
+      expect(conversationRequests).toBe(convAfterEnd);
+    },
+  );
+
+  it('T2: holds all conversation reads while deciding across tab change, focus and reconnect, then asks open tab once', async () => {
+    await openAndWaitReady();
+
+    const decidingDetail = deferred<Response>();
+    detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+    conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+    });
+
+    const convAfterRefusal = conversationRequests;
+    // Switch to internal tab while deciding -> must NOT start a conversation GET
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+    fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+    // Trigger focus and reconnect while deciding -> must NOT start a conversation GET
+    await act(async () => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+    });
+    expect(conversationRequests).toBe(convAfterRefusal);
+
+    // Detail answers in full -> exactly 1 conversation GET for the open tab
+    conversationAnswer = () =>
+      json({ items: [entry(uid(99), 'internal_comment', '재조회 내부 항목')], page: { has_more: false } });
+    decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
+
+    await waitFor(() => expect(detailPane().getByText('재조회 내부 항목')).toBeInTheDocument());
+    expect(conversationRequests).toBe(convAfterRefusal + 1);
+  });
+
+  it.each(['summary', '404', '503'] as const)(
+    'T3: holds conversation across tab change and focus during decision and leaves both caches empty on %s',
+    async (outcome) => {
+      const view = await openAndWaitReady();
+
+      const decidingDetail = deferred<Response>();
+      let detailFailCount = 0;
+      detailAnswer = (_p, init) => {
+        if (outcome === '503') {
+          detailFailCount += 1;
+          if (detailFailCount === 1) return abortableResponse(decidingDetail, init?.signal);
+          return json({ code: 'service.unavailable', message: 'busy' }, 503);
+        }
+        return abortableResponse(decidingDetail, init?.signal);
+      };
+      conversationAnswer = () => json({ code: 'permission.denied', message: 'denied' }, 403);
+
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+      });
+
+      const convAfterRefusal = conversationRequests;
+      // Even if server would answer 200, hold prevents any request during decision
+      conversationAnswer = () =>
+        json({ items: [entry(uid(50), 'internal_comment', '새어 나온 항목')], page: { has_more: false } });
+      fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+      fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(conversationRequests).toBe(convAfterRefusal);
+
+      if (outcome === 'summary') {
+        decidingDetail.resolve(json(summaryEnvelope(VOC_1)));
+        await waitFor(() => expect(detailPane().queryByRole('heading', { name: '첫 번째 VOC' })).not.toBeInTheDocument());
+      } else if (outcome === '404') {
+        decidingDetail.resolve(json({ code: 'not_found.record', message: 'gone' }, 404));
+        await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument());
+      } else {
+        decidingDetail.resolve(json({ code: 'service.unavailable', message: 'busy' }, 503));
+        await waitFor(() => expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument());
+      }
+
+      expect(screen.queryByText('새어 나온 항목')).not.toBeInTheDocument();
+      for (const q of client.getQueryCache().findAll({ queryKey: ['voc-conversation', VOC_1] })) {
+        expect(q.state.data).toBeUndefined();
+      }
+      view.unmount();
+
+      // No cached conversation replay on a later mount while transport is pending
+      const heldLater = deferred<Response>();
+      conversationAnswer = (_p, init) => abortableResponse(heldLater, init?.signal);
+      mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+      expect(screen.queryByText('새어 나온 항목')).not.toBeInTheDocument();
+      expect(screen.queryByText('공개 대화 항목')).not.toBeInTheDocument();
+    },
+  );
+
+  it.each([false, true] as const)(
+    'T4: closing during pending re-ask, switching VOC, and reopening starts a fresh decision (withFindingObserver=%s)',
+    async (withFindingObserver) => {
+      function FindingDetailObserver() {
+        const q = client.getQueryCache();
+        React.useEffect(() => {
+          const opts = vocDetailQueryOptions(client, VOC_1);
+          const unsub = client.getQueryCache().subscribe(() => undefined);
+          void client.prefetchQuery(opts);
+          return unsub;
+        }, [q]);
+        return null;
+      }
+
+      // Mount a real second observer of the same detail query when withFindingObserver is true
+      let observerUnsub: (() => void) | undefined;
+      if (withFindingObserver) {
+        const { QueryObserver } = await import('@tanstack/react-query');
+        const obs = new QueryObserver(client, vocDetailQueryOptions(client, VOC_1));
+        observerUnsub = obs.subscribe(() => undefined);
+      }
+
+      try {
+        const view = await openAndWaitReady(VOC_1);
+
+        const decidingDetail = deferred<Response>();
+        const reaskConv = deferred<Response>();
+        let convPhase: 'refuse' | 'reask' | 'refuse2' = 'refuse';
+        detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+        conversationAnswer = (_p, init) => {
+          if (convPhase === 'refuse') return json({ code: 'permission.denied', message: 'denied' }, 403);
+          if (convPhase === 'reask') return abortableResponse(reaskConv, init?.signal);
+          return json({ code: 'not_found.record', message: 'gone' }, 404);
+        };
+
+        await act(async () => {
+          await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1] });
+        });
+
+        convPhase = 'reask';
+        decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
+        await waitFor(() => expect(conversationRequests).toBeGreaterThanOrEqual(3));
+
+        // Close VOC_1 while re-ask is pending, open VOC_2, then reopen VOC_1
+        detailAnswer = (path) =>
+          path.toLowerCase().includes(VOC_2)
+            ? json(detailEnvelope(VOC_2, '두 번째 VOC', []))
+            : json(detailEnvelope(VOC_1, '첫 번째 VOC', []));
+        view.rerender(
+          <QueryClientProvider client={client}>
+            <HostSeamProvider value={HOST}>
+              <ListsAndOperatorDetail vocId={VOC_2} />
+            </HostSeamProvider>
+          </QueryClientProvider>,
+        );
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '두 번째 VOC' })).toBeInTheDocument());
+
+        // Reopen VOC_1 within 30s staleTime; its fresh conversation read gets 404 -> must start a NEW decision, not terminal drop!
+        const secondDecision = deferred<Response>();
+        detailAnswer = (_p, init) => abortableResponse(secondDecision, init?.signal);
+        convPhase = 'refuse2';
+        view.rerender(
+          <QueryClientProvider client={client}>
+            <HostSeamProvider value={HOST}>
+              <ListsAndOperatorDetail vocId={VOC_1} />
+            </HostSeamProvider>
+          </QueryClientProvider>,
+        );
+
+        await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+        // Must still be deciding: heading stays, row stays in inbox list, not unavailable!
+        expect(screen.queryByText('VOC를 찾을 수 없습니다.')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('inbox-list')).getByText('첫 번째 VOC')).toBeInTheDocument();
+
+        secondDecision.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
+        void FindingDetailObserver;
+      } finally {
+        observerUnsub?.();
+      }
+    },
+  );
+
+  it.each(['public-first', 'internal-first'] as const)(
+    'T5: two mounted kinds both re-asked, one 200 and one 404 (%s), settles unavailable with 2 detail GETs total',
+    async (order) => {
+      function DualKindPanel() {
+        const internal = useVocConversation({ vocId: VOC_1, kind: 'internal_comment' });
+        return (
+          <div>
+            <ListsAndOperatorDetail vocId={VOC_1} />
+            <span data-testid="extra-internal">{internal.data?.pages.flatMap((p) => p.items).length ?? 0}</span>
+          </div>
+        );
+      }
+
+      mount(<DualKindPanel />);
+      await waitFor(() => {
+        expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument();
+        expect(detailPane().getByText('공개 대화 항목')).toBeInTheDocument();
+        expect(screen.getByTestId('extra-internal')).toHaveTextContent('1');
+      });
+      expect(detailRequests).toBe(1);
+
+      const decidingDetail = deferred<Response>();
+      const pubReask = deferred<Response>();
+      const intReask = deferred<Response>();
+      let phase: 'refuse' | 'reask' = 'refuse';
+
+      detailAnswer = (_p, init) => abortableResponse(decidingDetail, init?.signal);
+      conversationAnswer = (path, init) => {
+        if (phase === 'refuse') return json({ code: 'permission.denied', message: 'denied' }, 403);
+        return path.includes('kind=internal_comment')
+          ? abortableResponse(intReask, init?.signal)
+          : abortableResponse(pubReask, init?.signal);
+      };
+
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, undefined] });
+      });
+
+      phase = 'reask';
+      decidingDetail.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC', [])));
+      await waitFor(() => expect(detailRequests).toBe(2));
+
+      if (order === 'public-first') {
+        pubReask.resolve(json({ items: [entry(uid(61), 'public_update', '공개 성공')], page: { has_more: false } }));
+        await waitFor(() => expect(detailPane().getByText('공개 성공')).toBeInTheDocument());
+        intReask.resolve(json({ code: 'not_found.record', message: 'gone' }, 404));
+      } else {
+        intReask.resolve(json({ code: 'not_found.record', message: 'gone' }, 404));
+        await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument());
+        pubReask.resolve(json({ items: [entry(uid(61), 'public_update', '공개 성공')], page: { has_more: false } }));
+      }
+
+      await waitFor(() => expect(screen.getByText('VOC를 찾을 수 없습니다.')).toBeInTheDocument());
+      expect(detailRequests).toBe(2);
+    },
+  );
+
+  it.each(['404', 'summary'] as const)(
+    'T7: detail itself answering %s clears cached conversations even without a prior conversation refusal',
+    async (outcome) => {
+      await openAndWaitReady();
+      expect(client.getQueryData(['voc-conversation', VOC_1, undefined])).toBeDefined();
+
+      detailAnswer = () =>
+        outcome === '404'
+          ? json({ code: 'not_found.record', message: 'gone' }, 404)
+          : json(summaryEnvelope(VOC_1));
+
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc', VOC_1] });
+      });
+
+      await waitFor(() => {
+        for (const q of client.getQueryCache().findAll({ queryKey: ['voc-conversation', VOC_1] })) {
+          expect(q.state.data).toBeUndefined();
+        }
+      });
+    },
+  );
 });

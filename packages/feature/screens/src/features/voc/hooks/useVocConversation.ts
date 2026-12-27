@@ -7,8 +7,8 @@ import {
   normalizeVocId,
   vocConversationQueryKey,
 } from '../../../lib/cross-system/vocQueryKeys';
-import { isFinalAnswer, withdrawsRecord } from '../../../lib/query/refused-read';
-import { markVocConversationAccepted, withdrawVocRecord } from './withdrawVocRecord';
+import { withdrawsRecord } from '../../../lib/query/refused-read';
+import { isVocRecordDeciding, withdrawVocRecord } from './withdrawVocRecord';
 
 export type { ConversationPage };
 
@@ -23,9 +23,10 @@ export function useVocConversation(
   const { vocId, kind } = params;
   const client = useQueryClient();
   const normalizedId = normalizeVocId(vocId);
+  const queryKey = vocConversationQueryKey(normalizedId, kind);
 
   return useInfiniteQuery({
-    queryKey: vocConversationQueryKey(normalizedId, kind),
+    queryKey,
     queryFn: async ({ pageParam, signal }) => {
       const cursor = pageParam as string;
       const query = new URLSearchParams();
@@ -34,11 +35,11 @@ export function useVocConversation(
       const url = apiPath`/vocs/${normalizedId}/conversation` + (query.size ? '?' + query : '');
       try {
         const res = await apiRequest('GET', url, conversationPageSchema, { signal });
-        if (!signal.aborted) markVocConversationAccepted(client, normalizedId);
         return res.data;
       } catch (error) {
         if (withdrawsRecord(error) && !signal.aborted) {
-          withdrawVocRecord(client, normalizedId, error);
+          const refusing = client.getQueryCache().find({ queryKey, exact: true });
+          withdrawVocRecord(client, normalizedId, refusing, error);
         }
         throw error;
       }
@@ -46,8 +47,7 @@ export function useVocConversation(
     initialPageParam: '',
     getNextPageParam: (lastPage: ConversationPage) =>
       lastPage.page.has_more ? lastPage.page.cursor : undefined,
-    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
-    enabled: Boolean(vocId),
+    enabled: () => Boolean(vocId) && !isVocRecordDeciding(client, normalizedId),
     staleTime: 10_000,
   });
 }

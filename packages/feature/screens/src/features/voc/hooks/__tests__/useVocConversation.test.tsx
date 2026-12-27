@@ -1,7 +1,10 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { ApiPathError } from '../../../../lib/api/path';
 import { act, renderHook, waitFor } from '@testing-library/react';
+import * as React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
+import { createFeatureQueryClient, shouldRetryQuery } from '../../../../lib/query/query-client';
 import { useVocConversation } from '../useVocConversation';
 import { jsonResponse } from '../../../../test/json-response';
 import { makeQueryWrapper } from '../../../../test/query-wrapper';
@@ -117,15 +120,15 @@ describe('useVocConversation', () => {
 
   test('retrying fetchNextPage after a next-page error preserves page 1 and resends the same cursor', async () => {
     const urls: string[] = [];
-    let remainingSecondPageFailures = 2; // initial attempt + 1 automatic transient retry
+    let failSecondPage = true;
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       urls.push(url);
       if (!url.includes('cursor=')) {
         return jsonResponse({ items: [ENTRY], page: { cursor: 'cursor-abc', has_more: true } });
       }
-      if (remainingSecondPageFailures > 0) {
-        remainingSecondPageFailures -= 1;
+      if (failSecondPage) {
+        failSecondPage = false;
         return jsonResponse({ error: { code: 'internal_error', message: 'boom' } }, 500);
       }
       return jsonResponse({ items: [ENTRY_2], page: { has_more: false } });
@@ -151,14 +154,53 @@ describe('useVocConversation', () => {
       await result.current.fetchNextPage();
     });
     await waitFor(() => expect(result.current.data?.pages).toHaveLength(2));
-    expect(urls).toHaveLength(4);
+    expect(urls).toHaveLength(3);
     expect(urls[1]).toContain('cursor=cursor-abc');
     expect(urls[2]).toContain('cursor=cursor-abc');
-    expect(urls[3]).toContain('cursor=cursor-abc');
     expect(result.current.isError).toBe(false);
     expect(result.current.isFetchNextPageError).toBe(false);
     expect(result.current.data?.pages[0]?.items[0]?.id).toBe(ENTRY.id);
     expect(result.current.data?.pages[1]?.items[0]?.id).toBe(ENTRY_2.id);
     expect(result.current.hasNextPage).toBe(false);
+  });
+
+  test('inherits the feature client retry budget on 503 and stops after one request on 404', async () => {
+    const featureClient = createFeatureQueryClient();
+    featureClient.setDefaultOptions({ queries: { retry: shouldRetryQuery, retryDelay: 1 } });
+    const featureWrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={featureClient}>{children}</QueryClientProvider>
+    );
+
+    let count503 = 0;
+    globalThis.fetch = vi.fn(async () => {
+      count503 += 1;
+      return jsonResponse({ error: { code: 'service_unavailable', message: 'busy' } }, 503);
+    }) as typeof globalThis.fetch;
+
+    const first = renderHook(
+      () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000001' }),
+      { wrapper: featureWrapper },
+    );
+    await waitFor(() => expect(first.result.current.isError).toBe(true));
+    // Initial attempt + 3 retries from createFeatureQueryClient's shouldRetryQuery
+    expect(count503).toBe(4);
+    first.unmount();
+
+    let count404 = 0;
+    globalThis.fetch = vi.fn(async () => {
+      count404 += 1;
+      return jsonResponse({ error: { code: 'not_found.record', message: 'gone' } }, 404);
+    }) as typeof globalThis.fetch;
+
+    const second = renderHook(
+      () => useVocConversation({ vocId: '10000000-0000-4000-8000-000000000002' }),
+      { wrapper: featureWrapper },
+    );
+    // On 404 the hook resets the conversation query (pending, never retrying) after 1 request.
+    await waitFor(() => expect(count404).toBe(1));
+    expect(second.result.current.isPending).toBe(true);
+    expect(count404).toBe(1);
+    second.unmount();
+    featureClient.clear();
   });
 });

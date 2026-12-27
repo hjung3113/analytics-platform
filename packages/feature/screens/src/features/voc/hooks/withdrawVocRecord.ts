@@ -1,6 +1,11 @@
 import type { VocDetailEnvelope } from '@ap/feature-shared';
-import { type Query, type QueryClient, isCancelledError, notifyManager } from '@tanstack/react-query';
-import { normalizeVocId, vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
+import { type Query, type QueryClient, notifyManager } from '@tanstack/react-query';
+import { clearVocConversations } from '../../../lib/cross-system/clearVocConversations';
+import {
+  normalizeVocId,
+  vocConversationPrefixKey,
+  vocDetailQueryKey,
+} from '../../../lib/cross-system/vocQueryKeys';
 import { ALL_VOC_LIST_FAMILIES, removeVocFromLists } from '../../../lib/cross-system/vocListRemoval';
 import { clearAnswer, dropAnswer, settleRefused } from '../../../lib/query/refused-read';
 
@@ -11,53 +16,24 @@ import { clearAnswer, dropAnswer, settleRefused } from '../../../lib/query/refus
  */
 export const VOC_REFUSAL_DECISION_LIMIT_MS = 5_000;
 
-type DetailRefusalState = 'none' | 'deciding' | 'asked';
-
-interface DetailRefusalEntry {
-  state: DetailRefusalState;
-  stopFollowing?: (() => void) | undefined;
-}
-
-const detailRefusalStates = new WeakMap<Query, DetailRefusalEntry>();
-
-function getEntry(query: Query): DetailRefusalEntry {
-  let entry = detailRefusalStates.get(query);
-  if (!entry) {
-    entry = { state: 'none' };
-    detailRefusalStates.set(query, entry);
-  }
-  return entry;
-}
+const deciding = new WeakSet<Query>();
+const reasked = new WeakMap<Query, Promise<unknown>>();
 
 function findVocDetailQuery(client: QueryClient, vocId: string): Query | undefined {
-  const normalizedId = normalizeVocId(vocId);
-  const exact = client.getQueryCache().find({ queryKey: vocDetailQueryKey(normalizedId), exact: true });
-  if (exact) return exact;
-  return client
-    .getQueryCache()
-    .findAll({ queryKey: ['voc'] })
-    .find(
-      (query) =>
-        query.queryKey.length === 2 &&
-        typeof query.queryKey[1] === 'string' &&
-        normalizeVocId(query.queryKey[1]) === normalizedId,
-    );
+  return client.getQueryCache().find({ queryKey: vocDetailQueryKey(vocId), exact: true });
 }
 
 function findVocConversationQueries(client: QueryClient, vocId: string): Query[] {
-  const normalizedId = normalizeVocId(vocId);
-  return client
-    .getQueryCache()
-    .findAll({ queryKey: ['voc-conversation'] })
-    .filter(
-      (query) => typeof query.queryKey[1] === 'string' && normalizeVocId(query.queryKey[1]) === normalizedId,
-    );
+  return client.getQueryCache().findAll({ queryKey: vocConversationPrefixKey(vocId) });
 }
 
-function clearVocConversations(client: QueryClient, vocId: string): void {
-  for (const query of findVocConversationQueries(client, vocId)) {
-    clearAnswer(client, query);
-  }
+/**
+ * Whether this VOC's detail is currently deciding after a conversation refusal.
+ * Conversation hooks read this in `enabled` so no conversation read starts during the interval.
+ */
+export function isVocRecordDeciding(client: QueryClient, vocId: string): boolean {
+  const detailQuery = findVocDetailQuery(client, vocId);
+  return detailQuery !== undefined && deciding.has(detailQuery);
 }
 
 function stripDetailConversation(query: Query): void {
@@ -78,39 +54,28 @@ function stripDetailConversation(query: Query): void {
 function askObservedConversations(client: QueryClient, vocId: string): void {
   for (const query of findVocConversationQueries(client, vocId)) {
     if (query.getObserversCount() > 0) {
-      void client.refetchQueries({ queryKey: query.queryKey, exact: true, type: 'active' });
+      void query.fetch().catch(() => undefined);
+      if (query.promise !== undefined) {
+        reasked.set(query, query.promise);
+      }
     }
   }
 }
 
-/**
- * Resets the per-detail `asked` state back to `none` once a conversation page for this VOC is
- * accepted by the server.
- */
-export function markVocConversationAccepted(client: QueryClient, vocId: string): void {
-  const detailQuery = findVocDetailQuery(client, vocId);
-  if (!detailQuery) return;
-  const entry = detailRefusalStates.get(detailQuery);
-  if (entry?.state === 'asked') {
-    entry.state = 'none';
-  }
-}
-
-function followDetailDecision(
-  client: QueryClient,
-  detailQuery: Query,
-  vocId: string,
-  entry: DetailRefusalEntry,
-  startDataUpdateCount: number,
-): void {
+function followDetailDecision(client: QueryClient, detailQuery: Query, vocId: string): void {
+  deciding.add(detailQuery);
   let active = true;
 
-  const stop = (): void => {
+  const end = (): void => {
     if (!active) return;
     active = false;
     clearTimeout(timer);
     unsubscribe();
-    if (entry.stopFollowing === stop) entry.stopFollowing = undefined;
+    deciding.delete(detailQuery);
+  };
+
+  const ask = (): void => {
+    void client.invalidateQueries({ queryKey: detailQuery.queryKey, exact: true });
   };
 
   const timer = setTimeout(() => {
@@ -121,136 +86,80 @@ function followDetailDecision(
   const unsubscribe = client.getQueryCache().subscribe((event) => {
     if (!active || event.query !== detailQuery) return;
     if (event.type === 'removed') {
-      stop();
-      entry.state = 'none';
+      end();
       dropAnswer(detailQuery);
       return;
     }
-    if (event.type === 'observerRemoved' && detailQuery.getObserversCount() === 0) {
-      stop();
-      entry.state = 'none';
-      clearAnswer(client, detailQuery);
+    if (event.type === 'observerRemoved') {
+      if (detailQuery.getObserversCount() === 0) {
+        end();
+        clearAnswer(client, detailQuery);
+      }
+      return;
     }
+    if (
+      event.type !== 'updated' ||
+      detailQuery.getObserversCount() === 0 ||
+      detailQuery.state.fetchStatus !== 'idle'
+    ) {
+      return;
+    }
+    const actionType = event.action.type;
+    if (actionType !== 'success' && actionType !== 'error' && actionType !== 'setState') return;
+    if (actionType === 'success') {
+      end();
+      const data = detailQuery.state.data;
+      if (typeof data === 'object' && data !== null && 'title' in data) {
+        askObservedConversations(client, vocId);
+      }
+      return;
+    }
+    if (detailQuery.state.status === 'error') {
+      end();
+      dropAnswer(detailQuery);
+      return;
+    }
+    ask();
   });
 
-  entry.stopFollowing = stop;
-
-  const finish = (outcome: 'settled' | 'cancelled' | 'error'): void => {
-    if (!active) return;
-    if (client.getQueryCache().get(detailQuery.queryHash) !== detailQuery) {
-      stop();
-      entry.state = 'none';
-      dropAnswer(detailQuery);
-      return;
-    }
-    if (detailQuery.getObserversCount() === 0) {
-      stop();
-      entry.state = 'none';
-      clearAnswer(client, detailQuery);
-      return;
-    }
-    if (outcome === 'cancelled') {
-      stop();
-      entry.state = 'none';
-      dropAnswer(detailQuery);
-      void client.invalidateQueries({ queryKey: detailQuery.queryKey, exact: true });
-      return;
-    }
-    if (outcome === 'error') {
-      stop();
-      entry.state = 'none';
-      dropAnswer(detailQuery);
-      return;
-    }
-
-    const { status, data, dataUpdateCount } = detailQuery.state;
-    if (status === 'success' && data !== undefined && dataUpdateCount > startDataUpdateCount) {
-      if (typeof data === 'object' && data !== null && 'title' in data) {
-        stop();
-        entry.state = 'asked';
-        askObservedConversations(client, vocId);
-        return;
-      }
-      // Summary envelope: conversations stay cleared; vocDetailQueryOptions removes operator list rows.
-      stop();
-      entry.state = 'none';
-      return;
-    }
-
-    stop();
-    entry.state = 'none';
-    dropAnswer(detailQuery);
-  };
-
-  const follow = (promise: Promise<unknown> | undefined): void => {
-    if (!active) return;
-    if (promise === undefined) {
-      finish('settled');
-      return;
-    }
-    void promise.then(
-      () => {
-        if (!active) return;
-        if (detailQuery.promise !== undefined && detailQuery.promise !== promise) {
-          follow(detailQuery.promise);
-          return;
-        }
-        finish('settled');
-      },
-      (err: unknown) => {
-        if (!active) return;
-        if (detailQuery.promise !== undefined && detailQuery.promise !== promise) {
-          follow(detailQuery.promise);
-          return;
-        }
-        if (isCancelledError(err)) {
-          if (detailQuery.state.fetchStatus !== 'idle' && detailQuery.promise !== undefined) {
-            follow(detailQuery.promise);
-            return;
-          }
-          finish('cancelled');
-          return;
-        }
-        finish('error');
-      },
-    );
-  };
-
-  follow(detailQuery.promise);
+  ask();
 }
 
 /**
  * Handles a non-aborted conversation refusal (403/404) for one VOC record.
  *
- * - Clears every conversation kind of the record at once.
+ * - Clears every conversation kind of the record at once and holds new conversation reads until the
+ *   deciding detail settles.
  * - Strips inline conversation entries from the kept detail, ends any older detail read, and asks
  *   the detail once under the 5 s decision limit.
- * - Owns every end of that deciding detail read (full answer, summary, 403/404, transient failure,
- *   5 s limit, cancellation, removal, close, 401).
- * - On a repeated conversation refusal after a readable detail answered (`asked`), settles the
- *   detail itself with the refusal error and removes the row from VOC lists.
+ * - On a refusal of the marked re-ask promise itself, settles the detail as unavailable and removes
+ *   the row from VOC lists.
  */
-export function withdrawVocRecord(client: QueryClient, vocId: string, error: unknown): void {
+export function withdrawVocRecord(
+  client: QueryClient,
+  vocId: string,
+  refusing: Query | undefined,
+  error: unknown,
+): void {
+  const normalizedId = normalizeVocId(vocId);
   notifyManager.batch(() => {
-    clearVocConversations(client, vocId);
+    const repeated =
+      refusing !== undefined &&
+      refusing.promise !== undefined &&
+      reasked.get(refusing) === refusing.promise;
 
-    const detailQuery = findVocDetailQuery(client, vocId);
-    if (!detailQuery) return;
+    clearVocConversations(client, normalizedId);
 
-    const entry = getEntry(detailQuery);
+    const detailQuery = findVocDetailQuery(client, normalizedId);
+    if (!detailQuery || deciding.has(detailQuery)) return;
 
-    if (entry.state === 'deciding') {
-      return;
-    }
-
-    if (entry.state === 'asked') {
-      entry.state = 'none';
+    if (repeated) {
       if (detailQuery.getObserversCount() > 0) {
         settleRefused(detailQuery, error);
       } else {
         clearAnswer(client, detailQuery);
       }
-      removeVocFromLists(client, vocId, ALL_VOC_LIST_FAMILIES);
+      removeVocFromLists(client, normalizedId, ALL_VOC_LIST_FAMILIES);
       return;
     }
 
@@ -265,9 +174,6 @@ export function withdrawVocRecord(client: QueryClient, vocId: string, error: unk
       detailQuery.reset();
     }
 
-    const startDataUpdateCount = detailQuery.state.dataUpdateCount;
-    entry.state = 'deciding';
-    void client.invalidateQueries({ queryKey: detailQuery.queryKey, exact: true });
-    followDetailDecision(client, detailQuery, vocId, entry, startDataUpdateCount);
+    followDetailDecision(client, detailQuery, normalizedId);
   });
 }
