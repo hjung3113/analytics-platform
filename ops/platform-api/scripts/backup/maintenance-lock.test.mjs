@@ -1,12 +1,22 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import {
   BACKUP,
   COMPOSE,
   MIGRATE_RUN,
+  RESTORE,
   START_BACKEND,
   STOPPED,
   UPGRADE,
@@ -14,10 +24,12 @@ import {
   assertStoppedBlock,
   backupRun,
   lib,
+  makeBackup,
   printedStarts,
   readCalls,
   run,
   tmp,
+  writeRestoreStubFile,
   writeStub,
 } from './backup.test-support.mjs';
 
@@ -591,5 +603,152 @@ describe('b10b F2 signal inside the backend stop (stub docker)', () => {
     );
     assert.equal(readFileSync(probe, 'utf8').trim(), 'held', 'restart ran while the lock was held');
     assert.deepEqual(readdirSync(maint), [], 'lock released');
+  });
+});
+
+describe('the end of a run releases the lock (stub docker, #4896)', () => {
+  const FILES = { 'backup.sh': BACKUP, 'upgrade.sh': UPGRADE, 'restore.sh': RESTORE };
+  const LOCK = 'platform-api.lock';
+  // `setup` is sourced by the script before its first line. `when`: the docker call at which the shell code `act` runs.
+  function runScript(script, { setup = '', when = '@@none@@', act = '', env = {}, tool } = {}) {
+    const bin = tmp();
+    const log = join(tmp(), 'calls.log');
+    (script === 'restore.sh' ? writeRestoreStubFile : writeStub)(bin, log);
+    if (tool) {
+      writeFileSync(join(bin, tool.name), `#!/usr/bin/env bash\n${tool.body}\n`);
+      chmodSync(join(bin, tool.name), 0o755);
+    }
+    const dir = tmp();
+    const envFile = join(dir, 'env');
+    writeFileSync(
+      envFile,
+      'MINIO_IMAGE=site/minio:test\nPOSTGRES_PASSWORD=x\nNOTIFICATION_EMAIL_CHANNEL=mock\n',
+    );
+    const compose = join(dir, 'docker-compose.production.yml');
+    copyFileSync(COMPOSE, compose);
+    const setupFile = join(dir, 'setup.sh');
+    writeFileSync(setupFile, `unset BASH_ENV\n${setup}\n`);
+    const backup = makeBackup(tmp());
+    const maint = tmp();
+    const args = {
+      'backup.sh': [],
+      'upgrade.sh': ['local'],
+      'restore.sh': [backup, '--project', 'platform-api', '--replace-live'],
+    }[script];
+    const r = run(
+      'bash',
+      [FILES[script], ...args, '--env-file', envFile, '--compose-file', compose],
+      {
+        PATH: `${bin}:${process.env.PATH}`,
+        BACKUP_ROOT: tmp(),
+        BACKUP_MAINTENANCE_DIR: maint,
+        BK_DATA_WAIT_SECONDS: '1',
+        RESTORE_CONFIRM: 'platform-api',
+        BASH_ENV: setupFile,
+        STUB_BACKUP_DIR: backup,
+        STUB_CAPTURE_DIR: tmp(),
+        STUB_ON: when,
+        STUB_DO: act,
+        ...env,
+      },
+    );
+    const calls = readCalls(log);
+    if (act)
+      assert.ok(
+        calls.some((c) => c.includes(when)),
+        calls.join('\n'),
+      );
+    return { ...r, calls, left: readdirSync(maint) };
+  }
+  // A disk that is full from one docker call on: the size limit of a file stands in for it, and every later message fails.
+  const full = () => {
+    const file = join(tmp(), 'stderr.log');
+    return {
+      setup: `ulimit -c 0 -f 1024\nexec 2>>'${file}'`,
+      act: `trap '' XFSZ; head -c 2000000 /dev/zero 2>/dev/null >>'${file}'`,
+    };
+  };
+  const RESTART = 'start platform-api-backend-1';
+
+  for (const script of ['backup.sh', 'upgrade.sh'])
+    for (const [at, when, env, restarts] of [
+      ['before the stop', '{{.State.Status}}', { STUB_MINIO: 'unhealthy' }, false],
+      ['after the stop of the backend', ' stop backend', {}, script === 'backup.sh'],
+    ])
+      test(`${script}: messages that cannot be written ${at}: exit 1, and the lock is released`, () => {
+        const { setup, act } = full();
+        const r = runScript(script, { setup: `trap '' XFSZ\n${setup}`, when, act, env });
+        assert.equal(r.code, 1, r.calls.join('\n'));
+        assert.deepEqual(r.left, []);
+        if (restarts) assert.ok(r.calls.includes(RESTART), r.calls.join('\n'));
+      });
+
+  // The script is ended by a signal, and its first message after that would end the shell itself: XFSZ is not ignored here.
+  for (const [script, when] of [
+    ['backup.sh', ' stop backend'],
+    ['upgrade.sh', ' --entrypoint sh backend -c '],
+    ['restore.sh', ' --wait postgres'],
+  ])
+    test(`${script}: a signal, then a message over the size limit: the cleanup ends, the exit code stays`, () => {
+      const { setup, act } = full();
+      const r = runScript(script, { setup, when, act: `${act}; kill -TERM "$PPID"` });
+      assert.equal(r.code, 143, r.calls.join('\n'));
+      assert.deepEqual(r.left, []);
+      if (script === 'backup.sh') assert.ok(r.calls.includes(RESTART), r.calls.join('\n'));
+    });
+
+  for (const [script, when] of [
+    ['backup.sh', ' stop backend'],
+    ['upgrade.sh', ' stop backend'],
+  ])
+    test(`${script}: a lock that cannot be released is named, and the run does not end as a success`, () => {
+      const r = runScript(script, { when, act: `: >"$BACKUP_MAINTENANCE_DIR/${LOCK}/other"` });
+      assert.equal(r.code, 1, r.err);
+      assert.deepEqual(r.left, [LOCK]);
+      assert.match(
+        r.err,
+        /WARNING: the maintenance lock \S+\/platform-api\.lock may be left\..* rm -rf \S+\.lock$/m,
+      );
+    });
+
+  for (const script of Object.keys(FILES).filter((name) => name !== 'restore.sh'))
+    test(`${script}: a lock that the next run takes right after the release is not this run's failure`, () => {
+      const r = runScript(script, {
+        tool: {
+          name: 'rmdir',
+          body: `/bin/rmdir "$@" || exit; case "$*" in *${LOCK}) mkdir "\${!#}"; echo next >"\${!#}/owner" ;; esac`,
+        },
+      });
+      assert.equal(r.code, 0, r.err);
+      assert.deepEqual(r.left, [LOCK]);
+      assert.doesNotMatch(r.err, /may be left/);
+    });
+
+  for (const script of Object.keys(FILES))
+    test(`${script}: a lock whose owner cannot be written is given back, and nothing is done`, () => {
+      const r = runScript(script, {
+        tool: {
+          name: 'mkdir',
+          body: `/bin/mkdir "$@" || exit; case "$*" in *${LOCK}) chmod 500 "\${!#}" ;; esac`,
+        },
+      });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /could not write the owner of the maintenance lock/);
+      assert.deepEqual(r.left, []);
+      assert.ok(!r.calls.some((c) => / (stop|up|run) |^(stop|start) /.test(c)), r.calls.join('\n'));
+    });
+
+  test('backup.sh: partial files that cannot be removed are named as left', () => {
+    const r = runScript('backup.sh', {
+      when: ' stop backend',
+      act: 'kill -TERM "$PPID"',
+      tool: {
+        name: 'rm',
+        body: 'case "$*" in *.tmp-*) case "$1" in -rf) exit 1 ;; esac ;; esac; exec /bin/rm "$@"',
+      },
+    });
+    assert.equal(r.code, 143, r.err);
+    assert.match(r.err, /WARNING: could not remove the partial files \S+\.tmp-/);
+    assert.doesNotMatch(r.err, /partial files removed/);
   });
 });

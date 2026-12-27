@@ -1,6 +1,7 @@
 import { useInsertionEffect, useState } from 'react';
 import type { SavedView, SavedViewStore, SavedViewSupport } from '@ap/contracts';
 import { jsonEqual } from '../json-equal';
+import { createOpenings, type Openings } from './opening';
 import { keepOpenVersion } from './selection-storage';
 
 type OpenableView = Exclude<SavedView, { kind: 'custom-group' }>;
@@ -52,9 +53,10 @@ export type RunningOverwrite = {
 
 export type OpenRecords = ReturnType<typeof createOpenRecords>;
 /** `before`: the records of a store that was replaced. What is open stays open in the new one, as records of its own, so no answer of the old store reaches them. */
-function createOpenRecords(before: readonly OpenView[] = []) {
+export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenings?: Openings) {
   const byPlace = new Map(before.filter(open => !open.closed)
     .map(open => [open.place, { ...open, refusedVersion: null, onlyVersion: open.onlyVersion || open.running !== null, ahead: new Map(), running: null }] as [string, OpenView]));
+  const openings = createOpenings(beforeOpenings);
   /** The only place where the version of a record changes. The kept one follows while the record is still its place's, so a record that began there since keeps its own. */
   const raise = (open: OpenView, view: OpenableView) => {
     Object.assign(open, { view, version: view.version, refusedVersion: null, onlyVersion: false });
@@ -62,6 +64,7 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     if (byPlace.get(open.place) === open && !records.ended) keepOpenVersion(open.keptAt, view.id, view.version);
   };
   const records = {
+    openings,
     all: (): readonly OpenView[] => [...byPlace.values()],
     /** Another store or person took their place: no version is kept for them. */
     ended: false,
@@ -102,6 +105,7 @@ function createOpenRecords(before: readonly OpenView[] = []) {
     /** A live tab was closed: opened again, it starts as after a reload. */
     close(tab: string) {
       for (const open of [...byPlace.values()]) if (open.tab === tab) { if (open.running) open.closed = true; else byPlace.delete(open.place); }
+      openings.close(tab);
     },
   };
   return records;
@@ -116,7 +120,10 @@ export function useOpenRecords(store: SavedViewStore | undefined, userId: string
   const current = store ?? held.store;
   // Render-phase state adjustment, so no screen reaches the records an answer of the store before still finds.
   if (held.store !== current || held.userId !== userId) {
-    records = createOpenRecords(held.userId === userId ? records.all() : []);
+    records = createOpenRecords(
+      held.userId === userId ? records.all() : [],
+      held.userId === userId ? records.openings : undefined,
+    );
     setHeld({ store: current, userId, records });
   }
   useInsertionEffect(() => {

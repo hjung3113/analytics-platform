@@ -11,11 +11,11 @@ import { screensOf } from './liveTabs';
  */
 export type TabPart = { menu: MenuEntry | null; title: string; place: string | null; period: string | null };
 /**
- * `title`: the menus alone. Tabs of one title are told apart by place, then period, then the number of the `copy`. `twin`: that number while another
+ * `parts`: the screens on the card, both of two, and from three on the first one, with `others` for how many more there are. `title`: the menus alone, likewise. Tabs of one title are told apart by place, then period, then the number of the `copy`. `twin`: that number while another
  * reads the same, also of the first one. `placed`: the menus with their whole paths, and with their periods where the screens of the tab have different
  * ones; `when`: the period they share. `full`: all of it, each screen with its own, for a list, a tooltip, a search and an accessible name.
  */
-export type TabName = { parts: readonly TabPart[]; title: string; copy: string | null; twin: string | null; placed: string; when: string | null; full: string };
+export type TabName = { parts: readonly TabPart[]; others: string | null; title: string; copy: string | null; twin: string | null; placed: string; when: string | null; full: string };
 type Words = {
   lang: Lang; tx: (text: { ko: string; en: string }) => string; unknown: string;
   /** Neither the place nor the period of a menu the person may not open is told, and `denied` stands in place of its name where given. */
@@ -105,18 +105,23 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
       const others = onCards.flatMap(({ menu, steps }) => (menu === screen.menu && steps && JSON.stringify(steps) !== JSON.stringify(screen.steps) ? [steps] : []));
       return { ...screen, place: placeOf(screen.steps, others, first) };
     });
-    const title = sheet.name || screens.map(one => one.title).join(' | ');
+    const parts = screens.length > 2 ? screens.slice(0, 1) : screens;
+    const others = screens.length > parts.length ? words.tx({ ko: `외 ${screens.length - parts.length}개`, en: `+${screens.length - parts.length}` }) : null;
+    const title = sheet.name || [parts.map(one => one.title).join(' | '), others].filter(Boolean).join(' ');
+    const periodsOf = (of: readonly Screen[]) => JSON.stringify(of.map(({ period }) => period?.id));
     return {
-      sheet, open, screens, title, key: `${sheet.id} ${screens.map(({ at }) => at).join(' ')}`, periods: JSON.stringify(screens.map(({ period }) => period?.id)),
+      sheet, open, screens, parts, others, title, key: `${sheet.id} ${screens.map(({ at }) => at).join(' ')}`, periods: periodsOf(screens), cardPeriods: periodsOf(parts),
       /** What tells it from another before the period: on its card, and in its full name. */
-      card: JSON.stringify([title, screens.map(({ place }) => place)]), places: JSON.stringify([title, screens.map(({ steps }) => steps)]),
+      card: JSON.stringify([title, parts.map(({ place }) => place)]), places: JSON.stringify([title, screens.map(({ steps }) => steps)]),
     };
   });
   type Read = typeof read[number];
   const onCard = (one: Read) => read.filter(other => other.open && other.card === one.card);
   const inFull = (one: Read) => read.filter(other => other.places === one.places);
   /** The ones that read as `one` also with their periods. A closed tab has no card. */
-  const alikeOf = (one: Read) => [...new Set([...one.open ? onCard(one) : [], ...inFull(one)])].filter(({ periods }) => periods === one.periods);
+  const alikeOf = (one: Read) => [...new Set([
+    ...one.open ? onCard(one).filter(({ cardPeriods }) => cardPeriods === one.cardPeriods) : [], ...inFull(one).filter(({ periods }) => periods === one.periods),
+  ])];
 
   // The open ones first: a closed one, which only a list shows, gives an open one no number.
   const numbers = new Map<string, number>();
@@ -135,13 +140,13 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
 
   const names = new Map<string, TabName>();
   for (const one of read) {
-    const { sheet, screens, title } = one;
+    const { sheet, screens, parts, others, title } = one;
     const copy = numbers.get(one.key) ?? 1;
     const number = copy > 1 ? `(${copy})` : null;
     const told = screens.map(({ menu, title: name, steps, period, place }, part) => {
       /** The shortest text of the period that no other one of `from` reads as. */
       const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find((text, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at] === text));
-      const cards = [...onCard(one).map(other => other.screens[part]), ...screens.filter(other => other.period || (other.menu === menu && other.place === place))];
+      const cards = part >= parts.length ? [] : [...onCard(one).map(other => other.screens[part]), ...parts.filter(other => other.period || (other.menu === menu && other.place === place))];
       return {
         part: { menu, title: name, place, period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
         placed: [name, steps && (steps.join(JOIN) || first)].filter(Boolean).join(' · '),
@@ -153,7 +158,7 @@ export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: M
     const shared = new Set(screens.flatMap(({ period }) => period?.id ?? [])).size === 1 ? whens.reduce((long, when) => (when.length > long.length ? when : long), '') || null : null;
     const withWhen = ({ placed, when }: typeof told[number]) => [placed, when].filter(Boolean).join(' · ');
     names.set(sheet.id, {
-      parts: told.map(({ part }) => part), title, copy: number, twin: alikeOf(one).length > 1 ? `(${copy})` : null, when: shared,
+      parts: told.slice(0, parts.length).map(({ part }) => part), others, title, copy: number, twin: alikeOf(one).length > 1 ? `(${copy})` : null, when: shared,
       placed: told.map(screen => (shared ? screen.placed : withWhen(screen))).join(' | '),
       full: [told.map(withWhen).join(' | '), number].filter(Boolean).join(' '),
     });

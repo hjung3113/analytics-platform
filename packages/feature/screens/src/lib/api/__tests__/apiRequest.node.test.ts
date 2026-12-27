@@ -5,7 +5,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { apiRequest, configureApiClient } from '../client';
+import { type ApiParser, apiRequest, configureApiClient } from '../client';
+import { LazyApiParser } from '../lazy-parser';
 import { ApiError, ApiParseError } from '../types';
 
 const originalFetch = global.fetch;
@@ -224,5 +225,155 @@ describe('apiRequest', () => {
       expect((error as ApiParseError).detail?.issues).toEqual([]);
       expect(JSON.stringify(error) + (error as Error).message).not.toContain('SECRET-TOKEN-123');
     }
+  });
+});
+
+describe('apiRequest with a parser in its own file (#4924)', () => {
+  type Thing = z.infer<typeof thingSchema>;
+  /** A parser whose file arrives, or fails, when the test says so. */
+  function heldParser() {
+    let resolve!: (parser: ApiParser<Thing>) => void;
+    let reject!: (error: unknown) => void;
+    const file = new Promise<ApiParser<Thing>>((yes, no) => { resolve = yes; reject = no; });
+    const load = vi.fn(() => file);
+    return { resolve, reject, load, parser: new LazyApiParser(load) };
+  }
+  const settled = async (promise: Promise<unknown>) => {
+    let done = false;
+    void promise.then(() => { done = true; }, () => { done = true; });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return done;
+  };
+
+  afterEach(() => {
+    configureApiClient({ basePath: '' });
+  });
+
+  it('starts the file beside the request and gives out nothing before it has parsed', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    const file = heldParser();
+    const read = apiRequest('GET', '/things', file.parser);
+    expect(file.load).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(await settled(read)).toBe(false);
+    file.resolve(thingSchema);
+    await expect(read).resolves.toMatchObject({ data: { id: 'x', count: 1 } });
+  });
+
+  it('still refuses a body that breaks the contract', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 'many' } });
+    const error = await catchError(apiRequest('GET', '/things', new LazyApiParser(async () => thingSchema)));
+    expect(error).toBeInstanceOf(ApiParseError);
+  });
+
+  it('fails the read when the file does not arrive, and the next read asks for it again', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    const lost = new TypeError('Failed to fetch dynamically imported module');
+    const load = vi.fn<() => Promise<ApiParser<Thing>>>().mockRejectedValueOnce(lost).mockResolvedValue(thingSchema);
+    expect(await catchError(apiRequest('GET', '/things', new LazyApiParser(load)))).toBe(lost);
+    await expect(apiRequest('GET', '/things', new LazyApiParser(load))).resolves.toMatchObject({ data: { id: 'x', count: 1 } });
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports the request failure, not the file failure, when both fail', async () => {
+    global.fetch = mockFetch({ status: 503, jsonBody: { error: { code: 'unavailable', message: 'down' } } });
+    const unhandled = vi.fn();
+    process.on('unhandledRejection', unhandled);
+    try {
+      const error = await catchError(apiRequest('GET', '/things', new LazyApiParser<Thing>(() => Promise.reject(new TypeError('lost')))));
+      expect(error).toBeInstanceOf(ApiError);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off('unhandledRejection', unhandled);
+    }
+  });
+
+  it.each(['arrives', 'is lost'])('never settles a read whose session was replaced before the file %s', async (end) => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    let superseded = false;
+    configureApiClient({ basePath: '', isSuperseded: () => superseded });
+    const file = heldParser();
+    const read = apiRequest('GET', '/things', file.parser);
+    expect(await settled(read)).toBe(false);
+    superseded = true;
+    configureApiClient({ basePath: '' });
+    if (end === 'arrives') file.resolve(thingSchema);
+    else file.reject(new TypeError('lost'));
+    expect(await settled(read)).toBe(false);
+  });
+
+  it('rejects a read as soon as its caller aborts, before the file arrives, also after the session was replaced', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    let superseded = false;
+    configureApiClient({ basePath: '', isSuperseded: () => superseded });
+    const file = heldParser();
+    const caller = new AbortController();
+    const read = apiRequest('GET', '/things', file.parser, { signal: caller.signal });
+    expect(await settled(read)).toBe(false);
+    superseded = true;
+    caller.abort();
+    expect(await settled(read)).toBe(true);
+    expect(((await catchError(read)) as Error).name).toBe('AbortError');
+  });
+
+  it.each(['still mounted', 'replaced as well'])('rejects a read aborted in the very turn its file arrives, session %s', async (session) => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    let superseded = false;
+    configureApiClient({ basePath: '', isSuperseded: () => superseded });
+    const file = heldParser();
+    const caller = new AbortController();
+    const parse = vi.fn((data: unknown) => thingSchema.parse(data));
+    const read = apiRequest('GET', '/things', file.parser, { signal: caller.signal });
+    expect(await settled(read)).toBe(false);
+    file.resolve(parse);
+    queueMicrotask(() => {
+      caller.abort();
+      superseded = session === 'replaced as well';
+    });
+    expect(await settled(read)).toBe(true);
+    expect(((await catchError(read)) as Error).name).toBe('AbortError');
+    expect(parse).not.toHaveBeenCalled();
+  });
+
+  it('takes no plain object for a late parser', () => {
+    const load = async () => thingSchema;
+    // @ts-expect-error -- only an instance is a late parser, so what the types accept is what the client recognises.
+    const parser: LazyApiParser<Thing> = { load };
+    expect(parser).not.toBeInstanceOf(LazyApiParser);
+  });
+
+  it('answers a 304 and a 401 without waiting for the file', async () => {
+    global.fetch = mockFetch({ ok: false, status: 304, headers: { etag: 'W/"v1"' } });
+    await expect(apiRequest('GET', '/things', heldParser().parser, { ifNoneMatch: 'W/"v1"' })).resolves.toMatchObject({
+      status: 304,
+      etag: 'W/"v1"',
+      data: undefined,
+    });
+
+    const onUnauthorized = vi.fn();
+    configureApiClient({ basePath: '', onUnauthorized });
+    global.fetch = mockFetch({ status: 401, jsonBody: { error: { code: 'auth.session_invalid', message: 'over' } } });
+    expect(await catchError(apiRequest('GET', '/things', heldParser().parser))).toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends and judges the read under one session, also when loading replaces the mounted one', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    configureApiClient({ basePath: '/first' });
+    await apiRequest('GET', '/things', new LazyApiParser(async () => {
+      configureApiClient({ basePath: '/second' });
+      return thingSchema;
+    }));
+    expect(vi.mocked(global.fetch).mock.calls[0]?.[0]).toBe('/first/things');
+  });
+
+  it('takes a ready parser as ready, whatever other members it has', async () => {
+    global.fetch = mockFetch({ status: 200, jsonBody: { id: 'x', count: 1 } });
+    const load = vi.fn(() => Promise.reject(new TypeError('lost')));
+    const ready = { parse: (data: unknown) => thingSchema.parse(data), load, error: 'a member of its own' };
+    await expect(apiRequest('POST', '/things', ready)).resolves.toMatchObject({ data: { id: 'x', count: 1 } });
+    expect(load).not.toHaveBeenCalled();
+    await expect(apiRequest('GET', '/things', new LazyApiParser(async () => ready))).resolves.toMatchObject({ data: { id: 'x', count: 1 } });
   });
 });

@@ -1,14 +1,11 @@
-import {
-  type ListNotificationsResponse,
-  type NotificationDto,
-  listNotificationsResponseSchema,
-  notificationDtoSchema,
-} from '@ap/feature-shared';
+import type { ListNotificationsResponse, NotificationDto } from '@ap/feature-shared';
 
 import type { QueryClient, QueryMeta } from '@tanstack/react-query';
 import { refreshAdminForNotifications } from './admin-read-denial';
 import { apiRequest } from './client';
-import { apiPath } from './path';
+import { startParser } from './start-parsers';
+
+export { archiveNotification, markNotificationRead } from './notification-writes';
 
 export const notificationsQueryKey = ['notifications'] as const;
 
@@ -36,21 +33,11 @@ export async function fetchNotifications(
   const response = await apiRequest(
     'GET',
     `/notifications${query}`,
-    listNotificationsResponseSchema,
+    startParser((schemas) => schemas.listNotificationsResponseSchema),
     { ...(options.signal !== undefined ? { signal: options.signal } : {}) },
   );
   const onRead = options.meta?.[NOTIFICATION_READ_HOOK] as NotificationReadHook | undefined;
   if (onRead && !options.signal?.aborted) onRead(response.data.items);
-  return response.data;
-}
-
-export async function markNotificationRead(id: string, signal?: AbortSignal): Promise<NotificationDto> {
-  const response = await apiRequest('POST', apiPath`/notifications/${id}/read`, notificationDtoSchema, signal ? { signal } : {});
-  return response.data;
-}
-
-export async function archiveNotification(id: string): Promise<NotificationDto> {
-  const response = await apiRequest('POST', apiPath`/notifications/${id}/archive`, notificationDtoSchema);
   return response.data;
 }
 

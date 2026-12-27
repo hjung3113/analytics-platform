@@ -6,10 +6,10 @@ import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
 import { useForPerson } from './forPerson';
-import { MAX_LIVE_TABS, onTabs, screensOf, shareOf, showTab, startTabs, withShare, type ShownTab } from './liveTabs';
+import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
-import type { LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
+import type { Arranged, LiveTabsHandle, MenuPick, PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
 import { tabNames } from './tabNames';
@@ -31,21 +31,22 @@ type Props = {
   hidden: boolean;
   /** The two screens stand over each other and scroll together. */
   stacked: boolean;
+  /** The panes a person sees: `MAIN_PANE`, and the ids of side screens. The others stand behind them or are not placed yet. */
+  inFront: readonly string[];
   railHost: HTMLElement | null;
-  /** The width of the first screen in the shown tab, in percent. */
-  onShare: (share: number) => void;
-  /** Brings the person to the screen beside the first one. */
-  onSide: () => void;
+  onArranged: (arranged: Arranged) => void;
+  /** Brings the person to the side screen with this pane id. */
+  onSide: (pane: string) => void;
 };
 
 /** The live tabs of one person (`owner`, its key): keeps the list with what the history entry shows, opens and closes tabs, and draws the strip. */
-export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHost, onShare, onSide }: Props) {
+export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFront, railHost, onArranged, onSide }: Props) {
   const main = useMainTab();
   const { tabs, update } = useLiveTabs(owner);
   const shown = useShownTab();
   // Before `attach`, which can open a tab at once: the place of the shown one is written down by then.
-  const { onReturn } = useTabScroll(shown, stacked);
-  const { registry, canOpen, toast, navigate, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, navigate, pageNavigation }) => ({ registry, canOpen, toast, navigate, pageNavigation }), 'shallow');
+  const { onReturn } = useTabScroll(shown, stacked, inFront);
+  const { registry, canOpen, toast, pageNavigation } = useHostPlatformSelector(({ registry, canOpen, toast, pageNavigation }) => ({ registry, canOpen, toast, pageNavigation }), 'shallow');
   const forPerson = useForPerson();
   const { lang, tx } = useI18n();
   const text = tabsText(lang);
@@ -74,14 +75,11 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
     if (now) holdTabs(now.board.sheets.map(({ id }) => id), now.closed.map(({ sheet }) => sheet.id));
   }, [tabs, update, holdTabs]);
 
-  const active = tabs?.board.sheets.find(({ id }) => id === shown.tab);
-  const share = active ? shareOf(active) : 50;
-  useLayoutEffect(() => { onShare(share); }, [share, shown.tab, onShare]);
   // An effect, not a layout effect: a menu search that closes with the pick lets go of focus in the clean-up of its effects, which runs before.
   useEffect(() => {
     if (!landing) return;
     setLanding(null);
-    if (landing === 'side') { onSide(); return; }
+    if (typeof landing === 'object' && 'side' in landing) { onSide(landing.side); return; }
     if (landing !== 'title' && strip.current?.focus(landing.card)) return;
     pageNavigation.requestPage();
     // A share address has no title that takes it.
@@ -97,6 +95,13 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   // The one tab of a person without a list yet has a name too, for its layout.
   const named = useMemo(() => tabs ?? startTabs(null, shown), [tabs, shown]);
   const names = useMemo(() => tabNames(registry, named.board.sheets, copies, { lang, tx, unknown: text.unknown, canOpen, closed: named.closed.map(({ sheet }) => sheet) }), [registry, named, copies, lang, tx, text, canOpen]);
+  // Of the list as the entry shows it, also in the commit before the list holds that itself: the screens are never drawn in the places of others.
+  const active = useMemo(() => showTab(named, shown).board.sheets.find(({ id }) => id === shown.tab), [named, shown]);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const sheet = dockSheetOf(active);
+    onArranged({ tab: active.id, share: shareOf(active), dock: sheet && { sheet, places: placesOf(sheet) } });
+  }, [active, onArranged]);
   const nameOf = (id: string) => names.get(id)?.full ?? '';
   const startMenu = registry.platformHome;
   /** The address of a tab's first screen; the start screen where it has none any more. */
@@ -121,7 +126,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
     const { write, ...move } = planMove({ tabs, shown, last: last.current }, action, facts);
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
-    if (move.boardHref !== undefined) return navigate(move.boardHref, { focus: 'page', via: 'board', guard: true }) ? 'arrives' : 'refused';
+    if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;
     let outcome: PickOutcome = 'refused';
     const land = (tab: string) => {
@@ -143,15 +148,15 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
       }
       case 'show': {
         const { sheet, replace } = write;
-        const [, side] = screensOf(sheet);
-        main.activate(sheet.id, hrefOf(sheet), side ? [side] : [], { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
+        const sides = sheet.panes.slice(1).flatMap(({ id, screen }) => (screen ? [{ id, screen }] : []));
+        main.activate(sheet.id, hrefOf(sheet), sides, { replace, onWritten: () => { onReturn(sheet.id); land(sheet.id); } });
         break;
       }
       case 'none': land(shown.tab);
     }
     // The question takes focus from who asked, so what is written after it cannot leave it there.
     gone = true;
-    return move.full ? 'refused' : outcome;
+    return move.full || move.removed ? 'refused' : outcome;
   };
   const pick = (picked: MenuPick): PickOutcome => {
     const { menuId, row, recorded } = picked;
@@ -184,6 +189,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, railHo
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
       resize: next => { update(held => withShare(held ?? startTabs(null, shown), shown.tab, next)); },
+      arrange: tree => { update(held => withTree(held ?? startTabs(null, shown), shown.tab, tree)); },
     });
     return () => { attach(null); };
   }, [attach, update, shown]);
