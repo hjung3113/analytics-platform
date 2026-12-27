@@ -165,12 +165,14 @@ function EdgeScrollButton({ side, tooltipSide, toolbar, onTooltipEscape }: {
 }
 
 /** One tab stop per toolbar; arrow keys change focus, Enter/Space open a non-modal peek. */
-export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, setButton, alignEnd, style }: {
+export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEscape, setButton, alignEnd, sticky = false, style }: {
   style?: CSSProperties;
   edge: PanelEdge; items: WorkspaceEdgeItem[]; label: string; peekId: string | null; onPeek: (id: string, trigger: HTMLElement) => void;
   onTooltipEscape: (event: globalThis.KeyboardEvent) => void;
   setButton?: (id: string, node: HTMLButtonElement | null) => void;
   alignEnd?: boolean;
+  /** Keeps a chip row at the bottom of the visible area. */
+  sticky?: boolean;
 }) {
   const [focused, setFocused] = useState<string | null>(null);
   const [compact, setCompact] = useState(false);
@@ -275,10 +277,9 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
       </Tooltip>;
     })}
   </div>;
-  // The bottom row stays at the bottom of what shows of the workspace, over the rows that scroll under it.
-  const sticky = bottom ? { 'data-workspace-sticky-row': '' } : undefined;
+  // In Stack the bottom row stays at the bottom of what shows of the workspace, over the rows that scroll under it. In Fit it scrolls with the dock.
   // A chip row always has the wrapper, so an overflow that comes and goes remounts no chip.
-  return <TooltipProvider delayDuration={200}>{vertical ? strip : <div data-workspace-edge-row {...sticky} className={cn(bottom ? 'sticky bottom-0 z-20 bg-surface-canvas' : 'relative', 'w-full min-w-0 shrink-0')}>
+  return <TooltipProvider delayDuration={200}>{vertical ? strip : <div data-workspace-edge-row={bottom ? edge : true} data-workspace-sticky-row={sticky ? '' : undefined} className={cn(sticky ? 'sticky bottom-0 z-20' : 'relative', bottom && 'bg-surface-canvas', 'w-full min-w-0 shrink-0')}>
     {strip}
     {before && <EdgeScrollButton side="left" tooltipSide={bottom ? 'top' : 'bottom'} toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}
     {after && <EdgeScrollButton side="right" tooltipSide={bottom ? 'top' : 'bottom'} toolbar={toolbar} onTooltipEscape={onTooltipEscape} />}

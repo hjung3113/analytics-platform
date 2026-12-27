@@ -26,7 +26,8 @@
   width: var(--dock-group-width);
   height: var(--dock-group-height);
 }
-/* A peek of a bottom chip ends at the bottom of what shows of the dock, follows it while the page scrolls and grows upward. The layer is the length of
+/* A peek of a bottom chip grows upward. In Stack it ends at the bottom of what shows of the dock and follows it while the page scrolls; in Fit the dock
+   clips, so it ends at the bottom of the dock. The layer is the length of
    the dock, so `sticky` also keeps the peek inside it. A sticky box takes `left` from the scrollport, so its place along the row is a margin. */
 .ap-dock [data-dock-floats]:has(> [data-dock-float-anchor='bottom']) { display: flex; flex-direction: column; }
 .ap-dock .dv-groupview[data-dock-float-anchor='bottom'] {

@@ -164,9 +164,13 @@ export function drawnPx(row: StackRow, spec: WorkspaceSpec, visible: number): nu
   return row.px === undefined ? undefined : Math.max(rowMinimum(row.node, spec), heightAt(row, visible));
 }
 
-/** `rows` at the heights they are drawn at. */
-export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visible = Infinity): StackRow[] {
-  return rows.map(row => row.px === undefined ? row : { node: row.node, px: drawnPx(row, spec, visible) });
+/** `rows` at the heights they are drawn at. A row under a limit is drawn to fit the visible area, so it is also no higher than `maxRow`, what is left of that area. */
+export function drawnRows(rows: readonly StackRow[], spec: WorkspaceSpec, visible = Infinity, maxRow = Infinity): StackRow[] {
+  return rows.map(row => {
+    const px = drawnPx(row, spec, visible);
+    if (px === undefined) return row;
+    return { node: row.node, px: row[LIMIT] === undefined ? px : Math.max(rowMinimum(row.node, spec), Math.min(px, maxRow)) };
+  });
 }
 
 const rowMinimum = (node: FreeNode, spec: WorkspaceSpec): number => leastOf(node, spec.rowMinimum);
@@ -276,10 +280,10 @@ export function awaitsViewport(state: WorkspaceState, spec: WorkspaceSpec): bool
   return waits;
 }
 
-/** The rows as drawn while `visible` px can be seen. */
-export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number): Layout {
+/** The rows as drawn while `visible` px can be seen, of which rows that are drawn to fit take at most `maxRow`. */
+export function layoutForDisplay(state: WorkspaceState, ctx: Ctx, visible: number, maxRow?: number): Layout {
   const layout = automaticRows(state, ctx.spec) ? layoutWithRowPx(state, ctx) : state.layout;
-  return layout.mode === 'stack' ? { mode: 'stack', rows: drawnRows(layout.rows, ctx.spec, visible) } : layout;
+  return layout.mode === 'stack' ? { mode: 'stack', rows: drawnRows(layout.rows, ctx.spec, visible, maxRow) } : layout;
 }
 
 /** Preserve the visible automatic geometry when a first-row preference ends it during an edit. */

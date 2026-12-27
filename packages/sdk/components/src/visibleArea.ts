@@ -84,8 +84,8 @@ export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active:
   return height;
 }
 
-/** The chips a workspace sticks to the bottom of the visible area (#4934), or `null` while it has none. */
-export const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
+/** The chips a stacked workspace sticks to the bottom of the visible area (#4934), or `null` while it has none. */
+const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
   workspace?.querySelector<HTMLElement>(':scope > [data-workspace-sticky-row]') ?? null;
 
 export type RowPlacement = { isCurrent: () => boolean; cancel: () => void };

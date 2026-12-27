@@ -43,7 +43,7 @@ import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
 import { useRegisterPageFlow } from '../pageFlow';
-import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, stickyRowOf, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
+import { alignUnderChrome, claimRowPlacement, restoreScrollOffset, scrollContainerOf, stickyChromeHeight, useVisibleAreaHeight, type RowPlacement } from '../visibleArea';
 
 export type { PanelWorkspaceLayout, WorkspacePanelSplit } from './state/types';
 export type { PanelWorkspaceStorage } from './state/storage';
@@ -300,9 +300,10 @@ const PEEK_TOP = 48;
 /** Body fallback for fill-height content, plus the workspace's single panel header. */
 const PEEK_BODY_FLOOR = 200;
 const PEEK_HEADER_HEIGHT = 42;
-/** px the bottom chips take from the visible area, with the gap above them; 0 without them. Reads layout. */
+const bottomRowOf = (workspace: HTMLElement | null) => workspace?.querySelector<HTMLElement>(':scope > [data-workspace-edge-row="bottom"]') ?? null;
+/** px the bottom chips take from the height of the workspace, with the gap above them; 0 without them. Reads layout. */
 const bottomRowRoom = (workspace: HTMLElement | null) => {
-  const row = stickyRowOf(workspace);
+  const row = bottomRowOf(workspace);
   return row && workspace ? row.getBoundingClientRect().height + (parseFloat(getComputedStyle(workspace).rowGap) || 0) : 0;
 };
 const validRemovedSeq = (request: PanelWorkspaceProps['removedPanels']): number | null =>
@@ -443,7 +444,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const root = useRef<HTMLDivElement>(null);
   const visible = useVisibleAreaHeight(root, true);
   const [bottomRoom, setBottomRoom] = useState(0);
-  // What is drawn stays above the bottom chips. `visible` keeps the whole area for the heights the state stores.
+  // The most a resize or a row drawn to fit gets: what the bottom chips leave. `visible` keeps the whole area for the heights the state stores.
   const maxRow = Math.max(0, (visible ?? DEFAULT_VISIBLE) - bottomRoom);
   const [viewport, setViewport] = useState<Viewport | null>(null);
   const useCompactLayout = compactLayout !== undefined && compactPreset === undefined;
@@ -645,6 +646,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
   const lastFit = useRef<{ scope: string | null; px: number } | null>(null);
+  /** Keeps the height Fit gives the panels, with the room of the bottom chips: they lower what is drawn, never a stored height. */
+  const rememberFit = useCallback((scope: string | null, height: number) => {
+    if (height > 0) lastFit.current = { scope, px: Math.floor(height + bottomRowRoom(root.current)) };
+  }, []);
   const canSampleFit = useCallback(
     () => !hasCompactArrangement || (canMeasureRows && !narrowNow.current),
     [hasCompactArrangement, canMeasureRows],
@@ -653,14 +658,14 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     const element = fitSlot.current;
     if (!element || stackActive || !canSampleFit()) return;
     const read = (height: number) => {
-      if (height > 0 && canSampleFit()) lastFit.current = { scope: scopeKey, px: Math.floor(height) };
+      if (canSampleFit()) rememberFit(scopeKey, height);
     };
     read(element.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) read(entry.contentRect.height); });
     observer.observe(element);
     return () => { observer.disconnect(); };
-  }, [stackActive, scopeKey, canSampleFit]);
+  }, [stackActive, scopeKey, canSampleFit, rememberFit]);
   useRegisterPageFlow(stackActive);
 
   const onView = useCallback((next: PaneView, reopened: boolean) => {
@@ -855,11 +860,10 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const setMode = useCallback((mode: 'fit' | 'stack') => {
     if (live.current.narrow) return;
     if (mode === 'stack' && fitSlot.current && !live.current.stackActive && canSampleFit()) {
-      const height = fitSlot.current.getBoundingClientRect().height;
-      if (height > 0) lastFit.current = { scope: live.current.scopeKey, px: Math.floor(height) };
+      rememberFit(live.current.scopeKey, fitSlot.current.getBoundingClientRect().height);
     }
     dispatch({ type: 'mode', mode });
-  }, [dispatch, canSampleFit]);
+  }, [dispatch, canSampleFit, rememberFit]);
 
   // The automatic heights are a viewport projection. Only fixed or inherited heights enter storage.
   useLayoutEffect(() => {
@@ -887,7 +891,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       const targets = new Set<Element>([element]);
       const toolbar = element.querySelector('[data-workspace-toolbar], [data-workspace-actions]');
       if (toolbar) targets.add(toolbar);
-      const bottomChips = stickyRowOf(element);
+      const bottomChips = bottomRowOf(element);
       if (bottomChips) targets.add(bottomChips);
       mutations?.observe(element, { childList: true });
       // Upstream chrome can move this root even when the scrollport and the root keep their sizes.
@@ -924,7 +928,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   };
   const hasBottom = hiddenIds.some(id => edgeOf(id) === 'bottom');
   useLayoutEffect(() => {
-    const row = hasBottom ? stickyRowOf(root.current) : null;
+    const row = hasBottom ? bottomRowOf(root.current) : null;
     const measure = () => { setBottomRoom(row ? bottomRowRoom(root.current) : 0); };
     measure();
     if (!row || typeof ResizeObserver === 'undefined') return;
@@ -1140,7 +1144,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return alignment;
   };
 
-  const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, visible ?? DEFAULT_VISIBLE) : undefined;
+  const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, visible ?? DEFAULT_VISIBLE, bottomRoom > 0 ? maxRow : undefined) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
     const heights: number[] = [];
@@ -1148,8 +1152,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     for (const { node, px } of display.rows) {
       if (px === undefined) break;
       const minimum = rowMinimum(node);
-      // Room for the bottom chips: a row that reaches under them gives up that part, and never more than their height.
-      heights.push(Math.max(px - bottomRoom, Math.min(px, maxRow), minimum));
+      heights.push(Math.max(px, minimum));
       minimums.push(minimum);
     }
     if (heights.length === display.rows.length) rows = {
@@ -1372,7 +1375,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   const actions = panelAddDrag && toolbar !== undefined ? <PanelAddDragContext.Provider value={addDrag.start}>{toolbar}</PanelAddDragContext.Provider> : toolbar;
   // #3999 (owner decision 1A): no strip box. Inside a DrillLayout the top chips go to the end of its path row; else a plain row above the panels.
   const strip = (edge: PanelEdge) => <WorkspaceEdges edge={edge} items={itemsOn[edge]} label={m(EDGE_LABEL[edge])} peekId={activePeek?.panelId ?? null}
-    onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} alignEnd={edge === 'top' && edgeSlot.host !== null}
+    onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} alignEnd={edge === 'top' && edgeSlot.host !== null} sticky={edge === 'bottom' && rows !== undefined}
     style={isRail(edge) ? { '--workspace-rail-width': `${railPx(edge)}px` } as CSSProperties : undefined} />;
   const topEdges = strip('top');
   return <WorkspaceDepthProvider value={depth}>

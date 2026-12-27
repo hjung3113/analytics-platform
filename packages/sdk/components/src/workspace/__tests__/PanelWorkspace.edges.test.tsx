@@ -761,7 +761,7 @@ describe('all four edges take a collapsed panel (#4934)', () => {
     await waitFor(() => expect(floating('selector')).not.toBeNull());
     return floating('selector') as HTMLElement;
   };
-  const stickyRow = () => document.querySelector<HTMLElement>('[data-workspace-sticky-row]');
+  const bottomRow = () => document.querySelector<HTMLElement>('[data-workspace-edge-row="bottom"]');
   afterEach(() => { vi.restoreAllMocks(); });
 
   it.each(SIDES)('$edge: the menu item collapses to its own edge, keeps the edge and focuses the chip', async ({ edge, item, label, rail }) => {
@@ -833,7 +833,7 @@ describe('all four edges take a collapsed panel (#4934)', () => {
     expect(chipOn(edge, 'selector')).not.toBeNull();
     observer.resize(691, 600); await settle();
     expect(chip('selector')).toBeNull();
-    expect(stickyRow()).toBeNull();
+    expect(bottomRow()).toBeNull();
     expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
   });
 
@@ -892,8 +892,8 @@ describe('all four edges take a collapsed panel (#4934)', () => {
     expect(grid.style.getPropertyValue('--workspace-free-start')).toBe('0px');
     view.unmount();
     await mountSaved(['bottom'], [collapseTo('bottom')]);
-    expect(stickyRow()!.previousElementSibling).toHaveAttribute('data-workspace-frame');
-    expect(stickyRow()).toHaveClass('sticky', 'bottom-0', 'bg-surface-canvas');
+    expect(bottomRow()!.previousElementSibling).toHaveAttribute('data-workspace-frame');
+    expect(bottomRow()).toHaveClass('bg-surface-canvas');
   });
 
   it('keeps bottom chips in the workspace while top chips go to the drill path row', async () => {
@@ -932,12 +932,16 @@ describe('all four edges take a collapsed panel (#4934)', () => {
     const TOOLBAR = 40;
     const rowsBox = () => Number.parseFloat(document.querySelector<HTMLElement>('[data-dock-rows]')!.style.getPropertyValue('--dock-rows-box'));
     const heights = () => [...document.querySelectorAll('[data-dock-row-separator]')].map(sash => Number(sash.getAttribute('aria-valuenow')));
+    /** The measured height of the dock in Fit; null = nothing to measure, as jsdom has it. */
+    let fitDock: number | null;
     beforeEach(() => {
+      fitDock = null;
       vi.stubGlobal('innerHeight', 800);
       const rect = HTMLElement.prototype.getBoundingClientRect;
       vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
         if (this.matches('[data-workspace-toolbar], [data-workspace-actions]')) return new DOMRect(0, 0, 1200, TOOLBAR);
-        return this.hasAttribute('data-workspace-sticky-row') ? new DOMRect(0, 764, 1200, ROW) : rect.call(this);
+        if (fitDock !== null && this.hasAttribute('data-workspace-dock')) return new DOMRect(0, 0, 1200, fitDock);
+        return this.dataset.workspaceEdgeRow === 'bottom' ? new DOMRect(0, 764, 1200, ROW) : rect.call(this);
       });
     });
     const panels = [...PROPS.panels, { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> }];
@@ -962,6 +966,91 @@ describe('all four edges take a collapsed panel (#4934)', () => {
       await waitFor(() => expect(heights()).toEqual([800, 300]));
       await settle();
       expect(rows()).toEqual([2000, 300]);
+    });
+
+    const storedPx = () => { const { layout: kept } = saved(); return kept.mode === 'stack' ? kept.rows.map(row => row.px) : null; };
+    /** Rows that were within the area when they opened, so no limit holds them, in a window that got lower since. */
+    const mountTall = async () => {
+      vi.stubGlobal('innerHeight', 1000);
+      const view = await mountStack({ edge: 'bottom', rows: [900, 300] });
+      await waitFor(() => expect(heights()).toEqual([900, 300]));
+      vi.stubGlobal('innerHeight', 800);
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      await settle();
+      return view;
+    };
+    const drag = (type: string, target: EventTarget, clientY: number) => act(() => {
+      target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientY }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    });
+
+    it.each([
+      { by: 'an arrow key', resize: (sash: Element) => { fireEvent.keyDown(sash, { key: 'ArrowUp' }); } },
+      { by: 'a pointer drag', resize: (sash: Element) => { drag('pointerdown', sash, 400); drag('pointermove', document, 376); drag('pointerup', document, 376); } },
+    ])('draws a fixed row that reaches under the chips at the height $by stores', async ({ resize }) => {
+      await mountTall();
+      expect(heights()).toEqual([900, 300]);
+      resize(document.querySelector('[data-dock-row-separator="0"]')!);
+      await settle();
+      expect(storedPx()).toEqual([876, 300]);
+      expect(heights()).toEqual([876, 300]);
+    });
+
+    it('changes no fixed row and no stored value when the last chip goes and comes back', async () => {
+      const view = await mountTall();
+      const before = saved();
+      await view.restyle(['left']);
+      await settle();
+      expect(bottomRow()).toBeNull();
+      expect(heights()).toEqual([900, 300]);
+      await view.restyle(['bottom']);
+      await settle();
+      expect(bottomRow()).not.toBeNull();
+      expect(heights()).toEqual([900, 300]);
+      expect(saved()).toEqual(before);
+    });
+
+    it.each(['measured at the switch', 'remembered from the last report'] as const)('stores the same rows from Fit to Stack with and without a bottom chip (%s)', async source => {
+      const DOCK = 1600;
+      const run = async (edge: Edge) => {
+        const room = edge === 'bottom' ? ROW : 0;
+        if (source === 'measured at the switch') fitDock = DOCK - room;
+        observer.resize(1200, DOCK - room);
+        storage = memoryStorage();
+        vi.stubGlobal('localStorage', storage);
+        seedWorkspacePreference({ ...spec, initialMode: 'fit' }, { commands: [collapseTo(edge)] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+        const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} presets={spec.presets} edges={[...ALL]} /></PlatformProvider></I18nProvider>);
+        await waitFor(() => expect(chipOn(edge, 'selector')).not.toBeNull());
+        await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+        await userEvent.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
+        await settle();
+        const rows = storedPx();
+        view.unmount();
+        return rows;
+      };
+      const without = await run('left');
+      expect(without).toEqual([DOCK / 2, DOCK / 2]);
+      expect(await run('bottom')).toEqual(without);
+    });
+
+    it('sticks the chip row to the visible area in Stack only', async () => {
+      await mountStack({ edge: 'bottom', rows: [500, 500] });
+      const row = bottomRow()!;
+      expect(row).toHaveAttribute('data-workspace-sticky-row');
+      expect(row).toHaveClass('sticky', 'bottom-0', 'bg-surface-canvas');
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '화면 맞춤' }));
+      await waitFor(() => expect(row).not.toHaveAttribute('data-workspace-sticky-row'));
+      expect(bottomRow()).toBe(row);
+      expect(row).not.toHaveClass('sticky');
+      expect((await openPeek()).style.getPropertyValue('--dock-group-bottom')).toBe('0px');
+    });
+
+    it('keeps the chip row plain in the compact projection of a stacked workspace', async () => {
+      await mountStack({ edge: 'bottom', rows: [500, 500] });
+      observer.resize(800, 600); await settle();
+      expect(bottomRow()).not.toBeNull();
+      expect(bottomRow()).not.toHaveAttribute('data-workspace-sticky-row');
+      expect(bottomRow()).not.toHaveClass('sticky');
     });
 
     it.each(['left', 'top', 'right'] as const)('takes no room for chips on the %s', async edge => {
