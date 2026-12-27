@@ -95,7 +95,7 @@ during the restore may delete the source directory (the restore then fails).
 The target gets fresh volumes `platform-restore_postgres` and `platform-restore_minio`. A different compose project name
 alone does not isolate data (the compose file pins volume names through `RELEASE_POSTGRES_VOLUME` / `RELEASE_MINIO_VOLUME`),
 so the script sets both for every target call and refuses before any start or write if either name equals a source or
-live volume or already exists. The live volumes are never touched, unless they have [a fixed place](#fixed-place), which is not supported.
+live volume or already exists. The live volumes are never touched, unless the compose file you restore with gives a data volume [a fixed place](#fixed-place), which is not supported.
 
 **Images.** Before anything starts, the ids of `platform-release-backend:local`, `platform-release-migrate:local` and
 `platform-release-web:local` (or `BACKUP_BACKEND_IMAGE` / `BACKUP_MIGRATE_IMAGE` / `BACKUP_WEB_IMAGE`) must equal
@@ -184,7 +184,7 @@ A restore into a new project whose name already had a pin file also keeps that f
 it is. It prints no way back, because no live stack was replaced.
 
 **Failed restore.** The script stops at the first failing step, prints the reason, stops the target's containers (nothing
-keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged (unless a volume has [a fixed place](#fixed-place)), so the live stack keeps running (or, after
+keeps running on unverified data) and, if the target was started, keeps the half-built target volumes for inspection. The source backup and the live volumes are unchanged (unless the compose file gives a data volume [a fixed place](#fixed-place)), so the live stack keeps running (or, after
 `--replace-live`, start it again with the printed command, see «Way back» above; it is also printed when stopping the live stack failed or was interrupted). Fix the cause (damaged file → use the previous backup; password or
 env problem → fix `.env.production`) and restore into a new `--project` name. If the script warns that it could not stop the target, stop it with the printed
 command first, before you start the live stack. Ctrl-C during the cleanup ends a hung `docker` call; the script still prints its text and releases the lock.
@@ -405,7 +405,7 @@ Way out when refused:
    starts the rest with `up -d --no-build`, compares once more (that start can recreate the two), then waits for `/health/ready` 200. `UPGRADE OK` is printed only after the last comparison.
    The comparison is also made when one of the two starts fails or is interrupted. On a difference, or when it cannot be made, the run fails and the script stops the backend and says so (what it wrote in between may be in the data that is attached now). The migration has
    finished then, on the recorded data. The script prints what was recorded, what is attached now and the order of the way back: name the earlier volumes again, run
-   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run and name its volumes and bucket: when the earlier volumes come from another file, name that one in both. No volume is removed.
+   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run and name its volumes and bucket: when the earlier volumes come from another file, name that one in both. No volume is removed. When the script also prints the restore of the backup: [not with a volume that has a fixed place](#fixed-place).
 
    The start does not build images, so a `pull_policy: build` in the
    compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
@@ -418,14 +418,14 @@ Way out when refused:
    command when one does. To go on with the new release, correct the cause, then run the command it prints: the `up -d --no-build` of this step with the files it used.
    With a pin file these include `docker-compose.restore-<project>.yml.new-<UTC timestamp>`, which names the new images and is kept for this; the same command then keeps the earlier pin file
    as `.pre-<UTC timestamp>` and puts the new one in its place, only when the start succeeded. Do not run `upgrade.sh` again instead: the migrate job may have raised the job queue
-   schema version, and the installed backend is refused then. If you go back instead, remove that `.new-` file.
+   schema version, and the installed backend is refused then. If you go back instead, remove that `.new-` file (a printed restore: [not with a volume that has a fixed place](#fixed-place)).
 
 **Restored installation (pin file present).** When `docker-compose.restore-<project>.yml` exists next to the compose file,
 steps 4 and 5 never use the old pins: the script writes a temporary pin file with the immutable ids of the target backend,
 migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d --no-build`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched (when only the start of step 5 is left, the temporary one is kept for the printed command); on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, [not with a volume that has a fixed place](#fixed-place); pin-file state, image rollback tags when there was a backend container to tag), with two exceptions: when the data, the database or the bucket is not confirmed in [step 3 or 5](#upgrade), the script prints the block of that step instead, and a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
+with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched (when only the start of step 5 is left, the temporary one is kept for the printed command); on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup and before `UPGRADE OK` prints the same rollback block once (restore command, [not with a volume that has a fixed place](#fixed-place); pin-file state, image rollback tags when there was a backend container to tag), with two exceptions: when the data, the database or the bucket is not confirmed in [step 3 or 5](#upgrade), the script prints the block of that step instead, and a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
@@ -481,7 +481,7 @@ always about the volumes you are about to start:
    not change the database and does not count: look at the run before it. Until it is settled do not run `up -d` or `run` on a
    guess, with or without the pin file: the database can already be on the newer release.
    - *The project still uses these volumes:* what that run printed at its end decides. Correct the cause and run `upgrade.sh`
-     again with the same arguments (or the `up -d --no-build` it printed to go on), or take the way back it printed. Without such output run `upgrade.sh` too: before it stops
+     again with the same arguments (or the `up -d --no-build` it printed to go on), or take the way back it printed (a restore: [not with a volume that has a fixed place](#fixed-place)). Without such output run `upgrade.sh` too: before it stops
      anything it compares the database with the installed backend, and says what to do when they do not fit.
    - *The project went back to other volumes since:* neither those commands nor `upgrade.sh` reach these volumes any more. Go back
      with the backups of these volumes, [newest first](#the-backend-was-not-running-when-the-script-started) ([not with a volume that has a fixed place](#fixed-place)). When the images come
@@ -523,7 +523,7 @@ running on the lower number until `upgrade.sh` runs again.
 bundle ([Upgrade](#upgrade), «Declaration-backed release inputs»). Stop the backend, run the statement inside the postgres
 container as `postgres`, then start the previous images (when the installation has a pin file
 that names them, add `-f <pin file>` to each command; when it names others, [do not start them this way](#starting-a-restored-installation)
-but go back as `upgrade.sh` prints;
+but go back as `upgrade.sh` prints (a restore: [not with a volume that has a fixed place](#fixed-place));
 `--no-deps` keeps the migrate container of the newer release, whose image the next backup records with the journal it
 matches):
 
