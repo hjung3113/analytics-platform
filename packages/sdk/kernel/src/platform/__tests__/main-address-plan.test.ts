@@ -13,7 +13,7 @@ import {
   planPop, planPopArrival, planRewrite, planWrite, prepareWrite, settlePop,
   type BrowserPop, type Plan, type Traversal, type WriteRequest,
 } from '../main-address-plan';
-import { applySideEdit, type SideScreen, type TabStamp } from '../tab-stamp';
+import { applySideEdit, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
 import { useMainAddress, type MainAddressEntry } from '../main-address';
 import { createNavigationGuard } from '../navigationGuard';
 import { createOriginProofs, originPosition, type OriginRecord } from '../return-origin';
@@ -382,4 +382,33 @@ it('lands an open over a gone id at the end, gives a taken new id a free name, a
   const secondRun = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
   expect(firstRun?.stamp?.side.at(-1)?.id).toBe('new-once');
   expect(secondRun?.stamp?.side.at(-1)?.id).toBe('new-once');
+});
+
+it.each([
+  { name: 'different first-screen address and hidden state', side: false, edit: false, normalized: false, stamping: true, dropped: true },
+  { name: 'different sides at the same address', side: true, edit: true, normalized: false, stamping: true, dropped: true },
+  { name: 'a normalized address from the location adapter', side: false, edit: false, normalized: true, stamping: true, dropped: false },
+  { name: 'a boundary without entry state', side: false, edit: false, normalized: false, stamping: false, dropped: false },
+  { name: 'an unchanged side entry', side: true, edit: false, normalized: false, stamping: true, dropped: false },
+  { name: 'a normalized side address with accepted side state', side: true, edit: true, normalized: true, stamping: true, dropped: false },
+])('judges a replace with $name', ({ side, edit, normalized, stamping, dropped }) => {
+  const retained = sideA;
+  const first: MainAddressEntry = { ...entry, stamp: { owner: 'person', tab: 'tab', side: [retained] } };
+  const before = { url: start, state: withTabStamp({ apIdx: idx, apSeg: seg }, first.stamp) };
+  const next = side ? start : `${destination}&privateKey=next`;
+  const request: WriteRequest = {
+    next, how: 'replace',
+    options: side
+      ? { kind: 'navigate', sideEdit: { do: 'edit', id: retained.id, screen: edit ? { ...retained.screen, query: '?v=1&a=2' } : retained.screen } }
+      : { kind: 'navigate' },
+  };
+  const target = prepareWrite(first, request, next, { addressStateMode: false, menuFor: raw => registry.matchRoute(raw.split('?')[0]!)?.menu, hiddenKeysFor: () => hiddenKeys })!;
+  const plan = planWrite(first, request, {
+    kind: 'admitted', target, browser: before, here: idx, hereSeg: seg, stamping, newSegment: null,
+  });
+  expect(plan.kind).toBe('ready');
+  if (plan.kind !== 'ready') return;
+  const written = normalized ? { url: `${side ? start : destination}&q=canonical`, state: plan.calls[0]!.state } : before;
+  expect(plan.dropped?.(written)).toBe(dropped);
+  if (dropped) expect(plan.nextEntry(written, env).entry.arrival).toBe(first.arrival);
 });

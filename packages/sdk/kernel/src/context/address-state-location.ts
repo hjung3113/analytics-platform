@@ -6,6 +6,7 @@ import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow 
 import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isAppPath, type PlatformLocation } from './location';
 import { isBoardPath, isSharePath } from '../registry/registry';
+import { isDropped } from '../platform/main-address-plan';
 
 const COALESCE_MS = 75;
 const INITIAL_RETRY_MS = 1000;
@@ -324,7 +325,7 @@ export function createAddressStateLocation(options: Options) {
     schedule(0);
   }
 
-  function write(kind: 'push' | 'replace', asked: string, options?: { keepFragment?: boolean; state?: unknown }) {
+  function write(kind: 'push' | 'replace', asked: string, options?: { keepFragment?: boolean; state?: unknown }, deferCommit = false) {
     const policy = livePolicy();
     if (!policy || !allowsWrite(policy, asked)) return;
     const explicit = explicitWindowHref(asked);
@@ -338,12 +339,20 @@ export function createAddressStateLocation(options: Options) {
     }
     const id = addressStateId(href);
     const visible = path + '?' + ADDRESS_STATE_KEY + '=' + id;
-    const sameVisible = base.read() === visible;
+    const before = { url: base.read(), state: base.readState?.() };
     const stamped = { ...(isRecord(state) ? state : {}), apAddr: { v: 1, href, ...(href !== asked && { shown: asked }) }, apAddrOwner: owner };
     if (kind === 'push') base.push(visible, stamped, options);
     else base.replace(visible, { ...options, state: stamped });
     // The same visible address may be restamped when bootstrapping guarded history.
-    if (sameVisible || !admits(policy, href)) return;
+    if (before.url === visible) return;
+    const publish = () => commit(policy, kind, id, href);
+    // Planned writes use the main address's readback, including the resolved logical address.
+    if (deferCommit) return publish;
+    if (!isDropped(kind, before, { url: visible, state: stamped }, { url: base.read(), state: base.readState?.() })) publish();
+  }
+
+  function commit(policy: AddressStatePolicy, kind: 'push' | 'replace', id: string, href: string) {
+    if (!admits(policy, href)) return;
 
     if (replacement && replacement.readyAt <= Date.now()) replacement = undefined;
     if (kind === 'replace' && replacement && replacement.id !== id && !inFlight.has(replacement.id)) {
@@ -359,8 +368,8 @@ export function createAddressStateLocation(options: Options) {
 
   const location: PlatformLocation = {
     read: () => read(livePolicy()),
-    push: (href, state, options) => write('push', href, { ...options, state }),
-    replace: (href, options) => write('replace', href, options),
+    push: (href, state, options) => { write('push', href, { ...options, state }); },
+    replace: (href, options) => { write('replace', href, options); },
     ...(base.readState && { readState: () => base.readState?.() }),
     ...(base.go && { go: (delta: number) => base.go?.(delta) }),
     href: url => base.href(url),
@@ -396,7 +405,9 @@ export function createAddressStateLocation(options: Options) {
   }
 
   return {
-    location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite, readVisible: () => base.read(), clearCache: cache.clear,
+    location, store, observe, read, readReference, sameAddress, isCurrent, allowsWrite,
+    writeWithDeferredStore: (kind: 'push' | 'replace', href: string, options: { keepFragment?: boolean; state?: unknown }) => write(kind, href, options, true),
+    readVisible: () => base.read(), clearCache: cache.clear,
     /** What is stored for the long address the browser shows of the screen at `url`; the settings window's key stays in it. */
     legacyHref(url: string): { href: string; isVisible: boolean } | undefined {
       const policy = livePolicy();
