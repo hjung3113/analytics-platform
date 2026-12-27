@@ -258,7 +258,7 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
       return <Tooltip key={item.id} open={showTip && tip === item.id}
         onOpenChange={next => { setTip(current => next ? item.id : current === item.id ? null : current); }}>
         <TooltipTrigger asChild>
-          <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
+          <Button ref={node => { setButton?.(item.id, node); }} type="button" variant={vertical && !open ? 'ghost' : 'toggle'} size={iconOnly ? 'icon-sm' : 'toolbar'}
             className={vertical ? 'shrink-0' : cn(ROW_CHIP, alignEnd && index === 0 && 'ms-auto')}
             data-workspace-edge-panel={item.id} aria-label={item.text} title={iconOnly ? undefined : item.text} aria-expanded={open} aria-pressed={open}
             tabIndex={selected === item.id ? 0 : -1} onFocus={event => {

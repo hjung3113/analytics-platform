@@ -139,3 +139,41 @@ test('the new-row band shows above the bottom chips', async ({ page }, testInfo)
     await transfer.dispose();
   }
 });
+
+for (const [item, name] of [['왼쪽으로 접기', 'left'], ['위로 접기', 'top'], ['오른쪽으로 접기', 'right'], ['아래로 접기', 'bottom']] as const) {
+  test(`on the ${name} edge the focus outline stays inside the chip and an open peek shows on it under the pointer`, async ({ page }, testInfo) => {
+    const look = (id: string) => chip(page, id).evaluate(element => {
+      const style = getComputedStyle(element);
+      return { outline: style.outlineStyle, width: parseFloat(style.outlineWidth), offset: parseFloat(style.outlineOffset), background: style.backgroundColor, shadow: style.boxShadow };
+    });
+    await open(page);
+    await collapse(page, '설비별 알람', item);
+    await expect(chip(page, 'alarms')).toBeFocused();
+    // The keyboard is what shows the outline.
+    await page.keyboard.press('Home');
+    await evidence(page, testInfo, `edges-focus-${name}`);
+    const focused = await look('alarms');
+    expect(focused.outline).toBe('solid');
+    expect(focused.width).toBe(2);
+    expect(focused.width + focused.offset).toBeLessThanOrEqual(0);
+
+    await chip(page, 'alarms').hover();
+    const hovered = await look('alarms');
+    await chip(page, 'alarms').click();
+    await expect(page.locator('[data-dock-floating="alarms"]')).toBeVisible();
+    await expect(chip(page, 'alarms')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(async () => (await look('alarms')).background).toBe(await page.evaluate(() => {
+      const probe = document.createElement('i');
+      probe.className = 'bg-surface-row-selected';
+      document.body.append(probe);
+      const color = getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return color;
+    }));
+    const opened = await look('alarms');
+    await evidence(page, testInfo, `edges-open-hovered-${name}`);
+    expect(opened.background, name).not.toBe(hovered.background);
+    expect(opened.shadow).toContain('inset');
+    await page.keyboard.press('Escape');
+  });
+}

@@ -1,23 +1,27 @@
 /* Tailwind scans this package's components (they live outside the consuming app's root). Import after @ap/ui/styles.css. */
 @source "./";
 
-[data-workspace-edge="top"] {
+[data-workspace-edge="top"], [data-workspace-edge="bottom"] {
   --dv-tabs-and-actions-container-height: var(--spacing-36);
   height: var(--dv-tabs-and-actions-container-height);
   /* Keep the chip row at tab height even if all icon buttons need to scroll. */
   scrollbar-width: none;
 }
 
-/* Match dock tabs' inset focus outline so the scrolling row cannot clip it. */
-[data-workspace-edge="top"] > [data-workspace-edge-panel]:focus-visible {
+/* Match dock tabs' inset focus outline so neither the scrolling row nor the page beside a rail can clip it. */
+[data-workspace-edge] > [data-workspace-edge-panel]:focus-visible {
   outline: 2px solid rgb(var(--focus-ring));
   outline-offset: -2px;
   box-shadow: none;
 }
 
-[data-workspace-edge="top"] > [data-workspace-edge-panel][aria-pressed="true"] {
-  box-shadow: inset 0 -2px 0 rgb(var(--accent-primary));
+/* The chip of an open peek has the tab accent on the side of the dock. */
+[data-workspace-edge] > [data-workspace-edge-panel][aria-pressed="true"] {
+  box-shadow: inset var(--workspace-edge-accent, 0 -2px) 0 rgb(var(--accent-primary));
 }
+[data-workspace-edge="bottom"] { --workspace-edge-accent: 0 2px; }
+[data-workspace-edge="left"] { --workspace-edge-accent: -2px 0; }
+[data-workspace-edge="right"] { --workspace-edge-accent: 2px 0; }
 
 /* QueryView inherits its frame from the nearest painted surface. Chart spacing utilities take precedence. */
 @layer components {
