@@ -116,19 +116,17 @@ describe('useTriagePanelState', () => {
     act(() => {
       result.current.take(BASE_VOC.id, token1);
     });
-    expect(result.current.trackedVocIds).toEqual([BASE_VOC.id]);
+    expect(result.current.drafts).toEqual({});
 
     // Newer take with no kept draft still drops token1 from taken.
     act(() => {
       result.current.take(BASE_VOC.id, token2);
     });
-    expect(result.current.trackedVocIds).toEqual([]);
 
     // Late restore of token1 gives nothing back.
     act(() => {
-      result.current.restore(token1);
+      result.current.restore(BASE_VOC.id, token1);
     });
     expect(result.current.drafts).toEqual({});
-    expect(result.current.trackedVocIds).toEqual([]);
   });
 });

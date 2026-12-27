@@ -148,8 +148,8 @@ export function useTriagePanelController({
     onProcessed,
     onOptimisticRestore,
     onOptimisticRollback,
-    onDraftRollback: restore,
-    onDraftDiscard: discard,
+    onDraftRollback: (input) => restore(input.vocId, input),
+    onDraftDiscard: (input) => discard(input.vocId, input),
     onQueueOutcome,
     onMutationFailure,
   });

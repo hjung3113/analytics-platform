@@ -28,13 +28,12 @@ import { ListStateMessage } from '../../../../components/ListStateMessage';
 import { useListDenial } from '../../../../lib/cross-system/useListDenial';
 import { permissionCheckStatus } from '../../../../lib/cross-system/permission-check-status';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
-import type { VocDetailResult } from '../../../../lib/cross-system/useVocDetail';
 import { HostLink, useHostPermissionLinks, useHostSeam } from '../../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../../lib/host/useHostSearchWriter';
 import { NAV_COUNTS_QUERY_KEY } from '../../../../lib/query/navCounts';
 import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import { Button, PermissionBlockedPanel } from '@ap/ui';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { isCancelledError, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import type * as React from 'react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -67,16 +66,13 @@ function triageTabCounts(
   return tabCounts;
 }
 
-function detailDropsKeptValues(
-  state:
-    | { status: string; fetchStatus: string; data: VocDetailResult | undefined; error: unknown }
-    | undefined,
+function detailActionDropsKeptValues(
+  action: { type: string; data?: unknown; error?: unknown },
 ): boolean {
-  if (!state || state.fetchStatus !== 'idle') return false;
-  if (state.status === 'success') {
-    return state.data !== undefined && !('title' in state.data);
+  if (action.type === 'success') {
+    return typeof action.data === 'object' && action.data !== null && !('title' in action.data);
   }
-  return state.status === 'error' && withdrawsRecord(state.error);
+  return action.type === 'error' && !isCancelledError(action.error) && withdrawsRecord(action.error);
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -87,34 +83,15 @@ export function TriageScreen(): React.ReactElement {
   const { permissionHomeHref } = useHostPermissionLinks();
   const queryClient = useQueryClient();
   const panelDrafts = useTriagePanelDrafts();
-  const { dropAll: dropAllDrafts, dropVoc: dropVocDraft, trackedVocIds } = panelDrafts;
+  const { dropAll: dropAllDrafts, dropVoc: dropVocDraft } = panelDrafts;
   useEffect(() => {
-    if (trackedVocIds.length === 0) return;
-    const tracked = new Set(trackedVocIds);
-    const cache = queryClient.getQueryCache();
-    for (const id of tracked) {
-      const query = cache.find<VocDetailResult>({ queryKey: ['voc', id], exact: true });
-      if (detailDropsKeptValues(query?.state)) dropVocDraft(id);
-    }
-    return cache.subscribe((event) => {
+    return queryClient.getQueryCache().subscribe((event) => {
       if (event.type !== 'updated') return;
       const key = event.query.queryKey;
       if (key.length !== 2 || key[0] !== 'voc' || typeof key[1] !== 'string') return;
-      if (!tracked.has(key[1])) return;
-      if (
-        detailDropsKeptValues(
-          event.query.state as {
-            status: string;
-            fetchStatus: string;
-            data: VocDetailResult | undefined;
-            error: unknown;
-          },
-        )
-      ) {
-        dropVocDraft(key[1]);
-      }
+      if (detailActionDropsKeptValues(event.action)) dropVocDraft(key[1]);
     });
-  }, [trackedVocIds, queryClient, dropVocDraft]);
+  }, [queryClient, dropVocDraft]);
   const [processedCount, setProcessedCount] = useState(0);
   const moreButtonRef = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;

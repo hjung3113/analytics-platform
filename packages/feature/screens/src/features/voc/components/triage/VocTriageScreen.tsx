@@ -48,7 +48,7 @@ import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
-import { type TriagePanelDrafts, useTriagePanelDrafts } from '../../hooks/useTriagePanelState';
+import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
@@ -359,8 +359,6 @@ export function VocTriageScreen({
       ? shownDetailQuery.data
       : null;
   const panelVoc = selectedSummary !== null ? null : nextShownVoc;
-  const localPanelDrafts = useTriagePanelDrafts();
-  const activePanelDrafts = panelDrafts ?? localPanelDrafts;
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -673,7 +671,7 @@ export function VocTriageScreen({
                   <PanelContent>
                     <TriagePanel
                       voc={panelVoc}
-                      panelDrafts={activePanelDrafts}
+                      {...(panelDrafts !== undefined ? { panelDrafts } : {})}
                       serverReviewPostponedAt={
                         panelVoc.id === selectedVoc?.id
                           ? serverReviewPostponedAt

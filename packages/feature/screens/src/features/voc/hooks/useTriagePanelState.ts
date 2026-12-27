@@ -21,16 +21,23 @@ type TriagePanelDraft = Partial<TriagePanelLocalState>;
 type DraftsByVocId = Readonly<Record<string, TriagePanelDraft>>;
 
 interface TakenDraft {
-  vocId: string;
+  token: object;
   draft: TriagePanelDraft;
 }
 
+type TakenByVocId = Readonly<Record<string, TakenDraft>>;
+
 interface DraftsState {
   drafts: DraftsByVocId;
-  taken: ReadonlyMap<object, TakenDraft>;
+  taken: TakenByVocId;
 }
 
-const EMPTY_STATE: DraftsState = { drafts: {}, taken: new Map() };
+const EMPTY_STATE: DraftsState = { drafts: {}, taken: {} };
+
+function omitKey<T>(record: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
+  const { [key]: _removed, ...rest } = record;
+  return rest;
+}
 
 // ── Actions ───────────────────────────────────────────────────────────────────
 
@@ -42,8 +49,8 @@ export type TriagePanelAction =
 type DraftsAction =
   | { type: 'pick'; vocId: string; baseline: TriagePanelLocalState; picked: TriagePanelDraft }
   | { type: 'take'; vocId: string; token: object }
-  | { type: 'restore'; token: object }
-  | { type: 'discard'; token: object }
+  | { type: 'restore'; vocId: string; token: object }
+  | { type: 'discard'; vocId: string; token: object }
   | { type: 'drop_voc'; vocId: string }
   | { type: 'drop_all' };
 
@@ -52,79 +59,45 @@ type DraftsAction =
 function draftsReducer(state: DraftsState, action: DraftsAction): DraftsState {
   switch (action.type) {
     case 'drop_all': {
-      if (Object.keys(state.drafts).length === 0 && state.taken.size === 0) return state;
+      if (Object.keys(state.drafts).length === 0 && Object.keys(state.taken).length === 0) {
+        return state;
+      }
       return EMPTY_STATE;
     }
     case 'drop_voc': {
       const hasDraft = action.vocId in state.drafts;
-      let hasTaken = false;
-      for (const entry of state.taken.values()) {
-        if (entry.vocId === action.vocId) {
-          hasTaken = true;
-          break;
-        }
-      }
+      const hasTaken = action.vocId in state.taken;
       if (!hasDraft && !hasTaken) return state;
-      let drafts = state.drafts;
-      if (hasDraft) {
-        const { [action.vocId]: _dropped, ...rest } = state.drafts;
-        drafts = rest;
-      }
-      let taken = state.taken;
-      if (hasTaken) {
-        const nextTaken = new Map(state.taken);
-        for (const [token, entry] of nextTaken) {
-          if (entry.vocId === action.vocId) nextTaken.delete(token);
-        }
-        taken = nextTaken;
-      }
-      return { drafts, taken };
+      return {
+        drafts: hasDraft ? omitKey(state.drafts, action.vocId) : state.drafts,
+        taken: hasTaken ? omitKey(state.taken, action.vocId) : state.taken,
+      };
     }
     case 'take': {
       const draft = state.drafts[action.vocId];
       const hasDraft = draft !== undefined && Object.keys(draft).length > 0;
-      let hasOlderTaken = false;
-      for (const entry of state.taken.values()) {
-        if (entry.vocId === action.vocId) {
-          hasOlderTaken = true;
-          break;
-        }
-      }
-      if (!hasDraft && !hasOlderTaken) return state;
-      let drafts = state.drafts;
-      if (hasDraft) {
-        const { [action.vocId]: _taken, ...rest } = state.drafts;
-        drafts = rest;
-      }
-      const nextTaken = new Map(state.taken);
-      if (hasOlderTaken) {
-        for (const [token, entry] of nextTaken) {
-          if (entry.vocId === action.vocId) nextTaken.delete(token);
-        }
-      }
-      if (hasDraft) {
-        nextTaken.set(action.token, { vocId: action.vocId, draft });
-      }
-      return { drafts, taken: nextTaken };
+      const hasTaken = action.vocId in state.taken;
+      if (!hasDraft && !hasTaken) return state;
+      return {
+        drafts: hasDraft ? omitKey(state.drafts, action.vocId) : state.drafts,
+        taken: hasDraft
+          ? { ...state.taken, [action.vocId]: { token: action.token, draft } }
+          : omitKey(state.taken, action.vocId),
+      };
     }
     case 'discard': {
-      if (!state.taken.has(action.token)) return state;
-      const nextTaken = new Map(state.taken);
-      nextTaken.delete(action.token);
-      return { drafts: state.drafts, taken: nextTaken };
+      if (state.taken[action.vocId]?.token !== action.token) return state;
+      return { drafts: state.drafts, taken: omitKey(state.taken, action.vocId) };
     }
     case 'restore': {
-      const entry = state.taken.get(action.token);
-      if (!entry) return state;
-      const nextTaken = new Map(state.taken);
-      nextTaken.delete(action.token);
-      if (Object.keys(entry.draft).length === 0) {
-        return { drafts: state.drafts, taken: nextTaken };
-      }
-      const merged: TriagePanelDraft = { ...entry.draft, ...state.drafts[entry.vocId] };
+      const entry = state.taken[action.vocId];
+      if (entry?.token !== action.token) return state;
       return {
-        drafts: { ...state.drafts, [entry.vocId]: merged },
-        taken: nextTaken,
+        drafts: {
+          ...state.drafts,
+          [action.vocId]: { ...entry.draft, ...state.drafts[action.vocId] },
+        },
+        taken: omitKey(state.taken, action.vocId),
       };
     }
     case 'pick': {
@@ -135,32 +108,24 @@ function draftsReducer(state: DraftsState, action: DraftsAction): DraftsState {
       if (keys.every((key) => picked[key] === baseline[key])) {
         for (const key of keys) delete draft[key];
       }
-      let drafts: DraftsByVocId;
-      if (Object.keys(draft).length === 0) {
-        if (vocId in state.drafts) {
-          const { [vocId]: _empty, ...rest } = state.drafts;
-          drafts = rest;
-        } else {
-          drafts = state.drafts;
-        }
-      } else {
-        drafts = { ...state.drafts, [vocId]: draft };
-      }
+      const drafts =
+        Object.keys(draft).length === 0
+          ? vocId in state.drafts
+            ? omitKey(state.drafts, vocId)
+            : state.drafts
+          : { ...state.drafts, [vocId]: draft };
 
       // A later pick supersedes those keys in any in-flight taken draft for the same VOC.
       let taken = state.taken;
-      let nextTaken: Map<object, TakenDraft> | null = null;
-      for (const [token, entry] of state.taken) {
-        if (entry.vocId !== vocId) continue;
-        if (keys.some((key) => key in entry.draft)) {
-          nextTaken ??= new Map(state.taken);
-          const nextEntryDraft: TriagePanelDraft = { ...entry.draft };
-          for (const key of keys) delete nextEntryDraft[key];
-          if (Object.keys(nextEntryDraft).length === 0) nextTaken.delete(token);
-          else nextTaken.set(token, { vocId, draft: nextEntryDraft });
-        }
+      const entry = state.taken[vocId];
+      if (entry && keys.some((key) => key in entry.draft)) {
+        const nextEntryDraft: TriagePanelDraft = { ...entry.draft };
+        for (const key of keys) delete nextEntryDraft[key];
+        taken =
+          Object.keys(nextEntryDraft).length === 0
+            ? omitKey(state.taken, vocId)
+            : { ...state.taken, [vocId]: { token: entry.token, draft: nextEntryDraft } };
       }
-      if (nextTaken !== null) taken = nextTaken;
       return { drafts, taken };
     }
   }
@@ -179,11 +144,10 @@ function vocToBaseline(voc: VocListItem): TriagePanelLocalState {
 
 export interface TriagePanelDrafts {
   drafts: DraftsByVocId;
-  trackedVocIds: readonly string[];
   pick: (vocId: string, baseline: TriagePanelLocalState, action: TriagePanelAction) => void;
   take: (vocId: string, token: object) => void;
-  restore: (token: object) => void;
-  discard: (token: object) => void;
+  restore: (vocId: string, token: object) => void;
+  discard: (vocId: string, token: object) => void;
   dropVoc: (vocId: string) => void;
   dropAll: () => void;
 }
@@ -201,11 +165,11 @@ export function useTriagePanelDrafts(): TriagePanelDrafts {
   const take = useCallback((vocId: string, token: object) => {
     update({ type: 'take', vocId, token });
   }, []);
-  const restore = useCallback((token: object) => {
-    update({ type: 'restore', token });
+  const restore = useCallback((vocId: string, token: object) => {
+    update({ type: 'restore', vocId, token });
   }, []);
-  const discard = useCallback((token: object) => {
-    update({ type: 'discard', token });
+  const discard = useCallback((vocId: string, token: object) => {
+    update({ type: 'discard', vocId, token });
   }, []);
   const dropVoc = useCallback((vocId: string) => {
     update({ type: 'drop_voc', vocId });
@@ -214,20 +178,10 @@ export function useTriagePanelDrafts(): TriagePanelDrafts {
     update({ type: 'drop_all' });
   }, []);
 
-  return useMemo(() => {
-    const tracked = new Set(Object.keys(state.drafts));
-    for (const entry of state.taken.values()) tracked.add(entry.vocId);
-    return {
-      drafts: state.drafts,
-      trackedVocIds: [...tracked],
-      pick,
-      take,
-      restore,
-      discard,
-      dropVoc,
-      dropAll,
-    };
-  }, [state, pick, take, restore, discard, dropVoc, dropAll]);
+  return useMemo(
+    () => ({ drafts: state.drafts, pick, take, restore, discard, dropVoc, dropAll }),
+    [state.drafts, pick, take, restore, discard, dropVoc, dropAll],
+  );
 }
 
 export interface UseTriagePanelStateResult {
@@ -235,8 +189,8 @@ export interface UseTriagePanelStateResult {
   baseline: TriagePanelLocalState;
   dispatch: (action: TriagePanelAction) => void;
   take: (token: object) => void;
-  restore: (token: object) => void;
-  discard: (token: object) => void;
+  restore: (vocId: string, token: object) => void;
+  discard: (vocId: string, token: object) => void;
   dirty: boolean;
 }
 
