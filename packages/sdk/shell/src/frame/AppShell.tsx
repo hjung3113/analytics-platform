@@ -374,7 +374,7 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
     let header: HTMLElement | null = null;
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => measure());
     const measure = () => {
-      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] > header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
+      const nextHeader = areaNode.querySelector<HTMLElement>('[data-page-sticky-header] header') ?? areaNode.querySelector('[data-board-heading]')?.closest('header') ?? null;
       if (nextHeader !== header) { if (header) observer?.unobserve(header); header = nextHeader; if (header) observer?.observe(header); }
       const rect = areaNode.getBoundingClientRect();
       const top = Math.min(rect.bottom, Math.max(rect.top, header?.getBoundingClientRect().bottom ?? rect.top));
