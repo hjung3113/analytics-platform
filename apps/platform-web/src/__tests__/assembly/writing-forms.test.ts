@@ -99,6 +99,7 @@ const WRITING_FILES: Readonly<Record<string, Entry>> = {
   'packages/sdk/components/src/table/ColumnGroupEditor.tsx': exception('a short column group name'),
   'packages/sdk/components/src/table/filterEditor.tsx': exception('table filter values'),
   'packages/sdk/shell/src/saved-view/ApprovalReviewFrame.tsx': asks(),
+  'packages/sdk/shell/src/tabs/LayoutMenu.tsx': exception('a search and a short layout name'),
   'packages/sdk/ui/src/components/shadcn/textarea.tsx': exception('the input piece itself'),
   'packages/sdk/ui/src/rich-content/RichEditorImpl.tsx': exception('the input piece itself'),
   'platform/improvement-items/src/pages/CreateDrawer.tsx': asks(),
