@@ -290,7 +290,14 @@ export function InboxScreen({ view, renderDetail }: InboxScreenProps): React.Rea
             // unanswered list never renders the empty state. Placeholder data keeps the
             // previous page's rows mounted while the next key loads; an empty previous
             // page stays on the skeleton branch. A real error replaces placeholder data.
-            loading={vocList.isPending || vocList.isLoading || vocList.isPlaceholderData}
+            loading={
+              vocList.isPending ||
+              vocList.isLoading ||
+              vocList.isPlaceholderData ||
+              (items.length === 0 &&
+                (vocList.isFetching || vocList.fetchStatus === 'fetching' || vocList.fetchStatus === 'paused'))
+            }
+            hasMore={vocList.hasNextPage}
             error={listError ?? null}
             selectedId={search.selected ?? null}
             onSelect={handleRowSelect}

@@ -79,6 +79,7 @@ function useAnalyticsAreaMap(): Record<string, string> {
 export interface VocListProps {
   items: VocListItem[];
   loading: boolean;
+  hasMore?: boolean;
   error: Error | null;
   selectedId?: string | null;
   onSelect: (id: string) => void;
@@ -128,6 +129,7 @@ export function VocList(props: VocListProps) {
 function VocListContent({
   items,
   loading,
+  hasMore,
   error,
   selectedId,
   onSelect,
@@ -179,6 +181,8 @@ function VocListContent({
 
   // 3. Empty list
   if (!loading && items.length === 0) {
+    // Pages and cursor are kept: do not claim the list is empty while offering «더 불러오기».
+    if (hasMore) return null;
     if (view === 'inbox' && areaFiltered && areaLabel !== undefined) {
       return (
         <ListStateMessage

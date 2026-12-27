@@ -18,8 +18,7 @@
 // baseline.
 
 import type { QueryClient } from '@tanstack/react-query';
-import { fetchVocDetail } from '../../../lib/cross-system/fetchVocDetail';
-import type { VocDetailResult } from '../../../lib/cross-system/vocDetailSchema';
+import { type VocDetailResult, vocDetailQueryOptions } from '../../../lib/cross-system/useVocDetail';
 import { executeCompensatingPatch } from './triage-transport';
 import { type TriageOutput, type TriageSnapshot, isTriageFullOutput } from './triage-types';
 
@@ -52,10 +51,7 @@ export async function runTriageCompensation(args: {
       });
       let fresh = queryClient.getQueryData<VocDetailResult>(['voc', snapshot.vocId]);
       if (!fresh) {
-        fresh = await queryClient.fetchQuery<VocDetailResult>({
-          queryKey: ['voc', snapshot.vocId],
-          queryFn: ({ signal }) => fetchVocDetail(snapshot.vocId, signal),
-        });
+        fresh = await queryClient.fetchQuery(vocDetailQueryOptions(queryClient, snapshot.vocId));
       }
       if (fresh && 'updated_at' in fresh && typeof fresh.updated_at === 'string') {
         freshUpdatedAt = fresh.updated_at;
