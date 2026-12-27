@@ -65,7 +65,7 @@ const filesMatching = (test: (line: string) => boolean) => sources.filter(({ lin
 describe('the default blue keeps its values', () => {
   it('resolves every colour recorded before the roles were added to the same value', () => {
     const now = Object.fromEntries(Object.keys(baseline).map(name => [name, resolve(blue, `--${name}`)]));
-    expect(Object.keys(baseline).length).toBe(186);
+    expect(Object.keys(baseline).length).toBe(188);
     expect(now).toEqual(baseline);
   });
 
