@@ -1381,8 +1381,8 @@ it('P2: viewport settle replaces pending stack row heights before the deadline',
     expect(storage.setItem).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(storage.setItem.mock.calls[0]![1]) as { layout: { mode: string; rows: { px: number }[] } };
     expect(saved.layout.mode).toBe('stack');
-    // 500px preferred body height + 40px tab-group chrome = 540px settled row height.
-    expect(saved.layout.rows.map(({ px }) => px)).toEqual([540, 360]);
+    // 500px preferred body height + 40px tab-group chrome = 540px settled row height; second row settles to its preset share (426px).
+    expect(saved.layout.rows.map(({ px }) => px)).toEqual([540, 426]);
     expect(saved.layout.rows.map(r => r.px)).not.toEqual(preSettle!.layout.rows.map(r => r.px));
   } finally {
     view.unmount();

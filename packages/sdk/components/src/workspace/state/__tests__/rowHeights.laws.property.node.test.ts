@@ -30,7 +30,7 @@ import type { Command, WorkspaceState } from '../types';
 import { carryWhole, wholeOf } from '../wholeLayout';
 import { declare, declaredIds, dispatch, drawnHeights, enter, followsDefault, group, isAutomatic, minimumOf, MEMBERS, observe, open, panelsOf, preferenceOf, rowsIn, specOf, split, UNIVERSE,
   type Area, type Declared, type PanelId, type Session } from './rowHeightSession';
-import { anewAt, askedAnew, drawnAt, enteredAt, follow, observedAt, sharesOf, type Gesture, type History } from './rowHeightLimits';
+import { anewAt, askedAnew, drawnAt, enteredAt, expectedWaitingPx, follow, observedAt, sharesOf, type Gesture, type History } from './rowHeightLimits';
 
 const only = (process.env.HEIGHT_LAWS ?? '').split(',').filter(Boolean);
 const law = (id: number) => only.length === 0 || only.includes(String(id));
@@ -239,35 +239,54 @@ function checkOpened(s: Session, d: Declared, area: Area, label: string): void {
     if (px !== undefined) expect(drawn[at], `law 3, ${label}: ${panels.join('+')} holds ${px}`).toBe(Math.max(minimumOf(d, panels), Math.min(px, area)));
   });
 }
-function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string): void {
+function checkObserved(before: Session, after: Session, d: Declared, area: Area, label: string, entering?: readonly number[]): void {
   if (!law(4)) return;
   const waits = area === null ? [] : waitingIn(before, d);
+  const expected = area === null ? [] : expectedWaitingPx(before, d, entering);
+  const screenAfter = rowsOf(after);
+  const expectedFor = (panels: readonly string[]): number | undefined => {
+    const index = rowsOf(before).findIndex(row => samePanels(row, { panels: [...panels] }));
+    return index >= 0 ? expected[index] : undefined;
+  };
   const now = cellsOf(after.state);
   const isWaiting = ({ holder, panels, px }: Cell) => px === undefined && (holder === 'screen' || holder === 'whole') && waits.some(row => meets(row, { panels }));
-  expect(now, `law 4, ${label}: an observation changed a stored height`).toEqual(cellsOf(before.state).map((cell, at) => isWaiting(cell) ? { ...cell, px: now[at]?.px } : cell));
+  expect(now, `law 4, ${label}: an observation changed a stored height`).toEqual(cellsOf(before.state).map((cell, at) => {
+    if (!isWaiting(cell)) return cell;
+    if (cell.holder === 'whole' && now[at]?.px === undefined) return cell;
+    const indep = expectedFor(cell.panels);
+    return { ...cell, px: indep ?? now[at]?.px };
+  }));
   if (waits.length === 0) return;
   expect(waitingIn(after, d), `law 4, ${label}: a row still waits`).toEqual([]);
+  screenAfter.forEach((row, index) => {
+    expect(row.px, `law 4, ${label}: waiting row ${index} (${row.panels.join('+')})`).toBe(expected[index]);
+  });
   // An opening nobody touched gets the heights it would have got if the area had been known at once.
-  if (before.state === before.opened.state) expect(rowsOf(after), `law 4, ${label}: an entry proportion`).toEqual(rowsOf(open(before.scope, before.records, d, area)));
+  if (before.state === before.opened.state) expect(screenAfter, `law 4, ${label}: an entry proportion`).toEqual(rowsOf(open(before.scope, before.records, d, area)));
 }
 
 /**
- * Law 5, both ways: every panel in a row has its preference recorded, and one that is recorded now has its height in every holder. The one rule beside it:
- * a height that the person's own action sets or restores (`act`) comes before a preference declared earlier. An automatic row has no height until then.
+ * Law 5, both ways: only a sized row (holding `px`) records its preference, and one that is recorded now has its height in every holder. The one rule
+ * beside it: a height that the person's own action sets or restores (`act`) comes before a preference declared earlier. An automatic row without `px`
+ * has not answered.
  */
 function checkRecorded(before: Session, after: Session, d: Declared, label: string, act?: Act): void {
   const { layout, wholeLayout, sharedRows, preferredSeen } = after.state;
   if (!law(5)) return;
   const recorded = Object.entries(preferredSeen ?? {}).filter(([id, px]) => px !== before.state.preferredSeen?.[id]).map(([id]) => id);
-  expect(recorded.filter(id => !rowsOf(after).some(({ panels }) => panels.includes(id))), `law 5, ${label}: recorded without a row`).toEqual([]);
+  expect(recorded.filter(id => !rowsOf(after).some(({ panels, px }) => px !== undefined && panels.includes(id))), `law 5, ${label}: recorded without a sized row`).toEqual([]);
   if (layout.mode === 'fit') return;
   const undone = act?.do === 'show' && !!before.state.hiddenLayout?.hidden.includes(act.id);
   for (const row of rowsOf(after)) for (const id of row.panels) {
     const asked = d.prefs[id as PanelId];
+    if (row.px === undefined) {
+      expect(preferredSeen?.[id], `law 5, ${label}: unsized row ${id} must not record anew`).toBe(asked === undefined ? undefined : before.state.preferredSeen?.[id]);
+      continue;
+    }
     expect(preferredSeen?.[id], `law 5, ${label}: ${id} stands in a row and asks ${asked}`).toBe(asked);
     if (asked === undefined || asked <= (before.state.preferredSeen?.[id] ?? 0)) continue;
     const frozen = act !== undefined && unsizedIn(before).some(old => old.panels.includes(id));
-    if (undone || frozen || row.px === undefined) continue;
+    if (undone || frozen) continue;
     const memory = row.apart && row.panels.every(isMember) ? sharedRows?.details?.height : undefined;
     const holders = [row.px, rowsIn(wholeLayout).find(({ panels }) => panels.includes(id))?.px, memory];
     for (const px of holders) expect(px ?? asked, `law 5, ${label}: ${id} asked ${asked}, in ${JSON.stringify(holders)}`).toBeGreaterThanOrEqual(asked);
@@ -391,7 +410,8 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       const undone = !mine.state.hiddenLayout !== !theirs.state.hiddenLayout && from.some(({ holder }) => holder === 'undo');
       const unexplained = rows.filter(cell => !now.includes(cell) && !(undone && cell.holder === 'undo') && ![...from, ...now].some(source => comesFrom(cell, source, cell.holder === 'whole' && rowsOf(mine).filter(row => meets(row, cell)).length > 1)));
       expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
-      const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: state.preferredSeen ?? {} }) });
+      const autoDiffers = isAutomatic(mine, d) !== isAutomatic(theirs, d);
+      const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) || autoDiffers ? {} : { seen: state.preferredSeen ?? {} }) });
       expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
       // Whether a preset or reset changes a proportion is seen at the last known fit height, which can be another one in each history. Then the rows differ. Nothing else is an edit in one history.
       const unlike = mine.edited !== theirs.edited || mine.opened.hasStoredState !== theirs.opened.hasStoredState;
@@ -429,12 +449,15 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
         const area = e.areas[at as 0 | 1];
         side.area = area;
         side.s = observe(before, d, area);
-        checkObserved(before, side.s, d, area, label);
-        side.history = observedAt(side.history, side.s, area);
+        checkObserved(before, side.s, d, area, label, side.history.entering);
+        side.history = observedAt(side.history, before, side.s, d, area);
         checkDrawn(side.s, side.history, d, area, label);
         checkDragged(side.drags, side.s, d, area, label);
-        // Only an opening nobody touched still knows its proportions.
-        if (area !== null && before.state !== before.opened.state) end('proportion used up while unmeasured', waitingIn(before, d));
+        // Only a Fit-to-Stack proportion whose weights were lost on reopen is not recoverable from the preset (law 1 named exception).
+        if (area !== null && before.opened.hasStoredState && side.history.entering === undefined && waitingIn(before, d).length > 0) {
+          const expected = expectedWaitingPx(before, d);
+          if (rowsOf(side.s).some((row, at) => row.px !== expected[at])) end('proportion used up while unmeasured', waitingIn(before, d));
+        }
       });
       compare(label);
       return;

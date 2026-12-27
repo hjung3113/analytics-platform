@@ -555,17 +555,17 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   const maximizedId = !scopeChanged && maximized !== null && shown.includes(maximized) ? maximized : null;
   const stackActive = stored.layout.mode === 'stack' && !narrow;
   const fitSlot = useRef<HTMLDivElement>(null);
-  const lastFit = useRef<number | null>(null);
+  const lastFit = useRef<{ scope: string | null; px: number } | null>(null);
   useLayoutEffect(() => {
     const element = fitSlot.current;
     if (!element || stackActive) return;
-    const read = (height: number) => { if (height > 0) lastFit.current = Math.floor(height); };
+    const read = (height: number) => { if (height > 0) lastFit.current = { scope: scopeKey, px: Math.floor(height) }; };
     read(element.getBoundingClientRect().height);
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(entries => { const entry = entries[entries.length - 1]; if (entry) read(entry.contentRect.height); });
     observer.observe(element);
     return () => { observer.disconnect(); };
-  }, [stackActive]);
+  }, [stackActive, scopeKey]);
   useRegisterPageFlow(stackActive);
 
   const onView = useCallback((next: PaneView, reopened: boolean) => {
@@ -576,8 +576,8 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
       setPeek(null);
     }
   }, []);
-  const live = useRef({ arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId }; });
+  const live = useRef({ arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey });
+  useLayoutEffect(() => { live.current = { arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -605,9 +605,9 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
   }, []);
   /** The area as it is now, or `null` when it cannot be known: the workspace is narrow or has no visible height yet. */
   const readViewport = useCallback((): Viewport | null => {
-    const { narrow, visible } = live.current;
+    const { narrow, visible, scopeKey: liveScope } = live.current;
     if (visible === null) return null;
-    const fitBaseline = lastFit.current ?? Math.max(NEW_ROW_HEIGHT, visible - TOOLBAR_CHROME);
+    const fitBaseline = (lastFit.current?.scope === liveScope ? lastFit.current.px : null) ?? Math.max(NEW_ROW_HEIGHT, visible - TOOLBAR_CHROME);
     return validViewport({ visible, fitBaseline, oneRow: oneRowHeight() }, { narrow: narrow || narrowNow.current, visible });
   }, [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
@@ -740,7 +740,7 @@ function WorkspaceBody({ panels, primaryId, awayPanels, panelSplits, presets: gi
     if (live.current.narrow) return;
     if (mode === 'stack' && fitSlot.current && !live.current.stackActive) {
       const height = fitSlot.current.getBoundingClientRect().height;
-      if (height > 0) lastFit.current = Math.floor(height);
+      if (height > 0) lastFit.current = { scope: live.current.scopeKey, px: Math.floor(height) };
     }
     dispatch({ type: 'mode', mode });
   }, [dispatch]);

@@ -10,7 +10,7 @@ import { mark, recordUserEdit, stillEntered, withoutDeleted } from './otherMode'
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
 import { normalizeWorkspace } from './read';
 import { keepSameState } from './sameState';
-import { allocateStackRows, applyRowMinimums, carryAutomaticRows, carryRows, clampRow, drawnPx, drawnRows, enteringStackWeights, fitFromStack, fitRows, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows, withDeclaredPreferencesSeen } from './rows';
+import { allocateStackRows, applyRowMinimums, automaticRows, carryAutomaticRows, carryEnteringWeights, carryRows, clampRow, drawnPx, enteringStackWeights, fitFromStack, fitRows, layoutForDisplay, layoutRows, layoutWithRowPx, newlyAsked, reopenRows, rowMemberIds, sharedDeclaration, sizeSharedSplit, storedRows, withDeclaredPreferencesSeen } from './rows';
 import { matchesPlacement, projectDeparturesToStack, restorePlacement, sameStructure } from './placement';
 import { keepLimits, carryOpened, carryRaised, carryWhole, half, heldBy, insertAtPlace, keepFronts, screenWith, wholeOf, withOwnFronts, withPlacesOf, withWhole, type Placement } from './wholeLayout';
 import type { Box, Command, Ctx, Edge, PanelIntent, WorkspaceSpec, WorkspaceState } from './types';
@@ -184,7 +184,7 @@ function arrangePreset(state: WorkspaceState, id: string, mode: Layout['mode'], 
 function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): WorkspaceState {
   const { spec } = ctx;
   const stack = spec.stackPreset && spec.presets.find(({ id }) => id === spec.stackPreset);
-  const root = fitRootOf(state.layout, ctx);
+  const root = fitRootOf(state, ctx);
   if (stack) {
     const fit = presetOf(spec, spec.initialPreset);
     const from = mode === 'stack' ? fit : stack;
@@ -202,8 +202,10 @@ function changeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx): Work
 }
 
 /** The proportions of a Stack layout in Fit are those the person sees. */
-const fitRootOf = (layout: Layout, { spec, viewport }: Ctx) =>
-  layout.mode === 'fit' ? layout.root : fitFromStack(drawnRows(layout.rows, spec, viewport?.visible));
+const fitRootOf = (state: WorkspaceState, ctx: Ctx) => {
+  const displayed = layoutForDisplay(state, ctx, ctx.viewport?.visible ?? Infinity);
+  return displayed.mode === 'fit' ? displayed.root : fitFromStack(displayed.rows);
+};
 
 /**
  * The layout kept for `mode`, while the current one is still the arrangement this mode was entered with. A panel the kept layout does
@@ -247,19 +249,22 @@ function switchWholeMode(state: WorkspaceState, mode: Layout['mode'], ctx: Ctx):
   const kept = state.otherMode && stillEntered(whole, state.otherMode) ? state.otherMode : undefined;
   const wholeLayout = kept && keepFronts(withPlacesOf(reopenRows(kept.layout, ctx), whole), whole);
   let next: WorkspaceState;
+  let enteredLayout: Layout | undefined;
   if (kept && wholeLayout) {
     const base = { ...left, preset: kept.preset, wholeLayout };
     // The stage step reads the screen from it.
     next = wholeLayout.mode === 'stack' ? projectDeparturesToStack(base, wholeLayout) : { ...base, layout: wholeLayout };
   } else {
-    const root = fitRootOf(whole, ctx);
+    const root = fitRootOf({ ...state, layout: whole }, ctx);
     const converted: Layout = mode === 'fit' ? { mode, root } : { mode, rows: fitRows(root) };
     const switched = changeMode(left, mode, ctx);
+    enteredLayout = switched.layout;
     next = carryWhole({ ...state, wholeLayout: converted }, switched, spec);
   }
   const settled = normalizeWorkspace(restore(next), ctx);
   // A row that comes back as the rows of its column opens as each of them.
-  const shown = { ...settled, layout: keepFronts(kept ? reopenRows(settled.layout, ctx) : settled.layout, state.layout) };
+  const shownLayout = keepFronts(kept ? reopenRows(settled.layout, ctx) : settled.layout, state.layout);
+  const shown = { ...settled, layout: enteredLayout ? carryEnteringWeights(enteredLayout, shownLayout) : shownLayout };
   const switched = carryWhole(shown, shown, spec);
   return { ...switched, otherMode: { preset: state.preset, layout: wholeOf(carryWhole(state, state, spec)), entered: storedRows(wholeOf(switched)) } };
 }
@@ -342,10 +347,12 @@ function restore(state: WorkspaceState): WorkspaceState {
 function finishEdit(state: WorkspaceState, next: WorkspaceState, ctx: Ctx, edited = true): WorkspaceState {
   if (next === state) return state;
   const layout = carryAutomaticRows(state, next.layout, ctx);
+  const frozen = edited && automaticRows(state, ctx.spec) && layout.mode === 'stack' && layout.rows.some(({ px }) => px !== undefined);
   const settled = restore(layout === next.layout ? next : { ...next, layout });
-  if (!ctx.spec.awayIds) return normalizeWorkspace(settled, ctx, 'live', undefined, edited);
+  const answered = frozen ? withDeclaredPreferencesSeen(settled, ctx.spec) : settled;
+  if (!ctx.spec.awayIds) return normalizeWorkspace(answered, ctx, 'live', undefined, edited);
   // The whole does not know this edit yet (`applyStepCommand`), so nothing may be read from it.
-  const { wholeLayout: _whole, ...screen } = settled;
+  const { wholeLayout: _whole, ...screen } = answered;
   return normalizeWorkspace(screen, ctx, 'live', undefined, edited);
 }
 
@@ -555,7 +562,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx): Works
       return { ...state, maximized: { panelId: command.panelId, restore: { openEdges: [] } } };
     case 'restore': return restore(state);
     case 'measure': case 'constraints': case 'restoreRows': {
-      const sized = carryRaised(state, allocateStackRows(state, ctx), ctx);
+      const sized = carryRaised(state, allocateStackRows(state, ctx, { resolvePreset: command.type !== 'constraints' }), ctx);
       return sized.wholeLayout === state.wholeLayout ? sized : withWhole(sized, wholeOf(sized));
     }
     case 'stage': return normalizeWorkspace(state, ctx);

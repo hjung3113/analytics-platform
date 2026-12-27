@@ -36,8 +36,8 @@ it('preserves an edit to a fresh stack before the first viewport measurement', (
   expect(settleViewport(edited, { state: initial, hasStoredState: false }, measured).layout).toEqual({
     mode: 'stack',
     rows: [
-      { node: { type: 'group', panels: ['a', 'b'], active: 'b' }, px: 360 },
-      { node: { type: 'group', panels: ['c'], active: 'c' }, px: 360 },
+      { node: { type: 'group', panels: ['a', 'b'], active: 'b' }, px: 250 },
+      { node: { type: 'group', panels: ['c'], active: 'c' }, px: 750 },
     ],
   });
 });

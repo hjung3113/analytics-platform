@@ -20,14 +20,14 @@
 //   only thing a step changes here. A height that only a minimum raised or an automatic height is shown and not carried. A row has its limit here too.
 import { itemAt, lastAt } from '../../itemAt';
 import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
-import { atLeast, divideSize, joinSizes, sameSize, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
+import { atLeast, divideSize, joinSizes, LIMIT, sameSize, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
 import { CAP, FULL, sumWeights } from '../../dock/engine/shares';
 import { locate, locatePanel, nodeAt, panelOrder, readingOrder, type FreeBranch, type FreeGroup, type FreeNode, type Layout, type StackRow } from '../../dock/engine/tree';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { lendsTo, lent, namesOf, takersOf, withNames, withoutNames, type Absence } from './lending';
 import { mark } from './otherMode';
 import { sameStructure } from './placement';
-import { NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked, predecessorOf, raiseRow, samePanels, sharePanels } from './rows';
+import { MAX_STORED_ROW_PX, NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked, predecessorOf, raiseRow, samePanels, sharePanels } from './rows';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from './types';
 
 export const half: Share = { ofTarget: FULL / 2 };
@@ -274,7 +274,9 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
 function joinDrawn(rows: readonly StackRow[], sizes: readonly RowSize[], spec: WorkspaceSpec): RowSize {
   if (sizes.length === 1) return itemAt(sizes, 0);
   const minimums = rows.map(({ node }) => keepRowPx(0, node, spec));
-  return { ...joinSizes(rows, minimums), px: joinSizes(sizes, minimums).px };
+  const joined = joinSizes(rows, minimums);
+  const px = Math.min(MAX_STORED_ROW_PX, joinSizes(sizes, minimums).px ?? 0);
+  return typeof joined[LIMIT] === 'number' && joined[LIMIT] >= px ? { px } : { ...joined, px };
 }
 
 /**

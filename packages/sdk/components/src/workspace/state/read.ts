@@ -4,7 +4,7 @@ import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
-import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferencesSeen } from './rows';
+import { allocateStackRows, enteringStackWeights, fitRows } from './rows';
 import { reconcileStage } from './stage';
 import { agreesWithLayout, wholeOf, withOwnFronts, withoutDroppedPutAway, withWhole } from './wholeLayout';
 import type { Ctx, RowHeightOrigin, WorkspaceSpec, WorkspaceState } from './types';
@@ -37,7 +37,7 @@ export function initializedWorkspace(ctx: Ctx, { mode = ctx.spec.initialMode ?? 
     layout: mode === 'stack' ? { mode: 'stack', rows: fitRows(root) } : { mode: 'fit', root },
     ...(spec.features?.corners ? { shell: { align: spec.features.corners } } : {}),
   };
-  const stage = reconcileStage(withDeclaredPreferencesSeen(raw, spec), { ...ctx, viewport: null }, undefined, { origin: 'entry' });
+  const stage = reconcileStage(raw, { ...ctx, viewport: null }, undefined, { origin: 'entry' });
   return allocateStackRows(stage, ctx, { entering: enteringStackWeights(stage.layout, root) });
 }
 

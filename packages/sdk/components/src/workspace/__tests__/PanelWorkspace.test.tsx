@@ -748,11 +748,12 @@ describe('PanelWorkspace: local preference', () => {
   });
 
   it('keeps the height declaration of a hidden panel and prunes a departed one on a scoped write (#3001)', async () => {
-    save({ layout: group(['trend', 'selector', 'kpi', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }] }, {
+    save({ mode: 'stack', layout: group(['trend', 'selector', 'kpi', 'detail']), commands: [{ type: 'hide', panelId: 'detail' }] }, {
       scope: 'A',
       spec: {
         ...baseSpec, panelIds: [...baseSpec.panelIds, 'departed'],
         preferredHeights: new Map([['departed', 500], ['detail', 420]]),
+        rowPreferred: () => 500,
       },
     });
     mountWorkspace({

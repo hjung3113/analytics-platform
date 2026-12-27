@@ -3,9 +3,10 @@
 import { layoutPanelOrder } from '../layoutPanels';
 import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { automaticRows, layoutForDisplay } from '../rows';
-import { sameStored } from '../sameState';
+import { sameStored, sameStoredIgnoringWaiting } from '../sameState';
 import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
 import { serializePreference } from '../storage';
+import { isRowResize } from '../store';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
 
 export const MEMBERS = ['detail', 'peer', 'third'] as const;
@@ -64,9 +65,10 @@ export type Session = {
   state: WorkspaceState;
   opened: ScopeOpening;
   edited: boolean;
+  pendingEdit?: WorkspaceState;
   scope: string;
   records: Readonly<Record<string, string>>;
-  /** The fit height of the last area the pane saw, as `store.ts` remembers it. */
+  /** The fit height of the last area this opening saw, as `store.ts` remembers it. */
   lastFit?: number;
 };
 
@@ -76,18 +78,21 @@ const saved = (s: Session, d: Declared) => serializePreference(owedPreference(s.
 export function observe(s: Session, d: Declared, area: Area): Session {
   const ctx = ctxOf(d, area);
   const { viewport } = ctx;
-  return viewport ? { ...s, lastFit: viewport.fitBaseline, ...settleWaitingRows(s, { spec: ctx.spec, viewport }) } : s;
+  if (!viewport) return s;
+  const settled = settleWaitingRows(s, { spec: ctx.spec, viewport });
+  const edited = s.edited || (s.pendingEdit !== undefined && !sameStored(s.pendingEdit, settled.state));
+  return { ...s, lastFit: viewport.fitBaseline, ...settled, edited, pendingEdit: undefined };
 }
 
-export function open(scope: string, records: Session['records'], d: Declared, area: Area, lastFit?: number): Session {
+export function open(scope: string, records: Session['records'], d: Declared, area: Area): Session {
   const input = records[scope];
   const opened = openScope(ctxOf(d, area), input === undefined ? null : JSON.parse(input));
-  return observe({ state: opened.state, opened, edited: false, scope, records, lastFit }, d, area);
+  return observe({ state: opened.state, opened, edited: false, scope, records }, d, area);
 }
 
 /** Leaves the scope, which saves an edit, and opens `scope`: the same one again after a reload. */
 export function enter(s: Session, scope: string, before: Declared, d: Declared, area: Area): Session {
-  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area, s.lastFit);
+  return open(scope, s.edited ? { ...s.records, [s.scope]: saved(s, before) } : s.records, d, area);
 }
 
 /** Whether the declaration replaces the arrangement: a new default layout for one the person never touched. */
@@ -99,7 +104,17 @@ export function declare(s: Session, before: Declared, d: Declared, area: Area): 
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
   const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit });
-  return observe({ ...s, state, edited: s.edited || !sameStored(s.state, state) }, d, area);
+  const storesOther = !sameStored(s.state, state);
+  const waitsOnly = storesOther
+    && area === null
+    && s.lastFit === undefined
+    && commands.some(command => command.type === 'reset' || command.type === 'preset')
+    && state.layout.mode === 'stack'
+    && state.layout.rows.some(({ px }) => px === undefined)
+    && sameStoredIgnoringWaiting(s.state, state);
+  if (waitsOnly) return observe({ ...s, state, pendingEdit: s.pendingEdit ?? s.state }, d, area);
+  const dragged = !storesOther && state !== s.state && commands.some(isRowResize);
+  return observe({ ...s, state, edited: s.edited || storesOther || dragged, pendingEdit: undefined }, d, area);
 }
 
 /** The heights PanelWorkspace gives the dock while the visible height is `visible`. */
