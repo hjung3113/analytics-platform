@@ -376,6 +376,23 @@ describe('the list', () => {
     expect([saved()[1], document.activeElement]).toEqual(['한낮: c', layoutRow(/^한낮/)]);
   });
 
+  it.each([
+    { name: 'left as it was', typed: [], expected: '다른 창에서 저장: c' },
+    { name: 'edited and put back', typed: ['한낮', '점심'], expected: '다른 창에서 저장: c' },
+    { name: 'edited', typed: ['한낮'], expected: '한낮: c' },
+  ])('a name $name is submitted after another window renamed the layout: $expected', async ({ typed, expected }) => {
+    write(sheet('s1', '점심', at('c')));
+    await two();
+    await openPanel();
+    await rowMenu('점심', '이름 바꾸기');
+    const inRow = () => panel()!.querySelector<HTMLInputElement>('li input')!;
+    await elsewhere([sheet('s1', '다른 창에서 저장', at('c'))]);
+    for (const value of typed) fireEvent.change(inRow(), { target: { value } });
+    fireEvent.submit(inRow());
+    await settle();
+    expect([saved(), inRow(), reason()]).toEqual([[expected], null, '']);
+  });
+
   it('keeps the row that is being renamed, with its text, while the person searches for another', async () => {
     write(...Array.from({ length: 7 }, (_, i) => sheet(`s${i}`, i === 5 ? '여섯째' : `배치 ${i}`, at('a'))));
     await two();

@@ -83,7 +83,8 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
   const base = useId();
   /** The field for a new layout is open though the tab has one. */
   const [asNew, setAsNew] = useState(false);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  /** `from`: the name it had then. Submitting that one asks for no change, also when another window renamed it since. */
+  const [renaming, setRenaming] = useState<{ id: string; from: string } | null>(null);
   const [query, setQuery] = useState('');
   const [problem, setProblem] = useState<{ save: Problem | null; list: Problem | null }>({ save: null, list: null });
   const naming = !mark || asNew;
@@ -104,7 +105,7 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
   useImperativeHandle(ref, () => ({
     focusFirst: () => { goTo('first'); },
     back: () => {
-      if (renaming !== null) { leaveRenaming(renaming); return true; }
+      if (renaming !== null) { leaveRenaming(renaming.id); return true; }
       if (mark && asNew) { leaveNaming(); return true; }
       return false;
     },
@@ -120,7 +121,7 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
     return refusal;
   };
   const rename = (id: string, to: string) => {
-    const refusal = layouts.rename(id, to);
+    const refusal = to.trim() === renaming?.from.trim() ? null : layouts.rename(id, to);
     if (!refusal) { leaveRenaming(id); return null; }
     if (refusal.answer === 'gone') { next.current = { row: undefined }; setRenaming(null); }
     setProblem({ save: null, list: { ...refusal, tried: { rename: id, to } } });
@@ -156,7 +157,7 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
 
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   // The row that is being renamed stays, with what was typed in it.
-  const rows = layouts.rows.filter(({ id, name: own, about }) => { if (id === renaming) return true; const all = `${own} ${about}`.toLowerCase(); return words.every(word => all.includes(word)); });
+  const rows = layouts.rows.filter(({ id, name: own, about }) => { if (id === renaming?.id) return true; const all = `${own} ${about}`.toLowerCase(); return words.every(word => all.includes(word)); });
   const names = layouts.rows.map(row => row.name);
   return <div ref={root} tabIndex={-1} className="flex min-h-0 flex-1 flex-col outline-hidden">
     {screens > 0 && <section aria-label={text.saveTitle} className="grid shrink-0 gap-2 border-b border-border-subtle p-4">
@@ -182,10 +183,10 @@ function LayoutPanel({ ref, layouts, name, mark, screens, onSaved, onOpen }: Pic
       {layouts.rows.length > 0 && rows.length === 0 && <div className="flex items-center gap-2 px-4 py-2 text-sm text-text-muted"><p role="status">{text.noMatch}</p>
         <Button type="button" variant="ghost" size="sm" onClick={() => { next.current = { row: undefined }; setQuery(''); }}>{text.clear}</Button></div>}
       {rows.length > 0 && <ul aria-labelledby={`${base}-list`} className="max-h-96 min-h-16 overflow-y-auto px-2 scrollbar-panel">
-        {rows.map(row => row.id === renaming
+        {rows.map(row => row.id === renaming?.id
           ? <li key={row.id} className="px-2 py-1.5"><NameForm spot="rename" label={text.name} suggested={row.name} submit={text.renameSave} problem={problem.list} problemId={`${base}-list-problem`} onSubmit={to => { rename(row.id, to); }} onCancel={() => { leaveRenaming(row.id); }} /></li>
           : <Row key={row.id} row={row} twin={names.filter(one => one === row.name).length > 1} onOpen={() => { onOpen(row.id); }} onRemove={() => { remove(row); }}
-            onRename={() => { next.current = 'rename'; setAsNew(false); setProblem({ save: null, list: null }); setRenaming(row.id); }} />)}
+            onRename={() => { next.current = 'rename'; setAsNew(false); setProblem({ save: null, list: null }); setRenaming({ id: row.id, from: row.name }); }} />)}
       </ul>}
     </section>
   </div>;

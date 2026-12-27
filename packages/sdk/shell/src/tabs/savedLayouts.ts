@@ -1,7 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { MAX_SHEETS, newSheet, removeSheet, renameSheet, restoreSheet, samePane, sameSheet, type Board, type RemovedSheet, type Sheet } from '../board/boardModel';
 import { commitBoardSession } from '../board/boardSession';
-import { linkOf, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs } from './liveTabs';
+import { linkOf, projectionOf, sameProjection, sheetOf, withLink, type LayoutLink, type LiveTabs, type Projection } from './liveTabs';
 import { hasRemoved, listNow, needsBoard, openTabOf, type HasMenu, type TabsState } from './tabMoves';
 
 /**
@@ -49,6 +49,22 @@ export function layoutOfTab(tabs: LiveTabs, id: string, board: Board): { sheet: 
   return { sheet, changed, elsewhere: changed && !sameProjection(saved, link.seen) };
 }
 
+/** `before` with what the tab shows. The rest is only the board's and stays: its arrangement, unless the tab has another width or number of screens, and what each pane showed before. */
+function overwritten(before: Sheet, seen: Projection): Sheet {
+  const was = projectionOf(before);
+  const kept = before.panes.filter(({ screen }) => screen);
+  const fits = was.screens.length === seen.screens.length && was.share === seen.share;
+  const after = fits ? before : sheetOf(seen, before.id, before.name);
+  let at = 0;
+  return { ...after, panes: after.panes.map(pane => {
+    if (fits && !pane.screen) return pane;
+    const [screen, slot] = [seen.screens[at], kept.at(at)];
+    at += 1;
+    if (slot?.screen && samePane(slot.screen, screen)) return { ...pane, screen: slot.screen, previous: slot.previous };
+    return { ...pane, screen, previous: slot?.screen && slot.screen.menuId !== screen.menuId ? slot.screen : slot?.previous ?? null };
+  }) };
+}
+
 function planSave(board: Board, state: TabsState, name: string | null, hasMenu: HasMenu): Change | Refusal {
   const { tab, screens } = state.shown;
   const now = listNow(state);
@@ -64,7 +80,7 @@ function planSave(board: Board, state: TabsState, name: string | null, hasMenu: 
     if (hasRemoved(projectionOf(layout.sheet).screens, hasMenu)) return 'removed';
     if (layout.elsewhere) return 'conflict';
     const { sheet: before } = layout;
-    const after = sheetOf(seen, before.id, before.name);
+    const after = overwritten(before, seen);
     return { board: replaced(board, after), list: linked(after.id), undo: { of: 'save', tab, link, before, after } };
   }
   if (name.trim() === '') return 'blank';

@@ -127,6 +127,34 @@ describe('saving, renaming and deleting a layout (#4523)', () => {
     expect([stored().activeSheetId, stored().sheets[0].selectedPaneId, stored().sheets[2].panes]).toEqual(['x', 'p0', [{ id: expect.any(String), screen: screenOf('b'), previous: null }]]);
   });
 
+  /** The Board of the tab `*shown`, linked to `sheet`, after a save over it. */
+  const savedOver = (sheet: Sheet, shown: string) => {
+    const board: Board = { v: 2, activeSheetId: sheet.id, sheets: [sheet] };
+    localStorage.setItem(KEY, JSON.stringify(board));
+    const state = stateOf({ saved: 'x Daily a', tabs: `*${shown}` });
+    const tabs = withLink(state.tabs!, 't1', { sheet: sheet.id, seen: projectionOf(sheet) });
+    expect(changeLayouts({ ...PERSON, hasMenu }, { ...state, tabs }, { do: 'save' }).answer).toBe('saved');
+    return stored().sheets[0];
+  };
+  const withPrevious = (sheet: Sheet, ...previous: (string | null)[]): Sheet => ({ ...sheet, panes: sheet.panes.map((pane, i) => ({ ...pane, previous: previous[i] ? screenOf(previous[i]) : null })) });
+
+  it('saving over a layout keeps what only the board has of it: the previous screens, the arrangement and the selected pane', () => {
+    const stacked = { ...withPrevious(sheetFrom('x Daily a/b'), 'c', null), selectedPaneId: 'p1' };
+    const after = savedOver(stacked, 'a.1+b');
+    expect(after).toEqual({ ...stacked, panes: [{ ...stacked.panes[0], screen: screenOf('a.1') }, stacked.panes[1]] });
+  });
+
+  it('a pane that gets another menu by a save has the one before as its previous screen, as on the board', () => {
+    expect(savedOver(withPrevious(sheetFrom('x Daily a'), 'c'), 'b').panes.map(({ previous }) => previous && textOf(previous))).toEqual(['a']);
+  });
+
+  it('saving another width or number of screens keeps the previous screens too', () => {
+    const two = withPrevious(sheetFrom('x Daily a+b'), 'c', 'd');
+    const previous = (sheet: Sheet) => sheet.panes.map(pane => pane.previous && textOf(pane.previous));
+    expect(previous(savedOver(two, 'a+b@30'))).toEqual(['c', 'd']);
+    expect(previous(savedOver(two, 'a'))).toEqual(['c']);
+  });
+
   it('a layout whose write was refused is in no later write of the Board', () => {
     const session = open({ saved: 'x Daily a', tabs: '' });
     const blocked = block('refuses');
