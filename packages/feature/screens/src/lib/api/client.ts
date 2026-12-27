@@ -1,5 +1,6 @@
 import { SESSION_ACTOR_HEADER } from '@ap/feature-shared';
 import { mintIdempotencyKey } from './idempotency';
+import { LazyApiParser } from './lazy-parser';
 import {
   ApiError,
   type ApiErrorEnvelope,
@@ -96,12 +97,6 @@ const MUTATION_METHODS = new Set(['POST', 'PATCH', 'DELETE']);
  */
 export type ApiParser<T> = ((data: unknown) => T) | { parse(data: unknown): T };
 
-/**
- * A parser in a file of its own (#4924), for reads only: {@link apiRequest} starts loading it with the request and gives out nothing
- * unparsed. A write takes its parser ready: a file that fails to load after the server committed would report a saved write as failed.
- */
-export type LazyApiParser<T> = { load(): Promise<ApiParser<T>> };
-
 /** Raw transport outcome before any success-payload typing is applied. */
 interface RawApiResponse {
   status: number;
@@ -128,9 +123,9 @@ async function sendRequest(
   method: string,
   path: string,
   opts: ApiClientOptions,
+  transport: Transport = mounted,
 ): Promise<RawApiResponse> {
   const upper = method.toUpperCase();
-  const transport = mounted;
   if (transport.isSessionOver()) {
     opts.signal?.throwIfAborted();
     throw new ApiError(401, { code: 'auth.session_invalid', message: 'The session of this page is over' });
@@ -294,6 +289,28 @@ function parseIssuesFrom(cause: unknown): ApiParseIssue[] {
   return out;
 }
 
+type LoadedParser<T> = { ok: true; parser: ApiParser<T> } | { ok: false; error: unknown };
+
+/** Never rejects: the request can fail first, and nobody reads the load then. */
+const settledLoad = <T>(source: LazyApiParser<T>): Promise<LoadedParser<T>> =>
+  source.load().then((parser) => ({ ok: true, parser }), (error: unknown) => ({ ok: false, error }));
+
+/** The wait of one caller: its abort ends it at once, while the file goes on loading for the others. */
+async function unlessAborted<T>(wait: Promise<T>, signal: AbortSignal | null | undefined): Promise<T> {
+  if (signal == null) return wait;
+  signal.throwIfAborted();
+  let stop!: () => void;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+  });
+  try {
+    return await Promise.race([wait, aborted]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 /**
  * GET/POST/... with REQUIRED runtime validation of the success payload.
  * Performs the same request, headers, and error-envelope handling as
@@ -324,20 +341,17 @@ export async function apiRequest<T>(
   opts: ApiClientOptions = {},
 ): Promise<ApiResponse<T>> {
   const transport = mounted;
-  const loading = 'load' in source ? source.load() : undefined;
-  // The request can fail first; the load's own failure is read below.
-  loading?.catch(() => undefined);
-  const raw = await sendRequest(method, path, opts);
+  const loading = source instanceof LazyApiParser ? settledLoad(source) : undefined;
+  const raw = await sendRequest(method, path, opts, transport);
   if (raw.notModified) return rawToResponse(raw, undefined as T);
 
   let parser = source as ApiParser<T>;
   if (loading !== undefined) {
-    // The wait for the file is part of the read: a generation replaced or a caller gone meanwhile ends as it does during the request.
-    const loaded = await loading.catch((error: unknown) => ({ error }));
-    opts.signal?.throwIfAborted();
+    // The wait for the file is part of the read: a caller gone or a generation replaced meanwhile ends as it does during the request.
+    const loaded = await unlessAborted(loading, opts.signal);
     if (transport.isSuperseded()) return new Promise<never>(() => {});
-    if ('error' in loaded) throw loaded.error;
-    parser = loaded;
+    if (!loaded.ok) throw loaded.error;
+    parser = loaded.parser;
   }
   const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
   const endpoint = endpointOf(method.toUpperCase(), path);
