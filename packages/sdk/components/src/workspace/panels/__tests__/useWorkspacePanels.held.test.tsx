@@ -122,6 +122,7 @@ it('keeps only what is confirmed when the person asks for it, and never says whi
   await last().answer(PART);
   expect(seen()).toEqual({ ...HIDDEN, problem: 'unconfirmed' });
   expect(table()?.confirmAction).toBe('keepConfirmed');
+  expect(reasons()).toEqual(['확인할 수 없는 설비를 유지하는 패널이 있어 저장할 수 없습니다. 패널에서 «확인된 설비만 유지»를 누르거나, 따라가기로 바꾸거나 패널을 닫으세요.']);
   expect(given).not.toContain('EQ-HELD');
   await act(async () => panels.keepConfirmed('table'));
   expect(views.state.modified).toBe(true);
@@ -136,6 +137,7 @@ it('offers no narrowing when nothing is confirmed, and following or closing the 
   await openView();
   await last().answer({});
   expect(table()).toMatchObject({ problem: 'unconfirmed', confirmAction: null });
+  expect(reasons()).toEqual(['확인할 수 없는 설비를 유지하는 패널이 있어 저장할 수 없습니다. 따라가기로 바꾸거나 패널을 닫으세요.']);
   await act(async () => panels.keepConfirmed('table'));
   expect(seen()).toEqual({ ...HIDDEN, problem: 'unconfirmed' });
   await act(async () => panels.follow('table'));

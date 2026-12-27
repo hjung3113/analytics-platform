@@ -16,6 +16,7 @@ import { PanelOptions, usePanelOptions, type PanelOption, type PanelOptionValues
 import { PanelWorkspace } from '../PanelWorkspace';
 import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
+import { PanelChecking } from './PanelChecking';
 import type { PanelRules, PanelSlotRules } from './model';
 import { readsPage, type OpenPanel } from './projection';
 import { useWorkspacePanels, type WorkspacePanels, type WorkspacePanelsStepOptions } from './useWorkspacePanels';
@@ -252,7 +253,7 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
       pin: pin ? { pinned: pin.pinned, onToggle: () => panels.pin(slot, !pin.pinned) } : undefined,
       onOpenSettings: declaredSettings && problem !== 'overflow' ? openSettings(slot) : undefined,
     };
-    const unable = (sentence: string, action?: ReactNode) => { const own = reason?.(panel, sentence); return own === undefined ? <PanelReason title={sentence} action={action} /> : own; };
+    const unable = (sentence: string, action?: ReactNode) => { const own = reason?.(panel, sentence); return own !== undefined ? own : problem === 'checking' ? <PanelChecking /> : <PanelReason title={sentence} action={action} />; };
     if (source.kind === 'chart') {
       const read = readChartPanel(charts && fields, instance, granted);
       const chartTitle = read.status === 'ok' ? read.title : asText(panel.panel ?? instance.id);

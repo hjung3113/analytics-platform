@@ -120,9 +120,9 @@ const INPUTS_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelInputsFull, 
 export const refusalReason = (refusal: PanelRefusal | null | undefined): Text | undefined => !refusal ? undefined
   : refusal === 'instances' ? LIMIT_REASON : refusal === 'inputs' ? INPUTS_REASON
     : refusal === 'cycle' ? COMPONENTS_MESSAGES.panelFilterCycle : refusal === 'notReady' ? COMPONENTS_MESSAGES.panelMissingSource : COMPONENTS_MESSAGES.panelConnectionInvalid;
-const heldReason = ({ problem, hidden }: NonNullable<PanelProjection['unconfirmed']>): Text => problem === 'checking' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedChecking
+const heldReason = ({ problem, hidden, keepable }: NonNullable<PanelProjection['unconfirmed']>): Text => problem === 'checking' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedChecking
   : hidden ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedHidden
-    : problem === 'unconfirmed' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedUnconfirmed : COMPONENTS_MESSAGES.workspacePanelSaveBlockedCheckFailed;
+    : keepable ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedKeepable : problem === 'unconfirmed' ? COMPONENTS_MESSAGES.workspacePanelSaveBlockedUnconfirmed : COMPONENTS_MESSAGES.workspacePanelSaveBlockedCheckFailed;
 const noFacts = () => ({ facts: undefined, status: {} });
 
 interface Held {

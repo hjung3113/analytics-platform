@@ -159,6 +159,8 @@ describe('DeclaredWorkspace held confirmation states', () => {
     expect(await screen.findByText(expectedSentence)).toBeTruthy();
     await user.click(screen.getByText('세부 표'));
     expect(bodyRender).not.toHaveBeenCalled();
+    // Waiting is no warning: it has no warning box, and it is busy as a panel that loads.
+    expect(screen.getByText(expectedSentence).closest('[role="status"]')?.getAttribute('aria-busy')).toBe(problem === 'checking' ? 'true' : null);
     assertNoSecretInDom(container);
 
     if (expectedButton) {
