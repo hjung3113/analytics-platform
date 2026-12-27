@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
+import { getInstanceByDom } from 'chart-engine';
 import { House } from 'lucide-react';
 import { AnalysisChart, column, declaredWorkspace, DeclaredWorkspace, LaneTimeline, PlatformDataTable, split, tabs, type PlatformColumn, type TimelineLane } from '@ap/components';
 import { groupId, spaceId } from '@ap/contracts';
@@ -158,29 +159,38 @@ async function drag(frames = 40) {
   for (let i = 0; i < frames; i++) { choose([a + i * 5000, b + i * 5000]); const now = await nextFrame(); gaps.push(now - last); last = now; }
   return spread(gaps);
 }
-// What the scatter last drew: the name of its interval, and the end of the last task that drew anything on it. From 3,000 points on, the
-// engine draws them in parts over many frames after the axis, so the axis alone does not say that it is done.
-const canvasProto = CanvasRenderingContext2D.prototype, { fillText, fill } = canvasProto, scatterNames = new Set<string>(), ofScatter = new WeakMap<HTMLCanvasElement | OffscreenCanvas, boolean>();
-let scatterAt = 0, noting = false;
-function noteScatter(canvas: HTMLCanvasElement) {
-  let own = ofScatter.get(canvas);
-  if (own === undefined) { own = canvas.closest('[data-panel="scatter"]') !== null; if (canvas.isConnected) ofScatter.set(canvas, own); }
-  if (own && !noting) { noting = true; queueMicrotask(() => { noting = false; scatterAt = performance.now(); }); }
-  return own;
-}
-canvasProto.fillText = function (value, ...place) { fillText.call(this, value, ...place); if (noteScatter(this.canvas)) scatterNames.add(value); };
-canvasProto.fill = function (...how: unknown[]) { Reflect.apply(fill, this, how); noteScatter(this.canvas); };
+// What the scatter last drew: the names on its axis, and when it had nothing left to draw. From 3,000 points on, the engine makes them in parts
+// over many frames after the axis, and its painter may take several frames for one part. The engine tells `rendered` after every part, and right
+// after it `finished` when no part, animation or later draw is left. A pause in drawing says neither: a late frame would pass for the end.
+const canvasProto = CanvasRenderingContext2D.prototype, { fillText } = canvasProto, scatterNames = new Set<string>();
+let engine: ReturnType<typeof getInstanceByDom>, made = false, painted = false, scatterAt = 0;
+canvasProto.fillText = function (value, ...place) {
+  fillText.call(this, value, ...place);
+  const dom = this.canvas.isConnected ? this.canvas.closest<HTMLElement>('[data-panel="scatter"] [_echarts_instance_]') : null;
+  if (!dom) return;
+  scatterNames.add(value);
+  const now = getInstanceByDom(dom);
+  if (!now || now === engine) return;
+  // A chart that was made anew has another engine. This is inside its first draw, before it tells anything.
+  engine = now; made = painted = false;
+  now.on('rendered', () => { made = false; });
+  now.on('finished', () => { made = true; scatterAt = performance.now(); });
+  const { painter } = now.getZr(), draw = painter._doPaintList;
+  painter._doPaintList = function (...list) { painted = draw.apply(this, list); scatterAt = performance.now(); return painted; };
+  // Nobody heard whether the draw this is in the middle of was whole, so ask for one more. The painter forgets a request made during a draw.
+  queueMicrotask(() => now.getZr().refresh());
+};
 const cells = (panel: string, id: number, row: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel="${panel}"] [data-shows="${id}"] [data-row-id]`)].filter(found => found.dataset.rowId === row).flatMap(found => [...found.children].map(cell => cell.textContent?.trim().replaceAll(',', '')));
 /** What the panels must show for an interval: its first bar and the first row's sum. Costs a pass over the bars, so it is made before a clock starts. */
 const expected = ({ id, range }: Interval) => { const sum = sumsIn(range)[0]!; return { id, first: String(within(range)[0]), row: sum.id, sum: String(sum.sec) }; };
-/** Resolves with the time at which both tables and the scatter show the interval, the scatter with its last point (it draws nothing more for 300 ms). `late`: they may have shown it before `since`. */
+/** Resolves with the time at which both tables and the scatter show the interval, the scatter with its last point. `late`: they may have shown it before `since`. */
 async function panelsShow(want: ReturnType<typeof expected>, since: number, { late = false, limit = 120_000 } = {}) {
   let tables = 0;
   const name = `${axisName(want.id)} (분)`;
   for (;;) {
-    const now = await nextFrame(), scatter = scatterNames.has(name) ? scatterAt : undefined;
+    const now = await nextFrame(), scatter = scatterNames.has(name) && made && painted ? scatterAt : undefined;
     tables ||= cells('list', want.id, want.first).length && cells('compare', want.id, want.row).includes(want.sum) ? now : 0;
-    if (tables && scatter !== undefined && (late || scatter >= since) && now - scatter > 300) return Math.max(tables, scatter);
+    if (tables && scatter !== undefined && (late || scatter >= since)) return Math.max(tables, scatter);
     if (now - since > limit) throw new Error(`the panels did not show the interval in ${limit} ms: tables ${tables > 0}, scatter drew ${[...scatterNames].join(' | ')}`);
   }
 }
