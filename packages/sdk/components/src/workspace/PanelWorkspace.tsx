@@ -8,7 +8,7 @@ import { useReadOnlyPreviewTabs, useTabDisplay, type TabDisplay } from '@ap/kern
 import { cn, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useIsTruncated } from '@ap/ui';
 import type { LucideIcon } from 'lucide-react';
 import type { DockChartCloseFocus } from '../dock/DockChartHead';
-import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabSoon } from '../dock/focusTab';
+import { focusGroupAfterLeave, focusRevealedTab, focusSoon, focusTabInPlace, focusTabSoon } from '../dock/focusTab';
 import { DockLayoutBase } from '../dock/DockLayout';
 import type { MoveEdit } from '../dock/dockMoveGeometry';
 import { RESIZE_END } from '../dock/panelGeometry';
@@ -39,6 +39,7 @@ import { readWorkspaceRecord, type PaneView } from './state/store';
 import { useWorkspacePreference } from './useWorkspacePreference';
 import { enterScope, type LayoutHandover } from './layoutHandover';
 import { applyCompactFronts, carryCompactFronts, compactFrontsOf, compactStateOf, nextCompactChosen, survivingCompactChosen, type CompactArrangement, type CompactEdit, type CompactFronts } from './compactEdit';
+import { WorkspacePrimaryStrip } from './WorkspacePrimaryStrip';
 import { projectFitDrop } from './fitDrop';
 import type { Command, Ctx, PanelWorkspaceLayout, Viewport, WorkspacePanelSplit, WorkspaceSpec } from './state/types';
 import { canMoveBelow, dockRoot, rowMinimumOf, rowPreferredOf, validPreferred, WORKSPACE_ID, WORKSPACE_PANEL_ID, NEW_ROW_HEIGHT } from '../dock/workspaceGeometry';
@@ -280,6 +281,12 @@ export type PanelWorkspaceProps = {
    * them all. A panel saved on an edge that is not enabled is in the hidden list and keeps that edge. Below 692px strips and floating are off.
    */
   edges?: PanelEdge[];
+  /**
+   * Stays under the page's sticky head once the group of the primary panel has scrolled away above, in Stack only and never while a panel is
+   * maximized. It covers `height` px and adds none to the page. The menu owns what it draws and the state of it, which must live above the
+   * workspace: the content is mounted only while the strip shows. `label` names the region.
+   */
+  primaryStrip?: { label: Text; height: number; render: () => ReactNode };
 };
 
 const DEFAULT_COMPACT_BELOW = 900;
@@ -400,7 +407,7 @@ type WorkspacePersistence = {
   storage: PanelWorkspaceStorage | undefined;
 };
 
-function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, primaryStrip, persistenceScope, persistenceHandover, keys, storage, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { primaryId: string; dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const tabDisplay = useTabDisplay<CompactFronts>(`compact-front:${persistKey}`);
   const densePage = useCompactPageDensity();
@@ -1161,15 +1168,19 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     };
   }
 
-  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome. The CSS variable is defined below the scroll container, so px it is.
+  const stripHeight = primaryStrip && primaryStrip.height > 0 ? primaryStrip.height : 0;
+  const focusPrimaryInPlace = useCallback(() => {
+    focusTabInPlace(() => root.current, () => [live.current.primaryId, live.current.maximizedId ?? live.current.primaryId]);
+  }, []);
+  // Page scroll padding (D8): the browser's own scrolling to a focused element stops under the sticky chrome and the declared strip. The CSS variable is defined below the scroll container, so px it is.
   useLayoutEffect(() => {
     const element = root.current;
     const container = element && stackActive ? scrollContainerOf(element) : null;
     if (!element || !container) return;
     const previous = container.style.scrollPaddingTop;
-    container.style.scrollPaddingTop = `${stickyChromeHeight(element.closest('[data-platform-page]'))}px`;
+    container.style.scrollPaddingTop = `${stickyChromeHeight(element.closest('[data-platform-page]')) + stripHeight}px`;
     return () => { container.style.scrollPaddingTop = previous; };
-  }, [stackActive, visible]);
+  }, [stackActive, visible, stripHeight]);
 
   // Maximize in stack mode (D7): the box is the visible height under the toolbar and above the bottom chips, and the workspace top goes under the sticky chrome; restoring returns the scroll position.
   const hasRows = rows !== undefined;
@@ -1394,7 +1405,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
         hiddenIds={hiddenListIds} peekId={activePeek?.panelId} edgeOf={edgeOf} />
       {hosted && actions !== undefined && <div data-workspace-actions className="flex items-center justify-end gap-2">{actions}</div>}
       {edgeSlot.host ? createPortal(topEdges, edgeSlot.host) : topEdges}
-      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1')}>
+      <div data-workspace-frame className={cn('flex min-w-0 flex-col', !rows && 'min-h-0 flex-1', stripHeight > 0 && 'relative')}>
         <div className={cn('grid min-w-0', hasRight ? 'grid-cols-[var(--workspace-free-start)_minmax(0,1fr)_var(--workspace-free-end)]' : 'grid-cols-[var(--workspace-free-start)_minmax(0,1fr)]', !rows && 'min-h-0 flex-1')}
           style={{ '--workspace-free-start': `${railPx('left')}px`, '--workspace-free-end': hasRight ? `${railPx('right')}px` : undefined } as CSSProperties}>
           {strip('left')}
@@ -1426,6 +1437,8 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
           </div>
           {strip('right')}
         </div>
+        {primaryStrip && stripHeight > 0 && stackActive && maximizedId === null && <WorkspacePrimaryStrip root={root} primaryId={primaryId}
+          label={tx(primaryStrip.label)} height={stripHeight} render={primaryStrip.render} onFocusLost={focusPrimaryInPlace} />}
       </div>
       {/* Never in the drill path row: that row is above the panels. */}
       {strip('bottom')}

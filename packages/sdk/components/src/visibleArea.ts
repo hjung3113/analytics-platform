@@ -61,32 +61,65 @@ export function useVisibleAreaHeight(ref: RefObject<HTMLElement | null>, active:
     if (!active || !element) return;
     const update = () => { const next = visibleAreaHeight(element); setHeight(previous => (previous === next || next <= 0 ? previous : next)); };
     update();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
-    const container = scrollContainerOf(element);
-    if (container) observer?.observe(container);
-    // The collapsed query row appears, disappears and resizes on its own (expand/collapse), so the chrome is read again on a mutation of the page.
-    const page = element.closest('[data-platform-page]');
-    let chrome: HTMLElement[] = [];
-    const rebind = () => {
-      const next = stickyChromeOf(page);
-      chrome.forEach(item => { if (!next.includes(item)) observer?.unobserve(item); });
-      next.forEach(item => { if (!chrome.includes(item)) observer?.observe(item); });
-      const changed = next.length !== chrome.length || next.some((item, index) => item !== chrome[index]);
-      chrome = next;
-      if (changed) update();
-    };
-    rebind();
-    const mutations = page && typeof MutationObserver !== 'undefined' ? new MutationObserver(rebind) : null;
-    if (page) mutations?.observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-query-bar-collapsed'] });
-    window.addEventListener('resize', update);
-    return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
+    return watchVisibleArea(element, update);
   }, [ref, active]);
   return height;
+}
+
+/** Calls `update` when the scroll container of `element`, the sticky chrome of its page or the window changes size. */
+export function watchVisibleArea(element: HTMLElement, update: () => void): () => void {
+  const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(update);
+  const container = scrollContainerOf(element);
+  if (container) observer?.observe(container);
+  // The collapsed query row appears, disappears and resizes on its own (expand/collapse), so the chrome is read again on a mutation of the page.
+  const page = element.closest('[data-platform-page]');
+  let chrome: HTMLElement[] = [];
+  const rebind = () => {
+    const next = stickyChromeOf(page);
+    chrome.forEach(item => { if (!next.includes(item)) observer?.unobserve(item); });
+    next.forEach(item => { if (!chrome.includes(item)) observer?.observe(item); });
+    const changed = next.length !== chrome.length || next.some((item, index) => item !== chrome[index]);
+    chrome = next;
+    if (changed) update();
+  };
+  rebind();
+  const mutations = page && typeof MutationObserver !== 'undefined' ? new MutationObserver(rebind) : null;
+  if (page) mutations?.observe(page, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-query-bar-collapsed'] });
+  window.addEventListener('resize', update);
+  return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
 }
 
 /** The chips a stacked workspace sticks to the bottom of the visible area (#4934), or `null` while it has none. */
 const stickyRowOf = (workspace: HTMLElement | null): HTMLElement | null =>
   workspace?.querySelector<HTMLElement>(':scope > [data-workspace-sticky-row]') ?? null;
+
+/** What a stacked workspace may show under the sticky chrome once its primary panel has scrolled away above (#4934). */
+type WorkspaceStrip = { height: number; primaryBottom: () => number | null };
+const strips = new WeakMap<Element, WorkspaceStrip>();
+
+/** Counts `strip` in what covers a target in `workspace` until the returned release. */
+export function claimWorkspaceStrip(workspace: HTMLElement, strip: WorkspaceStrip): () => void {
+  strips.set(workspace, strip);
+  return () => { if (strips.get(workspace) === strip) strips.delete(workspace); };
+}
+
+/**
+ * px covered at the top of `container` when `element`, whose top is at `top` now, is brought into view: the sticky `chrome` and, for a target at or
+ * below the bottom of a workspace's primary panel, the strip of that workspace, which shows by then. A target in the last px of the primary, as many as
+ * the strip is high, stops just where the strip does not show yet. Only for bringing things into view: no height reads the strip. Reads layout.
+ */
+export function coveredAbove(element: Element, container: HTMLElement | null, chrome: number, top: number): number {
+  const inside = element.closest('[data-workspace-primary-strip]')?.closest('[data-panel-workspace]');
+  let strip = 0;
+  for (let workspace = element.closest<HTMLElement>('[data-panel-workspace]'); workspace; workspace = workspace.parentElement?.closest<HTMLElement>('[data-panel-workspace]') ?? null) {
+    const declared = strips.get(workspace);
+    if (!declared || workspace === inside || scrollContainerOf(workspace) !== container) continue;
+    const bottom = declared.primaryBottom();
+    if (bottom === null) continue;
+    strip = Math.max(strip, top >= bottom ? declared.height : declared.height - (bottom - top) + 1);
+  }
+  return chrome + strip;
+}
 
 export type RowPlacement = { isCurrent: () => boolean; cancel: () => void };
 const rowPlacements = new WeakMap<HTMLElement, RowPlacement>();
@@ -119,7 +152,7 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
   const rectBottom = panel ? Math.min(own.bottom, panel.bottom) : own.bottom;
   if (rectBottom < rectTop) return;
   const box = container.getBoundingClientRect();
-  const top = box.top + stickyChromeHeight(page);
+  const top = box.top + coveredAbove(element, container, stickyChromeHeight(page), rectTop);
   const chips = stickyRowOf(workspaceRoot.closest<HTMLElement>('[data-panel-workspace]'));
   const bottom = box.top + container.clientHeight - (chips?.getBoundingClientRect().height ?? 0);
   // A target larger than the visible area that spans it already shows as much as it can: nearest means no scroll.
@@ -133,7 +166,7 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
  * The visible band of `container` (the document when `null`): below the sticky page chrome when it is the page's scroll container, above
  * `bottomInset`. Viewport coordinates.
  */
-function visibleBand(container: HTMLElement | null, chrome: number, bottomInset = 0): { top: number; bottom: number } {
+export function visibleBand(container: HTMLElement | null, chrome: number, bottomInset = 0): { top: number; bottom: number } {
   const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
   return { top: scrollportTop + chrome, bottom: scrollportTop + (container?.clientHeight ?? window.innerHeight) - bottomInset };
 }
@@ -210,7 +243,7 @@ function hiddenFocusDelta(container: HTMLElement, focused: HTMLElement): number 
   if (rect.height === 0 && rect.width === 0) return 0;
   const page = focused.closest<HTMLElement>('[data-platform-page]');
   const chrome = page && scrollContainerOf(page) === container && !stickyChromeOf(page).some(row => row.contains(focused)) ? stickyChromeHeight(page) : 0;
-  const band = visibleBand(container, chrome);
+  const band = visibleBand(container, coveredAbove(focused, container, chrome, rect.top));
   if (rect.bottom > band.top && rect.top < band.bottom) return 0;
   return nearestRevealDelta(rect, band);
 }
@@ -229,9 +262,10 @@ export function revealFocused(element: HTMLElement, options?: {
   const chrome = stickyChromeOf(page).some(row => row.contains(element)) ? 0 : stickyChromeHeight(page);
   for (let container = scrollContainerOf(element); ; container = scrollContainerOf(container)) {
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
-    const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
     const rect = getRect();
+    const covered = coveredAbove(element, container, container === pageContainer ? chrome : 0, rect.top);
+    const band = visibleBand(container, covered, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     let delta = nearestRevealDelta(rect, band);
     if (delta > 0 && options?.roundingRoom) delta = nearestRevealDelta({ top: rect.top, bottom: rect.bottom + options.roundingRoom }, band);
     if (delta !== 0) motionScroll(scroller, () => { scroller.scrollTop += delta; });
@@ -276,12 +310,13 @@ export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOM
   else if (before > 0 && after > 0) container.scrollLeft += Math.min(before, after);
 }
 
-/** Scrolls the workspace's scroll container so `element` sits directly under the sticky page chrome (a new row's header, the workspace top on maximize). Reads layout. */
+/** Scrolls the workspace's scroll container so `element` sits directly under the sticky page chrome and the strip that covers it there (a new row's header, the workspace top on maximize). Reads layout. */
 export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElement, ownsMotion?: () => boolean): (() => void) | undefined {
   const container = scrollContainerOf(workspaceRoot);
   if (!container) return;
-  const top = container.getBoundingClientRect().top + stickyChromeHeight(workspaceRoot.closest('[data-platform-page]'));
-  const next = container.scrollTop + element.getBoundingClientRect().top - top;
+  const own = element.getBoundingClientRect().top;
+  const top = container.getBoundingClientRect().top + coveredAbove(element, container, stickyChromeHeight(workspaceRoot.closest('[data-platform-page]')), own);
+  const next = container.scrollTop + own - top;
   if (ownsMotion) {
     return motionScroll(container, 'scrollTo', { top: next }, () => ownsMotion() && scrollContainerOf(workspaceRoot) === container);
   }

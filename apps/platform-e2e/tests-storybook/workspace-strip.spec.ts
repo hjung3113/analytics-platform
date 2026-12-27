@@ -1,0 +1,89 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from '../tests/origin-guard';
+import { evidence, settledBox } from '../tests/support';
+
+// #4934: the unit tests cover when the strip shows, presses and focus; this checks what only a browser lays out.
+const HEIGHT = 40;
+const port = (page: Page) => page.locator('[data-strip-port]');
+const strip = (page: Page) => page.getByRole('region', { name: '조회 구간' });
+const tab = (page: Page, id: string) => page.locator(`[role="tab"][data-tab-panel-id="${id}"]`);
+const scrollTo = async (page: Page, top: number) => {
+  // Two frames: the observer reports after the layout of the first one.
+  await port(page).evaluate((element, value) => new Promise<void>(resolve => {
+    element.scrollTop = value;
+    requestAnimationFrame(() => { requestAnimationFrame(() => { setTimeout(resolve, 0); }); });
+  }), top);
+};
+
+/** Everything in px from the top of the scroll port, read in one layout. */
+const read = (page: Page) => port(page).evaluate(element => {
+  const origin = element.getBoundingClientRect().top;
+  const box = (target: Element) => { const { top, bottom, height } = target.getBoundingClientRect(); return { top: top - origin, bottom: bottom - origin, height }; };
+  const group = (id: string) => box(element.querySelector(`[role="tab"][data-tab-panel-id="${id}"]`)!.closest('[data-dock-group]')!);
+  const shown = element.querySelector('[data-workspace-primary-strip]');
+  return {
+    scrollTop: element.scrollTop, cover: box(element.querySelector('[data-page-sticky-header]')!).height,
+    rows: ['util', 'alarms', 'cycle', 'output'].map(group), workspace: box(element.querySelector('[data-panel-workspace]')!), strip: shown && box(shown),
+  };
+});
+
+/** Opens the story and returns the scroll offset at which the strip first covers the last of the primary panel. */
+async function open(page: Page) {
+  await page.goto(`/iframe.html?id=${encodeURIComponent('페이지·작업-영역-panelworkspace--primary-strip')}&viewMode=story`);
+  await expect(page.locator('[data-panel-workspace][data-workspace-mode="stack"]')).toBeVisible();
+  await expect(tab(page, 'output')).toBeAttached();
+  await page.evaluate(() => document.fonts.ready);
+  await settledBox(tab(page, 'util'));
+  const start = await read(page);
+  return Math.ceil(start.scrollTop + start.rows[0]!.bottom - start.cover - HEIGHT);
+}
+
+test('crossing the edge 1px at a time moves nothing, and the strip never covers the next head as it appears', async ({ page }, testInfo) => {
+  const edge = await open(page);
+  const heights = (await read(page)).rows.map(row => row.height);
+  await evidence(page, testInfo, 'strip-before');
+  const offsets = [-3, -2, -1, 0, 1, 2, 3].map(step => edge + step);
+  for (const offset of [...offsets, ...[...offsets].reverse()]) {
+    await scrollTo(page, offset);
+    const now = await read(page);
+    expect(now.scrollTop, `offset ${offset}`).toBe(offset);
+    expect(now.rows.map(row => row.height), `rows at ${offset}`).toEqual(heights);
+    expect(now.strip !== null, `strip at ${offset}`).toBe(offset >= edge);
+    if (!now.strip) continue;
+    expect(Math.abs(now.strip.top - now.cover)).toBeLessThanOrEqual(0.5);
+    expect(now.strip.height).toBe(HEIGHT);
+    if (offset === edge) {
+      expect(now.rows[1]!.top).toBeGreaterThanOrEqual(now.strip.bottom);
+      await evidence(page, testInfo, 'strip-appears');
+    }
+  }
+});
+
+test('keyboard focus on the tab of a lower row leaves it uncovered', async ({ page }, testInfo) => {
+  await open(page);
+  const start = await read(page);
+  // The head of the third row is under the strip.
+  await scrollTo(page, Math.round(start.scrollTop + start.rows[2]!.top - start.cover - 4));
+  await expect(strip(page)).toBeVisible();
+  await tab(page, 'output').evaluate(element => { element.focus({ preventScroll: true }); });
+  for (let presses = 0; presses < 20 && !(await tab(page, 'cycle').evaluate(element => element === document.activeElement)); presses += 1) await page.keyboard.press('Shift+Tab');
+  await expect(tab(page, 'cycle')).toBeFocused();
+  const head = (await settledBox(tab(page, 'cycle')))!;
+  const cover = (await settledBox(strip(page)))!;
+  await evidence(page, testInfo, 'strip-keyboard-focus');
+  expect(head.y).toBeGreaterThanOrEqual(cover.y + cover.height - 1);
+});
+
+test('the strip leaves with the workspace and never hangs below it', async ({ page }, testInfo) => {
+  await open(page);
+  const start = await read(page);
+  const end = Math.round(start.scrollTop + start.workspace.bottom - start.cover);
+  for (const left of [HEIGHT + 20, HEIGHT, HEIGHT / 2, 1, -20]) {
+    await scrollTo(page, end - left);
+    const now = await read(page);
+    expect(now.scrollTop).toBe(end - left);
+    expect(now.strip).not.toBeNull();
+    expect(now.strip!.bottom, `${left}px of the workspace left`).toBeLessThanOrEqual(now.workspace.bottom + 0.5);
+    if (left === HEIGHT / 2) await evidence(page, testInfo, 'strip-leaves');
+  }
+});

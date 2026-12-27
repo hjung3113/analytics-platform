@@ -110,6 +110,8 @@ export type WorkspaceSettings<F extends OptionsRender = () => ReactNode> = {
   readonly mode?: WorkspaceMode;
   /** Edges a panel can be collapsed to. Default left and top. */
   readonly edges?: PanelWorkspaceProps['edges'];
+  /** What stays under the page head once the primary panel has scrolled away above, in Stack only. */
+  readonly strip?: PanelWorkspaceProps['primaryStrip'];
   /** Names this declaration among several on one `key`. An untouched layout follows a change of it or of `mode`; compiles to `defaultLayoutRevision`. */
   readonly form?: string;
   readonly reveal?: PanelWorkspaceProps['revealRequest'];
@@ -266,6 +268,7 @@ export function compileWorkspace(value: WorkspaceSettings & CheckedWorkspaceRole
       stackPreset,
       initialMode: value.mode,
       edges: value.edges,
+      primaryStrip: value.strip,
       defaultLayoutRevision: value.form === undefined ? undefined : `${value.form}:${value.mode ?? 'stack'}`,
       compactBelow: value.compact?.below,
       compactLayout: value.compact?.layout && compileTree(value.compact.layout, 'compact.layout', false),
