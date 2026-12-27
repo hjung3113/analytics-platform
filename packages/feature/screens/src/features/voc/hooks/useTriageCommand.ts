@@ -19,9 +19,8 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 import { ApiError } from '../../../lib/api/types';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import type { VocListItem } from '@ap/feature-shared';
-import { useIsFetching, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { runTriageCompensation } from '../lib/triage-compensation';
 import {
@@ -39,27 +38,19 @@ import {
   isTriageFullOutput,
 } from '../lib/triage-types';
 import { refreshInboxPagesAfterOwnershipChange } from '../lib/voc-list-pages-cache';
-import type { TriageQueueOutcome, WriteVersionSource } from './useTriageQueue';
+import type { TriageOwnWrites } from './useTriageOwnWrites';
 import { type CallToken, useUndoableMutation } from './useUndoableMutation';
 
 export interface UseTriageCommandArgs {
   voc: VocListItem;
-  serverReviewPostponedAt?: string | null;
-  knownVersions?: ReadonlyMap<string, string>;
-  getKnownVersion?: (vocId: string) => string | undefined;
-  onWriteVersion?: (
-    input: TriageInput,
-    updatedAt: string | undefined,
-    source: WriteVersionSource,
-  ) => void;
+  ownWrites: TriageOwnWrites;
   onConfirmSuccess?: ((voc: VocListItem) => void) | undefined;
   onProcessed?: ((delta: 1 | -1) => void) | undefined;
   onMutationFailure?: ((vocId: string) => void) | undefined;
-  onQueueOutcome?: ((input: TriageInput, outcome: TriageQueueOutcome) => void) | undefined;
-  onOptimisticRollback?: ((vocId: string, input?: TriageInput) => void) | undefined;
-  onOptimisticRestore?:
-    | ((vocId: string, input?: TriageInput, markVersion?: string) => void)
-    | undefined;
+  /** The server refused the command because the VOC is archived or gone. */
+  onArchived?: ((vocId: string) => void) | undefined;
+  onOptimisticRollback?: ((vocId: string) => void) | undefined;
+  onOptimisticRestore?: ((vocId: string) => void) | undefined;
   onDraftRollback?: ((input: TriageInput) => void) | undefined;
   onDraftDiscard?: ((input: TriageInput) => void) | undefined;
 }
@@ -67,24 +58,19 @@ export interface UseTriageCommandArgs {
 export interface UseTriageCommandResult {
   panelLocked: boolean;
   isSubmitting: boolean;
-  awaitingRefresh: boolean;
-  isAwaitingRefresh: (vocId: string, updatedAt: string) => boolean;
   commit: (input: TriageInput, onFailure?: () => void) => CallToken;
   undoLast: (token?: CallToken) => void;
 }
 
 export function useTriageCommand({
   voc,
-  serverReviewPostponedAt = null,
-  knownVersions,
-  getKnownVersion,
-  onWriteVersion,
+  ownWrites,
   onConfirmSuccess,
   onOptimisticRestore,
   onOptimisticRollback,
   onDraftRollback,
   onDraftDiscard,
-  onQueueOutcome,
+  onArchived,
   onMutationFailure,
   onProcessed,
 }: UseTriageCommandArgs): UseTriageCommandResult {
@@ -95,20 +81,6 @@ export function useTriageCommand({
   const failuresRef = React.useRef(new WeakMap<TriageInput, () => void>());
   const invalidateTriageLists = () => {
     void queryClient.invalidateQueries({ queryKey: ['vocs', 'triage'] });
-  };
-  const refetchVocDetailAfterWrite = (vocId: string, output: TriageOutput | null | undefined) => {
-    if (output && !isTriageFullOutput(output)) {
-      void queryClient.invalidateQueries({
-        queryKey: ['voc', vocId],
-        refetchType: 'active',
-      });
-      return;
-    }
-    void queryClient.invalidateQueries({
-      queryKey: ['voc', vocId],
-      exact: true,
-      refetchType: 'active',
-    });
   };
   const refreshInboxIfOwnerChanged = (
     input: TriageInput,
@@ -122,12 +94,6 @@ export function useTriageCommand({
 
   // Panel-level lock for idempotency_key_reuse (per spec §5.3 + PLAN-21 §307)
   const [panelLocked, setPanelLocked] = React.useState(false);
-
-  const getKnownVersionRef = React.useRef(getKnownVersion);
-  getKnownVersionRef.current = getKnownVersion;
-
-  const onWriteVersionRef = React.useRef(onWriteVersion);
-  onWriteVersionRef.current = onWriteVersion;
 
   // Stable ref so the hook callbacks always see the latest restore handler.
   // We deliberately do NOT keep a ref to voc.id here: VocTriageScreen
@@ -143,8 +109,8 @@ export function useTriageCommand({
   const onOptimisticRollbackRef = React.useRef(onOptimisticRollback);
   onOptimisticRollbackRef.current = onOptimisticRollback;
 
-  const onQueueOutcomeRef = React.useRef(onQueueOutcome);
-  onQueueOutcomeRef.current = onQueueOutcome;
+  const onArchivedRef = React.useRef(onArchived);
+  onArchivedRef.current = onArchived;
 
   const onOptimisticRestoreRef = React.useRef(onOptimisticRestore);
   onOptimisticRestoreRef.current = onOptimisticRestore;
@@ -159,16 +125,14 @@ export function useTriageCommand({
     mutate: undoableMutate,
     undoLast,
     state: mutationState,
-  } = useUndoableMutation<TriageInput, TriageOutput, TriageSnapshot & { input: TriageInput }>({
+  } = useUndoableMutation<TriageInput, TriageOutput, TriageSnapshot & { input: TriageInput; base: VocListItem }>({
     // No AbortSignal. An abort cannot un-send a forward PATCH the server may
     // already have committed (#857). The refetch and the compensating PATCH
     // are likewise not tied to the forward call's lifetime.
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
         const output = await patchVocTriage(input);
-        const answeredVersion =
-          output != null && isTriageFullOutput(output) ? output.updated_at : undefined;
-        onWriteVersionRef.current?.(input, answeredVersion, 'forward');
+        ownWrites.answer(input, output);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
@@ -181,18 +145,23 @@ export function useTriageCommand({
             onConfirmSuccess?.(voc);
           }
         }
-        refetchVocDetailAfterWrite(input.vocId, output);
+        if (output && !isTriageFullOutput(output)) {
+          void queryClient.invalidateQueries({
+            queryKey: ['voc', input.vocId],
+            refetchType: 'active',
+          });
+        }
         void invalidateRecovery(queryClient);
         invalidateNavCounts(queryClient);
         invalidateTriageLists();
         return output;
       } catch (err) {
         failuresRef.current.get(input)?.();
-        if (undoneRef.current.has(input)) {
-          onQueueOutcomeRef.current?.(input, 'late-failure');
-        }
+        ownWrites.end(input);
         if (err instanceof ApiError && err.code === 'conflict.stale_write') {
+          ownWrites.conflict(input.vocId, err.detail?.current_updated_at);
           invalidateTriageLists();
+          void queryClient.invalidateQueries({ queryKey: ['voc', input.vocId], exact: true });
         }
         throw err;
       } finally {
@@ -207,47 +176,36 @@ export function useTriageCommand({
     snapshot: (input: TriageInput) => ({
       ...buildTriageSnapshot(input, {
         triageState: voc.triage_state,
-        reviewPostponedAt: serverReviewPostponedAt,
+        reviewPostponedAt: voc.review_postponed_at,
         severity: voc.severity ?? null,
         ownerUserId: voc.owner_user_id ?? null,
         ownerTeamId: voc.owner_team_id ?? null,
         analyticsAreaId: voc.analytics_area_id ?? null,
       }),
       input,
+      base: voc,
     }),
     compensateFn: async (snapshot, output: TriageOutput | null) => {
+      ownWrites.begin(snapshot.input, snapshot.base, true);
       try {
-        let compensatedVersion: string | undefined;
-        await runTriageCompensation({
+        const compensated = await runTriageCompensation({
           queryClient,
           snapshot,
           output,
-          onCompensated: (compensatedOutput) => {
-            compensatedVersion =
-              compensatedOutput != null && isTriageFullOutput(compensatedOutput)
-                ? compensatedOutput.updated_at
-                : undefined;
-            onWriteVersionRef.current?.(snapshot.input, compensatedVersion, 'compensate');
-            refetchVocDetailAfterWrite(snapshot.vocId, compensatedOutput);
-          },
           restore: (vocId: string) => {
             refreshInboxIfOwnerChanged(snapshot.input, snapshot);
-            if (onQueueOutcomeRef.current) {
-              onOptimisticRestoreRef.current?.(vocId, snapshot.input, compensatedVersion);
-            } else {
-              onOptimisticRestoreRef.current?.(vocId);
-            }
-            onQueueOutcomeRef.current?.(snapshot.input, 'compensated');
+            onOptimisticRestoreRef.current?.(vocId);
             if (countedRef.current.delete(snapshot.input)) {
               onProcessedRef.current?.(-1);
             }
           },
         });
+        ownWrites.end(snapshot.input, compensated);
         void invalidateRecovery(queryClient);
         invalidateNavCounts(queryClient);
         invalidateTriageLists();
       } catch (err) {
-        onQueueOutcomeRef.current?.(snapshot.input, 'compensation-failure');
+        ownWrites.end(snapshot.input);
         invalidateTriageLists();
         // REV-4 case 1: the refetch-failure toast fires exactly once, here —
         // BEFORE the rethrow; onCompensateError sees the __refetchFailure tag
@@ -265,8 +223,9 @@ export function useTriageCommand({
     // later, only if the forward PATCH succeeds.
     onAbort: (input: TriageInput) => {
       undoneRef.current.add(input);
+      ownWrites.undo(input);
       onDraftDiscardRef.current?.(input);
-      onOptimisticRestoreRef.current?.(input.vocId, ...(onQueueOutcomeRef.current ? [input] : []));
+      onOptimisticRestoreRef.current?.(input.vocId);
       invalidateTriageLists();
     },
     // REV-4: surface a toast when compensateFn rejects. Two paths land here:
@@ -291,14 +250,11 @@ export function useTriageCommand({
       }
       if (decision.restore) {
         onDraftRollbackRef.current?.(input);
-        (onOptimisticRollbackRef.current ?? onOptimisticRestoreRef.current)?.(
-          input.vocId,
-          ...(onQueueOutcomeRef.current ? [input] : []),
-        );
+        (onOptimisticRollbackRef.current ?? onOptimisticRestoreRef.current)?.(input.vocId);
       }
       if (!decision.restore) {
         onDraftDiscardRef.current?.(input);
-        onQueueOutcomeRef.current?.(input, decision.lockPanel ? 'locked' : 'archived');
+        if (!decision.lockPanel) onArchivedRef.current?.(input.vocId);
         invalidateTriageLists();
       }
       if (decision.lockPanel) {
@@ -318,29 +274,9 @@ export function useTriageCommand({
     setPanelLocked(false);
   }
 
-  const detailFetching = useIsFetching({ queryKey: ['voc', voc.id], exact: true }) > 0;
-  const knownVersion = knownVersions?.get(voc.id);
-  const awaitingRefresh =
-    detailFetching &&
-    knownVersion !== undefined &&
-    isOlderUpdatedAt(voc.updated_at, knownVersion);
-  const isAwaitingRefresh = React.useCallback(
-    (vocId: string, updatedAt: string): boolean => {
-      const recorded = getKnownVersionRef.current?.(vocId);
-      return (
-        recorded !== undefined &&
-        isOlderUpdatedAt(updatedAt, recorded) &&
-        queryClient.isFetching({ queryKey: ['voc', vocId], exact: true }) > 0
-      );
-    },
-    [queryClient],
-  );
-
   return {
     panelLocked,
     isSubmitting: mutationState === 'pending',
-    awaitingRefresh,
-    isAwaitingRefresh,
     // commit returns the per-call token unchanged so the panel's toast can
     // bind its undo to THIS call only (REV-3 Cluster X). The hook does not
     // perform optimistic remove or own the UndoToast.

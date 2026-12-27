@@ -126,13 +126,12 @@ describe('TriagePanel — empty-body compensate (REV-3 반복 VOC Y)', () => {
       if (method === 'GET') {
         if (url.includes(`/vocs/${MOCK_VOC.id}`)) {
           vocDetailFetched += 1;
-          // Pre-PATCH reads carry ORIGINAL_UPDATED_AT; post-PATCH refetched
-          // envelopes carry the fresh REFETCHED_UPDATED_AT.
-          const afterFirstPatch = patchIfMatchHeaders.length >= 1;
+          // Refetched envelope carries the post-PATCH fresh updated_at.
+          // Envelope is flat per packages/feature/shared/src/vocs/detail.ts.
           return jsonResponse({
             ...MOCK_VOC,
-            triage_state: afterFirstPatch ? 'triaged' : 'untriaged',
-            updated_at: afterFirstPatch ? REFETCHED_UPDATED_AT : ORIGINAL_UPDATED_AT,
+            triage_state: 'triaged',
+            updated_at: REFETCHED_UPDATED_AT,
             description_rich_content: null,
             next_actions: [],
             next_reporter_states: { allowed: [], forbidden: {} },

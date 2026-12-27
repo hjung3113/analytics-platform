@@ -46,12 +46,7 @@ import {
 } from '../../../../lib/copy/voc-views';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
-import type {
-  PostponedMark,
-  TriageQueueOutcome,
-  WriteVersionSource,
-} from '../../hooks/useTriageQueue';
-import type { TriageInput } from '../../lib/triage-types';
+import type { TriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { ClusterSectionReadOnly } from './ClusterSectionReadOnly';
 import { OwnerPicker } from './OwnerPicker';
@@ -65,15 +60,7 @@ import { useTriagePanelController } from './useTriagePanelController';
 export interface TriagePanelProps {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
-  postponedMark?: PostponedMark | undefined;
-  serverReviewPostponedAt?: string | null;
-  knownVersions?: ReadonlyMap<string, string>;
-  getKnownVersion?: (vocId: string) => string | undefined;
-  onWriteVersion?: (
-    input: TriageInput,
-    updatedAt: string | undefined,
-    source: WriteVersionSource,
-  ) => void;
+  ownWrites?: TriageOwnWrites;
   /**
    * Called when a triage action is triggered. For non-mutation side-effects.
    */
@@ -92,8 +79,8 @@ export interface TriagePanelProps {
    * C3.2: Optimistic remove — called synchronously on confirm/finding/skip
    * so the queue filters this VOC out immediately.
    */
-  onOptimisticRemove?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticPostpone?: (vocId: string, input?: TriageInput) => void;
+  onOptimisticRemove?: (vocId: string) => void;
+  onOptimisticPostpone?: (vocId: string) => void;
   /** Called after a successful, non-undone confirm for a received VOC. */
   onConfirmSuccess?: (voc: VocListItem, dismissUndo: () => void) => void;
   /** Closes a matching Public Update editor before triage compensation starts. */
@@ -105,9 +92,9 @@ export interface TriagePanelProps {
    * the queue (stale_write, rate_limited, permission.denied paths).
    */
   onMutationFailure?: (vocId: string) => void;
-  onQueueOutcome?: (input: TriageInput, outcome: TriageQueueOutcome) => void;
-  onOptimisticRollback?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticRestore?: (vocId: string, input?: TriageInput, markVersion?: string) => void;
+  onArchived?: (vocId: string) => void;
+  onOptimisticRollback?: (vocId: string) => void;
+  onOptimisticRestore?: (vocId: string) => void;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -124,13 +111,9 @@ function buildTriageSections() {
 }
 
 export function TriagePanel({
-  voc,
+  voc: row,
   panelDrafts,
-  postponedMark,
-  serverReviewPostponedAt,
-  knownVersions,
-  getKnownVersion,
-  onWriteVersion,
+  ownWrites,
   onAct,
   onOptimisticRemove,
   onOptimisticPostpone,
@@ -139,12 +122,12 @@ export function TriagePanel({
   onProcessed,
   onOptimisticRestore,
   onOptimisticRollback,
-  onQueueOutcome,
+  onArchived,
   onMutationFailure,
 }: TriagePanelProps): React.ReactElement {
   const {
-    base,
-    effectiveReviewPostponedAt,
+    voc,
+    running,
     panelState,
     baseline,
     dispatch,
@@ -161,17 +144,12 @@ export function TriagePanel({
     stagedAreaName,
     panelLocked,
     isSubmitting,
-    awaitingRefresh,
     handleConfirmOrFinding,
     handleSkip,
   } = useTriagePanelController({
-    voc,
+    voc: row,
     ...(panelDrafts !== undefined ? { panelDrafts } : {}),
-    ...(postponedMark !== undefined ? { postponedMark } : {}),
-    ...(serverReviewPostponedAt !== undefined ? { serverReviewPostponedAt } : {}),
-    ...(knownVersions !== undefined ? { knownVersions } : {}),
-    ...(getKnownVersion !== undefined ? { getKnownVersion } : {}),
-    ...(onWriteVersion !== undefined ? { onWriteVersion } : {}),
+    ...(ownWrites !== undefined ? { ownWrites } : {}),
     ...(onAct !== undefined ? { onAct } : {}),
     ...(onOptimisticRemove !== undefined ? { onOptimisticRemove } : {}),
     ...(onOptimisticPostpone !== undefined ? { onOptimisticPostpone } : {}),
@@ -179,7 +157,7 @@ export function TriagePanel({
     ...(onUndoConfirm !== undefined ? { onUndoConfirm } : {}),
     ...(onProcessed !== undefined ? { onProcessed } : {}),
     ...(onMutationFailure !== undefined ? { onMutationFailure } : {}),
-    ...(onQueueOutcome !== undefined ? { onQueueOutcome } : {}),
+    ...(onArchived !== undefined ? { onArchived } : {}),
     ...(onOptimisticRollback !== undefined ? { onOptimisticRollback } : {}),
     ...(onOptimisticRestore !== undefined ? { onOptimisticRestore } : {}),
   });
@@ -204,25 +182,25 @@ export function TriagePanel({
     <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
       {/* Panel header */}
       <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
-        <span className="font-mono text-xs text-text-muted tabular-nums">{base.display_id}</span>
+        <span className="font-mono text-xs text-text-muted tabular-nums">{voc.display_id}</span>
         <div className="flex items-center gap-1">
-          <VocHeaderActions vocId={base.id} displayId={base.display_id} />
+          <VocHeaderActions vocId={voc.id} displayId={voc.display_id} />
           <DetailPanelFullscreenToggle />
         </div>
       </div>
 
       {/* Section nav — grouped per FO ADR-0051; no shared nav behavior changes. */}
-      <DetailPanelSectionNav key={base.id} sections={triageSections} scrollRef={scrollRef} />
+      <DetailPanelSectionNav key={voc.id} sections={triageSections} scrollRef={scrollRef} />
 
       {/* Scrollable body — V1b document rhythm (no dividers, typographic-only hierarchy) */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto pt-7 pr-6 pb-8 pl-6">
         {/* FO ADR-0051 intentionally groups the real description into Overview. */}
         <div className="mb-8" data-anchor="overview">
-          <PanelTitleBlock title={base.title} titleTabIndex={-1} inset="none" className="mb-2" />
+          <PanelTitleBlock title={voc.title} titleTabIndex={-1} inset="none" className="mb-2" />
           <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
-            <ReporterStatusBadge status={base.reporter_facing_status} />
+            <ReporterStatusBadge status={voc.reporter_facing_status} />
             <span aria-hidden="true">·</span>
-            <span><FeatureTimestamp at={base.created_at} notation="summary" /></span>
+            <span><FeatureTimestamp at={voc.created_at} notation="summary" /></span>
           </div>
           <div data-testid="triage-description-region">
             {vocDetailQuery.isLoading && !vocDetailQuery.data ? (
@@ -310,7 +288,7 @@ export function TriagePanel({
         </div>
 
         {/* Semantic recommendations remain separate from the same-MS peer count. */}
-        <ClusterSectionReadOnly vocId={base.id} similarCount={base.similar_count ?? 0} />
+        <ClusterSectionReadOnly vocId={voc.id} similarCount={voc.similar_count ?? 0} />
 
         {/* Compact changed-fields summary */}
         <div className="mb-0" data-anchor="summary">
@@ -322,8 +300,8 @@ export function TriagePanel({
             actorsPending={actorsPending}
             baselineAnalyticsAreaName={baselineAreaName}
             analyticsAreaName={stagedAreaName}
-            currentReporterStatus={base.reporter_facing_status}
-            triageState={base.triage_state}
+            currentReporterStatus={voc.reporter_facing_status}
+            triageState={voc.triage_state}
           />
         </div>
       </div>
@@ -331,14 +309,14 @@ export function TriagePanel({
       {/* Panel footer */}
       <TriageActions
         skipDisabledReason={
-          base.triage_state !== 'untriaged'
+          voc.triage_state !== 'untriaged'
             ? VOC_POSTPONE_INVALID_STATE_LABEL
-            : effectiveReviewPostponedAt != null
+            : voc.review_postponed_at != null
               ? VOC_ALREADY_POSTPONED_LABEL
               : undefined
         }
-        canConfirm={(dirty || base.triage_state !== 'triaged') && !panelLocked}
-        submitting={isSubmitting || awaitingRefresh}
+        canConfirm={(dirty || voc.triage_state !== 'triaged') && !panelLocked}
+        submitting={isSubmitting || running}
         onConfirm={() => {
           handleConfirmOrFinding('confirm');
         }}

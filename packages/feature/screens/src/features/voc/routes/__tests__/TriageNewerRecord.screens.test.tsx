@@ -871,7 +871,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     expect(postponeBtn.parentElement).not.toHaveAttribute('title');
   });
 
-  it('10a. C2: after postpone succeeds and while detail read is held, confirm waits while picks stay usable, then sends the new version', async () => {
+  it('10a. after postpone answers, confirm is enabled at once while picks stay usable and sends the answered version', async () => {
     const olderRow = listRow(VOC_1, '행 제목', {
       severity: 'high',
       owner_user_id: OWNER_A,
@@ -887,30 +887,27 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       review_postponed_at: null,
     });
 
-    let detailReads = 0;
-    const releaseDetailRead = deferred<undefined>();
+    const heldList = deferred<Response>();
+    let triageReads = 0;
     installTransport({
-      triage: () => json({ items: [olderRow], page: { has_more: false } }),
-      detail: () => {
-        detailReads += 1;
-        if (detailReads === 1) return json(newerDetail);
-        return releaseDetailRead.promise.then(() =>
-          json(
-            detailEnvelope(VOC_1, '최신 제목', {
-              severity: 'high',
-              owner_user_id: OWNER_B,
-              analytics_area_id: AREA_2,
-              updated_at: AT_3,
-              review_postponed_at: AT_3,
-            }),
-          ),
-        );
+      triage: () => {
+        triageReads += 1;
+        if (triageReads === 1) return json({ items: [olderRow], page: { has_more: false } });
+        return heldList.promise;
       },
+      detail: () => json(newerDetail),
       patch: (id, parsed) =>
         json(
           flatPatchEnvelope(id, '최신 제목', {
             updated_at: parsed.postpone_review ? AT_3 : AT_4,
             triage_state: parsed.postpone_review ? 'untriaged' : 'triaged',
+            severity: (parsed.severity as VocListItem['severity']) ?? 'high',
+            owner_user_id:
+              parsed.owner_user_id !== undefined ? (parsed.owner_user_id as string | null) : OWNER_B,
+            analytics_area_id:
+              parsed.analytics_area_id !== undefined
+                ? (parsed.analytics_area_id as string | null)
+                : AREA_2,
           }),
         ),
     });
@@ -921,26 +918,17 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
 
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    await waitFor(() => expect(detailReads).toBe(2));
 
     const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
     const findingBtn = within(panel).getByRole('button', { name: /Finding 만들기/ });
-    expect(confirmBtn).toBeDisabled();
-    expect(findingBtn).toBeDisabled();
-    fireEvent.click(confirmBtn);
-    expect(patchCalls).toHaveLength(1);
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    expect(findingBtn).toBeEnabled();
 
-    // Picks stay possible while waiting for the detail read.
+    // Picks stay usable and are sent with the answered version AT_3.
     const criticalBtn = within(panel).getByRole('button', { name: '심각' });
     expect(criticalBtn).toBeEnabled();
     fireEvent.click(criticalBtn);
     expect(criticalBtn).toHaveAttribute('aria-pressed', 'true');
-
-    // When the detail answers with the newer version, confirm becomes enabled and sends AT_3.
-    await act(async () => {
-      releaseDetailRead.resolve(undefined);
-    });
-    await waitFor(() => expect(confirmBtn).toBeEnabled());
 
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(patchCalls).toHaveLength(2));
@@ -953,7 +941,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     });
   });
 
-  it('10b. C2: after undo succeeds and while detail read is held, confirm waits, then sends the compensated version', async () => {
+  it('10b. after undo succeeds, confirm is enabled at once and sends the compensated version', async () => {
     const olderRow = listRow(VOC_1, '행 제목', {
       severity: 'high',
       owner_user_id: OWNER_A,
@@ -969,37 +957,16 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       review_postponed_at: null,
     });
 
-    let detailReads = 0;
-    const releaseDetailAfterUndo = deferred<undefined>();
+    const heldList = deferred<Response>();
+    let triageReads = 0;
     let patchCount = 0;
     installTransport({
-      triage: () => json({ items: [olderRow], page: { has_more: false } }),
-      detail: () => {
-        detailReads += 1;
-        if (detailReads === 1) return json(newerDetail);
-        if (detailReads === 2) {
-          return json(
-            detailEnvelope(VOC_1, '최신 제목', {
-              severity: 'high',
-              owner_user_id: OWNER_B,
-              analytics_area_id: AREA_2,
-              updated_at: AT_3,
-              review_postponed_at: AT_3,
-            }),
-          );
-        }
-        return releaseDetailAfterUndo.promise.then(() =>
-          json(
-            detailEnvelope(VOC_1, '최신 제목', {
-              severity: 'high',
-              owner_user_id: OWNER_B,
-              analytics_area_id: AREA_2,
-              updated_at: AT_4,
-              review_postponed_at: null,
-            }),
-          ),
-        );
+      triage: () => {
+        triageReads += 1;
+        if (triageReads === 1) return json({ items: [olderRow], page: { has_more: false } });
+        return heldList.promise;
       },
+      detail: () => json(newerDetail),
       patch: (id, parsed) => {
         patchCount += 1;
         const version = patchCount === 1 ? AT_3 : patchCount === 2 ? AT_4 : '2026-11-20T00:20:00.000Z';
@@ -1007,6 +974,9 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
           flatPatchEnvelope(id, '최신 제목', {
             updated_at: version,
             triage_state: parsed.triage_state === 'triaged' ? 'triaged' : 'untriaged',
+            severity: 'high',
+            owner_user_id: OWNER_B,
+            analytics_area_id: AREA_2,
           }),
         );
       },
@@ -1018,26 +988,16 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
 
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    await waitFor(() => expect(detailReads).toBe(2));
-    await waitFor(() => expect(client.isFetching({ queryKey: ['voc', VOC_1], exact: true })).toBe(0));
 
-    // Undo is never held; compensating PATCH returns AT_4 and starts detailReads === 3.
+    // Undo is never held; compensating PATCH returns AT_4 and confirm is ready at once.
     const undoNotice = [...notices].reverse().find((n) => n.action?.label === '실행 취소');
     expect(undoNotice).toBeDefined();
     await act(async () => {
       undoNotice?.action?.onAction();
     });
     await waitFor(() => expect(patchCalls).toHaveLength(2));
-    await waitFor(() => expect(detailReads).toBe(3));
 
     const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
-    expect(confirmBtn).toBeDisabled();
-    fireEvent.click(confirmBtn);
-    expect(patchCalls).toHaveLength(2);
-
-    await act(async () => {
-      releaseDetailAfterUndo.resolve(undefined);
-    });
     await waitFor(() => expect(confirmBtn).toBeEnabled());
 
     fireEvent.click(confirmBtn);
@@ -1045,7 +1005,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     expect(patchCalls[2]?.ifMatch).toBe(AT_4);
   });
 
-  it('10c. C2: when the detail read fails after a write, the panel is usable again', async () => {
+  it('10c. a failed or held read after a write does not block confirm or lose the answered version', async () => {
     const olderRow = listRow(VOC_1, '행 제목', {
       severity: 'high',
       updated_at: AT_1,
@@ -1057,16 +1017,27 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       review_postponed_at: null,
     });
 
+    let triageReads = 0;
     let detailReads = 0;
-    const heldDetailRead = deferred<Response>();
     installTransport({
-      triage: () => json({ items: [olderRow], page: { has_more: false } }),
+      triage: () => {
+        triageReads += 1;
+        if (triageReads === 1) return json({ items: [olderRow], page: { has_more: false } });
+        return json({ code: 'internal_error', message: 'boom' }, 500);
+      },
       detail: () => {
         detailReads += 1;
         if (detailReads === 1) return json(newerDetail);
-        if (detailReads === 2) return heldDetailRead.promise;
         return json({ code: 'internal_error', message: 'boom' }, 500);
       },
+      patch: (id, parsed) =>
+        json(
+          flatPatchEnvelope(id, '최신 제목', {
+            updated_at: parsed.postpone_review ? AT_3 : AT_4,
+            triage_state: parsed.postpone_review ? 'untriaged' : 'triaged',
+            severity: 'high',
+          }),
+        ),
     });
 
     mountTriage({ view: 'triage', tab: 'high', managedSystem: MS_A, selected: VOC_1 });
@@ -1075,16 +1046,12 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
 
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    await waitFor(() => expect(detailReads).toBe(2));
 
     const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
-    expect(confirmBtn).toBeDisabled();
-
-    await act(async () => {
-      heldDetailRead.resolve(json({ code: 'internal_error', message: 'boom' }, 500));
-    });
-    await waitFor(() => expect(client.isFetching({ queryKey: ['voc', VOC_1], exact: true })).toBe(0));
     await waitFor(() => expect(confirmBtn).toBeEnabled());
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
   });
 
   it('10d. C2: another VOC selected while the first VOC’s detail read is held is not held', async () => {
@@ -1247,7 +1214,12 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     const postponeBtn = within(panel).getByRole('button', { name: /보류/ });
     fireEvent.click(postponeBtn);
     await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await waitFor(() => expect(postponeBtn).toBeDisabled());
 
+    // A later detail re-read (such as on window focus) brings v3 not-postponed while the list is still held.
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
     await screen.findByText('최신 해제 제목 본문');
     await waitFor(() => expect(postponeBtn).toBeEnabled());
 
@@ -1257,208 +1229,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     expect(patchCalls[1]?.body).toEqual({ postpone_review: true });
   });
 
-  it('12. C1 ownership: answer of a first undone postpone does not give its version to a second unanswered postpone mark', async () => {
-    const rowV1 = listRow(VOC_1, '행 제목', {
-      severity: 'high',
-      updated_at: AT_1,
-      review_postponed_at: null,
-    });
-    const rowV2NotPostponed = listRow(VOC_1, '행 제목', {
-      severity: 'high',
-      updated_at: AT_2,
-      review_postponed_at: null,
-    });
-    const detailV1 = detailEnvelope(VOC_1, '행 제목', {
-      severity: 'high',
-      updated_at: AT_1,
-      review_postponed_at: null,
-    });
-    const detailV2NotPostponed = detailEnvelope(VOC_1, '행 제목 v2', {
-      severity: 'high',
-      updated_at: AT_2,
-      review_postponed_at: null,
-    });
-
-    const patch1 = deferred<Response>();
-    const patch2 = deferred<Response>();
-    let triageReads = 0;
-    let detailAtV2 = false;
-    let patchCount = 0;
-    installTransport({
-      triage: () => {
-        triageReads += 1;
-        if (triageReads === 1) return json({ items: [rowV1], page: { has_more: false } });
-        return json({ items: [detailAtV2 ? rowV2NotPostponed : rowV1], page: { has_more: false } });
-      },
-      detail: () => json(detailAtV2 ? detailV2NotPostponed : detailV1),
-      patch: (_id, body) => {
-        patchCount += 1;
-        if (patchCount === 1) return patch1.promise;
-        if (body.postpone_review === true) return patch2.promise;
-        return json({ code: 'conflict.stale_write', message: 'stale' }, 409);
-      },
-    });
-
-    mountTriage({ view: 'triage', tab: 'high', managedSystem: MS_A, selected: VOC_1 });
-    const panel = await screen.findByTestId('triage-panel-column');
-    await screen.findByText('행 제목 본문');
-
-    const postponeBtn = within(panel).getByRole('button', { name: /보류/ });
-    // First postpone (held).
-    fireEvent.click(postponeBtn);
-    await waitFor(() => expect(patchCalls).toHaveLength(1));
-
-    // Undo first postpone while in flight -> local null mark enables postpone again.
-    const undoNotice = [...notices].reverse().find((n) => n.action?.label === '실행 취소');
-    expect(undoNotice).toBeDefined();
-    await act(async () => {
-      undoNotice?.action?.onAction();
-    });
-    await waitFor(() => expect(postponeBtn).toBeEnabled());
-
-    // Second postpone (held, unanswered).
-    fireEvent.click(postponeBtn);
-    await waitFor(() => expect(patchCalls).toHaveLength(2));
-    expect(postponeBtn).toBeDisabled();
-
-    // First postpone answers at AT_2, and both list and detail settle at AT_2 with review_postponed_at: null.
-    detailAtV2 = true;
-    await act(async () => {
-      patch1.resolve(
-        json(flatPatchEnvelope(VOC_1, '행 제목', { updated_at: AT_2, triage_state: 'untriaged' })),
-      );
-    });
-    await screen.findByText('행 제목 v2 본문');
-    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
-
-    // Second mark has no version yet, so AT_2 must not end it.
-    expect(postponeBtn).toBeDisabled();
-    expect(postponeBtn.parentElement).toHaveAttribute('title', '이미 보류된 VOC입니다.');
-  });
-
-  it('13. C2: reverse-delivered answers keep the highest version so confirm waits for v3 and sends If-Match v3', async () => {
-    const rowV1 = listRow(VOC_1, '행 제목', {
-      severity: 'high',
-      owner_user_id: OWNER_A,
-      analytics_area_id: AREA_1,
-      updated_at: AT_1,
-      review_postponed_at: null,
-    });
-    const rowV2 = listRow(VOC_1, '행 제목', {
-      severity: 'high',
-      owner_user_id: OWNER_A,
-      analytics_area_id: AREA_1,
-      updated_at: AT_2,
-      review_postponed_at: AT_2,
-    });
-    const detailV1 = detailEnvelope(VOC_1, '행 제목', {
-      severity: 'high',
-      owner_user_id: OWNER_A,
-      analytics_area_id: AREA_1,
-      updated_at: AT_1,
-      review_postponed_at: null,
-    });
-    const detailV3 = detailEnvelope(VOC_1, '최신 v3 제목', {
-      severity: 'high',
-      owner_user_id: OWNER_A,
-      analytics_area_id: AREA_1,
-      updated_at: AT_3,
-      review_postponed_at: AT_3,
-    });
-
-    const patch1Reply = deferred<Response>();
-    const releaseDetailV3 = deferred<undefined>();
-    const heldListAfterPatch2 = deferred<Response>();
-    let triageReads = 0;
-    let detailReads = 0;
-    let patchCount = 0;
-
-    installTransport({
-      triage: () => {
-        triageReads += 1;
-        if (triageReads === 1) return json({ items: [rowV1], page: { has_more: false } });
-        if (triageReads === 2) return json({ items: [rowV2], page: { has_more: false } });
-        return heldListAfterPatch2.promise;
-      },
-      detail: () => {
-        detailReads += 1;
-        if (detailReads === 1) return json(detailV1);
-        return releaseDetailV3.promise.then(() => json(detailV3));
-      },
-      patch: (id, body) => {
-        patchCount += 1;
-        if (patchCount === 1) return patch1Reply.promise;
-        if (patchCount === 2) {
-          return json(
-            flatPatchEnvelope(id, '행 제목', { updated_at: AT_3, triage_state: 'untriaged' }),
-          );
-        }
-        if (body.postpone_review === false) {
-          return json({ code: 'conflict.stale_write', message: 'stale' }, 409);
-        }
-        return json(
-          flatPatchEnvelope(id, '최신 v3 제목', { updated_at: AT_4, triage_state: 'triaged' }),
-        );
-      },
-    });
-
-    mountTriage({ view: 'triage', tab: 'high', managedSystem: MS_A, selected: VOC_1 });
-    const panel = await screen.findByTestId('triage-panel-column');
-    await screen.findByText('행 제목 본문');
-
-    // 1. First postpone commits AT_2 on server, HTTP reply held.
-    fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
-    await waitFor(() => expect(patchCalls).toHaveLength(1));
-
-    // 2. Undo while in flight -> list refresh returns AT_2; local null mark enables second postpone.
-    const undoNotice = [...notices].reverse().find((n) => n.action?.label === '실행 취소');
-    expect(undoNotice).toBeDefined();
-    await act(async () => {
-      undoNotice?.action?.onAction();
-    });
-    await waitFor(() => expect(triageReads).toBe(2));
-    await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
-
-    // 3. Second postpone sends AT_2 and answers AT_3; detail refetch for AT_3 is held.
-    const postponeBtn = within(panel).getByRole('button', { name: /보류/ });
-    expect(postponeBtn).toBeEnabled();
-    fireEvent.click(postponeBtn);
-    await waitFor(() => expect(patchCalls).toHaveLength(2));
-    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
-    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
-
-    const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
-    expect(confirmBtn).toBeDisabled();
-
-    // 4. First postpone's AT_2 reply arrives late (reverse order) -> must NOT lower known version AT_3.
-    await act(async () => {
-      patch1Reply.resolve(
-        json(flatPatchEnvelope(VOC_1, '행 제목', { updated_at: AT_2, triage_state: 'untriaged' })),
-      );
-    });
-    // Wait for patch 1's compensation (which gets 409) to settle.
-    await waitFor(() => expect(patchCalls).toHaveLength(3));
-    expect(patchCalls[2]?.ifMatch).toBe(AT_2);
-    expect(patchCalls[2]?.body).toEqual({ postpone_review: false });
-
-    // Confirm must STILL wait for AT_3 while detail is held and base is AT_2.
-    expect(confirmBtn).toBeDisabled();
-    fireEvent.click(confirmBtn);
-    expect(patchCalls).toHaveLength(3);
-
-    // 5. Detail resolves with AT_3 -> confirm becomes enabled and sends If-Match: AT_3.
-    await act(async () => {
-      releaseDetailV3.resolve(undefined);
-    });
-    await screen.findByText('최신 v3 제목 본문');
-    await waitFor(() => expect(confirmBtn).toBeEnabled());
-
-    fireEvent.click(confirmBtn);
-    await waitFor(() => expect(patchCalls).toHaveLength(4));
-    expect(patchCalls[3]?.ifMatch).toBe(AT_3);
-  });
-
-  it('14. C2 remount: after postpone answers, switching to an empty tab and back before reads end keeps confirm waiting', async () => {
+  it('14. after postpone answers, switching to an empty tab and back while reads wait keeps confirm ready with the answered version', async () => {
     const rowV1 = listRow(VOC_1, '행 제목', {
       severity: 'high',
       updated_at: AT_1,
@@ -1468,17 +1239,10 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       severity: 'high',
       updated_at: AT_1,
       review_postponed_at: null,
-    });
-    const detailV3 = detailEnvelope(VOC_1, '최신 v3 제목', {
-      severity: 'high',
-      updated_at: AT_3,
-      review_postponed_at: AT_3,
     });
 
     let highReads = 0;
-    let detailReads = 0;
     const heldList = deferred<Response>();
-    const heldDetails: Array<ReturnType<typeof deferred<Response>>> = [];
     installTransport({
       triage: (url) => {
         const tab = url.searchParams.get('tab');
@@ -1487,18 +1251,13 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
         if (highReads === 1) return json({ items: [rowV1], page: { has_more: false } });
         return heldList.promise;
       },
-      detail: () => {
-        detailReads += 1;
-        if (detailReads === 1) return json(detailV1);
-        const d = deferred<Response>();
-        heldDetails.push(d);
-        return d.promise;
-      },
+      detail: () => json(detailV1),
       patch: (id, body) =>
         json(
           flatPatchEnvelope(id, '행 제목', {
             updated_at: body.postpone_review ? AT_3 : AT_4,
             triage_state: body.postpone_review ? 'untriaged' : 'triaged',
+            severity: 'high',
           }),
         ),
     });
@@ -1514,27 +1273,19 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     fireEvent.mouseDown(screen.getByRole('tab', { name: /미배정/ }));
     await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
 
-    // Switch back to high tab before reads end -> remounts TriagePanel with cached AT_1 row.
+    // Switch back to high tab while reads wait -> remounts TriagePanel with cached AT_1 row,
+    // yet confirm is enabled at once and sends AT_3 from the own saved record.
     fireEvent.mouseDown(screen.getByRole('tab', { name: /높음/ }));
     const remountedPanel = await screen.findByTestId('triage-panel-column');
     const confirmBtn = within(remountedPanel).getByRole('button', { name: /확정/ });
-    expect(confirmBtn).toBeDisabled();
-    fireEvent.click(confirmBtn);
-    expect(patchCalls).toHaveLength(1);
-
-    // Resolving the active detail read with AT_3 enables confirm and sends AT_3.
-    await act(async () => {
-      for (const d of heldDetails) d.resolve(json(detailV3));
-    });
-    await screen.findByText('최신 v3 제목 본문');
-    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    expect(confirmBtn).toBeEnabled();
 
     fireEvent.click(confirmBtn);
     await waitFor(() => expect(patchCalls).toHaveLength(2));
     expect(patchCalls[1]?.ifMatch).toBe(AT_3);
   });
 
-  it('15a. C5: a held cursor page does not block actions once the VOC detail read finishes', async () => {
+  it('15a. a held cursor page does not block actions once postpone answers', async () => {
     const rowV1 = listRow(VOC_1, '첫 페이지 VOC', {
       severity: 'high',
       updated_at: AT_1,
@@ -1547,7 +1298,6 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     });
 
     let firstPageReads = 0;
-    let detailReads = 0;
     const heldCursorPage = deferred<Response>();
     installTransport({
       triage: (url) => {
@@ -1561,15 +1311,13 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
         }
         return json({ code: 'internal_error', message: 'fail' }, 500);
       },
-      detail: () => {
-        detailReads += 1;
-        return json(detailV1);
-      },
+      detail: () => json(detailV1),
       patch: (id, body) =>
         json(
           flatPatchEnvelope(id, '첫 페이지 VOC', {
             updated_at: body.postpone_review ? AT_3 : AT_4,
             triage_state: body.postpone_review ? 'untriaged' : 'triaged',
+            severity: 'high',
           }),
         ),
     });
@@ -1582,19 +1330,21 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     fireEvent.click(screen.getByRole('button', { name: '더 보기' }));
     await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBeGreaterThan(0));
 
-    // Postpone -> PATCH answers AT_3; detail read runs and finishes (still AT_1), while cursor page is still held.
+    // Postpone answers AT_3 while cursor page is still held -> Confirm and Finding stay usable.
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    await waitFor(() => expect(detailReads).toBeGreaterThanOrEqual(2));
-    await waitFor(() => expect(client.isFetching({ queryKey: ['voc', VOC_1], exact: true })).toBe(0));
 
-    // Cursor page is still fetching, yet Confirm and Finding are usable.
     expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBeGreaterThan(0);
-    expect(within(panel).getByRole('button', { name: /확정/ })).toBeEnabled();
+    const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
     expect(within(panel).getByRole('button', { name: /Finding 만들기/ })).toBeEnabled();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
   });
 
-  it('15b. C5: when the VOC detail read fails after its retries, actions become usable', async () => {
+  it('15b. a failed detail read after postpone does not block actions or lose the answered version', async () => {
     const rowV1 = listRow(VOC_1, '행 제목', {
       severity: 'high',
       updated_at: AT_1,
@@ -1609,7 +1359,6 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     let triageReads = 0;
     let detailReads = 0;
     const heldList = deferred<Response>();
-    const heldDetail = deferred<Response>();
     installTransport({
       triage: () => {
         triageReads += 1;
@@ -1619,11 +1368,16 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       detail: () => {
         detailReads += 1;
         if (detailReads === 1) return json(detailV1);
-        if (detailReads === 2) return heldDetail.promise;
         return json({ code: 'internal_error', message: 'boom' }, 500);
       },
-      patch: (id) =>
-        json(flatPatchEnvelope(id, '행 제목', { updated_at: AT_3, triage_state: 'untriaged' })),
+      patch: (id, body) =>
+        json(
+          flatPatchEnvelope(id, '행 제목', {
+            updated_at: body.postpone_review ? AT_3 : AT_4,
+            triage_state: body.postpone_review ? 'untriaged' : 'triaged',
+            severity: 'high',
+          }),
+        ),
     });
 
     mountTriage({ view: 'triage', tab: 'high', managedSystem: MS_A, selected: VOC_1 });
@@ -1632,20 +1386,21 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
 
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
-    await waitFor(() => expect(detailReads).toBe(2));
 
-    const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
-    expect(confirmBtn).toBeDisabled();
-
+    // Even if a detail re-read fails with 500, Confirm and Finding stay usable and send AT_3.
     await act(async () => {
-      heldDetail.resolve(json({ code: 'internal_error', message: 'boom' }, 500));
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true }).catch(() => undefined);
     });
-    await waitFor(() => expect(client.isFetching({ queryKey: ['voc', VOC_1], exact: true })).toBe(0));
+    const confirmBtn = within(panel).getByRole('button', { name: /확정/ });
     await waitFor(() => expect(confirmBtn).toBeEnabled());
     expect(within(panel).getByRole('button', { name: /Finding 만들기/ })).toBeEnabled();
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
   });
 
-  it('16. C6: retained-row undo after confirm sends no restore_review_postponed_at when server value was null', async () => {
+  it('16. retained-row undo after confirm restores the answered postponement timestamp, never a client clock mark', async () => {
     const row1 = listRow(VOC_1, '원래 VOC', {
       severity: 'high',
       owner_user_id: OWNER_A,
@@ -1668,7 +1423,6 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
       review_postponed_at: null,
     });
 
-    const heldPostpone = deferred<Response>();
     const heldDetailOnReturn = deferred<Response>();
     let returnFromEmpty = false;
     let replaceHighList = false;
@@ -1687,11 +1441,24 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
         return json(detail1);
       },
       patch: (id, body) => {
-        if (body.postpone_review === true) return heldPostpone.promise;
+        if (body.postpone_review === true) {
+          return json(
+            flatPatchEnvelope(id, '원래 VOC', {
+              updated_at: AT_2,
+              triage_state: 'untriaged',
+              severity: 'high',
+              owner_user_id: OWNER_A,
+              analytics_area_id: AREA_1,
+            }),
+          );
+        }
         return json(
           flatPatchEnvelope(id, '원래 VOC', {
-            updated_at: body.triage_state === 'triaged' ? AT_2 : AT_3,
+            updated_at: body.triage_state === 'triaged' ? AT_3 : AT_4,
             triage_state: body.triage_state === 'triaged' ? 'triaged' : 'untriaged',
+            severity: 'high',
+            owner_user_id: OWNER_A,
+            analytics_area_id: AREA_1,
           }),
         );
       },
@@ -1701,7 +1468,7 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     const panel = await screen.findByTestId('triage-panel-column');
     await screen.findByText('원래 VOC 본문');
 
-    // Hold forward postpone so server stays unpostponed while route keeps the local postpone mark.
+    // Postpone answers AT_2 so the own saved record carries review_postponed_at: AT_2.
     fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(1));
 
@@ -1726,9 +1493,10 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     expect(within(remountedPanel).getByText('원래 VOC')).toBeInTheDocument();
     expect(within(remountedPanel).getByRole('button', { name: /보류/ })).toBeDisabled();
 
-    // Confirm on the retained row, then Undo -> undo body must have no restore_review_postponed_at.
+    // Confirm on the retained row (sends AT_2), then Undo -> restores exact server timestamp AT_2.
     fireEvent.click(within(remountedPanel).getByRole('button', { name: /확정/ }));
     await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
     expect(patchCalls[1]?.body.triage_state).toBe('triaged');
 
     const undoNotice = [...notices].reverse().find((n) => n.action?.label === '실행 취소');
@@ -1738,6 +1506,372 @@ describe('triage panel follows the newer of the queue row and the detail (#4888)
     });
     await waitFor(() => expect(patchCalls).toHaveLength(3));
     expect(patchCalls[2]?.body.triage_state).toBe('untriaged');
-    expect(patchCalls[2]?.body).not.toHaveProperty('restore_review_postponed_at');
+    expect(patchCalls[2]?.body.restore_review_postponed_at).toBe(AT_2);
+  });
+});
+
+describe('triage screen follows its own saved record and holds a running command (#4888)', () => {
+  let setSearchParams: (s: Record<string, string>) => void;
+
+  function mountNav(initial: Record<string, string>) {
+    function Harness() {
+      const [search, set] = React.useState<Record<string, string>>(initial);
+      setSearchParams = set;
+      const host: HostSeam = {
+        canLink: () => true,
+        Link: ({ to, children, ...rest }) => (
+          <a href={to} {...rest}>
+            {children}
+          </a>
+        ),
+        useSearch: () => search,
+        useNavigate: () => (to) =>
+          set(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
+        useHere: () => `/vocs?${new URLSearchParams(search).toString()}`,
+        useTitle: () => undefined,
+        notify: (n) => {
+          notices.push(n);
+          return `notice-${notices.length}`;
+        },
+        dismiss: () => undefined,
+        notifyError: vi.fn(),
+        notifySuccess: vi.fn(),
+      };
+      return (
+        <FeatureScreenRoot client={client} host={host}>
+          <TriageScreen />
+        </FeatureScreenRoot>
+      );
+    }
+    return render(<Harness />);
+  }
+
+  const HIGH = { view: 'triage', tab: 'high', managedSystem: MS_A, selected: VOC_1 };
+  const T0 = '원래 VOC';
+  const v = (at: string, o: Partial<VocListItem> = {}) =>
+    listRow(VOC_1, T0, { severity: 'high', updated_at: at, ...o });
+  const list = (...items: VocListItem[]) => json({ items, page: { has_more: false } });
+  const ans = (at: string, triage_state: VocListItem['triage_state']) =>
+    json(flatPatchEnvelope(VOC_1, T0, { updated_at: at, triage_state, severity: 'high' }));
+  const btn = (re: RegExp) =>
+    within(screen.getByTestId('triage-panel-column')).getByRole('button', { name: re });
+  const undo = () =>
+    act(async () => {
+      [...notices].reverse().find((n) => n.action?.label === '실행 취소')?.action?.onAction();
+    });
+  const never = () => new Promise<Response>(() => undefined);
+  const quiet = () =>
+    act(async () => {
+      await new Promise((r) => setTimeout(r, 60));
+    });
+  const row = () => screen.getByRole('button', { name: /VOC-101/ });
+  const fast = { timeout: 1500 };
+
+  it('P1. after postpone is answered, confirm is ready at once and sends the newest saved version even if reads fail or wait', async () => {
+    let lists = 0;
+    let details = 0;
+    installTransport({
+      triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
+      detail: () =>
+        ++details === 1
+          ? json(detailEnvelope(VOC_1, T0, v(AT_1)))
+          : json({ code: 'internal', message: 'x' }, 500),
+      patch: (_id, b) => (b.postpone_review ? ans(AT_2, 'untriaged') : ans(AT_3, 'triaged')),
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    expect(btn(/보류/)).toBeDisabled();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
+  });
+
+  it('P2. while postpone undo is in flight, no new command leaves for that VOC, and after undo completes the next confirm sends the restored version', async () => {
+    const first = deferred<Response>();
+    const comp = deferred<Response>();
+    let lists = 0;
+    let committed = false;
+    installTransport({
+      triage: () =>
+        ++lists === 1
+          ? list(v(AT_1))
+          : committed
+            ? list(v(AT_2, { review_postponed_at: AT_2 }))
+            : list(v(AT_1)),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: (_id, b) =>
+        b.postpone_review === true
+          ? first.promise
+          : b.postpone_review === false
+            ? comp.promise
+            : ans(AT_4, 'triaged'),
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await undo();
+    expect(within(row()).queryByText('보류')).toBeNull();
+    fireEvent.click(btn(/확정/));
+    await quiet();
+    expect(patchCalls).toHaveLength(1);
+    committed = true;
+    await act(async () => first.resolve(ans(AT_2, 'untriaged')));
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    await quiet();
+    expect(within(row()).queryByText('보류')).toBeNull();
+    fireEvent.click(btn(/확정/));
+    await quiet();
+    expect(patchCalls).toHaveLength(2);
+    await act(async () => comp.resolve(ans(AT_3, 'untriaged')));
+    await waitFor(() => expect(btn(/확정/)).toBeEnabled(), fast);
+    expect(btn(/보류/)).toBeEnabled();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(3));
+    expect(patchCalls[2]?.ifMatch).toBe(AT_3);
+  });
+
+  it('P3. when postpone undo is refused, the VOC stays postponed and the next confirm sends the postponed version', async () => {
+    let lists = 0;
+    const first = deferred<Response>();
+    installTransport({
+      triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: (_id, b) =>
+        b.postpone_review === true
+          ? first.promise
+          : b.postpone_review === false
+            ? json({ code: 'permission.denied', message: 'x' }, 403)
+            : ans(AT_4, 'triaged'),
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await undo();
+    await act(async () => first.resolve(ans(AT_2, 'untriaged')));
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    await quiet();
+    expect(within(row()).getByText('보류')).toBeInTheDocument();
+    expect(btn(/보류/)).toBeDisabled();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(3), fast);
+    expect(patchCalls[2]?.ifMatch).toBe(AT_2);
+  });
+
+  it('P4. undoing a confirm that followed an own postpone restores the answered postponement timestamp', async () => {
+    let lists = 0;
+    installTransport({
+      triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: (_id, b) =>
+        b.postpone_review
+          ? ans(AT_2, 'untriaged')
+          : b.triage_state === 'triaged'
+            ? ans(AT_3, 'triaged')
+            : ans(AT_4, 'untriaged'),
+    });
+    mountNav({ view: 'triage', tab: 'high', managedSystem: MS_A });
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    await quiet();
+    await undo();
+    await waitFor(() => expect(patchCalls).toHaveLength(3));
+    expect(patchCalls[2]?.body.restore_review_postponed_at).toBe(AT_2);
+    await quiet();
+    expect(within(row()).getByText('보류')).toBeInTheDocument();
+  });
+
+  it('P5. a stale-write conflict naming an older current version clears the own saved record so the next confirm follows the server version', async () => {
+    let server = v(AT_1);
+    let n = 0;
+    installTransport({
+      triage: () => list(server),
+      detail: () => json(detailEnvelope(VOC_1, T0, server)),
+      patch: (_id, _b, ifMatch) => {
+        n += 1;
+        if (n === 1) {
+          server = v(AT_2, { review_postponed_at: AT_3 });
+          return ans(AT_3, 'untriaged');
+        }
+        return ifMatch === server.updated_at
+          ? ans(AT_4, 'triaged')
+          : json(
+              {
+                code: 'conflict.stale_write',
+                message: 'stale',
+                detail: { current_updated_at: server.updated_at },
+              },
+              409,
+            );
+      },
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
+    await quiet();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(3), fast);
+    expect(patchCalls[2]?.ifMatch).toBe(AT_2);
+  });
+
+  it('P6. switching to another Managed System and back while reads wait keeps the own saved version for confirm', async () => {
+    let lists = 0;
+    const OTHER = '10000000-0000-4000-8000-000000000002';
+    installTransport({
+      triage: (u) =>
+        u.searchParams.get('managed_system_id') === OTHER
+          ? list()
+          : ++lists === 1
+            ? list(v(AT_1))
+            : never(),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: (_id, b) => (b.postpone_review ? ans(AT_2, 'untriaged') : ans(AT_3, 'triaged')),
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    act(() => setSearchParams({ view: 'triage', tab: 'high', managedSystem: OTHER }));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+    act(() => setSearchParams(HIGH));
+    await screen.findByTestId('triage-panel-column');
+    expect(btn(/보류/)).toBeDisabled();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
+  });
+
+  it('P7. an unanswered postpone keeps the VOC held across an older list read and a remounted panel until its answer arrives', async () => {
+    const OTHER = '10000000-0000-4000-8000-000000000002';
+    const first = deferred<Response>();
+    installTransport({
+      triage: (u) => (u.searchParams.get('managed_system_id') === OTHER ? list() : list(v(AT_1))),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: () => first.promise,
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    act(() => setSearchParams({ view: 'triage', tab: 'high', managedSystem: OTHER }));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+    act(() => setSearchParams(HIGH));
+    await screen.findByTestId('triage-panel-column');
+    await quiet();
+    fireEvent.click(btn(/보류/));
+    fireEvent.click(btn(/확정/));
+    await quiet();
+    expect(patchCalls).toHaveLength(1);
+    await act(async () => first.resolve(ans(AT_2, 'untriaged')));
+    await waitFor(() => expect(btn(/확정/)).toBeEnabled(), fast);
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
+  });
+
+  it('P8. a newer saved change from another operator wins as soon as any read brings it', async () => {
+    let server = v(AT_1);
+    installTransport({
+      triage: () => list(server),
+      detail: () => json(detailEnvelope(VOC_1, T0, server)),
+      patch: (_id, b) => {
+        if (b.postpone_review) {
+          server = v(AT_3, { severity: 'critical' });
+          return ans(AT_2, 'untriaged');
+        }
+        return ans(AT_4, 'triaged');
+      },
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    expect(btn(/심각/)).toHaveAttribute('aria-pressed', 'true');
+    expect(btn(/보류/)).toBeEnabled();
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_3);
+  });
+
+  it('P9. when detail access is refused while postpone is in flight, the late answer is not shown if the VOC returns', async () => {
+    const first = deferred<Response>();
+    let refused = false;
+    let reopened = false;
+    installTransport({
+      triage: () => (refused && !reopened ? list() : list(v(AT_1))),
+      detail: () =>
+        refused && !reopened
+          ? json({ code: 'permission.denied', message: 'x' }, 403)
+          : json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: () => first.promise,
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    refused = true;
+    await act(async () => {
+      await client
+        .refetchQueries({ queryKey: ['voc', VOC_1], exact: true })
+        .catch(() => undefined);
+    });
+    await act(async () => first.resolve(ans(AT_2, 'untriaged')));
+    await quiet();
+    reopened = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'] });
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+    await screen.findByTestId('triage-panel-column');
+    await waitFor(() => expect(btn(/보류/)).toBeEnabled(), fast);
+    expect(within(row()).queryByText('보류')).toBeNull();
+  });
+
+  it('P10. switching to an unavailable Managed System and back keeps cached rows aligned with the own saved record', async () => {
+    const OTHER = '10000000-0000-4000-8000-000000000002';
+    let lists = 0;
+    installTransport({
+      triage: () => (++lists === 1 ? list(v(AT_1)) : never()),
+      detail: () => json(detailEnvelope(VOC_1, T0, v(AT_1))),
+      patch: (_id, b) => (b.postpone_review ? ans(AT_2, 'untriaged') : ans(AT_3, 'triaged')),
+    });
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/me/permissions/check') &&
+        (String(input) + String(init?.body ?? '')).includes(OTHER)
+          ? Promise.resolve(json({ state: 'blocked_non_requestable', decision: { allow: false } }))
+          : base(input, init),
+      ),
+    );
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1));
+    await quiet();
+    act(() => setSearchParams({ view: 'triage', tab: 'high', managedSystem: OTHER }));
+    await waitFor(() => expect(screen.queryByRole('tablist')).toBeNull());
+    await quiet();
+    act(() => setSearchParams(HIGH));
+    await screen.findByTestId('triage-panel-column');
+    fireEvent.click(btn(/확정/));
+    await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+    expect(patchCalls[1]?.ifMatch).toBe(AT_2);
   });
 });

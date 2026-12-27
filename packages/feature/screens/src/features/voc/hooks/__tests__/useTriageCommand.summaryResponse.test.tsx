@@ -1,3 +1,4 @@
+import { useTriageOwnWrites } from '../useTriageOwnWrites';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { noticeMessages, registerNoticeHost } from '../../../../test/notice-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -135,7 +136,10 @@ describe('useTriageCommand with a summary response (#1187)', () => {
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     let callToken: ReturnType<typeof result.current.commit>;
     act(() => {
@@ -170,21 +174,20 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     expect(vocDetailEnvelopeSchema.safeParse(refetchedCacheValue).success).toBe(false);
   });
 
-  it('refetches the active detail query (exact) after a full PATCH response', async () => {
+  it('keeps the fresh detail cache without refetching after a full PATCH response', async () => {
     let detailReads = 0;
-    const updatedDetail = {
-      ...FULL_VOC,
-      triage_state: 'triaged' as const,
-      updated_at: '2026-05-01T00:01:00.000Z',
-    };
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe(`/vocs/${VOC_ID}`);
       if (init?.method === 'PATCH') {
-        return jsonResponse(updatedDetail);
+        return jsonResponse({
+          ...FULL_VOC,
+          triage_state: 'triaged',
+          updated_at: '2026-05-01T00:01:00.000Z',
+        });
       }
       if (init?.method === 'GET') {
         detailReads += 1;
-        return jsonResponse(updatedDetail);
+        return jsonResponse(SUMMARY_VOC);
       }
       throw new Error(`Unexpected request method: ${String(init?.method)}`);
     }) as typeof globalThis.fetch;
@@ -193,24 +196,24 @@ describe('useTriageCommand with a summary response (#1187)', () => {
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     queryClient.setQueryData(['voc', VOC_ID], FULL_VOC);
-    queryClient.setQueryData(['voc', VOC_ID, 'owner-candidates'], { actors: [] });
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <SummaryCacheObserver />
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     await act(async () => {
       result.current.commit(INPUT);
     });
     await waitFor(() => expect(result.current.isSubmitting).toBe(false));
-    await waitFor(() => expect(detailReads).toBe(1));
 
-    expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(updatedDetail);
-    expect(queryClient.getQueryState(['voc', VOC_ID, 'owner-candidates'])?.isInvalidated).toBe(
-      false,
-    );
+    expect(detailReads).toBe(0);
+    expect(queryClient.getQueryState(['voc', VOC_ID])?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(FULL_VOC);
   });
 });
