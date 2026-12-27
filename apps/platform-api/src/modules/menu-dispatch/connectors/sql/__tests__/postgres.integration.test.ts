@@ -27,6 +27,16 @@ const SLOW_TEST_TIMEOUT_MS = 12_000;
 const applicationName = `syn-sql-${process.pid}`;
 const externalId = uid('syn-sql');
 const endpoint = (id: string, maxRows = 20) => ({ id: `syn.${id}`, menuId: 'syn', paramKeys: [], permission: 'syn:view', requiresScope: true, context: { roomNames: 'apply' }, limits: { maxRows }, kinds: ['collection'], mergeTimeDomain: false });
+const outsideRoom = 'syn-outside-batch';
+const batchCases = [
+  { id: 'batch-in-scope-error', rowCount: 4, errorAt: 4, outsideAt: 0, partialSuccess: true },
+  { id: 'batch-outside-error', rowCount: 4, errorAt: 4, outsideAt: 2, partialSuccess: true },
+  { id: 'batch-outside-complete', rowCount: 4, errorAt: 0, outsideAt: 2, partialSuccess: false },
+  { id: 'batch-outside-next-error', rowCount: 501, errorAt: 501, outsideAt: 500, partialSuccess: false },
+] as const;
+const batchQueries = batchCases.flatMap((scenario) => [false, true].map((coverage) => ({
+  ...scenario, coverage, id: `${scenario.id}-${coverage ? 'coverage' : 'strict'}`,
+})));
 
 describe.skipIf(!runIntegration)('postgres connector through production setup and HTTP', () => {
   let db: DbHandle; let migrate: DbHandle; let app: FastifyInstance;
@@ -57,9 +67,30 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const sharedRoute = [{ sites: ['SITE-A', 'SITE-B'], targets: ['tgt-1'] }];
     const filtered = `SELECT *, 9007199254740993::int8 AS precise, 1.234567890123456789::numeric AS decimal, '2026-11-01'::date AS day FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`;
     const unfiltered = `SELECT * FROM ${table} WHERE :site::text IS NOT NULL AND cardinality(:rooms::text[]) > 0 ORDER BY seq`;
+    const healthy = call(`SELECT site, room, seq, value FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`);
+    const batchOwners = Object.fromEntries(batchQueries.map(({ id, rowCount, errorAt, outsideAt, coverage }) => {
+      // The divisor depends on seq, so planning cannot fold it to zero. The volatile
+      // zero keeps evaluation in the output projection after ORDER BY seq.
+      const statement = `SELECT :site::text AS site,
+        CASE WHEN seq = ${outsideAt} THEN '${outsideRoom}' ELSE (:rooms::text[])[1] END AS room,
+        seq, 1 / (seq - ${errorAt} + floor(random())::int) AS value
+        FROM generate_series(1, ${rowCount}) AS batch(seq) ORDER BY seq`;
+      return [`syn.${id}`, {
+        routes: [
+          { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
+          { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(statement) },
+        ],
+        scopeCheck: check(),
+        ...(coverage ? { merge: { partial: 'coverage' } } : {}),
+      }];
+    }));
     const file = join(dir, 'bundle.json');
-    await writeFile(file, JSON.stringify({ endpoints: [endpoint('shared'), endpoint('split'), endpoint('verify'), endpoint('drop'), endpoint('overflow', 2), endpoint('slow'), endpoint('write')], actions: [], permissions: [{ permission: 'syn:view', capability: 'workspace.read' }], targets,
+    const batchEndpoints = batchQueries.map(({ id, coverage }) => ({
+      ...endpoint(id, 501), kinds: coverage ? ['collection', 'coverage'] : ['collection'],
+    }));
+    await writeFile(file, JSON.stringify({ endpoints: [endpoint('shared'), endpoint('split'), endpoint('verify'), endpoint('drop'), endpoint('overflow', 2), endpoint('slow'), endpoint('write'), ...batchEndpoints], actions: [], permissions: [{ permission: 'syn:view', capability: 'workspace.read' }], targets,
       endpointOwners: {
+        ...batchOwners,
         'syn.shared': { routes: sharedRoute, call: call(filtered), scopeCheck: check() },
         'syn.split': { routes: sources.map((source, i) => ({ sites: ['SITE-C'], rooms: [`RC${i + 1}`], targets: [`tgt-${i + 1}`], call: call(`SELECT * FROM ${source.table} WHERE site = :site AND room = ANY(:rooms::text[])`) })), scopeCheck: check() },
         'syn.verify': { routes: sharedRoute, call: call(unfiltered), scopeCheck: check() },
@@ -109,6 +140,33 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   });
   it('verify violation fails closed with no source row in body or logs', async () => {
     const hit = await query('verify'); expect(hit.statusCode).toBe(502); expect(hit.body + JSON.stringify(logs)).not.toContain('SITE-B'); expect(hit.body).not.toContain('9007199254740993');
+  });
+  it.each(batchQueries)('$id follows FETCH delivery order for Scope and coverage', async ({ id, coverage, partialSuccess }) => {
+    const hit = await query(id, 'SITE-A', ['RA1', 'RA2']);
+    const body = hit.json();
+    if (coverage && partialSuccess) {
+      expect(hit.statusCode).toBe(200);
+      expect(body.outcome).toBe('ok');
+      expect(body.data).toEqual([
+        { site: 'SITE-A', room: 'RA1', seq: 1, value: 10 },
+        { site: 'SITE-A', room: 'RA1', seq: 2, value: 20 },
+        { site: 'SITE-A', room: 'RA1', seq: 3, value: 30 },
+      ]);
+      expect(body.assessments).toEqual([
+        { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+        { kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', detail: '1', observedAt: expect.any(String) },
+      ]);
+    } else {
+      expect(hit.statusCode).toBe(502);
+      expect(body.code).toBe('upstream.unavailable');
+      expect(body).not.toHaveProperty('data');
+    }
+    expect(logs).toEqual(expect.arrayContaining([
+      expect.objectContaining({ targetId: 'tgt-1' }),
+      expect.objectContaining({ targetId: 'tgt-2' }),
+    ]));
+    expect(hit.body).not.toContain(outsideRoom);
+    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
   });
   it('drop-rows removes other rooms and sites from response and logs', async () => {
     const hit = await query('drop'); expect(hit.statusCode).toBe(200); expect(hit.json().data).toHaveLength(3);

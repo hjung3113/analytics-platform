@@ -8,7 +8,7 @@ import { TargetJudgmentTimeout, type Connector } from '../types.js';
 import { createConcurrencyGate } from './shared.js';
 
 type SqlTarget = Extract<Target, { kind: 'sql' }>;
-// pg supports queryMode, which is absent from QueryConfig.
+// pg supports queryMode; the pinned @types/pg omits that field.
 const extended = (text: string, values?: unknown[]): pg.QueryConfig & { queryMode: 'extended' } => ({ text, ...(values ? { values } : {}), queryMode: 'extended' });
 const templates = new Map<string, { text: string; names: string[] }>();
 /** Use the existing dialect lexer for both names and each candidate's lexical position. */
@@ -30,48 +30,6 @@ export function rewriteStatement(statement: string, params: Readonly<Record<stri
 
 // Cap each cursor fetch at 500 rows to cut round-trip overhead while bounding in-flight batch memory.
 const FETCH_BATCH_SIZE = 500;
-function fetchBatch(client: pg.PoolClient, count: number) {
-  const query = new pg.Query(extended(`FETCH FORWARD ${count} FROM ap_rows`));
-  const queued: unknown[] = [];
-  const end = { done: true, value: undefined } as const;
-  let terminal: typeof end | { error: Error } | undefined;
-  let wake: (() => void) | undefined;
-  const notify = () => {
-    wake?.();
-    wake = undefined;
-  };
-  const finish = (result: NonNullable<typeof terminal>) => {
-    if (terminal) return;
-    terminal = result;
-    notify();
-  };
-
-  // pg skips accumulation with a row listener and no callback. Keep the listeners
-  // through retirement so late rows are still discarded and late errors are handled.
-  query.on('row', (row) => {
-    if (terminal) return;
-    queued.push(row);
-    notify();
-  });
-  query.on('end', () => finish(end));
-  query.on('error', (error) => finish({ error }));
-  client.query(query);
-
-  return {
-    take(): IteratorResult<unknown, undefined> | undefined {
-      if (queued.length) return { done: false, value: queued.shift() };
-      if (terminal && 'error' in terminal) throw terminal.error;
-      return terminal;
-    },
-    wait: () => new Promise<void>((resolve) => { wake = resolve; }),
-    retire() {
-      queued.length = 0;
-      terminal = end;
-      notify();
-    },
-  };
-}
-
 /** Native DECLARE/FETCH is a server cursor; batched FETCH (up to 500, bounded by remaining rowCap) cuts round trips without altering the source SQL. */
 export function createPostgresConnector(target: SqlTarget, secrets: TargetSecrets | undefined): Connector {
   if (secrets?.kind !== 'sql') throw new MenuUpstreamError('unavailable');
@@ -132,7 +90,6 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
       let completed = false;
       let release: (() => void) | undefined;
       const releaseCapacity = () => release?.();
-      let retireFetch: (() => void) | undefined;
       let cleaning: Promise<void> | undefined;
       let rejectStop: (error: Error) => void = () => {};
       const stopped = new Promise<never>((_resolve, reject) => { rejectStop = reject; });
@@ -206,7 +163,6 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
       };
       const stop = (error: Error) => {
         failure ??= error;
-        retireFetch?.();
         rejectStop(failure);
         void cleanup(true);
       };
@@ -243,28 +199,13 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
         await run(`DECLARE ap_rows NO SCROLL CURSOR FOR ${statement.text}`, statement.values); cursor = true;
         for (let received = 0; received < rowCap;) {
           const batch = Math.min(FETCH_BATCH_SIZE, rowCap - received);
-          if (failure) throw failure;
-          const fetch = fetchBatch(client, batch);
-          retireFetch = fetch.retire;
-          let count = 0;
-          try {
-            while (true) {
-              if (failure) throw failure;
-              const item = fetch.take();
-              if (!item) {
-                await fetch.wait();
-                continue;
-              }
-              if (item.done) break;
-              count += 1;
-              yield item.value;
-            }
-          } finally {
-            fetch.retire();
-            retireFetch = undefined;
+          const result = await run(`FETCH FORWARD ${batch} FROM ap_rows`);
+          for (const row of result.rows) {
+            if (failure) throw failure;
+            yield row;
           }
-          received += count;
-          if (count < batch) break;
+          received += result.rows.length;
+          if (result.rows.length < batch) break;
         }
         checkDeadline();
         if (failure) throw failure;

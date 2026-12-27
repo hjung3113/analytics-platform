@@ -5,7 +5,6 @@ import { TargetSecret } from '../../../bundle/secrets.js';
 import { MenuUpstreamError } from '../../../forwarder.js';
 import { TargetJudgmentTimeout, type ConnectorLeg } from '../../types.js';
 import { createPostgresConnector } from '../postgres.js';
-import { mockPgQuery } from './postgres-query-fake.js';
 
 const target = { kind: 'sql', dialect: 'postgres', connectionFile: '/synthetic/secret', applicationName: 'syn-lifecycle', pool: { max: 1, concurrency: 1 } } as const;
 const secret = { kind: 'sql', connection: new TargetSecret('syn-private') } as const;
@@ -16,14 +15,14 @@ afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 function fixture(stall = 'NEVER') {
   vi.useFakeTimers();
   let busy = false;
-  const answer = vi.fn(async ({ text }: { text: string }) => {
+  const query = vi.fn(async ({ text }: { text: string }) => {
     if (busy || text.startsWith(stall)) { busy = true; return new Promise<pg.QueryResult>(() => {}); }
     return { rows: text.startsWith('FETCH') ? [{ value: 1 }] : [] };
   });
   const client = Object.assign(new EventEmitter(), {
     processID: 123,
     release: vi.fn(),
-    query: mockPgQuery(answer),
+    query,
   });
   const cancel = Object.assign(new EventEmitter(), {
     connect: vi.fn(async () => {}), query: vi.fn(async () => ({ rows: [{ cancelled: true }] })), end: vi.fn(async () => {}),
@@ -33,7 +32,7 @@ function fixture(stall = 'NEVER') {
   const controller = new AbortController();
   const connector = createPostgresConnector(target, secret);
   const iterator = connector.query(leg, { signal: controller.signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]();
-  return { client, cancel, controller, connector, iterator, answer };
+  return { client, cancel, controller, connector, iterator };
 }
 it.each(['pending', 'yielded'])('C1 sanitizes checked-out client error while %s and destroys it', async (phase) => {
   const f = fixture(phase === 'pending' ? 'FETCH' : 'NEVER');
@@ -66,7 +65,7 @@ it.each(['BEGIN', 'FETCH'])('C2 cancels stalled %s using processID and restores 
   await vi.advanceTimersByTimeAsync(1100);
   expect(f.client.release).toHaveBeenCalledWith(expect.any(Error));
   expect(await result).toEqual(new MenuUpstreamError('timeout'));
-  f.answer.mockResolvedValue({ rows: [] });
+  f.client.query.mockResolvedValue({ rows: [] });
   const next = f.connector.query(leg, { signal: new AbortController().signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]().next();
   await flush(); expect(await next).toEqual({ done: true, value: undefined });
 });
@@ -90,8 +89,8 @@ it('C3 return eagerly interrupts pending FETCH without an aborted signal', async
 });
 it.each(['BEGIN', 'FETCH'])('C4 unrelated 57014 at %s is unavailable regardless of message', async (stage) => {
   const f = fixture();
-  const normal = f.answer.getMockImplementation();
-  f.answer.mockImplementation(async (config) => {
+  const normal = f.client.query.getMockImplementation();
+  f.client.query.mockImplementation(async (config) => {
     if (config.text.startsWith(stage)) throw Object.assign(privateError(), { code: '57014', message: 'canceling statement due to statement timeout' });
     return normal?.(config) ?? { rows: [] };
   });
@@ -103,7 +102,7 @@ it('C4 owned judgment mechanism produces TargetJudgmentTimeout with no driver te
   await vi.advanceTimersByTimeAsync(11100);
   expect(await result).toEqual(new TargetJudgmentTimeout());
 });
-function batchFixture(rowCap: number, stallFetchNumber = 0, emitFetch?: (query: pg.Query) => void) {
+function batchFixture(rowCap: number, stallFetchNumber = 0) {
   vi.useFakeTimers();
   let busy = false;
   let fetchNumber = 0;
@@ -111,7 +110,7 @@ function batchFixture(rowCap: number, stallFetchNumber = 0, emitFetch?: (query: 
   const client = Object.assign(new EventEmitter(), {
     processID: 123,
     release: vi.fn(),
-    query: mockPgQuery(async ({ text }) => {
+    query: vi.fn(async ({ text }: { text: string }) => {
       if (busy) return new Promise<pg.QueryResult>(() => {});
       if (text.startsWith('FETCH')) {
         fetchNumber += 1;
@@ -120,7 +119,7 @@ function batchFixture(rowCap: number, stallFetchNumber = 0, emitFetch?: (query: 
         return { rows: Array.from({ length: asked }, () => ({ value: ++emitted })) };
       }
       return { rows: [] };
-    }, emitFetch),
+    }),
   });
   const cancel = Object.assign(new EventEmitter(), {
     connect: vi.fn(async () => {}), query: vi.fn(async () => ({ rows: [{ cancelled: true }] })), end: vi.fn(async () => {}),
@@ -153,7 +152,7 @@ it.each(['abort', 'deadline', 'return'] as const)('cancels pending second batch 
     expect(await pending).toEqual({ done: true, value: undefined });
     expect(f.controller.signal.aborted).toBe(false);
   }
-  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: mockPgQuery(async () => ({ rows: [] })) });
+  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: vi.fn(async () => ({ rows: [] })) });
   f.pool.connect.mockResolvedValueOnce(freshClient);
   const next = f.connector.query(leg, { signal: new AbortController().signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]().next();
   await flush();
@@ -176,7 +175,7 @@ it.each(['abort', 'deadline', 'client-error', 'return'] as const)('stops mid-bat
     expect(f.cancel.query).toHaveBeenCalledOnce();
   }
   expect(f.client.release).toHaveBeenCalledOnce();
-  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: mockPgQuery(async () => ({ rows: [] })) });
+  const freshClient = Object.assign(new EventEmitter(), { processID: 124, release: vi.fn(), query: vi.fn(async () => ({ rows: [] })) });
   f.pool.connect.mockResolvedValueOnce(freshClient);
   const next = f.connector.query(leg, { signal: new AbortController().signal, deadlineMs: 10000, rowCap: 1 })[Symbol.asyncIterator]().next();
   await flush();
@@ -218,28 +217,6 @@ it.each([
   expect(await (pull ?? f.iterator.next().catch((error: unknown) => error))).toEqual(new TargetJudgmentTimeout());
   expect(await f.iterator.next()).toEqual({ done: true, value: undefined });
   expect(f.client.query.mock.calls.map(([config]) => config)).toContainEqual({ text: 'ROLLBACK', queryMode: 'extended' });
-  expect(f.cancel.query).toHaveBeenCalledOnce();
-  expect(f.client.release).toHaveBeenCalledOnce();
-});
-
-it('publishes a row before FETCH ends and ignores late events after abort', async () => {
-  let submitted: (query: pg.Query) => void = () => {};
-  const fetch = new Promise<pg.Query>((resolve) => { submitted = resolve; });
-  const f = batchFixture(3, 0, submitted);
-  const first = f.iterator.next();
-  const query = await fetch;
-  query.emit('row', { value: 1 });
-  query.emit('row', { value: 2 });
-  expect(await first).toEqual({ done: false, value: { value: 1 } });
-
-  f.controller.abort();
-  expect(() => {
-    query.emit('row', { value: 3 });
-    query.emit('end');
-    query.emit('error', privateError());
-  }).not.toThrow();
-  await expect(f.iterator.next()).rejects.toEqual(new MenuUpstreamError('timeout'));
-  expect(await f.iterator.next()).toEqual({ done: true, value: undefined });
   expect(f.cancel.query).toHaveBeenCalledOnce();
   expect(f.client.release).toHaveBeenCalledOnce();
 });

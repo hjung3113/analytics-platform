@@ -1,12 +1,6 @@
-import { EventEmitter } from 'node:events';
-import pg from 'pg';
 import { assessmentSchema } from '@ap/contract-schemas';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { TargetSecret } from '../bundle/secrets.js';
-import { createPostgresConnector } from '../connectors/sql/postgres.js';
-import { mockPgQuery } from '../connectors/sql/__tests__/postgres-query-fake.js';
-import { handleRouted } from '../routed-handler.js';
 import { declaredContribution } from '../declared-endpoints.js';
 import type { DeclarationBundle, Routing } from '../declarations-file.js';
 import type { Connector, RoutingLog } from '../connectors/types.js';
@@ -35,7 +29,7 @@ function runtime(connector: Connector, options: { paged?: boolean; single?: bool
   const logs: RoutingLog[] = [];
   const endpoint = defined(declaredContribution({ bundle, snapshot: menuSnapshotFor(bundle), checkService: stubCheckService(true), connectorFactories: { sql: () => connector }, log: (entry) => logs.push(entry) }).endpoints?.[0]);
   const run = (params: Record<string, unknown> = {}) => runQuery({ ok: true, declaration: endpoint, context: { scopeId: 'SITE-A' }, params, scopeResolver: { resolve: async () => [{ site: 'SITE-A', rooms: ['R1'] }] } }, actor, 'syn-cid');
-  return { run, logs, bundle, owner };
+  return { run, logs };
 }
 const healthy: Connector = { async *query(leg) { yield { room: 'R1', value: 1, id: leg.targetId === 'syn-1' ? 2 : 1 }; } };
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
@@ -154,45 +148,4 @@ it.each([false, true])('paged per-leg maxWindow overflow is too_large (single=%s
   } }, { paged: true, single, max: 2 });
   expect(await run({ page: 0, pageSize: 2 })).toMatchObject({ outcome: 'too_large', data: null });
   expect(pulled).toBe(3);
-});
-
-it.each(['syn-outside', 'R1'])('partial coverage checks FETCH row in %s before a later statement error', async (room) => {
-  const statementError = new Error('syn-private-statement-error');
-  const client = Object.assign(new EventEmitter(), {
-    processID: 123,
-    release: vi.fn(),
-    query: mockPgQuery(async ({ text }) => {
-      if (text.startsWith('FETCH')) throw statementError;
-      return { rows: [] };
-    }, (query) => {
-      query.emit('row', { room, value: 2, id: 1 });
-      query.emit('error', statementError);
-    }),
-  });
-  const cancel = Object.assign(new EventEmitter(), {
-    connect: vi.fn(async () => {}), query: vi.fn(async () => ({ rows: [] })), end: vi.fn(async () => {}),
-  });
-  vi.spyOn(pg, 'Pool').mockImplementation(function () {
-    return { on: vi.fn(), connect: vi.fn(async () => client) } as unknown as pg.Pool;
-  });
-  vi.spyOn(pg, 'Client').mockImplementation(function () { return cancel as unknown as pg.Client; });
-  const { bundle, owner } = runtime(healthy);
-  const connector = createPostgresConnector(
-    { kind: 'sql', dialect: 'postgres', connectionFile: '/syn/secret' },
-    { kind: 'sql', connection: new TargetSecret('syn-private') },
-  );
-  const result = handleRouted(defined(bundle.endpoints[0]), owner, bundle, {
-    timeoutMs: 10000,
-    connectorFactories: { sql: () => ({
-      query: (leg, options) => (leg.targetId === 'syn-2' ? connector : healthy).query(leg, options),
-    }) },
-  }, {
-    actor, context: { scopeId: 'SITE-A' }, params: {}, scopes: [{ site: 'SITE-A', rooms: ['R1'] }],
-    correlationId: 'syn-cid', sessionVersion: async () => 'syn-version',
-  });
-  if (room === 'syn-outside') await expect(result).rejects.toEqual(new MenuUpstreamError('unavailable'));
-  else await expect(result).resolves.toMatchObject({
-    outcome: 'ok', data: [{ room: 'R1', value: 1, id: 2 }],
-    assessments: [{ kind: 'coverage', state: 'confirmed', detail: '1' }, { kind: 'collection', state: 'unknown' }],
-  });
 });
