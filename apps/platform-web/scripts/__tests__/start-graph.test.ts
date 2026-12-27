@@ -109,6 +109,7 @@ describe('findStartOffenders (#4380)', () => {
     ['component words', '/repo/packages/sdk/components/src/people/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/dock/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/state/statCardMessages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/workspace/panels/messages.ts'],
     // #4648: the whole improvement-items table, 11.9 KB, under the name that is allowed while it is small.
     ['start words over 4 KB', '/repo/platform/improvement-items/src/start-text.ts', 12_186],
     ['start words over 4 KB', 'C:\\repo\\platform\\improvement-items\\src\\start-text.ts', START_TEXT_LIMIT_KB * 1024 + 1],
