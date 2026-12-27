@@ -1,0 +1,24 @@
+### PanelWorkspace resting panels
+
+Decided. A panel of a `PanelWorkspace` rests while nobody can see it. `useRestingValue<T>(value: T): T` returns the latest value while the enclosing panel is awake and the last value it had awake while the panel rests. A menu passes an input through it, for example a selected range, and the computing and drawing that follow from that input are skipped until the panel is near the screen again. Only what goes through the hook waits: a menu that does not use it behaves as before, and its panels are not observed.
+
+The visible area is what the scroll container of the workspace shows below the page's sticky chrome.
+
+| State | `useRestingValue` returns |
+| --- | --- |
+| The panel is within the visible area widened by a quarter of its height above and below | the latest value, in the same render |
+| It lies further away, above or below, or is scrolled out sideways in a wide row | the last value it had awake; new values change nothing |
+| It comes back within that distance | the latest value, in the render that wakes it: one render, not one per missed value |
+| The observer has not answered for the first time | the latest value |
+| A back tab, a hidden panel, or a panel covered by a maximized one | the last value it had awake; a panel never shown keeps its first value |
+| A workspace inside a resting panel | rests with it |
+| Outside a workspace panel, or where `IntersectionObserver` does not exist | the latest value, always |
+| Focus is inside the panel, also in a menu it opened | the latest value, wherever the panel is |
+| The session, the platform revision or the Scope changes | the latest value at once, also while resting; it is then held for the new owner |
+| The visible area, the layout or the scroll container changes without a scroll | the state is worked out again |
+
+**The title and the body of a panel come from the same held value.** If the title reads the live input and the body the held one, they disagree while the panel rests, and assistive technology can still read both. Pass the input through the hook once, above both. A tab title the menu declares in `panels` is outside the panel, so keep values that change with the input out of it.
+
+**Resting is not hiding.** The panel stays mounted, visible to assistive technology and operable. Its scroll offsets, typed text, selections and subscriptions stay, its queries go on, and what it published for the next analysis stays published. A query whose key is built from the held value simply sees no new key while the panel rests. Entering or leaving rest renders only the components that call the hook, and scrolling without a change of state renders nothing.
+
+It differs from a hidden panel, which withdraws its published selection and its open menus, and from the board's minimize and a covered surface, which concern a whole screen.
