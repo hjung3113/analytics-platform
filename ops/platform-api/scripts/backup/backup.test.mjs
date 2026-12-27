@@ -2331,6 +2331,20 @@ describe('upgrade.sh ordering (stub docker)', () => {
         / up -d --force-recreate --always-recreate-deps --wait postgres minio$/,
       );
     };
+    test('the same volume, but its root in place of the installed subpath, after the start of step 3 (volumes_from): stops before the migration', () => {
+      const volume = '/var/lib/docker/volumes/data/_data';
+      const live = probeOut([{ d: '/data', id: '10:5' }], [{ m: '/data', root: `${volume}/live` }]);
+      const r = go({
+        STUB_MINIO_INST_OUT: live,
+        STUB_MINIO_CAND_OUT: live,
+        STUB_MINIO_AT_DATA: probeOut([{ d: '/data', id: '10:4' }], [{ m: '/data', root: volume }]),
+      });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /Recorded before the stop: .*mounted from \S+\/_data\/live$/m);
+      assert.match(r.err, /Attached now: mounted from \S+\/_data$/m);
+      assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+      assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+    });
     for (const svc of ['postgres', 'minio']) {
       const SVC = svc.toUpperCase();
       test(`${svc} on other data after the start of step 3 (volumes_from): stops before the migration`, () => {
