@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { HistogramBin, HistogramSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { histogramBinKey, writtenOnce, type KindProjection } from './analysisChartShared';
@@ -101,7 +101,7 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
     status: spec.binStatus?.(bin), color: 'chart-series-1' } satisfies ChartRow));
   const statuses = distinctStatuses(rows.map(row => row.status));
   const hasStatuses = statuses.length > 0;
-  const text = (key: keyof typeof COMPONENTS_MESSAGES) => formatText(COMPONENTS_MESSAGES[key], lang);
+  const text = (key: keyof typeof CHART_MESSAGES) => formatText(CHART_MESSAGES[key], lang);
   const count = text('chartHistogramCount');
   const headers = [withUnit(text('chartHistogramStart'), spec.xUnit), withUnit(text('chartHistogramEnd'), spec.xUnit), count, withUnit(text('chartHistogramShare'), '%')];
   const tableValues = writtenOnce(() => bins.map((bin, i) => {
@@ -110,7 +110,7 @@ export function histogramData(spec: HistogramSpec, lang: Lang): KindProjection {
   }));
   return {
     rows, total, empty: !bins.length, tableRounds: sharesRound(shares, precision),
-    summary: formatText(COMPONENTS_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: withUnit(spec.xLabel, spec.xUnit) }),
+    summary: formatText(CHART_MESSAGES.chartHistogramSummary, lang, { bins: bins.length, total: countText(total), xLabel: withUnit(spec.xLabel, spec.xUnit) }),
     headers: [...headers, ...(hasStatuses ? [text('chartHeaderStatus')] : [])],
     get tableValues() { return tableValues(); },
     wrapColumns: hasStatuses ? [headers.length] : undefined,

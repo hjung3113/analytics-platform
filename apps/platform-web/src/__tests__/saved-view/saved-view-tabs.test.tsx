@@ -897,6 +897,9 @@ it('a reload asks for the chart of a deleted view as soon as its tab is back, be
 it('the charts of a deleted view can be saved as a new view as soon as their tab is back, before the list answers (#4854, #4868)', async () => {
   await makeChart();
   await saveOver(true);
+  const beforeDelete = store.rows.get('Chart');
+  const chartPanels = beforeDelete?.kind === 'menu-view' ? structuredClone(beforeDelete.panels) : null;
+  expect(chartPanels?.instances.length).toBe(2);
   await newTab();
   await removeChart();
   const { list } = store;
@@ -908,7 +911,7 @@ it('the charts of a deleted view can be saved as a new view as soon as their tab
   expect([chartsOnScreen(), views.unsavedPanels, views.readSaveBlocks()]).toEqual([2, 'costly', []]);
   await act(async () => { expect(await views.saveAs({ name: 'Kept', kind: 'menu-view' })).toMatchObject({ ok: true }); });
   const kept = [...store.rows.values()].find(({ name }) => name === 'Kept');
-  expect(kept?.kind === 'menu-view' ? kept.panels?.instances.length : null).toBe(2);
+  expect(kept?.kind === 'menu-view' ? kept.panels : null).toEqual(chartPanels);
   await act(async () => { answerList(); });
   await settle();
   expect([chartsOnScreen(), views.selected?.view.name, views.unsavedPanels, reloadAsks()]).toEqual([2, 'Kept', null, false]);
@@ -959,4 +962,137 @@ it('a delete undone while its tab is back and the list is read leaves the charts
   act(() => { host.setGlobal({ from: '2026-09-18T09:00:00' }); });
   await settle();
   expect([chartsOnScreen(), reloadAsks()]).toEqual([2, false]);
+});
+
+it('My Menu pick from another menu while HW Time has a view selected: «새 뷰로 저장» is disabled with loading reason while read is held, then saves the picked view panels (#4880)', async () => {
+  const otherPanels = {
+    version: 1 as const,
+    instances: [
+      { id: 'chart-other-1', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'bar' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+      { id: 'chart-other-2', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'line' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+    ],
+  };
+  const other = testSavedView<'menu-view'>({
+    ...chartView('Other'),
+    id: 'Other',
+    name: 'Other',
+    kind: 'menu-view',
+    ownerId: host.user.id,
+    myMenu: true,
+    panels: otherPanels,
+  });
+  store.rows.set('Other', other);
+  await act(async () => { await views.update('Other', { name: 'Other' }, { expectedVersion: 1 }); });
+  await settle();
+
+  // Navigate to another menu while Chart stays selected in HW Time.
+  act(() => { host.navigate('/mars/configuration?v=1&scopeId=MEM&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00&status=all'); });
+  await settle();
+
+  // Hold the by-ID read of Other, then click its row in «내 메뉴».
+  let releaseOther!: () => void;
+  store.getHold.set('Other', new Promise(resolve => { releaseOther = resolve; }));
+  const saveSpy = vi.spyOn(store, 'save');
+  expect(document.querySelector('[data-my-menus]')).not.toBeNull();
+  const otherRow = await waitFor(() => {
+    const link = document.querySelector<HTMLElement>('[data-my-menus] a[aria-label^="Other"]');
+    expect(link).not.toBeNull();
+    return link!;
+  });
+  fireEvent.click(otherRow);
+  await settle();
+
+  // Back on HW Time with Other's read still held: Chart is still selected, «새 뷰로 저장» is disabled with the loading reason, and no store.save is sent.
+  expect(views.selected?.view.id).toBe('Chart');
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menu').textContent).toContain('뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.');
+  fireEvent.click(newViewItem);
+  await settle();
+  expect(saveSpy).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  // Release Other's read: Other opens, then «새 뷰로 저장» creates a copy with Other's panels.
+  await act(async () => { releaseOther(); });
+  await settle();
+  await waitFor(() => { expect(views.selected?.view.id).toBe('Other'); });
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const enabledNewView = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(enabledNewView.getAttribute('aria-disabled')).not.toBe('true');
+  await click(enabledNewView);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'OtherCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const copy = [...store.rows.values()].find(v => v.name === 'OtherCopy');
+  expect(copy?.kind === 'menu-view' ? copy.panels : null).toEqual(otherPanels);
+});
+
+it('My Menu pick into another sidebar tab (no X): «새 뷰로 저장» is disabled with loading reason while read is held, then saves the picked view panels (#4880)', async () => {
+  const otherPanels = {
+    version: 1 as const,
+    instances: [
+      { id: 'chart-other-1', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'bar' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+      { id: 'chart-other-2', inputs: [], outputs: [], source: { kind: 'chart' as const, config: { version: 1 as const, kind: 'line' as const, x: { field: 'equipment', type: 'category' as const }, measures: [{ field: 'moduleSeconds' }] } } },
+    ],
+  };
+  const other = testSavedView<'menu-view'>({
+    ...chartView('Other'),
+    id: 'Other',
+    name: 'Other',
+    kind: 'menu-view',
+    ownerId: host.user.id,
+    myMenu: true,
+    panels: otherPanels,
+  });
+  store.rows.set('Other', other);
+  await act(async () => { await views.update('Other', { name: 'Other' }, { expectedVersion: 1 }); });
+  await settle();
+
+  // Open Configuration by its name in the sidebar: with mainTabs on, it opens a tab of its own with no HW Time selection.
+  await click(control('a, button', 'Configuration'));
+  await waitFor(() => { expect(cards()).toHaveLength(2); });
+
+  // Hold the by-ID read of Other, then click its row in «내 메뉴».
+  let releaseOther!: () => void;
+  store.getHold.set('Other', new Promise(resolve => { releaseOther = resolve; }));
+  const saveSpy = vi.spyOn(store, 'save');
+  const otherRow = await waitFor(() => {
+    const link = document.querySelector<HTMLElement>('[data-my-menus] a[aria-label^="Other"]');
+    expect(link).not.toBeNull();
+    return link!;
+  });
+  fireEvent.click(otherRow);
+  await settle();
+
+  // Arrived on HW Time in the second tab (no X selected) while Other's read is held: «새 뷰로 저장» is disabled with the loading reason, no store.save.
+  expect(views.selected).toBeNull();
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const newViewItem = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(newViewItem.getAttribute('aria-disabled')).toBe('true');
+  expect(screen.getByRole('menu').textContent).toContain('뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.');
+  fireEvent.click(newViewItem);
+  await settle();
+  expect(saveSpy).not.toHaveBeenCalled();
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+
+  // Release Other's read: enabled, and the copy holds Other's panels.
+  await act(async () => { releaseOther(); });
+  await settle();
+  await waitFor(() => { expect(views.selected?.view.id).toBe('Other'); });
+
+  await inBar('저장', button => { fireEvent.keyDown(button, { key: 'ArrowDown' }); });
+  const enabledNewView = await waitFor(() => control('[role=menuitem]', /새 뷰로 저장/));
+  expect(enabledNewView.getAttribute('aria-disabled')).not.toBe('true');
+  await click(enabledNewView);
+  const dialog = within(await screen.findByRole('dialog', { name: '뷰 저장' }));
+  fireEvent.change(dialog.getByLabelText('뷰 이름'), { target: { value: 'OtherTabCopy' } });
+  await click(dialog.getByRole('button', { name: '저장' }));
+  await waitFor(() => { expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull(); });
+  const copy = [...store.rows.values()].find(v => v.name === 'OtherTabCopy');
+  expect(copy?.kind === 'menu-view' ? copy.panels : null).toEqual(otherPanels);
 });

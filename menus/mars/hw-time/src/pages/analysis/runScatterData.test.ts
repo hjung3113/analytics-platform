@@ -104,7 +104,7 @@ describe('categorical run scatter shaping for #2332', () => {
       ],
     };
     expect(shapeRunScatter(sharedReason, { ...settings, color: 'status' }, ['Pump'], 'ko').groups)
-      .toEqual([{ id: 'unjudgeable', label: '미측정 — 판정 불가', color: 'chart-series-4' }]);
+      .toEqual([{ id: 'unjudgeable', label: '미측정 — 판정 불가', color: 'accent-neutral' }]);
 
     const mixedReasons: HwTimeRuns = {
       ...data,
@@ -114,7 +114,7 @@ describe('categorical run scatter shaping for #2332', () => {
       ],
     };
     const mixed = shapeRunScatter(mixedReasons, { ...settings, color: 'status' }, ['Pump'], 'ko');
-    expect(mixed.groups).toEqual([{ id: 'unjudgeable', label: '판정 불가', color: 'chart-series-4' }]);
+    expect(mixed.groups).toEqual([{ id: 'unjudgeable', label: '판정 불가', color: 'accent-neutral' }]);
     expect(mixed.points[0]!.status?.label).toBe('미측정 — 판정 불가');
     expect(mixed.points[1]!.status?.label).toBe('HTM 미등록 — 판정 불가');
   });

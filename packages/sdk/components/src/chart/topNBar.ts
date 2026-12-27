@@ -1,6 +1,6 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { TopNBarSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, sumCategoryValues } from './categoryTopN';
@@ -53,11 +53,11 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
   const valueLabel = (row: typeof rows[number]) => text(row.value);
   const tableValues = writtenOnce(() => rows.map(row => [row.groupLabel ?? row.label, valueLabel(row)]));
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
-  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), withUnit(formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved), unit)];
+  const headers = [formatText(CHART_MESSAGES.chartHeaderName, resolved), withUnit(formatText(CHART_MESSAGES.chartHeaderValue, resolved), unit)];
   const unitAxis = writtenOnce(() => rankedUnitAxis({ unit, left: GRID.left, names: rows.map(row => row.label), min: Math.min(0, ...xReferences) }));
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,
-    summary: formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length }),
+    summary: formatText(CHART_MESSAGES.chartTopNSummary, resolved, { count: rows.length }),
     headers,
     numericColumns: [1],
     get tableValues() { return tableValues(); },

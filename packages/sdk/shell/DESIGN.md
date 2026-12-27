@@ -21,6 +21,7 @@ optional breadcrumb는 nested page의 ancestor link와 current page를 구별하
 - 공유 `surface-sidebar` 위에 Registry 그룹을 **section label**로 표시한다. 활성 탐색 제목에 `text-disabled`를 쓰지 않는다. 주 메뉴 navigation과 즐겨찾기/최근 section을 구별한다.
 - 현재 메뉴/공간은 공유 selected 표면 + text weight + **2px accent 막대**로 구별한다. `aria-current`를 유지하고 hover가 막대를 지우지 않는다. 보조 즐겨찾기/최근 링크에 현재 위치 표식을 중복하지 않는다.
 - 탭 선택은 2px `accent-primary` 아래 막대 + `font-semibold`, 비선택은 `text-secondary`, 목록 기준선은 1px `border-subtle`로 표시한다(ADR-0023 개정, #340). `overflow="menu"`의 `더보기` 버튼도 숨은 탭이 선택됐을 때 같은 막대와 `font-semibold`를 쓴다(#1190).<a name="rule-tab-selection"></a><!-- cite: 탭 선택은 2px `accent-primary` 아래 막대 -->
+- 한 탭에 화면이 둘 이상 보이면 바닥은 `surface-pane-floor`, 화면 카드의 테두리는 `border-pane`, 카드 사이 손잡이는 `border-control`이다. 바닥이 카드 본문의 `surface-canvas`보다 어두워야 화면끼리 나뉘어 보인다. 지금 쓰는 화면은 2px `accent-primary`로 표시한다. 두 번째 1px은 테두리 바깥의 링이라 화면을 옮겨 다녀도 안의 내용이 움직이지 않는다. 모든 화면 카드가 `SPLIT_CARD` 한 규칙과 `data-working`을 쓰고 부르는 쪽은 색을 더하지 않는다. 카드는 Tab으로 들어가는 자리가 아니며, 화면을 열고 닫을 때 카드가 초점을 받으면 이 표시가 늘 함께 켜지므로 초점 테두리를 겹쳐 그리지 않는다. 강제 색상 모드에서는 링이 사라지므로 `forced-active-outline`이 대신 표시한다. 화면이 하나면 바닥도 테두리도 없다(#4523).
 - hover는 공유 row-hover, focus는 opaque 2px outline과 offset을 사용한다. hover/selected 안의 작은 필수 글자(‘예정’, Scope 상태·room)는 secondary 또는 허용 label로 유지한다.
 - 접으면 사이드바 전체가 사라지고 레일만 남는다(06 §7). Scope 선택·검증 상태는 페이지 제목 줄의 Scope 칩이 늘 보인다. 칩의 Tooltip과 accessible description은 이름·상태·room을 보존하고 live announcement는 상태 문자열만 전달한다.
 - 펼친 사이드바는 즐겨찾기·최근 section과 빈 안내를 유지한다. 빈 안내는 가짜 링크가 아니다.

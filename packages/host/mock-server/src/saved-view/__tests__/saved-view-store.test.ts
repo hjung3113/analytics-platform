@@ -986,3 +986,137 @@ it('keeps a condition set stored with menu-only fields readable and in storage a
   expect(byName(await s.list(key(ENG, null)), '예전 조건').view).toMatchObject({ id: set.id, version: set.version });
   expect(await s.update(set.id, { menuSchemaVersion: 2 } as unknown as SavedViewPatch, { expectedVersion: set.version })).toMatchObject({ ok: false, reason: 'invalid' });
 });
+
+describe('save idempotencyKey (#4803)', () => {
+  const keyA = '4b228058-628e-496c-9494-b4de99045770';
+  const keyB = '4b228058-628e-496c-9494-b4de99045771';
+
+  it('replays the same view on same key + same draft (ignoring key order, name spaces, UUID case) and keeps keyless saves distinct', async () => {
+    const s = store();
+    const keyless1 = ok(await s.save(draft('No key'))).view;
+    const keyless2 = ok(await s.save(draft('No key'))).view;
+    expect(keyless2.id).not.toBe(keyless1.id);
+
+    const base: SavedViewDraft = {
+      schemaVersion: 1, kind: 'menu-view', name: '  Once  ', menuId: MENU, menuSchemaVersion: 2,
+      context: { roomNames: ['PHOTO'], relativePeriod: { hours: 24 } },
+      page: { b: ['2'], a: ['1'] }, chartOptions: { z: 1, a: 2 }, layout: { y: 2, x: 1 }, panels: null,
+    };
+    const reordered: SavedViewDraft = {
+      panels: null, layout: { x: 1, y: 2 }, chartOptions: { a: 2, z: 1 }, page: { a: ['1'], b: ['2'] },
+      context: { relativePeriod: { hours: 24 }, roomNames: ['PHOTO'] },
+      menuSchemaVersion: 2, menuId: MENU, name: 'Once', kind: 'menu-view', schemaVersion: 1,
+    };
+    const first = ok(await s.save(base, { idempotencyKey: keyA }));
+    const replay = ok(await s.save(reordered, { idempotencyKey: keyA.toUpperCase() }));
+    expect(replay).toEqual(first);
+    expect(visible(await s.list(key(ENG))).filter(e => e.view.name === 'Once')).toHaveLength(1);
+    expect(await s.save(base, { idempotencyKey: 'not-a-uuid' })).toEqual({ ok: false, reason: 'invalid', detail: 'invalid-idempotency-key' });
+  });
+
+  it('returns current state after update/share, not-found after delete, restored view after restore, and refuses reuse with another draft or op', async () => {
+    const s = store();
+    const base = draft('Lifecycle');
+    const first = ok(await s.save(base, { idempotencyKey: keyA })).view;
+    expect(await s.save(draft('Other draft'), { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    const updated = ok(await s.update(first.id, { name: 'Lifecycle v2' }, { expectedVersion: first.version })).view;
+    const shared = ok(await s.setVisibility(first.id, { kind: 'people', userIds: [ADMIN] }, { expectedVersion: updated.version })).view;
+    expect(ok(await s.save(base, { idempotencyKey: keyA })).view).toEqual(shared);
+
+    const removeKey = keyB;
+    const deleted = ok(await s.remove(first.id, { expectedVersion: shared.version, idempotencyKey: removeKey }))!;
+    expect(await s.save(base, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+    expect(visible(await s.list(key(ENG))).some(e => e.view.name === 'Lifecycle' || e.view.id === first.id)).toBe(false);
+    expect(await s.save(base, { idempotencyKey: removeKey })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    const restored = ok(await s.restore!(first.id, { expectedVersion: deleted.version, idempotencyKey: '4b228058-628e-496c-9494-b4de99045772' }));
+    expect(ok(await s.save(base, { idempotencyKey: keyA })).view).toMatchObject({ id: first.id, version: restored.version, name: 'Lifecycle v2' });
+  });
+
+  it('keeps a refused key free, isolates actors, and returns not-found when the view falls out of reach', async () => {
+    let allowMenu = true;
+    const s = createLocalSavedViewStore({
+      getStorage: () => storage, locks, now: () => 5,
+      menuPermissionsOf: () => allowMenu ? ['metrics:view'] : ['admin:only'],
+    });
+    const base = draft('Scoped');
+    expect(await s.save({ ...base, context: { roomNames: ['NO_SUCH_ROOM'] } }, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'forbidden' });
+    const first = ok(await s.save(base, { idempotencyKey: keyA })).view;
+
+    as('admin');
+    const adminView = ok(await s.save(base, { idempotencyKey: keyA })).view;
+    expect(adminView.id).not.toBe(first.id);
+    expect(adminView.ownerId).toBe(ADMIN);
+
+    as('engineer');
+    allowMenu = false;
+    expect(await s.save(base, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+  });
+
+  it('expires save, remove and restore receipts at 24 hours while keeping legacy receipts without a timestamp valid', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    let clock = 1_000_000;
+    const s = createLocalSavedViewStore({ getStorage: () => storage, locks, now: () => clock, menuPermissionsOf: permissionOf });
+
+    const base = draft('Expiring');
+    const first = ok(await s.save(base, { idempotencyKey: keyA })).view;
+    clock += DAY_MS - 1;
+    expect(ok(await s.save(base, { idempotencyKey: keyA })).view).toEqual(first);
+    expect(await s.save(draft('Changed'), { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    clock += 1;
+    const replaced = draft('After expiry');
+    const second = ok(await s.save(replaced, { idempotencyKey: keyA })).view;
+    expect(second.id).not.toBe(first.id);
+    clock += 1;
+    expect(ok(await s.save(replaced, { idempotencyKey: keyA })).view).toEqual(second);
+    expect(await s.save(base, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    const v1 = ok(await s.save(draft('Del 1'))).view;
+    const v2 = ok(await s.save(draft('Del 2'))).view;
+    const removeKey = '4b228058-628e-496c-9494-b4de99045773';
+    const restoreKey = '4b228058-628e-496c-9494-b4de99045774';
+    const del1 = ok(await s.remove(v1.id, { expectedVersion: v1.version, idempotencyKey: removeKey }))!;
+    clock += DAY_MS - 1;
+    expect(ok(await s.remove(v1.id, { expectedVersion: v1.version, idempotencyKey: removeKey }))).toEqual(del1);
+    expect(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    clock += 1;
+    const del2 = ok(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey }))!;
+    expect(del2.id).toBe(v2.id);
+    expect(ok(await s.remove(v2.id, { expectedVersion: v2.version, idempotencyKey: removeKey }))).toEqual(del2);
+
+    const res1 = ok(await s.restore!(v1.id, { expectedVersion: del1.version, idempotencyKey: restoreKey }));
+    clock += DAY_MS - 1;
+    expect(ok(await s.restore!(v1.id, { expectedVersion: del1.version, idempotencyKey: restoreKey }))).toEqual(res1);
+    expect(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    clock += 1;
+    const res2 = ok(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey }));
+    expect(res2.id).toBe(v2.id);
+    expect(ok(await s.restore!(v2.id, { expectedVersion: del2.version, idempotencyKey: restoreKey }))).toEqual(res2);
+
+    // A receipt written by an older build without a timestamp stays valid indefinitely.
+    const legacyKey = '4b228058-628e-496c-9494-b4de99045775';
+    const legacyDraft = draft('Legacy receipt');
+    const legacyView = ok(await s.save(legacyDraft, { idempotencyKey: legacyKey })).view;
+    const receiptStorageKey = Array.from({ length: storage.length }, (_, i) => storage.key(i)).find(k => k?.includes(legacyKey))!;
+    const parsed = JSON.parse(storage.getItem(receiptStorageKey)!) as Record<string, unknown>;
+    delete parsed.writtenAt;
+    storage.setItem(receiptStorageKey, JSON.stringify(parsed));
+    clock += 10 * DAY_MS;
+    expect(ok(await s.save(legacyDraft, { idempotencyKey: legacyKey })).view).toEqual(legacyView);
+  });
+
+  it('compares sparse layout holes as null in save idempotency keys', async () => {
+    const s = store();
+    const sparse: SavedViewDraft = { ...draft('Sparse'), layout: new Array<JsonValue>(1) };
+    const empty: SavedViewDraft = { ...draft('Sparse'), layout: [] };
+    const explicitNull: SavedViewDraft = { ...draft('Sparse'), layout: [null] };
+
+    const first = ok(await s.save(sparse, { idempotencyKey: keyA }));
+    expect(await s.save(empty, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    const replayed = ok(await s.save(explicitNull, { idempotencyKey: keyA }));
+    expect(replayed.view).toMatchObject({ id: first.view.id, version: first.view.version, layout: [null] });
+    expect(visible(await s.list(key(ENG))).filter(e => e.view.name === 'Sparse')).toHaveLength(1);
+  });
+});

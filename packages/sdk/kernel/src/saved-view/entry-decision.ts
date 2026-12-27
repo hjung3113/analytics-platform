@@ -99,6 +99,7 @@ export function sameSelectionKey(a: SelectionKey, b: SelectionKey | null): boole
 export type SelectionWrite = {
   arrival: SelectionKey;
   entry: { key: EntryKey; intent: number } | null;
+  fromPick?: boolean;
   write: () => void;
   select: () => void;
 };

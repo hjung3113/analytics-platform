@@ -1,6 +1,6 @@
 import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { ROW_LABEL_MIN, rowLabelGutter } from './analysisChartGeometry';
 import { GUTTER_ROOM, MIN_LABEL_TEXT, rowGroup, rowLabel, type ChartRowGroups } from './chartRowGroups';
 import { CANVAS_INSET, TICK_CLEARANCE, type FitTitle } from './chartTextFit';
@@ -55,7 +55,7 @@ export function unitTexts(places: readonly UnitPlace[], lang: Lang): { names: st
     names: places.map(({ unit, label = '', onAxis }) => onAxis ? label ? withUnit(label, unit) : unit : label),
     line: places.flatMap(({ unit, label, right, onAxis }) => {
       if (!unit || onAxis) return [];
-      const word = formatText(COMPONENTS_MESSAGES[right ? 'chartUnitLineRight' : 'chartUnitLine'], lang, { unit: '' });
+      const word = formatText(CHART_MESSAGES[right ? 'chartUnitLineRight' : 'chartUnitLine'], lang, { unit: '' });
       return [label ? { word, name: label, joint: ' ', unit: `(${unit})` } : { word, unit }];
     }),
   };

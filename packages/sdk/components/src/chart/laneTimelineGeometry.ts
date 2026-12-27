@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import type { LaneItem, LaneModel } from './laneTimelineModel';
 import { itemAt, lastAt } from '../itemAt';
@@ -12,15 +12,15 @@ export { utcTick };
 /** The open/orphan boundary notes shared by the summary, the table and the CSV (#2792). */
 export function boundaryNotes(segment: Pick<TimelineSegment, 'startBoundary' | 'endBoundary'>, lang: Lang): string[] {
   return [
-    ...(segment.startBoundary === 'orphan' ? [formatText(COMPONENTS_MESSAGES.laneStartUnknown, lang)] : []),
-    ...(segment.endBoundary === 'open' ? [formatText(COMPONENTS_MESSAGES.laneEndUnknown, lang)] : []),
+    ...(segment.startBoundary === 'orphan' ? [formatText(CHART_MESSAGES.laneStartUnknown, lang)] : []),
+    ...(segment.endBoundary === 'open' ? [formatText(CHART_MESSAGES.laneEndUnknown, lang)] : []),
   ];
 }
 /** `depth` is the normalised depth from the model columns; omitted, the segment's own depth is used. */
 export function segmentSummary(segment: TimelineSegment, lang: Lang, depth: number = segment.depth ?? 0) {
   const parts = [
     `${utcTick(segment.start)} – ${utcTick(segment.end)}`,
-    formatText(COMPONENTS_MESSAGES.laneSegmentSummaryDepth, lang, { depth }),
+    formatText(CHART_MESSAGES.laneSegmentSummaryDepth, lang, { depth }),
     ...(segment.rank ? [segment.rank] : []),
     ...boundaryNotes(segment, lang),
   ];
