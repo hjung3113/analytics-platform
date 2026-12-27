@@ -1,7 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
-import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector } from '@ap/kernel/host';
+import { createFirstSave, hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatformSelector } from '@ap/kernel/host';
 import type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from '@ap/components';
 import { Button, Input, Label, cn } from '@ap/ui';
 import { VisibilityOptionsPicker } from '@ap/components';
@@ -323,6 +323,7 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     ...shareGroups.filter(entry => entry.group.kind === 'custom' && entry.capabilities.canView).map(entry => ({ value: `group:${entry.group.id}`, label: m('targetGroupShareGroup', { name: entry.group.name }) })),
   ];
   const pendingSave = useRef<PendingGroupSave | null>(null);
+  const [firstSave] = useState(createFirstSave);
   const saveGroup = async (input: { name: string; share: string; value: FacetedSetValue }) => {
     if (!savedViewStore || !g.scopeId || !canSaveGroup) throw new Error('Custom-group saving is unavailable');
     if (!input.value.fixed?.length && Object.hasOwn(input.value.rule, axisFacet('roomNames'))) throw new Error('An injected roomNames axis can only be saved as fixed IDs');
@@ -337,7 +338,7 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
     const fingerprint = JSON.stringify({ scopeId: g.scopeId, name: input.name, share: input.share, target });
     let saved = pendingSave.current?.fingerprint === fingerprint ? pendingSave.current.entry : null;
     if (!saved) {
-      const result = await savedViewStore.save({ schemaVersion: 1, kind: 'custom-group', name: input.name, savedScopeId: g.scopeId, target });
+      const { result } = await firstSave.send(savedViewStore, { schemaVersion: 1, kind: 'custom-group', name: input.name, savedScopeId: g.scopeId, target });
       if (!result.ok) throw new Error(result.reason);
       saved = result.value;
       pendingSave.current = { fingerprint, entry: saved };
