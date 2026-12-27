@@ -104,6 +104,12 @@ test('focus moving into the strip leaves the page where it is', async ({ page })
   await expect(button).toBeFocused();
   await scrollTo(page, (await read(page)).scrollTop);
   expect((await read(page)).scrollTop).toBe(edge + 5);
+  // Another workspace in the same container with a higher strip: both values are what `claimScrollPadding` writes then (unit test).
+  await button.evaluate(element => { element.blur(); });
+  await port(page).evaluate(element => { element.style.scrollPaddingTop = '248px'; element.style.setProperty('--workspace-scroll-padding', '248px'); });
+  await button.evaluate(element => { element.focus(); });
+  await scrollTo(page, (await read(page)).scrollTop);
+  expect((await read(page)).scrollTop).toBe(edge + 5);
 });
 
 test('a press held past the end of the workspace does not keep the strip', async ({ page }) => {

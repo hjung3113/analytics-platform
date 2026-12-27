@@ -15,12 +15,14 @@ describe('claimScrollPadding', () => {
     const claims = [100, 140, 120];
     const releases = claims.map(px => claimScrollPadding(port, px));
     expect(port.style.scrollPaddingTop).toBe('140px');
+    expect(port.style.getPropertyValue('--workspace-scroll-padding')).toBe('140px');
     const live = new Set(claims.keys());
     for (const index of order) {
       releases[index]!();
       releases[index]!();
       live.delete(index);
       expect(port.style.scrollPaddingTop).toBe(live.size === 0 ? '7px' : `${Math.max(...[...live].map(key => claims[key]!))}px`);
+      expect(port.style.getPropertyValue('--workspace-scroll-padding')).toBe(live.size === 0 ? '' : port.style.scrollPaddingTop);
     }
     // A value written between two owners is the container's own again.
     port.style.scrollPaddingTop = '9px';

@@ -89,6 +89,8 @@ export function watchVisibleArea(element: HTMLElement, update: () => void): () =
   return () => { mutations?.disconnect(); observer?.disconnect(); window.removeEventListener('resize', update); };
 }
 
+/** The padding shown now, for content that sticks inside it and must not be scrolled out of it (`WorkspacePrimaryStrip`). */
+const CLAIMED_PADDING = '--workspace-scroll-padding';
 const scrollPaddings = new WeakMap<HTMLElement, { own: string; claims: Set<{ px: number }> }>();
 
 /**
@@ -99,7 +101,11 @@ export function claimScrollPadding(container: HTMLElement, px: number): () => vo
   const entry = scrollPaddings.get(container) ?? { own: container.style.scrollPaddingTop, claims: new Set() };
   scrollPaddings.set(container, entry);
   const claim = { px };
-  const show = () => { container.style.scrollPaddingTop = `${Math.max(...[...entry.claims].map(each => each.px))}px`; };
+  const show = () => {
+    const top = `${Math.max(...[...entry.claims].map(each => each.px))}px`;
+    container.style.scrollPaddingTop = top;
+    container.style.setProperty(CLAIMED_PADDING, top);
+  };
   entry.claims.add(claim);
   show();
   return () => {
@@ -107,6 +113,7 @@ export function claimScrollPadding(container: HTMLElement, px: number): () => vo
     if (entry.claims.size > 0) { show(); return; }
     scrollPaddings.delete(container);
     container.style.scrollPaddingTop = entry.own;
+    container.style.removeProperty(CLAIMED_PADDING);
   };
 }
 
