@@ -181,10 +181,12 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
-  # With `target` the services that a restore starts are named, so one behind a profile is read too, and the storage account must agree.
+  # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
+  # the data must go into the two volumes: their service uses them, and has no other mount at its data path.
   local names account services=()
   [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
-  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk '
+  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
+    function holds(service, key, path) { return (service, key) in used && (!((service, path) in at) || at[service, path] == key) }
     function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
     /^[^ ]/ { top = $1; service = ""; part = "" }
     top == "volumes:" && /^  [^ ]/ { key = $1; name[key] = "" }
@@ -193,7 +195,13 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
     top == "services:" && /^    [^ ]/ { part = $1 }
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
     service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
-    END { names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket " " account; gsub(/["\047]/, "", names); print names }')" || return 1
+    service != "" && part == "volumes:" && /^      - / { source = "" }
+    service != "" && part == "volumes:" && $1 == "source:" { source = $2; gsub(/["\047]/, "", source); used[service, source] = 1 }
+    service != "" && part == "volumes:" && $1 == "target:" { path = $2; gsub(/["\047]/, "", path); at[service, path] = source }
+    END {
+      if (target == "target" && !(holds("postgres:", "release-postgres-data", "/var/lib/postgresql/data") && holds("minio:", "release-minio-data", "/data"))) exit 1
+      names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket " " account; gsub(/["\047]/, "", names); print names
+    }')" || return 1
   account="${names##* }" # the bucket that minio-bootstrap creates and gives the backend's storage account
   names="${names% *}"
   [[ "$names" =~ $BK_DATA_NAMES_RE ]] || return 1
@@ -207,7 +215,7 @@ bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volum
     bk_data_names target
   )" || got=''
   [ "$got" = "$1 $2 $3" ] \
-    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, then run this again."
+    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio in \`release-postgres-data\` and \`release-minio-data\`, then run this again."
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"

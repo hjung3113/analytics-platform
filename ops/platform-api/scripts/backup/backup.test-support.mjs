@@ -187,6 +187,8 @@ export const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 export const CONFIG_SECRET = 'config-secret-0123456789';
 export const CONFIG_STUB = `case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
   # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
+  # STUB_TARGET_<PG|MINIO>_MOUNT for the volume at the data path, STUB_TARGET_MINIO_PATH for another data path, STUB_TARGET_ASIDE for a
+  # volume that minio has at a second path,
   # STUB_TARGET_BY_PORT for a bucket named after the port, STUB_TARGET_PROFILE for a storage account that only a call by its name shows.
   [ -z "\${STUB_TARGET_BY_PORT:-}" ] || STUB_TARGET_BUCKET="site-\${BACKEND_PORT:-3001}" STUB_TARGET_ACCOUNT="site-\${BACKEND_PORT:-3001}"
   case "\${STUB_TARGET_PROFILE:-} $*" in "1 "*" config") STUB_TARGET_ACCOUNT='' ;; esac
@@ -198,6 +200,23 @@ services:
   backend:
     environment:
       STORAGE_S3_BUCKET: \${STUB_TARGET_BUCKET-\${STORAGE_S3_BUCKET:-}}
+  minio:
+    volumes:
+      - type: volume
+        source: \${STUB_TARGET_MINIO_MOUNT:-release-minio-data}
+        target: \${STUB_TARGET_MINIO_PATH:-/data}
+        volume: {}
+      - type: volume
+        source: \${STUB_TARGET_ASIDE:-other}
+        target: /reference
+        read_only: true
+        volume: {}
+  postgres:
+    volumes:
+      - type: volume
+        source: \${STUB_TARGET_PG_MOUNT:-release-postgres-data}
+        target: /var/lib/postgresql/data
+        volume: {}
 volumes:
   release-minio-data:
     name: \${RELEASE_MINIO_VOLUME:-}

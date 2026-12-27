@@ -847,6 +847,28 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       );
     });
 
+  test('the live stack stops with the port of the operator, not with the one of the check (#4896)', () => {
+    const file = join(tmp(), 'stop-env');
+    const stop = {
+      STUB_ON: ' stop',
+      STUB_DO: `echo "\${BACKEND_PORT-unset} \${BACKEND_BIND-unset}" >>'${file}'`,
+    };
+    for (const [env, want] of [
+      [{}, 'unset unset'],
+      [{ BACKEND_PORT: '3001', BACKEND_BIND: '0.0.0.0' }, '3001 0.0.0.0'],
+    ]) {
+      writeFileSync(file, '');
+      const r = restoreRun({ ...confirm, ...stop, ...env }, live);
+      assert.equal(r.code, 0, r.err);
+      assert.equal(readFileSync(file, 'utf8').split('\n')[0], want);
+    }
+  });
+
+  test('minio with the release volume at a path of its own is accepted (#4896)', () => {
+    const r = restoreRun({ STUB_TARGET_MINIO_PATH: '/objects' });
+    assert.equal(r.code, 0, r.err);
+  });
+
   test('a storage account behind a profile that is off is found: the restore runs it by name (#4896)', () => {
     const r = restoreRun({ STUB_TARGET_PROFILE: '1' });
     assert.equal(r.code, 0, r.err);
@@ -856,6 +878,15 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     ['the backend on another bucket', { STUB_TARGET_BUCKET: 'platform-attachments-site' }],
     ['the storage account on another bucket', { STUB_TARGET_ACCOUNT: 'other-bucket' }],
     ['postgres on another volume', { STUB_TARGET_PG: 'site-postgres' }],
+    ['the data path of postgres on another volume', { STUB_TARGET_PG_MOUNT: 'site-data' }],
+    [
+      'the data path of minio on another volume, with the release volume beside it',
+      { STUB_TARGET_MINIO_MOUNT: 'site-objects', STUB_TARGET_ASIDE: 'release-minio-data' },
+    ],
+    [
+      'minio on another volume at a path of its own',
+      { STUB_TARGET_MINIO_MOUNT: 'site-objects', STUB_TARGET_MINIO_PATH: '/objects' },
+    ],
   ])
     test(`a compose file that puts ${name}: refused before anything stops, the check would not see the restored data (#4896)`, () => {
       for (const [more, opts] of [
