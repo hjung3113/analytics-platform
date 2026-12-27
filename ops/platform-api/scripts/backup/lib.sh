@@ -180,16 +180,23 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
 # they are. That holds secrets: it goes through this pipe only, and its errors, which can quote a line of the env file, are not shown.
 BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
+# A value as `docker compose config` prints it: only quotes on both sides are YAML, one at the end alone is part of the value.
+BK_AWK_SCALAR='function scalar(s) {
+    if (s ~ /^".*"$/) return substr(s, 2, length(s) - 2)
+    if (s ~ /^\047.*\047$/) { s = substr(s, 2, length(s) - 2); gsub(/\047\047/, "\047", s) }
+    return s
+  }
+  '
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
   # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
   # the data must go into the two volumes: each is the only writable volume or bind mount of its service, and the
   # data path (PGDATA; the path of `minio server`; without one the default of the image) lies on it, not on another mount in between.
-  # A path that is not written plainly (`..`, `//`, an escape, no leading /) is refused, not guessed.
+  # A path that is not written plainly (`..`, `//`, an escape, a quote, no leading /) is refused, not guessed.
   local names account services=()
   [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
-  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
-    function plain(s) { sub(/^["\047]/, "", s); sub(/["\047]$/, "", s); if (s != "/") sub(/\/$/, "", s); return s }
-    function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return plain(line) } # all of it: a path can hold a blank
+  names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" "$BK_AWK_SCALAR"'
+    function trim(s) { if (s != "/" && s !~ /\/\/$/) sub(/\/$/, "", s); return s } # one / at the end; a second one stays for unclear()
+    function value(line) { sub(/^ *(- |[A-Za-z_]+: *)/, "", line); return trim(scalar(line)) } # all of it: a path can hold a blank
     function unclear(path) { return path !~ /^\// || path ~ /\/\.\.?(\/|$)|\/\/|["\047\\]/ }
     function mount_end() {
       if (type != "") {
@@ -219,13 +226,14 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
     service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
     service == "postgres:" && part == "environment:" && $1 == "PGDATA:" { data[service] = value($0) }
-    service == "minio:" && part == "command:" && $1 == "-" { # every word with a / in front is a data path, except after the options that take a path
+    service == "minio:" && part == "command:" && $1 == "-" { # a word after `server` is a data path, unless it can be the value of the option before it
       word = value($0)
-      if (serving && word ~ /^\// && before !~ /^(--certs-dir|-S|--config-dir|-C|--config)$/) { words[++count] = data[service] = word }
+      option = before ~ /^-/ && before !~ /=|^(--quiet|--json|--anonymous|--no-compat)$/
+      if (serving && word !~ /^-/ && (!option || (word ~ /^[\/.]/ && before !~ /^(--certs-dir|-S|--config-dir|-C|--config)$/))) { words[++count] = data[service] = word }
       if (word == "server") serving = 1
       before = word
     }
-    service in own && part == "tmpfs:" && $1 == "-" { mount_end(); type = "tmpfs"; target_path = value($0); sub(/:.*/, "", target_path); target_path = plain(target_path); mount_end() }
+    service in own && part == "tmpfs:" && $1 == "-" { mount_end(); type = "tmpfs"; target_path = value($0); sub(/:.*/, "", target_path); target_path = trim(target_path); mount_end() }
     service in own && part == "volumes_from:" { other[service] = 1 }
     service in own && part == "volumes:" && /^      - / { mount_end(); type = $3 }
     service in own && part == "volumes:" && /^        source:/ { source = value($0) }
@@ -253,6 +261,40 @@ bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volum
   )" || got=''
   [ "$got" = "$1 $2 $3" ] \
     || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio on \`release-postgres-data\` and \`release-minio-data\`, without another writable mount or volumes_from, then run this again."
+}
+# A new volume name is no new place when the compose file gives the volume a fixed `device` in `driver_opts` (#4914).
+bk_data_devices() { # bk_data_devices [service...]: "<service> <device>" of each data volume that has one. Goes through the pipe like bk_data_names
+  bk_dc config "$@" 2>/dev/null | awk "$BK_AWK_SCALAR"'
+    /^[^ ]/ { top = $1 }
+    /^  [^ ]/ { volume = $1 }
+    /^    [^ ]/ { part = $1 }
+    top == "volumes:" && part == "driver_opts:" && volume ~ /^release-(postgres|minio)-data:$/ && sub(/^      device: */, "") {
+      print (volume ~ /postgres/ ? "postgres " : "minio ") scalar($0)
+    }'
+}
+bk_live_devices() { # bk_live_devices <postgres volume> <minio volume>: the devices of the installation, one a line, from its files and from its volumes
+  local name
+  bk_data_devices | sed 's/^[a-z]* //'
+  for name in "$1" "$2"; do
+    docker volume inspect --format '{{index .Options "device"}}' "$name" 2>/dev/null || : # a new server has none
+  done
+}
+bk_check_target_devices() { # bk_check_target_devices <postgres volume> <minio volume> <what bk_live_devices gave>: refuses a target on data of the installation
+  local devices service device used entries
+  devices="$(
+    export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2"
+    bk_data_devices postgres minio minio-bootstrap backend
+  )"
+  while read -r service device; do
+    [ -n "$device" ] || continue
+    while IFS= read -r used; do
+      [ -n "$used" ] || continue
+      [ "${device%/}" = "${used%/}" ] || [ "$device" -ef "$used" ] || continue
+      # Only a folder that this host can list and that holds nothing is known to be free, as on a new server.
+      case "$device" in /*) if [ -d "$device" ] && entries="$(ls -A "$device" 2>/dev/null)" && [ -z "$entries" ]; then continue; fi ;; esac
+      bk_die "the new $service volume would be the place $device, which this installation uses too: the compose file fixes it as \`device\` in the \`driver_opts\` of the volume, so a new volume name does not separate them. It holds data, or this host cannot show that it is empty. Nothing was stopped or started. Give the target a copy of the compose file (--compose-file) whose \`device\` names an empty folder, then run this again."
+    done <<<"$3"
+  done <<<"$devices"
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"

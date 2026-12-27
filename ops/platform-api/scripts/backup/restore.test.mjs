@@ -6,6 +6,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -763,18 +764,19 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       );
 
       // Compose is asked about this installation with the operator's own shell values, and once more with the names it
-      // reported, before the live stack stops.
+      // reported, before the live stack stops. The third question, for the `device` of its volumes (#4914), has the operator's values again.
       const configs = ok.calls.filter((c) => /(?<!no-init\.override\.yml .*) config$/.test(c));
       const config = `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`;
-      assert.deepEqual(configs, [config, config]);
+      assert.deepEqual(configs, [config, config, config]);
       assert.ok(
         ok.calls.lastIndexOf(config) < ok.calls.findIndex((c) => c.endsWith(' stop')),
         ok.calls.join('\n'),
       );
       const { RELEASE_POSTGRES_VOLUME = 'unset', RELEASE_MINIO_VOLUME = 'unset' } = env;
+      const asked = `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\n`;
       assert.equal(
         ok.configEnv,
-        `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\npg=${pg} minio=${minio}\n`,
+        `${asked}pg=${pg} minio=${minio}\n${asked}`,
       );
       for (const r of [failed, ok]) assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
     });
@@ -960,6 +962,26 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     ],
     ['the data path of postgres on no volume', { STUB_TARGET_PGDATA: '/srv/pgdata' }],
     [
+      'the data path of postgres, with a real quote at its end, on no volume (#4914)',
+      { STUB_TARGET_PGDATA: "/var/lib/postgresql/data'" },
+    ],
+    [
+      'the data path of minio, relative to its working directory, on no known volume (#4914)',
+      { STUB_TARGET_MINIO_PATH: './objects', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'the second data path of minio, relative without a dot, on no known volume (#4914)',
+      { STUB_TARGET_MINIO_LINES: '      - objects' },
+    ],
+    [
+      'the data path of minio, with // at its end, on an unclear place (#4914)',
+      { STUB_TARGET_MINIO_PATH: '/data//', STUB_TARGET_MINIO_AT: '/data' },
+    ],
+    [
+      'a tmpfs, with // at its end, on an unclear place (#4914)',
+      { STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /tmp//:size=1g' },
+    ],
+    [
       'the volumes of another service into postgres',
       { STUB_TARGET_LINES: '    volumes_from:\n      - other' },
     ],
@@ -979,6 +1001,96 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
         );
       }
     });
+
+  const stopsOrStarts = (r) => r.calls.filter((c) => c.endsWith(' stop') || anyStart(c));
+  const folder = (...files) => {
+    const dir = tmp();
+    for (const file of files) writeFileSync(join(dir, file), '');
+    return dir;
+  };
+  const both = [
+    [{}, {}],
+    [confirm, live],
+  ];
+
+  test('a volume whose driver_opts name the folder of the installation: refused before anything stops, a new name is no new folder (#4914)', () => {
+    const used = folder('PG_VERSION');
+    const link = join(tmp(), 'link');
+    symlinkSync(used, link);
+    const missing = join(tmp(), 'missing');
+    for (const [service, env] of [
+      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: used }],
+      ['minio', { STUB_LIVE_MINIO_DEVICE: used, STUB_TARGET_MINIO_DEVICE: used }],
+      ['minio', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_MINIO_DEVICE: used }],
+      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: `'${used}/'` }],
+      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: link }],
+      // Only the installed volume says it: the operator changed the file since, or the override of the installation holds it.
+      [
+        'postgres',
+        { STUB_INSTALLED_DEVICE: `${DEFAULT_PG} ${used}`, STUB_TARGET_PG_DEVICE: used },
+      ],
+      [
+        'minio',
+        { STUB_INSTALLED_DEVICE: `${DEFAULT_MINIO} ${used}`, STUB_TARGET_MINIO_DEVICE: used },
+      ],
+      // Nothing on this host shows that these are empty.
+      ['postgres', { STUB_LIVE_PG_DEVICE: ':/export/pg', STUB_TARGET_PG_DEVICE: ':/export/pg' }],
+      ['postgres', { STUB_LIVE_PG_DEVICE: missing, STUB_TARGET_PG_DEVICE: missing }],
+    ])
+      for (const [more, opts] of both) {
+        const r = restoreRun({ ...more, ...env }, opts);
+        assert.equal(r.code, 1, JSON.stringify(env) + r.err);
+        assert.match(
+          r.err,
+          new RegExp(`REFUSING: the new ${service} volume .* Nothing was stopped or started`),
+        );
+        assert.deepEqual(stopsOrStarts(r), []);
+      }
+  });
+
+  test('a folder that cannot be listed counts as used (#4914)', { skip: process.getuid() === 0 }, () => {
+    const closed = folder('PG_VERSION');
+    chmodSync(closed, 0o000);
+    try {
+      const r = restoreRun({ STUB_LIVE_PG_DEVICE: closed, STUB_TARGET_PG_DEVICE: closed });
+      assert.equal(r.code, 1, r.err);
+      assert.match(r.err, /REFUSING: the new postgres volume .* Nothing was stopped or started/);
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+  });
+
+  test('empty folders, as on a new server, and folders the installation does not use are accepted (#4914)', () => {
+    const [pg, minio] = [folder(), folder()];
+    for (const env of [
+      {
+        STUB_LIVE_PG_DEVICE: pg,
+        STUB_TARGET_PG_DEVICE: pg,
+        STUB_LIVE_MINIO_DEVICE: minio,
+        STUB_TARGET_MINIO_DEVICE: minio,
+      },
+      { STUB_LIVE_PG_DEVICE: folder('PG_VERSION'), STUB_TARGET_PG_DEVICE: pg },
+      { STUB_LIVE_PG_DEVICE: folder('PG_VERSION') },
+      { STUB_INSTALLED_DEVICE: `${DEFAULT_PG} ` },
+    ])
+      for (const [more, opts] of both) {
+        const r = restoreRun({ ...more, ...env }, opts);
+        assert.equal(r.code, 0, JSON.stringify(env) + r.err);
+      }
+  });
+
+  test('a data path in quotes, with one / at its end or after an option with a value is accepted (#4914)', () => {
+    for (const env of [
+      { STUB_TARGET_PGDATA: "'/var/lib/postgresql/data/pg: data/'" },
+      { STUB_TARGET_PGDATA: '"/var/lib/postgresql/data/"' },
+      { STUB_TARGET_MINIO_PATH: "'/data/'" },
+      { STUB_TARGET_MINIO_LINES: "      - --console-address\n      - ':9001'" },
+      { STUB_TARGET_MINIO_LINES: '      - --address=:9000\n      - /data/two' },
+    ]) {
+      const r = restoreRun(env);
+      assert.equal(r.code, 0, JSON.stringify(env) + r.err);
+    }
+  });
 
   for (const [name, env, code] of [
     ['fails', { STUB_STOP_RC: '1' }, 1],
