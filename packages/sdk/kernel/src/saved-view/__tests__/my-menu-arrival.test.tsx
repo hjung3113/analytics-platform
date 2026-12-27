@@ -49,10 +49,12 @@ const menuView = (id: string, panels: MenuViewPanels | null) => testSavedView({
   context: period, page: [['filter', id]], savedScopeId: 'MEM', panels,
 });
 
-function setup({ extraViews = [], startOn = '/plain', validateScopeHold }: {
+function setup({ extraViews = [], startOn = '/plain', validateScopeHold, validateScope, hideBodyOnInvalidScope = false }: {
   extraViews?: ReturnType<typeof testSavedView>[];
   startOn?: string;
   validateScopeHold?: Promise<void>;
+  validateScope?: (id: string, signal?: AbortSignal) => Promise<{ status: 'valid' | 'forbidden' | 'unknown_scope'; grantedRooms: string[] }>;
+  hideBodyOnInvalidScope?: boolean;
 } = {}) {
   const registry = createRegistry({
     spaces: [testSpace()],
@@ -71,15 +73,17 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold }: {
     session: () => session,
     subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
   });
-  const adapter = validateScopeHold
-    ? {
-        ...baseAdapter,
-        validateScope: async (id: string, signal?: AbortSignal) => {
-          await validateScopeHold;
-          return baseAdapter.validateScope(id, signal);
-        },
-      }
-    : baseAdapter;
+  const adapter = validateScope
+    ? { ...baseAdapter, validateScope }
+    : validateScopeHold
+      ? {
+          ...baseAdapter,
+          validateScope: async (id: string, signal?: AbortSignal) => {
+            await validateScopeHold;
+            return baseAdapter.validateScope(id, signal);
+          },
+        }
+      : baseAdapter;
   const panelOpens = vi.fn();
   let host!: ReturnType<typeof useHostPlatform>;
   let views!: ReturnType<typeof useSavedViews>;
@@ -89,17 +93,7 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold }: {
   let open!: ReturnType<typeof useMyMenus>['open'];
   let selectionRequest!: ReturnType<typeof useMyMenus>['selectionRequest'];
 
-  // Minimal host: registers only `value`, `lifetime`, `unsaved`, and `onOpen` (no `current`, no `onViewIdChange`).
-  function Probe() {
-    const [on, setOn] = useState(false);
-    dirty = setOn;
-    useUnsavedGuard(on, { leaves: 'address' });
-    host = useHostPlatform();
-    views = useSavedViews();
-    leave = useLeaveRequest();
-    const myMenus = useMyMenus();
-    open = myMenus.open;
-    selectionRequest = myMenus.selectionRequest;
+  function PanelBody() {
     const [slot, keepSlot] = useState<{ value: MenuViewPanels | null; unsaved: 'easy' | 'costly' | null; lifetime: object }>(() => ({
       value: null, unsaved: null, lifetime: {},
     }));
@@ -118,6 +112,21 @@ function setup({ extraViews = [], startOn = '/plain', validateScopeHold }: {
       },
     });
     return null;
+  }
+
+  // Minimal host: registers only `value`, `lifetime`, `unsaved`, and `onOpen` (no `current`, no `onViewIdChange`).
+  function Probe() {
+    const [on, setOn] = useState(false);
+    dirty = setOn;
+    useUnsavedGuard(on, { leaves: 'address' });
+    host = useHostPlatform();
+    views = useSavedViews();
+    leave = useLeaveRequest();
+    const myMenus = useMyMenus();
+    open = myMenus.open;
+    selectionRequest = myMenus.selectionRequest;
+    if (hideBodyOnInvalidScope && host.scope.scopeId !== null && host.scope.status !== 'valid') return null;
+    return <PanelBody />;
   }
 
   const mount = () => render(
@@ -705,5 +714,205 @@ describe('My Menu arrival while another view is selected (#4880)', () => {
     await test.flush();
     test.selection('x');
     expect(test.panelOpens).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['list before pick end', 'W', true, 'work'],
+    ['list after pick end', 'W', false, 'work'],
+    ['list before pick end', 'empty slot (address change)', true, 'empty'],
+    ['list after pick end', 'empty slot (address change)', false, 'empty'],
+  ] as const)('C1: differing address (%s, %s): X stays selected', async (_order, _slotLabel, listBefore, slotKind) => {
+    const test = setup();
+    window.sessionStorage.setItem(key, 'x');
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    const origList = test.store.list.bind(test.store);
+    let releaseList!: () => void;
+    const listHold = new Promise<void>(resolve => { releaseList = resolve; });
+    if (!listBefore) {
+      test.store.list = async q => { await listHold; return origList(q); };
+    }
+    test.mount();
+    // Default link `/?scopeId=MEM` differs from X's conditions (`period` + `filter=x`).
+    test.openMyMenu('y');
+    if (listBefore) await test.ready();
+    else await test.flush();
+    expect(test.host.page).not.toEqual([['filter', 'x']]);
+    expect(test.host.global.from).not.toBe(period.from);
+
+    if (slotKind === 'work') {
+      test.setWork(panelsW, 'costly');
+      await act(async () => { releaseY(); });
+      await test.flush();
+      if (!listBefore) {
+        releaseList();
+        await test.ready();
+      }
+      await test.flush();
+      test.selection('x');
+      expect(test.panelOpens).not.toHaveBeenCalled();
+      const over = test.views.startSave().overwrite();
+      expect(over.refused).toBeNull();
+      expect(over.loss?.newerCopy).not.toBeNull();
+      expect(over.loss?.newerCopy?.removedPanels.map(p => p.id)).toEqual(['panel-x']);
+    } else {
+      // Drop the pick with another differing address (not X's conditions).
+      act(() => test.host.navigate('/?scopeId=MEM&filter=other'));
+      await test.flush();
+      if (!listBefore) {
+        releaseList();
+        await test.ready();
+      }
+      await waitFor(() => expect(test.panelOpens).toHaveBeenCalledWith(panelsX, 'x'));
+      test.selection('x');
+      expect(test.views.readSaveBlocks()).toEqual([]);
+      await act(async () => {
+        expect(await test.views.saveAs({ name: 'AfterDroppedPick', kind: 'menu-view' })).toMatchObject({ ok: true });
+      });
+      await act(async () => { releaseY(); });
+    }
+  });
+
+  it.each([
+    ['list before pick end', true],
+    ['list after pick end', false],
+  ] as const)('C1: X deleted meanwhile (%s): cleared, same result', async (_order, listBefore) => {
+    const test = setup();
+    window.sessionStorage.setItem(key, 'x');
+    test.store.rows.delete('x');
+    let releaseY!: () => void;
+    test.store.getHold.set('y', new Promise(resolve => { releaseY = resolve; }));
+    const origList = test.store.list.bind(test.store);
+    let releaseList!: () => void;
+    const listHold = new Promise<void>(resolve => { releaseList = resolve; });
+    if (!listBefore) {
+      test.store.list = async q => { await listHold; return origList(q); };
+    }
+    test.mount();
+    test.openMyMenu('y');
+    if (listBefore) await test.ready();
+    else await test.flush();
+
+    test.setWork(panelsW, 'costly');
+    await act(async () => { releaseY(); });
+    await test.flush();
+    if (!listBefore) {
+      releaseList();
+      await test.ready();
+    }
+    await waitFor(() => test.selection(null));
+    expect(test.panelOpens).not.toHaveBeenCalled();
+    expect(test.views.readSaveBlocks()).toEqual([]);
+  });
+
+  it('C1 control: ordinary entry at differing address clears X, including with an open question from the ordinary picker', async () => {
+    // Part A: ordinary entry with no pick
+    const plain = setup();
+    window.sessionStorage.setItem(key, 'x');
+    plain.mount();
+    act(() => plain.host.navigate('/?scopeId=MEM'));
+    await plain.ready();
+    await waitFor(() => plain.selection(null));
+    cleanup();
+    window.sessionStorage.clear();
+
+    // Part B: ordinary entry with an open question from the ordinary view picker while list is pending -> ready
+    const withQuestion = setup();
+    window.sessionStorage.setItem(key, 'x');
+    const origList = withQuestion.store.list.bind(withQuestion.store);
+    let releaseList!: () => void;
+    const listHold = new Promise<void>(resolve => { releaseList = resolve; });
+    withQuestion.store.list = async q => { await listHold; return origList(q); };
+    withQuestion.mount();
+    act(() => withQuestion.host.navigate('/?scopeId=MEM'));
+    await withQuestion.flush();
+
+    withQuestion.dirty(true);
+    let pendingSelect!: Promise<unknown>;
+    act(() => { pendingSelect = withQuestion.views.select('z'); });
+    await waitFor(() => expect(withQuestion.leave).not.toBeNull());
+
+    releaseList();
+    await withQuestion.ready();
+    // Cancel the ordinary picker's question: the entry had no sidebar pick, so X is still compared and cleared.
+    act(() => withQuestion.leave?.cancel());
+    await act(async () => { await pendingSelect; });
+    await waitFor(() => withQuestion.selection(null));
+  });
+
+  it.each(['error', 'forbidden'] as const)('C2: Scope %s with ready list clears loading and matches no-pick saveAs; valid retry reads and opens Y', async verdict => {
+    const xAddress = '/' + buildQuery({ ...emptyGlobal, ...period, scopeId: 'MEM' }, [['filter', 'x']]);
+
+    // Reference: same arrival without a pick
+    let releaseRefScope!: () => void;
+    const refScopeHold = new Promise<void>(resolve => { releaseRefScope = resolve; });
+    const ref = setup({
+      hideBodyOnInvalidScope: true,
+      validateScope: async () => {
+        await refScopeHold;
+        if (verdict === 'error') throw new Error('scope error');
+        return { status: 'forbidden', grantedRooms: [] };
+      },
+    });
+    window.sessionStorage.setItem(key, 'x');
+    ref.mount();
+    act(() => ref.host.navigate(xAddress));
+    await ref.ready();
+    releaseRefScope();
+    await waitFor(() => expect(ref.host.scope.status).toBe(verdict));
+    await ref.flush();
+    expect(ref.blockTexts()).toEqual([]);
+    let refSave!: Awaited<ReturnType<typeof ref.views.saveAs>>;
+    await act(async () => { refSave = await ref.views.saveAs({ name: 'Ref', kind: 'menu-view' }); });
+    cleanup();
+    window.sessionStorage.clear();
+
+    // Arrival with a pick
+    let scopeOutcome: 'pending' | 'fail' | 'valid' = 'pending';
+    let releasePickScope!: () => void;
+    const pickScopeHold = new Promise<void>(resolve => { releasePickScope = resolve; });
+    const test = setup({
+      hideBodyOnInvalidScope: true,
+      validateScope: async () => {
+        if (scopeOutcome === 'pending') await pickScopeHold;
+        if (scopeOutcome === 'fail') {
+          if (verdict === 'error') throw new Error('scope error');
+          return { status: 'forbidden', grantedRooms: [] };
+        }
+        return { status: 'valid', grantedRooms: [] };
+      },
+    });
+    window.sessionStorage.setItem(key, 'x');
+    const getSpy = vi.spyOn(test.store, 'get');
+    test.mount();
+    test.openMyMenu('y', xAddress);
+    await test.ready();
+    // While Scope validation is pending: blocked with loading, Y not read yet.
+    expect(test.host.scope.status).toBe('validating');
+    expect(test.blockTexts()).toEqual([LOADING_KO]);
+    expect(getSpy).not.toHaveBeenCalled();
+
+    // Scope check ends without valid: no loading reason, Y still not read, saveAs matches no-pick arrival.
+    scopeOutcome = 'fail';
+    releasePickScope();
+    await waitFor(() => expect(test.host.scope.status).toBe(verdict));
+    await test.flush();
+    expect(test.blockTexts()).toEqual([]);
+    expect(getSpy).not.toHaveBeenCalled();
+    let pickSave!: Awaited<ReturnType<typeof test.views.saveAs>>;
+    await act(async () => { pickSave = await test.views.saveAs({ name: 'Pick', kind: 'menu-view' }); });
+    expect(pickSave).toEqual(refSave);
+
+    // Retry makes Scope valid: Y is read, opens, saving allowed.
+    scopeOutcome = 'valid';
+    act(() => test.host.retryScope());
+    await waitFor(() => expect(test.host.scope.status).toBe('valid'));
+    await waitFor(() => test.selection('y'));
+    expect(getSpy).toHaveBeenCalledWith('y');
+    expect(test.panelOpens).toHaveBeenCalledWith(panelsY, 'y');
+    expect(test.views.readSaveBlocks()).toEqual([]);
+    await act(async () => {
+      expect(await test.views.saveAs({ name: 'AfterRetry', kind: 'menu-view' })).toMatchObject({ ok: true });
+    });
   });
 });

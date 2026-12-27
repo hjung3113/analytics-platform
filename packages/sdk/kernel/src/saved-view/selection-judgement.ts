@@ -21,6 +21,8 @@ export type SelectionArrival = {
   resumed: boolean;
   list: 'ready' | 'unavailable';
   sidebar: 'arrival' | 'none';
+  /** Whether this entry carries a sidebar arrival pick (spends the first address comparison even before the list answers). */
+  picked?: boolean;
   drillPath: ReadonlySet<string>;
   anchor: string | null;
 };
@@ -51,8 +53,9 @@ function bindTraversal(previous: Traversal, arrival: SelectionArrival['traversal
 export function judgeSelection(selected: Selected, applied: Applied, support: SavedViewSupport | undefined, arrival: SelectionArrival): SelectionJudgement {
   const { view } = selected;
   const traversal = bindTraversal(arrival.state.traversal, arrival.traversal, selected.binding);
-  const arriving = arrival.state.entry !== arrival.entry;
-  const state = { ...arrival.state, traversal, resumed: arriving && arrival.resumed ? arrival.entry : arrival.state.resumed };
+  const entry = arrival.state.entry !== arrival.entry && arrival.picked === true ? arrival.entry : arrival.state.entry;
+  const arriving = entry !== arrival.entry;
+  const state = { ...arrival.state, entry, traversal, resumed: arriving && arrival.resumed ? arrival.entry : arrival.state.resumed };
   const compares = traversal.kind === 'pending' || (arriving && state.resumed !== arrival.entry);
   const ready = arrival.list === 'ready';
   if (!support || (!ready && (traversal.kind !== 'pending' || view === null))) return { kind: 'wait', state };
@@ -72,8 +75,8 @@ export function judgeSelection(selected: Selected, applied: Applied, support: Sa
   }
   if (!ready) return mismatch ? { kind: 'clear', state, delivery: 'none' } : { kind: 'wait', state };
 
-  state.entry = arrival.entry;
   if (handingOff) return { kind: 'keep', state, delivery: 'none' };
+  state.entry = arrival.entry;
   state.arrival = arrival.arrival;
   if (selected.id !== null && (view === null || mismatch)) {
     return { kind: 'clear', state, delivery: arriving ? 'consider-default' : 'none' };

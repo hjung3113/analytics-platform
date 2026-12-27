@@ -290,6 +290,19 @@ function orderListAndRead(
   return read ? { kind: 'entry', entry: read.entry } : { kind: 'none' };
 }
 
+/** Whether an arrival pick or a discard question holds off arrival judgement and reports loading on an empty slot (#4880). */
+function isAsking(
+  sidebarPick: MyMenuPick | undefined,
+  ended: boolean,
+  scope: Pick<ReturnType<typeof useHostPlatform>['scope'], 'scopeId' | 'status'>,
+  selection: ReturnType<EntryRunner['get']>['selection'],
+): boolean {
+  if (selection.kind === 'held') return true;
+  if (!sidebarPick || ended) return false;
+  const scopeEndedWithoutValid = scope.scopeId !== null && scope.status !== 'valid' && scope.status !== 'validating';
+  return !(scopeEndedWithoutValid && !sidebarPick.taken());
+}
+
 /** Whether the screen's page body is not mounted right now (loading fallback or Scope still unconfirmed). */
 function isPageAway(
   content: ReturnType<EntryRunner['get']>['content'],
@@ -845,7 +858,7 @@ function useSavedViewController(
     entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
     if (panelsMissing(at, entryState.content) !== 'awaiting') return null;
-    if ((at.sidebarPick !== undefined && !at.sidebarPick.ended()) || entryState.selection.kind === 'held') return REOPENING_LOADING;
+    if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, at.host.scope, entryState.selection)) return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
   }, [panelsMissing]);
@@ -1028,13 +1041,14 @@ function useSavedViewController(
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const asking = (sidebarPick !== undefined && !sidebarPickEnded) || selectionPhase.kind === 'held';
+  const asking = isAsking(sidebarPick, sidebarPickEnded, host.scope, selectionPhase);
   const sidebar = asking ? 'arrival' : 'none';
+  const picked = sidebarPick !== undefined;
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
-      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, drillPath, anchor,
+      state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, picked, drillPath, anchor,
     });
     judgementState.current = judgement.state;
     if (prevJudgement.entry !== judgement.state.entry || prevJudgement.arrival !== judgement.state.arrival) {
@@ -1059,7 +1073,7 @@ function useSavedViewController(
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, drillPath, traversal, resumed, defaultOnEntry, key]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, reopens, currentScope, revision, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');

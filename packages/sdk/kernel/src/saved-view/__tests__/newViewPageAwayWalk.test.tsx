@@ -201,6 +201,12 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       let listSucceededEpoch = -1;
       let userHasW = false;
       let personChoseView = false;
+      let scriptedSelected: 'saved' | 'other' | null = 'saved';
+      let scriptedClear = false;
+      let arrivalPickBeforeX: 'saved' | 'other' | null = null;
+      let givenUpExpectedX: 'saved' | 'other' | null = null;
+      const savedFilterOf = (id: 'saved' | 'other') => (id === 'other' ? 'other' : null);
+      const currentUrlFilter = () => new URLSearchParams(window.location.search).get('filter');
       const markArrival = () => {
         arrivalEpoch += 1;
         shownSinceArrival = false;
@@ -385,13 +391,17 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       let c8Stage = 0;
       let sawC8Order = false;
 
-      const doMyMenuArrival = async () => {
+      const doMyMenuArrival = async ({ holdList = false, differingAddress = false }: { holdList?: boolean; differingAddress?: boolean } = {}) => {
         const curScope = host.global.scopeId ?? SCOPES[scopeIdx]!;
         act(() => { setDirty(false); host.navigate('/plain'); });
         await flush();
         if (!pickGate) pickGate = gateOf();
+        if (holdList && !listGate) listGate = gateOf();
+        arrivalPickBeforeX = scriptedSelected;
+        givenUpExpectedX = null;
         markArrival();
-        act(() => { setPageMounted(true); openMyMenu?.('home', 'other', `/?scopeId=${curScope}`); });
+        const address = differingAddress ? `/?scopeId=${curScope}&filter=away` : `/?scopeId=${curScope}`;
+        act(() => { setPageMounted(true); openMyMenu?.('home', 'other', address); });
         await flush();
         sawMyMenuArrival = true;
         c8Stage = 0;
@@ -408,6 +418,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         const sGate = scopeGate;
         scopeGate = null;
         sGate?.release();
+        if (arrivalPickBeforeX !== null) {
+          givenUpExpectedX = arrivalPickBeforeX;
+          arrivalPickBeforeX = null;
+        }
         markArrival();
         act(() => {
           if (awayInB) setPageMounted(false);
@@ -450,7 +464,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         act(() => { host.setGlobal({ scopeId: null }); });
       } else if (startMode === 4) {
         trace.push('init:myMenuArrival+W');
-        await doMyMenuArrival();
+        await doMyMenuArrival({ holdList: true, differingAddress: true });
         if (makeUserPanels) {
           sawWDuringRead = true;
           act(() => { makeUserPanels?.(); });
@@ -497,6 +511,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         trace.push(ev);
         if (ev === 'renew') {
           if (!listGate) listGate = gateOf();
+          if (arrivalPickBeforeX !== null) {
+            givenUpExpectedX = arrivalPickBeforeX;
+            arrivalPickBeforeX = null;
+          }
           markArrival();
           act(() => { listeners.forEach(l => l()); });
           if (c8Stage === 1) c8Stage = 2;
@@ -505,6 +523,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           scopeIdx = (scopeIdx + 1) % SCOPES.length;
           if (!scopeGate) scopeGate = gateOf();
           if (!listGate) listGate = gateOf();
+          if (arrivalPickBeforeX !== null) {
+            givenUpExpectedX = arrivalPickBeforeX;
+            arrivalPickBeforeX = null;
+          }
           markArrival();
           act(() => {
             setPageMounted(false);
@@ -518,6 +540,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           scopeGate = null;
           gate?.release();
           if (!listGate) listGate = gateOf();
+          if (arrivalPickBeforeX !== null) {
+            givenUpExpectedX = arrivalPickBeforeX;
+            arrivalPickBeforeX = null;
+          }
           markArrival();
           act(() => {
             setPageMounted(true);
@@ -530,11 +556,21 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           await doScopeBack(true);
         } else if (ev === 'noScope') {
           if (!listGate) listGate = gateOf();
+          if (arrivalPickBeforeX !== null) {
+            givenUpExpectedX = arrivalPickBeforeX;
+            arrivalPickBeforeX = null;
+          }
           markArrival();
           act(() => { host.setGlobal({ scopeId: null }); });
           c8Stage = 0;
         } else if (ev === 'reload') {
           if (!listGate) listGate = gateOf();
+          arrivalPickBeforeX = null;
+          givenUpExpectedX = null;
+          if (scriptedSelected !== null && currentUrlFilter() !== savedFilterOf(scriptedSelected)) {
+            scriptedClear = true;
+            scriptedSelected = null;
+          }
           markArrival();
           rendered.unmount();
           rendered = mountApp();
@@ -559,6 +595,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             personChoseView = true;
             await act(async () => { await views.select('saved'); });
             personChoseView = false;
+            scriptedSelected = 'saved';
+            scriptedClear = false;
+            arrivalPickBeforeX = null;
+            givenUpExpectedX = null;
             c8Stage = 0;
           }
         } else if (ev === 'myMenuArrival') {
@@ -569,17 +609,35 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           const gate = takePickGate();
           if (gate) {
             // When W is already on screen the arrival pick is given up, so only an automatic restore could fire; otherwise the person chose Y.
-            personChoseView = !userHasW;
+            const givenUpByW = userHasW;
+            personChoseView = !givenUpByW;
             gate.release();
             await flush();
             personChoseView = false;
+            if (arrivalPickBeforeX !== null) {
+              if (givenUpByW) {
+                givenUpExpectedX = arrivalPickBeforeX;
+                arrivalPickBeforeX = null;
+              } else if (!leave) {
+                scriptedSelected = 'other';
+                scriptedClear = false;
+                arrivalPickBeforeX = null;
+                givenUpExpectedX = null;
+              }
+            }
           }
         } else if (ev === 'secondPick') {
           if (host.route?.menu.id === 'home' && host.scope.status === 'valid') {
             const duringArrival = pickGate !== null || leave !== null;
             const curScope = host.global.scopeId ?? SCOPES[scopeIdx]!;
             act(() => { openMyMenu?.('home', 'saved', `/?scopeId=${curScope}`); });
-            if (duringArrival) sawSecondPick = true;
+            if (duringArrival) {
+              sawSecondPick = true;
+              if (arrivalPickBeforeX !== null) {
+                givenUpExpectedX = arrivalPickBeforeX;
+                arrivalPickBeforeX = null;
+              }
+            }
           }
         } else if (ev === 'dirtyGuard') {
           if (host.route?.menu.id === 'home') act(() => { setDirty(true); });
@@ -590,11 +648,19 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             act(() => { setDirty(false); leave?.confirm(); });
             await flush();
             personChoseView = false;
+            scriptedSelected = 'other';
+            scriptedClear = false;
+            arrivalPickBeforeX = null;
+            givenUpExpectedX = null;
           }
         } else if (ev === 'questionStay') {
           if (leave) {
             sawQuestionStay = true;
             act(() => { setDirty(false); leave?.cancel(); });
+            if (arrivalPickBeforeX !== null) {
+              givenUpExpectedX = arrivalPickBeforeX;
+              arrivalPickBeforeX = null;
+            }
           }
         } else if (ev === 'scopeEnd') {
           scopeFailNext = false;
@@ -650,13 +716,18 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             views.readSaveBlocks(),
             `Oracle 2 (readSaveBlocks) seed=${seed} step=${step} trace=[${trace.join(',')}] scope=${host.global.scopeId}/${host.scope.status}`,
           ).toEqual([]);
+          if (givenUpExpectedX !== null) {
+            expect(
+              views.selected?.view.id ?? null,
+              `Given-up arrival kept X seed=${seed} step=${step} trace=[${trace.join(',')}]`,
+            ).toBe(givenUpExpectedX);
+          }
         }
 
         const beforeCount = savedDrafts.length;
         // Probe saveAs on many steps (and always after closeMade); skipping some steps lets multi-step orders like makePanels -> listEnd -> closeMade finish before a save re-selects `saved`.
         const runSave = ev === 'closeMade' || rand() < 0.35;
         if (runSave) {
-          const hadSelected = views.selected !== null;
           let res!: Awaited<ReturnType<SavedViews['saveAs']>>;
           // Exercise both ok and failed store.save answers; check EVERY dispatched draft regardless.
           failNextSave = rand() < 0.3;
@@ -673,8 +744,8 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             ).toBe(false);
           }
 
-          // Oracle 1: no lost panels of an open view.
-          const intentionalEmpty = !hadSelected || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch);
+          // Oracle 1: no lost panels of an open view. Permission for an empty save comes only from what the script did.
+          const intentionalEmpty = scriptedClear || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch);
           for (let i = beforeCount; i < savedDrafts.length; i += 1) {
             const draft = savedDrafts[i];
             if (draft?.kind === 'menu-view' && !intentionalEmpty) {
@@ -693,6 +764,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             personChoseView = true;
             await act(async () => { await views.select('saved'); });
             personChoseView = false;
+            scriptedSelected = 'saved';
+            scriptedClear = false;
+            arrivalPickBeforeX = null;
+            givenUpExpectedX = null;
             await flush();
             c8Stage = 0;
           }
@@ -717,14 +792,30 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       scopeFailNext = false;
       const endPick = takePickGate();
       if (endPick) {
-        personChoseView = !userHasW;
+        const givenUpByW = userHasW;
+        personChoseView = !givenUpByW;
         endPick.release();
         await flush();
         personChoseView = false;
+        if (arrivalPickBeforeX !== null) {
+          if (givenUpByW) {
+            givenUpExpectedX = arrivalPickBeforeX;
+            arrivalPickBeforeX = null;
+          } else if (!leave) {
+            scriptedSelected = 'other';
+            scriptedClear = false;
+            arrivalPickBeforeX = null;
+            givenUpExpectedX = null;
+          }
+        }
       }
       if (leave) {
         act(() => { setDirty(false); leave?.cancel(); });
         await flush();
+        if (arrivalPickBeforeX !== null) {
+          givenUpExpectedX = arrivalPickBeforeX;
+          arrivalPickBeforeX = null;
+        }
       } else {
         act(() => { setDirty(false); });
       }
@@ -755,15 +846,20 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         views.readSaveBlocks(),
         `Oracle 2 (final readSaveBlocks) seed=${seed} trace=[${trace.join(',')}]`,
       ).toEqual([]);
+      if (givenUpExpectedX !== null) {
+        expect(
+          views.selected?.view.id ?? null,
+          `Given-up arrival kept X (final) seed=${seed} trace=[${trace.join(',')}]`,
+        ).toBe(givenUpExpectedX);
+      }
 
       const beforeFinal = savedDrafts.length;
-      const hadSelectedFinal = views.selected !== null;
       let finalRes!: Awaited<ReturnType<SavedViews['saveAs']>>;
       await act(async () => {
         finalRes = await views.saveAs({ name: `walk-${seed}-final`, kind: 'menu-view' });
       });
       expect(finalRes, `seed=${seed} final save stayed blocked; trace=[${trace.join(',')}]`).toMatchObject({ ok: true });
-      const intentionalEmptyFinal = !hadSelectedFinal || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch);
+      const intentionalEmptyFinal = scriptedClear || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch);
       for (let i = beforeFinal; i < savedDrafts.length; i += 1) {
         const draft = savedDrafts[i];
         if (draft?.kind === 'menu-view' && !intentionalEmptyFinal) {
