@@ -28,11 +28,12 @@ function sanitize(p: { sizing?: object; visibility?: object; pinning?: { left?: 
     ...(groups !== undefined && { groups }),
   };
 }
+type GroupFields = Partial<Pick<StoredColumnGroupItem, 'label' | 'members' | 'width'>>;
 type GroupChanges = {
   basis: string;
   removed: string[];
   added: StoredColumnGroupItem[];
-  changed: Map<string, Partial<Pick<StoredColumnGroupItem, 'label' | 'members' | 'width'>>>;
+  changed: { item: StoredColumnGroupItem; fields: GroupFields }[];
 };
 
 function diffGroups(before: StoredColumnGroups, after: StoredColumnGroups): GroupChanges {
@@ -40,15 +41,15 @@ function diffGroups(before: StoredColumnGroups, after: StoredColumnGroups): Grou
   const ids = new Set(after.items.map(item => item.id));
   const removed = before.items.filter(item => !ids.has(item.id)).map(item => item.id);
   const added: StoredColumnGroupItem[] = [];
-  const changed: GroupChanges['changed'] = new Map();
+  const changed: GroupChanges['changed'] = [];
   for (const item of after.items) {
     const old = previous.get(item.id);
     if (!old) { added.push(item); continue; }
-    const change: Partial<Pick<StoredColumnGroupItem, 'label' | 'members' | 'width'>> = {};
-    if (old.label !== item.label) Object.assign(change, { label: item.label });
-    if (old.width !== item.width) Object.assign(change, { width: item.width });
-    if (JSON.stringify(old.members) !== JSON.stringify(item.members)) change.members = item.members;
-    if (Object.keys(change).length) changed.set(item.id, change);
+    const fields: GroupFields = {};
+    if (old.label !== item.label) Object.assign(fields, { label: item.label });
+    if (old.width !== item.width) Object.assign(fields, { width: item.width });
+    if (JSON.stringify(old.members) !== JSON.stringify(item.members)) fields.members = item.members;
+    if (Object.keys(fields).length) changed.push({ item, fields });
   }
   return { basis: before.basis, removed, added, changed };
 }
@@ -58,11 +59,21 @@ function mergeGroups(current: StoredColumnGroups | undefined, fallback: StoredCo
   const items = new Map(current.items.map(item => [item.id, item]));
   for (const id of change.removed) items.delete(id);
   const owners = new Map<string, string>();
-  for (const [id, fields] of change.changed) {
+  for (const { item, fields } of change.changed) {
+    const { id } = item;
     const old = items.get(id);
-    if (!old) continue;
-    const { label, width, members } = { ...old, ...fields };
-    items.set(id, { id, members, ...(label !== undefined && { label }), ...(width !== undefined && { width }) });
+    if (old) {
+      const { label, width, members } = { ...old, ...fields };
+      items.set(id, { id, members, ...(label !== undefined && { label }), ...(width !== undefined && { width }) });
+    } else if (fields.members) {
+      // An earlier edit can empty this group on replay. Restore it in its post-gesture position.
+      const index = fallback.items.indexOf(item);
+      const next = fallback.items.slice(index + 1).find(item => items.has(item.id));
+      const tail = next ? [...items.values()].slice([...items.keys()].indexOf(next.id)) : [];
+      for (const item of tail) items.delete(item.id);
+      items.set(id, item);
+      for (const item of tail) items.set(item.id, item);
+    } else continue;
     for (const member of fields.members ?? []) owners.set(member, id);
   }
   for (const item of change.added) {
@@ -244,17 +255,29 @@ export function editSlot(slot: PreferenceSlot, edit: (previous: Preferences) => 
   return next === slot.value ? slot : { ...slot, touched: true, value: next };
 }
 
-function readBrowserSlot(owner: SlotOwner, key: string, fallback: Preferences): PreferenceSlot {
+function readBrowserSlot(owner: SlotOwner, key: string, fallback: Preferences) {
   const slot = openSlot(owner, fallback);
-  return readBrowserPreference(key, {
+  const decode = (raw: string) => {
+    const value: JsonValue = JSON.parse(raw);
+    return value !== null && typeof value === 'object' && !Array.isArray(value) ? adoptStored(slot, value, fallback) : null;
+  };
+  let migrated: Preferences | undefined;
+  let persisted = false;
+  const browser = readBrowserPreference(key, {
     ...(owner.preview ? {} : { legacyKey: owner.rawKey }),
-    decode: raw => {
-      const value: JsonValue = JSON.parse(raw);
-      return value !== null && typeof value === 'object' && !Array.isArray(value) ? adoptStored(slot, value, fallback) : null;
+    decode,
+    decodeLegacy: raw => {
+      const legacy = decode(raw);
+      migrated = legacy?.value;
+      return legacy;
     },
     fallback: slot,
-    migrate: migrated => writeLocalStorage(key, JSON.stringify(migrated.value)),
+    migrate: legacy => {
+      persisted = writeLocalStorage(key, JSON.stringify(legacy.value));
+      return persisted;
+    },
   });
+  return { browser, migrationBase: persisted ? undefined : migrated };
 }
 
 type HandedBatch = { patches: readonly PreferencePatch[]; legacy?: boolean };
@@ -290,9 +313,11 @@ function equalPreferences(a: Preferences, b: Preferences): boolean {
 /** A server owner retains only patches that its controller has yet to acknowledge. */
 function createColumnStore(owner: SlotOwner, writeKey: string, declared: Preferences) {
   const controller = owner.controller;
+  const initialBrowser = controller ? undefined : readBrowserSlot(owner, writeKey, declared);
+  let migrationBase = initialBrowser?.migrationBase;
   let snapshot: ColumnSnapshot = {
     unsent: [], handed: [], receiptKey: null,
-    ...(!controller && { browser: readBrowserSlot(owner, writeKey, declared) }),
+    ...(initialBrowser && { browser: initialBrowser.browser }),
   };
   let pending: 'now' | 'later' | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -315,10 +340,11 @@ function createColumnStore(owner: SlotOwner, writeKey: string, declared: Prefere
     const patches = snapshot.unsent;
     if (!controller) {
       const stored = readLocalStorage(writeKey, raw => {
-        if (raw === null) return fallback;
+        if (raw === null) return migrationBase ?? fallback;
         try { return sanitize(JSON.parse(raw), fallback); } catch { return fallback; }
       }, null);
       if (stored && writeLocalStorage(writeKey, JSON.stringify(applyEdits(stored, patches)))) {
+        migrationBase = undefined;
         snapshot = { ...snapshot, unsent: [] };
         notify();
       }

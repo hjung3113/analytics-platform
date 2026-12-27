@@ -262,3 +262,37 @@ it.each(['menu', 'other control', 'rename editor', 'member editor'] as const)('V
   expect(screen.queryByRole('textbox', { name: '묶음 이름' })).toBeNull();
   expect(document.activeElement).toBe(focused === 'other control' ? other : screen.getByRole('button', { name: '묶음 만들기' }));
 });
+
+it.each(['menu item', 'live control'] as const)('C5: a keyboard-open group menu preserves focus ownership on a %s', async focused => {
+  const hash = `columns:h1_${createHash('sha256').update('raw').digest('hex')}`;
+  vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (_name, data) =>
+    new Uint8Array(createHash('sha256').update(data as Uint8Array).digest()).buffer);
+  let values: Record<string, JsonValue> = { [hash]: { groups } };
+  const adapter = testAdapter({
+    readPreferences: async () => ({ outcome: 'ok', data: { values, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'c' }),
+  });
+  let controller!: PreferenceController & { refresh(): void };
+  function A() {
+    controller = usePreferenceController() as typeof controller;
+    return <Probe enabled />;
+  }
+  render(<I18nProvider><PlatformProvider serverPreferences registry={registry} adapter={adapter}><A /></PlatformProvider></I18nProvider>);
+  await screen.findByRole('columnheader', { name: 'Known' });
+  await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+  act(() => screen.getByRole('button', { name: 'Known 메뉴' }).focus());
+  await userEvent.keyboard('{Enter}');
+  const item = screen.getByRole('menuitem', { name: '이름 바꾸기' });
+  expect(document.activeElement).toBe(item);
+  const other = screen.getByRole('button', { name: '기본값으로' });
+  if (focused === 'live control') {
+    await userEvent.keyboard('{Escape}');
+    act(() => other.focus());
+    expect(document.activeElement).toBe(other);
+  }
+
+  values = { [hash]: { groups: { basis, items: [] } } };
+  await act(async () => controller.refresh());
+  expect(screen.queryByRole('menuitem', { name: '이름 바꾸기' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Known 메뉴' })).toBeNull();
+  expect(document.activeElement).toBe(focused === 'menu item' ? screen.getByRole('button', { name: '묶음 만들기' }) : other);
+});

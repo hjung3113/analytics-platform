@@ -7,7 +7,8 @@ import { groupId, spaceId, type JsonValue, type PlatformAdapter, type Session } 
 import { createRegistry, I18nProvider, PlatformProvider, usePreferenceController, type PreferenceController } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { PanelPreviewContext } from '../../workspace/panelPreview';
-import { useColumnPreferences } from '../useColumnPreferences';
+import { applyEdit, diffPreferences, useColumnPreferences, type Preferences } from '../useColumnPreferences';
+import { createColumnGroup, renameColumnGroup, setColumnGroupMembers, setColumnGroupWidth, ungroupColumns } from '../columnGroupEdits';
 
 const registry = createRegistry({
   spaces: [testSpace()],
@@ -1100,6 +1101,39 @@ describe('#4932 two windows over a whole-key preference store', () => {
     expect(f.stored()).toMatchObject({ sizing: { a: 170 }, groups: otherGroups });
   });
 
+  it('C2: re-reading an applied save with a lost reply preserves both member edits', async () => {
+    const groups = { basis: 'B1', items: [{ id: 'G', members: ['a'] }, { id: 'H', members: ['b'] }] };
+    const f = twoWindows({ groups });
+    const a = await f.a.open();
+    const release = holdRead(f.a);
+    act(() => refresh(a.controller));
+    const patch = f.a.patch.getMockImplementation()!;
+    f.a.patch.mockImplementationOnce(async body => {
+      await patch(body);
+      throw new Error('reply lost');
+    });
+    await act(async () => {
+      a.result().onColumnGroupsChange(previous => ({ groups: setColumnGroupMembers(previous.groups!, 'G', ['a', 'x']) }), 'now');
+      a.result().onColumnGroupsChange(previous => ({ groups: setColumnGroupMembers(previous.groups!, 'H', ['x']) }), 'now');
+    });
+    await release();
+    const expected = { ...groups, items: [{ id: 'G', members: ['a'] }, { id: 'H', members: ['x'] }] };
+    const body = { set: { [hash]: { ...a.shown(), groups: expected } } };
+    expect(f.a.patch.mock.calls).toEqual([[body]]);
+    expect(f.stored()).toEqual(body.set[hash]);
+    expect(a.controller.state().failure).toBe('write');
+
+    const secondRead = holdRead(f.a);
+    act(() => a.controller.retry());
+    const reply = deferred<void>();
+    f.a.patch.mockImplementationOnce(async next => { await reply.promise; return patch(next); });
+    await secondRead();
+    expect(a.controller.get(hash)).toEqual(body.set[hash]);
+    expect(f.a.patch.mock.calls).toEqual([[body], [body]]);
+    await act(async () => reply.resolve());
+    expect(f.stored()).toEqual(body.set[hash]);
+  });
+
   it('row 21: a failed save is rebuilt from the other window’s settings on retry', async () => {
     vi.useFakeTimers();
     const f = twoWindows();
@@ -1162,4 +1196,46 @@ describe('#4932 two windows over a whole-key preference store', () => {
     expect(a.shown().groups).toEqual(groups);
     expect(f.stored()).toMatchObject({ groups });
   });
+});
+
+
+const groupOperations = (['G', 'H'] as const).flatMap((id, index) => {
+  type Groups = NonNullable<Preferences['groups']>;
+  const own = index === 0 ? 'a' : 'b';
+  return [
+    { name: `create near ${id}`, apply: (g: Groups) => createColumnGroup(g, 'New', [own, 'x'], [], () => id) },
+    { name: `set members of ${id}`, apply: (g: Groups) => setColumnGroupMembers(g, id, id === 'G' ? [own, 'x'] : ['x']) },
+    { name: `rename ${id}`, apply: (g: Groups) => renameColumnGroup(g, id, `Renamed ${id}`) },
+    { name: `resize ${id}`, apply: (g: Groups) => setColumnGroupWidth(g, id, 205) },
+    { name: `ungroup ${id}`, apply: (g: Groups) => ungroupColumns(g, id) },
+  ];
+});
+
+it.each(groupOperations.flatMap(first => groupOperations.map(second => ({ first, second }))))(
+  'C2 replay of $first.name then $second.name',
+  ({ first, second }) => {
+    const initial: Preferences = {
+      sizing: {}, visibility: {}, pinning: {}, order: [],
+      groups: { basis: 'B1', items: [{ id: 'G', members: ['a'] }, { id: 'H', members: ['b'] }] },
+    };
+    const step = (before: Preferences, operation: typeof first) => ({ ...before, groups: operation.apply(before.groups!) });
+    const middle = step(initial, first);
+    const expected = step(middle, second);
+    const edits = [diffPreferences(initial, middle), diffPreferences(middle, expected)];
+    const replay = (base: Preferences) => edits.reduce((value, edit) => edit === null ? value : applyEdit(value, edit), base);
+    expect(replay(initial)).toEqual(expected);
+    expect(replay(expected)).toEqual(expected);
+  },
+);
+
+
+it.each(['label', 'width'] as const)('C2: a %s edit leaves a remotely removed group absent', field => {
+  const initial: Preferences = {
+    sizing: {}, visibility: {}, pinning: {}, order: [],
+    groups: { basis: 'B1', items: [{ id: 'G', members: ['a'] }, { id: 'H', members: ['b'] }] },
+  };
+  const local = field === 'label' ? renameColumnGroup(initial.groups!, 'G', 'Renamed')
+    : setColumnGroupWidth(initial.groups!, 'G', 205);
+  const remote = { ...initial, groups: ungroupColumns(initial.groups!, 'G') };
+  expect(applyEdit(remote, diffPreferences(initial, { ...initial, groups: local })!)).toEqual(remote);
 });

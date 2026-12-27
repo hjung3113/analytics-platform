@@ -121,3 +121,22 @@ it.each(['none', 'read', 'write'] as const)('row 26 and browser row: merges anot
   expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({ sizing: { a: 170 }, visibility });
   expect(renderHook(() => useColumnPreferences('table')).result.current.preferences).toMatchObject({ sizing: { a: 170 }, visibility });
 });
+
+it('C4: a successful resize persists the legacy fields held after a refused migration', () => {
+  const owned = 'platform:columns:v1:alice:table';
+  localStorage.setItem('table', JSON.stringify({ visibility: { a: false }, sizing: { a: 130 } }));
+  const refuse = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('refused'); });
+  const table = renderHook(() => useColumnPreferences('table'));
+  expect(localStorage.getItem('table')).toBeNull();
+  expect(localStorage.getItem(owned)).toBeNull();
+  expect(table.result.current.preferences).toMatchObject({ sizing: { a: 130 }, visibility: { a: false } });
+  refuse.mockRestore();
+
+  act(() => table.result.current.onColumnSizingChange(previous => ({ ...previous, b: 170 })));
+  act(() => vi.advanceTimersByTime(300));
+  table.unmount();
+
+  const expected = { sizing: { a: 130, b: 170 }, visibility: { a: false } };
+  expect(JSON.parse(localStorage.getItem(owned)!)).toMatchObject(expected);
+  expect(renderHook(() => useColumnPreferences('table')).result.current.preferences).toMatchObject(expected);
+});

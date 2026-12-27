@@ -564,3 +564,150 @@ it('V1: a return after queueing and before dispatch guards the table edit', asyn
     c.stop();
   }
 });
+
+describe('#4932 preference scheduling', () => {
+  const importedAt = '2026-10-01T00:00:00Z';
+  const resize = (value: JsonValue | undefined) => ({ ...value as object, width: 180 });
+
+  it('S1 and S6: sends a queued setting before a remembered return whose read fails', async () => {
+    const f = fixture({ importedAt });
+    const c = make(f);
+    c.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const patch = f.adapter.patchPreferences;
+    vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      await gate;
+      return patch(body);
+    });
+    vi.spyOn(f.adapter, 'readPreferences').mockImplementationOnce(async () => {
+      f.calls.push('read');
+      return bad();
+    });
+    c.set('lang', 'ko');
+    await flushAll();
+    c.refresh();
+    c.set('theme', { mode: 'dark' });
+    finish();
+    await flushAll();
+
+    expect(f.calls).toEqual(['read', 'patch', 'patch', 'read']);
+    expect(f.patches).toEqual([{ set: { lang: 'ko' } }, { set: { theme: { mode: 'dark' } } }]);
+    expect(f.server()).toEqual({ lang: 'ko', theme: { mode: 'dark' } });
+    c.stop();
+  });
+
+  it('S1 and S3: an ordinary PATCH overtakes a return GET and the table uses the next GET', async () => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { [hash]: { width: 100 } } });
+    const c = make(f);
+    c.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    vi.spyOn(f.adapter, 'readPreferences').mockImplementationOnce(async () => {
+      f.calls.push('read');
+      const values = f.server();
+      await gate;
+      return ok({ values, importedAt });
+    });
+    c.refresh();
+    await c.updateTable?.('raw', resize);
+    c.set('lang', 'ko');
+    await flushAll();
+    expect(f.calls).toEqual(['read', 'read', 'patch']);
+    expect(f.patches).toEqual([{ set: { lang: 'ko' } }]);
+
+    await f.adapter.patchPreferences({ set: { [hash]: { width: 100, hidden: ['b'] } } });
+    finish();
+    await flushAll();
+    expect(f.calls).toEqual(['read', 'read', 'patch', 'patch', 'read', 'patch']);
+    expect(f.patches).toEqual([
+      { set: { lang: 'ko' } },
+      { set: { [hash]: { width: 100, hidden: ['b'] } } },
+      { set: { [hash]: { width: 180, hidden: ['b'] } } },
+    ]);
+    expect(f.server()).toEqual({ lang: 'ko', [hash]: { width: 180, hidden: ['b'] } });
+    c.stop();
+  });
+
+  it.each(['retry', 'ordinary edit', 'table edit'] as const)('S2, S5 and S7: a table save leaves a failed favorite waiting for %s', async trigger => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { favorites: ['old'], [hash]: { width: 100 } } });
+    const c = make(f);
+    const b = createPreferenceController({ adapter: testAdapter({
+      session: f.adapter.session, readPreferences: f.adapter.readPreferences, patchPreferences: f.adapter.patchPreferences,
+    }), userId: 'u1', sha256: fakeSha, storage: () => f.store });
+    c.start();
+    b.start();
+    await flushAll();
+
+    let finish!: () => void;
+    const gate = new Promise<void>(resolve => { finish = resolve; });
+    const refused: unknown[] = [];
+    vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      refused.push(body);
+      await gate;
+      return bad();
+    });
+    c.update('favorites', () => ['old', 'a']);
+    await flushAll();
+    b.update('favorites', () => ['old', 'b']);
+    await flushAll();
+    c.refresh();
+    await c.updateTable?.('raw', resize);
+    finish();
+    await flushAll();
+
+    expect(refused).toEqual([{ set: { favorites: ['old', 'a'] } }]);
+    const saved = [{ set: { favorites: ['old', 'b'] } }, { set: { [hash]: { width: 180 } } }];
+    expect(f.patches).toEqual(saved);
+    expect(f.server()).toEqual({ favorites: ['old', 'b'], [hash]: { width: 180 } });
+    expect(c.state().failure).toBe('write');
+    expect(c.untold()).toBe(true);
+    await flushAll();
+    expect(f.patches).toEqual(saved);
+
+    const extra = trigger === 'ordinary edit' ? { theme: { mode: 'dark' } }
+      : trigger === 'table edit' ? { [hash]: { width: 200 } } : {};
+    if (trigger === 'retry') c.retry();
+    else if (trigger === 'ordinary edit') c.set('theme', { mode: 'dark' });
+    else await c.updateTable?.('raw', () => ({ width: 200 }));
+    await flushAll();
+    expect(f.patches).toEqual([...saved, { set: { favorites: ['old', 'a'], ...extra } }]);
+    expect(f.server()).toEqual({ favorites: ['old', 'a'], [hash]: { width: 180 }, ...extra });
+    expect(c.state().failure).toBeNull();
+    expect(c.untold()).toBe(false);
+    b.stop();
+    c.stop();
+  });
+
+  it.each(['success', 'failure'] as const)('S3 and S4: the first resize after a failed clean return starts one read (%s)', async outcome => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const initial = { [hash]: { width: 100, hidden: ['b'] } };
+    const f = fixture({ importedAt, server: initial });
+    const c = make(f);
+    c.start();
+    await flushAll();
+    const read = vi.spyOn(f.adapter, 'readPreferences').mockResolvedValueOnce(bad());
+    c.refresh();
+    await flushAll();
+    expect(c.state().failure).toBeNull();
+    if (outcome === 'failure') read.mockResolvedValueOnce(bad());
+    await c.updateTable?.('raw', resize);
+    await flushAll();
+    await flushAll();
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(c.get(hash)).toEqual({ width: 180, hidden: ['b'] });
+    const updated = { [hash]: { width: 180, hidden: ['b'] } };
+    expect(f.patches).toEqual(outcome === 'success' ? [{ set: updated }] : []);
+    expect(f.server()).toEqual(outcome === 'success' ? updated : initial);
+    expect(c.state().failure).toBe(outcome === 'success' ? null : 'write');
+    expect(c.untold()).toBe(outcome === 'failure');
+    c.stop();
+  });
+});
