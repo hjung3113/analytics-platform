@@ -1,0 +1,52 @@
+diff --git a/build/legacy/retryer.cjs b/build/legacy/retryer.cjs
+index 566f50d51b5ebb6905877d18bf9988cd2c69b65b..f2a92271b0b904ad23630c15fe78d9169ea392b8 100644
+--- a/build/legacy/retryer.cjs
++++ b/build/legacy/retryer.cjs
+@@ -129,7 +129,7 @@ function createRetryer(config) {
+       failureCount++;
+       (_a = config.onFail) == null ? void 0 : _a.call(config, failureCount, error);
+       (0, import_utils.sleep)(delay).then(() => {
+-        return canContinue() ? void 0 : pause();
++        return isResolved || canContinue() ? void 0 : pause();
+       }).then(() => {
+         if (isRetryCancelled) {
+           reject(error);
+diff --git a/build/legacy/retryer.js b/build/legacy/retryer.js
+index 2314ad469e2a666d4df4bfd4aacfe90ac629b56d..4791fcb35190a1d8e911dd411ae723e810ee8d92 100644
+--- a/build/legacy/retryer.js
++++ b/build/legacy/retryer.js
+@@ -104,7 +104,7 @@ function createRetryer(config) {
+       failureCount++;
+       (_a = config.onFail) == null ? void 0 : _a.call(config, failureCount, error);
+       sleep(delay).then(() => {
+-        return canContinue() ? void 0 : pause();
++        return isResolved || canContinue() ? void 0 : pause();
+       }).then(() => {
+         if (isRetryCancelled) {
+           reject(error);
+diff --git a/build/modern/retryer.cjs b/build/modern/retryer.cjs
+index 9dc1e311a071a28e1558c0c39a15c1453cc6ece0..de68ef86b4afd891c7ca1682ee4c0cae060efa75 100644
+--- a/build/modern/retryer.cjs
++++ b/build/modern/retryer.cjs
+@@ -123,7 +123,7 @@ function createRetryer(config) {
+       failureCount++;
+       config.onFail?.(failureCount, error);
+       (0, import_utils.sleep)(delay).then(() => {
+-        return canContinue() ? void 0 : pause();
++        return isResolved || canContinue() ? void 0 : pause();
+       }).then(() => {
+         if (isRetryCancelled) {
+           reject(error);
+diff --git a/build/modern/retryer.js b/build/modern/retryer.js
+index 9c79c57acaf77f7fe70ee1558181bf6b74c6b4a9..f9fc605b9f0d2c59ba6b246b7e5d0860f76f6c00 100644
+--- a/build/modern/retryer.js
++++ b/build/modern/retryer.js
+@@ -96,7 +96,7 @@ function createRetryer(config) {
+       failureCount++;
+       config.onFail?.(failureCount, error);
+       sleep(delay).then(() => {
+-        return canContinue() ? void 0 : pause();
++        return isResolved || canContinue() ? void 0 : pause();
+       }).then(() => {
+         if (isRetryCancelled) {
+           reject(error);

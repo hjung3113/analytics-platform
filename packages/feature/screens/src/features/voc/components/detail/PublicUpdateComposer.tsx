@@ -68,6 +68,7 @@ import {
   useReporterStatusTransitions,
 } from '../../hooks/useReporterStatusTransitions';
 import { useVocPublicUpdateMutation } from '../../hooks/useVocPublicUpdateMutation';
+import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
 import { ApiError } from '../../../../lib/api/types';
@@ -402,8 +403,8 @@ export function PublicUpdateComposer({
       }
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
-        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
-        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
+        void queryClient.invalidateQueries({ queryKey: vocConversationPrefixKey(vars.vocId) });
       }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);

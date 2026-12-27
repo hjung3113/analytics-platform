@@ -11,9 +11,11 @@ import type { VocRecommendationsResponse } from '@ap/feature-shared';
 import { type UseQueryResult, useQuery } from '@tanstack/react-query';
 
 import { apiClient } from '../../../lib/api/client';
+import { normalizeVocId } from '../../../lib/cross-system/vocQueryKeys';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export function vocRecommendationsQueryKey(vocId: string | null | undefined) {
-  return ['voc-recommendations', vocId] as const;
+  return ['voc-recommendations', typeof vocId === 'string' ? normalizeVocId(vocId) : vocId] as const;
 }
 
 export function useVocRecommendations(
@@ -31,6 +33,7 @@ export function useVocRecommendations(
     },
     enabled: Boolean(vocId),
     staleTime: 30_000,
-    retry: 1,
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<VocRecommendationsResponse>(),
   });
 }

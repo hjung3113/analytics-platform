@@ -93,6 +93,8 @@ describe('findStartOffenders (#4380)', () => {
     ['board text', '/repo/packages/sdk/shell/src/board/text.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardModel.ts'],
     ['board storage', '/repo/packages/sdk/shell/src/board/boardSession.ts'],
+    // #4924: response schemas load beside the read that needs them.
+    ['zod', '/repo/node_modules/.pnpm/zod@3.25.76/node_modules/zod/v3/types.js'],
     // #4648: the words only the table and the upload code read load with that code.
     ['component words', '/repo/packages/sdk/components/src/table/messages.ts'],
     ['component words', 'C:\\repo\\packages\\sdk\\components\\src\\file-attach\\messages.ts'],
