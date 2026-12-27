@@ -294,13 +294,14 @@ function orderListAndRead(
 function isAsking(
   sidebarPick: MyMenuPick | undefined,
   ended: boolean,
-  scope: Pick<ReturnType<typeof useHostPlatform>['scope'], 'scopeId' | 'status'>,
   selection: ReturnType<EntryRunner['get']>['selection'],
 ): boolean {
-  if (selection.kind === 'held') return true;
-  if (!sidebarPick || ended) return false;
-  const scopeEndedWithoutValid = scope.scopeId !== null && scope.status !== 'valid' && scope.status !== 'validating';
-  return !(scopeEndedWithoutValid && !sidebarPick.taken());
+  return selection.kind === 'held' || (sidebarPick !== undefined && !ended);
+}
+
+/** Whether the Scope check has ended without «valid» (changes only the save answer while asking, #4880). */
+function isScopeFailed(scope: Pick<ReturnType<typeof useHostPlatform>['scope'], 'scopeId' | 'status'>): boolean {
+  return scope.scopeId !== null && scope.status !== 'valid' && scope.status !== 'validating';
 }
 
 /** Whether the screen's page body is not mounted right now (loading fallback or Scope still unconfirmed). */
@@ -831,8 +832,9 @@ function useSavedViewController(
    * - `'no'`: panels are present, not expected, or the page is mounted with no panel slot.
    */
   const panelsMissing = useCallback((
-    at: Pick<typeof latest, 'listReading' | 'paneId' | 'arrival' | 'currentScope' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host'>,
-    content: ReturnType<EntryRunner['get']>['content'],
+    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
+    sync: typeof listSync.current,
+    entryState: ReturnType<EntryRunner['get']>,
   ): 'no' | 'awaiting' | 'away' => {
     if (!at.listReading || at.paneId !== null || !panelSlots) return 'no';
     if (at.selectedId === null) return 'no';
@@ -844,12 +846,17 @@ function useSavedViewController(
     if (hasSlot && (slot.heldBy !== null || panelSlots.unsaved(PANELS_SLOT) !== null)) return 'no';
     // A registration without a `lifetime` cannot say what holds its panels, so having some is all there is to go by.
     if (hasSlot && slot.lifetime === undefined && slot.value !== null) return 'no';
-    const away = isPageAway(content, at.currentScope, at.host.scope.status)
+    const away = isPageAway(entryState.content, at.currentScope, at.host.scope.status)
       || (at.host.route?.menu.requiresScope === true && at.currentScope === null)
       || slot.vacated;
     if (!hasSlot && !away) return 'no';
     const awaiting = judgementState.current.arrival !== at.arrival && !record?.takenBy.has(at.arrival);
-    if (awaiting) return 'awaiting';
+    if (awaiting) {
+      const asking = isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection);
+      const listStatus = sync.screen === at.screen ? sync.status : at.status;
+      if (asking && isScopeFailed(at.host.scope) && listStatus === 'ready') return away ? 'away' : 'no';
+      return 'awaiting';
+    }
     return away ? 'away' : 'no';
   }, [panelSlots]);
   const missingBlockOf = useCallback((
@@ -857,8 +864,8 @@ function useSavedViewController(
     sync: typeof listSync.current,
     entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
-    if (panelsMissing(at, entryState.content) !== 'awaiting') return null;
-    if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, at.host.scope, entryState.selection)) return REOPENING_LOADING;
+    if (panelsMissing(at, sync, entryState) !== 'awaiting') return null;
+    if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && !isScopeFailed(at.host.scope)) return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
   }, [panelsMissing]);
@@ -1038,12 +1045,12 @@ function useSavedViewController(
   // Only accepted Back/Forward can keep a modified selection within the same Scope and drill path (06 §21.3, ADR-0115).
   const traversal = useMainMetadata(main => policy !== null && host.screenMode === 'main' ? main?.traversal : null) ?? null;
   const resumed = useMainMetadata(main => policy !== null && host.screenMode === 'main' && main?.resumed) === true;
+  const picked = useMainMetadata(main => policy !== null && host.screenMode === 'main' && main?.picked) === true;
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const asking = isAsking(sidebarPick, sidebarPickEnded, host.scope, selectionPhase);
+  const asking = isAsking(sidebarPick, sidebarPickEnded, selectionPhase);
   const sidebar = asking ? 'arrival' : 'none';
-  const picked = sidebarPick !== undefined;
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
@@ -1120,14 +1127,15 @@ function useSavedViewController(
     const { selected, captured, tables, panels } = structuredClone(read);
     const given = structuredClone({ view: selected, context: captured.context });
     // Panels are not ready while a confirmed pick waits for its address, and while the page that holds them is not mounted: a save would mix two screens or store none.
-    const { selection, content } = selectionRunner.get();
+    const entryStateAtStart = selectionRunner.get();
+    const { selection, content } = entryStateAtStart;
     const pageAway = isPageAway(content, scopeId, scope.status);
     const nothingToRead = paneId === null && panelCapture !== undefined && panels === undefined;
     const viewPanelsAway = nothingToRead && pageAway && openViewPanelsOf(openId, shown, null) === 'with';
     const unready = (selection.kind === 'held' && selection.stage === 'arrival') || panelCapture?.vacated === true || viewPanelsAway;
     const left = () => !alive.current || live.current.screen !== screen;
     const slotBlocked = readSlotSaveBlocks().length > 0;
-    const missingAtStart = panelsMissing(live.current, content);
+    const missingAtStart = panelsMissing(live.current, listSync.current, entryStateAtStart);
     let refused: SaveStart['refused'] = null;
     if (slotBlocked || missingAtStart === 'awaiting') refused = SAVE_BLOCKED;
     else if (unready || missingAtStart === 'away' || left()) refused = OFF;
@@ -1308,7 +1316,7 @@ function useSavedViewController(
       saveAs: async input => {
         if (slotBlocked) return SAVE_BLOCKED;
         const missingNow = input.kind === 'menu-view'
-          ? (missingAtStart !== 'no' ? missingAtStart : left() ? 'no' : panelsMissing(live.current, selectionRunner.get().content))
+          ? (missingAtStart !== 'no' ? missingAtStart : left() ? 'no' : panelsMissing(live.current, listSync.current, selectionRunner.get()))
           : 'no';
         if (missingNow === 'awaiting') return SAVE_BLOCKED;
         const outgoing: OutgoingPanels = input.kind !== 'menu-view'

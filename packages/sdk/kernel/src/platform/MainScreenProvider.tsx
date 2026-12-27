@@ -396,6 +396,7 @@ function deriveMainScreen(inputs: MainInputs, [address, leave, [pick, myMenuVisi
   const savedViewEntry = derive('savedViewEntry', [entry, entryKey, materializeDefault], () => ({ entry, entryKey, materialize: materializeDefault }));
   const isCurrentArrival = derive('isCurrentArrival', [mainAddress, arrival, guard, leave], () => () => mainAddress.get().arrival === arrival && guard.getSnapshot() === leave);
   const resumed = arrival.resumed === true;
-  const main = derive('main', [traversal, resumed, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry], () => ({ traversal, resumed, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry }));
+  const picked = arrival.picked === true;
+  const main = derive('main', [traversal, resumed, picked, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry], () => ({ traversal, resumed, picked, shareArrival, myMenus, leave, isCurrentArrival, savedViewEntry }));
   return { cells, arrival, state, dispatch, snapshot, screen, main, settledEntry: state.reducer.settling ?? undefined };
 }

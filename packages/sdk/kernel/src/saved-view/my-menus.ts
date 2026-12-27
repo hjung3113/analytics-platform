@@ -24,14 +24,13 @@ export type MyMenuPick = OpenMyMenuOptions & {
   generation: () => boolean;
   isCurrent: () => boolean;
   take: () => string | null;
-  taken: () => boolean;
   ended: () => boolean;
   end: () => void;
   subscribe: (listener: () => void) => () => void;
   accept?: () => void;
 };
 
-export function createMyMenuPick(request: Omit<MyMenuPick, 'take' | 'taken' | 'ended' | 'end' | 'subscribe'>): MyMenuPick {
+export function createMyMenuPick(request: Omit<MyMenuPick, 'take' | 'ended' | 'end' | 'subscribe'>): MyMenuPick {
   let taken = false;
   let done = false;
   const listeners = new Set<() => void>();
@@ -42,7 +41,6 @@ export function createMyMenuPick(request: Omit<MyMenuPick, 'take' | 'taken' | 'e
       taken = true;
       return request.viewId;
     },
-    taken: () => taken,
     ended: () => done,
     end: () => {
       if (done) return;
