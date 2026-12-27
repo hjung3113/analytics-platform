@@ -51,6 +51,9 @@ const UNAPPLIED = '첫 화면에서 아직 적용하지 않은 조건은 배치�
 const UNAPPLIED_SIDE = '옆 화면에서 아직 적용하지 않은 조건은 배치에 저장되지 않습니다.';
 const VIEW_OPEN = '첫 화면에 열어 둔 저장된 뷰는 배치에 함께 저장되지 않습니다. 배치를 열면 뷰 없이 조회 조건만 적용됩니다.';
 
+/** The same words where the tab shows one screen. */
+const alone = (line: string) => line.replace(/^첫 화면/, '이 화면');
+
 const panel = () => screen.getByRole('dialog', { name: '탭 배치 저장 및 열기' });
 const lines = () => [...panel().querySelectorAll('[data-not-stored]')].map(line => line.textContent);
 const make = async (id: string, side = false) => {
@@ -70,8 +73,8 @@ describe('panels that a layout does not store', () => {
   it.each([
     { name: 'nothing made', id: 'views', side: 'plain', made: [], says: [] },
     { name: 'the first screen, with saved views', id: 'views', side: 'plain', made: ['main'], says: [BY_VIEW] },
-    { name: 'the first screen, without saved views', id: 'plain', side: null, made: ['main'], says: [NO_VIEWS] },
-    { name: 'the first screen, of a menu with saved views but without their control', id: 'bare', side: null, made: ['main'], says: [NO_VIEWS] },
+    { name: 'the first screen, without saved views', id: 'plain', side: null, made: ['main'], says: [alone(NO_VIEWS)] },
+    { name: 'the first screen, of a menu with saved views but without their control', id: 'bare', side: null, made: ['main'], says: [alone(NO_VIEWS)] },
     { name: 'the side screen, whatever its menu has', id: 'plain', side: 'views', made: ['side'], says: [SIDE] },
     { name: 'both', id: 'views', side: 'plain', made: ['main', 'side'], says: [BY_VIEW, SIDE] },
   ])('$name', async ({ id, side, made, says }) => {
@@ -87,7 +90,7 @@ describe('panels that a layout does not store', () => {
     await mount('views', null, false);
     await make('views');
     await openPanel();
-    expect(lines()).toEqual([NO_VIEWS]);
+    expect(lines()).toEqual([alone(NO_VIEWS)]);
   });
 
   it('follows the screen while it is open, and is tied to a save over and to a save as new', async () => {
@@ -100,8 +103,8 @@ describe('panels that a layout does not store', () => {
     await openPanel();
     expect(lines()).toEqual([]);
     await make('views');
-    expect(lines()).toEqual([BY_VIEW]);
-    for (const name of ['배치 저장', '새 배치로 저장']) expect(within(panel()).getByRole('button', { name })).toHaveAccessibleDescription(expect.stringContaining(BY_VIEW));
+    expect(lines()).toEqual([alone(BY_VIEW)]);
+    for (const name of ['배치 저장', '새 배치로 저장']) expect(within(panel()).getByRole('button', { name })).toHaveAccessibleDescription(expect.stringContaining(alone(BY_VIEW)));
     await make('views');
     expect(lines()).toEqual([]);
   });
@@ -116,10 +119,10 @@ it('says that an open view is not saved with the layout, only while it is open a
   fireEvent.click(await screen.findByRole('button', { name: /^아침 뷰(?! 동작)/ }));
   await waitFor(() => { expect(screen.getByRole('button', { name: /^저장된 뷰: 아침 뷰/, hidden: true })).toBeTruthy(); });
   await openPanel();
-  expect(lines()).toEqual([VIEW_OPEN]);
-  expect(within(panel()).getByRole('button', { name: '배치 저장' })).toHaveAccessibleDescription(expect.stringContaining(VIEW_OPEN));
+  expect(lines()).toEqual([alone(VIEW_OPEN)]);
+  expect(within(panel()).getByRole('button', { name: '배치 저장' })).toHaveAccessibleDescription(expect.stringContaining(alone(VIEW_OPEN)));
   await make('views');
-  expect(lines()).toEqual([VIEW_OPEN, BY_VIEW]);
+  expect(lines()).toEqual([alone(VIEW_OPEN), alone(BY_VIEW)]);
 });
 
 describe('conditions not applied yet', () => {
@@ -146,5 +149,7 @@ describe('conditions not applied yet', () => {
     expect(main.side).toBeNull();
     await openPanel();
     expect(lines()).toEqual([]);
+    await draft(false, 'x');
+    expect(lines()).toEqual([alone(UNAPPLIED)]);
   });
 });

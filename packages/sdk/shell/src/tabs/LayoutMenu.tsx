@@ -227,7 +227,8 @@ function Stores({ id, screens }: { id: string; screens: number }) {
   const useHas = (place: 'main' | 'side', what: TabNote | 'made') => useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read(place, what));
   const [viewOpen, canSaveView, made, madeBeside, unappliedBeside] = [useHas('main', 'viewOpen'), useHas('main', 'viewControl'), useHas('main', 'made'), useHas('side', 'made'), useHas('side', 'unapplied')];
   const unapplied = useHostPlatformSelector(({ queryDraft }) => queryDraft.dirty.length > 0);
-  const left = [viewOpen && text.viewOpen, made && (canSaveView ? text.panelsMain : text.panelsMainNoViews), madeBeside && text.panelsSide, unapplied && text.unappliedMain, unappliedBeside && text.unappliedSide].filter(line => line !== false);
+  const alone = screens === 1;
+  const left = [viewOpen && text.viewOpen(alone), made && (canSaveView ? text.panelsMain : text.panelsMainNoViews)(alone), madeBeside && text.panelsSide, unapplied && text.unappliedMain(alone), unappliedBeside && text.unappliedSide].filter(line => line !== false);
   return <div id={id} className="grid gap-1.5 text-caption text-text-secondary">
     <p>{screens > 1 ? text.storesTwo : text.storesOne}</p>
     <p>{boardText(lang).browserOnly}</p>
