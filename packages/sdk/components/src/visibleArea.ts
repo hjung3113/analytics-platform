@@ -235,6 +235,27 @@ export function revealFocused(element: HTMLElement, options?: {
   revealHorizontally(element, getRect);
 }
 
+/**
+ * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
+ * Shows the whole group when it fits in the view, or its left edge when wider than the view.
+ */
+export function revealDockGroup(element: HTMLElement): void {
+  const group = element.closest<HTMLElement>('[data-dock-group]');
+  const scroller = group?.closest<HTMLElement>('[data-dock-scrolls]');
+  const root = element.closest<HTMLElement>('[data-dock-layout]');
+  if (!group || !scroller || scroller.closest('[data-dock-layout]') !== root
+    || scroller.scrollWidth <= scroller.clientWidth) return;
+  const viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
+  const viewWidth = scroller.clientWidth;
+  const viewRight = viewLeft + viewWidth;
+  const rect = group.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return;
+  const fits = rect.width <= viewWidth;
+  if (fits ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1 : Math.abs(rect.left - viewLeft) <= 1) return;
+  const delta = !fits || rect.left < viewLeft ? rect.left - viewLeft : rect.right - viewRight;
+  if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
+}
+
 /** Reveals an element within its opted-in horizontal strip only. */
 export function revealHorizontally(element: HTMLElement, getRect: () => Pick<DOMRect, 'left' | 'right'> = () => element.getBoundingClientRect()): void {
   // Only a strip that opts in (`data-reveal-x`, the compact chart toolbar) scrolls sideways: a page or panel scroller whose
