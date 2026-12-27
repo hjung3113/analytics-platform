@@ -135,15 +135,19 @@ export default function ImprovementItems() {
   // The server may store the item after every read this page made by itself. So once the drawer is gone the list says the save is not confirmed and lets the person read again (#4784).
   // A changed `refreshOn` set reads the page again and keeps no answers, so the server judges the permission on every read; a `cacheKey` would keep pages.
   const [unconfirmed, setUnconfirmed] = useState(false), [checks, setChecks] = useState(0);
+  const saveUnconfirmed = unconfirmed && !drawerOpen;
+  // Counted while rendering, so a move that leaves the drawer and changes the list together reads once.
+  const [left, setLeft] = useState(saveUnconfirmed);
+  if (left !== saveUnconfirmed) {
+    setLeft(saveUnconfirmed);
+    if (saveUnconfirmed) setChecks(n => n + 1);
+  }
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !drawerOpen) {
-      focusCreate();
-      if (unconfirmed) setChecks(n => n + 1);
-    }
+    // Only a focus the drawer took with it: a screen the same move brings beside this one has taken its own.
+    if (wasOpen.current && !drawerOpen && (document.activeElement ?? document.body) === document.body) focusCreate();
     wasOpen.current = drawerOpen;
-  }, [drawerOpen, unconfirmed]);
-  const saveUnconfirmed = unconfirmed && !drawerOpen;
+  }, [drawerOpen]);
   const lookUnderAll = () => { setChecks(n => n + 1); clear(); };
   return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={openCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
     {!canWrite && <p role="note" className="text-sm text-text-secondary">{c.denied}</p>}

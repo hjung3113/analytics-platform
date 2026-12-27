@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, usePlatform } from '@ap/kernel';
@@ -1099,14 +1099,14 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
 
   const LEFT = '남기던 개선 아이템이 저장됐는지 확인하지 못했습니다';
   const lookUnderAll = () => fireEvent.click(screen.getByRole('button', { name: '«전체»에서 확인' }));
-  const back = async () => {
-    await act(async () => { window.history.back(); await new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); }); });
+  const back = async (steps = 1) => {
+    await act(async () => { window.history.go(-steps); await new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); }); });
     fireEvent.click(await screen.findByRole('button', { name: 'leave' }));
   };
   /** Stands in for the shell's question before a move that loses the draft. */
   function Leave() { const request = useLeaveRequest(); return request && <button type="button" onClick={request.confirm}>leave</button>; }
   /** Zero rows, then a create whose answer is lost and a drawer that is left. `commit` is the moment the server stores the item: the list answers `after` from then on. */
-  const loseTheAnswer = async (after: ApiResponse<unknown> | ((page: number, read: number) => ApiResponse<unknown> | Promise<ApiResponse<unknown>>), { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => void } = {}) => {
+  const loseTheAnswer = async (after: ApiResponse<unknown> | ((page: number, read: number) => ApiResponse<unknown> | Promise<ApiResponse<unknown>>), { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back' | 'two back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => unknown } = {}) => {
     let stored = false, session = testSession(['platform:view', MANAGE_PERMISSION]);
     const reads = vi.fn(), listeners = new Set<() => void>();
     mount({ url: base + query, children: <main tabIndex={-1}><ImprovementItems /><Leave /></main>, overrides: {
@@ -1122,7 +1122,8 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
       menuAction: menuAction ?? (async () => { stored = commit === 'sent'; throw new Error('connection lost'); }),
     } });
     await screen.findByText(query.includes('q=') ? '조건에 맞는 결과가 없습니다' : NONE);
-    beforeOpen?.();
+    await beforeOpen?.();
+    const read = reads.mock.calls.length;
     fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
     fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'test problem' } });
     fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
@@ -1132,10 +1133,10 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     if (menuAction) await screen.findByRole('button', { name: '저장 중…' });
     else {
       await screen.findByText('저장 여부를 확인하지 못했습니다');
-      await waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(read + 1));
     }
     expect(screen.queryByText(LEFT)).toBeNull();
-    if (leave === 'back') await back();
+    if (leave !== 'close') await back(leave === 'back' ? 1 : 2);
     else {
       fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
       fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
@@ -1217,6 +1218,36 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
       expect(await screen.findByText('test problem')).toBeTruthy();
       expect(reads).toHaveBeenCalledTimes(4);
     } finally { height.mockRestore(); }
+  });
+
+  it('a Back that leaves the drawer and the search together reads the list it lands on once', async () => {
+    const { reads } = await loseTheAnswer(response({ rows: [], total: 0 }), { leave: 'two back', beforeOpen: async () => {
+      const box = screen.getByPlaceholderText('문제·조치 검색');
+      fireEvent.change(box, { target: { value: 'word' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await screen.findByText('조건에 맞는 결과가 없습니다');
+    } });
+    await screen.findByText(LEFT);
+    expect(new URLSearchParams(window.location.search).get('q')).toBeNull();
+    await screen.findByText(NONE);
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    // the first list, the search, the reread after the lost answer, and the list landed on
+    expect(reads).toHaveBeenCalledTimes(4);
+  });
+
+  it('a drawer that goes away leaves the focus where something else took it', async () => {
+    /** Stands in for a side screen the same Back brings again: it takes the focus as it mounts. */
+    function Beside() {
+      const ref = useRef<HTMLButtonElement>(null), open = usePlatform().pageParam('focus') === 'new';
+      useLayoutEffect(() => { if (!open) ref.current?.focus(); }, [open]);
+      return <button ref={ref}>beside</button>;
+    }
+    mount({ url: `${base}&view=all`, children: <><ImprovementItems /><Beside /></> });
+    fireEvent.click(await screen.findByRole('button', { name: '개선 아이템 남기기' }));
+    (await screen.findByLabelText('문제 · 필수')).focus();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.activeElement?.textContent).toBe('beside');
   });
 
   it('without a create button to go to, closing the notice keeps the focus on the screen', async () => {
