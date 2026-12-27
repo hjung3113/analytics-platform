@@ -97,6 +97,18 @@ describe('Site·공정 요청 — 배포가 선언한 권한', () => {
     expect(candidateReads()).toEqual([CANDIDATES]);
   });
 
+  it('finds a declared choice by its id and shows only its combined label', async () => {
+    const user = await mount();
+    await choose(user, '요청 대상', 'Site·공정');
+    const list = await screen.findByRole('radiogroup', { name: LIST });
+    await user.type(screen.getByRole('searchbox', { name: '권한 이름·설명 검색' }), EDIT);
+
+    const choice = within(list).getByRole('radio', { name: '샘플 편집 (ext.sample.edit)' });
+    expect(within(list).getAllByRole('radio')).toEqual([choice]);
+    expect(choice).not.toHaveAttribute('aria-describedby');
+    expect(within(list).queryByText(EDIT)).not.toBeInTheDocument();
+  });
+
   it('lists the Site·process rights only in the Site modes, with Site read chosen first', async () => {
     const user = await mount();
     expect(screen.queryByRole('checkbox', { name: /샘플 편집/ })).not.toBeInTheDocument();

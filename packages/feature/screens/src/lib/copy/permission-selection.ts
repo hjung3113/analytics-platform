@@ -10,7 +10,7 @@ export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 export const PERMISSION_DECLARATIONS: Record<Capability | TokenOnlyScope, { category: PermissionCategory; description: string }> = {
   'workspace.read': { category: '공통', description: '접근 가능한 플랫폼 자료를 조회합니다.' },
   'workspace.admin': { category: '공통', description: '플랫폼 설정과 권한을 관리합니다.' },
-  'scope.read': { category: '공통', description: '부여받은 site·공정의 데이터를 읽습니다.' },
+  'scope.read': { category: '공통', description: '부여받은 Site·공정의 데이터를 읽습니다.' },
   'saved_view.approve': { category: '공통', description: '부여받은 공간의 저장된 뷰를 공식 승인합니다.' },
   'voc.triage': { category: 'VOC·Finding·Task', description: '시스템의 VOC를 분류하고 처리합니다.' },
   'voc.read': { category: 'VOC·Finding·Task', description: '시스템의 VOC와 내부 처리 내용을 조회합니다.' },
@@ -106,8 +106,8 @@ const SELECTION_DESCRIPTIONS_EN: Record<Capability | TokenOnlyScope, string> = {
 };
 
 const selectionLabels = {
-  ko: { worker: '검증 작업자', sensitive: '민감', declared: '배포 선언 권한' },
-  en: { worker: 'Validation worker', sensitive: 'Sensitive', declared: 'Deployment-declared permissions' },
+  ko: { worker: '검증 작업자', sensitive: '민감', declared: '추가 권한' },
+  en: { worker: 'Validation worker', sensitive: 'Sensitive', declared: 'Additional permissions' },
 };
 
 const categoryLabelsEn: Record<PermissionCategory, string> = {
@@ -140,7 +140,7 @@ export function declaredSelectionItem(
   lang: keyof typeof selectionLabels = 'ko',
 ): GroupedSelectionItem {
   const item = declared.find(entry => entry.id === id);
-  return { id, label: getCapabilityDisplayLabel(id, declared, lang), description: id,
+  return { id, label: getCapabilityDisplayLabel(id, declared, lang),
     ...(item?.sensitive === false ? {} : { badge: { label: selectionLabels[lang].sensitive, tone: 'warning' as const } }) };
 }
 

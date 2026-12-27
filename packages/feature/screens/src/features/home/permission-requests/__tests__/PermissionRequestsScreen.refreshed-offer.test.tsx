@@ -190,6 +190,19 @@ describe('선언된 권한 목록을 읽지 못했을 때', () => {
     await waitFor(() => expect(document.activeElement?.id === 'permission-request-target-kind').toBe(true));
   });
 
+  it('explains the pending permission list before prompting for a reason', async () => {
+    let release = () => {};
+    held = new Promise<void>(resolve => { release = resolve; });
+    const { choose } = mount();
+    try {
+      await choose('요청 대상', SITE_KIND);
+      await choose('Site', 'S1');
+      expect(send()).toHaveAccessibleDescription(LOADING);
+    } finally {
+      await act(async () => { release(); await held; });
+    }
+  });
+
   it('sends nothing before the first read says which rights there are, then keeps the form', async () => {
     let release = () => {};
     held = new Promise<void>(resolve => { release = resolve; });

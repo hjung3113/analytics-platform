@@ -1,6 +1,7 @@
 // #1844 node 1844f2 — Site·공정 requests in the existing review console (ObjectRow list + detail drawer).
 // Synthetic site/room names only (ADR-0151).
 
+import { declaredCapabilitiesKey } from '../../../../lib/api/declared-capabilities';
 import type { AdminPermissionRequestRow } from '../../../../lib/api/permission-reads';
 import {
   scopeAdminCoveredDetailBody,
@@ -200,6 +201,36 @@ describe('review console — requests for a capability the bundle no longer decl
     render(<PermissionRequestsScreen />);
 
     expect(screen.getAllByText('선언에 없음')).toHaveLength(1);
+  });
+
+  it('distinguishes permissions with the same name in the review list', () => {
+    const capabilities = ['ext.sample.edit', 'ext.sample.note'];
+    const rows = capabilities.map((capability, index) => ({
+      ...declaredRow(`eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee${index}`, true),
+      requested_capability: capability,
+    }));
+    mocks.useConsole.mockReturnValue({
+      allRequests: rows,
+      visibleRequests: rows,
+      activeTab: 'pending',
+      selected: null,
+      selectedId: null,
+      actorNames: {},
+      managedSystemNames: {},
+      admin: { allowed: true, pending: false, failed: false },
+      listQuery: { isPending: false, isError: false, isSuccess: true, error: null },
+      handleTabChange: vi.fn(),
+      handleSelect: vi.fn(),
+      handleClose: vi.fn(),
+    });
+    const client = new QueryClient();
+    client.setQueryData(declaredCapabilitiesKey, capabilities.map(id => ({ id, display_name: '샘플 기준 수정' })));
+    render(<QueryClientProvider client={client}><PermissionRequestsScreen /></QueryClientProvider>);
+
+    for (const id of capabilities) {
+      const label = `샘플 기준 수정 (${id})`;
+      expect(screen.getByText(label)).toHaveAttribute('title', label);
+    }
   });
 
   it('the drawer of an undeclared request shows «선언에 없음» beside the id and offers only rejection', () => {

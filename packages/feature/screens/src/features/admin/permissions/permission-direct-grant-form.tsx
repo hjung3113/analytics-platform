@@ -670,6 +670,7 @@ function DirectGrantFields({
   const mounted = React.useRef(false);
   const submitting = React.useRef(false);
   const intent = React.useRef<{ fingerprint: string; key: string } | null>(null);
+  const summaryId = React.useId();
   const reasonId = React.useId();
   const expirationId = React.useId();
   const governanceId = React.useId();
@@ -724,14 +725,26 @@ function DirectGrantFields({
   const scopeCapability = selectedCandidate?.capability ?? 'scope.read';
   const scopeCatalog = usePermissionScopeCandidates(scopeCapability, showScopeTarget);
   // Until the catalog has been read once there is nothing to judge a linked target against; the server still decides.
-  const scopeReady = scopeDraft === null || (scopeTargetMissing(scopeDraft) === null && (scopeCatalog.data === undefined ||
+  const missingScope = scopeDraft === null ? null : scopeTargetMissing(scopeDraft);
+  const scopeReady = scopeDraft === null || (missingScope === null && (scopeCatalog.data === undefined ||
     evaluateScopeTarget({ isPending: false, isError: false, data: scopeCatalog.data }, scopeDraft, 'grant').kind === 'ready'));
   const labelOf = (candidate: DirectGrantCandidate) => candidateLabel(candidate, managedSystemNames, declared, lang);
-  let selectedSummary: string | null = null;
-  if (scopeDraft && scopeReady && selectedCandidate) {
-    selectedSummary = `${labelOf(selectedCandidate)} · ${formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang)}`;
-  } else if (!scopeDraft && selectedCandidate) {
-    selectedSummary = selectedCandidates.map(labelOf).join(', ');
+  let missingScopeNotice: string | null = null;
+  let selectedSummary = directGrant.noneSelected;
+  if (scopeDraft && selectedCandidate) {
+    if (missingScope === 'site') {
+      missingScopeNotice = scopeDraft.kind === 'site_room' ? scopeCopy.siteAndRoomMissing : scopeCopy.siteMissing;
+    } else if (missingScope === 'room') {
+      missingScopeNotice = scopeCopy.roomMissing;
+    }
+    if (missingScopeNotice !== null) {
+      selectedSummary = `${labelOf(selectedCandidate)} · ${missingScopeNotice}`;
+    } else if (scopeReady) {
+      const scopeLabel = formatPermissionScopeTarget(scopeDraft.kind, scopeDraft.site, scopeDraft.room, lang);
+      selectedSummary = directGrant.selected(`${labelOf(selectedCandidate)} · ${scopeLabel}`);
+    }
+  } else if (selectedCandidate) {
+    selectedSummary = directGrant.selected(selectedCandidates.map(labelOf).join(', '));
   }
   // The Admin role satisfies a capability only where a module bypass says so (`CAPABILITY_META.adminModuleBypass`);
   // elsewhere the grant changes what the Admin holds, so the note covers the chosen targets only when all are bypassed.
@@ -780,10 +793,11 @@ function DirectGrantFields({
   const blocked = directGrant.blocked;
   // The one source of «권한 부여» being disabled: every blocking condition names itself, so a new condition cannot disable the
   // button without a reason (#2574). Order follows the form, top to bottom.
-  const blockers: readonly [boolean, string][] = [
+  const blockers: readonly [boolean, string | { describedBy: string }][] = [
     [!sessionReady, directGrant.sessionLoading],
     [optionsUnconfirmed, directGrant.optionLoading],
-    [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length || !scopeReady, blocked.select],
+    [selectedCandidate === undefined || selectedCandidates.length !== selectedCandidateKeys.length, blocked.select],
+    [!scopeReady, missingScopeNotice === null ? blocked.select : { describedBy: summaryId }],
     [overLimit, directGrant.batchLimit(PERMISSION_BATCH_MAX_ITEMS)],
     [preflightBlocked, blocked.preflight],
     [selfGrantForbidden, directGrant.selfForbidden],
@@ -1195,8 +1209,8 @@ function DirectGrantFields({
         ) : null}
       </section>
       {/* Outside the scroll area: the chosen permission stays in view while the reason and audit fields below the list are filled (#1842 M2). */}
-      <p className="shrink-0 break-keep text-xs text-text-secondary" data-testid="direct-grant-selected">
-        {selectedSummary === null ? directGrant.noneSelected : directGrant.selected(selectedSummary)}
+      <p id={summaryId} className="shrink-0 break-keep text-xs text-text-secondary" data-testid="direct-grant-selected">
+        {selectedSummary}
       </p>
       <DialogFooter className="shrink-0">
         <Button type="button" variant="secondary" onClick={onClose}>
@@ -1207,7 +1221,8 @@ function DirectGrantFields({
           onClick={submit}
           loading={pending}
           disabled={!canSubmit}
-          disabledReason={submitBlockedReason}
+          disabledReason={typeof submitBlockedReason === 'string' ? submitBlockedReason : undefined}
+          aria-describedby={typeof submitBlockedReason === 'object' ? submitBlockedReason.describedBy : undefined}
           data-testid="direct-grant-submit"
         >
           {directGrant.submit}

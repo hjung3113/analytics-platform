@@ -54,7 +54,7 @@ it('shows the declared capability name in the approval checklist', () => {
     </QueryClientProvider>,
   );
   fireEvent.click(screen.getByRole('radio', { name: '승인' }));
-  expect(screen.getByRole('checkbox', { name: '검사 결과 조회' })).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: '검사 결과 조회 (ext.review.inspect)' })).toBeInTheDocument();
   expect(screen.queryByText(capability)).not.toBeInTheDocument();
 });
 

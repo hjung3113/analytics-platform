@@ -95,13 +95,13 @@ it('names every column and puts each value under its header', async () => {
   rows = [row('pending', '조회가 필요합니다'), row('approved', '전체 조회', { requested_capability: 'finding.read', requested_managed_system_id: null })];
   await mountHistory();
   const pending = await rowOf('조회가 필요합니다');
-  expect(screen.getAllByRole('columnheader').map(item => item.textContent)).toEqual(['상태', '기능', '시스템', '요청일', '사유', expect.any(String)]);
+  expect(screen.getAllByRole('columnheader').map(item => item.textContent)).toEqual(['상태', '요청 권한', '요청 범위', '요청일', '사유', expect.any(String)]);
   expect(screen.getByRole('table', { name: '내 권한 요청' })).toBeInTheDocument();
   expect(cell(pending, '상태')).toHaveTextContent('검토 중');
-  expect(cell(pending, '기능')).toHaveTextContent('VOC 조회');
-  await waitFor(() => expect(cell(pending, '시스템')).toHaveTextContent('Alpha'));
+  expect(cell(pending, '요청 권한')).toHaveTextContent('VOC 조회');
+  await waitFor(() => expect(cell(pending, '요청 범위')).toHaveTextContent('Alpha'));
   expect(cell(pending, '요청일').querySelector('time')).toHaveAttribute('datetime', AT);
-  expect(cell(await rowOf('전체 조회'), '시스템')).toHaveTextContent('전체');
+  expect(cell(await rowOf('전체 조회'), '요청 범위')).toHaveTextContent('전체');
 });
 
 it('puts requests that wait for an answer first, then open ones, then the rest, each in server order', async () => {

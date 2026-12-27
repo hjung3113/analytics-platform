@@ -31,7 +31,7 @@ it.each([['site', null, 'Site S1 전체'], ['site_room', 'R1', 'Site S1 · 공�
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><PermissionRequestDetail request={request} onClose={() => undefined} /></QueryClientProvider>);
 
-    expect((await screen.findAllByText(/샘플 편집/)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('샘플 편집 (ext.sample.edit)')).length).toBeGreaterThan(0);
     expect(screen.getAllByText(target).length).toBeGreaterThan(0);
     expect(screen.getByRole('radio', { name: '거절' })).toBeInTheDocument();
     expect(screen.queryByRole('radio', { name: '명시적 거부' })).not.toBeInTheDocument();

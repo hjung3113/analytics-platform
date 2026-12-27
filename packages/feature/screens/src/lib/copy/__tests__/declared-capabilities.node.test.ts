@@ -34,7 +34,24 @@ describe('declared capability selection rows', () => {
     expect(declaredSelectionItem('ext.widget.annotate', declared).badge).toEqual({ label: '민감', tone: 'warning' });
     expect(declaredSelectionItem('ext.widget.view', declared).badge).toBeUndefined();
     expect(declaredSelectionItem('ext.widget.unloaded', []).badge).toEqual({ label: '민감', tone: 'warning' });
-    expect(declaredSelectionItem('ext.widget.annotate', declared).description).toBe('ext.widget.annotate');
+  });
+
+  it('labels a declared choice once without a separate description', () => {
+    const item = declaredSelectionItem('ext.widget.annotate', declared);
+    expect(item.label).toBe('Widget annotate (ext.widget.annotate)');
+    expect(item.description).toBeUndefined();
+  });
+
+  it.each([
+    ['ko', '추가 권한'],
+    ['en', 'Additional permissions'],
+  ] as const)('names the group of declared choices in %s', (lang, label) => {
+    const item = { ...declaredSelectionItem('ext.widget.annotate', declared, lang), capability: 'ext.widget.annotate' as const };
+    expect(groupPermissionItems([item], lang).map(group => group.label)).toEqual([label]);
+  });
+
+  it('capitalizes Site in the scope read description', () => {
+    expect(permissionSelectionItem('scope.read').description).toBe('부여받은 Site·공정의 데이터를 읽습니다.');
   });
 
   it('groups declared rows after the platform categories', () => {

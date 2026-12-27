@@ -687,9 +687,10 @@ Rejection and needs-more-info retain the requested fields. Explicit deny is
 review never offers `deny` in those cases. When a request's scope kind does not
 match the capability's current `grantScope` (in either direction), selected
 review offers no approval, edit or supplement candidate and no `deny`; an admin
-can still reject it and the owner withdraw it. The owner also gets only
-`withdraw` when a site/room target left the catalog or the owner's current Role
-Level may no longer hold the capability. Selected admin `effective_access`
+can still reject an open request and its owner can withdraw it. For an open
+request, the owner also gets only `withdraw` when a site/room target left the
+catalog or the owner's current Role Level may no longer hold the capability.
+Closed requests have no owner actions. Selected admin `effective_access`
 for a site/room request reflects the authoritative room judgment (current Role
 Level, capability-wide explicit deny as `explicit_deny`, current `grantScope`,
 active grant) and adds `scope_kind`, `scope_site`, `scope_room` and, when held,

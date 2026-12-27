@@ -80,6 +80,22 @@ it.each([
   expect(urls).toContain(`${CANDIDATES}?capability=${EDIT}`);
 });
 
+it('keeps the checked permission in the footer while the Site and process are selected', async () => {
+  const { user, pick } = await openForm([read, candidate(EDIT, kinds)]);
+  await pick('범위 종류', 'Site·공정');
+  const footer = screen.getByTestId('direct-grant-selected');
+  expect(footer).toHaveTextContent('Site·공정 조회 · Site와 공정을 선택하세요.');
+
+  await user.click(await screen.findByRole('radio', { name: /샘플 편집/ }));
+  const permission = '샘플 편집 (ext.sample.edit)';
+  expect(footer).toHaveTextContent(`${permission} · Site와 공정을 선택하세요.`);
+  await pick('Site', 'S1');
+  expect(footer).toHaveTextContent(`${permission} · 공정을 선택하세요.`);
+  expect(screen.getByRole('button', { name: '권한 부여' })).toHaveAccessibleDescription(`${permission} · 공정을 선택하세요.`);
+  await pick('공정', 'R1');
+  expect(footer).toHaveTextContent(`${permission} · Site S1 · 공정 R1`);
+});
+
 it('blocks the grant on a deny of the chosen right', async () => {
   const { user, pick } = await openForm([read, candidate(EDIT, { ...kinds, preflight: { state: 'deny_lift', deny_ids: [ACTOR], lift_route: '/admin/permissions/grants?tab=denies' } })]);
   await pick('범위 종류', SITE_KIND);

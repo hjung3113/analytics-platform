@@ -16,6 +16,14 @@ function Multiple() {
     presets={[{ id: 'p', label: 'Preset', description: 'Adds Alpha', itemIds: ['a', 'c'] }]} aria-label="Choices" />;
 }
 describe('GroupedSelectionList', () => {
+  it('omits the description line for an option with no description or disabled reason', () => {
+    render(<Multiple />);
+    const option = screen.getByRole('checkbox', { name: 'Beta' });
+    const labelLine = screen.getByText('Beta').parentElement;
+    expect(labelLine?.nextElementSibling).toBeNull();
+    expect(option).not.toHaveAttribute('aria-describedby');
+  });
+
   it('clear all preserves disabled selections and disables when only those remain (#2028 SHE-27)', () => {
     function Required() {
       const [value, onChange] = useState(['a', 'c']);

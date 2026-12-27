@@ -384,7 +384,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   let disabledReason: string | { describedBy: string } | undefined;
   if (overLimit) disabledReason = { describedBy: limitMessageId };
   else if (scopeUnavailable) disabledReason = { describedBy: 'permission-request-scope-status' };
-  else disabledReason = Object.values(validation).find(Boolean) ?? (isScope && declaredLoading ? COPY.declaredLoading : undefined);
+  else if (isScope && declaredLoading) disabledReason = COPY.declaredLoading;
+  else disabledReason = Object.values(validation).find(Boolean);
   const surface = useFormSurface({
     values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, scopeCapability, site: scopeSite, room: scopeRoom, reason },
     defaults: {
@@ -859,8 +860,8 @@ function MyRequests({ id, labelledBy, hidden }: { id: string; labelledBy: string
               <TableHeader>
                 <TableRow>
                   <TableHead scope="col">{columnCopy.status}</TableHead>
-                  <TableHead scope="col">{COPY.capability}</TableHead>
-                  <TableHead scope="col">{COPY.managedSystem}</TableHead>
+                  <TableHead scope="col">{columnCopy.requestedPermission}</TableHead>
+                  <TableHead scope="col">{columnCopy.requestedScope}</TableHead>
                   <TableHead scope="col">{columnCopy.requestedAt}</TableHead>
                   <TableHead scope="col" className="w-full">{columnCopy.reason}</TableHead>
                   <TableHead scope="col"><span className="sr-only">{COPY.rowActions}</span></TableHead>

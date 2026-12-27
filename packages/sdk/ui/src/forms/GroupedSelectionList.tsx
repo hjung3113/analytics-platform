@@ -226,11 +226,13 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
         {item.disabledReason ? <p id={reasonId} className="text-xs text-text-secondary">{item.disabledReason}</p> : null}
       </CompactRow>;
     }
+    const hasDescriptionLine = Boolean(item.description || item.disabledReason);
+    // Keep the row spacing without rendering an empty description.
     return <div key={item.id} className="flex items-start gap-3 border-b border-border-subtle py-3">
-      {control(item, descriptionId)}
-      <div className="min-w-0 flex-1 space-y-1"><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="min-w-0 wrap-anywhere text-sm font-medium">{item.label}</label>
+      {control(item, hasDescriptionLine ? descriptionId : undefined)}
+      <div className={cn('min-w-0 flex-1', hasDescriptionLine ? 'space-y-1' : 'pb-1')}><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="min-w-0 wrap-anywhere text-sm font-medium">{item.label}</label>
         {badge}</div>
-        <div id={descriptionId} className="wrap-anywhere text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div>
+        {hasDescriptionLine ? <div id={descriptionId} className="wrap-anywhere text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div> : null}
       </div>
     </div>;
   };
