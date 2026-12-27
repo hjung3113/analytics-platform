@@ -15,7 +15,12 @@ const secret = { kind: 'sql', connection: new TargetSecret('syn-connection-priva
 const leg: ConnectorLeg = { targetId: 'syn', site: 'SITE-A', rooms: ['RA1'], call: { statement: 'SELECT :site::text, :rooms::text[]', params: { site: 'scope.site', rooms: 'scope.rooms' } }, bindings: { params: { site: 'SITE-A', rooms: ['RA1'] } } };
 const options = () => ({ signal: new AbortController().signal, deadlineMs: 1000, rowCap: 2 });
 afterEach(() => vi.restoreAllMocks());
-function fake(errorAt?: string, code = '42501', totalRows = Infinity) {
+function fake(
+  errorAt?: string,
+  code = '42501',
+  totalRows = Infinity,
+  rowAt: (value: number) => Record<string, unknown> = (value) => ({ value }),
+) {
   const commands: { text: string; values?: unknown[] }[] = [];
   const release = vi.fn();
   let fetches = 0;
@@ -25,7 +30,7 @@ function fake(errorAt?: string, code = '42501', totalRows = Infinity) {
     if (config.text.startsWith('FETCH')) {
       const asked = Number(/^FETCH FORWARD (\d+) FROM ap_rows$/.exec(config.text)?.[1] ?? 1);
       const count = Math.min(asked, Math.max(0, totalRows - fetches));
-      return { rows: Array.from({ length: count }, () => ({ value: ++fetches })) };
+      return { rows: Array.from({ length: count }, () => rowAt(++fetches)) };
     }
     return { rows: config.text === 'SELECT pg_backend_pid() AS pid' ? [{ pid: 123 }] : [] };
   });
@@ -35,6 +40,12 @@ function fake(errorAt?: string, code = '42501', totalRows = Infinity) {
   const pools = vi.spyOn(pg, 'Pool').mockImplementation(function () { return pool as unknown as pg.Pool; });
   vi.spyOn(pg, 'Client').mockImplementation(function () { return cancel as unknown as pg.Client; });
   return { commands, release, query, pool, pools, cancel };
+}
+function askedCounts(commands: ReturnType<typeof fake>['commands']): number[] {
+  return commands
+    .map((q) => /^FETCH FORWARD (\d+) FROM ap_rows$/.exec(q.text)?.[1])
+    .filter((n): n is string => n !== undefined)
+    .map(Number);
 }
 it('rewrites only live placeholders using the dialect tokenizer and binds arrays once', () => {
   expect(rewriteStatement("SELECT :a::text, :a, ARRAY[:b], ':x', $$:y$$ /* :z */ -- :q\n", { a: ['syn'], b: 7 })).toEqual({ text: "SELECT $1::text, $1, ARRAY[$2], ':x', $$:y$$ /* :z */ -- :q\n", values: [['syn'], 7] });
@@ -91,17 +102,16 @@ it('extended protocol is used even when no values are bound', async () => {
 });
 it.each([
   [1, [1]],
-  [500, [500]],
-  [501, [500, 1]],
-  [1200, [500, 500, 200]],
+  [20, [20]],
+  [21, [20, 1]],
+  [500, [20, 480]],
+  [501, [20, 481]],
+  [520, [20, 500]],
+  [1200, [20, 500, 500, 180]],
 ] as const)('fetches in batches up to 500 and stops at rowCap %i', async (rowCap, expectedCounts) => {
   const f = fake(undefined, undefined, rowCap + 250);
   const rows = await collect(createPostgresConnector(target, secret).query(leg, { ...options(), rowCap }));
-  const fetchCounts = f.commands
-    .map((q) => /^FETCH FORWARD (\d+) FROM ap_rows$/.exec(q.text)?.[1])
-    .filter((n): n is string => n !== undefined)
-    .map(Number);
-  expect(fetchCounts).toEqual([...expectedCounts]);
+  expect(askedCounts(f.commands)).toEqual([...expectedCounts]);
   expect(rows).toEqual(Array.from({ length: rowCap }, (_, i) => ({ value: i + 1 })));
   expect(f.commands.slice(-2).map((q) => q.text)).toEqual(['CLOSE ap_rows', 'COMMIT']);
   expect(f.release).toHaveBeenCalledOnce();
@@ -109,18 +119,38 @@ it.each([
 it.each([
   [0, 10, [10]],
   [3, 10, [10]],
-  [750, 1200, [500, 500]],
-  [500, 1200, [500, 500]],
-  [1000, 1200, [500, 500, 200]],
+  [750, 1200, [20, 500, 500]],
+  [500, 1200, [20, 500]],
+  [520, 1200, [20, 500, 500]],
+  [1000, 1200, [20, 500, 500]],
 ] as const)('ends on short or empty batch for %i source rows under rowCap %i', async (totalRows, rowCap, expectedCounts) => {
   const f = fake(undefined, undefined, totalRows);
   const rows = await collect(createPostgresConnector(target, secret).query(leg, { ...options(), rowCap }));
-  const fetchCounts = f.commands
-    .map((q) => /^FETCH FORWARD (\d+) FROM ap_rows$/.exec(q.text)?.[1])
-    .filter((n): n is string => n !== undefined)
-    .map(Number);
-  expect(fetchCounts).toEqual([...expectedCounts]);
+  expect(askedCounts(f.commands)).toEqual([...expectedCounts]);
   expect(rows).toEqual(Array.from({ length: totalRows }, (_, i) => ({ value: i + 1 })));
   expect(f.commands.slice(-2).map((q) => q.text)).toEqual(['CLOSE ap_rows', 'COMMIT']);
   expect(f.release).toHaveBeenCalledOnce();
+});
+
+it('uses the widest row seen across batches and limits the last fetch to the remaining rowCap', async () => {
+  const text = 'x'.repeat(12_000);
+  const bytes = Buffer.alloc(18_000);
+  const rowAt = (value: number) => value === 20 ? { value, text, bytes } : { value };
+  const rowCap = 300;
+  const f = fake(undefined, undefined, rowCap + 1, rowAt);
+  const rows = await collect(createPostgresConnector(target, secret).query(leg, { ...options(), rowCap }));
+
+  // 4 MiB holds 139 rows at this width. A later all-thin batch keeps that limit.
+  expect(askedCounts(f.commands)).toEqual([20, 139, 139, 2]);
+  expect(rows).toEqual(Array.from({ length: rowCap }, (_, i) => rowAt(i + 1)));
+});
+it('fetches at least one row after receiving a single row wider than 4 MiB', async () => {
+  const text = 'x'.repeat(4 * 1024 * 1024 + 1);
+  const rowAt = (value: number) => value === 1 ? { value, text } : { value };
+  const rowCap = 23;
+  const f = fake(undefined, undefined, rowCap + 1, rowAt);
+  const rows = await collect(createPostgresConnector(target, secret).query(leg, { ...options(), rowCap }));
+
+  expect(askedCounts(f.commands)).toEqual([20, 1, 1, 1]);
+  expect(rows).toEqual(Array.from({ length: rowCap }, (_, i) => rowAt(i + 1)));
 });

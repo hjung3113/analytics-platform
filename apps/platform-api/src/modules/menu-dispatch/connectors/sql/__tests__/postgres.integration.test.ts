@@ -49,16 +49,17 @@ interface BatchScenario {
   coverage: boolean;
   expected: BatchExpected;
   singleTarget?: boolean;
-  rowCount?: number;
+  endAfterFirstBatch?: boolean;
 }
+const firstBatchRows = 20;
 // At most three rows wait out the target budget (`deadline` + `same`: single-target strict, two-target strict, coverage).
-// `deadline` + `earlier` fails on row 500 of the first FETCH before the second FETCH reaches `pg_sleep`.
+// `deadline` + `earlier` fails Scope verification in the first FETCH before the second FETCH reaches `pg_sleep`.
 const batchScenarios: readonly BatchScenario[] = [
   { end: 'complete', outside: 'same', coverage: false, expected: 'unavailable' },
   { end: 'complete', outside: 'same', coverage: true, expected: 'unavailable' },
   { end: 'error', outside: 'none', coverage: false, expected: 'unavailable' },
   { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok' },
-  { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok', rowCount: 501 },
+  { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok', endAfterFirstBatch: true },
   { end: 'error', outside: 'same', coverage: false, expected: 'unavailable' },
   { end: 'error', outside: 'same', coverage: true, expected: 'partial-ok' },
   { end: 'error', outside: 'earlier', coverage: false, expected: 'unavailable' },
@@ -76,15 +77,15 @@ const batchScenarios: readonly BatchScenario[] = [
 const batchTable: readonly (BatchScenario & { id: string })[] = batchScenarios.map((scenario) => ({
   ...scenario,
   id: `batch-${scenario.end}-${scenario.outside}-${[
-    scenario.rowCount ? `rows${scenario.rowCount}` : null,
+    scenario.endAfterFirstBatch ? 'after-first-batch' : null,
     scenario.singleTarget ? 'single' : null,
     scenario.coverage ? 'coverage' : 'strict',
   ].filter(Boolean).join('-')}`,
 }));
 
-function batchStatement(end: BatchEnd, outside: OutsideStanding, explicitRowCount?: number): string {
-  const rowCount = explicitRowCount ?? (outside === 'earlier' ? 501 : 4);
-  const outsideAt = outside === 'earlier' ? 500 : outside === 'same' ? 2 : 0;
+function batchStatement(end: BatchEnd, outside: OutsideStanding, endAfterFirstBatch = false): string {
+  const rowCount = endAfterFirstBatch || outside === 'earlier' ? firstBatchRows + 1 : 4;
+  const outsideAt = outside === 'earlier' ? firstBatchRows : outside === 'same' ? 2 : 0;
   // OFFSET 0 keeps ORDER BY seq below the outer projection so volatile expressions run in seq order.
   const endExpr = end === 'complete'
     ? 'seq'
@@ -130,12 +131,12 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const filtered = `SELECT *, 9007199254740993::int8 AS precise, 1.234567890123456789::numeric AS decimal, '2026-11-01'::date AS day FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`;
     const unfiltered = `SELECT * FROM ${table} WHERE :site::text IS NOT NULL AND cardinality(:rooms::text[]) > 0 ORDER BY seq`;
     const healthy = call(`SELECT site, room, seq, value FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`);
-    const batchOwners = Object.fromEntries(batchTable.map(({ id, end, outside, coverage, singleTarget, rowCount }) => [`syn.${id}`, {
+    const batchOwners = Object.fromEntries(batchTable.map(({ id, end, outside, coverage, singleTarget, endAfterFirstBatch }) => [`syn.${id}`, {
       routes: singleTarget
-        ? [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: call(batchStatement(end, outside, rowCount)) }]
+        ? [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: call(batchStatement(end, outside, endAfterFirstBatch)) }]
         : [
           { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
-          { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(batchStatement(end, outside, rowCount)) },
+          { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(batchStatement(end, outside, endAfterFirstBatch)) },
         ],
       scopeCheck: check(),
       ...(coverage ? { merge: { partial: 'coverage' } } : {}),

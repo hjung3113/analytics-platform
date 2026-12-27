@@ -134,7 +134,7 @@ function batchFixture(rowCap: number, stallFetchNumber = 0) {
 }
 it.each(['abort', 'deadline', 'return'] as const)('cancels pending second batch on %s, releases once and restores capacity', async (cause) => {
   const f = batchFixture(600, 2);
-  for (let i = 0; i < 500; i++) expect(await f.iterator.next()).toEqual({ done: false, value: { value: i + 1 } });
+  for (let i = 0; i < 20; i++) expect(await f.iterator.next()).toEqual({ done: false, value: { value: i + 1 } });
   const pending = f.iterator.next().catch((error: unknown) => error);
   await flush();
   let returned: Promise<IteratorResult<unknown>> | undefined;

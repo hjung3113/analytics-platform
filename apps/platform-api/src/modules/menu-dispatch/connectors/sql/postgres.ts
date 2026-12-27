@@ -28,9 +28,20 @@ export function rewriteStatement(statement: string, params: Readonly<Record<stri
   return { text: template.text, values: template.names.map((name) => params[name]) };
 }
 
-// Cap each cursor fetch at 500 rows to cut round-trip overhead while bounding in-flight batch memory.
-const FETCH_BATCH_SIZE = 500;
-/** Native DECLARE/FETCH is a server cursor; batched FETCH (up to 500, bounded by remaining rowCap) cuts round trips without altering the source SQL. */
+const FIRST_FETCH_ROWS = 20; // Sample row widths before requesting a larger batch.
+const MAX_FETCH_ROWS = 500; // Keep round trips down without fetching too many thin rows at once.
+const FETCH_WIDTH_BUDGET = 4 * 1024 * 1024; // Keep batches small when rows are wide.
+const OTHER_VALUE_WIDTH = 8; // Use a fixed estimate for values without a string or Buffer length.
+
+function rowWidth(row: Record<string, unknown>): number {
+  let width = 0;
+  for (const value of Object.values(row)) {
+    width += typeof value === 'string' || Buffer.isBuffer(value) ? value.length : OTHER_VALUE_WIDTH;
+  }
+  return width;
+}
+
+/** Native DECLARE/FETCH cuts round trips with width-aware batches within rowCap, without altering the source SQL. */
 export function createPostgresConnector(target: SqlTarget, secrets: TargetSecrets | undefined): Connector {
   if (secrets?.kind !== 'sql') throw new MenuUpstreamError('unavailable');
   const connectionString = secrets.connection.reveal().trim();
@@ -197,11 +208,17 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
         await run(`SET LOCAL statement_timeout = ${remaining}`);
         const statement = rewriteStatement(leg.call.statement, leg.bindings.params ?? {});
         await run(`DECLARE ap_rows NO SCROLL CURSOR FOR ${statement.text}`, statement.values); cursor = true;
+        let widestRow = 1;
         for (let received = 0; received < rowCap;) {
-          const batch = Math.min(FETCH_BATCH_SIZE, rowCap - received);
+          // A stretch of wide rows after thin rows can still fill one batch before the estimate catches up.
+          const batchLimit = received === 0
+            ? FIRST_FETCH_ROWS
+            : Math.max(1, Math.min(MAX_FETCH_ROWS, Math.floor(FETCH_WIDTH_BUDGET / widestRow)));
+          const batch = Math.min(rowCap - received, batchLimit);
           const result = await run(`FETCH FORWARD ${batch} FROM ap_rows`);
           for (const row of result.rows) {
             if (failure) throw failure;
+            widestRow = Math.max(widestRow, rowWidth(row));
             yield row;
           }
           received += result.rows.length;
