@@ -23,8 +23,8 @@ import { nextDerivation, type Derivation } from '../stable-derivation';
 import { readArrival, type MainCommitOptions, type OriginAddress } from './main-address-plan';
 import type { PaneScreen } from './PaneProviders';
 import { narrowedGlobal } from '../query/condition-preset';
-import { screenName, type EntryPlace, type TabEntry } from './tab-memory';
-import { besideOf, type TabStamp } from './tab-stamp';
+import { screenName, type EntryPlace, type Place, type TabEntry } from './tab-memory';
+import { newSideId, normalizeSides, sidePlace, type SideEdit, type TabStamp } from './tab-stamp';
 import type { ScreenVisit } from './visit';
 
 /** The main screen: the browser URL, history, and the shell navigation that follows it. */
@@ -82,22 +82,26 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
   }, []);
   const entryOf = useCallback((url: string, stamp: TabStamp | undefined, hidden: readonly Pair[] = []): TabEntry => {
     const tab = mainAddress.screenKey(tabOwner, { stamp });
-    const side = stamp?.owner === tabOwner.id ? besideOf(stamp) : null;
-    const sideMenu = side && registry.has(side.menuId) ? registry.menuById(side.menuId) : null;
-    const sidePlace: EntryPlace | null = side
-      ? (sideMenu ? placeOf(sideMenu, side.params, side.query) : { screen: screenName(side.menuId, side.params), scopeId: null, destination: { global: emptyGlobal, page: [] } })
-      : null;
+    const sides = new Map<Place, EntryPlace>();
+    if (stamp?.owner === tabOwner.id) {
+      for (const { id, screen } of stamp.side) {
+        const sideMenu = registry.has(screen.menuId) ? registry.menuById(screen.menuId) : null;
+        sides.set(sidePlace(id), sideMenu
+          ? placeOf(sideMenu, screen.params, screen.query)
+          : { screen: screenName(screen.menuId, screen.params), scopeId: null, destination: { global: emptyGlobal, page: [] } });
+      }
+    }
     const pending = pendingAddressFor(url);
     if (pending !== null) {
       const route = matchRoute(pending.path);
-      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, side: sidePlace };
+      return { kind: 'short', tab, main: route ? screenName(route.menu.id, route.params) : null, sides };
     }
     const q = url.indexOf('?');
     const path = q === -1 ? url : url.slice(0, q);
     if (path.startsWith(`${SHARE_PATH}/`)) return { kind: 'share', tab };
     const route = matchRoute(path);
     if (!route) return { kind: 'none', tab };
-    return { kind: 'menu', tab, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), side: sidePlace };
+    return { kind: 'menu', tab, main: placeOf(route.menu, route.params, q === -1 ? '' : url.slice(q), hidden), sides };
   }, [mainAddress, tabOwner, registry, placeOf, pendingAddressFor, matchRoute]);
   const losesWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => mainTabs && tabMemory.loses(entryOf(url, stamp, hidden)), [mainTabs, entryOf, tabMemory]);
   const giveUpWork = useCallback((url: string, stamp: TabStamp | undefined, hidden?: readonly Pair[]) => { if (mainTabs) tabMemory.giveUp(entryOf(url, stamp, hidden)); }, [mainTabs, entryOf, tabMemory]);
@@ -146,14 +150,15 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       tab: () => mainAddress.shownTab(tabOwner),
       several: () => mainAddress.hasSeveral(tabOwner),
       setSeveral: several => { if (isCurrentGeneration()) mainAddress.setSeveral(tabOwner, several); },
-      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side }, guard: true, onWritten }),
+      activate: (tab, href, side = [], { replace, onWritten } = {}) => commit(href, replace ? 'replace' : 'push', { tab: { owner: tabOwner.id, tab, side: normalizeSides(side) }, guard: true, onWritten }),
       open: (tab, href, { side = [], focus = 'page', via, onWritten } = {}) => {
         const { next, restoreHidden, onWritten: remember } = departBy.current(href);
-        return commit(next, 'push', { tab: { owner: tabOwner.id, tab, side }, arrives: true, focus, via, restoreHidden, onWritten: () => { remember?.(); onWritten?.(); } });
+        return commit(next, 'push', { tab: { owner: tabOwner.id, tab, side: normalizeSides(side) }, arrives: true, focus, via, restoreHidden, onWritten: () => { remember?.(); onWritten?.(); } });
       },
       side: () => mainAddress.side(tabOwner),
+      sides: () => mainAddress.sides(tabOwner),
       sideOpenings: () => sideOpenings.current,
-      sideRecent: key => recents.of('side', key),
+      sideRecent: (key, id) => recents.of(sidePlace(id), key),
       forget: tab => {
         tabMemory.close(keyOf(tab));
         openRecords.close(tab);
@@ -169,9 +174,14 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
         savedViewSlots.keepTabs(new Set([...tabs].map(keyOf)));
       },
       unsavedWork: tabMemory.unsaved,
-      writeSide: (key, screen, { replace, authority, opens, onWritten, ...options }) => commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
-        ...options, opens, side: screen ? [screen] : [], via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
-      }),
+      writeSide: (key, write, { replace, authority, opens, onWritten, ...options }) => {
+        const sideEdit: SideEdit = write.do === 'open'
+          ? { ...write, id: mainAddress.sides(tabOwner).length === 0 ? 'side' : newSideId() }
+          : write;
+        return commit(mainAddress.get().arrival.url, replace ? 'replace' : 'push', {
+          ...options, opens, sideEdit, via: null, onWritten: () => { if (opens) sideOpenings.current += 1; onWritten?.(); }, authority: () => isCurrentGeneration() && screenKey() === key && (!authority || authority()),
+        });
+      },
     };
   }, [mainTabs, mainAddress, screenKey, commit, tabOwner, isCurrentGeneration, recents, tabMemory, openRecords, savedViewSlots]);
   const recentStore = useCallback(() => recents.of('main', screenKey()), [recents, screenKey]);

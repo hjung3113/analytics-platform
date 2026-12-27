@@ -1,6 +1,6 @@
 import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppContext, LentPanelPlatformContext, MainTabContext } from './contexts';
-import { useHostPlatformOptional, useScreenPlace } from './hooks';
+import { useHostPlatformOptional, usePlace } from './hooks';
 import { screenName, type PlaceDestination, type WorkLoses, type WorkPlace } from './tab-memory';
 import { useTabKey } from './useMainTab';
 
@@ -18,7 +18,7 @@ export function useTabWork<T>(): TabWork<T> | null {
   const app = useContext(AppContext);
   const tabs = useContext(MainTabContext);
   const lent = useContext(LentPanelPlatformContext) !== null;
-  const place = useScreenPlace();
+  const place = usePlace();
   const tab = useTabKey();
   const host = useHostPlatformOptional();
   const route = host?.route;

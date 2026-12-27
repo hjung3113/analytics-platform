@@ -5,7 +5,7 @@ import { createTabMemory, screenName, type EntryPlace, type TabEntry, type WorkP
 
 const STORE = {};
 const place = (menu: string): EntryPlace => ({ screen: screenName(menu, {}), scopeId: 'MEM', destination: { global: emptyGlobal, page: [] } });
-const entry = (tab: string, menu = 'first'): TabEntry => ({ kind: 'menu', tab, main: place(menu), side: null });
+const entry = (tab: string, menu = 'first'): TabEntry => ({ kind: 'menu', tab, main: place(menu), sides: new Map() });
 
 /** Hidden tabs `a`, whose work the view `v` holds, and `b`, whose work no view holds. `c` is shown. */
 function hidden() {
