@@ -58,5 +58,6 @@ export function rowInView(viewport: RefObject<HTMLElement | null>, rowId: string
   const area = port.getBoundingClientRect();
   const sticky = stickyRowsHeight(port);
   const box = row.getBoundingClientRect();
-  return box.top >= area.top + sticky && box.bottom <= area.bottom;
+  // clientHeight leaves out the horizontal scrollbar, which covers the rows under it.
+  return box.top >= area.top + sticky && box.bottom <= area.top + port.clientTop + port.clientHeight;
 }

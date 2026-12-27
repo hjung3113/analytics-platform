@@ -78,12 +78,28 @@ describe('PlatformDataTable revealRowId (#4922)', () => {
       const [top, height] = this === port() ? [0, 420] : this.dataset.rowId === 'r1' ? [64, 32] : this.dataset.rowId === 'r2' ? [16, 32] : [0, 32];
       return { top, height, bottom: top + height, left: 0, right: 0, width: 100, x: 0, y: top, toJSON: () => ({}) };
     });
+    vi.spyOn(port(), 'clientHeight', 'get').mockReturnValue(420);
     const moved = vi.spyOn(port(), 'scrollTo');
     view.rerender(ui({ revealRowId: 'r1' }));
     await settle();
     expect(moved).not.toHaveBeenCalled();
     // r2 is partly under the 32px sticky header.
     view.rerender(ui({ revealRowId: 'r2' }));
+    await settle();
+    expect(moved).toHaveBeenCalled();
+  });
+
+  it('moves a row that the horizontal scrollbar partly covers', async () => {
+    const view = render(ui({}));
+    await screen.findByText('row 0');
+    // The box is 420px high and its scrollbar takes the last 10px; r1 ends at 416px.
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const [top, height] = this === port() ? [0, 420] : this.dataset.rowId === 'r1' ? [384, 32] : [0, 32];
+      return { top, height, bottom: top + height, left: 0, right: 0, width: 100, x: 0, y: top, toJSON: () => ({}) };
+    });
+    vi.spyOn(port(), 'clientHeight', 'get').mockReturnValue(410);
+    const moved = vi.spyOn(port(), 'scrollTo');
+    view.rerender(ui({ revealRowId: 'r1' }));
     await settle();
     expect(moved).toHaveBeenCalled();
   });
