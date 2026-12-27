@@ -24,16 +24,34 @@ export type MyMenuPick = OpenMyMenuOptions & {
   generation: () => boolean;
   isCurrent: () => boolean;
   take: () => string | null;
+  ended: () => boolean;
+  end: () => void;
+  subscribe: (listener: () => void) => () => void;
   accept?: () => void;
 };
 
-export function createMyMenuPick(request: Omit<MyMenuPick, 'take'>): MyMenuPick {
+export function createMyMenuPick(request: Omit<MyMenuPick, 'take' | 'ended' | 'end' | 'subscribe'>): MyMenuPick {
   let taken = false;
-  return { ...request, take: () => {
-    if (taken || !request.isCurrent()) return null;
-    taken = true;
-    return request.viewId;
-  } };
+  let done = false;
+  const listeners = new Set<() => void>();
+  return {
+    ...request,
+    take: () => {
+      if (taken || !request.isCurrent()) return null;
+      taken = true;
+      return request.viewId;
+    },
+    ended: () => done,
+    end: () => {
+      if (done) return;
+      done = true;
+      for (const listener of listeners) listener();
+    },
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
 }
 
 export type OpenMyMenu = (menuId: string, viewId: string, href: string, options?: OpenMyMenuOptions) => void;
@@ -55,7 +73,10 @@ export function useMyMenuPick({ isCurrentGeneration, canOpen, publishVia, isOnMe
   const active = useRef<readonly [MyMenuPick | undefined, number]>([undefined, 0]);
   const withoutPick = useRef<readonly [undefined, number]>([undefined, 0]);
   const setPick = useCallback((pick: MyMenuPick | undefined) => {
-    if (active.current[0] !== pick) active.current = pick ? [pick, active.current[1]] : withoutPick.current;
+    const previous = active.current[0];
+    if (previous === pick) return;
+    active.current = pick ? [pick, active.current[1]] : withoutPick.current;
+    previous?.end();
   }, []);
   const [listeners] = useState(() => new Set<() => void>());
   const subscribe = useCallback((listener: () => void) => {

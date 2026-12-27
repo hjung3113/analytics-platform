@@ -300,7 +300,7 @@ nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname n
 bk_log 'applying globals.sql'
 grep -vE '^(CREATE|ALTER) ROLE postgres( |;)' "$BACKUP_DIR/globals.sql" | bk_dc exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -f - >/dev/null
 bk_psql -d postgres -c "CREATE DATABASE $DB OWNER platform_migrate" >/dev/null
-# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (backup.test.mjs pins this).
+# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (restore.test.mjs pins this).
 for ext in vector pg_trgm; do bk_psql -d "$DB" -c "CREATE EXTENSION $ext" >/dev/null; done
 bk_log 'pg_restore (owners and ACLs, exit on first error)'
 bk_dc cp "$BACKUP_DIR/platform.dump" postgres:/tmp/platform.dump
