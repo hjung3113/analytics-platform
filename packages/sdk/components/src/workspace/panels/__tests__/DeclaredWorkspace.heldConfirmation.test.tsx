@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react';
+import { useState } from 'react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -223,5 +224,73 @@ describe('DeclaredWorkspace held confirmation states', () => {
 
     await user.click(await screen.findByRole('button', { name: '확인된 설비만 유지' }));
     expect(keepConfirmed).toHaveBeenCalledWith('saved-instance-chart-1');
+  });
+
+  const declaredInstance: PanelInstance = { id: 'detail', source: { kind: 'declared', panel: 'detail' }, inputs: [], outputs: [] };
+  const chartInstance: PanelInstance = {
+    id: 'chart-1',
+    source: { kind: 'chart', config: { version: 1, kind: 'bar', x: { field: 'equipmentId', type: 'category' }, measures: [{ field: 'quantity' }] } },
+    inputs: [], outputs: [],
+  };
+  type Step = Pick<OpenPanel, 'problem' | 'confirmAction'>;
+  const DRAWN: Step = { problem: null, confirmAction: null };
+
+  /** The panel shows `from`; its button moves it to `to`, and `onRecover` runs in the same event. */
+  function Recovering({ kind, from, to, onRecover }: { kind: 'declared' | 'chart'; from: Step; to: Step; onRecover?: () => void }) {
+    const [step, setStep] = useState(from);
+    const recover = () => { setStep(to); onRecover?.(); };
+    const open = kind === 'chart'
+      ? makeOpenPanel({ slot: 'chart-1', panel: null, instance: chartInstance, ...step })
+      : makeOpenPanel({ slot: 'detail', panel: 'detail', instance: declaredInstance, ...step });
+    return <DeclaredWorkspace {...declaredWorkspace({
+      key: 'orders',
+      label: text('주문'),
+      primary: 'primary',
+      roles: { primary: { title: text('기준 차트'), render: () => <p>기준</p> } },
+      layout: tabs('primary', '*'),
+      panels: { ...fakePanels([open]), retryConfirm: recover, keepConfirmed: recover },
+      bodies: { detail: { title: text('세부 표'), render: () => <p>본문</p> } },
+      charts: { body: () => <p>본문</p> },
+    })} />;
+  }
+
+  async function pressRecovery(props: Parameters<typeof Recovering>[0], name: string) {
+    const scopes = [{ id: 'MEM', label: text('MEM') }] as unknown as Session['scopes'];
+    const session = testSession(['platform:view', 'analytics:view'], { scopes });
+    render(
+      <I18nProvider>
+        <PlatformProvider adapter={testAdapter({ session: () => session })} registry={REGISTRY}>
+          <DetailPanelSlotProvider><button type="button">밖</button><Recovering {...props} /></DetailPanelSlotProvider>
+        </PlatformProvider>
+      </I18nProvider>,
+    );
+    const user = userEvent.setup();
+    const tab = (await screen.findAllByRole('tab')).find(item => !item.textContent?.includes('기준 차트'))!;
+    await user.click(tab);
+    const button = await screen.findByRole('button', { name });
+    const pane = button.closest('[data-dock-panel]');
+    expect(pane).toBeTruthy();
+    button.focus();
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+    return pane;
+  }
+
+  it.each([
+    ['다시 확인', 'declared', { problem: 'checkFailed', confirmAction: 'retry' }, { problem: 'checking', confirmAction: null }],
+    ['확인된 설비만 유지', 'declared', { problem: 'unconfirmed', confirmAction: 'keepConfirmed' }, DRAWN],
+    ['다시 확인', 'chart', { problem: 'checkFailed', confirmAction: 'retry' }, { problem: 'checking', confirmAction: null }],
+    ['확인된 설비만 유지', 'chart', { problem: 'unconfirmed', confirmAction: 'keepConfirmed' }, DRAWN],
+  ] as const)('keeps keyboard focus in the pane when «%s» of a %s panel goes away', async (name, kind, from, to) => {
+    const pane = await pressRecovery({ kind, from, to }, name);
+    expect(document.activeElement).toBe(pane);
+  });
+
+  it('leaves focus the user moved elsewhere as the button goes away', async () => {
+    await pressRecovery({
+      kind: 'declared', from: { problem: 'checkFailed', confirmAction: 'retry' }, to: { problem: 'checking', confirmAction: null },
+      onRecover: () => screen.getByRole('button', { name: '밖' }).focus(),
+    }, '다시 확인');
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '밖' }));
   });
 });

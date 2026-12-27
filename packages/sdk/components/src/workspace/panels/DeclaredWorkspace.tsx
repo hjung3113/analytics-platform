@@ -3,7 +3,6 @@ import { ChartNoAxesCombined, TriangleAlert } from 'lucide-react';
 import { pageConditionKeys, readChartPanel, type ChartPermissionCheck, type MenuMeta, type PanelInstance, type Text } from '@ap/contracts';
 import { AnalysisSelectionInstances, HeldAnalysisSelections, holdsSelection, RETURN_CONTEXT_LABELS, useDrill, useI18n, useMessages, usePlatform, usePlatformSelector, useQueryContext, useSavedViewOpened, type RegisteredPanel } from '@ap/kernel';
 import { useAnalysisSelectionLabels, useScreenIdentity } from '@ap/kernel/host';
-import { Button } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import { panelRecipe, type PanelRecipeHost } from '../../panel-recipe/panelRecipe';
 import { PanelRecipeBack, PanelRecipeFrame } from '../../panel-recipe/PanelRecipeBack';
@@ -17,6 +16,7 @@ import { PanelWorkspace } from '../PanelWorkspace';
 import { DeclaredPanelSettings } from './DeclaredPanelSettings';
 import { PanelReason, type MadeChartPanel } from './MadeChartFrame';
 import { PanelChecking } from './PanelChecking';
+import { PanelRecoveryButton, PanelRecoveryFocus } from './PanelRecovery';
 import type { PanelRules, PanelSlotRules } from './model';
 import { readsPage, type OpenPanel } from './projection';
 import { useWorkspacePanels, type WorkspacePanels, type WorkspacePanelsStepOptions } from './useWorkspacePanels';
@@ -230,10 +230,10 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
   };
   const problemAction = ({ slot, confirmAction }: OpenPanel): ReactNode => {
     if (confirmAction === 'retry') {
-      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.retryConfirm()}>{m('workspacePanelRetryConfirm')}</Button>;
+      return <PanelRecoveryButton onClick={() => panels.retryConfirm()}>{m('workspacePanelRetryConfirm')}</PanelRecoveryButton>;
     }
     if (confirmAction === 'keepConfirmed') {
-      return <Button type="button" variant="secondary" size="sm" onClick={() => panels.keepConfirmed(slot)}>{m('workspacePanelKeepConfirmed')}</Button>;
+      return <PanelRecoveryButton onClick={() => panels.keepConfirmed(slot)}>{m('workspacePanelKeepConfirmed')}</PanelRecoveryButton>;
     }
     return undefined;
   };
@@ -259,16 +259,16 @@ function PanelledWorkspace({ panels, bodies, add, charts, settings: declaredSett
       const chartTitle = read.status === 'ok' ? read.title : asText(panel.panel ?? instance.id);
       return {
         ...shared, title: chartTitle, icon: ChartNoAxesCombined, minWidth: 200, height: charts?.height, onOpenSettings: charts && openSettings(slot),
-        render: options => problem
+        render: options => <PanelRecoveryFocus>{problem
           ? <HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(chartTitle)), problemAction(panel))}</HeldAnalysisSelections>
           : read.status === 'ok' && charts && fields ? charts.body({ ...read, instance, config: source.config, fields }, options)
-            : unable(read.status === 'problem' ? tx(read.problem.reason) : instance.id),
+            : unable(read.status === 'problem' ? tx(read.problem.reason) : instance.id)}</PanelRecoveryFocus>,
       };
     }
     const title = body?.title ?? asText(panel.panel ?? instance.id);
     // It is kept as it was saved until the user deletes it.
-    if (!body || problem) return { ...(look ?? { float: false, collapse: false }), ...shared, title, render: () => <HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(title)), problemAction(panel))}</HeldAnalysisSelections> };
-    return { ...body, declarationId: body.declarationId ?? source.panel, ...shared, render: options => <HeldAnalysisSelections held={panel.held}>{body.render(options, panel)}</HeldAnalysisSelections> };
+    if (!body || problem) return { ...(look ?? { float: false, collapse: false }), ...shared, title, render: () => <PanelRecoveryFocus><HeldAnalysisSelections held={panel.held}>{unable(problemSentence(panel, tx(title)), problemAction(panel))}</HeldAnalysisSelections></PanelRecoveryFocus> };
+    return { ...body, declarationId: body.declarationId ?? source.panel, ...shared, render: options => <PanelRecoveryFocus><HeldAnalysisSelections held={panel.held}>{body.render(options, panel)}</HeldAnalysisSelections></PanelRecoveryFocus> };
   };
   // A panel its depth draws takes the place of the closed role that names its slot, as any added role does.
   const added = panels.open.filter(({ slot }) => !away.includes(slot)).map(roleOf);
