@@ -14,12 +14,14 @@ export function useRowNames(rows: TimelineRows['rows'], width: number, height: n
     const whole = (row: number) => rows[row]?.label ?? '';
     // Without a document nothing measures, so a server writes the names whole; so does a panel that was never shown.
     if (typeof document === 'undefined' || shown?.rows !== rows) return whole;
-    const fitted = new Map<number, string>(); let others: OtherNames | undefined;
+    const fitted = new Map<number, string>(); let others: OtherNames | undefined, font: ReturnType<typeof rowAxisFont> | undefined;
     return (row: number) => {
       let name = fitted.get(row);
       if (name === undefined) {
         others ??= othersIn(rows.map(({ label }) => label));
-        fitted.set(row, name = itemAt(fitAxisNames([whole(row)], { axis: 'row', width, height }, rowAxisFont(), { all: true, others }), 0));
+        // Read once: a scroll adds rows while it changes the page, and each reading would work out the styles again.
+        font ??= rowAxisFont();
+        fitted.set(row, name = itemAt(fitAxisNames([whole(row)], { axis: 'row', width, height }, font, { all: true, others }), 0));
       }
       return name;
     };

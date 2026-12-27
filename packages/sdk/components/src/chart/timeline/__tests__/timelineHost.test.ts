@@ -75,14 +75,14 @@ it('keeps the range of the first finger when a second one comes down and lifts',
 });
 
 it('ends a drag whose release went to another window, so the next press picks a range', () => {
-  const onSelect = vi.fn(), { host, point, held } = timeline({ mode: true, range: null, onSelect }); flush();
+  const onSelect = vi.fn(), { point, held } = timeline({ mode: true, range: null, onSelect }); flush();
   point('pointerdown', 200, 1); point('pointermove', 300, 1);
   window.dispatchEvent(new Event('blur')); expect(held.size).toBe(0);
   point('pointerdown', 200, 2); point('pointermove', 300, 2); point('pointerup', 300, 2);
   expect(onSelect).toHaveBeenCalledTimes(1);
   // The pointer can also be gone without a word: then the canvas no longer holds it.
   point('pointerdown', 200, 3); point('pointermove', 300, 3); bands = 0; flush(); expect(bands).toBe(1); held.clear();
-  point('pointerdown', 400, 4); bands = 0; host.schedule(); flush(); expect(bands, 'the band of the lost drag').toBe(0);
+  point('pointerdown', 400, 4); bands = 0; expect(queue.size, 'a frame without the band of the lost drag').toBe(1); flush(); expect(bands).toBe(0);
   point('pointermove', 500, 4); point('pointerup', 500, 4);
   expect(onSelect).toHaveBeenCalledTimes(2);
 });

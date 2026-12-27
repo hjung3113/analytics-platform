@@ -150,6 +150,18 @@ const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);
 </I18nProvider>
 ```
 
+### 분석용 시간선 (`Timeline`, `useTimelineView`)
+
+```tsx
+const view = useTimelineView({ initial: { time: [from, to] } });
+<Timeline ariaLabel="Motions" data={data} rows={rows} paint={paint} view={view} range={range} onRangeChange={setRange} />;
+```
+
+- `data`·`rows`·`paint`는 메모이즈한다. 행 기준만 바꾸면 `rows`만, 색만 바꾸면 `paint`만 새로 준다.
+- 보이는 시간은 렌더링에 들어오지 않는다. 따라가야 하는 패널은 `view.subscribe(listener, { when: 'settled' })`로 듣는다.
+- `selectedBarId`와 `range`는 주지 않으면 시간선이 스스로 갖는다. `onRangeChange`는 끄는 동안에도 불린다.
+- 규칙은 [Chart §16.8](../../../../docs/contract/chart/16-08-topn-lane-timelines.md)이 맡는다.
+
 ## 변경 기록
 
 2026-10-21 / #541: `ChartPoint`, `ChartPointAction` 추가. `AnalysisChartFrame`에 `pointActivation`, `pointActions`, `orientation`, `visibleSeriesIds`, `onVisibleSeriesChange` 추가. `AnalysisChart` 반환 타입이 `JSX.Element`에서 `JSX.Element | null`로 바뀌었다(`topNBar.hideWhenEmpty`, 호환성 변경).
