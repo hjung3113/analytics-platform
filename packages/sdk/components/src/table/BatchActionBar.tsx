@@ -4,7 +4,7 @@ import type { Result } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { Button, FieldLabel, FormField, Input, useFormSurface } from '@ap/ui';
 import { X } from 'lucide-react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { ACTION_OUTCOME_MESSAGES } from '../action-outcome/messages';
 import type { StatusChangeTarget } from '../status-change/StatusChangeControl';
 import { useSelectionActionsSlot } from './selectionBar';
 import {
@@ -205,7 +205,7 @@ export function BatchActionBar<Row, Request>({
   rows, selectedIds, getRowId, getRowLabel, actions, onRowsSucceeded, onRowsUnavailable, onRunChange, onSuccess, onLeaveDuringWait, separateUnknownOnLeave = false, leaves = 'path', onClear, renderToolbar,
 }: BatchActionBarProps<Row, Request>) {
   const t = useMessages(messages);
-  const common = useMessages(COMPONENTS_MESSAGES);
+  const common = useMessages(ACTION_OUTCOME_MESSAGES);
   // The table's own bar draws the frame, the count and «선택 해제». This bar draws the result there and puts its actions into the row with the count.
   const actionsSlot = useSelectionActionsSlot();
   const inSelectionBar = actionsSlot !== undefined && !renderToolbar;

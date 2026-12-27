@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import type { Result } from '@ap/contracts';
 import { UNDO_WINDOW_MS, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { ACTION_OUTCOME_MESSAGES } from './messages';
 
 /** A success toast leaves after this long; the Kernel pauses it under the pointer or focus. */
 export const ACTION_OUTCOME_DURATION_MS = 4000;
@@ -59,7 +59,7 @@ export interface ActionOutcome {
 
 export function useActionOutcome(): ActionOutcome {
   const platform = useHostPlatformOptional();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTION_OUTCOME_MESSAGES);
   const report = useCallback(<T,>(result: Result<T>, spec: ActionOutcomeSpec<T>): void => {
     if (!result.ok) { spec.onError(result); return; }
     if (!platform) return;

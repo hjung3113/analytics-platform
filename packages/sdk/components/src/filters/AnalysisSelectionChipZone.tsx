@@ -6,7 +6,7 @@ import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, 
 import { useReturnNavigation } from '../archetypes/DrillLayout';
 import { usePublishedNextAnalysis, usePublishedSelectionDrag } from '../chart/NextAnalysisBridge';
 import { NextAnalysisMenuItem, SelectionPanelPicker, useNextAnalysisItems, type NextAnalysisAction } from '../chart/NextAnalysisItems';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILTER_MESSAGES } from './messages';
 import { capturePageFocusReturn } from '../state/pageFocus';
 import { useElementSize, useObservedElementSize } from '../state/useElementSize';
 import { analysisSelectionChipLabel } from './analysisSelectionChipLabel';
@@ -34,7 +34,7 @@ const focusClass = 'focus-visible:outline-hidden focus-visible:ring-2 focus-visi
 const linkClass = cn('h-6.5 shrink-0 rounded-sm whitespace-nowrap text-xs font-medium text-accent-primary hover:underline', focusClass);
 
 function SelectionFields({ chip, editor, close }: { chip: AnalysisSelectionChip; editor: ChipEditor; close: () => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const [draft, setDraft] = useState(chip.selection);
   const [rejected, setRejected] = useState(false);
   const id = useId();
@@ -123,7 +123,7 @@ function PublishedChipActions({ panelId, ...props }: ChipActionContentProps & { 
 function ChipActionContent({ chip, clear, clearAll, returnFocus, mode, pickerId, actions = [], onSelect, openPicker, closePicker, onMenuCloseFocus, onPickerCloseFocus }:
   ChipActionContentProps & { actions?: readonly NextAnalysisAction[] }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const picker = actions.find(action => 'inputLabel' in action);
   const pickerMissing = mode === 'picker' && !picker;
   useLayoutEffect(() => {
@@ -144,7 +144,7 @@ function ChipActionContent({ chip, clear, clearAll, returnFocus, mode, pickerId,
 
 function ChipActions({ chip, text, clear, clearAll, returnFocus, focusSource }: ChipActionsProps) {
   const platform = usePlatformOptional();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const actionClaimsFocus = useRef(false);
   const openingPath = useRef<string | undefined>(undefined);
   const restorePickerFocus = useRef<ReturnType<typeof capturePageFocusReturn> | undefined>(undefined);
@@ -199,7 +199,7 @@ function ChipActions({ chip, text, clear, clearAll, returnFocus, focusSource }: 
 }
 
 function ArrivalLink({ href, chipKey, linkRef, menu }: { href: string; chipKey: string; linkRef?: RefCallback<HTMLAnchorElement>; menu?: string }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const { onNavigate } = useReturnNavigation();
   const label = menu === undefined ? m('analysisSelectionArrivalBack') : m('analysisSelectionArrivalNamedBack', { menu });
   return <PlatformLink ref={linkRef} data-analysis-chip-arrival={chipKey} via="return" className={arrivalLinkClass}
@@ -208,7 +208,7 @@ function ArrivalLink({ href, chipKey, linkRef, menu }: { href: string; chipKey: 
 
 function useChipLabel(chip: AnalysisSelectionChip, { wrap, labelId }: { wrap?: boolean; labelId?: string } = {}) {
   const { lang, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const { dimension, source, text } = analysisSelectionChipLabel(chip, lang);
   const origin = chip.arrival?.origin;
   const menu = origin && tx(origin.menuLabel);
@@ -243,7 +243,7 @@ function Chip({ chip, clear, clearAll, editor, wrap, clearButtonRef, arrivalLink
   chip: AnalysisSelectionChip; clear: ClearChip; clearAll?: () => void; editor?: ChipEditor; wrap?: boolean;
   clearButtonRef?: ClearButtonRef; arrivalLinkRef?: RefCallback<HTMLAnchorElement>; editFocus?: EditFocusHandlers; returnActionFocus?: ReturnActionFocus; actionFocusSource?: () => HTMLElement | null;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const beginHover = useAnalysisSelectionHoverTarget(chip.key);
   const startDrag = usePublishedSelectionDrag(chip.source?.panelId);
   const labelId = useId();
@@ -327,7 +327,7 @@ function InlineChips({ chips, clear, clearAll, clearAllInMenu, editor, measuring
   clearAllInMenu?: boolean;
   arrivalLinkRef?: RefCallback<HTMLAnchorElement>; editFocus?: EditFocusHandlers; returnActionFocus?: ReturnActionFocus; actionFocusSource?: () => HTMLElement | null;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   return <>
     <Separator />
     {chips.map((chip, index) => <Fragment key={chip.key}>
@@ -394,7 +394,7 @@ export function AnalysisSelectionChipZone({ fit, workspace = false, fallbackFocu
   useLayoutEffect(() => { committedChips.current = modelChips; }, [modelChips]);
   const platform = useHostPlatformOptional();
   const url = platform?.url;
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const zone = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
