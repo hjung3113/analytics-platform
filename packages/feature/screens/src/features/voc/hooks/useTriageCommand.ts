@@ -19,8 +19,9 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 import { ApiError } from '../../../lib/api/types';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
+import { isOlderUpdatedAt } from '../../../lib/updated-at';
 import type { VocListItem } from '@ap/feature-shared';
-import { useQueryClient } from '@tanstack/react-query';
+import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { runTriageCompensation } from '../lib/triage-compensation';
 import {
@@ -57,6 +58,8 @@ export interface UseTriageCommandArgs {
 export interface UseTriageCommandResult {
   panelLocked: boolean;
   isSubmitting: boolean;
+  awaitingRefresh: boolean;
+  isAwaitingRefresh: (vocId: string, updatedAt: string) => boolean;
   commit: (input: TriageInput, onFailure?: () => void) => CallToken;
   undoLast: (token?: CallToken) => void;
 }
@@ -93,6 +96,21 @@ export function useTriageCommand({
 
   // Panel-level lock for idempotency_key_reuse (per spec §5.3 + PLAN-21 §307)
   const [panelLocked, setPanelLocked] = React.useState(false);
+
+  // Per-VOC updated_at from the last full answer to this screen's own write
+  // (forward or compensating PATCH). Ref enables synchronous press-time checks
+  // between renders; state triggers re-renders alongside useIsFetching.
+  const [writtenVersions, setWrittenVersions] = React.useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const writtenVersionsRef = React.useRef<Map<string, string>>(new Map());
+  const recordWrittenVersion = (vocId: string, output: TriageOutput | null | undefined) => {
+    if (output == null || !isTriageFullOutput(output)) return;
+    const next = new Map(writtenVersionsRef.current);
+    next.set(vocId, output.updated_at);
+    writtenVersionsRef.current = next;
+    setWrittenVersions(next);
+  };
 
   // Stable ref so the hook callbacks always see the latest restore handler.
   // We deliberately do NOT keep a ref to voc.id here: VocTriageScreen
@@ -131,6 +149,7 @@ export function useTriageCommand({
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
         const output = await patchVocTriage(input);
+        recordWrittenVersion(input.vocId, output);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
@@ -184,7 +203,7 @@ export function useTriageCommand({
     }),
     compensateFn: async (snapshot, output: TriageOutput | null) => {
       try {
-        await runTriageCompensation({
+        const compensatedOutput = await runTriageCompensation({
           queryClient,
           snapshot,
           output,
@@ -200,6 +219,7 @@ export function useTriageCommand({
             }
           },
         });
+        recordWrittenVersion(snapshot.vocId, compensatedOutput);
         void invalidateRecovery(queryClient);
         invalidateNavCounts(queryClient);
         invalidateTriageLists();
@@ -275,9 +295,29 @@ export function useTriageCommand({
     setPanelLocked(false);
   }
 
+  const triageListFetching = useIsFetching({ queryKey: ['vocs', 'triage'] }) > 0;
+  const lastWrittenAt = writtenVersions.get(voc.id);
+  const awaitingRefresh =
+    triageListFetching &&
+    lastWrittenAt !== undefined &&
+    isOlderUpdatedAt(voc.updated_at, lastWrittenAt);
+  const isAwaitingRefresh = React.useCallback(
+    (vocId: string, updatedAt: string): boolean => {
+      const recorded = writtenVersionsRef.current.get(vocId);
+      return (
+        recorded !== undefined &&
+        isOlderUpdatedAt(updatedAt, recorded) &&
+        queryClient.isFetching({ queryKey: ['vocs', 'triage'] }) > 0
+      );
+    },
+    [queryClient],
+  );
+
   return {
     panelLocked,
     isSubmitting: mutationState === 'pending',
+    awaitingRefresh,
+    isAwaitingRefresh,
     // commit returns the per-call token unchanged so the panel's toast can
     // bind its undo to THIS call only (REV-3 Cluster X). The hook does not
     // perform optimistic remove or own the UndoToast.

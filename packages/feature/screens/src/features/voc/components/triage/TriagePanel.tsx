@@ -61,6 +61,7 @@ import { useTriagePanelController } from './useTriagePanelController';
 export interface TriagePanelProps {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
+  postponedOverride?: string | null | undefined;
   serverReviewPostponedAt?: string | null;
   /**
    * Called when a triage action is triggered. For non-mutation side-effects.
@@ -114,6 +115,7 @@ function buildTriageSections() {
 export function TriagePanel({
   voc,
   panelDrafts,
+  postponedOverride,
   serverReviewPostponedAt = null,
   onAct,
   onOptimisticRemove,
@@ -128,6 +130,7 @@ export function TriagePanel({
 }: TriagePanelProps): React.ReactElement {
   const {
     base,
+    effectiveReviewPostponedAt,
     panelState,
     baseline,
     dispatch,
@@ -144,11 +147,13 @@ export function TriagePanel({
     stagedAreaName,
     panelLocked,
     isSubmitting,
+    awaitingRefresh,
     handleConfirmOrFinding,
     handleSkip,
   } = useTriagePanelController({
     voc,
     ...(panelDrafts !== undefined ? { panelDrafts } : {}),
+    ...(postponedOverride !== undefined ? { postponedOverride } : {}),
     serverReviewPostponedAt,
     ...(onAct !== undefined ? { onAct } : {}),
     ...(onOptimisticRemove !== undefined ? { onOptimisticRemove } : {}),
@@ -311,12 +316,12 @@ export function TriagePanel({
         skipDisabledReason={
           base.triage_state !== 'untriaged'
             ? VOC_POSTPONE_INVALID_STATE_LABEL
-            : base.review_postponed_at != null
+            : effectiveReviewPostponedAt != null
               ? VOC_ALREADY_POSTPONED_LABEL
               : undefined
         }
         canConfirm={(dirty || base.triage_state !== 'triaged') && !panelLocked}
-        submitting={isSubmitting}
+        submitting={isSubmitting || awaitingRefresh}
         onConfirm={() => {
           handleConfirmOrFinding('confirm');
         }}

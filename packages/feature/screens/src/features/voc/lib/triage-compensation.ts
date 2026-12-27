@@ -29,7 +29,7 @@ export async function runTriageCompensation(args: {
   // body arrives as undefined at runtime — accept both (REV-3 Cluster Y).
   output: TriageOutput | null | undefined;
   restore: (vocId: string) => void;
-}): Promise<void> {
+}): Promise<TriageOutput> {
   const { queryClient, snapshot, output, restore } = args;
 
   // A summary forward response (writer lost voc.read, #1187) has no updated_at:
@@ -80,8 +80,9 @@ export async function runTriageCompensation(args: {
   // not promoted to a refetch failure.
   const freshSnapshot: TriageSnapshot =
     freshUpdatedAt !== undefined ? { ...snapshot, ifMatch: freshUpdatedAt } : snapshot;
-  await executeCompensatingPatch(freshSnapshot);
+  const compensatedOutput = await executeCompensatingPatch(freshSnapshot);
   // Re-insert into queue AFTER the compensating PATCH resolves — if the PATCH
   // throws, restore must not run (server still triaged/postponed).
   restore(snapshot.vocId);
+  return compensatedOutput;
 }

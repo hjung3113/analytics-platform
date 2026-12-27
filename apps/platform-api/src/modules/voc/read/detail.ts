@@ -444,8 +444,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
     if (access.kind === 'summary') {
       return buildSummaryEnvelope({ actor, row: access.row, primaryMs: access.primaryMs, tx });
     }
-    const { row, primaryMs, readScope, msInReadScope, canTriage, isReporter, isReporterArm } =
-      access;
+    const { row, primaryMs, readScope, canTriage, isReporter, isReporterArm } = access;
 
     // Inline conversation (first 50 entries).
     const convResult = await repoRead.selectConversationPage(tx, {
@@ -527,7 +526,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
       row,
       primaryMs,
       isReporterArm,
-      canReadPostponement: msInReadScope && canTriage,
+      canReadPostponement: false,
       followUp,
       errorReport,
       similarCount,

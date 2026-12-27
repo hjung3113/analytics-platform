@@ -109,30 +109,45 @@ beforeEach(() => {
 });
 
 describe('detail review_postponed_at projection (#4888)', () => {
-  it.each(['getVocDetail', 'composeDetailEnvelope'] as const)(
-    '%s includes review_postponed_at timestamp and null for a reader with voc.read ∩ voc.triage',
-    async (path) => {
-      mocks.actorReadScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
-      mocks.actorEffectiveScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
-      mocks.actorTriageScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
-      const readers = makeReaders();
-      const actor = { actor_id: OPERATOR, workspace_id: WS, role_level: 'developer' as const };
+  it('getVocDetail includes review_postponed_at timestamp and null for a reader with voc.read ∩ voc.triage', async () => {
+    mocks.actorReadScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    mocks.actorEffectiveScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    mocks.actorTriageScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    const readers = makeReaders();
+    const actor = { actor_id: OPERATOR, workspace_id: WS, role_level: 'developer' as const };
 
-      mocks.selectVocByIdForRead.mockResolvedValue(makeRow(POSTPONED));
-      const postponedEnvelope =
-        path === 'getVocDetail'
-          ? (await readers.getVocDetail({ actor, vocId: VOC_ID })).envelope
-          : await readers.composeDetailEnvelope({ tx: {} as never, actor, vocId: VOC_ID });
-      expect(postponedEnvelope).toHaveProperty('review_postponed_at', POSTPONED.toISOString());
+    mocks.selectVocByIdForRead.mockResolvedValue(makeRow(POSTPONED));
+    const postponedEnvelope = (await readers.getVocDetail({ actor, vocId: VOC_ID })).envelope;
+    expect(postponedEnvelope).toHaveProperty('review_postponed_at', POSTPONED.toISOString());
 
-      mocks.selectVocByIdForRead.mockResolvedValue(makeRow(null));
-      const notPostponedEnvelope =
-        path === 'getVocDetail'
-          ? (await readers.getVocDetail({ actor, vocId: VOC_ID })).envelope
-          : await readers.composeDetailEnvelope({ tx: {} as never, actor, vocId: VOC_ID });
-      expect(notPostponedEnvelope).toHaveProperty('review_postponed_at', null);
-    },
-  );
+    mocks.selectVocByIdForRead.mockResolvedValue(makeRow(null));
+    const notPostponedEnvelope = (await readers.getVocDetail({ actor, vocId: VOC_ID })).envelope;
+    expect(notPostponedEnvelope).toHaveProperty('review_postponed_at', null);
+  });
+
+  it('composeDetailEnvelope omits review_postponed_at even for a reader with voc.read ∩ voc.triage', async () => {
+    mocks.actorReadScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    mocks.actorEffectiveScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    mocks.actorTriageScope.mockResolvedValue({ kind: 'scoped', managedSystemIds: [MS] });
+    const readers = makeReaders();
+    const actor = { actor_id: OPERATOR, workspace_id: WS, role_level: 'developer' as const };
+
+    mocks.selectVocByIdForRead.mockResolvedValue(makeRow(POSTPONED));
+    const postponedEnvelope = await readers.composeDetailEnvelope({
+      tx: {} as never,
+      actor,
+      vocId: VOC_ID,
+    });
+    expect(postponedEnvelope).not.toHaveProperty('review_postponed_at');
+
+    mocks.selectVocByIdForRead.mockResolvedValue(makeRow(null));
+    const notPostponedEnvelope = await readers.composeDetailEnvelope({
+      tx: {} as never,
+      actor,
+      vocId: VOC_ID,
+    });
+    expect(notPostponedEnvelope).not.toHaveProperty('review_postponed_at');
+  });
 
   it.each([
     {

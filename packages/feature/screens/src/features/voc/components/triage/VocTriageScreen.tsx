@@ -272,6 +272,7 @@ export function VocTriageScreen({
   }
   const {
     liveQueue,
+    postponedOverrides,
     selectedVoc,
     serverReviewPostponedAt,
     deepLinkTargetMissing,
@@ -672,6 +673,9 @@ export function VocTriageScreen({
                     <TriagePanel
                       voc={panelVoc}
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}
+                      {...(postponedOverrides.has(panelVoc.id)
+                        ? { postponedOverride: postponedOverrides.get(panelVoc.id) ?? null }
+                        : {})}
                       serverReviewPostponedAt={
                         panelVoc.id === selectedVoc?.id
                           ? serverReviewPostponedAt

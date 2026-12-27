@@ -14,6 +14,7 @@ export interface VocTriageScreenControllerArgs {
 
 export interface VocTriageScreenController {
   liveQueue: VocListItem[];
+  postponedOverrides: ReadonlyMap<string, string | null>;
   selectedVoc: VocListItem | null;
   serverReviewPostponedAt: string | null;
   deepLinkTargetMissing: boolean;
@@ -50,8 +51,14 @@ export function useVocTriageScreenController({
   activeTab,
   onAdvanceVoc,
 }: VocTriageScreenControllerArgs): VocTriageScreenController {
-  const { liveQueue, optimisticRemove, optimisticRestore, optimisticPostpone, commandEnded } =
-    useTriageQueue(items, queueContext, queueSettled);
+  const {
+    liveQueue,
+    postponedOverrides,
+    optimisticRemove,
+    optimisticRestore,
+    optimisticPostpone,
+    commandEnded,
+  } = useTriageQueue(items, queueContext, queueSettled);
   const [createFindingTarget, setCreateFindingTarget] = useState<{
     vocId: string;
     managedSystemId: string;
@@ -131,6 +138,7 @@ export function useVocTriageScreenController({
 
   return {
     liveQueue,
+    postponedOverrides,
     selectedVoc,
     serverReviewPostponedAt:
       items.find((voc) => voc.id === selectedVoc?.id)?.review_postponed_at ?? null,

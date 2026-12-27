@@ -88,6 +88,8 @@ export interface UseTriageQueueResult {
   dispatch: React.Dispatch<TriageQueueAction>;
   /** Server items filtered by optimisticallyRemoved. */
   liveQueue: VocListItem[];
+  /** Local postpone mark per VOC: ISO timestamp after postpone, null after undo, absent when unmarked. */
+  postponedOverrides: ReadonlyMap<string, string | null>;
   /** Optimistically remove a VOC from this queue context. */
   optimisticRemove: (vocId: string, input?: TriageInput) => void;
   /** Restore a previously removed voc (undo path). */
@@ -235,6 +237,7 @@ export function useTriageQueue(
     state,
     dispatch,
     liveQueue,
+    postponedOverrides,
     optimisticRemove,
     optimisticRestore,
     optimisticPostpone,

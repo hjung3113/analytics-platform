@@ -34,6 +34,7 @@ function isNewerDetailBase(
 export function useTriagePanelController({
   voc,
   panelDrafts,
+  postponedOverride,
   serverReviewPostponedAt = null,
   onAct,
   onOptimisticRemove,
@@ -48,6 +49,7 @@ export function useTriagePanelController({
 }: {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
+  postponedOverride?: string | null | undefined;
   serverReviewPostponedAt?: string | null;
   onAct?: (
     kind: 'confirm' | 'finding' | 'skip',
@@ -77,6 +79,8 @@ export function useTriagePanelController({
   const baseServerReviewPostponedAt = useDetailAsBase
     ? detail.review_postponed_at
     : serverReviewPostponedAt;
+  const effectiveReviewPostponedAt =
+    postponedOverride !== undefined ? postponedOverride : base.review_postponed_at;
   const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
     base,
     panelDrafts,
@@ -162,7 +166,8 @@ export function useTriagePanelController({
   // Undo state machine — HTTP adapter, compensation order, and the error
   // matrix live in useTriageCommand (issue #481). The controller keeps panel state,
   // input assembly, and the toast UI.
-  const { panelLocked, isSubmitting, commit, undoLast } = useTriageCommand({
+  const { panelLocked, isSubmitting, awaitingRefresh, isAwaitingRefresh, commit, undoLast } =
+    useTriageCommand({
     voc: base,
     serverReviewPostponedAt: baseServerReviewPostponedAt,
     onConfirmSuccess: handleConfirmSuccess,
@@ -190,7 +195,7 @@ export function useTriagePanelController({
 
   const handleConfirmOrFinding = React.useCallback(
     (kind: 'confirm' | 'finding') => {
-      if (panelLocked) return;
+      if (panelLocked || isAwaitingRefresh(base.id, base.updated_at)) return;
       const input: TriageInput = {
         kind,
         vocId: base.id,
@@ -248,6 +253,7 @@ export function useTriagePanelController({
     },
     [
       panelLocked,
+      isAwaitingRefresh,
       base.id,
       base.display_id,
       base.updated_at,
@@ -268,7 +274,14 @@ export function useTriagePanelController({
   );
 
   const handleSkip = React.useCallback(() => {
-    if (panelLocked || base.triage_state !== 'untriaged' || base.review_postponed_at != null) return;
+    if (
+      panelLocked ||
+      isAwaitingRefresh(base.id, base.updated_at) ||
+      base.triage_state !== 'untriaged' ||
+      effectiveReviewPostponedAt != null
+    ) {
+      return;
+    }
     const input: TriageInput = {
       kind: 'skip',
       vocId: base.id,
@@ -305,6 +318,7 @@ export function useTriagePanelController({
     onAct?.('skip');
   }, [
     panelLocked,
+    isAwaitingRefresh,
     base.id,
     base.display_id,
     base.updated_at,
@@ -313,7 +327,7 @@ export function useTriagePanelController({
     onOptimisticPostpone,
     onQueueOutcome,
     base.triage_state,
-    base.review_postponed_at,
+    effectiveReviewPostponedAt,
     onAct,
     commit,
     notify,
@@ -323,6 +337,7 @@ export function useTriagePanelController({
 
   return {
     base,
+    effectiveReviewPostponedAt,
     panelState,
     baseline,
     dispatch,
@@ -339,6 +354,7 @@ export function useTriagePanelController({
     stagedAreaName,
     panelLocked,
     isSubmitting,
+    awaitingRefresh,
     handleConfirmOrFinding,
     handleSkip,
   };
