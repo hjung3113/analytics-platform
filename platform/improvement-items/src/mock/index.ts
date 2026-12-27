@@ -301,7 +301,7 @@ function searchQuests(input: QuestSearchParams) {
   return { supported: true, items: matches.slice(start, start + pageSize).map(row => ({ ...row })), page, hasMore: start + pageSize < matches.length };
 }
 export const improvementItemsMock: readonly AnyMockEndpoint[] = [
-  defineMockEndpoint(itemsEndpoint, { mart: false, validate: ({ params }) => listMessage(params), handle: ({ params, actor }) => { const page = list(params, actor); return { ...page, rows: page.rows.map(row => maskItem(row, USERS[actor].grants)) }; }, isEmpty: d => d.total === 0 }),
+  defineMockEndpoint(itemsEndpoint, { mart: false, validate: ({ params }) => listMessage(params), handle: ({ params, actor }) => { const page = list(params, actor); return { ...page, rows: page.rows.map(row => maskItem(row, USERS[actor].grants)) }; } }),
   defineMockEndpoint(detailEndpoint, { mart: false, validate: ({ params: p }) => (p.itemId === undefined) === (p.itemNo === undefined) || (p.itemId !== undefined && !UUID.test(p.itemId)) || (p.itemNo !== undefined && !/^(?:IM-)?[1-9]\d*$/i.test(String(p.itemNo))) ? 'invalid detail key' : null,
     handle: ({ params: p, actor }) => { const row = structuredClone(rows.find(r => p.itemId ? r.id === p.itemId.toLowerCase() : r.itemNo === Number(String(p.itemNo).replace(/^IM-/i, ''))) ?? null); return row ? maskItem(row, USERS[actor].grants) : null; } }),
   defineMockEndpoint(eventsEndpoint, { mart: false, validate: ({ params: p }) => !UUID.test(p.itemId) || (p.order !== undefined && !['asc', 'desc'].includes(p.order)) || !Number.isInteger(p.page ?? 0) || (p.page ?? 0) < 0 || !Number.isInteger(p.pageSize ?? 50) || (p.pageSize ?? 50) < 1 || (p.pageSize ?? 50) > 200 ? 'invalid events params' : null,
