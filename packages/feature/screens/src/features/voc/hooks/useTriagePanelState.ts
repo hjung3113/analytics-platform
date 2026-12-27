@@ -1,11 +1,11 @@
-// useTriagePanelState.ts — per-panel dirty tracking reducer.
+// useTriagePanelState.ts — per-VOC dirty tracking reducer.
 //
-// Holds staged severity/owner/analyticsArea values and derives `dirty` from
-// a diff against the voc baseline. Re-initialises on voc.id change
-// (mirrors prototype screen-voc-create.jsx:401-406 useEffect pattern).
+// Keeps only the fields a person changed, keyed by voc.id, and derives
+// `panelState` and `dirty` during render against the latest voc baseline.
+// Owned by VocTriageScreen so kept values outlive TriagePanel unmounts.
 
 import type { VocListItem } from '@ap/feature-shared';
-import { useEffect, useReducer } from 'react';
+import { useCallback, useReducer } from 'react';
 
 // ── State shape ───────────────────────────────────────────────────────────────
 
@@ -16,32 +16,36 @@ export interface TriagePanelLocalState {
   analyticsAreaId: string | null;
 }
 
+type TriagePanelDraft = Partial<TriagePanelLocalState>;
+type DraftsByVocId = Readonly<Record<string, TriagePanelDraft>>;
+
 // ── Actions ───────────────────────────────────────────────────────────────────
 
 export type TriagePanelAction =
   | { type: 'set_severity'; severity: string | null }
   | { type: 'set_owner'; ownerUserId: string | null; ownerTeamId: string | null }
-  | { type: 'set_analytics_area'; analyticsAreaId: string | null }
-  | { type: 'reset'; baseline: TriagePanelLocalState };
+  | { type: 'set_analytics_area'; analyticsAreaId: string | null };
+
+type DraftsAction =
+  | { type: 'pick'; vocId: string; baseline: TriagePanelLocalState; picked: TriagePanelDraft }
+  | { type: 'clear'; vocId: string };
 
 // ── Reducer ───────────────────────────────────────────────────────────────────
 
-function panelReducer(
-  state: TriagePanelLocalState,
-  action: TriagePanelAction,
-): TriagePanelLocalState {
-  switch (action.type) {
-    case 'set_severity':
-      return { ...state, severity: action.severity };
-    case 'set_owner':
-      return { ...state, ownerUserId: action.ownerUserId, ownerTeamId: action.ownerTeamId };
-    case 'set_analytics_area':
-      return { ...state, analyticsAreaId: action.analyticsAreaId };
-    case 'reset':
-      return { ...action.baseline };
-    default:
-      return state;
+function draftsReducer(drafts: DraftsByVocId, action: DraftsAction): DraftsByVocId {
+  if (action.type === 'clear') {
+    if (!(action.vocId in drafts)) return drafts;
+    const { [action.vocId]: _cleared, ...rest } = drafts;
+    return rest;
   }
+  const { vocId, baseline, picked } = action;
+  const draft: TriagePanelDraft = { ...drafts[vocId], ...picked };
+  // Set back to the saved value: no longer a change, so it follows the saved value again. The owner's two fields go together.
+  const keys = Object.keys(picked) as (keyof TriagePanelLocalState)[];
+  if (keys.every((key) => picked[key] === baseline[key])) {
+    for (const key of keys) delete draft[key];
+  }
+  return { ...drafts, [vocId]: draft };
 }
 
 function vocToBaseline(voc: VocListItem): TriagePanelLocalState {
@@ -58,26 +62,54 @@ function vocToBaseline(voc: VocListItem): TriagePanelLocalState {
 export interface UseTriagePanelStateResult {
   panelState: TriagePanelLocalState;
   baseline: TriagePanelLocalState;
-  dispatch: React.Dispatch<TriagePanelAction>;
+  dispatch: (action: TriagePanelAction) => void;
+  clearVoc: (vocId: string) => void;
+  keptVocIds: readonly string[];
   dirty: boolean;
 }
 
-export function useTriagePanelState(voc: VocListItem): UseTriagePanelStateResult {
+export interface UseTriagePanelStateNullableResult {
+  panelState: TriagePanelLocalState | null;
+  baseline: TriagePanelLocalState | null;
+  dispatch: (action: TriagePanelAction) => void;
+  clearVoc: (vocId: string) => void;
+  keptVocIds: readonly string[];
+  dirty: boolean;
+}
+
+export function useTriagePanelState(voc: VocListItem): UseTriagePanelStateResult;
+export function useTriagePanelState(voc: VocListItem | null): UseTriagePanelStateNullableResult;
+export function useTriagePanelState(
+  voc: VocListItem | null,
+): UseTriagePanelStateResult | UseTriagePanelStateNullableResult {
+  const [drafts, updateDrafts] = useReducer(draftsReducer, {});
+
+  const dispatch = useCallback(
+    (action: TriagePanelAction) => {
+      if (voc === null) return;
+      const { type: _type, ...picked } = action;
+      updateDrafts({ type: 'pick', vocId: voc.id, baseline: vocToBaseline(voc), picked });
+    },
+    [voc],
+  );
+
+  const clearVoc = useCallback((vocId: string) => {
+    updateDrafts({ type: 'clear', vocId });
+  }, []);
+
+  const keptVocIds = Object.keys(drafts);
+
+  if (voc === null) {
+    return { panelState: null, baseline: null, dispatch, clearVoc, keptVocIds, dirty: false };
+  }
+
   const baseline = vocToBaseline(voc);
-
-  const [panelState, dispatch] = useReducer(panelReducer, baseline);
-
-  // Re-initialise when voc.id changes (user selects a different row)
-  useEffect(() => {
-    dispatch({ type: 'reset', baseline: vocToBaseline(voc) });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when a different VOC is selected (voc.id); other voc fields refresh without discarding the triage draft
-  }, [voc.id]);
-
+  const panelState = { ...baseline, ...drafts[voc.id] };
   const dirty =
     panelState.severity !== baseline.severity ||
     panelState.ownerUserId !== baseline.ownerUserId ||
     panelState.ownerTeamId !== baseline.ownerTeamId ||
     panelState.analyticsAreaId !== baseline.analyticsAreaId;
 
-  return { panelState, baseline, dispatch, dirty };
+  return { panelState, baseline, dispatch, clearVoc, keptVocIds, dirty };
 }

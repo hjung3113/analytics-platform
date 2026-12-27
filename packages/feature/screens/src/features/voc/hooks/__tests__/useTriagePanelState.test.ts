@@ -58,6 +58,24 @@ describe('useTriagePanelState', () => {
     expect(result.current.dirty).toBe(false);
   });
 
+  it('follows the latest saved value again after a picked value is set back to the saved one', () => {
+    const { result, rerender } = renderHook(({ voc }) => useTriagePanelState(voc), {
+      initialProps: { voc: BASE_VOC },
+    });
+    act(() => {
+      result.current.dispatch({ type: 'set_severity', severity: 'critical' });
+      result.current.dispatch({ type: 'set_owner', ownerUserId: 'u2', ownerTeamId: null });
+    });
+    act(() => {
+      result.current.dispatch({ type: 'set_severity', severity: 'medium' });
+    });
+
+    rerender({ voc: { ...BASE_VOC, severity: 'high', owner_team_id: 't1' } });
+    expect(result.current.panelState.severity).toBe('high');
+    // The owner is one value: a picked user never mixes with a team saved later.
+    expect(result.current.panelState).toMatchObject({ ownerUserId: 'u2', ownerTeamId: null });
+  });
+
   it('re-initialises and clears dirty when voc.id changes', () => {
     const VOC_2: VocListItem = {
       ...BASE_VOC,

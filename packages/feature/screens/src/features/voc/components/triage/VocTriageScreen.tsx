@@ -21,6 +21,7 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { VOC_TRIAGE_QUEUE_TOTAL_LABELS, VOC_TRIAGE_TAB_LABELS } from '../../../../lib/copy/voc-views';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import { useFullscreenPanel } from '../../../../lib/panel/useFullscreenPanel';
+import { withdrawsRecord } from '../../../../lib/query/refused-read';
 import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import {
   DetailPanelFullscreenContext,
@@ -48,6 +49,7 @@ import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
+import { useTriagePanelState } from '../../hooks/useTriagePanelState';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
@@ -356,6 +358,16 @@ export function VocTriageScreen({
       ? shownDetailQuery.data
       : null;
   const panelVoc = selectedSummary !== null ? null : nextShownVoc;
+  const triagePanelState = useTriagePanelState(panelVoc);
+  const isDetailDropped = (id: string): boolean => {
+    const state = detailState(id);
+    if (!state) return false;
+    if (state.data !== undefined && !('title' in state.data)) return true;
+    return state.status === 'error' && state.fetchStatus === 'idle' && withdrawsRecord(state.error);
+  };
+  for (const id of triagePanelState.keptVocIds) {
+    if (isDetailDropped(id)) triagePanelState.clearVoc(id);
+  }
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
@@ -668,6 +680,19 @@ export function VocTriageScreen({
                   <PanelContent>
                     <TriagePanel
                       voc={panelVoc}
+                      {...(triagePanelState.panelState !== null &&
+                      triagePanelState.baseline !== null
+                        ? {
+                            panelStateControl: {
+                              panelState: triagePanelState.panelState,
+                              baseline: triagePanelState.baseline,
+                              dispatch: triagePanelState.dispatch,
+                              clearVoc: triagePanelState.clearVoc,
+                              keptVocIds: triagePanelState.keptVocIds,
+                              dirty: triagePanelState.dirty,
+                            },
+                          }
+                        : {})}
                       serverReviewPostponedAt={
                         panelVoc.id === selectedVoc?.id
                           ? serverReviewPostponedAt

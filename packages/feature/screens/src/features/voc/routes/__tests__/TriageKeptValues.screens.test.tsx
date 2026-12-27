@@ -1,0 +1,676 @@
+import type { VocDetailEnvelope, VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
+import type { QueryClient } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import * as React from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('@ap/ui', async (importActual) => {
+  const actual = await importActual<typeof import('@ap/ui')>();
+  type Doc = import('@ap/ui').TipTapDoc;
+  const textOf = (doc: Doc | null | undefined) =>
+    (doc as { content?: { content?: { text?: string }[] }[] } | null | undefined)?.content?.[0]
+      ?.content?.[0]?.text ?? '';
+  return {
+    ...actual,
+    RichEditor: ({
+      surface,
+      value,
+      onChange,
+    }: {
+      surface: string;
+      value?: Doc | null;
+      onChange?: (doc: Doc) => void;
+    }) =>
+      React.createElement('textarea', {
+        'data-testid': `editor-${surface}`,
+        value: textOf(value),
+        onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) =>
+          onChange?.({
+            type: 'doc',
+            content: [{ type: 'paragraph', content: [{ type: 'text', text: event.target.value }] }],
+          } as Doc),
+      }),
+  };
+});
+
+import { FeatureScreenRoot } from '../../../../global-screens/FeatureScreenRoot';
+import type { HostNotice, HostSeam } from '../../../../lib/host/host-seam';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { TriageScreen } from '../../components/triage/TriageScreen';
+
+const MS_A = '10000000-0000-4000-8000-000000000001';
+const VOC_1 = '10000000-0000-4000-8000-000000000101';
+const VOC_2 = '10000000-0000-4000-8000-000000000102';
+const ME_ID = '10000000-0000-4000-8000-000000000099';
+const OWNER_A = '10000000-0000-4000-8000-000000000201';
+const OWNER_B = '10000000-0000-4000-8000-000000000202';
+const AREA_1 = '10000000-0000-4000-8000-000000000301';
+const AREA_2 = '10000000-0000-4000-8000-000000000302';
+const WS_ID = '10000000-0000-4000-8000-000000000999';
+const AT = '2026-11-20T00:00:00.000Z';
+
+const doc = (text: string) => ({
+  type: 'doc',
+  content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+});
+
+const listRow = (id: string, title: string, overrides: Partial<VocListItem> = {}): VocListItem => ({
+  id,
+  display_id: `VOC-${id.slice(-3)}`,
+  title,
+  primary_managed_system_id: MS_A,
+  analytics_area_id: AREA_1,
+  reporter_id: ME_ID,
+  owner_user_id: null,
+  owner_team_id: null,
+  severity: 'medium',
+  reporter_facing_status: 'received',
+  triage_state: 'untriaged',
+  source_context: 'direct_use',
+  created_at: AT,
+  updated_at: AT,
+  similar_count: 0,
+  review_postponed_at: null,
+  attachment_count: 0,
+  ...overrides,
+});
+
+const detailEnvelope = (
+  id: string,
+  title: string,
+  overrides: Partial<VocListItem> = {},
+): VocDetailEnvelope =>
+  ({
+    ...listRow(id, title, overrides),
+    similar: { items: [] },
+    description_rich_content: doc(`${title} 본문`),
+    next_actions: [],
+    next_reporter_states: { allowed: [], forbidden: {} },
+    linked_execution: { findingRef: null, taskRef: null, trails: [] },
+    conversation_timeline: [],
+    conversation_page: { has_more: false },
+    permission_decisions: {},
+    attachments: [],
+  }) as unknown as VocDetailEnvelope;
+
+const summaryEnvelope = (id: string): VocSummaryEnvelope => ({
+  id,
+  display_id: `VOC-${id.slice(-3)}`,
+  primary_managed_system_id: MS_A,
+  reporter_facing_status: 'received',
+  created_at: AT,
+  permission_decisions: {
+    _self: {
+      state: 'request_access',
+      requestable_permission: {
+        permission: 'voc.read',
+        managed_system_id: MS_A,
+        reason_required: false,
+      },
+    },
+  },
+});
+
+const ACTORS = [
+  { id: OWNER_A, display_name: '담당자 A', eligible: true },
+  { id: OWNER_B, display_name: '담당자 B', eligible: true },
+];
+
+const AREAS = [
+  {
+    id: AREA_1,
+    workspace_id: WS_ID,
+    managed_system_id: MS_A,
+    slug: 'area-a',
+    name: '영역 A',
+    owner_team_id: null,
+    archived_at: null,
+    archived_by_actor_id: null,
+    created_at: AT,
+    updated_at: AT,
+  },
+  {
+    id: AREA_2,
+    workspace_id: WS_ID,
+    managed_system_id: MS_A,
+    slug: 'area-b',
+    name: '영역 B',
+    owner_team_id: null,
+    archived_at: null,
+    archived_by_actor_id: null,
+    created_at: AT,
+    updated_at: AT,
+  },
+];
+
+const SESSION = {
+  actor: {
+    id: ME_ID,
+    external_id: 'op-1',
+    email: 'op@x.test',
+    display_name: '운영자',
+    role_level: 'admin',
+  },
+  workspace_id: WS_ID,
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+
+type Responder = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+
+let client: QueryClient;
+let patchBodies: Array<{ id: string; body: Record<string, unknown> }>;
+let notices: HostNotice[];
+let setSearchRef: ((next: Record<string, string>) => void) | null;
+
+function mountTriage(initial: Record<string, string>) {
+  function Harness() {
+    const [search, set] = React.useState<Record<string, string>>(initial);
+    setSearchRef = set;
+    const host: HostSeam = {
+      canLink: () => true,
+      Link: ({ to, children, ...rest }) => (
+        <a href={to} {...rest}>
+          {children}
+        </a>
+      ),
+      useSearch: () => search,
+      useNavigate: () => (to) => set(Object.fromEntries(new URL(to, 'http://localhost').searchParams)),
+      useHere: () => `/vocs?${new URLSearchParams(search).toString()}`,
+      useTitle: () => undefined,
+      notify: (notice) => {
+        notices.push(notice);
+        return `notice-${notices.length}`;
+      },
+      dismiss: () => undefined,
+      notifyError: vi.fn(),
+      notifySuccess: vi.fn(),
+    };
+    return (
+      <FeatureScreenRoot client={client} host={host}>
+        <TriageScreen />
+      </FeatureScreenRoot>
+    );
+  }
+  return render(<Harness />);
+}
+
+function installTransport(handlers: {
+  triage?: Responder;
+  detail?: (id: string, url: URL, init?: RequestInit) => Response | Promise<Response>;
+  patch?: (id: string, body: Record<string, unknown>) => Response | Promise<Response>;
+}) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost');
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/me') return json(SESSION);
+      if (url.pathname === '/me/permissions/check')
+        return json({ state: 'approved', decision: { allow: true } });
+      if (url.pathname === '/me/permissions/scope')
+        return json({ scope: { kind: 'scoped', managed_system_ids: [MS_A] } });
+      if (url.pathname === '/nav/counts') return json({ counts: { 'voc.triage': 2 } });
+      if (url.pathname === '/vocs') {
+        if (handlers.triage) return handlers.triage(url, init);
+        return json({
+          items: [listRow(VOC_1, '첫 번째 VOC'), listRow(VOC_2, '두 번째 VOC', { severity: 'low', owner_user_id: OWNER_B, analytics_area_id: AREA_2 })],
+          page: { has_more: false },
+        });
+      }
+      if (/^\/vocs\/[^/]+\/owner-candidates$/.test(url.pathname)) {
+        return json({ actors: ACTORS });
+      }
+      const detailMatch = /^\/vocs\/([^/]+)$/.exec(url.pathname);
+      const matchedId = detailMatch?.[1];
+      if (matchedId !== undefined) {
+        if (method === 'PATCH') {
+          const parsed = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+          patchBodies.push({ id: matchedId, body: parsed });
+          if (handlers.patch) return handlers.patch(matchedId, parsed);
+          return json(
+            detailEnvelope(matchedId, matchedId === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC', {
+              updated_at: '2026-11-20T00:01:00.000Z',
+              triage_state: parsed.postpone_review ? 'untriaged' : 'triaged',
+              review_postponed_at: parsed.postpone_review ? '2026-11-20T00:01:00.000Z' : null,
+            }),
+          );
+        }
+        if (handlers.detail) return handlers.detail(matchedId, url, init);
+        return json(
+          detailEnvelope(matchedId, matchedId === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC'),
+        );
+      }
+      if (url.pathname.endsWith('/recommendations'))
+        return json({ available: false, reason: 'provider_disabled', items: [] });
+      if (url.pathname.endsWith('/conversation'))
+        return json({ items: [], page: { has_more: false } });
+      if (url.pathname.startsWith('/actors')) return json({ actors: ACTORS });
+      if (url.pathname.startsWith('/managed-systems'))
+        return json({ items: [{ id: MS_A, name: '시스템 A', slug: 'sys-a', archived_at: null }] });
+      if (url.pathname.startsWith('/analytics-areas'))
+        return json({ items: AREAS, total: AREAS.length });
+      return json({ items: [], actors: [], requests: [], page: { has_more: false }, total: 0 });
+    }),
+  );
+}
+
+beforeEach(() => {
+  client = createFeatureQueryClient();
+  client.setDefaultOptions({ queries: { retryDelay: 1 } });
+  patchBodies = [];
+  notices = [];
+  setSearchRef = null;
+});
+
+afterEach(() => {
+  client.clear();
+  vi.unstubAllGlobals();
+});
+
+describe('triage panel keeps picked values per VOC across queue changes', () => {
+  it.each([
+    { field: 'severity', reopen: 'selection' },
+    { field: 'severity', reopen: 'url' },
+    { field: 'owner', reopen: 'selection' },
+    { field: 'owner', reopen: 'url' },
+    { field: 'area', reopen: 'selection' },
+    { field: 'area', reopen: 'url' },
+  ] as const)(
+    'keeps picked $field when VOC leaves and reopens by $reopen, without leaking to the next VOC',
+    async ({ field, reopen }) => {
+      const voc1 = listRow(VOC_1, '첫 번째 VOC', {
+        severity: 'medium',
+        owner_user_id: null,
+        analytics_area_id: AREA_1,
+      });
+      const voc2 = listRow(VOC_2, '두 번째 VOC', {
+        severity: 'low',
+        owner_user_id: OWNER_B,
+        analytics_area_id: AREA_2,
+      });
+      let rows: VocListItem[] = [voc1, voc2];
+
+      installTransport({
+        triage: () => json({ items: rows, page: { has_more: false } }),
+        detail: (id) =>
+          json(
+            id === VOC_1
+              ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+              : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+          ),
+      });
+
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      const panel = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('첫 번째 VOC 본문');
+      await within(panel).findByRole('button', { name: /담당자 A/ });
+      await within(panel).findByTestId('triage-aa-picker');
+
+      if (field === 'severity') {
+        fireEvent.click(within(panel).getByRole('button', { name: '높음' }));
+        expect(within(panel).getByRole('button', { name: '높음' })).toHaveAttribute('aria-pressed', 'true');
+      } else if (field === 'owner') {
+        fireEvent.click(within(panel).getByRole('button', { name: /담당자 A/ }));
+        expect(within(panel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
+      } else {
+        fireEvent.click(within(panel).getByRole('radio', { name: '영역 B' }));
+        expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
+      }
+
+      // Queue drops VOC_1 -> panel moves to VOC_2 with VOC_2's own saved values.
+      rows = [voc2];
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+      });
+      await screen.findByText('두 번째 VOC 본문');
+      expect(within(panel).getByRole('button', { name: '낮음' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(panel).getByRole('button', { name: '높음' })).toHaveAttribute('aria-pressed', 'false');
+      expect(within(panel).getByRole('button', { name: /담당자 B/ })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(panel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'false');
+      expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
+
+      // Reopen VOC_1 by selection (click row) or by URL.
+      rows = [voc2, voc1];
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+      });
+
+      if (reopen === 'selection') {
+        // First click VOC_2 so VOC_1 is not pinned by URL, then click VOC_1.
+        const queue = screen.getByRole('tabpanel');
+        fireEvent.click(within(queue).getByText('두 번째 VOC'));
+        await screen.findByText('두 번째 VOC 본문');
+        fireEvent.click(within(queue).getByText('첫 번째 VOC'));
+      } else {
+        act(() => {
+          setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+        });
+      }
+
+      await screen.findByText('첫 번째 VOC 본문');
+      if (field === 'severity') {
+        expect(within(panel).getByRole('button', { name: '높음' })).toHaveAttribute('aria-pressed', 'true');
+      } else if (field === 'owner') {
+        expect(within(panel).getByRole('button', { name: /담당자 A/ })).toHaveAttribute('aria-pressed', 'true');
+      } else {
+        expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
+      }
+
+      fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+      await waitFor(() => expect(patchBodies.some((p) => p.id === VOC_1)).toBe(true));
+      const sent = patchBodies.find((p) => p.id === VOC_1)?.body;
+      if (field === 'severity') {
+        expect(sent?.severity).toBe('high');
+      } else if (field === 'owner') {
+        expect(sent?.owner_user_id).toBe(OWNER_A);
+      } else {
+        expect(sent?.analytics_area_id).toBe(AREA_2);
+      }
+    },
+  );
+
+  it('keeps picked values when no other row is left and the panel unmounts in between', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+    let rows: VocListItem[] = [voc1];
+
+    installTransport({
+      triage: () => json({ items: rows, page: { has_more: false } }),
+      detail: () => json(detailEnvelope(VOC_1, '첫 번째 VOC', voc1)),
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    rows = [];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    });
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+
+    rows = [voc1];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    });
+    const reopenedPanel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(within(reopenedPanel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies.some((p) => p.id === VOC_1)).toBe(true));
+    expect(patchBodies.find((p) => p.id === VOC_1)?.body.severity).toBe('critical');
+  });
+
+  it('shows a colleague change to untouched fields after reopening without counting or overwriting them', async () => {
+    let voc1 = listRow(VOC_1, '첫 번째 VOC', {
+      severity: 'medium',
+      owner_user_id: null,
+      analytics_area_id: AREA_1,
+    });
+    const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+    let rows: VocListItem[] = [voc1, voc2];
+
+    installTransport({
+      triage: () => json({ items: rows, page: { has_more: false } }),
+      detail: (id) =>
+        json(
+          id === VOC_1
+            ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+            : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+        ),
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+    await within(panel).findByRole('button', { name: /담당자 B/ });
+    await within(panel).findByTestId('triage-aa-picker');
+
+    // Touch only severity.
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+
+    // Leave queue briefly while colleague updates owner and analytics area.
+    rows = [voc2];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    });
+    await screen.findByText('두 번째 VOC 본문');
+
+    voc1 = listRow(VOC_1, '첫 번째 VOC', {
+      severity: 'medium',
+      owner_user_id: OWNER_B,
+      analytics_area_id: AREA_2,
+    });
+    rows = [voc1, voc2];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+    });
+    await screen.findByText('첫 번째 VOC 본문');
+
+    // Picked severity stays; colleague's owner and area show as current saved values.
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(panel).getByRole('button', { name: /담당자 B/ })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(panel).getByRole('radio', { name: '영역 B' })).toHaveAttribute('data-state', 'on');
+
+    // Summary card lists only severity as changed, not owner or analytics area.
+    const summarySection = panel.querySelector('[data-anchor="summary"]') as HTMLElement;
+    expect(within(summarySection).getByText('심각도')).toBeInTheDocument();
+    expect(within(summarySection).queryByText('담당자')).toBeNull();
+    expect(within(summarySection).queryByText('분석 영역')).toBeNull();
+
+    // Confirm sends picked severity + colleague's untouched owner & area.
+    fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+    await waitFor(() => expect(patchBodies.some((p) => p.id === VOC_1)).toBe(true));
+    expect(patchBodies.find((p) => p.id === VOC_1)?.body).toMatchObject({
+      severity: 'critical',
+      owner_user_id: OWNER_B,
+      owner_team_id: null,
+      analytics_area_id: AREA_2,
+    });
+  });
+
+  it.each([
+    { command: 'confirm', undo: false },
+    { command: 'postpone', undo: false },
+    { command: 'confirm', undo: true },
+    { command: 'postpone', undo: true },
+  ] as const)(
+    'clears picked values after $command (undo=$undo) so saved values show on reopen',
+    async ({ command, undo }) => {
+      const voc1 = listRow(VOC_1, '첫 번째 VOC', {
+        severity: 'medium',
+        reporter_facing_status: 'reviewing',
+      });
+      const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+      let rows: VocListItem[] = [voc1, voc2];
+
+      installTransport({
+        triage: () => json({ items: rows, page: { has_more: false } }),
+        detail: (id) =>
+          json(
+            id === VOC_1
+              ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+              : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+          ),
+        patch: (id, body) => {
+          if (id === VOC_1) {
+            const isCompensate = body.triage_state === 'untriaged' || body.postpone_review === false;
+            rows = isCompensate ? [voc1, voc2] : [voc2];
+          }
+          return json(
+            detailEnvelope(id, id === VOC_1 ? '첫 번째 VOC' : '두 번째 VOC', {
+              updated_at: '2026-11-20T00:01:00.000Z',
+              triage_state: body.postpone_review ? 'untriaged' : 'triaged',
+              review_postponed_at: body.postpone_review ? '2026-11-20T00:01:00.000Z' : null,
+            }),
+          );
+        },
+      });
+
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      const panel = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('첫 번째 VOC 본문');
+
+      fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+      expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+      if (command === 'confirm') {
+        fireEvent.click(within(panel).getByRole('button', { name: /확정/ }));
+      } else {
+        fireEvent.click(within(panel).getByRole('button', { name: /보류/ }));
+      }
+      await screen.findByText('두 번째 VOC 본문');
+      await waitFor(() => expect(patchBodies.some((p) => p.id === VOC_1)).toBe(true));
+
+      if (undo) {
+        const undoNotice = [...notices].reverse().find((n) => n.action?.label === '실행 취소');
+        expect(undoNotice).toBeDefined();
+        await act(async () => {
+          undoNotice?.action?.onAction();
+        });
+        await waitFor(() =>
+          expect(patchBodies.filter((p) => p.id === VOC_1).length).toBeGreaterThanOrEqual(2),
+        );
+      } else {
+        // Wait for the post-mutation refetch (without VOC_1) to settle and expire the exclusion.
+        await waitFor(() => expect(client.isFetching({ queryKey: ['vocs', 'triage'] })).toBe(0));
+        rows = [voc1, voc2];
+        await act(async () => {
+          await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+        });
+      }
+
+      // Reopen VOC_1 by URL (with saved severity 'medium').
+      act(() => {
+        setSearchRef?.({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      });
+
+      await screen.findByText('첫 번째 VOC 본문');
+      expect(within(panel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    },
+  );
+
+  it.each(['summary', '403', '404'] as const)(
+    'drops picked values when detail answers %s so saved values show when readable again',
+    async (outcome) => {
+      const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+      const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+      let detailMode: 'readable' | 'summary' | '403' | '404' = 'readable';
+
+      installTransport({
+        triage: () => json({ items: [voc1, voc2], page: { has_more: false } }),
+        detail: (id) => {
+          if (id === VOC_1 && detailMode === 'summary') return json(summaryEnvelope(VOC_1));
+          if (id === VOC_1 && detailMode === '403')
+            return json({ code: 'permission.denied', message: 'forbidden' }, 403);
+          if (id === VOC_1 && detailMode === '404')
+            return json({ code: 'not_found.record', message: 'not found' }, 404);
+          return json(
+            id === VOC_1
+              ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+              : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+          );
+        },
+      });
+
+      mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+      const panel = await screen.findByTestId('triage-panel-column');
+      await screen.findByText('첫 번째 VOC 본문');
+
+      fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+      expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+      detailMode = outcome;
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      });
+
+      if (outcome === 'summary') {
+        await within(panel).findByText(/권한 요청이 필요/);
+      } else {
+        await screen.findByText('두 번째 VOC 본문');
+      }
+
+      // Readable again: refetch queue and detail, reopen VOC_1 -> saved 'medium' shows.
+      detailMode = 'readable';
+      await act(async () => {
+        await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+        await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+      });
+      await screen.findByText('첫 번째 VOC 본문');
+
+      const reopenedPanel = screen.getByTestId('triage-panel-column');
+      expect(within(reopenedPanel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+      expect(within(reopenedPanel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+    },
+  );
+
+  it('drops all picked values when leaving the triage screen and coming back', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+    const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+
+    installTransport({
+      triage: () => json({ items: [voc1, voc2], page: { has_more: false } }),
+      detail: (id) =>
+        json(
+          id === VOC_1
+            ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+            : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+        ),
+    });
+
+    const first = mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    first.unmount();
+
+    // Come back to triage screen with the same QueryClient.
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panelAgain = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    expect(within(panelAgain).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(panelAgain).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('keeps a picked value across an ordinary re-read of the same VOC', async () => {
+    const voc1 = listRow(VOC_1, '첫 번째 VOC', { severity: 'medium' });
+    const voc2 = listRow(VOC_2, '두 번째 VOC', { severity: 'low' });
+
+    installTransport({
+      triage: () => json({ items: [voc1, voc2], page: { has_more: false } }),
+      detail: (id) =>
+        json(
+          id === VOC_1
+            ? detailEnvelope(VOC_1, '첫 번째 VOC', voc1)
+            : detailEnvelope(VOC_2, '두 번째 VOC', voc2),
+        ),
+    });
+
+    mountTriage({ view: 'triage', tab: 'untriaged', managedSystem: MS_A, selected: VOC_1 });
+    const panel = await screen.findByTestId('triage-panel-column');
+    await screen.findByText('첫 번째 VOC 본문');
+
+    fireEvent.click(within(panel).getByRole('button', { name: '심각' }));
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['vocs', 'triage'], type: 'active' });
+      await client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    });
+
+    expect(within(panel).getByRole('button', { name: '심각' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(panel).getByRole('button', { name: '중간' })).toHaveAttribute('aria-pressed', 'false');
+  });
+});
