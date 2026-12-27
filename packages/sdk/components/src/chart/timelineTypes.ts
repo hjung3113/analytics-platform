@@ -1,0 +1,69 @@
+import type { ThemeColorToken } from '@ap/ui/theme';
+
+/**
+ * Four-layer data model for the timeline (#4934). Each layer changes for its own reason:
+ * data (chunks and gaps), row placement, paint (color indices), and view.
+ * The SDK attaches no domain meaning to bars, rows, or colors.
+ */
+
+/** Sentinel row index meaning a bar is not placed on any row; every valid row index is below this value. */
+export const TIMELINE_NO_ROW = 65535;
+
+/**
+ * One time-bounded chunk of bars in columnar typed arrays.
+ * Bars in a chunk are ordered by `start`; the first `carried` bars started before `from` and extend into this chunk,
+ * and the rest started in `[from, to)`. Every `end` is finite and not before its `start`.
+ */
+export type TimelineChunk = {
+  /** Stable chunk identifier used to pair placements and paint. */
+  key: string;
+  /** Inclusive start of this chunk's time window (epoch ms). */
+  from: number;
+  /** Exclusive end of this chunk's time window (epoch ms). */
+  to: number;
+  /** Bar start times in non-decreasing order (epoch ms). */
+  start: Float64Array;
+  /** Bar end times (epoch ms); each value is finite and `>= start[i]`. */
+  end: Float64Array;
+  /** Number of leading bars that started before `from` and are carried into this chunk. */
+  carried: number;
+  /** Stable bar identifier for index `i`, independent of row grouping and preserved across re-queries. */
+  barId: (index: number) => string;
+};
+
+/** Layer 1 (data): revision, time domain, loaded chunks, and optional missing-data gaps. */
+export type TimelineData = {
+  /** Same within one query; changing it resets the view to its initial state. */
+  revision: string;
+  /** Full query time span `[from, to]` in epoch ms. */
+  domain: [number, number];
+  /** Loaded chunks in time order; earlier chunks may arrive later. */
+  chunks: readonly TimelineChunk[];
+  /** Missing-data intervals drawn as hatched regions, optionally scoped to specific `rowIds`. */
+  gaps?: readonly { from: number; to: number; rowIds?: readonly string[] }[];
+};
+
+/**
+ * Layer 2 placement for one chunk:
+ * - Short form `{ row }`: one row per bar; `TIMELINE_NO_ROW` means the bar is not drawn.
+ * - List form `{ bar, row }`: explicit `(bar, row)` pairs in bar order so one bar can appear on several rows.
+ * Every valid row number is below `TIMELINE_NO_ROW`.
+ */
+export type TimelinePlacement =
+  | { row: Uint16Array }
+  | { bar: Uint32Array; row: Uint16Array };
+
+/** Layer 2 (rows): row definitions and per-chunk placements keyed by `TimelineChunk.key`. */
+export type TimelineRows = {
+  rows: readonly { id: string; label: string; group?: string }[];
+  /** Placement per chunk key; a missing key means that chunk is still loading. */
+  placements: ReadonlyMap<string, TimelinePlacement>;
+};
+
+/** Layer 3 (paint): color palette and per-chunk bar color indices keyed by `TimelineChunk.key`. */
+export type TimelinePaint = {
+  /** Palette entries; later entries win when bars overlap. */
+  palette: readonly { colorToken: ThemeColorToken; label: string }[];
+  /** Color index per bar for each chunk key; a missing key paints with index 0. */
+  colorOf: ReadonlyMap<string, Uint8Array>;
+};

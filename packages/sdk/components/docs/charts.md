@@ -118,6 +118,21 @@ const matches = useMemo(() => findSequenceMatches(seqLanes, pattern, { symbol: s
 const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same-order', segmentIds: matches.flatMap(m => m.items.map(s => s.id)), style: 'outline' }], [matches]);
 ```
 
+### 시간선 행 배치·색·구간 집계 (`placeTimelineBars`, `paintTimelineBars`, `sumTimelineRange`)
+
+조각 단위 시간선 데이터(`TimelineChunk`) 위에서 행 배치, 막대 색 번호, 반열린 구간 `[from, to)`의 행별 집계를 계산하는 순수 함수다(#4934). 메뉴가 종류나 구성원 번호 표를 만들어 넘기며, SDK는 도메인 이름을 모른다. 화면 부품 `Timeline`은 아직 없다.
+
+- `placeTimelineBars(columns, basis)`: `by: 'kind'`는 짧은 꼴 `{ row }`, `by: 'member'`는 막대 순서의 목록 꼴 `{ bar, row }`와 배치되지 않은 막대 수 `unplaced`를 돌려준다. 한 막대의 구성원 둘이 같은 행을 가리키면 한 번만 넣는다. 표 밖 번호, 없는 `members`, `TIMELINE_NO_ROW`는 행 없음이다.
+- `paintTimelineBars(columns, colorOfKind)`: 막대 종류를 팔레트 색 번호(`Uint8Array`)로 바꾼다. 표 밖 종류는 `0`을 칠한다.
+- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 이어지지 않은 막대에는 `barId`를 부르지 않는다.
+
+```ts
+const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint16Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };
+const { placement } = placeTimelineBars(columns, basis);
+const colors = paintTimelineBars(columns, Uint8Array.from([1, 2, 0]));
+const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);
+```
+
 ## 플랫폼 밖의 Chart Frame (`AnalysisChartFrame`, #1953 C)
 
 `PlatformProvider` 없이 `I18nProvider`와 `@ap/ui` CSS만으로 `AnalysisChartFrame`을 그린다. Zoom·Brush·로컬 선택·지점 선택(`pointActivation`·`pointActions`·`isPointSelectable`)·툴팁·같은 데이터 표·`selectionActions`·`초기화`는 플랫폼 안과 같다. Compare는 숨기고 Annotate와 `분석 구간으로 적용`은 비활성화 사유를 표시한다. 구간 선택은 Chart Local State라 페이지가 `selectionActions`로 자기 동작을 붙인다.
@@ -157,3 +172,5 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 2026-11-15 / #1953 B: 선택 옵션 추가(기본 동작 불변). `AnalysisChartProps.exportActions?: ChartExportActionsPolicy`(`LaneTimeline`·`AnalysisChartFrame`과 같은 prop·타입) — `AnalysisChart`(topNBar·donut·scatter·pareto·heatmap·boxPlot)가 `PlatformProvider` 없이 `I18nProvider`만으로 그려진다. 플랫폼 밖에서는 `exportAllowed: true`일 때만 `내보내기`(CSV, 맥락은 비어 있다)·`imageCopy`·`imagePrint`가 보이고(기본 꺼짐) 결과는 `notify` 또는 버튼 옆 상태 줄로 전한다. 플랫폼 안에서는 무시되고 메뉴 `features.export`와 토스트가 그대로 결정한다. 소비자 조치 없음. 규칙은 `docs/contract/chart.md` §16. 다운로드가 실패하면 `warning`으로 전한다. 플랫폼 안에서는 무시되고 메뉴 `features.export`가 결정한다. 소비자 조치 없음. 규칙은 `docs/contract/chart.md` §16.
 
 2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다.
+
+2026-12-28 / #4934: 추가(기존 동작 불변). 시간선 데이터 타입 `TimelineChunk`·`TimelineData`·`TimelinePlacement`·`TimelineRows`·`TimelinePaint`·`TIMELINE_NO_ROW`와 순수 계산 함수 `placeTimelineBars`·`paintTimelineBars`·`sumTimelineRange` 및 타입 `TimelineColumns`·`TimelineRowBasis`·`TimelineRangeSums`. 화면 부품 `Timeline`은 아직 없다.
