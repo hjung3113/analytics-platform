@@ -105,7 +105,7 @@ export const withoutDetailKey = (href: string): string => {
   return `${base.slice(0, queryAt)}${kept.length > 0 ? `?${kept.join('&')}` : ''}${hash}`;
 };
 
-const sheetHref = (id: string | null) => (id === null ? BOARD_PATH : `${BOARD_PATH}?sheet=${encodeURIComponent(id)}`);
+export const sheetHref = (id: string | null) => (id === null ? BOARD_PATH : `${BOARD_PATH}?sheet=${encodeURIComponent(id)}`);
 
 function admitsReturn(href: string | null, registry: HostPlatform['registry'], canOpen: HostPlatform['canOpen']) {
   const safe = registry.safeReturnTo(href);

@@ -16,7 +16,8 @@ export { useArrivalFocus, type ArrivalFocusOptions } from './platform/useArrival
 export { useConfirmedPreference, useToldPreferenceFailures, type ToldPreferenceFailures } from './platform/preferenceContext';
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
-export { useMainTab, useMainTabOptional, useTabKey } from './platform/useMainTab';
+export { useMainTab, useMainTabOptional, useTabKey, useTabNote } from './platform/useMainTab';
+export type { TabNote } from './platform/tab-memory';
 export { readPaneScreen } from './platform/tab-stamp';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';
 export { registerMainScrollReset } from './platform/main-scroll';
