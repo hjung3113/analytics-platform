@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseVocPage } from './voc-query';
+import { parseVocPage } from '../voc-query';
 
 const VOC_ID = '11111111-1111-4111-8111-11111111111a';
 
