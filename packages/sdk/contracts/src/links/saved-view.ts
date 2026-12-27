@@ -147,7 +147,8 @@ export type SavedViewStore = {
   /** Marked menu views the actor owns or receives through people or group sharing. Own first, then shared, each by updatedAt descending and id ascending. An absent method means an empty list. */
   listMyMenus?(userId: string): Promise<readonly SavedViewEntry[]>;
   get(id: string): Promise<SavedViewListItem | null>;
-  save(input: SavedViewDraft): Promise<Result<SavedViewEntry>>;
+  /** With `idempotencyKey` (UUIDv4), a repeat of the same draft answers the saved view as it is now, or `invalid`/`not-found` if it was deleted since; stores may ignore it. */
+  save(input: SavedViewDraft, opts?: { idempotencyKey?: string }): Promise<Result<SavedViewEntry>>;
   update(id: string, patch: SavedViewPatch, opts: ExpectedVersion): Promise<Result<SavedViewEntry>>;
   /** Undo-capable stores return the tombstone version. Legacy stores may return null. */
   remove(id: string, opts?: { expectedVersion?: number; idempotencyKey?: string }): Promise<Result<SavedViewDeletionReceipt | null>>;
