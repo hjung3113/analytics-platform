@@ -332,10 +332,12 @@ Limits of this check:
 - a mutable image tag of `postgres` or `minio` that another process moves during the run: the check container and the later start may use different images. Changed mounts are found by the comparison after each start, another server version is not;
 - settings changed while the run is going on, or `volumes_from` of a service or container whose own volumes changed: step 0 can pass. The comparison after each start finds it, so the run stops there instead of before the backend stops;
 - an SELinux relabel (`:z`, `:Z`) in the settings is applied to the folder by the check container too;
-- an override that mounts the installed data at a second path and puts a config or secret there: Compose writes that file into the data when the check container starts, before the backup. Only paths inside the data mounts are refused;
-- another container that gets the name of a check container (`<project>-volcheck-<pid>-<random>-<n>`) after an interruption: the cleanup removes by that name, with the unnamed volumes of the container. Do not use such names;
+- an override that mounts the installed data at a second path and puts a config or secret there: Compose writes that file into the data when the check container starts, before the backup. The refusal compares the written paths with those the installed container has its data at; it follows neither a second mount nor a link;
+- another container that has the name of a check container (`<project>-volcheck-<pid>-<random>-<n>`): the cleanup after any failed or interrupted check removes by that name, with the unnamed volumes of the container. Do not use such names;
 - a `PGDATA` that names another folder of the same volume than before: the mounts are the same, so the upgrade can run on an older database in that folder. Do not change `PGDATA` for an upgrade;
-- a `postgres` or `minio` container that is removed after step 0 and before the backup: the script makes it again with the current settings, as `backup.sh` does. The comparison in step 3 then stops the run when the data is other data, before the migration. Do not remove containers during the run.
+- a `postgres` or `minio` container that is removed after step 0 and before the backup: the script makes it again with the current settings, as `backup.sh` does. When these name other data, the start can initialise that place and the backup of this run holds that data; the comparison in step 3 then stops the run before the migration. Do not remove containers during the run;
+- a way back with another compose file or override than the run used: the printed commands hold the files of the run, and the script cannot know the other name. Put it in every one of them, otherwise the later command attaches the other volume again;
+- the printed command that also replaces the pin file: it does so when `up` has succeeded, without waiting for `/health/ready` and without the maintenance lock. Run it while no other release script runs for the project, and check `/health/ready` afterwards. The earlier file stays as `.pre-<UTC timestamp>`.
 
 Not tried: bash 3.2, macOS with Docker Desktop, hosts with SELinux enforcing, NFS or FUSE storage, and `userns-remap`.
 
@@ -376,7 +378,7 @@ To move data to another volume or folder, either do it as a separate step **befo
    before the migration, and compares the mounts of the started containers with the ones recorded in step 0. The comparison is made in the same way when that start failed or was interrupted, and without a whole record of step 0 it fails. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
    In both cases below the command it prints recreates the two containers (`--force-recreate`): compose older than 2.32 leaves them on the
    volumes they have when only a volume name changed. It recreates a service they take volumes from as well (`--always-recreate-deps`). An exported volume variable wins over the env file only. The command holds the `-f` files of this
-   run: when the earlier volumes come from another compose file or override, name that one in the command.
+   run, and in front of it `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` when the shell of this run had them (so has every command the script prints that uses the installation): when the earlier volumes come from another compose file or override, name that one in the command.
    - *They did not become ready, or their start was interrupted, and both are still on the recorded data:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
      and `RELEASE_MINIO_VOLUME`, or the volumes of a compose file or an override) name the volumes that were in use before this run, and start both with
      the command it prints. After an interrupted start the first run of that command may only clean up and fail: run it once more then. If it fails again,
@@ -396,7 +398,7 @@ To move data to another volume or folder, either do it as a separate step **befo
    starts the rest with `up -d --no-build`, compares once more (that start can recreate the two), then waits for `/health/ready` 200. `UPGRADE OK` is printed only after the last comparison.
    The comparison is also made when one of the two starts fails or is interrupted. On a difference, or when it cannot be made, the run fails and the script stops the backend and says so (what it wrote in between may be in the data that is attached now). The migration has
    finished then, on the recorded data. The script prints what was recorded, what is attached now and the order of the way back: name the earlier volumes again, run
-   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run: when the earlier volumes come from another file, name that one in both. No volume is removed.
+   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run and the volume names of its shell: when the earlier volumes come from another file, name that one in both. No volume is removed.
 
    The start does not build images, so a `pull_policy: build` in the
    compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and

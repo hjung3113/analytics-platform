@@ -48,6 +48,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPS_ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/lib.sh"
+BK_HINT_NO_VOLUMES=1 # LIVE_VOLUMES or TARGET_VOLUMES stand before the commands that need them
 
 BACKUP_DIR=''
 PROJECT=''

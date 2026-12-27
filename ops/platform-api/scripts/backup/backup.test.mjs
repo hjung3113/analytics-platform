@@ -514,6 +514,7 @@ data_created() { data_runs "\$1"; case "\$1" in postgres) echo "\${RELEASE_POSTG
 # Like Compose: \`up\` creates a missing container, starts a stopped one, recreates one whose settings changed
 # (STUB_DATA_CHANGED) unless --no-recreate, or any with --force-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
 case "$*" in "compose "*" up -d"*)
+  printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"${logFile}.up-volumes"
   [ -z "\${STUB_UP_STDIN_LOG:-}" ] || printf 'UP:%s\\n' "\$(cat)" >>"\$STUB_UP_STDIN_LOG"
   wanted=''; for svc in postgres minio; do case " $* " in *" \$svc "*) wanted="\$wanted \$svc" ;; esac; done
   case "$*" in *" -d --no-build") wanted=' postgres minio' ;; esac
@@ -590,9 +591,9 @@ case "$*" in
 *" up -d --no-deps --wait postgres minio" | *" up -d --wait postgres minio")
   # STUB_ENV_LINE_AFTER: the operator adds this line to the env file now.
   prev=''; for arg in "$@"; do [ "\$prev" != --env-file ] || [ -z "\${STUB_ENV_LINE_AFTER:-}" ] || echo "\$STUB_ENV_LINE_AFTER" >>"\$arg"; prev="\$arg"; done
-  # STUB_BREAK_REC: "<service> <gone|empty|cut>", what happens to the record of the step 0 check before the containers are compared with it.
+  # STUB_BREAK_REC: "<service> <gone|empty|cut|endfirst>", what happens to the record of the step 0 check before the containers are compared with it.
   if [ -n "\${STUB_BREAK_REC:-}" ]; then rec="\$(echo "\$TMPDIR"/tmp.*/rec-"\${STUB_BREAK_REC% *}")"
-    case "\$STUB_BREAK_REC" in *gone) mv "\$rec" "\$rec.gone" ;; *empty) : >"\$rec" ;; *cut) head -n 1 "\$rec" >"\$rec.1"; mv "\$rec.1" "\$rec" ;; esac; fi
+    case "\$STUB_BREAK_REC" in *gone) mv "\$rec" "\$rec.gone" ;; *empty) : >"\$rec" ;; *cut) head -n 1 "\$rec" >"\$rec.1"; mv "\$rec.1" "\$rec" ;; *endfirst) { echo END; grep -v '^END' "\$rec"; } >"\$rec.1"; mv "\$rec.1" "\$rec" ;; esac; fi
   [ -z "\${STUB_DATA_SIGNAL:-}" ] || kill -s "\$STUB_DATA_SIGNAL" "\$PPID"; exit "\${STUB_DATA_RC:-0}" ;;
 "start cid-postgres" | "start cid-minio") [ -z "\${STUB_DATA_START_RC:-}" ] || { echo 'Error response from daemon: cannot start' >&2; exit "\$STUB_DATA_START_RC"; }
   data_runs "\${2#cid-}"; echo "\$2"; exit 0 ;;
@@ -642,6 +643,8 @@ case "$*" in
     if [ "\${at%%:*}" = "\${STUB_VERIFY_SIGNAL:-}" ] && [ ! -e "${logFile}.signalled" ] && grep -Eq "\${at#*:}" "${logFile}"; then : >"${logFile}.signalled"; kill -s TERM "\$PPID"; fi
     at_var="STUB_\${SVC}_AT_\${at%%:*}"
     [ -n "\${!at_var+x}" ] && grep -Eq "\${at#*:}" "${logFile}" || continue
+    # STUB_REC_WHILE_READ: "<gone|empty>", what happens to the record of this service while the mounts of its container are read.
+    case "\${STUB_REC_WHILE_READ:-}" in gone) mv "\$TMPDIR"/tmp.*/rec-"\$svc" "\$TMPDIR/gone-\$svc" ;; empty) for rec in "\$TMPDIR"/tmp.*/rec-"\$svc"; do : >"\$rec"; done ;; esac
     [ "\${!at_var}" != unreadable ] || exit 1
     printf '%s' "\${!at_var}"; exit 0
   done
@@ -1053,6 +1056,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
       bin,
       root,
       envFile,
+      // The volume names each `up` got from its environment.
+      upVolumes: () => readFileSync(`${log}.up-volumes`, 'utf8').trimEnd().split('\n'),
       volumes: () =>
         ['postgres', 'minio'].map((svc) => readFileSync(`${log}.${svc}.volume`, 'utf8').trim()),
       log: calls.join('\n'),
@@ -1477,12 +1482,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
     };
     // The files of the way back, not the arguments of the failed run: those can name the other volumes again.
     const RERUN =
-      'run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE)';
+      'run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE) and the volume names it starts with, if any';
     // The two volume variables against the env file, and the files that the printed command holds.
     const assertVolumeSettings = (r) => {
       for (const text of [
         `RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in ${r.envFile}; or the volumes of a compose file or an override)`,
-        'The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there.',
+        'The command below holds the -f files of this run, and the volume names it got from the shell, which were right when it started: when the earlier volumes come from another compose file or override, name that one there.',
       ])
         assertInOrder(r.err, [text, ' up -d --force-recreate ']);
     };
@@ -1624,6 +1629,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
           assert.deepEqual(r.volumes(), ['other-pg', 'other-minio']);
           const [command, ...more] = printedStarts(r.err);
           assert.deepEqual(more, []);
+          // The names of the shell are in the command (next tests). Here the operator names others in their place.
           const ran = run('bash', ['-c', command], {
             PATH: `${r.bin}:${process.env.PATH}`,
             ...volumes('earlier'),
@@ -1631,6 +1637,51 @@ describe('upgrade.sh ordering (stub docker)', () => {
           assert.equal(ran.code, 0, ran.err);
           assert.deepEqual(r.volumes(), ['earlier-pg', 'earlier-minio']);
         });
+
+    // The env file can hold other names: without the ones of the shell, a printed command would start on those (#4787).
+    const SHELL_VOLUMES = { RELEASE_POSTGRES_VOLUME: "pg's own", RELEASE_MINIO_VOLUME: 'in-use' };
+    const VOLUMES_FIRST = "RELEASE_POSTGRES_VOLUME=pg\\'s\\ own RELEASE_MINIO_VOLUME=in-use ";
+    for (const [name, env, starts] of [
+      ['step 3 does not start', { STUB_DATA_RC: '1' }, 1],
+      ['the bucket is gone after step 3', { STUB_BUCKET_ERR_AFTER: 'Bucket does not exist.' }, 1],
+      ['the migrate job fails', { STUB_MIGRATE_RC: '1' }, 0],
+      ['the data services of step 5 do not start', { STUB_DATA_LAST_RC: '1' }, 1],
+      ['the last start fails', { STUB_UP_RC: '1' }, 1],
+      ['the last start fails, backend stopped before', { STUB_UP_RC: '1', ...STOPPED }, 1],
+      ['the mounts cannot be read in step 5', { STUB_MINIO_AT_LAST: 'unreadable' }, 2],
+      ['the backend is not ready', { STUB_READY_RC: '1' }, 0],
+      ['the job queue is newer', { STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '30' }, 0],
+      ['the menu check fails', { STUB_HASH_RC: '1' }, 0],
+    ])
+      test(`volume names given in the shell, ${name}: every printed command has them, and as printed it starts on them`, () => {
+        const r = go({ ...CHANGED, ...SHELL_VOLUMES, ...env, POSTGRES_PASSWORD: 'sample-secret' });
+        assert.equal(r.code, 1, r.err);
+        assert.ok(!r.err.includes('sample-secret'));
+        const printed = [
+          ...r.err.matchAll(
+            /docker compose -p |(?:BK_COMPOSE_OVERRIDE=\S+ )?BACKUP_ROOT=\S+ bash /g,
+          ),
+        ];
+        assert.ok(printed.length > 0, r.err);
+        for (const { index } of printed)
+          assert.ok(
+            r.err.slice(0, index).endsWith(VOLUMES_FIRST),
+            r.err.slice(Math.max(0, index - 90), index + 90),
+          );
+        const commands = printedStarts(r.err);
+        assert.equal(commands.length, starts, r.err);
+        // As printed, in a new shell in which only the env file is left to name volumes.
+        const PATH = `${r.bin}:${process.env.PATH}`;
+        for (const command of commands) {
+          const ran = run('bash', ['-c', `${VOLUMES_FIRST}${command}${STDIN_CLOSED}`], { PATH });
+          assert.equal(ran.code, 0, ran.err);
+          assert.equal(r.upVolumes().at(-1), "pg=pg's own minio=in-use");
+        }
+      });
+    test('volume names: an empty one of the shell is printed too, one that the shell does not have is not', () => {
+      const r = go({ ...CHANGED, STUB_DATA_RC: '1', RELEASE_MINIO_VOLUME: '' });
+      assert.match(r.err, /recreates both containers: RELEASE_MINIO_VOLUME='' docker compose -p /);
+    });
 
     for (const [name, env] of [
       ['as it is', {}],
@@ -2385,6 +2436,11 @@ describe('upgrade.sh ordering (stub docker)', () => {
           `  minio:\\n${dependsOn('src')}${from('src')}  src:\\n${dependsOn('other')}  other:\\n    image: x\\n`,
           'other',
         ],
+        [
+          'a service called container, next to volumes_from of another container',
+          `  container:\\n    image: x\\n  minio:\\n${dependsOn('container')}${from('container:side:ro')}`,
+          'container',
+        ],
       ]) {
         const r = go({ STUB_WITH_DATA_YAML: yaml });
         assertRefusedUntouched(r);
@@ -2402,6 +2458,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
           'volumes_from and depends_on of the same service',
           `  minio:\\n${from('src')}${dependsOn('src')}  src:\\n    image: x\\n`,
         ],
+        ['volumes_from of a container', `  minio:\\n${from('container:side')}`],
         ['one data service needs the other', `  minio:\\n${dependsOn('postgres')}`],
       ]) {
         const r = go({ STUB_WITH_DATA_YAML: yaml });
@@ -2494,7 +2551,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
               assert.doesNotMatch(r.err, /To go on with the new release|stays up/);
             });
       test(`${svc}: without a whole record of what was attached no start counts as confirmed`, () => {
-        for (const how of ['gone', 'empty', 'cut']) {
+        for (const how of ['gone', 'empty', 'cut', 'endfirst']) {
           // Other data after that start: nothing to compare it with must not read as the same.
           const r = go({
             TMPDIR: tmp(),
@@ -2509,6 +2566,31 @@ describe('upgrade.sh ordering (stub docker)', () => {
           assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
           assert.match(r.err, /Do NOT start platform-api/);
         }
+      });
+      test(`${svc}: a record that goes away while the mounts are read does not make other data pass`, () => {
+        for (const how of ['gone', 'empty'])
+          for (const at of ['DATA', 'LAST', 'END'])
+            assertMoved(
+              go({
+                TMPDIR: tmp(),
+                STUB_REC_WHILE_READ: how,
+                [`STUB_${SVC}_AT_${at}`]: attached(svc, '/old-copy'),
+              }),
+              svc,
+            );
+      });
+      test(`${svc} on other data after a last up that made several backends: all of them are stopped`, () => {
+        const r = go({
+          STUB_LATE_EXTRA: 'backend:running',
+          [`STUB_${SVC}_AT_END`]: attached(svc, '/old-copy'),
+        });
+        assertMoved(r, svc);
+        const stop = r.calls.find((c) => /^stop /.test(c)) ?? '';
+        assert.deepEqual(stop.split(' ').slice(1).sort(), [
+          'platform-api-backend-1',
+          'platform-api-backend-2',
+        ]);
+        assert.match(r.err, /The backend is stopped\. What it wrote after a start of this run/);
       });
       test(`${svc}: mounts that cannot be read after a start stop the run`, () => {
         for (const at of ['DATA', 'LAST', 'END']) {

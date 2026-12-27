@@ -149,8 +149,8 @@ DATA_UNCHECKED=0    # 1: an `up` that can recreate postgres and minio was called
 DATA_START_FAILED=0 # 1: that `up`, or the comparison after it, failed or was interrupted
 DATA_MOUNTS='postgres and minio still have the data that was attached when this run started'
 VOLUME_SETTINGS="RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in $ENV_FILE; or the volumes of a compose file or an override"
-VOLUME_FILES='The command below holds the -f files of this run: when the earlier volumes come from another compose file or override, name that one there.' # `moved`: the command after it too (print_data_unconfirmed)
-DATA_RERUN='run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE)' # after the way back to the earlier volumes: the arguments of this run can name the other ones
+VOLUME_FILES='The command below holds the -f files of this run, and the volume names it got from the shell, which were right when it started: when the earlier volumes come from another compose file or override, name that one there.' # `moved`: the command after it too (print_data_unconfirmed)
+DATA_RERUN='run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE) and the volume names it starts with, if any' # after the way back to the earlier volumes: the arguments of this run can name the other ones
 BACKEND_ID=''
 BACKEND_WAS_RUNNING=0 # 1: the installed images and this database worked together when this run started
 EDGE_ID=''      # the image of the edge container (empty: there is none; `unreadable`: it could not be read)
@@ -356,7 +356,7 @@ print_data_unconfirmed() { # postgres or minio may be on other data than what wa
   local serve='' next="$DATA_RERUN" kept='It did not change or remove the volumes that were in use before.' files="$VOLUME_FILES" failed='' fix='' otherwise='If no volume setting was changed, or that does not help'
   if [ "$DATA_STATE" = moved ]; then
     next="go on with the new release: $(go_on_cmd)"
-    files='The commands of steps 2 and 3 hold the -f files of this run: when the earlier volumes come from another compose file or override, name that one in both.'
+    files='The commands of steps 2 and 3 hold the -f files of this run, and the volume names it got from the shell, which were right when it started: when the earlier volumes come from another compose file or override, name that one in both.'
     kept='The migrate job of this run finished on the recorded data. No volume was removed.'
   else [ "$BACKEND_WAS_RUNNING" -eq 0 ] || serve=", or serve again without upgrading: $(bk_start_backend_cmd)"; fi
   bk_log "Do NOT start $PROJECT or run upgrade.sh on it again as it is now: this run could not confirm that $DATA_WHAT. $kept"
@@ -400,7 +400,7 @@ print_rollback() { # the one place that tells how to go back after a failure pas
   [ -z "$PRE_BACKEND" ] || bk_log "   image rollback: $(image_rollback_cmd)"
 }
 confirm_data() { # after every `up` that can recreate postgres and minio, however it ended: 0 when both are on the recorded data. Otherwise nothing may write or start: DATA_STATE says so, and after the migrate job the backend is stopped
-  local rc=0 stop
+  local rc=0 stop names
   if bk_verify_data_mounts "$tmp"; then DATA_UNCHECKED=0; return 0; fi
   DATA_WHAT="$DATA_MOUNTS"
   DATA_STATE=unconfirmed
@@ -408,7 +408,9 @@ confirm_data() { # after every `up` that can recreate postgres and minio, howeve
     DATA_STATE=moved
     stop="$(stop_stack_cmd)"
     bk_service_container backend || rc=$?
-    if [ "$rc" -eq 0 ] && docker stop "$SVC_ID" >/dev/null; then bk_log 'The backend is stopped. What it wrote after a start of this run may be in the data that is attached now.'
+    names="${SVC_ID:-${SVC_NAMES//, / }}" # several containers (a replica count in an override) write as well as one
+    # shellcheck disable=SC2086
+    if { [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; } && docker stop $names >/dev/null; then bk_log 'The backend is stopped. What it wrote after a start of this run may be in the data that is attached now.'
     elif [ "$rc" -ne 1 ]; then bk_log "The backend may still run and write into the data that is attached now. Stop it: $stop"; fi
   fi
   DATA_UNCHECKED=0
@@ -474,7 +476,7 @@ check_installed_backend() { # sets what bk_read_running_backend sets; refuses un
     bk_log "   1. $(dc_hint) stop backend"
     bk_log "   2. $(dc_hint) exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = $needs'"
     [ -z "${BK_COMPOSE_OVERRIDE:-}" ] || override="BK_COMPOSE_OVERRIDE=$(printf '%q' "$BK_COMPOSE_OVERRIDE") "
-    bk_log "   3. $override$(printf 'BACKUP_ROOT=%q bash %q %q --project %q --env-file %q --compose-file %q' "$BACKUP_ROOT" "$HERE/upgrade.sh" "$TARGET" "$PROJECT" "$ENV_FILE" "$COMPOSE_FILE")"
+    bk_log "   3. $(bk_shell_volumes)$override$(printf 'BACKUP_ROOT=%q bash %q %q --project %q --env-file %q --compose-file %q' "$BACKUP_ROOT" "$HERE/upgrade.sh" "$TARGET" "$PROJECT" "$ENV_FILE" "$COMPOSE_FILE")"
   else
     bk_log 'This backend image cannot start on this database: new images were started without upgrade.sh. Put the previous images back first, then run upgrade.sh again (backup-restore-upgrade.md, Job queue schema version, «Upgrade that database again»).'
   fi
@@ -612,8 +614,9 @@ run_child backup env BK_LOCK_TOKEN="$BK_LOCK_OWN_TOKEN" BACKUP_PROJECT="$PROJECT
 BACKUP_DIR="$(tail -n 1 "$tmp/backup.out")"
 [ -d "$BACKUP_DIR" ] || bk_die 'backup.sh did not report a backup directory'
 bash "$BACKUP_SCRIPTS/verify-backup.sh" "$BACKUP_DIR" || bk_die "verification of $BACKUP_DIR failed; nothing was migrated and the backend stays stopped"
-printf -v RESTORE_CMD 'BACKUP_ROOT=%q bash %q %q --project <new-project> --env-file %q --compose-file %q' \
-  "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
+# restore.sh prints how to go back to the volumes it reads as the live ones: with the names of this run they are the right ones.
+printf -v RESTORE_CMD '%sBACKUP_ROOT=%q bash %q %q --project <new-project> --env-file %q --compose-file %q' \
+  "$(bk_shell_volumes)" "$BACKUP_ROOT" "$BACKUP_SCRIPTS/restore.sh" "$BACKUP_DIR" "$ENV_FILE" "$COMPOSE_FILE"
 BACKUP_DONE=1
 # Here and not earlier: a refusal or a failed backup must leave the data services as they were. Not later: the migrate job needs them.
 apply_data_settings

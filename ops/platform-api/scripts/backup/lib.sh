@@ -175,9 +175,17 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
   [ -z "${BK_COMPOSE_PINS:-}" ] || files+=(-f "$BK_COMPOSE_PINS")
   docker compose --env-file "$ENV_FILE" "${files[@]}" -p "$PROJECT" "$@"
 }
-bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values; more files (override, pin file) in the order given, empty ones left out
-  local cmd file
-  cmd="docker compose -p $(printf '%q' "$PROJECT") --env-file $(printf '%q' "$ENV_FILE") -f $(printf '%q' "$COMPOSE_FILE")"
+# The two names say where the data is, and a value in the shell wins over the env file: without it a printed command can start on other
+# volumes than this run used. No other value: the rest of the shell can hold secrets, and moves no data in the shipped compose file.
+bk_shell_volumes() { # the volume names this run got from its shell, quoted, as the start of a printed command (a blank at the end); empty when it got none
+  local name
+  for name in RELEASE_POSTGRES_VOLUME RELEASE_MINIO_VOLUME; do [ -z "${!name+x}" ] || printf '%s=%q ' "$name" "${!name}"; done
+}
+BK_HINT_NO_VOLUMES='' # 1: restore.sh, which exports the names of its target and puts the right ones before each command itself
+bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values and volume names; more files (override, pin file) in the order given, empty ones left out
+  local cmd='' file
+  [ -n "$BK_HINT_NO_VOLUMES" ] || cmd="$(bk_shell_volumes)"
+  cmd="${cmd}docker compose -p $(printf '%q' "$PROJECT") --env-file $(printf '%q' "$ENV_FILE") -f $(printf '%q' "$COMPOSE_FILE")"
   for file in "$@"; do [ -z "$file" ] || cmd="$cmd -f $(printf '%q' "$file")"; done
   printf '%s\n' "$cmd"
 }
@@ -228,7 +236,7 @@ bk_refuse_several_data() { # bk_refuse_several_data <service> <names>
 bk_data_services_up() {
   local kept='Nothing was stopped or recreated.' svc rc state end fix missing='' started=() item
   # Without --force-recreate: these containers are on the right volumes, and compose recreates for a changed image or setting by itself.
-  fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files and overrides) must name the volumes these containers use now: $(bk_data_up_cmd)"
+  fix="After correcting the cause, run this again. A corrected image or setting reaches an existing container only with the command below; the volume settings (RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME, compose files and overrides) must name the volumes these containers use now, also where the command starts with them: $(bk_data_up_cmd)"
   end=$((SECONDS + ${BK_DATA_WAIT_SECONDS:-120}))
   for svc in postgres minio; do
     rc=0
@@ -451,7 +459,7 @@ bk_data_start_alone() { # refuses settings with which `up ... postgres minio` st
     top != "services:" { next }
     /^  [^ ]/ { has[name($1)] = 1; from = 0; next }
     /^    [^ -]/ { from = ($1 == "volumes_from:"); next }
-    from && $1 == "-" { ok[name($2)] = 1 }
+    from && $1 == "-" { if ($2 !~ /^["\047]?container:/) ok[name($2)] = 1 } # `container:<name>` is no service of this file
     END {
       if (!has["postgres"] || !has["minio"]) exit 1
       for (s in has) if (s != "postgres" && s != "minio" && !ok[s]) print s
@@ -794,11 +802,14 @@ bk_image_queue_version() { # bk_image_queue_version <backend image>: the job que
   printf '%s\n' "$v"
 }
 bk_verify_data_mounts() { # <private-tmp-dir>: 0 when the real postgres and minio containers hold every data mount that bk_check_data_volumes recorded; else 1, with recorded and attached on stderr. Without a whole record of both it is 1 too
-  local tmp_dir="$1" svc now d desc res kind path whole bad=0
-  local -a ds
+  local tmp_dir="$1" svc now d desc res kind path whole i bad=0
+  local -a ds descs
   for svc in postgres minio; do
-    now="$tmp_dir/now-$svc"; ds=(); whole=0
-    [ ! -r "$tmp_dir/rec-$svc" ] || while IFS=$'\t' read -r d desc; do if [ "$d" = END ]; then whole=1; else ds+=("$d"); fi; done <"$tmp_dir/rec-$svc"
+    now="$tmp_dir/now-$svc"; ds=(); descs=(); whole=0
+    # Read once: what is compared below is what was found whole here. END counts only as the last line.
+    [ ! -r "$tmp_dir/rec-$svc" ] || while IFS=$'\t' read -r d desc; do
+      if [ "$d" = END ]; then whole=1; else whole=0; ds+=("$d"); descs+=("$desc"); fi
+    done <"$tmp_dir/rec-$svc"
     if [ "$whole" -eq 0 ] || [ "${#ds[@]}" -eq 0 ]; then
       bk_log "Data volume check for $svc after its start: the record of what was attached before this run is missing or not whole."
       bad=1; continue
@@ -808,8 +819,8 @@ bk_verify_data_mounts() { # <private-tmp-dir>: 0 when the real postgres and mini
       bk_log "Data volume check for $svc after its start: could not read the mounts of its container${SVC_NAMES:+ ($SVC_NAMES)}."
       bad=1; continue
     fi
-    while IFS=$'\t' read -r d desc; do
-      [ "$d" != END ] || break
+    for i in "${!ds[@]}"; do
+      d="${ds[$i]}"; desc="${descs[$i]}"
       res="$(bk_volcheck_cmp "$d" "$tmp_dir/inst-$svc" "$now")"
       [ "$res" != OK ] || continue
       bad=1
@@ -818,7 +829,7 @@ bk_verify_data_mounts() { # <private-tmp-dir>: 0 when the real postgres and mini
       bk_log "Data volume check for $svc after its start: $path is not what was attached before this run."
       bk_log "   Recorded before the stop: $desc, mounted from $(bk_mount_root "$path" "$tmp_dir/inst-$svc")"
       bk_log "   Attached now: mounted from $(bk_mount_root "$path" "$now")"
-    done <"$tmp_dir/rec-$svc"
+    done
   done
   [ "$bad" -eq 0 ]
 }
