@@ -61,6 +61,7 @@ stage_static() {
 # Unified root typecheck/lint/test already cover package suites and production boundaries.
 # This stage contains only additional gates required by CI.
 stage_static_extra() {
+  unset NODE_OPTIONS # an inherited value such as --test-shard would leave tests out without a failure
   step node "$FEATURE_OPS/scripts/test-integration.test.mjs"
   step node "$FEATURE_OPS/scripts/release/release-identity.test.mjs"
   step node "$FEATURE_OPS/scripts/release/production-preflight.test.mjs"

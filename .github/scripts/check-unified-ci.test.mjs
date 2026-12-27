@@ -806,9 +806,9 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
 // before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
 // NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
 const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
-function stageTestFiles(body) {
+function stageTestFiles(body, inherited = '') {
   const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
-    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '' },
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
   });
   assert.equal(run.status, 0, run.stderr);
   return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
@@ -842,7 +842,8 @@ test('a test file that a stage names without running it does not count as listed
 // New focused Node tests must enter static-extra even though these packages have no test script.
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0]).sort();
+  // A value that the CI step or the caller's shell hands down must not reach the tests either.
+  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
