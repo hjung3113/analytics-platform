@@ -360,6 +360,7 @@ export function TriageScreen(): React.ReactElement {
       selectedId={search.selected ?? null}
       activeTab={activeTab}
       queuePending={queuePending}
+      queueAnswered={data !== undefined}
       {...(queueError ? { queueError } : {})}
       onRetryQueue={handleRetryQueue}
       queueContext={queueContext}
