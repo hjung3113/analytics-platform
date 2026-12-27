@@ -314,8 +314,12 @@ const withDraft = (draft: unknown) => ({ ...V, op: 'save', draft });
 const deep = (n: number): unknown => (n === 0 ? 1 : { a: deep(n - 1) });
 
 describe('saved-view commands', () => {
-  it('validates delete replay keys and the required restore version', () => {
-    const input = { ...V, id: 'v1', idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' };
+  it('validates save, delete, and restore replay keys and the required restore version', () => {
+    const key = '4b228058-628e-496c-9494-b4de99045760';
+    expect(parse({ ...V, op: 'save', draft: menuDraft, idempotencyKey: key }).success).toBe(true);
+    expect(parse({ ...V, op: 'save', draft: menuDraft, idempotencyKey: key.toUpperCase() }).success).toBe(true);
+    expect(parse({ ...V, op: 'save', draft: menuDraft, idempotencyKey: 'not-a-uuid' }).success).toBe(false);
+    const input = { ...V, id: 'v1', idempotencyKey: key };
     expect(parse({ ...input, op: 'remove' }).success).toBe(true);
     expect(parse({ ...input, op: 'remove', idempotencyKey: 'not-a-uuid' }).success).toBe(false);
     expect(parse({ ...input, op: 'restore', expectedVersion: 2 }).success).toBe(true);

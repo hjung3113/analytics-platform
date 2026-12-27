@@ -608,5 +608,51 @@ export function planSavedViewChecks(harness: ServerConformanceHarness): Conforma
         ? null : 'withdraw must clear the request and preserve visibility';
     },
   });
+  checks.push({
+    id: 'port · savedViews: save with an idempotencyKey replays the current view, refuses a changed draft, and never recreates after delete (#4803)',
+    uses: ['save', 'update', 'remove', 'list'],
+    mode: 'sequential',
+    nonEnvelope: true,
+    run: async () => {
+      const { user, admin, menuId } = sample;
+      const who = await actors(user, admin);
+      if (typeof who === 'string') return who;
+      const idempotencyKey = randomUuidV4();
+      const base = draft();
+      const first = okOf(await user.save(base, { idempotencyKey }), 'save with idempotencyKey');
+      if (typeof first === 'string') return first;
+      const replay = okOf(await user.save(base, { idempotencyKey }), 'save replay with same key and draft');
+      if (typeof replay === 'string') return replay;
+      if (replay.view.id !== first.view.id || replay.view.version !== first.view.version)
+        return 'save replay must return the same view id and version';
+      const listKey = { userId: who.user, menuId };
+      const afterReplay = await user.list(listKey);
+      if (afterReplay.filter(item => !item.denied && item.view.name === base.name).length !== 1)
+        return 'save replay must not create a second view';
+      const reused = want(
+        await user.save({ ...base, name: `${base.name} 다른 초안` }, { idempotencyKey }),
+        'invalid',
+        'save with reused key and another draft',
+      );
+      if (reused) return reused;
+      const updated = okOf(
+        await user.update(first.view.id, { name: `${base.name} 수정` }, { expectedVersion: first.view.version }),
+        'update saved view',
+      );
+      if (typeof updated === 'string') return updated;
+      const afterUpdate = okOf(await user.save(base, { idempotencyKey }), 'save replay after update');
+      if (typeof afterUpdate === 'string') return afterUpdate;
+      if (afterUpdate.view.id !== first.view.id || afterUpdate.view.version !== updated.view.version || afterUpdate.view.name !== updated.view.name)
+        return 'save replay after update must return the current view version and name';
+      const removed = okOf(await user.remove(first.view.id), 'remove saved view');
+      if (typeof removed === 'string') return removed;
+      const afterDelete = want(await user.save(base, { idempotencyKey }), 'invalid', 'save replay after delete');
+      if (afterDelete) return afterDelete;
+      const afterDeleteList = await user.list(listKey);
+      if (afterDeleteList.some(item => idOf(item) === first.view.id || (!item.denied && item.view.name === base.name)))
+        return 'save replay after delete must not create a new view';
+      return null;
+    },
+  });
   return checks;
 }

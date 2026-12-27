@@ -2891,6 +2891,47 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
   it('passes a store answering exactly { id, denied, reason }', async () => {
     await expect(runInvisibility(false)).resolves.toBeNull();
   });
+  it('checks save idempotencyKey in its own check entry and fails a legacy store that creates a duplicate', async () => {
+    const legacy = sampleOf(false);
+    const check = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: legacy } })
+      .find(c => c.id.includes('save with an idempotencyKey'));
+    expect(check).toBeDefined();
+    expect(await check!.run()).toMatch(/same view|second view/);
+
+    const conforming = sampleOf(false);
+    const receipts = new Map<string, { draft: string; id: string }>();
+    const rawSave = conforming.user.save;
+    conforming.user.save = async (input, opts) => {
+      if (opts?.idempotencyKey) {
+        const key = opts.idempotencyKey.toLowerCase();
+        const sig = JSON.stringify({ ...input, name: input.name.trim() });
+        const hit = receipts.get(key);
+        if (hit) {
+          if (hit.draft !== sig) return { ok: false, reason: 'invalid', detail: 'idempotency-key-reused' };
+          const current = conforming.views.get(hit.id);
+          return current ? { ok: true, value: { view: current, capabilities: CAPS } } : { ok: false, reason: 'invalid', detail: 'not-found' };
+        }
+        const created = await rawSave(input);
+        if (created.ok) receipts.set(key, { draft: sig, id: created.value.view.id });
+        return created;
+      }
+      return rawSave(input);
+    };
+    conforming.user.update = async (id, patch, opts) => {
+      const current = conforming.views.get(id);
+      if (!current || current.version !== opts.expectedVersion) return { ok: false, reason: 'conflict' };
+      const next = { ...current, ...(patch.name ? { name: patch.name.trim() } : {}), version: current.version + 1 } as SavedView;
+      conforming.views.set(id, next);
+      return { ok: true, value: { view: next, capabilities: CAPS } };
+    };
+    conforming.user.remove = async id => {
+      conforming.views.delete(id);
+      return { ok: true, value: null };
+    };
+    const passCheck = planServerConformance({ ...harness(), ports: { ...PORTS, savedViews: conforming } })
+      .find(c => c.id.includes('save with an idempotencyKey'))!;
+    expect(await passCheck.run()).toBeNull();
+  });
 });
 
 describe('requestable Scope disjointness (ADR-0154)', () => {
