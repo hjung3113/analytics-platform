@@ -73,9 +73,21 @@ function dropSentEdits(
 }
 
 const tokens = new WeakMap<Opening, object>();
+const tokenIds = new WeakMap<object, number>();
+let nextTokenId = 1;
 function stamp(opening: Opening, token: object): Opening {
   tokens.set(opening, token);
   return opening;
+}
+
+/** Stable identity for an opening across its own edits, seeds and source updates; changes when replaced, ended or dropped. */
+export function openingKey(opening: Opening | null): number {
+  if (opening === null) return 0;
+  const token = tokens.get(opening);
+  if (!token) return 0;
+  let id = tokenIds.get(token);
+  if (id === undefined) { id = nextTokenId++; tokenIds.set(token, id); }
+  return id;
 }
 
 export type Openings = ReturnType<typeof createOpenings>;

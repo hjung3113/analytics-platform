@@ -9,7 +9,9 @@ import type { HostPlatform } from '../platform/types';
 import { useControlledScreen } from '../platform/useScreenState';
 import { useControlledEntry, type AddressEntry } from '../platform/visit';
 import { PreferenceContext } from '../platform/preferenceContext';
+import { createOpenRecords } from './open-view';
 import { restoreSavedView, type RestoreFailure } from './restore';
+import { mainSelectionKey } from './selection-storage';
 import { createViewSlotStore, slotScreenKey } from './table-slots';
 import { createSupportRegistry } from './useSavedViewSupport';
 import { PANELS_SLOT } from './useSavedViewPanels';
@@ -108,13 +110,31 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   } : adapter, [adapter, readOnly]);
   const readOnlyPreferences = useMemo(() => preferences && {
     state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
-    set: ignore, remove: ignore, setTable: ignore, start: ignore, stop: ignore, retry: ignore,
+    set: ignore, remove: ignore, setTable: ignore, updateTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
+  const previewRecords = useMemo(() => {
+    const rec = createOpenRecords();
+    const place = mainSelectionKey(user.id, view.menuId, '');
+    const opening = rec.openings.open(place, { viewId: view.id, scopeId: null, revision, source: view.tables });
+    const readOnlyOpenings: typeof rec.openings = {
+      ...rec.openings,
+      open: () => opening,
+      reenter: () => opening,
+      updateSource: () => opening,
+      carryOver: () => opening,
+      endView: ignore,
+      drop: ignore,
+      close: ignore,
+      edit: () => opening,
+      seed: () => opening,
+    };
+    return { ...rec, openings: readOnlyOpenings };
+  }, [user.id, view, revision]);
   const preview = useMemo(() => ({
     pub: { ...app.pub, adapter: previewAdapter, savedViewStore: undefined, queryHistoryStore: undefined,
       ...(readOnly ? { toggleFavorite: ignore, setPaletteOpen: ignore, setSwitcherOpen: ignore } : {}) },
-    internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots },
-  }), [app, previewAdapter, readOnly, guard, drafts, supports, slots]);
+    internal: { ...app.internal, guard, sessionDrafts: drafts, savedViewSupports: supports, savedViewSlots: slots, openRecords: previewRecords },
+  }), [app, previewAdapter, readOnly, guard, drafts, supports, slots, previewRecords]);
   const navigation = useMemo(() => createPageNavigation(href), [href]);
   const readAddress = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current : null, [entry.instance]);
   const readVisitKey = useCallback(() => committedEntry.current?.instance === entry.instance ? committedEntry.current.visitKey : null, [entry.instance]);
@@ -132,7 +152,6 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
   const scopeId = screen.global.scopeId;
   useLayoutEffect(() => {
     // A preview stands outside the live tabs (`MainTabContext` below), so its slots name none.
-    slots.screen(slotScreenKey(view.menuId, scopeId, '')).apply(view.id, { tables: view.tables });
     slots.screen(slotScreenKey(view.menuId, scopeId, '', PANELS_SLOT)).apply(view.id, { [PANELS_SLOT]: savedPanelsSlot(view, scopeId) });
   }, [slots, scopeId, view]);
   const content = readOnly ? <PreferenceContext.Provider value={readOnlyPreferences}><PreviewInteractions.Provider value={interactions}>

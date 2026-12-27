@@ -32,14 +32,13 @@ const SELECTED = `platform:saved-view:main-selected:v2:${JSON.stringify(['u1', '
 let host: ReturnType<typeof useHostPlatform>;
 let views: SavedViews;
 let setReady: (ready: boolean) => void;
-const tableGiven = vi.fn();
+let tableShown: TableViewState = {};
 const panelsGiven = vi.fn();
 let panelsViewId: string | undefined;
 
 function Parts() {
-  const [table, setTable] = useState<TableViewState>({});
   const [value, setPanels] = useState<MenuViewPanels | null>(null);
-  useSavedViewTableState('raw', { value: table, basis: '[]', apply: next => { tableGiven(next); setTable(next); } });
+  tableShown = useSavedViewTableState('raw', { personal: {}, basis: '[]' }).shown;
   useSavedViewPanels({ value, onOpen: (next, viewId) => { panelsGiven(next); panelsViewId = viewId; if (next !== 'unreadable') setPanels(next); } });
   return null;
 }
@@ -74,7 +73,7 @@ async function open({ defaults, autoApplyDefault = false }: { defaults?: Record<
 }
 const pick = async () => { await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); }); };
 
-beforeEach(() => { window.sessionStorage.clear(); tableGiven.mockClear(); panelsGiven.mockClear(); panelsViewId = undefined; });
+beforeEach(() => { window.sessionStorage.clear(); tableShown = {}; panelsGiven.mockClear(); panelsViewId = undefined; });
 afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
 
 it.each([false, true])('a view picked during the check reaches a table and panels that come up after it, once, and a save keeps them (the screen decides the entry: %s)', async autoApplyDefault => {
@@ -82,7 +81,7 @@ it.each([false, true])('a view picked during the check reaches a table and panel
   await pick();
   await answer('valid');
   act(() => setReady(true));
-  expect(tableGiven).toHaveBeenCalledExactlyOnceWith(grouped);
+  expect(tableShown).toEqual(grouped);
   expect(panelsGiven).toHaveBeenCalledExactlyOnceWith(panels);
   // A screen keeps its panel arrangement and sizes under this id.
   expect(panelsViewId).toBe('saved');
@@ -96,18 +95,18 @@ it('a personal default applied during the check reaches both', async () => {
   await waitFor(() => expect(views.selected?.view.id).toBe('saved'));
   await answer('valid');
   act(() => setReady(true));
-  expect(tableGiven).toHaveBeenCalledExactlyOnceWith(grouped);
+  expect(tableShown).toEqual(grouped);
   expect(panelsGiven).toHaveBeenCalledExactlyOnceWith(panels);
 });
 
-it('the view a reload restores during the check reaches the panels; tables keep the user preference', async () => {
+it('the view a reload restores during the check reaches both panels and tables (#4826)', async () => {
   window.sessionStorage.setItem(SELECTED, 'saved');
   const { answer } = await open();
   await waitFor(() => expect(views.selected?.view.id).toBe('saved'));
   await answer('valid');
   act(() => setReady(true));
   expect(panelsGiven).toHaveBeenCalledExactlyOnceWith(panels);
-  expect(tableGiven).not.toHaveBeenCalled();
+  expect(tableShown).toEqual(grouped);
 });
 
 it.each(['forbidden', 'unknown_scope', 'error'] as const)('a check that ends in %s leaves the view open and its values waiting for the same Scope to be confirmed', async verdict => {
@@ -118,11 +117,11 @@ it.each(['forbidden', 'unknown_scope', 'error'] as const)('a check that ends in 
   act(() => host.retryScope());
   await answer('valid');
   act(() => setReady(true));
-  expect(tableGiven).toHaveBeenCalledExactlyOnceWith(grouped);
+  expect(tableShown).toEqual(grouped);
   expect(panelsGiven).toHaveBeenCalledExactlyOnceWith(panels);
 });
 
-it.each(['another Scope', 'another Scope after a refusal', 'another menu'])('%s drops what waits, also on the way back', async change => {
+it.each(['another Scope', 'another Scope after a refusal', 'another menu'])('%s drops waiting panels and keeps or reacquires the opening on return', async change => {
   const { answer } = await open();
   await pick();
   await answer(change === 'another Scope after a refusal' ? 'forbidden' : 'valid');
@@ -133,7 +132,8 @@ it.each(['another Scope', 'another Scope after a refusal', 'another menu'])('%s 
   else act(() => host.setGlobal({ scopeId: 'MEM' }));
   await waitFor(() => { expect(host.route?.menu.id).toBe('home'); expect(host.global.scopeId).toBe('MEM'); });
   act(() => setReady(true));
-  expect(tableGiven).not.toHaveBeenCalled();
+  // Returning to the same menu & Scope restores the accepted view (O2/O3), while the old waiting delivery was dropped.
+  expect(tableShown).toEqual(grouped);
 });
 
 it.each(['session', 'user', 'adapter', 'store'])('another %s drops what waits', async change => {
@@ -150,7 +150,8 @@ it.each(['session', 'user', 'adapter', 'store'])('another %s drops what waits', 
     await swap({ adapter: next });
   }
   act(() => setReady(true));
-  expect(tableGiven).not.toHaveBeenCalled();
+  // O4: store replacement for the same person preserves the opening; user change drops it (O10); session/adapter renewal drops panels and awaits reopen.
+  expect(tableShown).toEqual(change === 'user' ? {} : grouped);
   expect(panelsGiven).not.toHaveBeenCalled();
 });
 

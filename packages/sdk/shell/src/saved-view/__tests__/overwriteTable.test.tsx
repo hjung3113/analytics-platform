@@ -52,7 +52,6 @@ function ScreenBody() {
   const start = (value: MenuViewPanels | null) => ({ value, made: false, revision, lifetime: {} });
   const [state, setState] = useState(() => start(null));
   const [table, setTable] = useState<TableViewState>({ groups: { basis: 'b', items: [{ id: 'u:1', label: '원본', members: ['m'] }] } });
-  setTableState = setTable;
   setPanelsState = (value, made = true) => setState(now => ({ ...now, made, value }));
   if (state.revision !== revision) setState(start(null));
   useSavedViewPanels({
@@ -60,7 +59,8 @@ function ScreenBody() {
     onOpen: outcome => setState(start(outcome === 'unreadable' ? null : outcome as MenuViewPanels | null)),
     onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
   });
-  useSavedViewTableState('rows', { value: table, ready: true, apply: setTable });
+  const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: true });
+  setTableState = value => { if (!rowsTable.edit(value)) setTable(value); };
   const shown = state.value?.instances.map(({ id }) => id) ?? [];
   return <>
     {['trend', 'table'].map(id => <button key={id} type="button" onClick={() => setState(now => ({ ...now, made: true, value: panelsOf(...shown, id) }))}>{id} 추가</button>)}
@@ -726,7 +726,9 @@ describe('CHECK points: what the question names, hidden tab conflict, reload onl
     await waitFor(() => expect(platform.scope.status).toBe('valid'));
     await waitFor(() => expect(selector()).toHaveAccessibleName(`저장된 뷰: ${mine.name}`));
     await settle();
-    // Screen has '원본' table groups while stored v2 has '동료 묶음'; pressing Save asks and names 표 컬럼.
+    // Reload restores v2's table groups (O2); editing them makes the screen differ from v2 while open.version is still 1.
+    act(() => { setTableState(groups('내 묶음')); });
+    await settle();
     await pressSave(user, 'menu');
     expect(sent()).toEqual([]);
     const dlg = question();

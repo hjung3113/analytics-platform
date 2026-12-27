@@ -80,7 +80,8 @@ it('HW Time: a view opened during the Scope check keeps its column groups throug
   await act(async () => { check.open(); });
   await screen.findByText(/서버 검증됨/);
   await waitFor(() => expect(screen.getAllByText(/^\d+건 · /)).toHaveLength(1));
-  expect(screen.queryByText(LABEL)).toBeNull();
+  // Derived from the open view's source immediately, without waiting for personal preferences (#4826).
+  expect(screen.getByRole('columnheader', { name: LABEL })).toBeTruthy();
   const total = () => screen.queryByRole('columnheader', { name: /^합계/ });
   expect(total()).not.toBeNull();
   await act(async () => { load.open(); });

@@ -11,7 +11,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { TABLE_MESSAGES } from './messages';
 import { useEndpointWatchSnapshot, useHostPlatformSelector, useScreenSessionGeneration } from '@ap/kernel/host';
 import { formatNumber, isStoredColumnGroups, MAX_COLUMN_GROUPS, MAX_GROUP_BASIS_LENGTH, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS } from '@ap/contracts';
-import { SavedTableState } from './SavedTableState';
+import { useSavedTableState } from './SavedTableState';
 import type { ApiResponse, Capability, ColumnFilter, ColumnFilterSpec, ContextKey, GroupedPageResult, MatrixCell, PageQuery, PageResult, PageSort, TableQuery } from '@ap/contracts';
 import { Button, Checkbox, ToolbarSearchSizeProvider, TransientOverlayScope, cn } from '@ap/ui';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
@@ -380,8 +380,17 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const preview = usePanelPreview();
   const watch = useEndpointWatchSnapshot((props.refreshOn ?? []).map(e => e.id));
   const source = useRowsSource(props);
-  const { preferences, groupsReady, groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences } = columnPreferences;
-  const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, preferences.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, preferences.groups]);
+  const { preferences, groupsReady, groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, resetPreferences } = columnPreferences;
+  const savedTable = useSavedTableState({
+    preferenceKey: props.preferenceKey,
+    columns: source.columns,
+    declared: props.columnGroups,
+    groups: preferences.groups,
+    ready: groupsReady,
+    edit: groupsEdit,
+    active: !preview && Boolean(props.editableColumnGroups),
+  });
+  const effective = useMemo(() => props.editableColumnGroups ? effectiveColumnGroups(source.columns, props.columnGroups, savedTable.shown.groups) : { columns: source.columns, columnGroups: props.columnGroups }, [props.editableColumnGroups, source.columns, props.columnGroups, savedTable.shown.groups]);
   const p = { ...props, ...effective, filterFields: source.filterFields };
   const dataVersion = props.rows ? source.version : watch;
   const { t, lang } = useI18n();
@@ -418,7 +427,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const pageSize = p.pageSize ?? 100;
   /** Column popover / export menu open: the Ctrl/⌘+C shortcut stays native while either is open. */
   const [overlayOpen, setOverlayOpen] = useState({ columns: false, export: false });
-  const editorIdentity = JSON.stringify([props.preferenceKey, !!props.editableColumnGroups, columnGroupBasis(source.columns, props.columnGroups)]);
+  const editorIdentity = JSON.stringify([props.preferenceKey, !!props.editableColumnGroups, columnGroupBasis(source.columns, props.columnGroups), savedTable.openingKey]);
   const groupEditor = useColumnGroupEditor(editorIdentity);
   const viewport = useRef<HTMLDivElement | null>(null);
   const section = useRef<HTMLElement>(null);
@@ -736,10 +745,23 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
 
   const columnLayout = useColumnGroupLayout({ table, model: columnGroups, sizing: preferences.sizing, fitWidth: fit.width, columnDividers: p.columnDividers, preferenceKey: p.preferenceKey, tablePresent: !showOutcome });
   const { displayedSize } = columnLayout;
-  function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false }: { gather?: boolean } = {}) {
+  function editGroups(edit: (snapshot: StoredColumnGroups) => StoredColumnGroups, mode: 'now' | 'later', { gather = false, expected = savedTable.opening }: { gather?: boolean; expected?: typeof savedTable.opening } = {}) {
     if (!p.editableColumnGroups) return false;
     let accepted = true;
     const displayed = [...table.getLeftLeafColumns(), ...table.getCenterLeafColumns(), ...table.getRightLeafColumns()].map(c => c.id).filter(id => id !== '_select' && id !== '_action');
+    if (expected !== null) {
+      const groups = edit(materializeColumnGroups(source.columns, props.columnGroups, savedTable.shown.groups));
+      if (!isStoredColumnGroups(groups)) {
+        const limit = m('tableGroupLimit', { groups: formatNumber(MAX_COLUMN_GROUPS, lang), members: formatNumber(MAX_GROUP_MEMBERS, lang), id: formatNumber(MAX_GROUP_ID_LENGTH, lang), basis: formatNumber(MAX_GROUP_BASIS_LENGTH, lang) });
+        groupEditor.setNote(limit); toast(limit); return false;
+      }
+      savedTable.edit({ groups }, expected);
+      if (gather) {
+        const merged = effectiveColumnGroups(source.columns, props.columnGroups, groups);
+        onColumnOrderChange(groupedOrder(merged.columns, displayed));
+      }
+      return true;
+    }
     onColumnGroupsChange(previous => {
       const groups = edit(materializeColumnGroups(source.columns, props.columnGroups, previous.groups));
       if (!isStoredColumnGroups(groups)) {
@@ -752,7 +774,16 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
     }, mode);
     return accepted;
   }
-  const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later');
+  const openingAtRender = savedTable.opening;
+  const setGroupWidth = (id: string, width: number | undefined) => editGroups(snapshot => setColumnGroupWidth(snapshot, id, width), 'later', { expected: openingAtRender });
+  const resetTablePreferences = () => {
+    if (savedTable.inView) {
+      savedTable.edit({});
+      resetPreferences({ keepGroups: true });
+    } else {
+      resetPreferences();
+    }
+  };
   const groupResize = useColumnGroupResize(p.preferenceKey, editorIdentity, widthScale, setGroupWidth, columnLayout.pan.ref);
   // No `ok` result yet (new Context loading, refused page): the count is unknown, so the group label says “필터 결과 전체” with no number.
   const filteredCount = shown?.outcome === 'ok' ? data.total : null;
@@ -807,7 +838,6 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut}
     onFocusCapture={holdScope === null ? undefined : event => { tableFocus.current = event.target; }}
     onBlurCapture={holdScope === null ? undefined : () => { tableFocus.current = null; }} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>
-    {!preview && p.editableColumnGroups && <SavedTableState preferenceKey={props.preferenceKey} columns={source.columns} declared={props.columnGroups} groups={preferences.groups} apply={applyColumnGroups} ready={groupsReady} edit={groupsEdit} />}
     {/* R2 (#1234, #2310): lead, page controls and filters (left), results + controls (right) in one band; workspace panels use two bands by default. */}
     <TableToolbar visible={!preview && !p.pageOwnedToolbar} toolbarRef={toolbar.ref} className={cn('flex items-center justify-between gap-2', p.fill && 'shrink-0', (embedded || p.compact) ? 'min-h-10 px-2 py-1.5' : densePage ? 'min-h-14 px-3 py-3' : 'min-h-14 p-4', analysisSection && 'pr-12', mergeToolbar && 'flex-wrap')}
       summary={mergeToolbar && resultLine} pageControls={pageControlsOnRight && pageControlsNode} merged={mergeToolbar} controlsRef={canMerge ? toolbarControls.ref : undefined}
@@ -816,7 +846,7 @@ function DataTable<T>({ columnPreferences, ...props }: PlatformDataTableProps<T>
       columns={{
         table, columns: p.columns, sourceColumns: source.columns, columnGroups: p.columnGroups, declaredGroups: props.columnGroups,
         editableColumnGroups: p.editableColumnGroups, editGroups, groupEditor, paths, pinnedIds, orderedIds,
-        hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences, columnPrefsId, preferenceKey: p.preferenceKey,
+        hasSavedOrder: preferences.order.length > 0, onColumnOrderChange, resetPreferences: resetTablePreferences, columnPrefsId, preferenceKey: p.preferenceKey,
         open: overlayOpen.columns, onOpenChange: open => setOverlayOpen(o => ({ ...o, columns: open })),
       }}
       canExport={canExport} withholding={holdScope === null ? undefined : withholding} exporting={exporting} copying={copying} exportNote={exportNote} copyNote={copyNote}

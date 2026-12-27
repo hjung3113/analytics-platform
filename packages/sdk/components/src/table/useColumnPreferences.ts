@@ -185,14 +185,11 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
       const next = update(pr);
       return next === null ? pr : { ...pr, ...next };
     }, mode, true);
-    /** Saved views replace only groups; absence restores the declaration, without changing column order or other settings. */
-    const applyColumnGroups = (groups: StoredColumnGroups | undefined) => updatePreferences(pr => {
-      if (JSON.stringify(pr.groups) === JSON.stringify(groups)) return pr;
-      const { groups: _groups, ...rest } = pr;
-      return groups === undefined ? rest : { ...rest, groups };
-    }, 'now', false, false);
-    /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. */
-    const resetPreferences = () => updatePreferences(() => ({ ...fallback }), 'now', true);
-    return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, applyColumnGroups, resetPreferences };
+    /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. When `keepGroups` is true (open view), personal groups are kept. */
+    const resetPreferences = (options?: { keepGroups?: boolean }) =>
+      options?.keepGroups
+        ? updatePreferences(pr => (pr.groups === undefined ? { ...fallback } : { ...fallback, groups: pr.groups }), 'now', false, true)
+        : updatePreferences(() => ({ ...fallback }), 'now', true);
+    return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, resetPreferences };
   }, [controller, fallback, flush, groupsReady, localKey, preferenceKey, preferences, preview, slot]);
 }
