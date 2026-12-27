@@ -12,9 +12,13 @@ import { createCheckService } from '../../../../permissions/index.js';
 import { buildServer } from '../../../../../server.js';
 import { insertActorRow } from '../../../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../../../test-support/auth.js';
+import { defined } from '../../../../../test-support/defined.js';
 import { withMenuSnapshotFile } from '../../../../../test-support/menu-snapshot.js';
 import { uid } from '../../../../../test-support/ids.js';
 import { createSyntheticSqlTarget, syntheticRows, type SyntheticSqlTarget } from '../../../../../test-support/synthetic-targets.js';
+import { MenuUpstreamError } from '../../../forwarder.js';
+import { judgeQueryShape, runQuery } from '../../../query.js';
+import { createMenuDispatchRegistry, type MenuDispatchRegistry } from '../../../registry.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -28,24 +32,68 @@ const applicationName = `syn-sql-${process.pid}`;
 const externalId = uid('syn-sql');
 const endpoint = (id: string, maxRows = 20) => ({ id: `syn.${id}`, menuId: 'syn', paramKeys: [], permission: 'syn:view', requiresScope: true, context: { roomNames: 'apply' }, limits: { maxRows }, kinds: ['collection'], mergeTimeDomain: false });
 const outsideRoom = 'syn-outside-batch';
-const batchCases = [
-  { id: 'batch-in-scope-error', rowCount: 4, errorAt: 4, outsideAt: 0, partialSuccess: true },
-  { id: 'batch-outside-error', rowCount: 4, errorAt: 4, outsideAt: 2, partialSuccess: true },
-  { id: 'batch-outside-complete', rowCount: 4, errorAt: 0, outsideAt: 2, partialSuccess: false },
-  { id: 'batch-outside-next-error', rowCount: 501, errorAt: 501, outsideAt: 500, partialSuccess: false },
-] as const;
-const batchQueries = batchCases.flatMap((scenario) => [false, true].map((coverage) => ({
-  ...scenario, coverage, id: `${scenario.id}-${coverage ? 'coverage' : 'strict'}`,
-})));
+const endedTargetMarker = 'syn-ended-target-row';
+const cancelLockKey = process.pid * 100 + 1;
+
+type BatchEnd = 'complete' | 'error' | 'deadline' | 'cancel';
+type OutsideStanding = 'none' | 'same' | 'earlier';
+type BatchExpected = 'unavailable' | 'timeout' | 'partial-ok' | 'cancelled';
+interface BatchScenario {
+  end: BatchEnd;
+  outside: OutsideStanding;
+  coverage: boolean;
+  expected: BatchExpected;
+}
+// Budget-waiting deadline rows are minimized to one strict and one coverage case (`deadline` + `same`).
+// `deadline` + `earlier` fails on row 500 of the first FETCH before the second FETCH reaches `pg_sleep`.
+const batchTable: readonly (BatchScenario & { id: string })[] = ([
+  { end: 'complete', outside: 'same', coverage: false, expected: 'unavailable' },
+  { end: 'complete', outside: 'same', coverage: true, expected: 'unavailable' },
+  { end: 'error', outside: 'none', coverage: false, expected: 'unavailable' },
+  { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok' },
+  { end: 'error', outside: 'same', coverage: false, expected: 'unavailable' },
+  { end: 'error', outside: 'same', coverage: true, expected: 'partial-ok' },
+  { end: 'error', outside: 'earlier', coverage: false, expected: 'unavailable' },
+  { end: 'error', outside: 'earlier', coverage: true, expected: 'unavailable' },
+  { end: 'deadline', outside: 'same', coverage: false, expected: 'timeout' },
+  { end: 'deadline', outside: 'same', coverage: true, expected: 'partial-ok' },
+  { end: 'deadline', outside: 'earlier', coverage: false, expected: 'unavailable' },
+  { end: 'deadline', outside: 'earlier', coverage: true, expected: 'unavailable' },
+  { end: 'cancel', outside: 'none', coverage: false, expected: 'cancelled' },
+  { end: 'cancel', outside: 'none', coverage: true, expected: 'cancelled' },
+  { end: 'cancel', outside: 'same', coverage: false, expected: 'cancelled' },
+  { end: 'cancel', outside: 'same', coverage: true, expected: 'cancelled' },
+] as const).map((scenario) => ({
+  ...scenario,
+  id: `batch-${scenario.end}-${scenario.outside}-${scenario.coverage ? 'coverage' : 'strict'}`,
+}));
+
+function batchStatement(end: BatchEnd, outside: OutsideStanding): string {
+  const rowCount = outside === 'earlier' ? 501 : 4;
+  const outsideAt = outside === 'earlier' ? 500 : outside === 'same' ? 2 : 0;
+  // OFFSET 0 keeps ORDER BY seq below the outer projection so volatile expressions run in seq order.
+  const endExpr = end === 'complete'
+    ? 'seq'
+    : end === 'error'
+      ? `1 / (seq - ${rowCount} + floor(random())::int)`
+      : end === 'deadline'
+        ? `CASE WHEN seq = ${rowCount} THEN pg_sleep(${SLOW_STATEMENT_SECONDS}) END`
+        : `CASE WHEN seq = ${rowCount} THEN pg_advisory_xact_lock(${cancelLockKey}::bigint) END`;
+  return `SELECT :site::text AS site,
+    CASE WHEN seq = ${outsideAt} THEN '${outsideRoom}' ELSE (:rooms::text[])[1] END AS room,
+    seq, '${endedTargetMarker}' AS marker, ${endExpr} AS value
+    FROM (SELECT seq FROM generate_series(1, ${rowCount}) AS series(seq) ORDER BY seq OFFSET 0) AS batch`;
+}
 
 describe.skipIf(!runIntegration)('postgres connector through production setup and HTTP', () => {
-  let db: DbHandle; let migrate: DbHandle; let app: FastifyInstance;
+  let db: DbHandle; let migrate: DbHandle; let app: FastifyInstance; let registry: MenuDispatchRegistry;
   let actorId: string | undefined; let dir: string; let cookie: string;
   const sources: SyntheticSqlTarget[] = [];
   let grants: { site: string; rooms: string[] }[];
   const logs: unknown[] = [];
   const query = (id: string, site = 'SITE-A', rooms: string[] | null = ['RA1']) => app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` }, payload: { endpoint: `syn.${id}`, context: { scopeId: site, roomNames: rooms }, params: {} } });
-  const activity = () => migrate.pool.query('SELECT pid, state, xact_start, query FROM pg_stat_activity WHERE application_name = $1', [applicationName]);
+  // Query pg_stat_activity as the application role so PostgreSQL exposes state, wait_event and xact_start of connector backends.
+  const activity = () => db.pool.query<{ pid: number; state: string | null; xact_start: unknown; query: string | null; wait_event_type: string | null; wait_event: string | null }>('SELECT pid, state, xact_start, query, wait_event_type, wait_event FROM pg_stat_activity WHERE application_name = $1', [applicationName]);
   beforeAll(async () => {
     process.env.NODE_ENV = 'test'; db = createDb(APP_URL); migrate = createDb(MIGRATE_URL);
     dir = await mkdtemp(join(tmpdir(), 'syn-postgres-it-'));
@@ -68,48 +116,21 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const filtered = `SELECT *, 9007199254740993::int8 AS precise, 1.234567890123456789::numeric AS decimal, '2026-11-01'::date AS day FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`;
     const unfiltered = `SELECT * FROM ${table} WHERE :site::text IS NOT NULL AND cardinality(:rooms::text[]) > 0 ORDER BY seq`;
     const healthy = call(`SELECT site, room, seq, value FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`);
-    // OFFSET 0 keeps ORDER BY seq below the outer projection; volatile pg_sleep in CASE runs once, only on seq = 2.
-    const slowOutsideBatch = call(`SELECT :site::text AS site,
-      CASE WHEN seq = 1 THEN '${outsideRoom}' ELSE (:rooms::text[])[1] END AS room,
-      seq,
-      CASE WHEN seq = 2 THEN pg_sleep(${SLOW_STATEMENT_SECONDS}) END AS waited
-      FROM (SELECT seq FROM generate_series(1, 2) AS series(seq) ORDER BY seq OFFSET 0) AS batch`);
-    const batchOwners = Object.fromEntries(batchQueries.map(({ id, rowCount, errorAt, outsideAt, coverage }) => {
-      // The divisor depends on seq, so planning cannot fold it to zero. The volatile
-      // zero keeps evaluation in the output projection after ORDER BY seq.
-      const statement = `SELECT :site::text AS site,
-        CASE WHEN seq = ${outsideAt} THEN '${outsideRoom}' ELSE (:rooms::text[])[1] END AS room,
-        seq, 1 / (seq - ${errorAt} + floor(random())::int) AS value
-        FROM generate_series(1, ${rowCount}) AS batch(seq) ORDER BY seq`;
-      return [`syn.${id}`, {
-        routes: [
-          { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
-          { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(statement) },
-        ],
-        scopeCheck: check(),
-        ...(coverage ? { merge: { partial: 'coverage' } } : {}),
-      }];
-    }));
+    const batchOwners = Object.fromEntries(batchTable.map(({ id, end, outside, coverage }) => [`syn.${id}`, {
+      routes: [
+        { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
+        { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(batchStatement(end, outside)) },
+      ],
+      scopeCheck: check(),
+      ...(coverage ? { merge: { partial: 'coverage' } } : {}),
+    }]));
     const file = join(dir, 'bundle.json');
-    const batchEndpoints = [
-      ...batchQueries.map(({ id, coverage }) => ({
-        ...endpoint(id, 501), kinds: coverage ? ['collection', 'coverage'] : ['collection'],
-      })),
-      endpoint('batch-outside-timeout-strict'),
-      { ...endpoint('batch-outside-timeout-coverage'), kinds: ['collection', 'coverage'] },
-    ];
+    const batchEndpoints = batchTable.map(({ id, coverage }) => ({
+      ...endpoint(id, 501), kinds: coverage ? ['collection', 'coverage'] : ['collection'],
+    }));
     await writeFile(file, JSON.stringify({ endpoints: [endpoint('shared'), endpoint('split'), endpoint('verify'), endpoint('drop'), endpoint('overflow', 2), endpoint('slow'), endpoint('write'), ...batchEndpoints], actions: [], permissions: [{ permission: 'syn:view', capability: 'workspace.read' }], targets,
       endpointOwners: {
         ...batchOwners,
-        'syn.batch-outside-timeout-strict': { routes: sharedRoute, call: slowOutsideBatch, scopeCheck: check() },
-        'syn.batch-outside-timeout-coverage': {
-          routes: [
-            { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
-            { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: slowOutsideBatch },
-          ],
-          scopeCheck: check(),
-          merge: { partial: 'coverage' },
-        },
         'syn.shared': { routes: sharedRoute, call: call(filtered), scopeCheck: check() },
         'syn.split': { routes: sources.map((source, i) => ({ sites: ['SITE-C'], rooms: [`RC${i + 1}`], targets: [`tgt-${i + 1}`], call: call(`SELECT * FROM ${source.table} WHERE site = :site AND room = ANY(:rooms::text[])`) })), scopeCheck: check() },
         'syn.verify': { routes: sharedRoute, call: call(unfiltered), scopeCheck: check() },
@@ -122,6 +143,7 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const config = { ...loadConfig(), MENU_DECLARATIONS_FILE: file, MENU_SCOPE_GRANT_SERVICE_URL: 'https://grants.test', MENU_UPSTREAM_TIMEOUT_MS: UPSTREAM_TIMEOUT_MS };
     const setup = await loadMenuDeclarationSetup(withMenuSnapshotFile(config), { checkService: createCheckService({ db: db.db }), fetch: (async () => new Response(JSON.stringify(grants))) as typeof fetch, log: (entry) => logs.push(entry) });
     if (!setup) throw new Error('missing setup');
+    registry = createMenuDispatchRegistry(setup.menuDispatch, setup.scopeResolver ? { scopeResolver: setup.scopeResolver } : {});
     app = await buildServer({ config, dbHandle: db, menuDispatch: setup.menuDispatch, ...(setup.scopeResolver ? { scopeResolver: setup.scopeResolver } : {}) }); await app.ready();
     actorId = (await insertActorRow(db, { workspaceId: WORKSPACE_ID, externalId, displayName: 'Synthetic SQL user', roleLevel: 'user' })).id;
     cookie = await loginAs(app, externalId);
@@ -160,33 +182,75 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   it('verify violation fails closed with no source row in body or logs', async () => {
     const hit = await query('verify'); expect(hit.statusCode).toBe(502); expect(hit.body + JSON.stringify(logs)).not.toContain('SITE-B'); expect(hit.body).not.toContain('9007199254740993');
   });
-  it.each(batchQueries)('$id follows FETCH delivery order for Scope and coverage', async ({ id, coverage, partialSuccess }) => {
-    const hit = await query(id, 'SITE-A', ['RA1', 'RA2']);
-    const body = hit.json();
-    if (coverage && partialSuccess) {
-      expect(hit.statusCode).toBe(200);
-      expect(body.outcome).toBe('ok');
-      expect(body.data).toEqual([
-        { site: 'SITE-A', room: 'RA1', seq: 1, value: 10 },
-        { site: 'SITE-A', room: 'RA1', seq: 2, value: 20 },
-        { site: 'SITE-A', room: 'RA1', seq: 3, value: 30 },
-      ]);
-      expect(body.assessments).toEqual([
-        { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
-        { kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', detail: '1', observedAt: expect.any(String) },
-      ]);
+  it.each(batchTable)('$id ($end / outside=$outside / coverage=$coverage -> $expected)', async ({ id, end, expected }) => {
+    const assertNoLeak = (surface: string) => {
+      expect(surface).not.toContain(outsideRoom);
+      expect(surface).not.toContain('RA2');
+      expect(surface).not.toContain(endedTargetMarker);
+    };
+    if (end === 'cancel') {
+      // A closed HTTP request has no response body to read, so drive the production query handler
+      // (`runQuery`) directly with a caller AbortSignal while tgt-2 is blocked on the later row.
+      const shape = judgeQueryShape({ endpoint: `syn.${id}`, context: { scopeId: 'SITE-A', roomNames: ['RA1', 'RA2'] }, params: {} }, registry);
+      if (!shape.ok) throw new Error(`unexpected shape rejection: ${shape.message}`);
+      const actor = { actor_id: defined(actorId, 'missing actorId'), workspace_id: WORKSPACE_ID, role_level: 'user' as const };
+      const holder = await migrate.pool.connect();
+      await holder.query('SELECT pg_advisory_lock($1::bigint)', [cancelLockKey]);
+      try {
+        const caller = new AbortController();
+        const settled = runQuery(shape, actor, uid('syn-cancel'), caller.signal)
+          .then((answer) => ({ ok: true as const, answer }), (error: unknown) => ({ ok: false as const, error }));
+        await expect.poll(
+          async () => (await activity()).rows.some((row) => row.state === 'active' && row.xact_start !== null && row.wait_event_type === 'Lock' && row.wait_event === 'advisory'),
+          { timeout: 5_000 },
+        ).toBe(true);
+        caller.abort();
+        const result = await settled;
+        expect(result.ok).toBe(false);
+        if (result.ok) throw new Error('expected cancel rejection');
+        expect(result.error).toBeInstanceOf(MenuUpstreamError);
+        expect(result.error).toMatchObject({ kind: 'unavailable', httpStatus: 502, code: 'upstream.unavailable' });
+        assertNoLeak(String(result.error));
+        // Prove cancellation ended the backend query and rolled back its transaction before releasing the lock.
+        await expect.poll(
+          async () => (await activity()).rows.filter((row) => row.state === 'active' || row.xact_start !== null),
+          { timeout: 5_000 },
+        ).toEqual([]);
+      } finally {
+        await holder.query('SELECT pg_advisory_unlock($1::bigint)', [cancelLockKey]).catch(() => {});
+        holder.release();
+      }
     } else {
-      expect(hit.statusCode).toBe(502);
-      expect(body.code).toBe('upstream.unavailable');
-      expect(body).not.toHaveProperty('data');
+      const hit = await query(id, 'SITE-A', ['RA1', 'RA2']);
+      const body = hit.json();
+      if (expected === 'partial-ok') {
+        expect(hit.statusCode).toBe(200);
+        expect(body.outcome).toBe('ok');
+        expect(body.data).toEqual([
+          { site: 'SITE-A', room: 'RA1', seq: 1, value: 10 },
+          { site: 'SITE-A', room: 'RA1', seq: 2, value: 20 },
+          { site: 'SITE-A', room: 'RA1', seq: 3, value: 30 },
+        ]);
+        expect(body.assessments).toEqual([
+          { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+          { kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', detail: '1', observedAt: expect.any(String) },
+        ]);
+      } else if (expected === 'timeout') {
+        expect(hit.statusCode).toBe(200);
+        expect(body).toMatchObject({ outcome: 'timeout', data: null });
+      } else {
+        expect(hit.statusCode).toBe(502);
+        expect(body.code).toBe('upstream.unavailable');
+        expect(body).not.toHaveProperty('data');
+      }
+      assertNoLeak(hit.body);
     }
     expect(logs).toEqual(expect.arrayContaining([
       expect.objectContaining({ targetId: 'tgt-1' }),
       expect.objectContaining({ targetId: 'tgt-2' }),
     ]));
-    expect(hit.body).not.toContain(outsideRoom);
-    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
-  });
+    assertNoLeak(JSON.stringify(logs));
+  }, SLOW_TEST_TIMEOUT_MS);
   it('drop-rows removes other rooms and sites from response and logs', async () => {
     const hit = await query('drop'); expect(hit.statusCode).toBe(200); expect(hit.json().data).toHaveLength(3);
     expect(hit.body + JSON.stringify(logs)).not.toContain('RB1'); expect(hit.body + JSON.stringify(logs)).not.toContain('RA2');
@@ -197,35 +261,6 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   });
   it('statement judgment timeout is a 200 timeout envelope', async () => {
     const hit = await query('slow'); expect(hit.statusCode).toBe(200); expect(hit.json()).toMatchObject({ outcome: 'timeout', data: null });
-  }, SLOW_TEST_TIMEOUT_MS);
-  it('strict single-target batch timeout after an outside-Scope row answers 200 timeout without leaking it', async () => {
-    const hit = await query('batch-outside-timeout-strict', 'SITE-A', ['RA1']);
-    expect(hit.statusCode).toBe(200);
-    expect(hit.json()).toMatchObject({ outcome: 'timeout', data: null });
-    expect(logs).toEqual([expect.objectContaining({ targetId: 'tgt-1' })]);
-    expect(hit.body).not.toContain(outsideRoom);
-    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
-  }, SLOW_TEST_TIMEOUT_MS);
-  it('coverage batch timeout after an outside-Scope row returns the healthy target with confirmed coverage', async () => {
-    const hit = await query('batch-outside-timeout-coverage', 'SITE-A', ['RA1', 'RA2']);
-    const body = hit.json();
-    expect(hit.statusCode).toBe(200);
-    expect(body.outcome).toBe('ok');
-    expect(body.data).toEqual([
-      { site: 'SITE-A', room: 'RA1', seq: 1, value: 10 },
-      { site: 'SITE-A', room: 'RA1', seq: 2, value: 20 },
-      { site: 'SITE-A', room: 'RA1', seq: 3, value: 30 },
-    ]);
-    expect(body.assessments).toEqual([
-      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
-      { kind: 'coverage', state: 'confirmed', statusSource: 'upstream-routing', detail: '1', observedAt: expect.any(String) },
-    ]);
-    expect(logs).toEqual(expect.arrayContaining([
-      expect.objectContaining({ targetId: 'tgt-1' }),
-      expect.objectContaining({ targetId: 'tgt-2' }),
-    ]));
-    expect(hit.body).not.toContain(outsideRoom);
-    expect(JSON.stringify(logs)).not.toContain(outsideRoom);
   }, SLOW_TEST_TIMEOUT_MS);
   it('SELECT-only table grant refuses the writing statement and rows remain', async () => {
     const table = sources[0]?.table;
