@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { flushSync } from 'react-dom';
@@ -108,9 +108,12 @@ function installChromeRemovalBlurShim() {
   };
 }
 
-/** The check runs two timer tasks after the last sign. */
-const flushCheck = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-const flushTask = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+// Let mutation delivery and both real timer tasks finish before asserting no change.
+const waitThroughCheck = () => act(async () => {
+  await Promise.resolve();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise(resolve => setTimeout(resolve, 0));
+});
 
 let leakCounter: ReturnType<typeof installLeakCounter>;
 let uninstallShim: (() => void) | null = null;
@@ -196,8 +199,7 @@ describe.each([
       btn.blur();
       flushSync(() => { drop?.(); });
     });
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' })));
   });
 
   it('blur() and removal in one task inside an owned overlay: frame takes focus', async () => {
@@ -222,9 +224,7 @@ describe.each([
       confirm.blur();
       flushSync(() => { closeOverlay?.(); });
     });
-    await flushCheck();
-    await flushTask();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' })));
   });
 
   it('C14b: owned overlay left on purpose, opener removed later leaves focus on BODY', async () => {
@@ -244,10 +244,9 @@ describe.each([
     popupBtn.focus();
     // Leave overlay on purpose (blur to BODY)
     act(() => { popupBtn.blur(); });
-    await flushCheck();
+    await waitThroughCheck();
     act(() => { dropOpener?.(); });
-    await flushCheck();
-    await flushTask();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -271,12 +270,10 @@ describe.each([
 
     // Overlay closes without returning focus while opener is still connected
     act(() => { closeOverlay?.(); });
-    await flushCheck();
-    await flushTask();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' })));
 
     act(() => { dropOpener?.(); });
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
   });
 
@@ -298,9 +295,8 @@ describe.each([
     const beforeRenders = frameRenders;
     screen.getByRole('button', { name: '항목 0' }).focus();
     act(() => { bump?.(); });
-    await flushCheck();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '고정 프레임' })));
     expect(frameRenders).toBe(beforeRenders);
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '고정 프레임' }));
   });
 
   it('branch swapped inside the frame: frame takes focus without hooks on the leaving part', async () => {
@@ -311,8 +307,7 @@ describe.each([
     const { rerender } = render(<Scene branch="a" />);
     screen.getByRole('button', { name: 'A' }).focus();
     rerender(<Scene branch="b" />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '분기 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '분기 프레임' })));
   });
 
   it('inner frame and control leave together: next outer frame takes focus', async () => {
@@ -327,8 +322,7 @@ describe.each([
     const { rerender } = render(<Scene showInner />);
     screen.getByRole('button', { name: '안쪽 버튼' }).focus();
     rerender(<Scene showInner={false} />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' })));
   });
 
   it('C15a: nested frame removed by child-only update, and again after inner frame itself had focus', async () => {
@@ -354,14 +348,12 @@ describe.each([
 
     // First: control leaves -> inner frame itself takes focus
     act(() => { dropControl?.(); });
-    await flushCheck();
     const inner = screen.getByRole('region', { name: '안쪽 프레임' });
-    expect(document.activeElement).toBe(inner);
+    await waitFor(() => expect(document.activeElement).toBe(inner));
 
     // Second: inner frame itself is removed by a child-only update -> outer frame takes focus
     act(() => { dropInner?.(); });
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' })));
   });
 
   it('target leaves in the same commit: target is read after commit and falls back to frame', async () => {
@@ -376,8 +368,7 @@ describe.each([
     const { rerender } = render(<Scene alive />);
     screen.getByRole('button', { name: '사라질 버튼' }).focus();
     rerender(<Scene alive={false} />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '대상 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '대상 프레임' })));
   });
 
   it('layout effect names another target: explicit target wins over the frame', async () => {
@@ -394,8 +385,7 @@ describe.each([
     const { rerender } = render(<Scene swapped={false} />);
     screen.getByRole('button', { name: '이전' }).focus();
     rerender(<Scene swapped />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '명시적 대상' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '명시적 대상' })));
   });
 
   it('focus moved by user to outside, then old control leaves: never takes back focus', async () => {
@@ -411,7 +401,7 @@ describe.each([
     const outside = screen.getByRole('button', { name: '바깥' });
     outside.focus();
     rerender(<Scene alive={false} />);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(outside);
   });
 
@@ -433,14 +423,19 @@ describe.each([
     render(<Scene />);
     const leaving = screen.getByRole('button', { name: '임시' });
     const next = screen.getByRole('button', { name: '다음' });
+    const frame = screen.getByRole('region', { name: '프레임' });
     leaving.focus();
+    const taken = vi.spyOn(frame, 'focus');
     const between = vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body);
     await act(async () => {
       leaving.dispatchEvent(new FocusEvent('blur', { relatedTarget: next }));
       await Promise.resolve();
     });
     between.mockRestore();
-    expect(document.activeElement).not.toBe(screen.getByRole('region', { name: '프레임' }));
+    next.focus();
+    await waitThroughCheck();
+    expect(next).toHaveFocus();
+    expect(taken).not.toHaveBeenCalled();
   });
 
   it('press outside, blur removes the control: a click is a choice (BODY)', async () => {
@@ -458,7 +453,7 @@ describe.each([
     fireEvent.pointerDown(screen.getByTestId('empty'));
     fireEvent.blur(btn, { relatedTarget: null });
     fireEvent.pointerUp(screen.getByTestId('empty'));
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -489,9 +484,7 @@ describe.each([
 
     // Case 1: opener stays
     fireEvent.click(closeBtn);
-    await flushCheck();
-    await flushTask();
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
 
     // Case 2: open again, then close AND remove opener in one commit
     fireEvent.click(opener);
@@ -501,9 +494,7 @@ describe.each([
       dropOpener?.();
       fireEvent.click(closeBtn2);
     });
-    await flushCheck();
-    await flushTask();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '대화상자 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '대화상자 프레임' })));
   });
 
   it('C10: foreign portal takes focus, then it and the old control go in one task -> BODY', async () => {
@@ -524,8 +515,7 @@ describe.each([
     expect(document.activeElement).toBe(foreign);
 
     act(() => { dropBoth?.(); });
-    await flushCheck();
-    await flushTask();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -554,11 +544,11 @@ describe.each([
     btn.focus();
     rerender(<Scene disabled />);
     modelDisabledBlur(btn);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene disabled={false} />);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -572,12 +562,11 @@ describe.each([
     btn.focus();
     rerender(<Scene phase="disabled" />);
     modelDisabledBlur(btn);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene phase="gone" />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' })));
   });
 
   it('C14c: native disabled, press on empty space in between, then removed -> BODY', async () => {
@@ -593,13 +582,13 @@ describe.each([
     btn.focus();
     rerender(<Scene phase="disabled" />);
     modelDisabledBlur(btn);
-    await flushCheck();
+    await waitThroughCheck();
 
     fireEvent.pointerDown(screen.getByTestId('empty'));
     fireEvent.pointerUp(screen.getByTestId('empty'));
 
     rerender(<Scene phase="gone" />);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -616,8 +605,7 @@ describe.each([
     expect(document.activeElement).toBe(btn);
 
     rerender(<Scene alive={false} />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' })));
   });
 
   it('probe 5: focus moves into an iframe (no focusin) and old control leaves -> activeElement check protects iframe', async () => {
@@ -640,7 +628,7 @@ describe.each([
       return inIframe ? iframe : real;
     });
     rerender(<Scene alive={false} />);
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(iframe);
     spy.mockRestore();
   });
@@ -653,8 +641,7 @@ describe.each([
     const { rerender } = render(<StrictMode><Scene mounted alive /></StrictMode>);
     screen.getByRole('button', { name: '버튼' }).focus();
     rerender(<StrictMode><Scene mounted alive={false} /></StrictMode>);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '엄격 프레임' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '엄격 프레임' })));
     rerender(<StrictMode><Scene mounted={false} alive={false} /></StrictMode>);
     expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
   });
@@ -720,10 +707,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     expect(panel.isConnected).toBe(true);
     expect(panel.closest('[hidden]')).not.toBeNull();
     modelHiddenBlur(panel, delivery);
-    await flushCheck();
-
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
-    await flushTask();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' })));
   });
 
   it('2. hidden while suspended: nothing while suspended; resumes to control when usable, or target when still hidden', async () => {
@@ -742,12 +726,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnA.focus();
     viewA.rerender(<Scene suspended hidden />);
     modelHiddenBlur(btnA, 'native');
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
 
     viewA.rerender(<Scene suspended={false} hidden={false} />);
-    await flushCheck();
-    expect(document.activeElement).toBe(btnA);
+    await waitFor(() => expect(document.activeElement).toBe(btnA));
     viewA.unmount();
 
     // Case B: suspension ends with control still hidden -> target gets focus
@@ -756,13 +739,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnB.focus();
     viewB.rerender(<Scene suspended hidden />);
     modelHiddenBlur(btnB, 'native');
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
 
     viewB.rerender(<Scene suspended={false} hidden />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
-    await flushTask();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' })));
   });
 
   it('3. whole frame hidden: no focus move and no leak; outer visible frame takes focus', async () => {
@@ -776,7 +757,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnA.focus();
     single.rerender(<Single hidden />);
     modelHiddenBlur(btnA, 'native');
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
     single.unmount();
     expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
@@ -794,9 +775,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnB.focus();
     nested.rerender(<Nested innerHidden />);
     modelHiddenBlur(btnB, 'native');
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
-    await flushTask();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' })));
   });
 
   it('4. hidden while the person pressed or tabbed elsewhere: focus is not taken back', async () => {
@@ -821,7 +800,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     viewA.rerender(<Scene hidden />);
     modelHiddenBlur(btnA, 'native');
     fireEvent.pointerUp(screen.getByTestId('empty'));
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
     viewA.unmount();
 
@@ -835,7 +814,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
       btnB.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: outside }));
       outside.focus();
     });
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(outside);
   });
 
@@ -858,12 +837,10 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
 
     rerender(<Scene phase="off" />);
     modelHiddenBlur(btn, 'both');
-    await flushCheck();
+    await waitThroughCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene phase="gone" />);
-    await flushCheck();
-    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
-    await flushTask();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' })));
   });
 });

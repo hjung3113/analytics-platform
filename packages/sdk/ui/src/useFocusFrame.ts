@@ -12,7 +12,7 @@ export interface FocusFrameOptions {
   name: string | { labelledBy: string };
   /** Default 'region'. */
   role?: 'region' | 'group' | 'tabpanel' | 'dialog';
-  /** Read when the control has gone. Default: the frame itself. */
+  /** Read when the control has gone, is hidden, or a focus move failed. Default: the frame itself. */
   target?: () => HTMLElement | null | undefined;
   /** The frame's content is concealed for now. A loss waits until this ends. */
   suspended?: boolean;
@@ -47,8 +47,10 @@ class FocusTracker {
   private readonly observer = new MutationObserver(() => {
     const control = this.claim?.control;
     if (!control) return;
+    // The previous path reached the document. Only a new removal can restart a pending check.
+    const removed = this.watched.at(-1) === this.doc && !control.isConnected;
     this.watch();
-    if (!control.isConnected || this.doc.activeElement !== control) this.schedule();
+    if (removed || (this.timer === undefined && this.doc.activeElement !== control)) this.schedule();
   });
 
   constructor(private readonly doc: Document) {}
@@ -76,6 +78,7 @@ class FocusTracker {
 
   /** React's path shows the frames that own a portal, which the document does not. Capture runs outer to inner. */
   adopt(frame: Frame, control: HTMLElement) {
+    if (this.doc.activeElement !== control) return;
     if (this.claim?.control !== control) this.claim = { control, chain: [] };
     const { chain } = this.claim;
     if (!chain.includes(frame)) chain.splice(chain.filter(({ element }) => element?.contains(control)).length, 0, frame);
@@ -100,7 +103,13 @@ class FocusTracker {
   }
 
   owns(element: HTMLElement) {
-    return !!this.claim && !this.claim.left && this.claim.chain.some(frame => frame.element === element);
+    const active = this.doc.activeElement;
+    const { claim } = this;
+    if (!active) return false;
+    if (active === this.doc.body && claim?.left) return false;
+    if (active !== this.doc.body && element.contains(active)) return true;
+    return !!claim && (active === this.doc.body || active === claim.control)
+      && claim.chain.some(frame => frame.element === element);
   }
 
   /** Focus is on `control`: start or keep its claim, or end the former one when no frame holds it. */
@@ -160,14 +169,18 @@ class FocusTracker {
     this.watch();
   }
 
-  /** The control can only leave the page when it or an ancestor is taken from its parent. */
+  /** Watch removal from the parent path and visibility attributes on the control and its ancestors. */
   private watch() {
-    const parents: Node[] = [];
-    for (let node = this.claim?.control.parentNode; node; node = node.parentNode) parents.push(node);
-    if (parents.length === this.watched.length && parents.every((node, index) => node === this.watched[index])) return;
-    this.watched = parents;
+    const control = this.claim?.control;
+    // Include the control in the comparison: siblings share their ancestor path.
+    const path: Node[] = [];
+    for (let node: Node | null | undefined = control; node; node = node.parentNode) path.push(node);
+    if (path.length === this.watched.length && path.every((node, index) => node === this.watched[index])) return;
+    this.watched = path;
     this.observer.disconnect();
-    for (const node of parents) this.observer.observe(node, { childList: true });
+    for (const node of path) {
+      this.observer.observe(node, { childList: node !== control, attributeFilter: ['inert', 'hidden'] });
+    }
   }
 
   private listen(method: 'addEventListener' | 'removeEventListener') {
@@ -211,7 +224,8 @@ export function focusFrameOwnsFocus(frame: HTMLElement | null): boolean {
  * Declares an element that stays on screen as the owner of focus that would otherwise fall to `BODY`
  * when a focused descendant leaves the document or is no longer shown (06 §26). Spread the result on that element.
  *
- * The frame acts two tasks after the loss, and only if focus is still on `BODY`: a layout effect, a focus handler or a closing overlay goes first.
+ * The frame acts two tasks after the last sign of a loss, and only if focus is still on `BODY`: a layout effect, a focus handler or a closing overlay goes first.
+ * The frame leaves focus on `BODY` when it ends there after an outside press or an empty-area press that closes an owned nonmodal overlay without returning focus.
  * A disabled control that stays in place is not lost until it leaves. One document per frame: a portal into another document is not followed.
  */
 export function useFocusFrame<T extends HTMLElement>(options: FocusFrameOptions) {

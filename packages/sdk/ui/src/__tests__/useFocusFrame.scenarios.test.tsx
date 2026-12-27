@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -107,6 +107,29 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     view.rerender(scene(2));
     await settle();
     expect(active()).toBe(frameOf('바깥 프레임'));
+  });
+
+  it('C11: a portal capture that forwards focus outside cannot reclaim it after removal', async () => {
+    const scene = (shown: boolean) => <>
+      <div onFocusCapture={event => {
+        if (event.target === byName('떠 있는 것')) byName('바깥').focus();
+      }}>
+        <Frame label="패널">
+          {shown && createPortal(<button type="button">떠 있는 것</button>, document.body)}
+        </Frame>
+      </div>
+      {shown && <button type="button">바깥</button>}
+    </>;
+    const view = render(scene(true));
+    const frame = frameOf('패널');
+    byName('떠 있는 것').focus();
+    expect(active()).toBe(byName('바깥'));
+    expect.soft(focusFrameOwnsFocus(frame)).toBe(false);
+    view.rerender(scene(false));
+    // Leave time for an erroneous recovery after both controls leave.
+    await settle();
+    expect(active()).toBe(document.body);
+    expect(trail).not.toContain(frame);
   });
 
   function Stack({ outer, inner, onOuter, onInner }: { outer: boolean; inner: boolean; onOuter: (open: boolean) => void; onInner: (open: boolean) => void }) {
@@ -426,6 +449,44 @@ describe('useFocusFrame: one check after a loss (#4819)', () => {
     act(() => { nativeBlur(control, null); });
     await settle();
     expect(active()).toBe(frameOf('패널'));
+  });
+
+  it.each(['short', 'long'])('C12: attribute changes alone end a %s inert hold', async duration => {
+    render(<Frame label="패널"><div><button type="button">남는 것</button></div></Frame>);
+    const control = byName('남는 것');
+    const wrapper = control.parentElement!;
+    control.focus();
+    wrapper.setAttribute('inert', '');
+    act(() => { nativeBlur(control, null); });
+    if (duration === 'long') {
+      // The control must stay unfocused through a completed check while inert.
+      await settle();
+      expect(active()).toBe(document.body);
+    }
+    wrapper.removeAttribute('inert');
+    await waitFor(() => expect(control).toHaveFocus());
+    expect(trail).not.toContain(frameOf('패널'));
+  });
+
+  it('C13: a hidden control hands over focus while sibling replacements continue', async () => {
+    render(<Frame label="패널"><button type="button">접힘</button><p>행</p></Frame>);
+    const control = byName('접힘');
+    const frame = frameOf('패널');
+    let sibling = screen.getByText('행');
+    control.focus();
+    control.hidden = true;
+    act(() => { nativeBlur(control, null); });
+    expect(active()).toBe(document.body);
+
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise<void>(resolve => setTimeout(() => {
+        const replacement = sibling.cloneNode() as HTMLElement;
+        sibling.replaceWith(replacement);
+        sibling = replacement;
+        resolve();
+      }, 0));
+    }
+    expect(frame).toHaveFocus();
   });
 
   it('C10: row churn beside the control does not subscribe again', async () => {

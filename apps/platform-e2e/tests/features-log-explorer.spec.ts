@@ -64,6 +64,26 @@ test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', (
     await expect.poll(() => main.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
   });
   test('Round에서 시작한 조사: 근거 위치를 Round로 넘기는 확인 대화상자(#1474)', async ({ page }, info) => {
+    await page.addInitScript(() => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      const handoff = { held: false, release };
+      type MenuAction = (request: { action: string }, signal?: AbortSignal) => Promise<unknown>;
+      Object.assign(window, {
+        roundHandoffReply: handoff,
+        __apE2E: { adapter: (inner: { menuAction: MenuAction }) => ({
+          ...inner,
+          menuAction: async (request: Parameters<MenuAction>[0], signal?: AbortSignal) => {
+            const reply = await inner.menuAction(request, signal);
+            if (request.action === 'logExplorer.evidenceHandoff') {
+              handoff.held = true;
+              await gate;
+            }
+            return reply;
+          },
+        }) },
+      });
+    });
     await page.goto(investigation(7));
     await page.getByRole('button', { name: 'source-b:1 상세', exact: true }).click();
     await page.getByRole('button', { name: '근거 위치 담기', exact: true }).click();
@@ -75,8 +95,28 @@ test.describe('로그 탐색 합성 Consumer (§13·§15·§16·§22, #1473)', (
     await expect(dialog.getByText('근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정')).toBeVisible();
     await expect(dialog.getByText('파일 참조 · 줄 번호 · 파일 해시만 전달 · 본문 없음')).toBeVisible();
     await dialog.getByRole('button', { name: '참조 전달', exact: true }).click();
+    await expect.poll(() => page.evaluate(() =>
+      (window as unknown as { roundHandoffReply: { held: boolean } }).roundHandoffReply.held)).toBe(true);
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('button', { name: '전달 중…' })).toBeDisabled();
+
+    const drawer = page.getByRole('complementary', { name: '상세 패널', includeHidden: true })
+      .getByRole('dialog', { includeHidden: true });
+    const focusTrace = await drawer.evaluateHandle(frame => {
+      const arrivals: boolean[] = [];
+      const record = (event: FocusEvent) => { arrivals.push(event.target === frame); };
+      document.addEventListener('focusin', record, true);
+      return { stop: () => {
+        document.removeEventListener('focusin', record, true);
+        return arrivals;
+      } };
+    });
+    await page.evaluate(() => (window as unknown as { roundHandoffReply: { release(): void } }).roundHandoffReply.release());
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByText('차수에 1개 넘김 · 이미 있던 위치 0개 · 원본 없음 0개')).toBeVisible();
     await expect(trigger).toBeFocused();
+    expect(await focusTrace.evaluate(trace => trace.stop())).not.toContain(true);
+    await focusTrace.dispose();
     await evidence(page, info, 'log-explorer-round-handoff');
   });
   // Host-only for W-1474c: worker rules prohibit browser/dev-server/E2E execution.

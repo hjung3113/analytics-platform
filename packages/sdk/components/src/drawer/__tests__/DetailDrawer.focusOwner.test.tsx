@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { House } from 'lucide-react';
@@ -38,16 +38,63 @@ const tree = (ui: ReactNode) => (
   </I18nProvider>
 );
 
+// Allow recovery to run when the assertion is that focus stays put.
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
 
 describe('DetailDrawer focus ownership at close (#4819)', () => {
-  const scene = ({ open = true, portal = true, reading = false, control = true }) => tree(<>
-    <button type="button">여는 버튼</button><button type="button">바깥</button>
-    {open && <DetailRegions reading={reading}><DetailDrawer title="상세" onClose={() => {}} focusOnOpen={false} tabs={[{ id: 'a', label: '속성', content: <>
+  const scene = ({ open = true, portal = true, reading = false, control = true, redirect = false }) => {
+    const drawer = <DetailRegions reading={reading}><DetailDrawer title="상세" onClose={() => {}} focusOnOpen={false} tabs={[{ id: 'a', label: '속성', content: <>
       {control && <button type="button">본문</button>}
       {portal && createPortal(<button type="button">떠 있는 것</button>, document.body)}
-    </> }]} /></DetailRegions>}
-  </>);
+    </> }]} /></DetailRegions>;
+    return tree(<>
+      <button type="button">여는 버튼</button><button type="button">바깥</button>
+      {open && (redirect
+        ? <div onFocusCapture={event => {
+          if (event.target === screen.getByRole('button', { name: '떠 있는 것' })) screen.getByRole('button', { name: '바깥' }).focus();
+        }}>{drawer}</div>
+        : drawer)}
+    </>);
+  };
+
+  it('C11: forwarded portal focus does not return to the opener at close', async () => {
+    const view = render(scene({ open: false }));
+    const opener = screen.getByRole('button', { name: '여는 버튼' });
+    opener.focus();
+    view.rerender(scene({ redirect: true }));
+    await screen.findByRole('dialog');
+    act(() => { screen.getByRole('button', { name: '떠 있는 것' }).focus(); });
+    const outside = screen.getByRole('button', { name: '바깥' });
+    expect(outside).toHaveFocus();
+    const taken = vi.spyOn(opener, 'focus');
+    view.rerender(scene({ open: false }));
+    expect(taken).not.toHaveBeenCalled();
+    expect(outside).toHaveFocus();
+  });
+
+  it.each([false, true])('C15: after a prevented outside press, return focus only if it is still inside (outside=%s)', async movedOutside => {
+    const view = render(scene({ open: false }));
+    const opener = screen.getByRole('button', { name: '여는 버튼' });
+    opener.focus();
+    view.rerender(scene({ portal: false }));
+    const drawer = await screen.findByRole('dialog');
+    const control = within(drawer).getByRole('button', { name: '본문' });
+    act(() => { control.focus(); });
+    const outside = screen.getByRole('button', { name: '바깥' });
+    outside.addEventListener('pointerdown', event => event.preventDefault(), { once: true });
+    expect(fireEvent.pointerDown(outside)).toBe(false);
+    expect(control).toHaveFocus();
+    if (movedOutside) act(() => { outside.focus(); });
+    const taken = vi.spyOn(opener, 'focus');
+    view.rerender(scene({ open: false }));
+    if (movedOutside) {
+      expect(taken).not.toHaveBeenCalled();
+      expect(outside).toHaveFocus();
+    } else {
+      expect(taken).toHaveBeenCalled();
+      expect(opener).toHaveFocus();
+    }
+  });
 
   it.each([['at once', false], ['later', true]])('C1: a portal goes, the person moves outside %s, the drawer closes: focus stays outside', async (_label, wait) => {
     const view = render(scene({ open: false }));
@@ -80,8 +127,7 @@ describe('DetailDrawer focus ownership at close (#4819)', () => {
     await settle();
     expect(document.body).toHaveFocus();
     view.rerender(scene({ portal: false }));
-    await settle();
-    expect(control).toHaveFocus();
+    await waitFor(() => expect(control).toHaveFocus());
     expect(taken).not.toHaveBeenCalled();
   });
 });

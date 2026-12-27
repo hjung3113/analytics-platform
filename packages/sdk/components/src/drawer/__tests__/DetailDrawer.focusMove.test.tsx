@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -60,6 +60,12 @@ function focusIsBetweenControls() {
   return vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body);
 }
 
+// Let both real timer tasks finish so a late focus steal after arrival would be visible.
+const waitThroughCheck = () => act(async () => {
+  await new Promise(resolve => setTimeout(resolve, 0));
+  await new Promise(resolve => setTimeout(resolve, 0));
+});
+
 describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
   it('툴팁이 사라져도 Tab 순서가 이어진다', async () => {
     render(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
@@ -69,15 +75,15 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const next = within(dialog).getByRole('button', { name: '다음' });
     fireEvent.focus(trigger);
     expect(within(dialog).getByRole('tooltip')).toBeInTheDocument();
+    const taken = vi.spyOn(dialog, 'focus');
+    const between = focusIsBetweenControls();
     fireEvent.blur(trigger, { relatedTarget: next });
     expect(within(dialog).queryByRole('tooltip')).toBeNull();
 
-    const between = focusIsBetweenControls();
     await act(async () => { await Promise.resolve(); });
     between.mockRestore();
-    const taken = vi.spyOn(dialog, 'focus');
     act(() => { next.focus(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    await waitThroughCheck();
     expect(next).toHaveFocus();
     expect(taken).not.toHaveBeenCalled();
   });
@@ -89,6 +95,7 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const leaving = within(dialog).getByRole('button', { name: '임시 편집' });
     fireEvent.focus(leaving);
 
+    const taken = vi.spyOn(dialog, 'focus');
     const between = focusIsBetweenControls();
     // A bare `blur`: the browser runs the control's own listener and the observer before it sends `focusout`.
     await act(async () => {
@@ -98,9 +105,8 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     between.mockRestore();
     expect(within(dialog).queryByRole('button', { name: '임시 편집' })).toBeNull();
     const next = within(dialog).getByRole('button', { name: '다음' });
-    const taken = vi.spyOn(dialog, 'focus');
     act(() => { next.focus(); });
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    await waitThroughCheck();
     expect(next).toHaveFocus();
     expect(taken).not.toHaveBeenCalled();
   });
@@ -109,13 +115,10 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const { rerender } = render(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
       tabs={[{ id: 'a', label: '속성', content: <TooltipTrigger /> }]} />));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.focus(within(dialog).getByRole('button', { name: '목표일' }));
-    const between = focusIsBetweenControls();
+    act(() => { within(dialog).getByRole('button', { name: '목표일' }).focus(); });
     rerender(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
       tabs={[{ id: 'a', label: '속성', content: <TooltipTrigger gone /> }]} />));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-    between.mockRestore();
-    expect(dialog).toHaveFocus();
+    await waitFor(() => expect(dialog).toHaveFocus());
   });
 
   it('moves focus back into the drawer when the destination of the move can no longer hold it', async () => {
@@ -123,13 +126,14 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
       tabs={[{ id: 'a', label: '속성', content: <><TooltipTrigger /><TooltipTrigger /></> }]} />));
     const dialog = await screen.findByRole('dialog');
     const triggers = within(dialog).getAllByRole('button', { name: '목표일' });
-    fireEvent.focus(itemAt(triggers, 0));
-    fireEvent.blur(itemAt(triggers, 0), { relatedTarget: itemAt(triggers, 1) });
-    const between = focusIsBetweenControls();
+    const leaving = itemAt(triggers, 0);
+    act(() => {
+      leaving.focus();
+      leaving.blur();
+      leaving.dispatchEvent(new FocusEvent('blur', { relatedTarget: itemAt(triggers, 1) }));
+    });
     rerender(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
       tabs={[{ id: 'a', label: '속성', content: <><TooltipTrigger /><TooltipTrigger gone /></> }]} />));
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-    between.mockRestore();
-    expect(dialog).toHaveFocus();
+    await waitFor(() => expect(dialog).toHaveFocus());
   });
 });
