@@ -1,7 +1,7 @@
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../itemAt';
 import type { LaneTimelineProps } from './LaneTimeline';
-import { drawOverlays, resolveOverlays, type ResolvedOverlays, type ValidOverlay } from './laneTimelineOverlays';
+import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from './laneTimelineOverlays';
 import { densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, utcTick, type LaneModel } from './laneTimelineGeometry';
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import type { AxisRange } from './useRangeBrush';
@@ -181,9 +181,9 @@ export function createLaneRenderer(input: RendererInput) {
     return styleCache ??= createLaneStyle({ model, colors, neutral, resolve: host.color, outlineWidthsByRank: props.outlineWidthsByRank, outlineMode: props.outlineMode ?? 'strong' });
   }
   // Overlay references (lane rows, segment ids) are resolved when the overlays or the model change, not per frame.
-  let overlayCache: { overlays: readonly ValidOverlay[]; model: LaneModel; resolved: ResolvedOverlays } | null = null;
+  let overlayCache: { overlays: readonly ValidOverlay[]; model: LaneModel; resolved: ResolvedOverlays<number> } | null = null;
   function resolvedOverlays() {
-    if (!overlayCache || overlayCache.overlays !== overlays || overlayCache.model !== sourceModel) overlayCache = { overlays, model: sourceModel, resolved: resolveOverlays(overlays, sourceModel) };
+    if (!overlayCache || overlayCache.overlays !== overlays || overlayCache.model !== sourceModel) overlayCache = { overlays, model: sourceModel, resolved: resolveOverlays(overlays, sourceModel.lanes, id => sourceModel.byId.get(id)?.index) };
     return overlayCache.resolved;
   }
   const buf = new RectBuffer();
@@ -226,9 +226,16 @@ export function createLaneRenderer(input: RendererInput) {
     if (denseDrawn !== lastDenseDrawn) { lastDenseDrawn = denseDrawn; onDenseChange?.(denseDrawn); }
     return previous !== null && (previous.sourceModel !== sourceModel || previous.model.rowInset !== model.rowInset || previous.lang !== lang || previous.cache !== cache);
   }
-  function drawMarks(ctx: CanvasRenderingContext2D, { view, width, height, scroll }: TimelineFrame) {
+  /** A segment on screen, with the corners it is drawn with. */
+  function segmentBoxes(index: number, { view, width, height, scroll }: TimelineFrame): OverlayBox[] {
+    const rect = segmentRect(model, index, view, width, height, scroll);
+    if (!rect) return [];
+    return [{ ...rect, corners: drawn?.lodLanes.has(rect.laneIndex) ? undefined : laneMarkCorners(itemAt(model.cols, rect.laneIndex), rect.offset, view, rect.width, rect.height) }];
+  }
+  function drawMarks(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     if (!overlays.length) return;
-    drawOverlays(ctx, resolvedOverlays(), { model, lodLanes: drawn?.lodLanes ?? emptyLod, annotationInset: props.separateRows ? model.rowInset : 0, view, width, height, scroll, resolve: host.color, font: canvasFont(getComputedStyle(root)) });
+    const inset = (props.separateRows ? model.rowInset : 0) ?? 0;
+    drawOverlays(ctx, resolvedOverlays(), { ...frame, row: { height: ROW_HEIGHT, inset }, boxes: index => segmentBoxes(index, frame), resolve: host.color, font: canvasFont(getComputedStyle(root)) });
   }
   function drawSelection(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const item = selectedId ? model.byId.get(selectedId) : undefined;
@@ -259,6 +266,7 @@ export function createLaneRenderer(input: RendererInput) {
     host.reveal(item.laneIndex * ROW_HEIGHT, ROW_HEIGHT, item.segment.start + (item.segment.end - item.segment.start) / 2);
   }
   const host = createTimelineHost(input, {
+    gutter: GUTTER,
     domain: () => model.domain, contentHeight: () => model.lanes.length * ROW_HEIGHT, boxHeight: () => props.height,
     tickSpacing: () => props.tickSpacing, formatTick: time => props.formatTick?.(time),
     restyle: () => { styleCache = null; },

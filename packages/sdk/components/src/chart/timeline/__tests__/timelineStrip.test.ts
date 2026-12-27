@@ -1,0 +1,83 @@
+import { describe, expect, it } from 'vitest';
+import { barAt, barBox, drawStrip, type StripFrame } from '../timelineStrip';
+import { layoutTimeline } from '../timelineLayout';
+import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
+
+type Bar = [id: string, start: number, end: number, color?: number, row?: number];
+/** One chunk of 100 units drawn over 100 px, two rows. */
+function timeline(...bars: Bar[]) {
+  const chunk: TimelineChunk = { key: 'k', from: 0, to: 100, carried: 0, start: Float64Array.from(bars, b => b[1]), end: Float64Array.from(bars, b => b[2]), barId: i => bars[i]![0] };
+  const layout = layoutTimeline({ revision: 'r', domain: [0, 100], chunks: [chunk] }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements: new Map([['k', { row: Uint16Array.from(bars, b => b[4] ?? 0) }]]) });
+  const paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.from(bars, b => b[3] ?? 0)]]) };
+  return { layout, paint };
+}
+const frame = (more: Partial<StripFrame> = {}): StripFrame => ({ view: [0, 100], width: 100, height: 48, scroll: 0, rowHeight: 24, dpr: 1, ...more });
+/** The lines of a row, top to bottom, as text: a digit is a palette number, a dot nothing. */
+function picture({ layout, paint }: ReturnType<typeof timeline>, at = frame(), row = 0) {
+  const { lines, pixels, width } = drawStrip(layout, paint, at);
+  return lines.map((line, i) => ({ ...line, text: [...pixels.subarray(i * width, (i + 1) * width)].map(v => v ? v - 1 : '.').join('') })).filter(line => line.row === row);
+}
+const idAt = ({ layout, paint }: ReturnType<typeof timeline>, x: number, y: number, at = frame()) => { const hit = barAt(layout, paint, at, x, y); return hit && hit.chunk.barId(hit.bar); };
+
+describe('bars that overlap in one row', () => {
+  const two = timeline(['long', 0, 40], ['inside', 10, 20, 1], ['alone', 60, 90]);
+  it('take a line each of the same row, and a bar that stands alone keeps the whole height', () => {
+    const [whole, upper, lower] = picture(two);
+    expect(whole?.text).toBe(`${'.'.repeat(60)}${'0'.repeat(29)}${'.'.repeat(11)}`);
+    expect(upper?.text.slice(0, 41)).toBe(`${'0'.repeat(39)}..`);
+    expect(lower?.text.slice(8, 21)).toBe(`..${'1'.repeat(9)}..`);
+    expect(upper!.top).toBe(whole!.top);
+    expect(lower!.top).toBeGreaterThanOrEqual(upper!.top + upper!.height);
+    expect(lower!.top + lower!.height).toBe(whole!.top + whole!.height);
+  });
+  it('are found at the line they are drawn on', () => {
+    expect([idAt(two, 15, 5), idAt(two, 15, 18), idAt(two, 5, 18), idAt(two, 70, 5), idAt(two, 70, 18)]).toEqual(['long', 'inside', null, 'alone', 'alone']);
+  });
+  it('take the line that is free again', () => {
+    const chain = picture(timeline(['a', 0, 40], ['b', 10, 20], ['c', 20, 50]));
+    expect(chain).toHaveLength(3);
+  });
+  it('do not count as overlapping when one ends as the next starts', () => {
+    const touching = picture(timeline(['a', 0, 20], ['b', 20, 40]));
+    expect(touching).toHaveLength(1);
+    expect(touching[0]?.text.slice(0, 41)).toBe(`${'0'.repeat(19)}.${'0'.repeat(19)}..`);
+  });
+  it('are split at 4 px a line and drawn over each other below that', () => {
+    expect(picture(two, frame({ rowHeight: 8 }))).toHaveLength(3);
+    const [only, ...rest] = picture(two, frame({ rowHeight: 7 }));
+    expect(rest).toEqual([]);
+    expect(only?.text.slice(0, 41)).toBe(`${'0'.repeat(10)}${'1'.repeat(9)}${'0'.repeat(20)}..`);
+  });
+});
+
+describe('bars that share a pixel', () => {
+  const packed = timeline(['grey', 50, 50.1], ['marked', 50.2, 50.3, 3], ['later', 50.4, 50.5]);
+  it('show the higher palette number, whatever their order', () => {
+    expect(picture(packed, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.33.');
+  });
+  it('are answered by the one whose colour is on top', () => {
+    expect(idAt(packed, 50.5, 2, frame({ rowHeight: 4 }))).toBe('marked');
+  });
+});
+
+describe('the part of the time that is shown', () => {
+  it('cuts a bar at both edges and keeps one that began long before', () => {
+    const line = picture(timeline(['long', 0, 100], ['short', 5, 6, 0, 1]), frame({ view: [40, 60] }))[0];
+    expect(line?.text).toBe('0'.repeat(100));
+  });
+  it('draws only the rows in sight', () => {
+    const { layout, paint } = timeline(['a', 0, 10], ['b', 0, 10, 0, 1]);
+    expect(drawStrip(layout, paint, frame({ scroll: 24, height: 24 })).lines.map(line => line.row)).toEqual([1]);
+  });
+  it('starts clean when a buffer is used again', () => {
+    const { layout, paint } = timeline(['a', 0, 10]);
+    expect([...drawStrip(layout, paint, frame(), new Uint8Array(400).fill(9)).pixels.subarray(10, 200)].every(v => v === 0)).toBe(true);
+  });
+  it('gives the box of a bar on the line it is drawn on, and none out of sight', () => {
+    const two = timeline(['long', 0, 40], ['inside', 10, 20]), place = { chunk: two.layout.chunks[0]!.chunk, bar: 1, row: 0 };
+    const [, , lower] = picture(two);
+    expect(barBox(two.layout, frame(), place)).toEqual({ x: 10, y: lower!.top, width: 9, height: lower!.height });
+    expect(barBox(two.layout, frame({ view: [50, 100] }), place)).toBeNull();
+    expect(barBox(two.layout, frame({ scroll: 24 }), place)).toBeNull();
+  });
+});
