@@ -322,6 +322,7 @@ describe.skipIf(!runIntegration)('VOC write responses follow the read matrix (#1
 
         const voc = route.vocOf(res.json());
         expect(Object.keys(voc).sort()).toEqual(SUMMARY_KEYS);
+        expect(voc).not.toHaveProperty('review_postponed_at');
         const parsed = vocSummaryEnvelopeSchema.parse(voc);
         expect(parsed.id).toBe(seeded.vocId);
         expect(() =>
@@ -352,8 +353,39 @@ describe.skipIf(!runIntegration)('VOC write responses follow the read matrix (#1
         expect(timeline).toContain(seeded.markers.internalBody);
         expect(timeline).toContain(seeded.markers.newBody);
         expect(JSON.stringify(voc.attachments)).toContain(seeded.markers.attachment);
+        expect(voc).toHaveProperty('review_postponed_at', null);
       },
     );
+
+    it('post-write detail carries review_postponed_at timestamp when postponed and omits it for reporter arm', async () => {
+      const seeded = await seedVoc();
+      const postponedAt = '2026-11-20T00:03:00.000Z';
+      await dbHandle.pool.query(
+        'update voc.vocs set triage_state_review_postponed_at = $1 where id = $2',
+        [postponedAt, seeded.vocId],
+      );
+      const { res } = await send('developer-full-reader', WRITE_ROUTES[0] as WriteRoute, seeded);
+      expect(res.statusCode, res.body).toBe(201);
+      const voc = (WRITE_ROUTES[0] as WriteRoute).vocOf(res.json());
+      expect(voc).toHaveProperty('review_postponed_at', postponedAt);
+
+      const reporterCookie = await loginAs(app, 'mock-dev-read-1187-reporter');
+      const replyRes = await app.inject({
+        method: 'POST',
+        url: `/vocs/${seeded.vocId}/reporter-replies`,
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${reporterCookie}`,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+          'workspace-id': WORKSPACE_ID,
+        },
+        payload: { body_rich_content: paragraphDoc('reporter reply') },
+      });
+      expect(replyRes.statusCode, replyRes.body).toBe(201);
+      expect(replyRes.json<{ voc: Record<string, unknown> }>().voc).not.toHaveProperty(
+        'review_postponed_at',
+      );
+    });
 
     it('PATCH keeps its flat VocEnvelope with title and description and no conversation', async () => {
       const seeded = await seedVoc();

@@ -1,8 +1,9 @@
 import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidates';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
-import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useHostNotice } from '../../../../lib/host/host-seam';
-import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
+import { isOlderUpdatedAt } from '../../../../lib/updated-at';
+import type { FindingSeverity, VocDetailEnvelope, VocListItem } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -15,6 +16,20 @@ import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
 import type { CallToken } from '../../hooks/useUndoableMutation';
 import type { TriageInput } from '../../lib/triage-types';
 import type { OwnerCandidate } from './OwnerPicker';
+
+function isNewerDetailBase(
+  row: VocListItem,
+  detail: VocDetailResult | undefined,
+): detail is VocDetailEnvelope & { review_postponed_at: string | null } {
+  return (
+    detail !== undefined &&
+    'title' in detail &&
+    detail.id === row.id &&
+    'review_postponed_at' in detail &&
+    detail.review_postponed_at !== undefined &&
+    isOlderUpdatedAt(row.updated_at, detail.updated_at)
+  );
+}
 
 export function useTriagePanelController({
   voc,
@@ -55,21 +70,27 @@ export function useTriagePanelController({
   onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
 }) {
   const { notify, dismiss } = useHostNotice();
+  const vocDetailQuery = useVocDetail(voc.id);
+  const detail = vocDetailQuery.data;
+  const useDetailAsBase = isNewerDetailBase(voc, detail);
+  const base: VocListItem = useDetailAsBase ? detail : voc;
+  const baseServerReviewPostponedAt = useDetailAsBase
+    ? detail.review_postponed_at
+    : serverReviewPostponedAt;
   const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
-    voc,
+    base,
     panelDrafts,
   );
   const ownerCandidatesQuery = useQuery({
-    queryKey: ['voc', voc.id, 'owner-candidates'] as const,
-    queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
+    queryKey: ['voc', base.id, 'owner-candidates'] as const,
+    queryFn: ({ signal }) => fetchVocOwnerCandidates(base.id, signal),
   });
   const actors = ownerCandidatesQuery.data?.actors;
-  const vocDetailQuery = useVocDetail(voc.id);
   // Ref for the scrollable body — used by DetailPanelSectionNav to observe anchors
   const scrollRef = React.useRef<HTMLDivElement>(null);
   React.useLayoutEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
-  }, [voc.id]);
+  }, [base.id]);
 
   // The VOC-scoped advisory list shares the mutation eligibility validator.
   const candidates: OwnerCandidate[] = React.useMemo(() => {
@@ -92,21 +113,21 @@ export function useTriagePanelController({
     return map;
   }, [candidates]);
 
-  const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery(voc.primary_managed_system_id));
+  const analyticsAreasQuery = useQuery(analyticsAreasCatalogQuery(base.primary_managed_system_id));
   const aaOptions: PickerOption[] = React.useMemo(
     () =>
       (analyticsAreasQuery.data?.items ?? [])
         .filter(
           (area) =>
-            area.managed_system_id === voc.primary_managed_system_id &&
-            (area.archived_at === null || area.id === voc.analytics_area_id),
+            area.managed_system_id === base.primary_managed_system_id &&
+            (area.archived_at === null || area.id === base.analytics_area_id),
         )
         .map((area) => ({
           id: area.id,
           label: area.archived_at === null ? area.name : `${area.name} (보관됨)`,
           archived: area.archived_at !== null,
         })),
-    [analyticsAreasQuery.data?.items, voc.analytics_area_id, voc.primary_managed_system_id],
+    [analyticsAreasQuery.data?.items, base.analytics_area_id, base.primary_managed_system_id],
   );
 
   const currentOwnerId = panelState.ownerUserId ?? panelState.ownerTeamId;
@@ -142,8 +163,8 @@ export function useTriagePanelController({
   // matrix live in useTriageCommand (issue #481). The controller keeps panel state,
   // input assembly, and the toast UI.
   const { panelLocked, isSubmitting, commit, undoLast } = useTriageCommand({
-    voc,
-    serverReviewPostponedAt,
+    voc: base,
+    serverReviewPostponedAt: baseServerReviewPostponedAt,
     onConfirmSuccess: handleConfirmSuccess,
     onProcessed,
     onOptimisticRestore,
@@ -172,8 +193,8 @@ export function useTriagePanelController({
       if (panelLocked) return;
       const input: TriageInput = {
         kind,
-        vocId: voc.id,
-        ifMatch: voc.updated_at,
+        vocId: base.id,
+        ifMatch: base.updated_at,
         severity: panelState.severity,
         ownerUserId: panelState.ownerUserId,
         ownerTeamId: panelState.ownerTeamId,
@@ -183,7 +204,7 @@ export function useTriagePanelController({
       take(input);
 
       // Optimistic remove synchronously
-      onOptimisticRemove?.(voc.id, ...(onQueueOutcome ? [input] : []));
+      onOptimisticRemove?.(base.id, ...(onQueueOutcome ? [input] : []));
 
       // Fire the undoable mutation — error surfaces via mutationState+lastError.
       // REV-3 Cluster X: capture the per-call token so the toast we issue
@@ -197,7 +218,7 @@ export function useTriagePanelController({
       // The undo notice (the standalone app's UndoToast; the platform draws the action).
       // Prototype ref: screen-voc-create.jsx:699-730 → UndoToast positioning
       const message =
-        kind === 'finding' ? `${voc.display_id} Finding 만들기` : `${voc.display_id} 분류 확정됨`;
+        kind === 'finding' ? `${base.display_id} Finding 만들기` : `${base.display_id} 분류 확정됨`;
 
       const successToastId = notify({
         tone: 'success',
@@ -207,7 +228,7 @@ export function useTriagePanelController({
           // REV-3 Cluster X: pass the token so undoLast no-ops if this is
           // a stale toast (a newer mutation has since started).
           onAction: () => {
-            if (kind === 'confirm') onUndoConfirm?.(voc.id);
+            if (kind === 'confirm') onUndoConfirm?.(base.id);
             undoLastRef.current(callToken);
             dismiss(successToastId);
           },
@@ -215,24 +236,24 @@ export function useTriagePanelController({
         variant: 'undo',
       });
       liveNoticeRef.current = successToastId;
-      liveNoticeVocIdRef.current = voc.id;
+      liveNoticeVocIdRef.current = base.id;
 
       onAct?.(kind, {
-        vocId: voc.id,
-        managedSystemId: voc.primary_managed_system_id,
+        vocId: base.id,
+        managedSystemId: base.primary_managed_system_id,
         analyticsAreaId: panelState.analyticsAreaId,
-        title: voc.title,
-        severity: (panelState.severity ?? voc.severity ?? 'medium') as FindingSeverity,
+        title: base.title,
+        severity: (panelState.severity ?? base.severity ?? 'medium') as FindingSeverity,
       });
     },
     [
       panelLocked,
-      voc.id,
-      voc.display_id,
-      voc.updated_at,
-      voc.primary_managed_system_id,
-      voc.title,
-      voc.severity,
+      base.id,
+      base.display_id,
+      base.updated_at,
+      base.primary_managed_system_id,
+      base.title,
+      base.severity,
       panelState,
       take,
       onOptimisticRemove,
@@ -247,17 +268,17 @@ export function useTriagePanelController({
   );
 
   const handleSkip = React.useCallback(() => {
-    if (panelLocked || voc.triage_state !== 'untriaged' || voc.review_postponed_at != null) return;
+    if (panelLocked || base.triage_state !== 'untriaged' || base.review_postponed_at != null) return;
     const input: TriageInput = {
       kind: 'skip',
-      vocId: voc.id,
-      ifMatch: voc.updated_at,
+      vocId: base.id,
+      ifMatch: base.updated_at,
     };
 
     take(input);
 
     // The active tab determines whether postponing removes or marks the row.
-    (onOptimisticPostpone ?? onOptimisticRemove)?.(voc.id, ...(onQueueOutcome ? [input] : []));
+    (onOptimisticPostpone ?? onOptimisticRemove)?.(base.id, ...(onQueueOutcome ? [input] : []));
 
     // REV-3 Cluster X: capture per-call token and bind the toast's undo to it.
     supersedeNotice();
@@ -265,7 +286,7 @@ export function useTriagePanelController({
       dismiss(successToastId);
     });
 
-    const message = `${voc.display_id} 보류 처리됨`;
+    const message = `${base.display_id} 보류 처리됨`;
     const successToastId = notify({
       tone: 'success',
       message,
@@ -279,20 +300,20 @@ export function useTriagePanelController({
       variant: 'undo',
     });
     liveNoticeRef.current = successToastId;
-    liveNoticeVocIdRef.current = voc.id;
+    liveNoticeVocIdRef.current = base.id;
 
     onAct?.('skip');
   }, [
     panelLocked,
-    voc.id,
-    voc.display_id,
-    voc.updated_at,
+    base.id,
+    base.display_id,
+    base.updated_at,
     take,
     onOptimisticRemove,
     onOptimisticPostpone,
     onQueueOutcome,
-    voc.triage_state,
-    voc.review_postponed_at,
+    base.triage_state,
+    base.review_postponed_at,
     onAct,
     commit,
     notify,
@@ -301,6 +322,7 @@ export function useTriagePanelController({
   ]);
 
   return {
+    base,
     panelState,
     baseline,
     dispatch,

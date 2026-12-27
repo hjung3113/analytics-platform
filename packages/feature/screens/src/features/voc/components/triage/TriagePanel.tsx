@@ -127,6 +127,7 @@ export function TriagePanel({
   onMutationFailure,
 }: TriagePanelProps): React.ReactElement {
   const {
+    base,
     panelState,
     baseline,
     dispatch,
@@ -181,25 +182,25 @@ export function TriagePanel({
     <div className="flex flex-col h-full bg-surface-detail border-l border-border-subtle overflow-hidden">
       {/* Panel header */}
       <div className="flex items-center justify-between h-toolbar px-5 border-b border-border-subtle shrink-0">
-        <span className="font-mono text-xs text-text-muted tabular-nums">{voc.display_id}</span>
+        <span className="font-mono text-xs text-text-muted tabular-nums">{base.display_id}</span>
         <div className="flex items-center gap-1">
-          <VocHeaderActions vocId={voc.id} displayId={voc.display_id} />
+          <VocHeaderActions vocId={base.id} displayId={base.display_id} />
           <DetailPanelFullscreenToggle />
         </div>
       </div>
 
       {/* Section nav — grouped per FO ADR-0051; no shared nav behavior changes. */}
-      <DetailPanelSectionNav key={voc.id} sections={triageSections} scrollRef={scrollRef} />
+      <DetailPanelSectionNav key={base.id} sections={triageSections} scrollRef={scrollRef} />
 
       {/* Scrollable body — V1b document rhythm (no dividers, typographic-only hierarchy) */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto pt-7 pr-6 pb-8 pl-6">
         {/* FO ADR-0051 intentionally groups the real description into Overview. */}
         <div className="mb-8" data-anchor="overview">
-          <PanelTitleBlock title={voc.title} titleTabIndex={-1} inset="none" className="mb-2" />
+          <PanelTitleBlock title={base.title} titleTabIndex={-1} inset="none" className="mb-2" />
           <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
-            <ReporterStatusBadge status={voc.reporter_facing_status} />
+            <ReporterStatusBadge status={base.reporter_facing_status} />
             <span aria-hidden="true">·</span>
-            <span><FeatureTimestamp at={voc.created_at} notation="summary" /></span>
+            <span><FeatureTimestamp at={base.created_at} notation="summary" /></span>
           </div>
           <div data-testid="triage-description-region">
             {vocDetailQuery.isLoading && !vocDetailQuery.data ? (
@@ -287,7 +288,7 @@ export function TriagePanel({
         </div>
 
         {/* Semantic recommendations remain separate from the same-MS peer count. */}
-        <ClusterSectionReadOnly vocId={voc.id} similarCount={voc.similar_count ?? 0} />
+        <ClusterSectionReadOnly vocId={base.id} similarCount={base.similar_count ?? 0} />
 
         {/* Compact changed-fields summary */}
         <div className="mb-0" data-anchor="summary">
@@ -299,8 +300,8 @@ export function TriagePanel({
             actorsPending={actorsPending}
             baselineAnalyticsAreaName={baselineAreaName}
             analyticsAreaName={stagedAreaName}
-            currentReporterStatus={voc.reporter_facing_status}
-            triageState={voc.triage_state}
+            currentReporterStatus={base.reporter_facing_status}
+            triageState={base.triage_state}
           />
         </div>
       </div>
@@ -308,13 +309,13 @@ export function TriagePanel({
       {/* Panel footer */}
       <TriageActions
         skipDisabledReason={
-          voc.triage_state !== 'untriaged'
+          base.triage_state !== 'untriaged'
             ? VOC_POSTPONE_INVALID_STATE_LABEL
-            : voc.review_postponed_at != null
+            : base.review_postponed_at != null
               ? VOC_ALREADY_POSTPONED_LABEL
               : undefined
         }
-        canConfirm={(dirty || voc.triage_state !== 'triaged') && !panelLocked}
+        canConfirm={(dirty || base.triage_state !== 'triaged') && !panelLocked}
         submitting={isSubmitting}
         onConfirm={() => {
           handleConfirmOrFinding('confirm');
