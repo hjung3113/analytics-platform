@@ -510,6 +510,11 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
     onClickCapture={event => {
+      const tab = tabOf(event.target, container.current)
+        ?? (event.target instanceof Element
+          ? tabOf(event.target.closest('[role="tablist"]')?.querySelector('[role="tab"][aria-selected="true"]') ?? null, container.current)
+          : null);
+      if (tab) revealDockGroup(tab);
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;
       if (pointerType === 'touch' || pointerType === 'pen') movableDockTab(event.target, container.current)?.focus({ preventScroll: true });

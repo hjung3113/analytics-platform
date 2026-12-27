@@ -275,7 +275,8 @@ export default function DockEngine(props: DockEngineProps) {
         if (!ownsDockFocus(event.target, containerRef.current)) return;
         const group = event.target.closest<HTMLElement>('[data-dock-group]');
         setFocusedGroup(group?.dataset.dockGroup);
-        if (group) revealDockGroup(group, { recovery: isRecoveryFocus() });
+        // A pressed control stays under the pointer; only visible (keyboard) focus reveals on focusin.
+        if (group && event.target.matches(':focus-visible')) revealDockGroup(group, { recovery: isRecoveryFocus() });
       }}
       onBlur={event => {
         if (ownsDockFocus(event.relatedTarget, containerRef.current)) return;

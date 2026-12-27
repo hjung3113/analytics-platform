@@ -5,6 +5,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, useDockChartSlot } from './DockChartHead';
+import { revealDockGroup } from '../visibleArea';
 import type { DockEngineProps } from './DockEngine';
 import { watchGripFit } from './gripFit';
 import type { DrawnGroup } from './layoutGeometry';
@@ -182,6 +183,7 @@ function TabOverflow({ group, title, activate, tabs }: {
         if (!(tab instanceof HTMLElement)) return;
         event.preventDefault();
         tab.focus({ preventScroll: true });
+        revealDockGroup(tab);
       }}>
         {group.panels.map(id => <DropdownMenuItem key={id} onSelect={() => { selected.current = id; activate(id); }}>{title(id)}</DropdownMenuItem>)}
       </DropdownMenuContent>

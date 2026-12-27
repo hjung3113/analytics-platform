@@ -256,4 +256,47 @@ describe('revealDockGroup horizontal reveal', () => {
 
     scroller.remove();
   });
+
+  it('reveals on keyboard focus (:focus-visible) and tab click, but not on pointer focus', async () => {
+    const layout = row([50, 50], group(['a']), group(['b']));
+    const { container } = mountDock({ layout, ids: ['a', 'b'], props: { minPanelSize: { width: 220, height: 150 } } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+
+    const scroller = container.querySelector<HTMLElement>('[data-dock-split][data-dock-scrolls]')!;
+    const lastGroup = scroller.querySelectorAll<HTMLElement>('[data-dock-group]')[1]!;
+    const lastTab = lastGroup.querySelector<HTMLElement>('[role="tab"]')!;
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, value: 306 });
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, value: 448 });
+    Object.defineProperty(scroller, 'clientLeft', { configurable: true, value: 0 });
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+      left: 0, right: 306, top: 0, bottom: 400, width: 306, height: 400, x: 0, y: 0, toJSON: () => ({}),
+    });
+    vi.spyOn(lastGroup, 'getBoundingClientRect').mockReturnValue({
+      left: 228, right: 448, top: 0, bottom: 400, width: 220, height: 400, x: 228, y: 0, toJSON: () => ({}),
+    });
+
+    // Pointer focus (:focus-visible = false) must not move scrollLeft.
+    const nativeMatches = Element.prototype.matches;
+    const matchesSpy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector: string) {
+      if (selector === ':focus-visible') return false;
+      return nativeMatches.call(this, selector);
+    });
+    scroller.scrollLeft = 0;
+    fireEvent.focus(lastTab);
+    expect(scroller.scrollLeft).toBe(0);
+
+    // Choosing a tab (click) reveals its group after release.
+    fireEvent.click(lastTab);
+    expect(scroller.scrollLeft).toBe(142);
+
+    // Keyboard focus (:focus-visible = true) reveals the group.
+    matchesSpy.mockImplementation(function (this: Element, selector: string) {
+      if (selector === ':focus-visible') return true;
+      return nativeMatches.call(this, selector);
+    });
+    scroller.scrollLeft = 0;
+    fireEvent.focus(lastTab);
+    expect(scroller.scrollLeft).toBe(142);
+  });
 });
