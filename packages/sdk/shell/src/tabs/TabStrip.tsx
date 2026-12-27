@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, CopyPlus, Plus, X } from 'lucide-react';
 import { useImperativeHandle, useLayoutEffect, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { useHostPlatformSelector } from '@ap/kernel/host';
-import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@ap/ui';
+import { Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, FocusTooltip } from '@ap/ui';
 import type { Sheet } from '../board/boardModel';
 import { useElementWidth } from '../board/layout';
 import { useTabRow } from '../board/useTabRow';
@@ -74,21 +74,23 @@ export function TabStrip({ ref, sheets, entryId, onScreen, names, marks, flash, 
         return <div key={id} role="presentation" data-tab-card data-shown={shown || undefined} data-flash={flash === id || undefined}
           onContextMenu={event => { event.preventDefault(); picked.clear(); setMenuAt({ id, x: event.clientX, y: event.clientY }); }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); closeFrom(id); } }}
-          className={cn('group/tab relative flex h-8 min-w-40 max-w-80 shrink-0 items-center rounded-md border transition-colors duration-300 motion-reduce:transition-none',
+          // A short name gives up the width it does not need before the row scrolls: 10rem wide, down to its content.
+          className={cn('group/tab relative flex h-8 w-40 min-w-max items-center rounded-md border transition-colors duration-300 motion-reduce:transition-none',
             shown ? 'border-border-subtle bg-surface-card' : 'border-transparent hover:bg-surface-row-hover', flash === id && 'bg-accent-primary-soft', dragging === id && 'opacity-50')}>
-          <button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label} title={label}
+          <FocusTooltip label={label ?? ''}><button type="button" role="tab" id={`live-tab-${id}`} data-sheet-id={id} aria-selected={shown} aria-controls="platform-main" aria-label={label}
+            onFocus={event => { if (event.currentTarget.matches(':focus-visible')) event.currentTarget.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }}
             tabIndex={id === stopId ? 0 : -1} {...dragProps(id)} onClick={() => { onShow(id); }}
-            className={cn('flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
-            {name?.parts.map(({ menu, title }, at) => {
+            className={cn('flex h-full flex-1 items-center gap-1.5 rounded-md pl-3 pr-1 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring', name && name.parts.length > 1 ? 'max-w-160' : 'max-w-104', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>
+            {name?.parts.map(({ menu, title, place, period }, at) => {
               const Icon = menu?.icon;
-              return <span key={at} className={cn('flex min-w-20 items-center gap-1.5', at > 0 && 'border-l border-border-subtle pl-1.5')}>
-                {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}<span className="truncate">{title}</span>
+              return <span key={at} className={cn('flex min-w-0 items-center gap-1.5', at > 0 && 'border-l border-border-subtle pl-1.5')}>
+                {Icon && <Icon className="size-3.5 shrink-0" aria-hidden />}<span className="min-w-10 truncate">{title}</span>
+                {[place, period].map((text, key) => text && <span key={key} className="shrink-0 whitespace-nowrap text-caption font-normal text-text-muted">{text}</span>)}
               </span>;
             })}
             {mark && <LayoutGlyph changed={mark.changed} className="size-3.5" />}
             {name?.copy && <span className="shrink-0 text-caption font-normal text-text-muted">{name.copy}</span>}
-            {name?.period && <span className="min-w-0 truncate text-caption font-normal text-text-muted">{name.period}</span>}
-          </button>
+          </button></FocusTooltip>
           {/* The keyboard closes a tab with Delete or its menu: a tab list may hold tabs only. */}
           <span aria-hidden className={cn('shrink-0 pr-2', !shown && 'opacity-0 group-hover/tab:opacity-100')}>
             <button type="button" tabIndex={-1} data-tab-close title={text.close} onClick={() => { closeFrom(id); }} className="grid size-5 place-items-center rounded-sm text-text-primary hover:bg-surface-row-hover"><X className="size-3.5" /></button>

@@ -14,10 +14,10 @@ import { tabsText } from './text';
 /** Why a change was not made, in words. `retry`: the same change may go through the next time. */
 export type LayoutRefusal = { answer: Exclude<LayoutAnswer['answer'], 'saved' | 'unchanged'>; message: string; retry: boolean };
 /**
- * A layout in the list. `about` tells two of one name apart: the `titles` of its screens, its `number` while another reads the same, and `when`, the
- * period of the first screen. A screen that the person may not open gives neither its title nor its period.
+ * A layout in the list. `about` tells two of one name apart: its screens with their places, its number while another reads the same, and the period the
+ * screens share; screens of different periods are each told with theirs. A screen that the person may not open gives neither its title nor its place or period.
  */
-export type LayoutRow = LayoutItem & { about: string; titles: string; number: string | null; when: string | null };
+export type LayoutRow = LayoutItem & { about: string };
 /** The layout of an open tab, for its card: `name` is null where the tab says it already. */
 export type LayoutMark = { name: string; changed: boolean };
 
@@ -42,15 +42,14 @@ export function useSavedLayouts({ tabs, held, shown, last, onList }: {
     const layout = layoutOfTab(held, id, board);
     return layout ? [[id, { name: layout.sheet.name, changed: layout.changed }]] : [];
   })), [held, board]);
-  const words = useMemo(() => ({ lang, tx, unknown, denied: { text: denied, canOpen } }), [lang, tx, unknown, denied, canOpen]);
+  const words = useMemo(() => ({ lang, tx, unknown, denied, canOpen }), [lang, tx, unknown, denied, canOpen]);
   const rows = useMemo(() => {
     const names = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: '' })), new Map(), words);
     // Once more with the layout's own name, for the number of two that share the name, the screens and the period.
-    const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.title ?? ''}` })), copies, words);
+    const whole = tabNames(registry, board.sheets.map(sheet => ({ ...sheet, name: `${sheet.name}\n${names.get(sheet.id)?.placed ?? ''}` })), copies, words);
     return layoutList(board, tabs, screen => hasAddress(registry, screen)).map((item): LayoutRow => {
-      const { title: titles = '', when = null } = names.get(item.id) ?? {};
-      const number = whole.get(item.id)?.twin ?? null;
-      return { ...item, titles, number, when, about: [[titles, number].filter(Boolean).join(' '), when].filter(Boolean).join(' · ') };
+      const name = names.get(item.id);
+      return { ...item, about: [[name?.placed, whole.get(item.id)?.twin].filter(Boolean).join(' '), name?.when].filter(Boolean).join(' · ') };
     });
   }, [registry, board, tabs, copies, words]);
 

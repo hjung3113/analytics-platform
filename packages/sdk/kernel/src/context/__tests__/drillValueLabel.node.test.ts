@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { DrillLevel } from '@ap/contracts';
-import { drillValueLabel } from '../drillValueLabel';
+import type { DrillLevel, Pair } from '@ap/contracts';
+import { drillPlace, drillValueLabel } from '../drillValueLabel';
 
 const level = (key: string, valueLabel: DrillLevel['valueLabel']): DrillLevel => ({ key, label: { ko: key, en: key }, valueLabel });
 
@@ -49,4 +49,23 @@ describe('drillValueLabel development warning (#2714)', () => {
     expect(drillValueLabel(level(`drillProdThrow${name}`, () => { throw new Error('x'); }), 'A', 'ko')).toEqual({ valueLabel: 'A' });
     expect(warn).not.toHaveBeenCalled();
   });
+});
+
+describe('the place a page shows (#4748)', () => {
+  const drill: Parameters<typeof drillPlace>[0] = {
+    levels: [level('type', undefined), { ...level('module', value => `${value}호`), basisKey: 'basis', bases: [{ id: 'day', label: lang => ({ ko: '일별', en: 'By day' })[lang] }] }],
+    viewKeys: ['view'],
+    viewLabel: (page, lang) => { const view = page.find(([key]) => key === 'view')?.[1]; if (view === 'bad') throw new Error('bad'); return view && { ko: '원본', en: 'Source' }[lang]; },
+  };
+  it.each<[string, typeof drill | undefined, Pair[], string[] | null]>([
+    ['the first step', drill, [], []],
+    ['a step with an empty value', drill, [['type', '']], []],
+    ['its steps, with the basis', drill, [['type', 'PM'], ['module', '1'], ['basis', 'day']], ['PM', '1호 · 일별']],
+    ['a basis the menu does not know', drill, [['type', 'PM'], ['module', '1'], ['basis', 'old']], ['PM', '1호']],
+    ['its view after the steps', drill, [['type', 'PM'], ['view', 'x']], ['PM', '원본']],
+    ['the view of the first step', drill, [['view', 'x']], ['원본']],
+    ['a view whose name throws', drill, [['type', 'PM'], ['view', 'bad']], ['PM']],
+    ['a path with a gap', drill, [['module', '1']], null],
+    ['a menu without steps', undefined, [['type', 'PM']], null],
+  ])('tells %s', (_, of, page, place) => { expect(drillPlace(of, page, 'ko')).toEqual(place); });
 });

@@ -1,0 +1,97 @@
+import { describe, expect, it } from 'vitest';
+import { House } from 'lucide-react';
+import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
+import { createRegistry } from '@ap/kernel';
+import { testSpace } from '@ap/kernel/testing';
+import { newSheet, type Sheet } from '../../board/boardModel';
+import { shortPlace, tabNames } from '../tabNames';
+
+// What a tab is called (#4748, 07-application-shell §탭 줄): the menu, then its place, its period and a number, as far as they tell it from another.
+const entry = (id: string, extra: object = {}) => ({
+  id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: `Menu ${id}` }, description: { ko: '', en: '' }, icon: House,
+  permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities({ time: 'apply' }), pageType: 'management' as const,
+  features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: ['type', 'motion', 'basis', 'module', 'view'], ...extra,
+});
+const level = (key: string, more: object = {}) => ({ key, label: { ko: key, en: key }, ...more });
+const registry = createRegistry({
+  spaces: [testSpace({ homeMenuId: 'plain' })], groups: [{ id: groupId('g'), label: { ko: '그룹', en: 'G' }, icon: House, space: spaceId('mars') }],
+  menus: [entry('plain', { primary: true }), entry('time', {
+    contextResetKeys: ['type', 'motion', 'basis', 'module'],
+    drill: {
+      levels: [level('type'), level('motion', { basisKey: 'basis', bases: [{ id: 'day', label: (lang: 'ko' | 'en') => ({ ko: '일별', en: 'By day' })[lang] }] }), level('module', { valueLabel: (value: string) => `${value}호` })],
+      viewKeys: ['view'], viewLabel: (page: readonly (readonly [string, string])[], lang: 'ko' | 'en') => page.some(([key]) => key === 'view') ? { ko: '원본', en: 'Source' }[lang] : undefined,
+    },
+  })],
+});
+const WEEK = 'from=2026-09-19T00:00:00&to=2026-09-26T00:00:00';
+const LONGER = 'from=2026-09-19T00:00:00&to=2026-09-28T00:00:00';
+const [PUMP1, VENT1] = ['type=PM&motion=Pump&module=1', 'type=PM&motion=Vent&module=1'];
+type At = [menuId: string, page?: string, period?: string];
+const tab = (id: string, ...screens: At[]): Sheet => {
+  const sheet = newSheet('', new Set());
+  return { ...sheet, id, panes: screens.map(([menuId, page = '', period = WEEK], at) => ({ ...sheet.panes[0], id: `${id}${at}`, screen: { menuId, params: {}, query: `?v=1&${period}&${page}` } })) };
+};
+const named = (sheets: Sheet[], { lang = 'ko' as 'ko' | 'en', canOpen = (_: string): boolean => true, copies = new Map<string, number>() } = {}) => {
+  const names = tabNames(registry, sheets, copies, { lang, tx: text => text[lang], unknown: '없어진 화면', canOpen });
+  return sheets.map(({ id }) => { const { parts, copy, full } = names.get(id)!; return [parts.map(part => [part.title, part.place, part.period].filter(Boolean).join(' ')).join(' | ') + (copy ? ` ${copy}` : ''), full]; });
+};
+const cards = (...args: Parameters<typeof named>) => named(...args).map(([card]) => card);
+const fulls = (...args: Parameters<typeof named>) => named(...args).map(([, full]) => full);
+const W = '2026-09-19 → 2026-09-25 (7일)';
+
+describe('the name of a tab', () => {
+  it('says the last step of a tab past the first one, also with no other tab of its menu', () => {
+    expect(named([tab('1', ['time', PUMP1]), tab('2', ['plain'])])).toEqual([['메뉴 time 1호', `메뉴 time · PM › Pump › 1호 · ${W}`], ['메뉴 plain', `메뉴 plain · ${W}`]]);
+  });
+
+  it('names the first step on the card only where it tells two tabs apart, and always in the full name', () => {
+    expect(named([tab('1', ['time'])])).toEqual([['메뉴 time', `메뉴 time · 전체 · ${W}`]]);
+    expect(cards([tab('1', ['time']), tab('2', ['time', PUMP1])])).toEqual(['메뉴 time 전체', '메뉴 time 1호']);
+    expect(cards([tab('1', ['time']), tab('2', ['time', '', LONGER])])).toEqual(['메뉴 time 09-19 → 09-25', '메뉴 time 09-19 → 09-27']);
+  });
+
+  it('adds the steps before the last one as far as they tell two places apart', () => {
+    expect(cards([tab('1', ['time', PUMP1]), tab('2', ['time', VENT1]), tab('3', ['time', 'type=PM&motion=Pump&module=2'])])).toEqual(['메뉴 time Pump › 1호', '메뉴 time Vent › 1호', '메뉴 time 2호']);
+    expect(cards([tab('1', ['time', PUMP1]), tab('2', ['time', PUMP1.replace('PM', 'TR')])])).toEqual(['메뉴 time PM › Pump › 1호', '메뉴 time TR › Pump › 1호']);
+  });
+
+  it('says the basis and the view of a step in the words of the menu', () => {
+    expect(named([tab('1', ['time', 'type=PM&motion=Pump&basis=day']), tab('2', ['time', `${PUMP1}&view=runs`])], { lang: 'en' }).map(([card, full]) => [card, full.split(' · 2026')[0]]))
+      .toEqual([['Menu time Pump · By day', 'Menu time · PM › Pump · By day'], ['Menu time Source', 'Menu time · PM › Pump › 1호 › Source']]);
+  });
+
+  it('goes from place to period to number', () => {
+    const copies = new Map<string, number>();
+    const all = [tab('1', ['time', PUMP1]), tab('2', ['time', PUMP1, LONGER]), tab('3', ['time', PUMP1]), tab('4', ['time', VENT1])];
+    expect(cards(all, { copies })).toEqual(['메뉴 time Pump › 1호 09-19 → 09-25', '메뉴 time Pump › 1호 09-19 → 09-27', '메뉴 time Pump › 1호 09-19 → 09-25 (2)', '메뉴 time Vent › 1호']);
+    expect(fulls(all, { copies })[2]).toBe(`메뉴 time · PM › Pump › 1호 (2) · ${W}`);
+    // The number stays with its tab when the first one closes.
+    expect(cards(all.slice(2, 3), { copies })).toEqual(['메뉴 time 1호 (2)']);
+  });
+
+  it('gives each of two screens its own place and period', () => {
+    const [one, two] = [tab('1', ['time', PUMP1], ['time', `${VENT1}`]), tab('2', ['time', PUMP1], ['time', VENT1, LONGER])];
+    expect(cards([one])).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호']);
+    expect(named([one, two])[1]).toEqual(['메뉴 time Pump › 1호 | 메뉴 time Vent › 1호 09-19 → 09-27', `메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 time · PM › Vent › 1호 · 2026-09-19 → 2026-09-27 (9일)`]);
+  });
+
+  it.each([['a menu without steps', 'plain', PUMP1, true], ['a path with a gap', 'time', 'type=PM&module=1', true], ['a menu the person may not open', 'time', PUMP1, false]])('tells no place of %s', (_, menuId, page, may) => {
+    const [[card, full]] = named([tab('1', [menuId, page]), tab('2', ['plain'])], { canOpen: id => may || id !== menuId });
+    expect([card, full]).toEqual([`메뉴 ${menuId}`, may ? `메뉴 ${menuId} · ${W}` : `메뉴 ${menuId}`]);
+  });
+});
+
+describe('a long place on a card', () => {
+  it('keeps what tells it from another, and marks what it left out', () => {
+    expect(shortPlace('Pump', [])).toBe('Pump');
+    const [a, b] = ['EQUIPMENT-GROUP-NORTH-LINE-01', 'EQUIPMENT-GROUP-NORTH-LINE-02'];
+    const [x, y] = ['CHAMBER-NORTH-01-EXTENDED-MEASUREMENT', 'CHAMBER-NORTH-02-EXTENDED-MEASUREMENT'];
+    for (const [one, other, kept] of [[a, b, '01'], [b, a, '02'], [x, y, '01'], [y, x, '02']]) {
+      const short = shortPlace(one, [other]);
+      expect(short).toContain(kept);
+      expect(short).toContain('…');
+      expect(short).not.toBe(shortPlace(other, [one]));
+      expect(short.length).toBeLessThanOrEqual(20);
+    }
+  });
+});

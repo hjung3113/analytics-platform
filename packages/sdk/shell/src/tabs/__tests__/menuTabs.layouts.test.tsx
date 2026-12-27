@@ -273,12 +273,12 @@ describe('the list', () => {
     write(sheet('s1', '아침', at('c', '&part=x'), at('b')));
     await two();
     await openPanel();
-    expect(rows()).toEqual([expect.stringMatching(/^아침, 메뉴 c \| 메뉴 b.*, 새 탭에서 열기$/)]);
+    expect(rows()).toEqual([expect.stringMatching(/^아침, 메뉴 c · x \| 메뉴 b.*, 새 탭에서 열기$/)]);
     await press(layoutRow(/^아침/));
     await waitFor(() => { expect(title()).toBe('메뉴 c'); });
-    expect([names(), host.pageParam('part'), main.side?.menuId]).toEqual([['메뉴 a', '메뉴 b', '*메뉴 c메뉴 b'], 'x', 'b']);
-    expect([panel(), labelOf('메뉴 c메뉴 b')]).toEqual([null, expect.stringMatching(/저장한 배치 «아침»$/)]);
-    expect(document.activeElement).toBe(card('메뉴 c메뉴 b'));
+    expect([names(), host.pageParam('part'), main.side?.menuId]).toEqual([['메뉴 a', '메뉴 b', '*메뉴 cx메뉴 b'], 'x', 'b']);
+    expect([panel(), labelOf('메뉴 cx메뉴 b')]).toEqual([null, expect.stringMatching(/저장한 배치 «아침»$/)]);
+    expect(document.activeElement).toBe(card('메뉴 cx메뉴 b'));
     await go(() => { window.history.back(); });
     expect(title()).toBe('메뉴 b');
   });
@@ -477,17 +477,16 @@ describe('the list', () => {
     expect([saved(), document.activeElement]).toEqual([['아침: a', '저녁: news'], layoutRow(/^저녁/)]);
   });
 
-  it('gives the screens and the period a line of their own, and cuts the screens before the period', async () => {
+  it('gives the screens with their places and the period a line of their own, which wraps and is not cut', async () => {
     write(sheet('s1', '아침', at('a'), at('b'), at('c')));
     await two();
     await openPanel();
     const button = layoutRow(/^아침/);
     const [first, second] = [...button.querySelectorAll('[data-line]')];
-    const [screens, period] = [...second?.children ?? []];
-    expect([first?.textContent, screens?.textContent, period?.textContent]).toEqual(['아침화면 3개 · 분석 보드에서 열기', '메뉴 a | 메뉴 b | 메뉴 c', expect.stringMatching(/^ · 2026-09-25/)]);
-    expect([screens.classList.contains('truncate'), period.classList.contains('truncate'), period.classList.contains('shrink-0')]).toEqual([true, false, true]);
+    expect([first?.textContent, second?.textContent]).toEqual(['아침화면 3개 · 분석 보드에서 열기', expect.stringMatching(/^메뉴 a \| 메뉴 b \| 메뉴 c · 전체 · 2026-09-25/)]);
+    expect(second.classList.contains('truncate')).toBe(false);
     // Both names still say it in one piece.
-    const about = `${screens.textContent}${period.textContent}`;
+    const about = second.textContent;
     expect([button.getAttribute('aria-label'), button.title]).toEqual([`아침, ${about}, 화면 3개 · 분석 보드에서 열기`, `아침\n${about}`]);
   });
 

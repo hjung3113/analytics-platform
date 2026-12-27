@@ -1,16 +1,27 @@
 import { formatExactPeriod, formatPeriod, parseQuery } from '@ap/contracts';
 import type { Lang, MenuEntry, Registry } from '@ap/kernel';
+import { drillPlace } from '@ap/kernel/host';
 import type { Sheet } from '../board/boardModel';
 import { screensOf } from './liveTabs';
 
 /**
- * `parts`: the menu of each screen, the first one first. A tab is told from another of the same menus by its `period` where the periods differ,
- * else by the number of the `copy`. `twin`: that number while another reads the same, also of the first one. `full` says both, for a list, a tooltip and an accessible name: the `title`, the number and the period written out, `when`.
+ * One screen of a tab. `place`: where in the menu it is, on the card. The last step of its path, with the ones before it as far as they tell it
+ * from another open screen of the menu; the first step is named only where that is needed. `period`: only where another tab of the same places has another.
  */
-export type TabName = { parts: readonly { menu: MenuEntry | null; title: string }[]; title: string; copy: string | null; twin: string | null; period: string | null; when: string | null; full: string };
-type Words = { lang: Lang; tx: (text: { ko: string; en: string }) => string; unknown: string; denied?: Denied };
-/** The words in place of a menu the person may not open; its period is not told either. */
-type Denied = { text: string; canOpen: (menuId: string) => boolean };
+export type TabPart = { menu: MenuEntry | null; title: string; place: string | null; period: string | null };
+/**
+ * `title`: the menus alone. Tabs of one title are told apart by place, then period, then the number of the `copy`. `twin`: that number while another
+ * reads the same, also of the first one. `placed`: the menus with their whole paths, and with their periods where the screens of the tab have different
+ * ones; `when`: the period they share. `full`: all of it, each screen with its own, for a list, a tooltip, a search and an accessible name.
+ */
+export type TabName = { parts: readonly TabPart[]; title: string; copy: string | null; twin: string | null; placed: string; when: string | null; full: string };
+type Words = {
+  lang: Lang; tx: (text: { ko: string; en: string }) => string; unknown: string;
+  /** Neither the place nor the period of a menu the person may not open is told, and `denied` stands in place of its name where given. */
+  canOpen: (menuId: string) => boolean; denied?: string;
+  /** Tabs named for a list only: a card is not told apart from them. */
+  closed?: readonly Sheet[];
+};
 
 /**
  * `id`: its two ends, which tell one period from another. `texts`: the ways to write it, the shortest first: in the words of the query bar (06 §6.3)
@@ -18,52 +29,92 @@ type Denied = { text: string; canOpen: (menuId: string) => boolean };
  * The ones with the year are in the odd places.
  */
 type Period = { id: string; texts: readonly string[] };
-/** The period of a tab's first screen. */
-function periodOf(registry: Registry, sheet: Sheet, lang: Lang, denied?: Denied): Period | null {
-  const [screen] = screensOf(sheet);
-  if (!screen || !registry.has(screen.menuId) || denied?.canOpen(screen.menuId) === false) return null;
-  const { pageKeys, repeatedPageKeys, context } = registry.menuById(screen.menuId);
-  if (context.time !== 'apply') return null;
+type Screen = { menu: MenuEntry | null; title: string; steps: readonly string[] | null; period: Period | null };
+
+const JOIN = ' › ';
+/** The most characters of a place on a card. */
+const PLACE_MAX = 20;
+const HEAD = 8;
+
+/** `text` cut to what fits a card. Of its characters the ones that differ from the closest of `others` stay; without any, its two ends do. */
+export function shortPlace(text: string, others: readonly string[]): string {
+  const chars = [...text];
+  if (chars.length <= PLACE_MAX) return text;
+  const alike = Math.max(0, ...others.map(other => { const its = [...other]; const at = chars.findIndex((char, i) => char !== its[i]); return at === -1 ? 0 : at; }));
+  const tail = PLACE_MAX - HEAD - 1;
+  if (alike < HEAD || alike >= chars.length - tail) return `${chars.slice(0, HEAD).join('')}…${chars.slice(-tail).join('')}`;
+  const from = Math.max(3, alike - 4);
+  return `${chars.slice(0, 3).join('')}…${chars.slice(from, from + PLACE_MAX - 5).join('')}…`;
+}
+
+function screenOf(registry: Registry, { menuId, query }: { menuId: string; query: string }, { lang, tx, unknown, canOpen, denied }: Words): Screen {
+  if (!registry.has(menuId)) return { menu: null, title: unknown, steps: null, period: null };
+  const menu = registry.menuById(menuId);
+  if (!canOpen(menuId)) return { menu, title: denied ?? tx(menu.label), steps: null, period: null };
+  const known = { menu, title: tx(menu.label) };
   try {
-    const { from, to } = parseQuery(screen.query, pageKeys, { repeated: repeatedPageKeys }).global;
-    if (!from || !to) return null;
+    const { page, global: { from, to } } = parseQuery(query, menu.pageKeys, { repeated: menu.repeatedPageKeys });
+    const steps = drillPlace(menu.drill, page, lang);
+    if (menu.context.time !== 'apply' || !from || !to) return { ...known, steps, period: null };
     const exact = (precision: 'minute' | 'second') => [true, false].map(short => formatExactPeriod(from, to, lang, { short, precision }));
-    return { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...exact('minute'), ...exact('second')] };
-  } catch { return null; }
+    return { ...known, steps, period: { id: `${from} ${to}`, texts: [formatPeriod(from, to, lang, { short: true }), formatPeriod(from, to, lang), ...exact('minute'), ...exact('second')] } };
+  } catch { return { ...known, steps: null, period: null }; }
+}
+
+/** The place of a screen on its card. `others`: the other places of its menu on a card. */
+function placeOf(steps: readonly string[] | null, others: readonly (readonly string[])[], first: string): string | null {
+  if (!steps) return null;
+  if (steps.length === 0) return others.length > 0 ? first : null;
+  const last = (path: readonly string[], count: number) => path.slice(-count).join(JOIN);
+  const count = steps.findIndex((_, at) => !others.some(other => last(other, at + 1) === last(steps, at + 1))) + 1 || steps.length;
+  return shortPlace(last(steps, count), others.map(other => last(other, count)));
 }
 
 /**
- * The names of `sheets`, by tab id. `copies` keeps the number each copy got, so it does not change when its twin closes or moves; the caller
- * holds it as long as the page.
+ * The names of `sheets` and of `closed`, by tab id. `copies` keeps the number each copy got, so it does not change when its twin closes or moves; the
+ * caller holds it as long as the page.
  */
-export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: Map<string, number>, { lang, tx, unknown, denied }: Words): Map<string, TabName> {
-  const read = sheets.map(sheet => {
-    const parts = screensOf(sheet).map(({ menuId }) => {
-      const menu = registry.has(menuId) ? registry.menuById(menuId) : null;
-      return { menu, title: !menu ? unknown : denied?.canOpen(menuId) === false ? denied.text : tx(menu.label) };
-    });
-    const title = sheet.name || parts.map(part => part.title).join(' | ');
-    return { sheet, parts, title, period: periodOf(registry, sheet, lang, denied) };
+export function tabNames(registry: Registry, sheets: readonly Sheet[], copies: Map<string, number>, words: Words): Map<string, TabName> {
+  const first = words.tx({ ko: '전체', en: 'All' });
+  const read = [...sheets, ...words.closed ?? []].map((sheet, at) => {
+    const screens = screensOf(sheet).map(screen => screenOf(registry, screen, words));
+    return { sheet, screens, open: at < sheets.length, title: sheet.name || screens.map(({ title }) => title).join(' | '), places: JSON.stringify(screens.map(({ steps }) => steps)), periods: JSON.stringify(screens.map(({ period }) => period?.id)) };
   });
+  const onCards = read.filter(({ open }) => open).flatMap(({ screens }) => screens);
   const names = new Map<string, TabName>();
-  for (const { sheet, parts, title, period } of read) {
-    const twins = read.filter(other => other.title === title);
-    const alike = twins.filter(other => other.period?.id === period?.id);
-    const key = `${sheet.id} ${title} ${period?.id ?? ''}`;
+  for (const { sheet, screens, title, places, periods } of read) {
+    const samePlace = read.filter(other => other.title === title && other.places === places);
+    const alike = samePlace.filter(other => other.periods === periods);
+    const keyOf = (id: string) => `${id} ${title} ${places} ${periods}`;
+    const key = keyOf(sheet.id);
     let copy = copies.get(key) ?? 1;
     if (alike.length > 1 && !copies.has(key)) {
-      const taken = new Set(alike.flatMap(other => copies.get(`${other.sheet.id} ${title} ${period?.id ?? ''}`) ?? []));
+      const taken = new Set(alike.flatMap(other => copies.get(keyOf(other.sheet.id)) ?? []));
       while (taken.has(copy)) copy += 1;
       copies.set(key, copy);
     }
     const number = copy > 1 ? `(${copy})` : null;
-    /** No other period of a twin reads the same that way. */
-    const tells = (text: string, at: number) => !twins.some(other => other.period?.id !== period?.id && other.period?.texts[at] === text);
-    const texts = period?.texts ?? [];
-    const full = texts.find((text, at) => at % 2 === 1 && tells(text, at));
+    const told = screens.map((screen, part) => {
+      const { menu, steps, period } = screen;
+      const others = onCards.flatMap(other => (other.menu === menu && other.steps && JSON.stringify(other.steps) !== JSON.stringify(steps) ? [other.steps] : []));
+      /** The shortest text of the period that no other one of the same place reads as. */
+      const tells = (from: readonly Screen[], fits: (at: number) => boolean) => period?.texts.find((text, at) => fits(at) && !from.some(other => other.period?.id !== period.id && other.period?.texts[at] === text));
+      const partOf = (tabs: typeof read) => tabs.map(other => other.screens[part]);
+      const cards = partOf(samePlace.filter(({ open }) => open));
+      return {
+        part: { menu, title: screen.title, place: placeOf(steps, others, first), period: cards.some(other => other.period?.id !== period?.id) ? tells(cards, () => true) ?? null : null },
+        placed: [screen.title, steps && (steps.join(JOIN) || first)].filter(Boolean).join(' · '),
+        when: tells(partOf(samePlace), at => at % 2 === 1),
+      };
+    });
+    // Written as far out as any of the screens needs it. One without a period, such as a list of settings, takes no part in it.
+    const whens = told.flatMap(({ when }) => when ?? []);
+    const shared = new Set(screens.flatMap(({ period }) => period?.id ?? [])).size === 1 ? whens.reduce((long, when) => (when.length > long.length ? when : long), '') || null : null;
+    const withWhen = ({ placed, when }: typeof told[number]) => [placed, when].filter(Boolean).join(' · ');
     names.set(sheet.id, {
-      parts, title, copy: number, twin: alike.length > 1 ? `(${copy})` : null, when: full ?? null, period: twins.length > alike.length ? texts.find(tells) ?? null : null,
-      full: [title, number, full && `· ${full}`].filter(Boolean).join(' '),
+      parts: told.map(({ part }) => part), title, copy: number, twin: alike.length > 1 ? `(${copy})` : null, when: shared,
+      placed: told.map(one => (shared ? one.placed : withWhen(one))).join(' | '),
+      full: told.length === 1 ? withWhen({ ...told[0], placed: [told[0].placed, number].filter(Boolean).join(' ') }) : [told.map(withWhen).join(' | '), number].filter(Boolean).join(' '),
     });
   }
   return names;

@@ -6,7 +6,7 @@ import { TREND_RANGE_OUTPUT } from '../panels';
 import { modulesForMotion } from './hierarchy';
 import { hwTimeHistorySummary } from './historySummary';
 import { checksOfPage } from './useHwTimeFilter';
-import { admittedComparisons, COMPARE_SOURCE_KEY, comparisonLabel, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
+import { admittedComparisons, COMPARE_SOURCE_KEY, comparisonLabel, DISTRIBUTION_DETACHED, DISTRIBUTION_LINK_KEY } from './workbenchAddress';
 
 type RecentScreen = Parameters<NonNullable<DrillPathProps['recentScreens']>>[0];
 
@@ -37,7 +37,6 @@ export function describeRecentScreen({ page, trail }: RecentScreen, lang: 'ko' |
     ...item(R.detail, values('focus')[0]),
   ];
   return {
-    view: values(TABLE_VIEW_KEY)[0] === TABLE_VIEW_RUNS ? HW_TIME_RUN_SOURCE_MESSAGES.source[lang] : undefined,
     selection: selection.join(' · ') || undefined,
     target: targetOf(trail.map(step => step.value), types, settled),
   };

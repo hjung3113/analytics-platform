@@ -340,6 +340,32 @@ describe('the tab strip (#4523)', () => {
     expect(names()).toEqual(['메뉴 a', '*메뉴 a(2)']);
   });
 
+  it('says the step past the first one on its card and follows a move of it, with no other tab of its menu there (#4748)', async () => {
+    await start('/mars/b?v=1');
+    await open('c');
+    const at = () => [names(), withoutPeriod(cards()[1].getAttribute('aria-label')), cards()[1].getAttribute('aria-label')!.split(' · ')[1], cards()[1].title === cards()[1].getAttribute('aria-label')];
+    expect(at()).toEqual([['메뉴 b', '*메뉴 c'], '메뉴 c', '전체', true]);
+    await act(async () => { host.setPage({ part: '1' }); });
+    expect(at()).toEqual([['메뉴 b', '*메뉴 c1'], '메뉴 c', '1', true]);
+    await click(cards()[0]);
+    expect(names()).toEqual(['*메뉴 b', '메뉴 c1']);
+  });
+
+  it('shows the full name of the card that the keyboard is on, and finds a tab by its place (#4748)', async () => {
+    await start('/mars/b?v=1');
+    await open('c');
+    await act(async () => { host.setPage({ part: 'x7' }); });
+    const full = card('메뉴 cx7').getAttribute('aria-label')!;
+    await click(card('메뉴 b'));
+    act(() => { card('메뉴 b').focus(); });
+    fireEvent.keyDown(card('메뉴 b'), { key: 'ArrowRight' });
+    expect((await screen.findByRole('tooltip')).textContent).toBe(full);
+    await click(card('메뉴 cx7').parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
+    await click(screen.getByRole('button', { name: '최근 닫은 탭' }));
+    fireEvent.change(screen.getByRole('combobox', { name: '탭 찾기' }), { target: { value: 'x7' } });
+    expect(screen.getAllByRole('option').map(one => one.textContent)).toEqual([full]);
+  });
+
   it('opens a tab from its own button for one pick only', async () => {
     await start('/mars/a?v=1');
     await open('b');
