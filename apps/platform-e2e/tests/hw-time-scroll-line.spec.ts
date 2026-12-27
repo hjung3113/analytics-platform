@@ -232,6 +232,59 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
     expect(Math.abs(settledBox.height - landingBox.height)).toBeLessThanOrEqual(2);
   });
 
+  test('drags the whole scrollbar and still resizes the last Stack row (#4753)', async ({ page }, testInfo) => {
+    test.setTimeout(60_000);
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25`);
+    await page.addStyleTag({ content: '::-webkit-scrollbar { width: 12px; height: 12px; }' });
+    const workspace = page.locator('#platform-main').getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    await page.getByRole('button', { name: '배치', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+    await expect(workspace.locator('[data-dock-rows]')).toBeVisible();
+    const equipment = workspace.getByRole('tab', { name: '설비 목록', exact: true });
+    const trendGroup = workspace.getByRole('tab', { name: 'HTM 추세', exact: true }).locator('xpath=ancestor::*[@data-dock-group][1]');
+    const trend = trendGroup.locator('.dv-content-container');
+    await expect(trend).toBeVisible();
+    // Arrange the last row through the native drop handler without auto-scrolling between the two rows.
+    await equipment.dispatchEvent('dragstart');
+    await trend.evaluate(el => {
+      const { left, top, width, height } = el.getBoundingClientRect();
+      el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: left + width / 8, clientY: top + height / 2 }));
+    });
+    const line = trendGroup.locator('xpath=ancestor::*[@data-dock-split][1]');
+    await expect(line.getByRole('tab', { name: '설비 목록', exact: true })).toBeVisible({ timeout: 5000 });
+    await page.locator('#platform-main [data-workspace-dock]').evaluate(el => { el.style.width = '306px'; });
+    await expect(line).toHaveAttribute('data-dock-scrolls', '');
+    const sash = workspace.locator('[data-dock-row-separator]').last();
+    await expect(sash).toBeVisible();
+    await sash.scrollIntoViewIfNeeded();
+    const bounds = (await line.boundingBox())!;
+    const bar = await line.evaluate((el: HTMLElement) => ({
+      height: el.offsetHeight - el.clientHeight, travel: el.scrollWidth - el.clientWidth,
+    }));
+    expect(bar.height).toBeGreaterThan(2);
+    expect(bar.travel).toBeGreaterThan(0);
+    for (const offset of [1, bar.height / 2, bar.height - 1]) {
+      await line.evaluate(el => { el.scrollLeft = 0; });
+      const y = bounds.y + bounds.height - offset;
+      await page.mouse.move(bounds.x + 20, y);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + bounds.width - 8, y, { steps: 10 });
+      await page.mouse.up();
+      await expect.poll(() => line.evaluate(el => el.scrollLeft), { timeout: 3000 }).toBe(bar.travel);
+    }
+    const handle = (await sash.boundingBox())!;
+    expect(handle.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
+    const start = Number(await sash.getAttribute('aria-valuenow'));
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2 + 36, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => Number(await sash.getAttribute('aria-valuenow'))).toBeGreaterThan(start);
+    console.log('Last-row scrollbar and sash', { ...bar, rowHeight: start, resized: await sash.getAttribute('aria-valuenow') });
+    await evidence(page, testInfo, 'last-stack-row-scrollbar-and-sash');
+  });
+
   test('shows a real scrollbar only when overflowing, drags to the last panel, aligns height without jitter, and reaches by wheel and keyboard (#4753)', async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     const { sideWorkspace } = await openNarrowSideModuleStep(page);
@@ -256,10 +309,12 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
       await page.screenshot({ path: `${afterDir}/rest.png` });
     }
 
-    // Choose «현재 단계» and confirm it is revealed.
+    // Selecting on press can shift the strip. Click the already-selected tab to test a click on the tab itself.
     const currentTab = sideWorkspace.getByRole('tab', { name: '현재 단계', exact: true });
     await currentTab.click();
     await expect(currentTab).toHaveAttribute('aria-selected', 'true');
+    await scroller.evaluate(el => { el.scrollLeft = 0; });
+    await currentTab.click();
     await expect.poll(() => scroller.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
 
     if (afterDir) {

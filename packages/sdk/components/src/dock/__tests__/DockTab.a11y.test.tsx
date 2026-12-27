@@ -29,6 +29,53 @@ function Host() {
     separatorLabel={() => 'sep'} label="테스트 배치" minPanelSize={{ width: 20, height: 20 }} tabA11y={tabA11y} />;
 }
 
+it('classifies line overflow when a preview changes tabs at the last observed width', async () => {
+  const menu = testMenu();
+  const space = testSpace();
+  const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
+  const view = testSavedView({ id: 'review', kind: 'menu-view', menuId: menu.id, menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null }) as MenuView;
+  const layout = row([50, 50], group(['a', 'b'], 'a'), group(['c']));
+  const { container } = render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()}>
+    <SavedViewPreview view={view} href="/" readOnly>
+      <DockLayout panels={panels.map(panel => ({ ...panel, minWidth: panel.id === 'b' ? 800 : 200 }))}
+        layout={layout} onLayoutChange={vi.fn()} separatorLabel={() => 'sep'} label="읽기 전용 배치" />
+    </SavedViewPreview>
+  </PlatformProvider></I18nProvider>);
+  const b = await screen.findByRole('tab', { name: '패널 b' });
+  const line = container.querySelector('[data-dock-split]')!;
+  expect(line).not.toHaveAttribute('data-dock-scrolls');
+  fireEvent.click(b);
+  expect(b).toHaveAttribute('aria-selected', 'true');
+  expect(line).toHaveAttribute('data-dock-scrolls');
+  fireEvent.click(screen.getByRole('tab', { name: '패널 a' }));
+  expect(line).not.toHaveAttribute('data-dock-scrolls');
+});
+
+it.each(['click', 'Tab keyup'])('reveals a clipped read-only preview group on %s', async gesture => {
+  const menu = testMenu();
+  const space = testSpace();
+  const registry = createRegistry({ spaces: [space], groups: [{ id: groupId('overview'), space: space.id, label: menu.label, icon: menu.icon }], menus: [menu] });
+  const view = testSavedView({ id: 'review', kind: 'menu-view', menuId: menu.id, menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null }) as MenuView;
+  const { container } = render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()}>
+    <SavedViewPreview view={view} href="/" readOnly>
+      <DockLayout panels={panels} layout={row([50, 50], group(['a', 'b']), group(['c']))} onLayoutChange={vi.fn()}
+        separatorLabel={() => 'sep'} label="읽기 전용 배치" minPanelSize={{ width: 220, height: 150 }} />
+    </SavedViewPreview>
+  </PlatformProvider></I18nProvider>);
+  const tab = await screen.findByRole('tab', { name: '패널 c' });
+  observer.resize(306, 400);
+  const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+  Object.defineProperties(line, { clientWidth: { value: 306 }, scrollWidth: { value: 448 } });
+  vi.spyOn(line, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 306, 400));
+  vi.spyOn(tab.closest('[data-dock-group]')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(228, 0, 220, 400));
+  if (gesture === 'click') fireEvent.click(tab);
+  else {
+    act(() => tab.focus());
+    fireEvent.keyUp(tab, { key: 'Tab' });
+  }
+  expect(line.scrollLeft).toBe(142);
+});
+
 it('switches read-only preview tabs by pointer and keyboard without writing', async () => {
   const menu = testMenu();
   const space = testSpace();

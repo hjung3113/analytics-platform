@@ -381,6 +381,120 @@ describe('scrolling dock interactions', () => {
     expect(line.scrollLeft).toBe(238);
   });
 
+  it('recovers focus in the restore commit and preserves the next focus when width catches up', async () => {
+    const layout = fitFixture(twoGroups);
+    const dock = (maximizedPanelId: string | null) => <I18nProvider>
+      <DockLayoutBase panels={panels} layout={layout} maximizedPanelId={maximizedPanelId}
+        label="배치" separatorLabel={() => '경계'} onEdit={() => {}} minPanelSize={minimum} />
+    </I18nProvider>;
+    const view = render(dock('a'));
+    await screen.findByRole('tab', { name: 'a' });
+    observer.resize(400, 400);
+    const root = view.container.querySelector<HTMLElement>('[data-dock-layout]')!;
+    Object.defineProperty(root, 'clientWidth', { value: 306 });
+    view.rerender(dock(null));
+    expect(screen.getByRole('tab', { name: 'a' })).toHaveFocus();
+    const next = screen.getByRole('tab', { name: 'b' });
+    act(() => next.focus());
+    observer.resize(306, 400);
+    expect(next).toHaveFocus();
+  });
+
+  it('counts a reveal of the maximized panel before the later restore commit', async () => {
+    const layout = fitFixture(twoGroups);
+    const dock = (maximizedPanelId: string | null, reveal?: { panelId: string; seq: number }) => <I18nProvider>
+      <DockLayoutBase panels={panels} layout={layout} maximizedPanelId={maximizedPanelId} reveal={reveal}
+        label="배치" separatorLabel={() => '경계'} onEdit={() => {}} minPanelSize={minimum} />
+    </I18nProvider>;
+    const view = render(dock('b'));
+    await screen.findByRole('tab', { name: 'b' });
+    observer.resize(306, 400);
+    const reveal = { panelId: 'b', seq: 1 };
+    view.rerender(dock('b', reveal));
+    view.rerender(dock(null, reveal));
+    expect(screen.getByRole('tab', { name: 'b' })).toHaveFocus();
+  });
+
+  it('does not read live dock width on a draw with no reveal or restore', async () => {
+    const { container } = mountDock({ layout: twoGroups });
+    const tab = await screen.findByRole('tab', { name: '패널 a' });
+    observer.resize(800, 400);
+    const root = container.querySelector<HTMLElement>('[data-dock-layout]')!;
+    const width = vi.fn(() => 800);
+    Object.defineProperty(root, 'clientWidth', { get: width });
+    act(() => tab.focus());
+    expect(width).not.toHaveBeenCalled();
+  });
+
+  it('leaves bare tab strips alone and reveals a managed Tab only on keyup', async () => {
+    const { container } = mountDock({ layout: twoGroups, props: { minPanelSize: minimum } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    const a = screen.getByRole('tab', { name: '패널 a' });
+    const b = screen.getByRole('tab', { name: '패널 b' });
+    fireEvent.click(b.closest('[role="tablist"]')!);
+    expect(line.scrollLeft).toBe(0);
+    act(() => a.focus());
+    fireEvent.keyDown(a, { key: 'Tab' });
+    if (document.activeElement !== b) {
+      const previous = document.activeElement!;
+      fireEvent.keyDown(previous, { key: 'Tab' });
+    }
+    expect(b).toHaveFocus();
+    expect(line.scrollLeft).toBe(0);
+    fireEvent.keyUp(b, { key: 'Tab' });
+    expect(line.scrollLeft).toBe(238);
+  });
+
+  it('focuses the clipped group menu without moving the line', async () => {
+    const open = vi.fn();
+    const { container } = mountDock({ layout: twoGroups, props: {
+      minPanelSize: minimum,
+      renderGroupActions: ({ active }) => <button data-dock-group-menu aria-haspopup="dialog" onClick={open}>{active} menu</button>,
+    } });
+    const b = await screen.findByRole('tab', { name: '패널 b' });
+    observer.resize(306, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    fireEvent.contextMenu(b);
+    expect(open).toHaveBeenCalledOnce();
+    expect(screen.getByRole('button', { name: 'b menu' })).toHaveFocus();
+    expect(line.scrollLeft).toBe(0);
+  });
+
+  it('takes the classic scrollbar height from the probe, even when a line reports a different gutter', async () => {
+    const offsetHeight = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-dock-scrollbar-probe') ? 50 : 400;
+    });
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(function (this: Element) {
+      return this.hasAttribute('data-dock-scrollbar-probe') ? 38 : 400;
+    });
+    mountDock({ layout: row([30, 70], group(['a']), column([50, 50], group(['b']), group(['c']))), props: { minPanelSize: minimum } });
+    await screen.findAllByRole('tab');
+    observer.resize(306, 400);
+    expect(offsetHeight.mock.contexts.some(element => element instanceof HTMLElement && element.hasAttribute('data-dock-scrollbar-probe'))).toBe(true);
+    expect(screen.getByRole('separator', { name: 'column:b|c' })).toHaveAttribute('aria-valuemax', '61');
+  });
+
+  it('clips the native landing paint at both scrollbar edges without changing the drop target', async () => {
+    const { container } = mountDock({ layout: twoGroups, props: { minPanelSize: minimum } });
+    const from = await screen.findByRole('tab', { name: '패널 a' });
+    observer.resize(306, 400);
+    const line = container.querySelector<HTMLElement>('[data-dock-scrolls]')!;
+    mockScrollLine(line);
+    Object.defineProperty(line, 'clientHeight', { value: 388 });
+    line.scrollLeft = 124;
+    const target = screen.getByRole('tab', { name: '패널 b' }).closest('[data-dock-group]')!.querySelector('.dv-content-container')!;
+    fireEvent.dragStart(from);
+    fireEvent(target, new MouseEvent('dragover', { bubbles: true, cancelable: true, clientX: 254, clientY: 220 }));
+    const marker = container.querySelector<HTMLElement>('[data-dock-native-target]')!;
+    expect(marker.hidden).toBe(false);
+    expect(marker.style.clipPath).toBe('inset(0px 114px 12px 0px)');
+    expect(marker.style.width).toBe('220px');
+  });
+
   it('resets scrolling lines to the left end on layoutScope and scrollScope changes', async () => {
     const layout = fitFixture(twoGroups);
     const scopeA = {};

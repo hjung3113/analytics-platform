@@ -4,7 +4,7 @@ import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
-import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
+import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, dockLineClip, groupAt, landingCaption, landingClip, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
 
 const LIFT_OPACITY = 0.8;
 const LIFT_LAYER = 22;
@@ -23,7 +23,7 @@ type Effect = { animations: Animation[]; from: NeighborPose; to: NeighborPose; b
 type Surface = GroupBox & { frame: HTMLElement; active: string };
 export type DockMovePress = (event: PointerEvent, beforeMeasure?: (event: PointerEvent) => void) => boolean;
 type Placement = { group: FreeGroup; box: MoveBox };
-type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox };
+type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox; clip?: MoveBox };
 type PaintBox = MoveBox & { opacity: number };
 type Options = {
   root: RefObject<HTMLElement | null>;
@@ -53,14 +53,8 @@ function surfacesOf(root: HTMLElement): Surface[] {
     const header = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
     const active = header?.querySelector<HTMLElement>(`${TAB}[aria-selected="true"]`)?.dataset.tabPanelId;
     if (!header || !active) return [];
-    const scroller = frame.closest<HTMLElement>('[data-dock-scrolls]');
-    let clip: MoveBox | undefined;
-    if (scroller && scroller.closest('[data-dock-layout]') === root) {
-      const rect = scroller.getBoundingClientRect();
-      clip = { x: rect.left + scroller.clientLeft, y: rect.top + scroller.clientTop, width: scroller.clientWidth, height: scroller.clientHeight };
-    }
     return [{
-      frame, active, box: boxOf(frame), header: boxOf(header), clip,
+      frame, active, box: boxOf(frame), header: boxOf(header), clip: dockLineClip(root, frame),
       tabs: [...header.querySelectorAll<HTMLElement>(TAB)].flatMap(tab => {
         const id = tab.dataset.tabPanelId;
         return id === undefined ? [] : [{ id, box: boxOf(tab) }];
@@ -359,6 +353,7 @@ export function useDockMove(options: Options) {
         if (over) {
           area = decoration(root, 'data-dock-landing');
           position(area, over.landing, origin);
+          area.style.clipPath = landingClip(over.landing, over.clip);
           if (caption) area.append(caption.label);
         }
       }

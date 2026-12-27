@@ -79,6 +79,22 @@ function setup({ allowed = true } = {}) {
 }
 
 describe('fit workspace pointer move', () => {
+  it('clips the Fit landing paint while keeping the full projected placement', () => {
+    const { move } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.getBoundingClientRect = () => new DOMRect(0, 0, 640, 400);
+    const target = root.querySelectorAll('[data-dock-group]')[1]!;
+    const line = document.createElement('div');
+    line.dataset.dockScrolls = '';
+    line.getBoundingClientRect = () => new DOMRect(0, 0, 595, 388);
+    Object.defineProperties(line, { clientWidth: { value: 595 }, clientHeight: { value: 388 } });
+    target.before(line);
+    line.append(target);
+    move();
+    const marker = root.querySelector<HTMLElement>(selector)!;
+    expect(marker.style.width).toBe('296px');
+    expect(marker.style.clipPath).toBe('inset(0px 5px 12px 0px)');
+  });
+
   it('refuses the original press if the grid generation changes during peek dismissal', () => {
     const { result, source, rerender } = setup();
     const down = pointer('pointerdown', 60, 18);

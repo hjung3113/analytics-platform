@@ -4,6 +4,7 @@ import type { DockEngineProps } from './DockEngine';
 import type { DockDrop, DockEdit } from './dockTypes';
 import type { DrawnGroup } from './layoutGeometry';
 import { topLevelRows } from './displayModel';
+import { dockLineClip, landingClip, type MoveBox } from './dockMoveGeometry';
 import { DOCK_CONTENT_BAND, DOCK_EDGE_BAND } from './dockPresentation';
 
 type Side = Exclude<DockDrop['position'], 'center'>;
@@ -74,7 +75,7 @@ export function useNativeDockDrag({
     }
   };
 
-  const locate = (event: { target: EventTarget | null; clientX: number; clientY: number }): { edit: Extract<DockEdit, { kind: 'drop' }>; box?: DOMRect; bounds?: DOMRect; position?: DockDrop['position'] | 'tab' } | undefined => {
+  const locate = (event: { target: EventTarget | null; clientX: number; clientY: number }): { edit: Extract<DockEdit, { kind: 'drop' }>; box?: DOMRect; bounds?: DOMRect; clip?: MoveBox; position?: DockDrop['position'] | 'tab' } | undefined => {
     const source = drag.current;
     const root = containerRef.current;
     const element = event.target;
@@ -113,13 +114,14 @@ export function useNativeDockDrag({
     const tabIndex = after === -1 ? remaining.length : after;
     if (!whole && id && ids.includes(id) && position === 'center' && (tabIndex === undefined || tabIndex === ids.indexOf(id))) return;
     const edit = { kind: 'drop' as const, panels, whole, target, tabIndex };
+    const clip = edge ? undefined : dockLineClip(root, frame);
     if (tabIndex !== undefined && !edge) {
       const before = remaining[tabIndex]?.getBoundingClientRect();
       const last = remaining.at(-1)?.getBoundingClientRect();
       const reference = before ?? last;
-      if (reference) return { edit, box: new DOMRect(before?.left ?? reference.right, reference.top, 2, reference.height), position: 'tab', bounds };
+      if (reference) return { edit, box: new DOMRect(before?.left ?? reference.right, reference.top, 2, reference.height), position: 'tab', bounds, clip };
     }
-    return { edit, box, position, bounds };
+    return { edit, box, position, bounds, clip };
   };
 
   const onDragOver = (event: DragEvent | globalThis.DragEvent) => {
@@ -141,9 +143,11 @@ export function useNativeDockDrag({
     marker.dataset.dockNativeTarget = position ?? 'center';
     const width = box.width / (position === 'left' || position === 'right' ? 2 : 1);
     const height = box.height / (position === 'top' || position === 'bottom' ? 2 : 1);
+    const x = position === 'right' ? box.right - width : box.left;
+    const y = position === 'bottom' ? box.bottom - height : box.top;
     Object.assign(marker.style, {
-      left: `${(position === 'right' ? box.right - width : box.left) - bounds.left}px`,
-      top: `${(position === 'bottom' ? box.bottom - height : box.top) - bounds.top}px`,
+      left: `${x - bounds.left}px`, top: `${y - bounds.top}px`,
+      clipPath: landingClip({ x, y, width, height }, target.clip),
       width: `${width}px`, height: `${height}px`,
     });
   };

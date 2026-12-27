@@ -19,7 +19,7 @@ import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
-import { dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import { dockTabById, dockTabChoice, movableDockTab, type MoveEdit } from './dockMoveGeometry';
 import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
@@ -308,14 +308,16 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   }, [editDock, onTabActivate, narrow, previewTabs, display, onEdit]);
 
   const focusTab = useCallback((panelId: string, kind: ProgrammaticFocusKind) => {
-    const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
-    if (tab) programmaticFocus(() => { focusRevealing(tab, container.current, rowMode); }, kind);
+    const root = container.current;
+    const tab = root && dockTabById(root, panelId);
+    if (tab) programmaticFocus(() => { focusRevealing(tab, root, rowMode); }, kind);
+    return tab;
   }, [rowMode]);
   useLayoutEffect(() => {
     const root = container.current;
     if (!previewTabs || failed || !root) return;
     previewTabs.set(root, (target, key) => {
-      const id = tabOf(target, root)?.dataset.tabPanelId;
+      const id = (key === undefined ? dockTabChoice(target, root) : tabOf(target, root))?.dataset.tabPanelId;
       if (!id || (key !== undefined && !NAVIGATION_KEYS.has(key))) return false;
       const group = groupOf(display, id);
       if (!group) return false;
@@ -323,14 +325,35 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)];
       if (first === undefined || choice === undefined) return false;
       if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(first, choice));
-      focusTab(choice, 'interaction');
+      const tab = focusTab(choice, 'interaction');
+      if (tab && (key === undefined || choice !== id)) revealDockGroup(tab);
       return true;
     });
-    return () => { previewTabs.delete(root); };
+    // The preview fieldset stops keyup before it reaches the dock's handler.
+    const onTabUp = ({ key, target }: globalThis.KeyboardEvent) => {
+      if (key === 'Tab' && target instanceof HTMLElement && target.closest('[data-dock-layout]') === root) revealDockGroup(target);
+    };
+    root.ownerDocument.addEventListener('keyup', onTabUp, true);
+    return () => {
+      previewTabs.delete(root);
+      root.ownerDocument.removeEventListener('keyup', onTabUp, true);
+    };
   }, [display, failed, focusTab, previewTabs]);
   // Keyboard menu gestures leave timers and an observer running; cancel what is left when the layout goes (#3074).
   const [menuWork] = useState(pendingWork);
   useEffect(() => () => { menuWork.cancel(); }, [menuWork]);
+  // Recover focus in the restore commit. Horizontal reveal may still need the measured line.
+  const { layoutScope, scrollScope } = props;
+  const transition = useRef({ maximized, reveal, layoutScope, scrollScope });
+  useLayoutEffect(() => {
+    const previous = transition.current;
+    transition.current = { maximized, reveal, layoutScope, scrollScope };
+    if (!previous.maximized || maximized || previous.layoutScope !== layoutScope || previous.scrollScope !== scrollScope) return;
+    if (reveal && (reveal.seq !== previous.reveal?.seq || reveal.panelId !== previous.reveal.panelId)) return;
+    const focus = document.activeElement;
+    if (!focus || focus === document.body || focus.closest('[data-dock-layout]') === container.current) focusTab(previous.maximized, 'recovery');
+  }, [maximized, reveal, layoutScope, scrollScope, focusTab]);
+
   /**
    * Tab order of a group: its active tab, the buttons of its header slots (`renderGroupTabsEnd` after the tabs, then `renderGroupActions`), then its visible panel's content; then the
    * next group's tab, groups in reading order (the engine's DOM puts every tab strip before every panel, in tree order). Only the steps between
@@ -473,7 +496,10 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       event.preventDefault();
       event.stopPropagation();
       activate(id);
-      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); }, 'interaction');
+      if (selected !== tab) {
+        programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); }, 'interaction');
+        revealDockGroup(selected);
+      }
     }
   };
 
@@ -497,10 +523,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onClickCapture={event => {
       const root = event.currentTarget;
-      const tab = dockTabChoice(event.target, root)
-        ?? (event.target instanceof Element && event.target.matches('[role="tablist"]') && event.target.closest('[data-dock-layout]') === root
-          ? event.target.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-          : null);
+      const tab = dockTabChoice(event.target, root);
       if (tab) revealDockGroup(tab);
       if (!pointerMove || event.detail === 0) return;
       const { pointerType } = event.nativeEvent as PointerEvent;

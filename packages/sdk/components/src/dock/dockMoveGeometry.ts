@@ -37,6 +37,19 @@ export const boxOf = (element: HTMLElement): MoveBox => {
   return { x, y, width, height };
 };
 
+export function dockLineClip(root: HTMLElement, element: Element | null): MoveBox | undefined {
+  const line = element?.closest<HTMLElement>('[data-dock-scrolls]');
+  if (!line || line.closest('[data-dock-layout]') !== root) return;
+  const rect = line.getBoundingClientRect();
+  return { x: rect.left + line.clientLeft, y: rect.top + line.clientTop, width: line.clientWidth, height: line.clientHeight };
+}
+
+export function landingClip(box: MoveBox, clip: MoveBox | undefined): string {
+  if (!clip) return '';
+  const insets = [clip.y - box.y, box.x + box.width - clip.x - clip.width, box.y + box.height - clip.y - clip.height, clip.x - box.x];
+  return insets.some(value => value > 0) ? `inset(${insets.map(value => `${Math.max(0, value)}px`).join(' ')})` : '';
+}
+
 export const offsetFrom = (to: Point, from: Point): Point => ({ x: to.x - from.x, y: to.y - from.y });
 export const pointerPoint = ({ clientX, clientY }: DragPoint): Point => ({ x: clientX, y: clientY });
 
@@ -107,5 +120,5 @@ export function moveTarget(point: Point, geometry: MoveGeometry, id: string, jud
   const oldIndex = ids.indexOf(id);
   if (!outer && oldIndex >= 0 && position === 'center' && (tabIndex === undefined || tabIndex === oldIndex)) return null;
   const edit: MoveEdit = { kind: 'drop', panels: [id], whole: false, target, ...(tabIndex !== undefined && { tabIndex }) };
-  return { edit, position };
+  return { edit, position, clip: outer ? undefined : recipient?.clip };
 }

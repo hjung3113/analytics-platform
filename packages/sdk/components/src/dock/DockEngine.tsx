@@ -5,7 +5,6 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MESSAGES } from './messages';
 import { observe, observing } from '../observation';
 import { revealDockGroup } from '../visibleArea';
-import { programmaticFocus } from './programmaticFocus';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
 import { DockSeparators } from './DockSeparators';
@@ -14,7 +13,6 @@ import { PanelHost } from './PanelHost';
 import { RetainedPanel } from './RetainedPanel';
 import { DOCK_SURFACE_CLASS } from './dockPresentation';
 import { dockTabById, DOCK_MOVE_POSITIONS, movableDockTab, ownedDockElements, type MoveEdit } from './dockMoveGeometry';
-import { focusRevealing } from './focusTab';
 import { topLevelRows } from './displayModel';
 import { panelOrder } from './percent';
 import type { DockDrop, DockEdit, DockLayoutProps, DockRows, DockFloating } from './dockTypes';
@@ -64,14 +62,12 @@ function ownsDockFocus(target: EventTarget | null, root: HTMLElement | null): bo
   return target instanceof Element && target.closest('[data-dock-layout]') === root;
 }
 const SCROLL_LINE = '[data-dock-split][data-dock-scrolls]';
-function dockScrollbarSize(surface: HTMLElement, line?: HTMLElement) {
-  const read = (box: HTMLElement) => ({ scrollbarWidth: box.offsetWidth - box.clientWidth, scrollbarHeight: box.offsetHeight - box.clientHeight });
-  if (line) return read(line);
+function dockScrollbarSize(surface: HTMLElement) {
   const probe = surface.ownerDocument.createElement('div');
   probe.className = 'scrollbar-panel';
   probe.setAttribute('data-dock-scrollbar-probe', '');
   surface.append(probe);
-  const size = read(probe);
+  const size = { scrollbarWidth: probe.offsetWidth - probe.clientWidth, scrollbarHeight: probe.offsetHeight - probe.clientHeight };
   probe.remove();
   return size;
 }
@@ -205,7 +201,7 @@ export default function DockEngine(props: DockEngineProps) {
         if (key) lineScroll.set(key, { left: line.scrollLeft, top: line.scrollTop });
       }
       return measureDock(dockGeometry(next, panelMap, minPanelSize), box, {
-        ...(gestureBars.current ??= dockScrollbarSize(element, lines[0])),
+        ...(gestureBars.current ??= dockScrollbarSize(element)),
         lineScroll,
       }).groups;
     }),
@@ -238,6 +234,7 @@ export default function DockEngine(props: DockEngineProps) {
       return <div key={entry.key} data-dock-split={entry.key}
         data-dock-expanded={maximizedPanelId === null ? undefined : ''}
         data-dock-scrolls={scrolls ? '' : undefined}
+        data-dock-final-scroll-row={rows && scrolls && entry === roots.at(-1) ? '' : undefined}
         className={scrolls ? 'scrollbar-panel' : undefined}
         style={{
           '--dock-group-left': entry.box.left, '--dock-group-top': entry.box.top,
@@ -256,25 +253,23 @@ export default function DockEngine(props: DockEngineProps) {
     if (!root) return;
     if (maximizedPanelId !== null) {
       wasMaximized.current = maximizedPanelId;
+      shownReveal.current = reveal;
       return;
     }
-    const target = rows && surface.current ? surface.current : root;
-    if (!width || width <= 0 || (target.clientWidth > 0 && Math.abs(target.clientWidth - width) > 1)) return;
     const previous = wasMaximized.current;
-    wasMaximized.current = null;
     const requested = reveal != null && (reveal.seq !== shownReveal.current?.seq || reveal.panelId !== shownReveal.current.panelId);
+    if (!requested && !previous) {
+      shownReveal.current = reveal;
+      return;
+    }
+    if (!width || width <= 0) return;
+    const liveWidth = (rows && surface.current ? surface.current : root).clientWidth;
+    if (liveWidth > 0 && Math.abs(liveWidth - width) > 1) return;
+    wasMaximized.current = null;
     shownReveal.current = reveal;
     const targetId = requested ? reveal.panelId : previous;
-    if (targetId) {
-      const tab = dockTabById(root, targetId);
-      if (tab) revealDockGroup(tab);
-    }
-    if (!previous || requested) return;
-    const { activeElement, body } = root.ownerDocument;
-    if (activeElement === body || activeElement === null || ownsDockFocus(activeElement, root)) {
-      const tab = dockTabById(root, previous);
-      if (tab) programmaticFocus(() => { focusRevealing(tab, root, rows !== undefined); }, 'recovery');
-    }
+    const tab = targetId && dockTabById(root, targetId);
+    if (tab) revealDockGroup(tab);
   };
   return <DockSurface root={containerRef} surface={surface}><DockChartHeadProvider>
     <div ref={surface} data-panel-workspace-renderer data-dock-rows={rows ? '' : undefined}
@@ -369,7 +364,7 @@ function MeasuredSeparators({ surface, size, committedSources, props, onEdit, on
       root?.removeEventListener(RESIZE_END, publish);
     };
   }, [surface, size, containerRef, rows, publish]);
-  useLayoutEffect(() => { if (enabled) publish(); }, [enabled, publish]);
+  useLayoutEffect(() => { publish(); }, [enabled, geometry, maximizedPanelId, publish]);
   const measuredSplits = useMemo(
     () => dimensions ? measureDock(geometry, dimensions, scrollbars).splits : [],
     [dimensions, geometry, scrollbars],
@@ -383,8 +378,7 @@ function MeasuredSeparators({ surface, size, committedSources, props, onEdit, on
   useLayoutEffect(() => {
     const element = surface.current;
     if (scrollingKeys.size === 0 || !element) return;
-    const root = element.closest<HTMLElement>('[data-dock-layout]');
-    const bars = dockScrollbarSize(element, root ? ownedDockElements(root, SCROLL_LINE)[0] : undefined);
+    const bars = dockScrollbarSize(element);
     if (scrollbars?.scrollbarHeight !== bars.scrollbarHeight || scrollbars.scrollbarWidth !== bars.scrollbarWidth) setScrollbars(bars);
   }, [surface, scrollingKeys, scrollbars]);
   useLayoutEffect(() => { afterDraw(dimensions?.width ?? (!enabled ? size.current?.width : undefined)); });

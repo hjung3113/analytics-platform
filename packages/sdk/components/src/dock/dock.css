@@ -356,6 +356,12 @@
   background: var(--color-focus-ring);
 }
 
+/* Leave room under the final scrolling row for its 12px sash. */
+[data-dock-layout]:has(> .ap-dock > [data-dock-final-scroll-row]) { padding-bottom: 12px; }
+.ap-dock:has(> [data-dock-final-scroll-row]) > [data-dock-row-separator]:not(:has(~ [data-dock-row-separator])) {
+  translate: 0 calc(var(--dock-height) / 2);
+}
+
 /* Pointer previews transform the frames while their panel layout stays committed. */
 @scope ([data-dock-gesturing]) to ([data-dock-layout]) {
   .ap-dock .dv-groupview { will-change: transform; }
