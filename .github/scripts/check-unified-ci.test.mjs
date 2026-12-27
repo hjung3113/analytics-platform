@@ -796,11 +796,11 @@ test('static-extra runs once, after the typecheck in its job, and a failure of e
   const { steps } = jobs['platform-typecheck'];
   assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
   const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
-  assert.ok(steps.indexOf(typecheck) < steps.indexOf(extra));
   assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
   // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
   assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
   const install = steps.find((step) => step.id === 'install');
+  assert.deepEqual(steps.filter((step) => [install, typecheck, extra].includes(step)), [install, typecheck, extra]);
   assert.equal(install.run, 'pnpm install --frozen-lockfile');
   assert.equal(install.if, "${{ env.DOCS_ONLY != 'true' }}");
   for (const owner of [jobs['platform-typecheck'], install, typecheck, extra]) assert.equal(owner['continue-on-error'], undefined);
