@@ -3,6 +3,7 @@ import type { JsonValue, PreferencesSnapshot } from '@ap/contracts';
 import { memoryStorage, testAdapter, testSession } from '../../testing';
 import { createPreferenceController, importFits } from '../preferenceController';
 import { collectLegacyPreferences, strictTablePreferences } from '../preferenceLegacy';
+import { expectTableEditsReported } from './expectTableEditsReported';
 
 const fakeSha = async (text: string) => Array.from(text).reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 1_000_000_007, 7).toString(16).padStart(64, '0');
 const ok = (data: PreferencesSnapshot) => ({ outcome: 'ok' as const, data, assessments: [], trust: null, correlationId: 'c' });
@@ -569,6 +570,43 @@ describe('#4932 preference scheduling', () => {
   const importedAt = '2026-10-01T00:00:00Z';
   const resize = (value: JsonValue | undefined) => ({ ...value as object, width: 180 });
 
+  it.each(['stored', 'replacement', 'later edit', 'changed', 'refused'] as const)('reconciles a failed table attempt on the next good read (%s)', async outcome => {
+    const hash = `columns:h1_${await fakeSha('raw')}`;
+    const f = fixture({ importedAt, server: { [hash]: { width: 100 } } });
+    const c = make(f);
+    c.start();
+    await flushAll();
+    const save = f.adapter.patchPreferences;
+    const patch = vi.spyOn(f.adapter, 'patchPreferences').mockImplementationOnce(async body => {
+      if (outcome !== 'refused') await save(body);
+      return bad();
+    });
+    await c.updateTable?.('raw', resize);
+    await flushAll();
+    expectTableEditsReported(c, hash);
+    expect(c.state().failure).toBe('write');
+    if (outcome === 'changed') await save({ set: { [hash]: { width: 180, hidden: ['b'] } } });
+    const next = outcome === 'replacement' ? make(f) : c;
+    if (next !== c) {
+      c.stop();
+      next.start();
+    } else if (outcome === 'later edit') {
+      await next.updateTable?.('raw', value => ({ ...value as object, hidden: ['b'] }));
+    } else next.retry();
+    await flushAll();
+    expectTableEditsReported(next, hash);
+    const expected = outcome === 'changed' || outcome === 'later edit' ? { width: 180, hidden: ['b'] } : { width: 180 };
+    expect(next.get(hash)).toEqual(expected);
+    expect(f.server()[hash]).toEqual(expected);
+    expect(patch.mock.calls.map(([body]) => body)).toEqual([
+      { set: { [hash]: { width: 180 } } },
+      ...((outcome === 'changed' || outcome === 'refused' || outcome === 'later edit') ? [{ set: { [hash]: expected } }] : []),
+    ]);
+    expect(next.state().failure).toBeNull();
+    expect(next.untold()).toBe(false);
+    next.stop();
+  });
+
   it('S1 and S6: sends a queued setting before a remembered return whose read fails', async () => {
     const f = fixture({ importedAt });
     const c = make(f);
@@ -596,6 +634,7 @@ describe('#4932 preference scheduling', () => {
     expect(f.calls).toEqual(['read', 'patch', 'patch', 'read']);
     expect(f.patches).toEqual([{ set: { lang: 'ko' } }, { set: { theme: { mode: 'dark' } } }]);
     expect(f.server()).toEqual({ lang: 'ko', theme: { mode: 'dark' } });
+    expectTableEditsReported(c, (await c.tableKey('raw'))!);
     c.stop();
   });
 
@@ -631,6 +670,7 @@ describe('#4932 preference scheduling', () => {
       { set: { [hash]: { width: 180, hidden: ['b'] } } },
     ]);
     expect(f.server()).toEqual({ lang: 'ko', [hash]: { width: 180, hidden: ['b'] } });
+    expectTableEditsReported(c, hash);
     c.stop();
   });
 
@@ -668,6 +708,7 @@ describe('#4932 preference scheduling', () => {
     expect(f.server()).toEqual({ favorites: ['old', 'b'], [hash]: { width: 180 } });
     expect(c.state().failure).toBe('write');
     expect(c.untold()).toBe(true);
+    expectTableEditsReported(c, hash);
     await flushAll();
     expect(f.patches).toEqual(saved);
 
@@ -681,6 +722,7 @@ describe('#4932 preference scheduling', () => {
     expect(f.server()).toEqual({ favorites: ['old', 'a'], [hash]: { width: 180 }, ...extra });
     expect(c.state().failure).toBeNull();
     expect(c.untold()).toBe(false);
+    expectTableEditsReported(c, hash);
     b.stop();
     c.stop();
   });
@@ -708,6 +750,7 @@ describe('#4932 preference scheduling', () => {
     expect(f.server()).toEqual(outcome === 'success' ? updated : initial);
     expect(c.state().failure).toBe(outcome === 'success' ? null : 'write');
     expect(c.untold()).toBe(outcome === 'failure');
+    expectTableEditsReported(c, hash);
     c.stop();
   });
 });

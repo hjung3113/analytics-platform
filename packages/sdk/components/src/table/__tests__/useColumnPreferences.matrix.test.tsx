@@ -1125,13 +1125,64 @@ describe('#4932 two windows over a whole-key preference store', () => {
 
     const secondRead = holdRead(f.a);
     act(() => a.controller.retry());
-    const reply = deferred<void>();
-    f.a.patch.mockImplementationOnce(async next => { await reply.promise; return patch(next); });
     await secondRead();
     expect(a.controller.get(hash)).toEqual(body.set[hash]);
-    expect(f.a.patch.mock.calls).toEqual([[body], [body]]);
-    await act(async () => reply.resolve());
+    expect(f.a.patch.mock.calls).toEqual([[body]]);
     expect(f.stored()).toEqual(body.set[hash]);
+    expect(a.controller.state().failure).toBeNull();
+  });
+
+  it.each(['label', 'width', 'another group'] as const)('C2: a lost reply preserves B’s %s', async field => {
+    const groups = { basis: 'B1', items: [
+      { id: 'G', label: 'Group G', width: 180, members: ['a'] },
+      { id: 'H', label: 'Old', width: 180, members: ['b'] },
+    ] };
+    const f = twoWindows({ groups });
+    const a = await f.a.open();
+    const b = await f.b.open();
+    const change = field === 'label' ? { label: 'New' } : field === 'width' ? { width: 240 } : {};
+    await act(async () => b.result().onColumnGroupsChange(previous => ({
+      groups: { ...groups, items: previous.groups!.items.map(item => item.id === 'H' ? { ...item, ...change } : item) },
+    }), 'now'));
+    const release = holdRead(f.a);
+    act(() => refresh(a.controller));
+    const patch = f.a.patch.getMockImplementation()!;
+    f.a.patch.mockImplementationOnce(async body => {
+      await patch(body);
+      throw new Error('reply lost');
+    });
+    await act(async () => {
+      a.result().onColumnGroupsChange(previous => ({ groups: setColumnGroupMembers(previous.groups!, 'G', ['a', 'x']) }), 'now');
+      a.result().onColumnGroupsChange(previous => ({ groups: setColumnGroupMembers(previous.groups!, 'H', ['x']) }), 'now');
+    });
+    await release();
+    const savedGroups = { ...groups, items: [groups.items[0]!, { ...groups.items[1]!, ...change, members: ['x'] }] };
+    const saved = { ...a.shown(), groups: savedGroups };
+    expect(f.a.patch.mock.calls).toEqual([[{ set: { [hash]: saved } }]]);
+    expect(f.stored()).toEqual(saved);
+    const withOther = {
+      ...saved, groups: { ...savedGroups, items: [...savedGroups.items, ...otherGroups.items] },
+    };
+    if (field === 'another group') {
+      await act(async () => refresh(b.controller));
+      await act(async () => b.result().onColumnGroupsChange(() => ({ groups: withOther.groups }), 'now'));
+      expect(f.stored()).toEqual(withOther);
+    }
+    await act(async () => a.controller.retry());
+    // Stored group array position is independent of column order.
+    const final = field === 'another group' ? {
+      ...saved, groups: {
+        ...savedGroups, items: expect.arrayContaining(withOther.groups.items),
+      },
+    } : saved;
+    expect(a.controller.get(hash)).toEqual(final);
+    expect(a.shown()).toEqual(final);
+    expect(f.stored()).toEqual(final);
+    expect(a.shown().groups?.items).toHaveLength(field === 'another group' ? 3 : 2);
+    expect(f.a.patch.mock.calls).toEqual(field === 'another group'
+      ? [[{ set: { [hash]: saved } }], [{ set: { [hash]: final } }]]
+      : [[{ set: { [hash]: saved } }]]);
+    expect(a.controller.state().failure).toBeNull();
   });
 
   it('row 21: a failed save is rebuilt from the other window’s settings on retry', async () => {

@@ -36,8 +36,8 @@ export type PreferenceController = {
   readonly setTable: (rawKey: string, value: JsonValue) => void;
   /**
    * Ordered table edit, applied to the confirmed value at dispatch. `apply` must be idempotent since a save whose
-   * answer was lost can be replayed. The optional receipt resolves to the key once `get` includes this edit or a
-   * later `setTable` supersedes it. In either case, show the value from `get(key)`.
+   * answer was lost can be replayed. The optional receipt resolves to the key once `get(key)` includes this edit or a
+   * later absolute write or removal of the same key (`setTable`, `set`, `remove`) supersedes it. Show the value from `get(key)`.
    */
   readonly updateTable?: (rawKey: string, apply: (current: JsonValue | undefined) => JsonValue) => Promise<string> | void;
   readonly start: () => void;
@@ -119,7 +119,7 @@ type Intent = { remove: boolean; value?: JsonValue; seq: number; revert?: boolea
 type Batch = Map<string, Intent>;
 /** Values given up together: key and value. */
 type Given = [string, JsonValue | undefined][];
-type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number } | { status: 'skipped' } | { status: 'failed'; tableFailed?: boolean; /** What really went out: empty when nothing was sent, without intent that was superseded first. */ sent: Batch };
+type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number } | { status: 'skipped' } | { status: 'failed'; /** What really went out: empty when nothing was sent, without intent that was superseded first. */ sent: Batch };
 
 /**
  * What every controller generation of ONE adapter + account shares: the logical order of intents, the intent that no controller could
@@ -129,16 +129,17 @@ type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number }
  * the next); two side by side are not supported. `drain` lets the running one apply the relative edits that waited for a save another generation sent.
  */
 type TableEdit = { apply: PreferenceUpdate['apply']; seq: number; accept: (key: string) => void };
+type TableAttempt = { value: JsonValue; edits: TableEdit[] };
 type AbsoluteTable = { value: JsonValue; seq: number };
 type RawTableEntry = { absolute?: AbsoluteTable; edits: TableEdit[]; superseded?: TableEdit[]; seq: number };
 type LaneWake = 'table edit' | 'settled write';
-type Lane = { seq: number; clock: number; tableEpoch: number; dispatches: number; tableEdits: Map<string, TableEdit[]>; tableHashes: Map<string, Promise<void>>; applied: Map<string, number>; setApplied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, RawTableEntry>; queued: PreferenceUpdate[]; poke: ((wake?: LaneWake) => void) | null; drain: (() => void) | null };
+type Lane = { seq: number; clock: number; tableEpoch: number; dispatches: number; tableEdits: Map<string, TableEdit[]>; tableAttempts: Map<string, TableAttempt>; tableHashes: Map<string, Promise<void>>; applied: Map<string, number>; setApplied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, RawTableEntry>; queued: PreferenceUpdate[]; poke: ((wake?: LaneWake) => void) | null; drain: (() => void) | null };
 const lanes = new WeakMap<PlatformAdapter, Map<string, Lane>>();
 function laneOf(adapter: PlatformAdapter, userId: string): Lane {
   let byUser = lanes.get(adapter);
   if (!byUser) { byUser = new Map(); lanes.set(adapter, byUser); }
   let lane = byUser.get(userId);
-  if (!lane) { lane = { seq: 0, clock: 0, tableEpoch: 0, dispatches: 0, tableEdits: new Map(), tableHashes: new Map(), applied: new Map(), setApplied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
+  if (!lane) { lane = { seq: 0, clock: 0, tableEpoch: 0, dispatches: 0, tableEdits: new Map(), tableAttempts: new Map(), tableHashes: new Map(), applied: new Map(), setApplied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
   return lane;
 }
 const newer = (existing: Intent | undefined, incoming: Intent) => existing === undefined || existing.seq < incoming.seq;
@@ -193,6 +194,27 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   const freshTableBase = () => readEpoch === lane.tableEpoch;
   const foldTable = (value: JsonValue | undefined, edits: readonly TableEdit[]) =>
     edits.reduce<JsonValue | undefined>((base, edit) => edit.apply(base), value);
+  const retireTableEdits = (key: string, edits: TableEdit[]) => {
+    const last = edits.at(-1);
+    if (last) lane.applied.set(key, Math.max(lane.applied.get(key) ?? 0, last.seq));
+    const remaining = lane.tableEdits.get(key)?.filter(edit => !edits.includes(edit));
+    if (remaining?.length) lane.tableEdits.set(key, remaining);
+    else lane.tableEdits.delete(key);
+    lane.tableAttempts.delete(key);
+  };
+  const acceptRead = (values: Record<string, JsonValue>, epoch: number) => {
+    server = values;
+    serverStamp = ++lane.clock;
+    readEpoch = epoch;
+    if (!freshTableBase()) return;
+    const hadTableAttempts = lane.tableAttempts.size > 0;
+    for (const [key, { value, edits }] of lane.tableAttempts) {
+      if (jsonEqual(values[key], value)) retireTableEdits(key, edits);
+    }
+    lane.tableAttempts.clear();
+    if (hadTableAttempts && failure === 'write' && lane.tableEdits.size === 0 &&
+      lane.rawTable.size === 0 && stuck.size === 0) failure = null;
+  };
   // Edits whose PATCH waits (see `hold`): one per key, shown by `get` after the queued edits.
   const held = new Map<string, { apply: PreferenceUpdate['apply']; timer: ReturnType<typeof setTimeout> }>();
   // The adapter sends under ITS current session: only the account this controller was made for may be written.
@@ -212,7 +234,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       try {
         const live: Batch = new Map();
         for (const [key, intent] of batch) if ((lane.applied.get(key) ?? 0) <= intent.seq) live.set(key, intent);
-        const sentEdits = new Map<string, { edits: TableEdit[]; seq: number }>();
+        const sentEdits = new Map<string, TableAttempt>();
         if (!sessionMatches()) return { status: 'failed', sent: new Map() };
         // Check at dispatch, including when a return happened after this slot was queued.
         if (withTables && freshTableBase()) {
@@ -221,25 +243,26 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
             const last = edits.at(-1);
             if (!last || absolute?.revert) continue;
             const base = absolute ? absolute.value : server[key];
-            live.set(key, { remove: false, value: foldTable(base, edits), seq: last.seq });
-            sentEdits.set(key, { edits, seq: last.seq });
+            const value = foldTable(base, edits) as JsonValue;
+            live.set(key, { remove: false, value, seq: last.seq });
+            sentEdits.set(key, { edits, value });
           }
         }
         if (live.size === 0) return { status: 'skipped' };
         const failed = (): SendResult => {
           if (sentEdits.size > 0) lane.tableEpoch++;
-          return { status: 'failed', tableFailed: sentEdits.size > 0, sent: new Map([...batch].filter(([key]) => live.has(key))) };
+          for (const [key, attempt] of sentEdits) {
+            // An absolute write may have superseded some or all of this attempt while it was in flight.
+            const first = attempt.edits[0];
+            if (first && (lane.setApplied.get(key) ?? 0) < first.seq) lane.tableAttempts.set(key, attempt);
+          }
+          return { status: 'failed', sent: new Map([...batch].filter(([key]) => live.has(key))) };
         };
         try {
           lane.dispatches++;
           const snapshot = okSnapshot(await adapter.patchPreferences(toBody(live)));
           if (!snapshot) return failed();
-          for (const [key, { edits, seq }] of sentEdits) {
-            lane.applied.set(key, Math.max(lane.applied.get(key) ?? 0, seq));
-            const remaining = lane.tableEdits.get(key)?.filter(edit => !edits.includes(edit));
-            if (remaining?.length) lane.tableEdits.set(key, remaining);
-            else lane.tableEdits.delete(key);
-          }
+          for (const [key, { edits }] of sentEdits) retireTableEdits(key, edits);
           // The confirmed answer goes to whichever controller runs now, not only to the one that sent it. A stopped sender keeps it too: a waiting edit may apply on it.
           const stamp = ++lane.clock;
           receive(snapshot.values, stamp);
@@ -358,8 +381,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   };
 
   type Wake = LaneWake | 'ordinary edit' | 'return' | 'overtaken read' | 'retry';
-  const schedule = (gen: number, wake?: Wake) => {
-    if (!current(gen)) return;
+  const request = (gen: number, wake?: Wake) => {
     const edited = wake === 'ordinary edit' || wake === 'table edit';
     const retrying = wake === 'retry' && status !== 'loading';
     if (status === 'failed' && (retrying || (edited && failure !== 'import_too_large'))) {
@@ -393,6 +415,13 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     } else if (refreshRequested && lane.writes === 0 && !refreshing) {
       void readRefresh();
     }
+  };
+  const schedule = (gen: number, wake?: Wake) => {
+    if (!current(gen)) return;
+    request(gen, wake);
+    if (current(gen) && status !== 'loading' && !writing && !refreshing && lane.writes === 0 &&
+      !(status === 'ready' && refreshRequested) && failure !== 'write' &&
+      (lane.tableEdits.size > 0 || lane.rawTable.size > 0)) setHealth(status, 'write');
   };
 
   const flush = async (gen: number, batch: Batch, withTables: boolean) => {
@@ -434,14 +463,12 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         if (!again && !revertible) stuck.add(intent);
       }
       if (!again && !revertible) {
-        if (lane.tableEdits.size === 0) {
-          for (const intent of pending.values()) stuck.add(intent);
-        }
-        setHealth('ready', 'write');
+        if (lane.tableEdits.size === 0) for (const intent of pending.values()) stuck.add(intent);
+        if (batch.size > 0) setHealth('ready', 'write');
       }
       drainSettled(batch);
-      // A failed table PATCH needs a new trigger, unless a return already requested a read.
-      schedule(gen, result.tableFailed ? undefined : 'settled write');
+      // Giving up a revertible value earns the rest of this batch one more attempt.
+      schedule(gen, !withTables || again || revertible ? 'settled write' : undefined);
     }
   };
 
@@ -476,11 +503,9 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       if (!current(gen)) return;
       // A failed first read keeps every local record and assumes nothing about the server.
       if (!snapshot) { setHealth('failed', 'read'); return; }
-      server = snapshot.values;
-      serverStamp = ++lane.clock;
+      acceptRead(snapshot.values, epoch);
       importedAt = snapshot.importedAt;
       loaded = true;
-      readEpoch = epoch;
       if (freshTableBase()) refreshRequested = false;
     }
     if (importedAt === null) {
@@ -570,6 +595,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
   /** A newer absolute `set`/`remove` supersedes earlier relative edits of this key; draining relative edits never calls this. */
   const dropEdits = (key: string, seq = Infinity) => {
     lane.queued = lane.queued.filter(edit => edit.key !== key);
+    lane.tableAttempts.delete(key);
     const later = lane.tableEdits.get(key)?.filter(edit => edit.seq > seq);
     if (later?.length) lane.tableEdits.set(key, later);
     else lane.tableEdits.delete(key);
@@ -595,12 +621,8 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       return;
     }
     if (snapshot) {
-      server = snapshot.values;
-      serverStamp = ++lane.clock;
-      readEpoch = epoch;
+      acceptRead(snapshot.values, epoch);
       emit();
-    } else {
-      if (lane.tableEdits.size > 0) setHealth('ready', 'write');
     }
     drainQueued();
     schedule(gen);
@@ -731,7 +753,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
           if (!kept || kept.seq < seq) lane.rawTable.set(rawKey, {
             absolute: { value, seq }, edits: [], superseded: [...(kept?.superseded ?? []), ...(kept?.edits ?? [])], seq,
           });
-          if (!released) setHealth(status, 'write');
+          lane.poke?.();
           return;
         }
         if (kept && kept.seq <= seq) lane.rawTable.delete(rawKey);
@@ -753,7 +775,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
             if (!kept || kept.seq < seq) lane.rawTable.set(rawKey, {
               ...kept, edits: [...(kept?.edits ?? []), edit], seq,
             });
-            if (!released) setHealth(status, 'write');
+            lane.poke?.();
             return;
           }
           if (kept && kept.seq <= seq) {
