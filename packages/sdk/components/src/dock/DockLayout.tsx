@@ -496,9 +496,12 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!id) return;
       event.preventDefault();
       event.stopPropagation();
-      flushSync(() => { activate(id); });
-      const chosen = selected === tab ? undefined : focusTab(id, 'interaction');
-      if (chosen) revealDockGroup(chosen);
+      // Focus goes first: a consumer that answers the choice may move it on in the commit. The reveal reads the line as the chosen tab draws it.
+      flushSync(() => {
+        activate(id);
+        if (selected !== tab) focusTab(id, 'interaction');
+      });
+      if (selected !== tab) revealDockGroup(selected);
     }
   };
 

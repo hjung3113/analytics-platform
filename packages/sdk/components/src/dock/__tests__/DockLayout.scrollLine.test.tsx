@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { StrictMode, useState } from 'react';
+import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -642,6 +642,24 @@ describe('scrolling dock interactions', () => {
     fireEvent.keyDown(a, { key: 'ArrowRight' });
     expect(screen.getByRole('tab', { name: 'c', selected: true })).toHaveFocus();
     expect(line.scrollLeft).toBe(100);
+  });
+
+  it.each([true, false])('leaves the focus where the consumer puts it while it answers an arrow key (accepts: %s)', async accepts => {
+    function Fit() {
+      const [active, setActive] = useState('a');
+      const [answered, setAnswered] = useState(false);
+      const next = useRef<HTMLButtonElement>(null);
+      useLayoutEffect(() => { if (answered) next.current?.focus(); }, [answered]);
+      return <><button ref={next}>다음</button>
+        <DockLayoutBase panels={panels} label="배치" separatorLabel={() => '경계'} minPanelSize={minimum}
+          layout={fitFixture(row([50, 50], group(['b']), group(['a', 'c'], active)))}
+          onEdit={edit => { if (edit.kind !== 'activate') return; setAnswered(true); if (accepts) setActive(edit.panelId); }} /></>;
+    }
+    render(<I18nProvider><Fit /></I18nProvider>);
+    const a = await screen.findByRole('tab', { name: 'a' });
+    act(() => { a.focus(); });
+    fireEvent.keyDown(a, { key: 'ArrowRight' });
+    expect(screen.getByRole('button', { name: '다음' })).toHaveFocus();
   });
 
   it.each(['touch', 'pen'])('moves the focus to a movable tab on a %s tap', async pointerType => {
