@@ -167,30 +167,32 @@ beforeEach(() => { window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
-  it('holds all oracles across 150 seeded sequences with My Menu arrivals (with and without X), questions, round trips, C8 orders, and recovery', async () => {
-    const SEEDS = 150;
-    const STEPS = 14;
-    let sequencesWithRefusal = 0;
-    let sequencesWithSave = 0;
-    let sequencesEndingWithSave = 0;
-    let totalDispatches = 0;
-    let failedStoreDispatches = 0;
-    let scopeTwiceAfterRenewal = 0;
-    let withoutScope = 0;
-    let sequencesWithRoundTrip = 0;
-    let sequencesWithC8Order = 0;
-    let sequencesWithMyMenuArrival = 0;
-    let sequencesWithNoXArrival = 0;
-    let sequencesWithSecondPick = 0;
-    let sequencesWithQuestionOpen = 0;
-    let sequencesWithQuestionLeave = 0;
-    let sequencesWithQuestionStay = 0;
-    let sequencesWithWDuringRead = 0;
-    let sequencesWithScopeFailPickRetry = 0;
-    let sequencesWithScopeFailPickEndRetry = 0;
-    let sequencesWithDeletedXArrival = 0;
+  const SEEDS = 150;
+  const STEPS = 14;
+  // Groups keep each test well under the time limit on a slow machine; the last test reads what all of them met.
+  const GROUPS = Array.from({ length: 10 }, (_, group) => [group * 15 + 1, (group + 1) * 15] as const);
+  let sequencesWithRefusal = 0;
+  let sequencesWithSave = 0;
+  let sequencesEndingWithSave = 0;
+  let totalDispatches = 0;
+  let failedStoreDispatches = 0;
+  let scopeTwiceAfterRenewal = 0;
+  let withoutScope = 0;
+  let sequencesWithRoundTrip = 0;
+  let sequencesWithC8Order = 0;
+  let sequencesWithMyMenuArrival = 0;
+  let sequencesWithNoXArrival = 0;
+  let sequencesWithSecondPick = 0;
+  let sequencesWithQuestionOpen = 0;
+  let sequencesWithQuestionLeave = 0;
+  let sequencesWithQuestionStay = 0;
+  let sequencesWithWDuringRead = 0;
+  let sequencesWithScopeFailPickRetry = 0;
+  let sequencesWithScopeFailPickEndRetry = 0;
+  let sequencesWithDeletedXArrival = 0;
 
-    for (let seed = 1; seed <= SEEDS; seed += 1) {
+  it.each(GROUPS)('holds all oracles across seeded sequences %i to %i with My Menu arrivals (with and without X), questions, round trips, C8 orders, and recovery', async (first, last) => {
+    for (let seed = first; seed <= last; seed += 1) {
       cleanup();
       window.sessionStorage.clear();
       const rand = mulberry32(seed);
@@ -1092,7 +1094,9 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       if (sawSave) sequencesWithSave += 1;
       rendered.unmount();
     }
+  });
 
+  it('met every kind of sequence often enough across all groups', () => {
     const counts = {
       SEEDS, STEPS, sequencesWithRefusal, sequencesWithSave, sequencesEndingWithSave,
       totalDispatches, failedStoreDispatches, scopeTwiceAfterRenewal, withoutScope,
