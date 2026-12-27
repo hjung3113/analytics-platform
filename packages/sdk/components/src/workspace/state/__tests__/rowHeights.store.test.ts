@@ -11,10 +11,10 @@ const upper = group('main', 'tab');
 const record = (rows: [node: ReturnType<typeof group>, px: number][], rest: object = {}) =>
   ({ version: 2, preset: 'base', layout: { mode: 'stack', rows: rows.map(([node, px]) => ({ node, px })) }, ...rest });
 
-describe('N1 storage: a flushed waiting edit writes its settled heights on first observation without counting as a new edit', () => {
+describe('Decision 1: a measurement never causes a write', () => {
   afterEach(() => { vi.useRealTimers(); });
 
-  it('writes 215px after the initial waiting reset was already flushed', () => {
+  it('a consumed waiting edit writes nothing when a measurement arrives, and a next edit stores the settled heights', () => {
     vi.useFakeTimers();
     const map = new Map<string, string>();
     const writes: string[] = [];
@@ -24,7 +24,7 @@ describe('N1 storage: a flushed waiting edit writes its settled heights on first
     };
     const d: Declared = { steps: false, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
     const spec = specOf(d);
-    const keys = { current: 'test:n1-flush' };
+    const keys = { current: 'test:d1-consumed-no-write' };
     const initial = record([[upper, 302], [group('third'), 280]], { preferredSeen: { main: 302 } });
     map.set(keys.current, JSON.stringify(initial));
 
@@ -45,11 +45,180 @@ describe('N1 storage: a flushed waiting edit writes its settled heights on first
     expect(writes).toHaveLength(1);
     expect(JSON.parse(map.get(keys.current)!).layout.rows[1].px).toBeUndefined();
 
+    // First measurement settles in memory only; nothing is written again.
     const settled = settleWaitingRows({ state: view.state, opened: view.opening.opened }, { spec, viewport: observed });
     view = { ...view, opening: { ...view.opening, opened: settled.opened }, state: settled.state };
     handle.present(view, env(observed));
     vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writes).toHaveLength(1);
+    expect(rowsIn(view.state.layout).map(({ px }) => px)).toEqual([302, 215]);
+    expect(JSON.parse(map.get(keys.current)!).layout.rows[1].px).toBeUndefined();
+
+    // A next edit stores the whole arrangement, including the settled 215px height.
+    handle.dispatch([{ type: 'activate', panelId: 'tab' }], () => observed);
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
     expect(writes).toHaveLength(2);
+    expect(JSON.parse(map.get(keys.current)!).layout.rows.map((r: { px?: number }) => r.px)).toEqual([302, 215]);
+    handle.release();
+  });
+
+  it('a consumed waiting edit writes nothing when a measurement arrives after the storage was replaced', () => {
+    vi.useFakeTimers();
+    const writesB: string[] = [];
+    const mapB = new Map<string, string>();
+    const storageA = {
+      getItem: () => null,
+      setItem: () => { throw new Error('quota exceeded'); },
+    };
+    const storageB = {
+      getItem: (key: string) => mapB.get(key) ?? null,
+      setItem: (key: string, value: string) => { mapB.set(key, value); writesB.push(value); },
+    };
+    const d: Declared = { steps: false, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const spec = specOf(d);
+    const keys = { current: 'test:d1-retarget' };
+    const initial = record([[upper, 302], [group('third'), 280]], { preferredSeen: { main: 302 } });
+    const existingInB = record([[upper, 302], [group('third'), 500]], { preferredSeen: { main: 302 } });
+    mapB.set(keys.current, JSON.stringify(existingInB));
+
+    const observed: Viewport = { visible: 600, fitBaseline: 860, oneRow: 300 };
+    const opened = openScope({ spec, viewport: null }, initial);
+    let view: PaneView = {
+      rev: 1, opening: { scope: null, opened, at: 0 }, state: opened.state, edit: null,
+      declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null,
+    };
+    const handle = holdWorkspace(keys, storageA, next => { view = next; }, createPaneOwner());
+    const env = (viewport: Viewport | null) => ({ spec, viewport, keys, writable: true });
+    handle.present(view, env(null));
+    handle.dispatch([{ type: 'reset' }], () => null);
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(view.edit?.consumed).toBe(true);
+
+    // Replace storage with B, then measure: must not write over B's [302, 500].
+    handle.retarget(storageB);
+    const settled = settleWaitingRows({ state: view.state, opened: view.opening.opened }, { spec, viewport: observed });
+    view = { ...view, opening: { ...view.opening, opened: settled.opened }, state: settled.state };
+    handle.present(view, env(observed));
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writesB).toHaveLength(0);
+    expect(JSON.parse(mapB.get(keys.current)!).layout.rows.map((r: { px?: number }) => r.px)).toEqual([302, 500]);
+    handle.release();
+  });
+
+  it('a consumed waiting edit writes nothing when a measurement arrives after another window stored a newer arrangement', () => {
+    vi.useFakeTimers();
+    const map = new Map<string, string>();
+    const writes: string[] = [];
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => { map.set(key, value); writes.push(value); },
+    };
+    const d: Declared = { steps: false, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const spec = specOf(d);
+    const keys = { current: 'test:d1-other-window' };
+    const initial = record([[upper, 302], [group('third'), 280]], { preferredSeen: { main: 302 } });
+    map.set(keys.current, JSON.stringify(initial));
+
+    const observed: Viewport = { visible: 600, fitBaseline: 860, oneRow: 300 };
+    const opened = openScope({ spec, viewport: null }, initial);
+    let view: PaneView = {
+      rev: 1, opening: { scope: null, opened, at: 0 }, state: opened.state, edit: null,
+      declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null,
+    };
+    const handle = holdWorkspace(keys, storage, next => { view = next; }, createPaneOwner());
+    const env = (viewport: Viewport | null) => ({ spec, viewport, keys, writable: true });
+    handle.present(view, env(null));
+    handle.dispatch([{ type: 'reset' }], () => null);
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writes).toHaveLength(1);
+
+    // Another window writes a newer arrangement [302, 500] directly to storage.
+    const newer = record([[upper, 302], [group('third'), 500]], { preferredSeen: { main: 302 } });
+    map.set(keys.current, JSON.stringify(newer));
+
+    // First window widens and measures: must not overwrite [302, 500] with [302, 215].
+    const settled = settleWaitingRows({ state: view.state, opened: view.opening.opened }, { spec, viewport: observed });
+    view = { ...view, opening: { ...view.opening, opened: settled.opened }, state: settled.state };
+    handle.present(view, env(observed));
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writes).toHaveLength(1);
+    expect(JSON.parse(map.get(keys.current)!).layout.rows.map((r: { px?: number }) => r.px)).toEqual([302, 500]);
+    handle.release();
+  });
+
+  it('a reopened pane settles waiting rows in memory and has no edit', () => {
+    vi.useFakeTimers();
+    const map = new Map<string, string>();
+    const writes: string[] = [];
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => { map.set(key, value); writes.push(value); },
+    };
+    const d: Declared = { steps: false, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const spec = specOf(d);
+    const keys = { current: 'test:d1-reopen' };
+    const storedWaiting = {
+      version: 2, preset: 'base',
+      layout: { mode: 'stack', rows: [{ node: upper, px: 302 }, { node: group('third') }] },
+      preferredSeen: { main: 302 },
+    };
+    map.set(keys.current, JSON.stringify(storedWaiting));
+
+    const openAt = (fitBaseline: number) => {
+      const vp: Viewport = { visible: 600, fitBaseline, oneRow: 300 };
+      const opened = openScope({ spec, viewport: null }, JSON.parse(map.get(keys.current)!));
+      let view: PaneView = {
+        rev: 1, opening: { scope: null, opened, at: 0 }, state: opened.state, edit: null,
+        declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null,
+      };
+      const handle = holdWorkspace(keys, storage, next => { view = next; }, createPaneOwner());
+      handle.present(view, { spec, viewport: null, keys, writable: true });
+      const settled = settleWaitingRows({ state: view.state, opened: view.opening.opened }, { spec, viewport: vp });
+      view = { ...view, opening: { ...view.opening, opened: settled.opened }, state: settled.state };
+      handle.present(view, { spec, viewport: vp, keys, writable: true });
+      vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+      handle.release();
+      return { px: rowsIn(view.state.layout).map(({ px }) => px), edit: view.edit };
+    };
+
+    expect(openAt(860)).toEqual({ px: [302, 215], edit: null });
+    expect(openAt(1240)).toEqual({ px: [302, 310], edit: null });
+    expect(writes).toHaveLength(0);
+  });
+
+  it('an edit still pending within 300ms is stored with the settled heights', () => {
+    vi.useFakeTimers();
+    const map = new Map<string, string>();
+    const writes: string[] = [];
+    const storage = {
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => { map.set(key, value); writes.push(value); },
+    };
+    const d: Declared = { steps: false, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const spec = specOf(d);
+    const keys = { current: 'test:d1-within-debounce' };
+    const initial = record([[upper, 302], [group('third'), 280]], { preferredSeen: { main: 302 } });
+    map.set(keys.current, JSON.stringify(initial));
+
+    const observed: Viewport = { visible: 600, fitBaseline: 860, oneRow: 300 };
+    const opened = openScope({ spec, viewport: null }, initial);
+    let view: PaneView = {
+      rev: 1, opening: { scope: null, opened, at: 0 }, state: opened.state, edit: null,
+      declaration: { identity: 'd0', ids: spec.panelIds }, removedSeq: null,
+    };
+    const handle = holdWorkspace(keys, storage, next => { view = next; }, createPaneOwner());
+    const env = (viewport: Viewport | null) => ({ spec, viewport, keys, writable: true });
+    handle.present(view, env(null));
+    handle.dispatch([{ type: 'reset' }], () => null);
+    expect(writes).toHaveLength(0);
+
+    // Measurement arrives before the 300ms debounce timer fires.
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS / 2);
+    const settled = settleWaitingRows({ state: view.state, opened: view.opening.opened }, { spec, viewport: observed });
+    view = { ...view, opening: { ...view.opening, opened: settled.opened }, state: settled.state };
+    handle.present(view, env(observed));
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(writes).toHaveLength(1);
     expect(JSON.parse(map.get(keys.current)!).layout.rows.map((r: { px?: number }) => r.px)).toEqual([302, 215]);
     handle.release();
   });
@@ -73,6 +242,7 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N2: re
     map.set(`${keys.current}:scopes`, JSON.stringify([['B', JSON.stringify(savedB)]]));
 
     const runFor = (fitB: number, useStorage: boolean) => {
+      map.set(`${keys.current}:scopes`, JSON.stringify([['B', JSON.stringify(savedB)]]));
       writeCount = 0;
       const owner = createPaneOwner();
       let view!: PaneView;
@@ -110,11 +280,11 @@ describe.each([['without steps', false], ['with steps', true]] as const)('N2: re
       return { px: rowsIn(view.state.layout).map(({ px }) => px), edited: view.edit !== null, writes: writeCount };
     };
 
-    // Scope B observes 1240 -> 1240 / 4 = 310 (waiting write + settled write).
-    expect(runFor(1240, true)).toEqual({ px: [302, 310], edited: true, writes: 2 });
+    // Scope B observes 1240 -> 1240 / 4 = 310 (waiting write only; measurement writes nothing).
+    expect(runFor(1240, true)).toEqual({ px: [302, 310], edited: true, writes: 1 });
     expect(runFor(1240, false)).toEqual({ px: [302, 310], edited: true, writes: 0 });
-    // Scope B observes 860 -> 860 / 4 = 215 (still an edit from the unmeasured reset; stored heights end equal).
-    expect(runFor(860, true)).toEqual({ px: [302, 215], edited: true, writes: 2 });
+    // Scope B observes 860 -> 860 / 4 = 215 (still an edit from the unmeasured reset; measurement writes nothing).
+    expect(runFor(860, true)).toEqual({ px: [302, 215], edited: true, writes: 1 });
     expect(runFor(860, false)).toEqual({ px: [302, 215], edited: true, writes: 0 });
   });
 });

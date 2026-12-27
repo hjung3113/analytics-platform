@@ -1331,6 +1331,53 @@ it('P1: throwing localStorage accessor matches throwing adapter methods includin
   expect(JSON.parse(accessorResult.raw.find(([id]) => id === 'A')![1])).toMatchObject({ preset: 'edited' });
 });
 
+it.each([false, true])('C14: first measurement settles a waiting preset without another write (minimum changes: %s)', async changeMinimum => {
+  const observer = installResizeObserver();
+  observer.resize(1200, 0);
+  const clientHeight = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0);
+  vi.stubGlobal('innerHeight', 0);
+  const key = `c14-first-measure-${changeMinimum}`;
+  const keys = standaloneWorkspaceKeys(key);
+  const storage = memoryStorage([[keys.current, JSON.stringify({
+    version: 2, preset: 'base', layout: { mode: 'stack', rows: [{ node: group(['a', 'c']), px: 302 }, { node: group(['b']) }] },
+    preferredSeen: { a: 262 },
+  })]]);
+  const preset = { ...stackPresetsForR[0]!, layout: column([3, 1], group(['a', 'c']), group(['b'])) };
+  function Fixture({ measuring }: { measuring: boolean }) {
+    const [minimum, setMinimum] = useState(160);
+    // The child's measurement and this declaration both update state in the same layout-effect pass.
+    useLayoutEffect(() => { if (measuring && changeMinimum) setMinimum(170); }, [measuring]);
+    const panels = allPanels.map(panel => panel.id === 'a' ? { ...panel, preferredHeight: 262 } : panel.id === 'b' ? { ...panel, minHeight: minimum } : panel);
+    return <I18nProvider><PanelWorkspace panels={panels} presets={[preset]} initialPreset="base" compactBelow={0}
+      label={{ ko: 'Stack', en: 'Stack' }} persistKey={key} persistence={{ key, storage }} /></I18nProvider>;
+  }
+  const view = render(<Fixture measuring={false} />);
+  try {
+    await screen.findByRole('tab', { name: 'b' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'c' }), { key: 'Enter' });
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(storage.map.get(keys.current)!).layout.rows.map((row: { px?: number }) => row.px)).toEqual([302, undefined]);
+    vi.stubGlobal('innerHeight', 908);
+    clientHeight.mockReturnValue(908);
+    act(() => {
+      observer.resize(1200, 908);
+      window.dispatchEvent(new Event('resize'));
+      view.rerender(<Fixture measuring />);
+    });
+    const heights = Array.from(view.container.querySelectorAll('[data-dock-row-separator]'), row => Number(row.getAttribute('aria-valuenow')));
+    expect(heights).toEqual([302, 215]);
+    act(() => vi.advanceTimersByTime(300));
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+    clientHeight.mockRestore();
+    vi.unstubAllGlobals();
+    observer.restore();
+  }
+});
+
 it('P2: viewport settle replaces pending stack row heights before the deadline', async () => {
   const observer = installResizeObserver();
   observer.resize(1200, 0);

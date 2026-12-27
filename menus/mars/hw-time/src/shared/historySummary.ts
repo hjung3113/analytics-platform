@@ -1,11 +1,11 @@
 import type { MenuMeta, Pair, Text } from '@ap/contracts';
 import { formatText } from '@ap/kernel';
 import { verdictCodec } from '../endpoints';
-import { HW_TIME_LABELS as HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_LABELS as HW_TIME_NEW_PANEL_MESSAGES } from '../manifestLabels';
+import { HW_TIME_LABELS as HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_LABELS as HW_TIME_NEW_PANEL_MESSAGES, HW_TIME_VIEW_LABELS } from '../manifestLabels';
 import { TREND_RANGE_OUTPUT } from '../panels';
 import { CHART_MARK_PAGE_KEYS } from './chartMarkKeys';
 import { HW_TIME_FILTER_KEYS, HW_TIME_FILTER_NONE } from './useHwTimeFilter';
-import { DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY } from './workbenchAddress';
+import { DISTRIBUTION_LINK_KEY, isTrendTarget, TABLE_VIEW_KEY, TABLE_VIEW_RUNS } from './workbenchAddress';
 
 export const MOTION_BASIS_KEY = 'motionBasis';
 export const DAY_BASIS_ID = 'day';
@@ -21,7 +21,9 @@ export const HW_TIME_DRILL = { levels: [
   const modules = page.filter(([key]) => key === HW_TIME_FILTER_KEYS.module);
   // An explicit empty Module selection returns to the previous step (#3347).
   return modules.length !== 1 || modules[0]?.[1] !== HW_TIME_FILTER_NONE;
-}, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY], viewKeys: [TABLE_VIEW_KEY] } satisfies NonNullable<MenuMeta['drill']>;
+}, resetKeys: ['row', 'focus', 'sort', 'page', 'trend', TREND_RANGE_OUTPUT.key, ...CHART_MARK_PAGE_KEYS, DISTRIBUTION_LINK_KEY, TABLE_VIEW_KEY], viewKeys: [TABLE_VIEW_KEY],
+  // The runs are those of the drilled Module or of the trend target (`panelRunTarget`): without either the page shows its own rows, whatever the address carries. A trend that names no target makes the page refuse the address.
+  viewLabel: (page: readonly Pair[], lang: keyof Text) => page.every(([key, value]) => key !== 'trend' || isTrendTarget(value)) && page.some(([key, value]) => (key === 'drillModule' && value) || key === 'trend') && page.some(([key, value]) => key === TABLE_VIEW_KEY && value === TABLE_VIEW_RUNS) ? HW_TIME_VIEW_LABELS.runs[lang] : undefined } satisfies NonNullable<MenuMeta['drill']>;
 
 type SummaryItem = { key: string; label: string; value: string };
 

@@ -16,8 +16,8 @@
 //   it may reach the whole width or height. A height mode the user returns to takes in its newer panels in the same way (`withPlacesOf`).
 //   Where the neighbour's panels stand in several rows of a kept Stack arrangement, the panel opens beside the last of them, or the first when it
 //   stood before them. Where another shown panel stands between them, it opens beside the smallest part that holds them all.
-// - A row height that answered a preference (`preferredHeight`) is written here too, because the preference is answered once (`carryRaised`). It is the
-//   only thing a step changes here. A height that only a minimum raised or an automatic height is shown and not carried. A row has its limit here too.
+// - The whole keeps answers to preferences (`carryRaised`) and first measurements of unchanged waiting rows. A minimum-only raise or automatic
+//   height stays on screen. A row has its limit here too.
 import { itemAt, lastAt } from '../../itemAt';
 import { activate, insert, insertDrop, removePanels, type Part, type Share, type Target } from '../../dock/engine/edit';
 import { atLeast, divideSize, joinSizes, LIMIT, sameSize, sizeOf, type RowSize } from '../../dock/engine/rowLimit';
@@ -27,7 +27,7 @@ import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { lendsTo, lent, namesOf, takersOf, withNames, withoutNames, type Absence } from './lending';
 import { mark } from './otherMode';
 import { sameStructure } from './placement';
-import { MAX_STORED_ROW_PX, NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked, predecessorOf, raiseRow, samePanels, sharePanels } from './rows';
+import { MAX_STORED_ROW_PX, NEW_ROW_HEIGHT, answerRow, drawnBefore, fitFromStack, keepRowPx, layoutRows, newlyAsked, predecessorOf, raiseRow, rowPreferred, samePanels, sharePanels, sharedDeclaration } from './rows';
 import type { Ctx, WorkspaceSpec, WorkspaceState } from './types';
 
 export const half: Share = { ofTarget: FULL / 2 };
@@ -314,21 +314,31 @@ function withFirstHeights(whole: Layout, view: Layout, absent: Absence): Layout 
 
 /**
  * `state`, whose rows were just sized from `before`, with the answers to new preferences in the whole layout as well, also where a minimum had made the row
- * on screen tall enough already. A row that had no height yet is left out: it opens by the same rules at every step. The row of the whole
+ * on screen tall enough already. A waiting row that gets its first measurement carries it to the same row of the whole. The row of the whole
  * is the one that holds panels of the raised row. A raised row of panels nobody placed has none there. When the row of the whole stands on screen as
  * the rows of a column, the others of that column keep their heights.
  */
-export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: Ctx): WorkspaceState {
+export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: Ctx, waiting: boolean | ((row: StackRow) => boolean) = false): WorkspaceState {
   const { spec } = ctx;
   const { layout, wholeLayout: whole } = state;
   if (!spec.awayIds || whole?.mode !== 'stack' || layout.mode !== 'stack' || before.layout.mode !== 'stack') return state;
   const { rows: earlier } = before.layout;
   const raised = layout.rows.flatMap((row, index): StackRow[] => {
-    const old = itemAt(earlier, index).px;
-    const asked = old === undefined ? undefined : newlyAsked(before, row.node, spec);
-    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(itemAt(earlier, index), asked, earlier, ctx)];
+    const old = itemAt(earlier, index);
+    const preferred = newlyAsked(before, row.node, spec);
+    // A returning panel can already have answered its preference. Give the unsized holder the height the screen uses now.
+    const first = preferred === undefined && row.px !== undefined && rowPreferred(row.node, spec) !== undefined
+      && whole.rows.some(other => other.px === undefined && samePanels(other.node, row.node));
+    const asked = first ? row.px : preferred;
+    return asked === undefined || (row.px ?? 0) < asked || newlyAsked(state, row.node, spec) !== undefined ? [] : [row.px === asked ? row : raiseRow(old, asked, earlier, ctx)];
   });
-  if (!raised.length) return state;
+  const settled = waiting && ctx.viewport !== null ? layout.rows.filter((row, at) => {
+    const old = earlier[at];
+    const shared = sharedDeclaration(row.node, spec.sharedRows);
+    return row.px !== undefined && old !== undefined && old.px === undefined && samePanels(row.node, old.node)
+      && (typeof waiting !== 'function' || waiting(old)) && rowPreferred(row.node, spec) === undefined && (!shared || before.sharedRows?.[shared.id]?.height === undefined);
+  }) : [];
+  if (!raised.length && !settled.length) return state;
   const absent = absenceIn(whole, new Set(layoutPanelOrder(layout)), state, spec);
   /** The size of a row of the whole that has `size` and shows `part`. */
   const raisedSize = (part: FreeNode, size: RowSize): RowSize => {
@@ -338,6 +348,8 @@ export function carryRaised(before: WorkspaceState, state: WorkspaceState, ctx: 
     return sizeOf((size.px === undefined && layout.rows.find(({ node }) => samePanels(node, part))) || answer);
   };
   const rows = whole.rows.map((row): StackRow => {
+    const measured = row.px === undefined && settled.find(({ node }) => samePanels(node, row.node));
+    if (measured) return { node: row.node, ...sizeOf(measured) };
     const part = shownPart(row.node, absent);
     if (!part) return row;
     if (part.type === 'branch' && part.dir === 'column') {

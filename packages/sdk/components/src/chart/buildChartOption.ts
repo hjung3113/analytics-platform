@@ -1,7 +1,7 @@
 import { format, type EChartsCoreOption } from 'echarts/core';
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { absentLabel, absentValueText, collectBarSlotMarks, isNotApplicable, type BarSlotMark } from './chartApplicability';
 import { REMAINDER_COLOR } from './categoryTopN';
 import { CHART_TOOLTIP_FIT, chartTheme, strokeToken, token } from './EChart';
@@ -499,7 +499,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const gridTop = !horizontal && unitPlaces.some(({ onAxis }) => onAxis) ? nameTop : GRID_TOP;
   // An inside label gets ECharts' default outline in the band colour, which reads as the word drawn twice (#2790): plain text in the selection colour on the card surface, so it keeps 4.5:1 over the band and a line's area fill with any accent.
   const selectionAxis = horizontal ? 'yAxis' : 'xAxis';
-  const selectionName = formatText(COMPONENTS_MESSAGES.chartSelection, lang);
+  const selectionName = formatText(CHART_MESSAGES.chartSelection, lang);
   const selectionFont = { fontFamily: chartFontFamily(), fontSize: markFontSize, fontWeight: 400 };
   const selectionWidth = i.selection ? widthOf(selectionName, selectionFont) + 2 * SELECTION_LABEL_PADDING[1] : 0;
   const labelRow = markFontSize + NOTE_LABEL_GAP;
@@ -537,7 +537,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
   const segmentLayout = (p: { labelRect: LabelRect; rect: LabelRect }) => (labelFitsSegment(p.labelRect, p.rect) ? {} : YIELDED);
   // The totals ride on an invisible scatter series: lanes put them at the lane span (one fixed column), a plain bar at its own end.
   function totalSeries(totals: ReadonlyMap<string, RowTotal>) {
-    const missingText = (t: RowTotal) => formatText(COMPONENTS_MESSAGES.chartMissingTotal, lang, { items: t.missing.join(', ') });
+    const missingText = (t: RowTotal) => formatText(CHART_MESSAGES.chartMissingTotal, lang, { items: t.missing.join(', ') });
     return {
       id: helperSeriesId('__total', takenSeriesIds), type: 'scatter', silent: false, animation: false, z: 4,
       // ECharts draws no label for a symbol of `none`, so the anchor is a 1px transparent dot.
@@ -619,9 +619,9 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     if (x === other?.key) return other.groupLabel;
     return groups ? groupedRowText(groups, x) : undefined;
   });
-  const notApplicableText = formatText(COMPONENTS_MESSAGES.chartNotApplicable, lang);
+  const notApplicableText = formatText(CHART_MESSAGES.chartNotApplicable, lang);
   /** The line that names the series lines an axis tooltip left out (#3499), in the axis-label colour (secondary text, as captions read). */
-  const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(COMPONENTS_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
+  const tooltipMore = (rest: number) => `<span style="color:${escapeHtml(theme.axisLabel.color)}">${escapeHtml(formatText(CHART_MESSAGES.chartTooltipMore, lang, { count: rest }))}</span>`;
   /** A value as the axis tooltip reads it: on the series' own axis and unit (a right-axis series, or one with its own unit); why it is absent without one. */
   function seriesTooltipValue(s: ChartSeries, v: number | null | undefined, x?: string) {
     if (v == null || !Number.isFinite(v)) return x === undefined ? absentLabel('null', lang) : i.absentText?.(s.id, x) ?? absentValueText(s, x, lang);
@@ -657,7 +657,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       const bound = bounds && !i.previousIds.has(s.id) ? ` · ${boundText(bounds, x, v => valueWithUnit((i.boundFormat ?? i.valueFormat)(v), i.unit))}` : '';
       // The min/max outlines carry no text, so the tooltip names them (#3325).
       const e = y === null ? undefined : i.extremes?.get(s.id);
-      const extreme = e?.min.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(COMPONENTS_MESSAGES.chartMax, lang)}` : '';
+      const extreme = e?.min.x === x ? ` · ${formatText(CHART_MESSAGES.chartMin, lang)}` : e?.max.x === x ? ` · ${formatText(CHART_MESSAGES.chartMax, lang)}` : '';
       const pointPosition = y !== null && p.seriesIndex !== undefined && p.dataIndex !== undefined
         ? { seriesIndex: p.seriesIndex, dataIndex: p.dataIndex, category: xType === 'time' ? toMs(x) : x, value: y }
         : undefined;

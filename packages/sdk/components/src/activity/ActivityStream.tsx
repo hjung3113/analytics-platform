@@ -6,7 +6,7 @@ import { Component, createRef, type ReactNode } from 'react';
 import { LoadingBlock, OutcomeView, StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { useDetailPartLoading } from '../drawer/DetailRegions';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { ACTIVITY_MESSAGES } from './messages';
 import { revealFocused, scrollContainerOf, stickyChromeHeight, stickyChromeOf } from '../visibleArea';
 
 export interface ActivityStreamEntry {
@@ -176,7 +176,7 @@ class ActivityEntries extends Component<ActivityEntriesProps, object, ActivitySn
 
 export function ActivityStream({ categories, onCategoryChange, status, firstFailure, onRetry, composer, ...listProps }: ActivityStreamProps) {
   const { lang, t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTIVITY_MESSAGES);
   // Inside detail regions, a stream that is still reading holds the reader's place until it has answered.
   useDetailPartLoading(status === 'loading');
 

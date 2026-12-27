@@ -2787,11 +2787,14 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     expect(await stored(page)).toEqual([]);
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
-    // The moved row is stored as drawn; the others keep their whole height.
+    // The moved row is stored as drawn; the others keep their exact declared height (preferredHeight + 40px strip: trend 460, summary/distribution 480, slow 460).
+    const declaredRows = [460, 480, 460];
     await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
-    // This pane is too short for the heights the other rows ask for: they are drawn lower than they are stored.
+    // This pane is too short for the heights the other rows ask for: they keep their exact declared height in storage while drawn lower.
     const drawn = await rowPx(page);
-    const lowered = (await stored(page))[0]?.rows?.map((px, index) => index !== movable && px > drawn[index]!);
+    const expectedStored = declaredRows.map((px, index) => (index === movable ? drawn[index]! : px));
+    expect((await stored(page))[0]?.rows).toEqual(expectedStored);
+    const lowered = expectedStored.map((px, index) => index !== movable && px > drawn[index]!);
     expect(lowered).toEqual(drawn.map((_, index) => index !== movable));
     expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);

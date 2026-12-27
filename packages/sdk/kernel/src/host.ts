@@ -25,7 +25,7 @@ export { registerMainScrollReset } from './platform/main-scroll';
 export { useModuleHost, type ModuleShellPorts } from './registry/module-host';
 export { BOARD_PATH, isImplementedMenu, placeableMenus } from './registry/registry';
 export { hasDotSegment } from './context/location';
-export { drillHistorySummary } from './context/drillValueLabel';
+export { drillHistorySummary, drillPlace, drillStepText } from './context/drillValueLabel';
 export { useHasRecentScreens, useKeepsRecentScreens, useRecentScreens, type RecentScreenRow, type RecentScreens } from './context/recentScreens';
 export { useShareArrival, type ShareArrivalState } from './platform/useShareArrival';
 export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type ShareLinkFailure, type ShareLinkKind, type ShareLinkResult } from './context/shareLink';

@@ -4,6 +4,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
 import { WorkspacePageFilterSummaryContext } from '../archetypes/WorkspaceQueryBar';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { FILTER_MESSAGES } from './messages';
 import { PageFilterExpandedContext } from './pageFilterPresentation';
 import { useCollapsePreference } from './useCollapsePreference';
 import { Button, cn, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
@@ -162,7 +163,8 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
   defaultCollapsed?: boolean;
 }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const id = useId();
   const panelId = `${id}-panel`;
   // While the first-entry automatic decision is pending (#2502), the arriving applied address resets the draft, so an edit here would vanish (#2515).
@@ -234,7 +236,7 @@ function CollapsiblePageFilterBar({ mode, defaultCollapsed = false, label, field
     {appliedChips && appliedChips.length > 0 && <div role="group" aria-label={m('pageFilterAppliedRegion')}
       className="mt-3 flex min-w-0 flex-wrap items-center gap-2 border-t border-border-subtle pt-2 text-xs">
       <span className="text-text-secondary">{m('pageFilterAppliedLabel')}</span>
-      {appliedChips.map(chip => <AppliedConditionChip key={chip.key} chip={chip} clearLabel={m('tableFilterClearOne', { label: chip.label })} onClear={clearChip} />)}
+      {appliedChips.map(chip => <AppliedConditionChip key={chip.key} chip={chip} clearLabel={shared('tableFilterClearOne', { label: chip.label })} onClear={clearChip} />)}
     </div>}
     {/* Always mounted; carries only real summary changes that happened while collapsed (see the baseline effect above). */}
     <div aria-live="polite" className="sr-only">{liveText}</div>

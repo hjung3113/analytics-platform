@@ -18,11 +18,14 @@ export type Declared = {
   prefs: Partial<Record<PanelId, number>>;
   /** Of every row that holds `detail`. The others have 200. */
   minimum: number;
+  thirdMinimum?: number;
   revision: number;
   /** Panels a dispatch deletes: `store.ts` takes them out of the declared ones for all its commands, before the menu declares again. */
   deleted?: readonly string[];
   /** The height one row fills the area with, which automatic rows share. */
   oneRow?: number;
+  fitHeight?: number;
+  presetExtra?: boolean;
 };
 /** What the workspace knows of its area; `null` while it is narrow or not measured yet. */
 export type Area = number | null;
@@ -35,15 +38,22 @@ export const preferenceOf = (d: Declared, panels: readonly string[]): number | u
   const asked = askedBy(d, panels);
   return asked.length ? Math.max(...asked) : undefined;
 };
-export const minimumOf = (d: Declared, panels: readonly string[]): number => panels.includes('detail') ? d.minimum : 200;
+export const minimumOf = (d: Declared, panels: readonly string[]): number => Math.max(panels.includes('detail') ? d.minimum : 200, panels.includes('third') ? d.thirdMinimum ?? 200 : 200);
+
+export const FIT_HEIGHT = 860;
+export const heightsPreset = {
+  rows: [[['main', 'tab']], [['detail'], ['peer'], ['third']]],
+  weights: { base: [3, 1], wide: [1, 4] },
+};
 
 export function specOf(d: Declared): WorkspaceSpec {
-  const members = split('row', [1, 1, 1], group('detail'), group('peer'), group('third'));
+  const [top = [], bottom = []] = heightsPreset.rows;
+  const members = split('row', [1, 1, 1], ...bottom.map(ids => group(...ids)));
   const panelIds = declaredIds(d);
-  const preset = (id: string, sizes: number[]) => ({ id, layout: split('column', sizes, group('main', 'tab'), members) });
+  const preset = (id: string, sizes: number[]) => ({ id, layout: split('column', sizes, group(...top.flat(), ...(d.presetExtra ? ['extra'] : [])), members) });
   return {
     primaryId: 'main', panelIds: d.deleted ? panelIds.filter(id => !d.deleted?.includes(id)) : panelIds, initialMode: 'stack', initialPreset: d.revision % 2 ? 'wide' : 'base',
-    presets: [preset('base', [3, 1]), preset('wide', [1, 4])],
+    presets: [preset('base', heightsPreset.weights.base), preset('wide', heightsPreset.weights.wide)],
     below: d.shown.low ? ['low'] : [],
     sharedRows: [{ id: 'details', panels: MEMBERS.filter(id => d.shown[id]) }],
     preferredHeights: new Map(panelIds.flatMap(id => { const px = d.prefs[id as PanelId]; return px === undefined ? [] : [[id, px] as const]; })),
@@ -53,7 +63,7 @@ export function specOf(d: Declared): WorkspaceSpec {
   };
 }
 /** The fit height and the height of one row are held still, so that only the visible height differs between two histories. */
-export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewport: area === null ? null : { visible: area, fitBaseline: 860, oneRow: d.oneRow ?? 300 } });
+export const ctxOf = (d: Declared, area: Area): Ctx => ({ spec: specOf(d), viewport: area === null ? null : { visible: area, fitBaseline: d.fitHeight ?? FIT_HEIGHT, oneRow: d.oneRow ?? 300 } });
 
 /** `apart`: every panel of the row stands on its own, as in a row that members share. */
 export type Row = { panels: string[]; px: number | undefined; apart: boolean };

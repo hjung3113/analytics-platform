@@ -30,8 +30,12 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
  * default. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
  */
 export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, seen, rowMinimum }: { followsDefault: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum'] }, ctx: Ctx): Opened & { stores: boolean } {
-  const next = followsDefault ? readWorkspace(null, ctx.spec, ctx) : normalizeWorkspace(state, { ...ctx, before: { layout: seen, rowMinimum } }, 'live', seen);
-  return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, next) };
+  const read = (viewport: Ctx['viewport']) => followsDefault ? readWorkspace(null, ctx.spec, { ...ctx, viewport })
+    : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum } }, 'live', seen);
+  const next = read(ctx.viewport);
+  // A declaration arriving with the first measurement owes only its own changes.
+  const owed = ctx.viewport && state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined) ? read(null) : next;
+  return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, owed) };
 }
 
 export const applyWorkspaceCommands = (state: WorkspaceState, commands: readonly Command[], ctx: Ctx): WorkspaceState =>
