@@ -329,4 +329,64 @@ describe('chunks-state pure machine', () => {
       response: ok(['late']), now: 1200, decode, empty: emptyData,
     })).toBe(suspended);
   });
+
+  it('point 1: suspend pauses the 429 give-up clock, keeps resumeAt, and restarts 2 minutes on return', () => {
+    const { state, started } = startChunks(openState(fiveChunks.slice(0, 2)), 0);
+    const paused = stepChunks(state, {
+      type: 'answer', epoch: started[0]!.epoch, key: started[0]!.key, readId: started[0]!.readId,
+      response: rateLimited(10), now: 0, decode, empty: emptyData,
+    });
+    const suspended = stepChunks(paused, { type: 'suspend' });
+
+    // Return after 5s (< resumeAt 10s): resumeAt is kept, deadline restarts to 5_000 + 120_000
+    const earlyReturn = startChunks(suspended, 5_000);
+    expect(earlyReturn.started).toEqual([]);
+    expect(earlyReturn.state.rateLimit).toMatchObject({
+      mode: 'paused',
+      resumeAt: 10_000,
+      deadlineAt: 5_000 + RATE_LIMIT_GIVE_UP_MS,
+    });
+
+    // Return after 5 minutes (> original 120s deadline): waiting chunks do NOT fail; 1 probe starts with fresh 2-min deadline
+    const lateReturn = startChunks(suspended, 300_000);
+    expect(lateReturn.started).toHaveLength(1);
+    expect(lateReturn.state.rateLimit).toMatchObject({
+      mode: 'probing',
+      deadlineAt: 300_000 + RATE_LIMIT_GIVE_UP_MS,
+    });
+    expect(lateReturn.state.entries.get(started[0]!.key)?.part.status).not.toBe('failed');
+  });
+
+  it('point 2: any non-429 answer (error, timeout, too_large) ends probing and restores full concurrency', () => {
+    for (const resp of [errResp('boom'), timeoutResp, tooLarge]) {
+      const { state, started } = startChunks(openState(fiveChunks, ['2026-09-25T08:00:00', '2026-09-25T09:00:00']), 0);
+      const p0 = stepChunks(state, {
+        type: 'answer', epoch: started[0]!.epoch, key: started[0]!.key, readId: started[0]!.readId,
+        response: rateLimited(5), now: 0, decode, empty: emptyData,
+      });
+      const p1 = stepChunks(p0, {
+        type: 'answer', epoch: started[1]!.epoch, key: started[1]!.key, readId: started[1]!.readId,
+        response: rateLimited(5), now: 0, decode, empty: emptyData,
+      });
+      const p2 = stepChunks(p1, {
+        type: 'answer', epoch: started[2]!.epoch, key: started[2]!.key, readId: started[2]!.readId,
+        response: rateLimited(5), now: 0, decode, empty: emptyData,
+      });
+      const probe = startChunks(p2, 5_000);
+      expect(probe.state.rateLimit?.mode).toBe('probing');
+      expect(probe.started).toHaveLength(1);
+
+      const afterProbe = stepChunks(probe.state, {
+        type: 'answer', epoch: probe.started[0]!.epoch, key: probe.started[0]!.key, readId: probe.started[0]!.readId,
+        response: resp, now: 6_000, decode, empty: emptyData,
+      });
+      expect(afterProbe.rateLimit).toBeNull();
+      // Concurrency returns to 3 immediately
+      expect(startChunks(afterProbe, 6_000).started).toHaveLength(3);
+    }
+  });
+
+  it('point 3: a Retry-After delay of 0 waits at least 1 second', () => {
+    expect(rateLimitDelayMs(rateLimited(0))).toBe(1_000);
+  });
 });

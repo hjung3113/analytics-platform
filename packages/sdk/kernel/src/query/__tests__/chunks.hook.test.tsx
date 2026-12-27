@@ -5,6 +5,7 @@ import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { defineEndpoint, groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter, type Session } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
+import { useHierarchyRefreshSubscription, type HierarchyRefresh } from '../../platform/hierarchy-refresh';
 import { PlatformProvider, useHostPlatform } from '../../platform/platform';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
@@ -31,38 +32,55 @@ const extraWatchId = 'fixture.chunks.watch';
 const emptyData: Raw = { rows: [] };
 const label = { ko: '홈', en: 'Home' };
 
+const homeMenu = {
+  id: 'home',
+  group: groupId('overview'),
+  primary: true,
+  label,
+  description: { ko: '', en: '' },
+  path: '/',
+  icon: House,
+  permission: 'platform:view',
+  requiresScope: false,
+  context: {
+    time: 'apply', roomNames: 'unsupported', line: 'apply', prcGroup: 'unsupported', condition: 'unsupported',
+    selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported',
+  },
+  pageType: 'overview',
+  features: { export: false, savedView: false, annotate: false, compare: false },
+  pageKeys: [] as string[],
+} as const;
+
 const registry = createRegistry({
   spaces: [testSpace()],
   groups: [{ id: groupId('overview'), label, icon: House, space: spaceId('mars') }],
-  menus: [{
-    id: 'home',
-    group: groupId('overview'),
-    primary: true,
-    label,
-    description: { ko: '', en: '' },
-    path: '/',
-    icon: House,
-    permission: 'platform:view',
-    requiresScope: false,
-    context: {
-      time: 'apply', roomNames: 'unsupported', line: 'apply', prcGroup: 'unsupported', condition: 'unsupported',
-      selection: 'unsupported', lot: 'unsupported', ppid: 'unsupported', recipe: 'unsupported', metric: 'unsupported',
-    },
-    pageType: 'overview',
-    features: { export: false, savedView: false, annotate: false, compare: false },
-    pageKeys: [],
-  }],
+  menus: [homeMenu],
 });
 
 const gateRegistry = createRegistry({
   spaces: registry.spaces,
   groups: registry.groups,
-  menus: registry.menus.map(menu => ({
-    ...menu,
+  menus: [{
+    ...homeMenu,
     query: { mode: 'apply' as const },
     pageKeys: ['filter'],
     pageConditions: { categories: [{ id: 'filter', label, required: true, kind: { type: 'search' as const, key: 'filter' } }] },
-  })),
+  }],
+});
+
+const navTreeRegistry = createRegistry({
+  spaces: registry.spaces,
+  groups: registry.groups,
+  menus: [{
+    ...homeMenu,
+    navTree: { label, Source: () => null },
+  }],
+});
+
+const scopedEndpoint = defineEndpoint<Params, Raw>({
+  ...endpoint,
+  id: 'fixture.chunks.scoped',
+  requiresScope: true,
 });
 
 const BASE_URL = '/?v=1&from=2026-09-25T08:00:00&to=2026-09-25T20:00:00';
@@ -110,6 +128,7 @@ type PendingCall = {
 };
 
 type HarnessOptions = {
+  spec?: typeof endpoint;
   chunks?: readonly ProtectedChunkDescriptor<Params>[];
   first?: readonly [string, string];
   decode?: (data: Raw, params: Params) => Decoded;
@@ -123,8 +142,10 @@ type HarnessOptions = {
 
 function mountChunks(options: HarnessOptions = {}) {
   window.history.replaceState(null, '', options.url ?? BASE_URL);
+  const spec = options.spec ?? endpoint;
   const calls: PendingCall[] = [];
   const commits: ProtectedChunks<Decoded, Raw>[] = [];
+  const hierarchyEvents: HierarchyRefresh[] = [];
   let renderCount = 0;
   let session: Session = testSession(['platform:view'], { user: { id: 'u1', name: 'u1', title: { ko: 'u1', en: 'u1' } } });
   const subscribers = new Set<() => void>();
@@ -157,10 +178,16 @@ function mountChunks(options: HarnessOptions = {}) {
   let latest!: ProtectedChunks<Decoded, Raw>;
   let platform!: ReturnType<typeof useHostPlatform>;
 
+  function HierarchySubscriber() {
+    const subscribe = useHierarchyRefreshSubscription();
+    useLayoutEffect(() => subscribe(event => { hierarchyEvents.push(event); }), [subscribe]);
+    return null;
+  }
+
   function Probe({ chunks, first, decode, alsoInvalidatedBy }: Omit<typeof props, 'activityMode'>) {
     renderCount += 1;
     const host = useHostPlatform();
-    const state = useProtectedChunks(endpoint, { chunks, first, decode, empty: emptyData, alsoInvalidatedBy });
+    const state = useProtectedChunks(spec, { chunks, first, decode, empty: emptyData, alsoInvalidatedBy });
     useLayoutEffect(() => {
       latest = state;
       platform = host;
@@ -173,6 +200,7 @@ function mountChunks(options: HarnessOptions = {}) {
   const tree = () => wrap(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={options.selectedRegistry ?? registry}>
+        <HierarchySubscriber />
         {options.activityMode !== undefined ? (
           <Activity mode={props.activityMode}>
             <Probe chunks={props.chunks} first={props.first} decode={props.decode} alsoInvalidatedBy={props.alsoInvalidatedBy} />
@@ -193,6 +221,7 @@ function mountChunks(options: HarnessOptions = {}) {
   return {
     calls,
     commits,
+    hierarchyEvents,
     renderCount: () => renderCount,
     resetRenderCount: () => { renderCount = 0; },
     state: () => latest,
@@ -717,5 +746,281 @@ describe('useProtectedChunks', () => {
       expect(st.missing.length).toBeGreaterThan(0);
     }
     expect(h.calls).toHaveLength(0);
+  });
+
+  it('point 1: Activity hide longer than 2 minutes during a 429 pause does not fail waiting chunks on return', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2), activityMode: 'visible' });
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(10));
+      h.calls[1]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+
+    // Hide during the 429 pause and stay hidden longer than RATE_LIMIT_GIVE_UP_MS
+    act(() => { h.update({ activityMode: 'hidden' }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(RATE_LIMIT_GIVE_UP_MS + 60_000); });
+    expect(h.calls).toHaveLength(2);
+
+    // Reveal -> waiting chunks must NOT fail; 1 probe starts
+    act(() => { h.update({ activityMode: 'visible' }); });
+    expect(h.calls).toHaveLength(3);
+    const st = h.state();
+    expect(st.status).toBe('open');
+    if (st.status === 'open') {
+      expect(st.parts.get('c0')?.status).not.toBe('failed');
+      expect(st.parts.get('c1')?.status).not.toBe('failed');
+    }
+  });
+
+  it('point 2: a non-429 error during probing ends probing and restores 3 concurrent reads', async () => {
+    const h = mountChunks();
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(5));
+      h.calls[1]!.resolve(rateLimited(5));
+      h.calls[2]!.resolve(rateLimited(5));
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(h.calls).toHaveLength(4);
+
+    // Probe fails with a non-429 error -> probing ends and 3 remaining chunks start at once
+    await act(async () => {
+      h.calls[3]!.resolve(errResp('upstream_500'));
+      await Promise.resolve();
+    });
+    expect(h.calls).toHaveLength(7);
+  });
+
+  it('point 3: a Retry-After of 0 waits at least 1 second before probing', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 1) });
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(0));
+      await Promise.resolve();
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+    expect(h.calls).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(h.calls).toHaveLength(2);
+  });
+
+  it('point 4: closing and reopening the gate drops ready and failed parts and reads again, while keeping a latched denial', async () => {
+    const h = mountChunks({
+      chunks: fiveChunks.slice(0, 2),
+      selectedRegistry: gateRegistry,
+      url: `${BASE_URL}&filter=alpha`,
+    });
+    expect(h.calls).toHaveLength(2);
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['r0']));
+      h.calls[1]!.resolve(errResp('boom'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    const open1 = h.state();
+    expect(open1.status).toBe('open');
+    if (open1.status === 'open') {
+      expect(open1.parts.get('c0')?.status).toBe('ready');
+      expect(open1.parts.get('c1')?.status).toBe('failed');
+    }
+
+    // Close gate by clearing required filter
+    act(() => { h.platform().setPage({ filter: '' }); });
+    expect(h.state().status).toBe('idle');
+
+    // Reopen gate with the same filter -> previous ready and failed parts are dropped and read again
+    act(() => { h.platform().setPage({ filter: 'alpha' }); });
+    expect(h.calls).toHaveLength(4);
+    const open2 = h.state();
+    expect(open2.status).toBe('open');
+    if (open2.status === 'open') {
+      expect(open2.parts.get('c0')?.status).not.toBe('ready');
+      expect(open2.parts.get('c1')?.status).not.toBe('failed');
+    }
+
+    // Now latch a denial, close and reopen the gate -> denial stays latched
+    await act(async () => {
+      h.calls[2]!.resolve(forbidden);
+      await Promise.resolve();
+    });
+    expect(h.state().status).toBe('denied');
+    act(() => { h.platform().setPage({ filter: '' }); });
+    expect(h.state().status).toBe('idle');
+    act(() => { h.platform().setPage({ filter: 'alpha' }); });
+    expect(h.state().status).toBe('denied');
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it('point 5: going offline does not abort reads already sent, starts nothing new, and resumes on reconnect', async () => {
+    const h = mountChunks();
+    expect(h.calls).toHaveLength(3);
+    const [c0, c1, c2] = h.calls;
+
+    act(() => { onlineManager.setOnline(false); });
+    expect(c0!.signal?.aborted).toBe(false);
+    expect(c1!.signal?.aborted).toBe(false);
+    expect(c2!.signal?.aborted).toBe(false);
+
+    // Completing an in-flight read while offline keeps its result and starts no new read
+    await act(async () => {
+      c0!.resolve(ok(['in-flight-ok']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    expect(h.calls).toHaveLength(3);
+    const stOffline = h.state();
+    expect(stOffline.status).toBe('open');
+    if (stOffline.status === 'open') {
+      expect(stOffline.parts.get('c0')).toMatchObject({ status: 'ready', data: { items: ['in-flight-ok'] } });
+    }
+
+    // Reconnect starts the next waiting chunk (up to concurrency 3, with c1 and c2 still in flight)
+    act(() => { onlineManager.setOnline(true); });
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it('point 1 (offline & closed gate): offline or closed gate longer than 2 minutes during a 429 pause does not fail waiting chunks on return', async () => {
+    // Offline > 2 minutes during 429 pause
+    const h1 = mountChunks({ chunks: fiveChunks.slice(0, 2) });
+    await act(async () => {
+      h1.calls[0]!.resolve(rateLimited(10));
+      h1.calls[1]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    act(() => { onlineManager.setOnline(false); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(RATE_LIMIT_GIVE_UP_MS + 60_000); });
+    expect(h1.calls).toHaveLength(2);
+    act(() => { onlineManager.setOnline(true); });
+    expect(h1.calls).toHaveLength(3);
+    h1.unmount();
+
+    // Closed gate > 2 minutes during 429 pause, then reopen
+    const h2 = mountChunks({
+      chunks: fiveChunks.slice(0, 2),
+      selectedRegistry: gateRegistry,
+      url: `${BASE_URL}&filter=alpha`,
+    });
+    await act(async () => {
+      h2.calls[0]!.resolve(rateLimited(10));
+      h2.calls[1]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    act(() => { h2.platform().setPage({ filter: '' }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(RATE_LIMIT_GIVE_UP_MS + 60_000); });
+    expect(h2.calls).toHaveLength(2);
+    act(() => { h2.platform().setPage({ filter: 'alpha' }); });
+    expect(h2.calls).toHaveLength(3);
+  });
+
+  it('point 6: an http_404 chunk failure notifies screen-refusal once without flickering already-ready parts', async () => {
+    const h = mountChunks({ chunks: fiveChunks.slice(0, 2), selectedRegistry: navTreeRegistry });
+    await act(async () => {
+      h.calls[0]!.resolve(ok(['ready-0']));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+    const beforeCommits = h.commits.length;
+
+    await act(async () => {
+      h.calls[1]!.resolve(errResp('http_404'));
+      await Promise.resolve();
+    });
+    await h.flushFrame();
+
+    expect(h.hierarchyEvents.filter(e => e.reason === 'screen-refusal')).toEqual([
+      { reason: 'screen-refusal', menuId: 'home' },
+    ]);
+    // Every commit after c0 became ready stayed 'open' with c0 ready (no flicker to loading)
+    for (const commit of h.commits.slice(beforeCommits)) {
+      expect(commit.status).toBe('open');
+      if (commit.status === 'open') {
+        expect(commit.parts.get('c0')?.status).toBe('ready');
+      }
+    }
+    const final = h.state();
+    expect(final.status).toBe('open');
+    if (final.status === 'open') {
+      expect(final.parts.get('c1')).toEqual({ status: 'failed', response: errResp('http_404') });
+    }
+  });
+
+  it('point 8: three chunks refused together make one wait and then exactly one probe read', async () => {
+    const h = mountChunks();
+    expect(h.calls).toHaveLength(3);
+
+    // All three in-flight chunks receive 429 together
+    await act(async () => {
+      h.calls[0]!.resolve(rateLimited(10));
+      h.calls[1]!.resolve(rateLimited(10));
+      h.calls[2]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+
+    // Nothing sent during the wait
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_999); });
+    expect(h.calls).toHaveLength(3);
+
+    // Exactly ONE probe read at the end of the wait (not a burst of 3)
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(h.calls).toHaveLength(4);
+  });
+
+  it('point 8: Context, user, Scope validation change or leaving the screen during a 429 pause stops the old wait with nothing of the old identity sent later', async () => {
+    // 1. Context change during 429 pause
+    const hCtx = mountChunks({ chunks: fiveChunks.slice(0, 1) });
+    await act(async () => {
+      hCtx.calls[0]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    hCtx.changeLine('LINE-B');
+    // Immediate read for new Context LINE-B
+    expect(hCtx.calls).toHaveLength(2);
+    expect(hCtx.calls[1]!.request.context.lineNames).toEqual(['LINE-B']);
+    // After old 10s delay passes, no read for old Context is sent
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(hCtx.calls).toHaveLength(2);
+    hCtx.unmount();
+
+    // 2. User change during 429 pause
+    const hUser = mountChunks({ chunks: fiveChunks.slice(0, 1) });
+    await act(async () => {
+      hUser.calls[0]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    hUser.changeUser('u2');
+    expect(hUser.calls).toHaveLength(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(hUser.calls).toHaveLength(2);
+    hUser.unmount();
+
+    // 3. Scope validation change during 429 pause
+    type Validation = Awaited<ReturnType<PlatformAdapter['validateScope']>>;
+    let resolveScope!: (v: Validation) => void;
+    let scopePromise = new Promise<Validation>(r => { resolveScope = r; });
+    resolveScope({ status: 'valid', grantedRooms: [] });
+    const hScope = mountChunks({
+      spec: scopedEndpoint,
+      chunks: fiveChunks.slice(0, 1),
+      url: `${BASE_URL}&scopeId=MEM`,
+      validateScope: () => scopePromise,
+    });
+    await act(async () => { await Promise.resolve(); });
+    expect(hScope.calls).toHaveLength(1);
+    await act(async () => {
+      hScope.calls[0]!.resolve(rateLimited(10));
+      await Promise.resolve();
+    });
+    // Trigger Scope revalidation (keeps gate pending until resolved)
+    scopePromise = new Promise<Validation>(r => { resolveScope = r; });
+    await act(async () => { hScope.platform().retryScope(); });
+    // Even after old 10s delay passes while revalidating, nothing of old validation is sent
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(hScope.calls).toHaveLength(1);
+    // Resolve new Scope validation -> fresh read starts immediately (not blocked by old 429)
+    await act(async () => {
+      resolveScope({ status: 'valid', grantedRooms: [] });
+      await Promise.resolve();
+    });
+    expect(hScope.calls).toHaveLength(2);
+    hScope.unmount();
   });
 });

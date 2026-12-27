@@ -60,6 +60,7 @@ type LatestCallbacks<P extends ChunkTimeParams, T, D> = {
   decode: (data: T, params: P) => D;
   empty: T;
   gateOpen: boolean;
+  online: boolean;
 };
 
 const HIDDEN_PUBLISH_MS = 16;
@@ -89,11 +90,12 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
   const previewCache = new WeakMap<ChunksBinding<P>, ViewSnapshot<D, T>>();
   const listeners = new Set<() => void>();
   const controllers = new Map<number, AbortController>();
-  let active = false;
+  let mounted = false;
   let rateLimitTimer: ReturnType<typeof setTimeout> | null = null;
   let publishRaf: number | null = null;
   let publishTimeout: ReturnType<typeof setTimeout> | null = null;
   let latest = initialCallbacks;
+  const canRead = () => mounted && latest.gateOpen && latest.online;
 
   const cancelPublish = () => {
     if (publishRaf !== null && typeof cancelAnimationFrame === 'function') {
@@ -164,13 +166,13 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
 
   const syncRateLimitTimer = () => {
     clearRateLimitTimer();
-    if (!active || !state) return;
+    if (!canRead() || !state) return;
     const wakeAt = nextRateLimitWakeAt(state);
     if (wakeAt === null) return;
     const delay = Math.max(0, wakeAt - Date.now());
     rateLimitTimer = setTimeout(() => {
       rateLimitTimer = null;
-      if (!active || !state) return;
+      if (!canRead() || !state) return;
       const prev = state;
       const { state: next, started } = startChunks(state, Date.now());
       state = next;
@@ -183,6 +185,7 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
   const onAnswer = (epoch: number, key: string, readId: number, response: ApiResponse<T>) => {
     if (!state) return;
     const prev = state;
+    const readable = canRead();
     const answered = stepChunks(state, {
       type: 'answer',
       epoch,
@@ -192,6 +195,7 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
       now: Date.now(),
       decode: latest.decode,
       empty: latest.empty,
+      canRead: readable,
     });
     if (answered === prev) return;
     state = answered;
@@ -201,7 +205,7 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
       notifyNow();
       return;
     }
-    if (active) {
+    if (readable) {
       const { state: afterStart, started } = startChunks(state, Date.now());
       state = afterStart;
       launchStarted(started);
@@ -216,7 +220,7 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
     const rejected = stepChunks(state, { type: 'reject', epoch, key, readId, error });
     if (rejected === prev) return;
     state = rejected;
-    if (active) {
+    if (canRead()) {
       const { state: afterStart, started } = startChunks(state, Date.now());
       state = afterStart;
       launchStarted(started);
@@ -251,8 +255,14 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
   };
 
   const driveReads = (immediate: boolean) => {
-    if (!active || !state) return;
+    if (!mounted || !state) return;
     reconcileControllers();
+    if (!canRead()) {
+      clearRateLimitTimer();
+      const paused = stepChunks(state, { type: 'pauseWait' });
+      if (paused !== state) state = paused;
+      return;
+    }
     const prev = state;
     const { state: next, started } = startChunks(state, Date.now());
     state = next;
@@ -292,15 +302,15 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
       state = next;
       snapshot = projectSnapshot(next);
     },
-    activate: () => {
-      active = true;
+    mount: () => {
+      mounted = true;
       driveReads(true);
     },
-    reconcile: () => {
+    sync: () => {
       driveReads(true);
     },
-    deactivate: () => {
-      active = false;
+    unmount: () => {
+      mounted = false;
       cancelPublish();
       clearRateLimitTimer();
       abortAll();
@@ -315,7 +325,7 @@ function createChunksStore<P extends ChunkTimeParams, T, D>(initialCallbacks: La
       const next = stepChunks(state, { type: 'retry', key });
       if (next === prev) return;
       state = next;
-      if (active) {
+      if (canRead()) {
         const { state: afterStart, started } = startChunks(state, Date.now());
         state = afterStart;
         launchStarted(started);
@@ -353,39 +363,52 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   const chunksHash = jsonHash(normalizedChunks.map(chunk => [chunk.key, chunk.paramsHash]));
   const [firstFrom, firstTo] = first;
   const binding = useMemo<ChunksBinding<P>>(
-    () => ({ accessKey, readIdentity, chunks: normalizedChunks, first: [firstFrom, firstTo] }),
+    () => ({ accessKey, readIdentity, gateOpen, chunks: normalizedChunks, first: [firstFrom, firstTo] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `chunksHash` stands for `normalizedChunks`
-    [accessKey, readIdentity, chunksHash, firstFrom, firstTo],
+    [accessKey, readIdentity, gateOpen, chunksHash, firstFrom, firstTo],
   );
 
-  const [store] = useState(() => createChunksStore<P, T, D>({ read, decode, empty, gateOpen }));
+  const online = useSyncExternalStore(subscribeOnline, getOnline, getServerOnline);
+  const [store] = useState(() => createChunksStore<P, T, D>({ read, decode, empty, gateOpen, online }));
   const getSnapshot = () => store.view(binding);
   const view = useSyncExternalStore(store.subscribe, getSnapshot, getSnapshot);
-  const online = useSyncExternalStore(subscribeOnline, getOnline, getServerOnline);
 
   useInsertionEffect(() => {
-    store.setLatest({ read, decode, empty, gateOpen });
+    store.setLatest({ read, decode, empty, gateOpen, online });
   });
   useInsertionEffect(() => {
     store.commit(binding);
   }, [store, binding]);
 
   useEffect(() => {
-    if (!gateOpen || !online) return;
-    store.activate();
-    return () => { store.deactivate(); };
-  }, [store, gateOpen, online]);
+    store.mount();
+    return () => { store.unmount(); };
+  }, [store]);
 
   useEffect(() => {
-    if (!gateOpen || !online) return;
-    store.reconcile();
+    store.sync();
   }, [store, binding, gateOpen, online]);
 
   const denial = view.status === 'denied' ? view.response : null;
   const denialAcceptance = useMemo(() => (denial ? { denial } : null), [denial]);
+  let notFoundKey: string | null = null;
+  let notFoundPart: Extract<ChunkPart<D, T>, { status: 'failed' }> | null = null;
+  if (view.status === 'open') {
+    for (const [key, part] of view.parts) {
+      if (part.status === 'failed'
+        && part.response.outcome === 'error'
+        && (part.response.message === 'http_404' || part.response.message === 'not_found')) {
+        notFoundKey = key;
+        notFoundPart = part;
+        break;
+      }
+    }
+  }
+  const refusalResponse = denial ?? notFoundPart?.response ?? null;
+  const refusalAcceptance = denial ? denialAcceptance : notFoundPart;
   const refusalPending = useScreenRefusalPending(
-    gateOpen ? denial : null,
-    gateOpen ? denialAcceptance : null,
+    gateOpen ? refusalResponse : null,
+    gateOpen ? refusalAcceptance : null,
     spec.menuId,
   );
 
@@ -395,6 +418,11 @@ export function useProtectedChunks<P extends ChunkTimeParams, T, D>(
   if (!ready) return { status: 'loading', retry };
   if (view.status === 'denied') {
     return refusalPending ? { status: 'loading', retry } : { status: 'denied', response: view.response, retry };
+  }
+  if (refusalPending && notFoundKey !== null) {
+    const heldParts = new Map(view.parts);
+    heldParts.set(notFoundKey, { status: 'reading' });
+    return { status: 'open', parts: heldParts, outdated: view.outdated, retry };
   }
   return { status: 'open', parts: view.parts, outdated: view.outdated, retry };
 }

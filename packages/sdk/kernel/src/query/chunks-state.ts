@@ -1,8 +1,11 @@
-import { clientCorrelationId, type ApiResponse } from '@ap/contracts';
+import type { ApiResponse } from '@ap/contracts';
 import { classifyProtectedRead } from './protected-read-result';
+import { errorEnvelope } from './query';
 
 /** At most this many chunk reads run at once under normal operation. */
 export const MAX_CONCURRENT_CHUNK_READS = 3;
+/** Minimum wait on HTTP 429 so a Retry-After of 0 cannot spin in a tight loop. */
+export const RATE_LIMIT_MIN_DELAY_MS = 1_000;
 /** Wait when HTTP 429 carries no usable Retry-After delay. */
 export const RATE_LIMIT_DEFAULT_DELAY_MS = 60_000;
 /** Cap on a single server Retry-After wait. */
@@ -27,8 +30,8 @@ export type ChunkPart<D, T> =
   | { readonly status: 'failed'; readonly response: ApiResponse<T> };
 
 export type RateLimitState<T> =
-  | { readonly mode: 'paused'; readonly resumeAt: number; readonly deadlineAt: number; readonly lastResponse: ApiResponse<T> }
-  | { readonly mode: 'probing'; readonly deadlineAt: number; readonly lastResponse: ApiResponse<T> };
+  | { readonly mode: 'paused'; readonly resumeAt: number; readonly deadlineAt: number | null; readonly lastResponse: ApiResponse<T> }
+  | { readonly mode: 'probing'; readonly deadlineAt: number | null; readonly lastResponse: ApiResponse<T> };
 
 export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
   readonly key: string;
@@ -41,6 +44,7 @@ export type ChunkEntry<P extends ChunkTimeParams, D, T> = {
 export type ChunksMachineState<P extends ChunkTimeParams, D, T> = {
   readonly accessKey: string;
   readonly readIdentity: string;
+  readonly gateOpen: boolean;
   readonly epoch: number;
   readonly nextReadId: number;
   readonly denial: ApiResponse<T> | null;
@@ -59,6 +63,7 @@ export type StartedChunkRead<P extends ChunkTimeParams> = {
 export type ChunksBinding<P extends ChunkTimeParams> = {
   readonly accessKey: string;
   readonly readIdentity: string;
+  readonly gateOpen?: boolean;
   readonly chunks: readonly ChunkInput<P>[];
   readonly first: readonly [from: string, to: string];
 };
@@ -74,6 +79,7 @@ export type ChunksEvent<P extends ChunkTimeParams, D, T> =
     readonly now: number;
     readonly decode: (data: T, params: P) => D;
     readonly empty: T;
+    readonly canRead?: boolean;
   }
   | {
     readonly type: 'reject';
@@ -84,6 +90,7 @@ export type ChunksEvent<P extends ChunkTimeParams, D, T> =
   }
   | { readonly type: 'tick'; readonly now: number }
   | { readonly type: 'retry'; readonly key?: string }
+  | { readonly type: 'pauseWait' }
   | { readonly type: 'suspend' };
 
 const CALENDAR_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
@@ -96,19 +103,6 @@ function parseTimeMs(value: string): number {
   }
   const parsed = Date.parse(value);
   return Number.isNaN(parsed) ? 0 : parsed;
-}
-
-function makeErrorEnvelope<T>(error: unknown): ApiResponse<T> {
-  const transient = error instanceof DOMException && (error.name === 'TimeoutError' || error.name === 'NetworkError');
-  return {
-    outcome: 'error',
-    data: null,
-    assessments: [],
-    trust: null,
-    correlationId: clientCorrelationId(),
-    message: String(error),
-    ...(transient ? { recovery: { retryable: true } } : {}),
-  };
 }
 
 export function isChunkVersionChanged(response: ApiResponse<unknown>): boolean {
@@ -126,7 +120,7 @@ export function rateLimitDelayMs(response: ApiResponse<unknown>): number {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
     return RATE_LIMIT_DEFAULT_DELAY_MS;
   }
-  return Math.min(seconds * 1000, RATE_LIMIT_MAX_DELAY_MS);
+  return Math.max(RATE_LIMIT_MIN_DELAY_MS, Math.min(seconds * 1000, RATE_LIMIT_MAX_DELAY_MS));
 }
 
 export function isChunksOutdated<P extends ChunkTimeParams, D, T>(state: ChunksMachineState<P, D, T>): boolean {
@@ -140,7 +134,9 @@ export function isChunksOutdated<P extends ChunkTimeParams, D, T>(state: ChunksM
 export function nextRateLimitWakeAt<P extends ChunkTimeParams, D, T>(state: ChunksMachineState<P, D, T>): number | null {
   if (state.denial !== null || state.rateLimit === null) return null;
   if (state.rateLimit.mode === 'paused') {
-    return Math.min(state.rateLimit.resumeAt, state.rateLimit.deadlineAt);
+    return state.rateLimit.deadlineAt === null
+      ? state.rateLimit.resumeAt
+      : Math.min(state.rateLimit.resumeAt, state.rateLimit.deadlineAt);
   }
   return state.rateLimit.deadlineAt;
 }
@@ -203,6 +199,7 @@ export function initialChunksState<P extends ChunkTimeParams, D, T>(
   return {
     accessKey: binding.accessKey,
     readIdentity: binding.readIdentity,
+    gateOpen: binding.gateOpen ?? true,
     epoch,
     nextReadId,
     denial: null,
@@ -244,6 +241,7 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
 ): ChunksMachineState<P, D, T> {
   switch (event.type) {
     case 'bind': {
+      const nextGateOpen = event.gateOpen ?? true;
       if (event.accessKey !== state.accessKey) {
         return initialChunksState(event, state.epoch + 1, state.nextReadId);
       }
@@ -251,17 +249,32 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
         return {
           ...state,
           readIdentity: event.readIdentity,
+          gateOpen: nextGateOpen,
           epoch: state.epoch + 1,
           entries: waitingEntries(event.chunks),
           first: event.first,
           rateLimit: null,
         };
       }
+      if (state.gateOpen !== nextGateOpen) {
+        const nextEntries = waitingEntries<P, D, T>(event.chunks);
+        const nextRateLimit = state.rateLimit && hasPendingWork(nextEntries)
+          ? (nextGateOpen ? state.rateLimit : { ...state.rateLimit, deadlineAt: null })
+          : null;
+        return {
+          ...state,
+          gateOpen: nextGateOpen,
+          epoch: state.epoch + 1,
+          entries: nextEntries,
+          first: event.first,
+          rateLimit: nextRateLimit,
+        };
+      }
       const nextEntries = new Map<string, ChunkEntry<P, D, T>>();
       let entriesChanged = event.chunks.length !== state.entries.size;
       for (const chunk of event.chunks) {
         const existing = state.entries.get(chunk.key);
-        if (state.denial === null && existing && existing.paramsHash === chunk.paramsHash) {
+        if (state.denial === null && nextGateOpen && existing && existing.paramsHash === chunk.paramsHash) {
           nextEntries.set(chunk.key, existing);
         } else {
           entriesChanged = true;
@@ -290,12 +303,15 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       const entry = state.entries.get(event.key);
       if (!entry || entry.part.status !== 'reading' || entry.readId !== event.readId) return state;
       const { response, now } = event;
+      const canRead = event.canRead ?? true;
 
       if (response.capacity?.reason === 'rate_limit') {
         const nextEntries = new Map(state.entries);
         nextEntries.set(event.key, { ...entry, part: { status: 'waiting' }, readId: null });
-        const deadlineAt = state.rateLimit ? state.rateLimit.deadlineAt : now + RATE_LIMIT_GIVE_UP_MS;
-        if (now >= deadlineAt) {
+        const deadlineAt = !canRead
+          ? null
+          : (state.rateLimit?.deadlineAt ?? now + RATE_LIMIT_GIVE_UP_MS);
+        if (deadlineAt !== null && now >= deadlineAt) {
           return {
             ...state,
             entries: failWaitingEntries(nextEntries, response),
@@ -329,7 +345,6 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       }
 
       const nextEntries = new Map(state.entries);
-      let nextRateLimit = state.rateLimit;
       if (classified.status === 'answered') {
         const rawData = classified.response.outcome === 'empty' ? (classified.data ?? event.empty) : classified.data;
         if (rawData === null || rawData === undefined) {
@@ -339,16 +354,20 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
             const decoded = event.decode(rawData, entry.params);
             nextEntries.set(event.key, { ...entry, part: { status: 'ready', data: decoded, response: classified.response }, readId: null });
           } catch (error) {
-            nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: makeErrorEnvelope<T>(error) }, readId: null });
-          }
-          if (nextRateLimit?.mode === 'probing') {
-            nextRateLimit = null;
-          } else if (nextRateLimit?.mode === 'paused') {
-            nextRateLimit = { ...nextRateLimit, deadlineAt: now + RATE_LIMIT_GIVE_UP_MS };
+            nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(error) }, readId: null });
           }
         }
       } else {
         nextEntries.set(event.key, { ...entry, part: { status: 'failed', response }, readId: null });
+      }
+      let nextRateLimit = state.rateLimit;
+      if (nextRateLimit?.mode === 'probing') {
+        nextRateLimit = null;
+      } else if (nextRateLimit?.mode === 'paused') {
+        nextRateLimit = {
+          ...nextRateLimit,
+          deadlineAt: canRead ? now + RATE_LIMIT_GIVE_UP_MS : null,
+        };
       }
       if (nextRateLimit && !hasPendingWork(nextEntries)) nextRateLimit = null;
       return { ...state, entries: nextEntries, rateLimit: nextRateLimit };
@@ -359,14 +378,15 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       const entry = state.entries.get(event.key);
       if (!entry || entry.part.status !== 'reading' || entry.readId !== event.readId) return state;
       const nextEntries = new Map(state.entries);
-      nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: makeErrorEnvelope<T>(event.error) }, readId: null });
+      nextEntries.set(event.key, { ...entry, part: { status: 'failed', response: errorEnvelope(event.error) }, readId: null });
       const nextRateLimit = state.rateLimit && hasPendingWork(nextEntries) ? state.rateLimit : null;
       return { ...state, entries: nextEntries, rateLimit: nextRateLimit };
     }
 
     case 'tick': {
       if (state.denial !== null || state.rateLimit === null) return state;
-      if (event.now >= state.rateLimit.deadlineAt) {
+      const deadlineAt = state.rateLimit.deadlineAt ?? (event.now + RATE_LIMIT_GIVE_UP_MS);
+      if (event.now >= deadlineAt) {
         return {
           ...state,
           entries: failWaitingEntries(state.entries, state.rateLimit.lastResponse),
@@ -378,9 +398,15 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
           ...state,
           rateLimit: {
             mode: 'probing',
-            deadlineAt: state.rateLimit.deadlineAt,
+            deadlineAt,
             lastResponse: state.rateLimit.lastResponse,
           },
+        };
+      }
+      if (deadlineAt !== state.rateLimit.deadlineAt) {
+        return {
+          ...state,
+          rateLimit: { ...state.rateLimit, deadlineAt },
         };
       }
       return state;
@@ -421,6 +447,14 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
       return changed ? { ...state, entries: nextEntries } : state;
     }
 
+    case 'pauseWait': {
+      if (state.rateLimit === null || state.rateLimit.deadlineAt === null) return state;
+      return {
+        ...state,
+        rateLimit: { ...state.rateLimit, deadlineAt: null },
+      };
+    }
+
     case 'suspend': {
       let readingCount = 0;
       const nextEntries = new Map<string, ChunkEntry<P, D, T>>();
@@ -432,11 +466,15 @@ export function stepChunks<P extends ChunkTimeParams, D, T>(
           nextEntries.set(key, entry);
         }
       }
-      if (readingCount === 0) return state;
+      const nextRateLimit = state.rateLimit && state.rateLimit.deadlineAt !== null
+        ? { ...state.rateLimit, deadlineAt: null }
+        : state.rateLimit;
+      if (readingCount === 0 && nextRateLimit === state.rateLimit) return state;
       return {
         ...state,
-        epoch: state.epoch + 1,
-        entries: nextEntries,
+        epoch: readingCount > 0 ? state.epoch + 1 : state.epoch,
+        entries: readingCount > 0 ? nextEntries : state.entries,
+        rateLimit: nextRateLimit,
       };
     }
   }

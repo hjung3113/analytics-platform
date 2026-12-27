@@ -58,6 +58,20 @@ describe('envelope methods (contract §2.1)', () => {
     expect('capacity' in result).toBe(false);
   });
 
+  it('keeps the 429 outcome and message unchanged for a reader that ignores capacity', async () => {
+    for (const headers of [SERVER_ID, { ...SERVER_ID, 'Retry-After': '12' }]) {
+      const { adapter } = await ready(() => new Response('{"code":"rate_limited"}', { status: 429, headers }));
+      const result = await adapter.menuQuery(QUERY);
+      // A reader that only knows outcome and message sees the exact same 429 error as before.
+      expect({ outcome: result.outcome, message: result.message, data: result.data, correlationId: result.correlationId }).toEqual({
+        outcome: 'error',
+        message: 'http_429',
+        data: null,
+        correlationId: 'srv-7',
+      });
+    }
+  });
+
   type Row = [string, Handler, { outcome: 'error' | 'timeout'; message: string; id: 'request' | 'srv-7'; recheck: boolean; retryable?: true; capacity?: { reason: 'rate_limit'; retryAfterSeconds?: number } }];
   const rows: Row[] = [
     ['network failure', () => { throw new TypeError('Failed to fetch'); }, { outcome: 'error', message: 'network_error', id: 'request', recheck: false, retryable: true }],
