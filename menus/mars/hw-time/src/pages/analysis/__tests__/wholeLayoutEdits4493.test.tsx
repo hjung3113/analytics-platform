@@ -55,7 +55,7 @@ const rows = () => ({
 });
 /** The widths of every split in the stored arrangement, in percent. A border in Stack mode tells no share in jsdom, which measures nothing. */
 function storedWidths(): number[][] {
-  const [state] = Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!)!).filter(value => value.includes('preferredSeen'))
+  const [state] = Array.from({ length: storage.length }, (_, index) => storage.getItem(storage.key(index)!)!).filter(value => value.includes('wholeLayout') || value.includes('preset'))
     .map(value => JSON.parse((JSON.parse(value) as [string, string][])[0]![1]) as { layout: unknown });
   const widths = (node: unknown): number[][] => {
     if (typeof node !== 'object' || node === null) return [];
