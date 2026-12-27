@@ -63,6 +63,17 @@ describe('SaveViewDialog', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['save-unknown', { ok: false as const, reason: 'unavailable' as const, code: 'save-unknown', detail: '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.' }],
+    ['gone', { ok: false as const, reason: 'invalid' as const, code: 'gone', detail: '"내 뷰" 뷰가 더 이상 없습니다. 다른 곳에서 삭제했을 수 있습니다.' }],
+  ])('shows %s detail directly without prepending failureText', async (_name, outcome) => {
+    const user = userEvent.setup();
+    view({ initialName: '내 뷰', onSubmit: vi.fn().mockResolvedValue(outcome) });
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent(outcome.detail));
+    expect(screen.getByRole('alert').textContent).toBe(outcome.detail);
+  });
+
   it.each(['click', 'shortcut'])('closes on success and sends the chosen audience only on the final save by %s', async method => {
     const user = userEvent.setup();
     const onSubmit = vi.fn().mockResolvedValue({ ok: true, value: null });

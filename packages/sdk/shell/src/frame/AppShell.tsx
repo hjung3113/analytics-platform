@@ -10,7 +10,7 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
-import { SPLIT_AREA, SPLIT_CARD, STACKED_CARD, useSideSplit, type WorkingScreen } from './sideSplit';
+import { SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit, type WorkingScreen } from './sideSplit';
 import { STACKED_PANE_MIN_HEIGHT } from '../board/layout';
 import { PaneSplitter } from '../board/PaneSplitter';
 import { AppRail } from './AppRail';
@@ -185,6 +185,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
   const [workingTab, setWorkingTab] = useState(tab);
   if (tab !== workingTab) { setWorkingTab(tab); setWorking('main'); }
   if (!side && working === 'side') setWorking('main');
+  // Back to a tab at the same address keeps the side card and the focus in it, and no focus event says so.
+  useLayoutEffect(() => { if (document.activeElement?.closest('[data-side-screen]')) setWorking('side'); }, [tab]);
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
   const drawnTab = useRef(tab);
@@ -263,7 +265,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         className={cn('relative min-h-0 min-w-0 flex-1 [contain:paint]', split && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         <main id="platform-main" ref={bindMain} tabIndex={-1} aria-label={split && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={split ? working === 'main' : undefined}
           onFocus={side ? () => { setWorking('main'); } : undefined} onPointerDownCapture={side ? () => { setWorking('main'); } : undefined}
-          className={split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto', working === 'main' ? 'border-border-selected' : 'border-border-subtle')
+          className={split ? cn(SPLIT_CARD, halves.stacked ? STACKED_CARD : 'min-h-0 shrink-0 basis-(--split-basis)', 'overflow-y-auto')
             : 'h-full min-h-0 min-w-0 overflow-y-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring'}>
           <PlatformPageTitleLead.Provider value={SCOPE_CHIP}><PlatformPageOneLineHead.Provider value={split}><Suspense fallback={<ScreenLoading />}>
             <OpenApprovalReview.Provider value={openReview}><TransientOverlayScope active={!review}>
@@ -278,7 +280,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
             </section>}
           </Suspense></PlatformPageOneLineHead.Provider></PlatformPageTitleLead.Provider>
         </main>
-        {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" {...halves.splitter} />}
+        {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {side && mainTab && <SideScreenCard screen={side} tab={mainTab.tab} drawnTab={drawnTab} openings={mainTab.sideOpenings} hidden={!split} working={working} className={halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'}
           onWork={() => { setWorking('side'); }} onClose={() => { mainTab.setSide(null); }} />}
       </div>

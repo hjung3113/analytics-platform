@@ -1551,7 +1551,7 @@ describe('every event changes only what its row names', () => {
   const save: PanelEvent = { kind: 'bound', viewId: 'A' };
 
   // The changes are the whole change: a fact that is not named must be as it was. A new kind of event needs a row to pass the typecheck.
-  type EventRow = readonly [name: string, step: Step, changes: Record<string, unknown>];
+  type EventRow = readonly [name: string, step: Step | readonly Step[], changes: Record<string, unknown>];
   const ROWS = {
     add: [
       ['another panel', { kind: 'add', panel: 'pareto' }, { pareto: 'user follows' }],
@@ -1562,6 +1562,7 @@ describe('every event changes only what its row names', () => {
       ['the held table, with another value', { kind: 'hold', slot: 'table', held: held('2') }, { table: 'user holds 2' }],
       ['the following table', { kind: 'hold', slot: SECOND, held: held('2') }, { 'table-2': 'user holds 2' }],
     ],
+    narrow: [['one of the two values of the held table', [{ kind: 'hold', slot: 'table', held: { motionEquipment: set('2', '1') } }, { kind: 'narrow', slot: 'table', held: held('1') }], {}]],
     follow: [['the held table', { kind: 'follow', slot: 'table' }, { table: 'user reads 1', ...UNLOCKED }]],
     edit: [
       ['the shape of the made chart', { kind: 'edit', instance: chart('chart-1', { ...CHART, stack: 'stack' }) }, {}],
@@ -1598,7 +1599,7 @@ describe('every event changes only what its row names', () => {
     it('starts with every fact in place', () => { expect(facts(session(outcome))).toEqual({ ...START, notice }); });
 
     it.each(Object.entries(ROWS).flatMap(([kind, list]) => (list as readonly EventRow[]).map(([name, step, changes]) => ({ kind, name, step, changes }))))('$kind: $name', ({ step, changes }) => {
-      expect(facts(play(session(outcome), step))).toEqual({ ...START, notice, ...changes });
+      expect(facts(play(session(outcome), ...[step].flat()))).toEqual({ ...START, notice, ...changes });
     });
 
     // A lost fact may show only one gesture later.
@@ -1606,6 +1607,17 @@ describe('every event changes only what its row names', () => {
       const deleted: PanelEvent = { kind: 'close', slot: 'moduleMotions' };
       expect(facts(play(session(outcome), save, deleted))).toEqual({ ...facts(play(session(outcome), deleted)), notice: null });
     });
+  });
+});
+
+describe('narrowing a hold', () => {
+  const role = panelSlots(HW_TIME);
+  const now = at();
+  const start = act(role, settle(role, null, now), now, { kind: 'add', panel: 'table', mode: 'hold', held: { motionEquipment: set('1', '2') } });
+  it.each([
+    ['a value it does not hold', set('1', '3')], ['no value', set()], ['the same values', set('1', '2')], ['more', set('1', '2', '3')],
+  ])('refuses %s', (_name, value) => {
+    expect(apply(role, start.state, now, { kind: 'narrow', slot: project(role, start.state, now).open.find(({ mode }) => mode === 'hold')!.slot, held: { motionEquipment: value } })).toEqual({ refused: 'unchanged' });
   });
 });
 

@@ -31,11 +31,13 @@ export { buildShareLink, NAVIGATION_URL_MAX_LENGTH, SHARE_LINK_MAX_LENGTH, type 
 export { paneHref, withPaneContext } from './context/paneContext';
 export { useQueryHistory, type QueryHistory, type QueryHistoryRow } from './query/query-history';
 export { captureApplied } from './saved-view/capture';
+export { createFirstSave, type FirstSave, type FirstSaveResult } from './saved-view/first-save';
 export { useMyMenus, useMyMenuSelectionChange } from './saved-view/my-menus';
 export { ScreenContentLoading } from './saved-view/useSavedViews';
 export { useSavedViews, type SaveInput, type SavedViews, type SelectOutcome, type Unsupported, type ViewState } from './saved-view';
 export { type LeaveRequest } from './platform/navigationGuard';
 export { type ScopeSelectorRequest } from './scope/scopeSelectorRequest';
+export { useConfirmedSelections, type ConfirmedSelectionsResult, type SelectionConfirmation, type SelectionConfirmStatus } from './scope/selection-ports';
 export { useCustomGroupList, type CustomGroupList } from './saved-view/useCustomGroupList';
 export { useSavedViewTableState } from './saved-view/useSavedViewTableState';
 export { useHoldsPanels } from './saved-view/useSavedViewPanels';

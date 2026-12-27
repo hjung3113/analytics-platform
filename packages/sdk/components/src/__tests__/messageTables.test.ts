@@ -11,10 +11,11 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { PEOPLE_MESSAGES } from '../people/messages';
 import { STAT_CARD_MESSAGES } from '../state/statCardMessages';
 import { STATUS_CHANGE_MESSAGES } from '../status-change/messages';
+import { HELD_PANEL_MESSAGES } from '../workspace/panels/messages';
 
 const TABLES: Record<string, Record<string, Text>> = {
   COMPONENTS_MESSAGES, ACTION_OUTCOME_MESSAGES, ACTIVITY_MESSAGES, CHART_MESSAGES, DOCK_MESSAGES, DRAWER_MESSAGES, FILTER_MESSAGES,
-  NEXT_ANALYSIS_MESSAGES, PEOPLE_MESSAGES, STAT_CARD_MESSAGES, STATUS_CHANGE_MESSAGES,
+  HELD_PANEL_MESSAGES, NEXT_ANALYSIS_MESSAGES, PEOPLE_MESSAGES, STAT_CARD_MESSAGES, STATUS_CHANGE_MESSAGES,
 };
 
 /** The words load with the code that reads them (#4900), so each table has to be whole on its own. */
