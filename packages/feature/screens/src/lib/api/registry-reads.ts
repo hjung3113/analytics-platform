@@ -2,8 +2,8 @@
 // reaches them through `client.ts` (`/api/features`, platform ADR-0071); `managed-systems.ts` and `analytics-areas.ts`
 // re-export the reads and the `client.ts` write twins from `registry-writes.ts`.
 
-import { analyticsAreaListSchema, managedSystemListSchema } from '@ap/feature-shared';
 import { apiRequest } from './client';
+import { startParser } from './start-parsers';
 
 export interface ManagedSystemDto {
   id: string;
@@ -52,7 +52,7 @@ export async function fetchManagedSystems(options?: {
     const result = await apiRequest(
       'GET',
       url,
-      managedSystemListSchema,
+      startParser((schemas) => schemas.managedSystemListSchema),
       options?.signal ? { signal: options.signal } : {},
     );
     // Every catalog consumer needs all systems, including the single-page limit:500 callers.
@@ -83,7 +83,7 @@ export async function fetchAnalyticsAreas(options?: {
   const result = await apiRequest(
     'GET',
     url,
-    analyticsAreaListSchema,
+    startParser((schemas) => schemas.analyticsAreaListSchema),
     options?.signal ? { signal: options.signal } : {},
   );
   return result.data as unknown as { items: AnalyticsAreaDto[]; total: number };

@@ -3,12 +3,10 @@ import { requestedPermissionScopeFields, grantedPermissionScopeFields, permissio
 import { permissionScopeCandidateSchema } from './submit-more-info.js';
 import { ROLE_LEVEL_VALUES } from '../enums/actors.js';
 import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
-import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '../enums/permissions.js';
+import { PERMISSION_REQUEST_STATUSES } from '../enums/permissions.js';
 
 export type { PermissionRequestStatus } from '../enums/permissions.js';
 export const permissionRequestStatusSchema = z.enum(PERMISSION_REQUEST_STATUSES);
-/** Statuses a requester can still act on (withdraw, supplement): the request is not decided yet. */
-export const OPEN_PERMISSION_REQUEST_STATUSES: ReadonlySet<PermissionRequestStatus> = new Set(OPEN_PERMISSION_REQUEST_STATUS_VALUES);
 
 const scopeSchema = z.object({ managed_system_id: z.string().uuid().nullable() }).strict();
 export const permissionMatchingDenySchema = scopeSchema.extend({ id: z.string().uuid() });
