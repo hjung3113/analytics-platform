@@ -24,9 +24,11 @@ const registry = createRegistry({
 });
 const session = testSession(['platform:view'], { user: { id: 'bench-user' } }), adapter = testAdapter({ session: () => session });
 
-let interval: [number, number] = [ALL * 0.4, ALL * 0.4 + 20 * MINUTE];
+/** `id` tells one choice from the next: each panel carries the id of the interval it shows. */
+type Interval = { id: number; range: [number, number] };
+let interval: Interval = { id: 1, range: [ALL * 0.4, ALL * 0.4 + 20 * MINUTE] };
 const heard = new Set<() => void>();
-const choose = (next: [number, number]) => { interval = next; heard.forEach(f => f()); };
+const choose = (range: [number, number]) => { interval = { id: interval.id + 1, range }; heard.forEach(f => f()); };
 const useInterval = () => useSyncExternalStore(f => { heard.add(f); return () => heard.delete(f); }, () => interval);
 const within = ([a, b]: [number, number]) => { const out: number[] = []; for (let i = 0; i < bars.count && bars.start[i]! < b; i++) if (bars.end[i]! > a) out.push(i); return out; };
 const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19);
@@ -34,14 +36,16 @@ const clock = (ms: number) => new Date(ms).toISOString().slice(11, 19);
 type Item = { id: string; name: string; start: string; sec: number };
 const columns: PlatformColumn<Item>[] = [{ id: 'name', header: '행', size: 200 }, { id: 'start', header: '시작', size: 90 }, { id: 'sec', header: '시간 (초)', align: 'right', size: 90 }];
 function List() {
-  const range = useInterval();
+  const { id, range } = useInterval();
   const rows = useMemo(() => within(range).map(i => ({ id: String(i), name: bars.rows[bars.row[i]!]!.id, start: clock(bars.start[i]!), sec: (bars.end[i]! - bars.start[i]!) / 1000 })), [range]);
-  return <PlatformDataTable<Item> title="구간 안" ariaLabel="구간 안" columns={columns} getRowId={r => r.id} rows={rows} preferenceKey="bench-list" pageSize={100} height={260} />;
+  return <div data-shows={id}><PlatformDataTable<Item> title="구간 안" ariaLabel="구간 안" columns={columns} getRowId={r => r.id} rows={rows} preferenceKey="bench-list" pageSize={100} height={260} /></div>;
 }
+/** The scatter is a canvas: the id is in the name of its axis, so what it draws tells which interval it is. */
+const axisName = (id: number) => `시작 ${id}`;
 function Scatter() {
-  const range = useInterval();
+  const { id, range } = useInterval();
   const points = useMemo(() => within(range).filter(i => MOTIONS[bars.motion[i]!] === 'Purge').map(i => ({ id: String(i), x: bars.start[i]! / MINUTE, y: (bars.end[i]! - bars.start[i]!) / 1000, group: 'purge' })), [range]);
-  return <AnalysisChart chartId="bench-scatter" title="Purge 시간" unit="초" height={260} trust={null} spec={{ kind: 'scatter', points, xUnit: '분', xLabel: '시작', yLabel: '시간', density: 'quiet' }} />;
+  return <AnalysisChart chartId="bench-scatter" title="Purge 시간" unit="초" height={260} trust={null} spec={{ kind: 'scatter', points, xUnit: '분', xLabel: axisName(id), yLabel: '시간', density: 'quiet' }} />;
 }
 type Sum = { id: string; n: number; sec: number };
 const sums: PlatformColumn<Sum>[] = [{ id: 'id', header: '행', size: 200 }, { id: 'n', header: '횟수', align: 'right', size: 80 }, { id: 'sec', header: '합계 (초)', align: 'right', size: 100 }];
@@ -51,8 +55,8 @@ const sumsIn = (range: [number, number]): Sum[] => {
   return by.map(s => ({ ...s, sec: Math.round(s.sec * 10) / 10 }));
 };
 function Compare() {
-  const range = useInterval(), rows = useMemo(() => sumsIn(range), [range]);
-  return <PlatformDataTable<Sum> title="행별 합계" ariaLabel="행별 합계" columns={sums} getRowId={r => r.id} rows={rows} preferenceKey="bench-sum" pageSize={400} height={260} />;
+  const { id, range } = useInterval(), rows = useMemo(() => sumsIn(range), [range]);
+  return <div data-shows={id}><PlatformDataTable<Sum> title="행별 합계" ariaLabel="행별 합계" columns={sums} getRowId={r => r.id} rows={rows} preferenceKey="bench-sum" pageSize={400} height={260} /></div>;
 }
 
 const followsView = query.get('panels') === 'view';
@@ -117,6 +121,7 @@ function Screen() {
 createRoot(document.getElementById('root')!).render(<I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}><Screen /></PlatformProvider></I18nProvider>);
 
 const nextFrame = () => new Promise<number>(resolve => requestAnimationFrame(() => resolve(performance.now())));
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const round = (v: number) => Math.round(v * 10) / 10;
 const spread = (values: number[]) => { const s = [...values].sort((a, b) => a - b); return { p50: round(s[Math.floor(s.length * 0.5)]!), p95: round(s[Math.floor(s.length * 0.95)]!), max: round(s.at(-1)!) }; };
 
@@ -127,7 +132,7 @@ async function wheel(move: 'zoom' | 'pan' | 'scroll', frames = 90) {
   const turnWheel = (deltaX: number, deltaY: number, ctrlKey = false) => target.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: at.left + 700, clientY: at.top + 150, ctrlKey, deltaX, deltaY }));
   // The whole period has nowhere to slide to: a pan starts at an eighth of it.
   const near = Math.log(8) / Math.log(1.0015);
-  if (move === 'pan') { turnWheel(0, -near, true); await nextFrame(); await nextFrame(); await new Promise(resolve => setTimeout(resolve, 400)); }
+  if (move === 'pan') { turnWheel(0, -near, true); await nextFrame(); await nextFrame(); await pause(400); }
   const gaps: number[] = [], long: number[] = [], places = new Set<string>(), watch = new PerformanceObserver(list => { for (const e of list.getEntries()) long.push(e.duration); });
   watch.observe({ type: 'longtask' });
   let last = await nextFrame();
@@ -138,44 +143,50 @@ async function wheel(move: 'zoom' | 'pan' | 'scroll', frames = 90) {
     else if (i < frames) turnWheel(move === 'pan' ? -turn * 60 : 0, move === 'pan' ? 0 : turn * (move === 'zoom' ? 60 : -120), move === 'zoom');
     const now = await nextFrame(); gaps.push(now - last); last = now;
     if (i < frames && !own) { const v = shownView(); places.add(`${v.a} ${v.b} ${v.scroll}`); }
-    if (i >= frames) await new Promise(resolve => setTimeout(resolve, 5));
+    if (i >= frames) await pause(5);
   }
   watch.disconnect();
-  if (move === 'pan') { turnWheel(0, near * 2, true); await nextFrame(); }
+  if (move === 'pan') turnWheel(0, near * 2, true);
+  // Panels that follow the view still have the last turn to show, which must not run into the next measurement.
+  if (followsView) { await pause(200); await panelsShow(expected(interval), performance.now(), { late: true }); }
   if (!own && places.size < frames / 3) throw new Error(`${move} showed only ${places.size} different views in ${frames} frames`);
   return { ...spread(gaps.slice(1, frames)), max: round(Math.max(...gaps)), longTasks: long.length, longest: round(Math.max(0, ...long)) };
 }
 /** Moves the chosen interval in small steps, one per frame, as a drag of its edge does: the time between frames, not until a panel has caught up. */
 async function drag(frames = 40) {
-  const gaps: number[] = [], [a, b] = interval; let last = await nextFrame();
+  const gaps: number[] = [], [a, b] = interval.range; let last = await nextFrame();
   for (let i = 0; i < frames; i++) { choose([a + i * 5000, b + i * 5000]); const now = await nextFrame(); gaps.push(now - last); last = now; }
   return spread(gaps);
 }
-// The scatter is drawn on a canvas, so its redraws are seen where the chart library clears it.
-let scatterDrawn = 0;
-const clear = CanvasRenderingContext2D.prototype.clearRect;
-CanvasRenderingContext2D.prototype.clearRect = function (...area) { if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest('[data-panel="scatter"]')) scatterDrawn = performance.now(); clear.apply(this, area); };
-const cells = (panel: string, id: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel="${panel}"] [data-row-id]`)].filter(row => row.dataset.rowId === id).flatMap(row => [...row.children].map(cell => cell.textContent?.trim().replaceAll(',', '')));
-/** Resolves with the time at which both tables show `range` and the scatter has drawn for the last time (it draws nothing more for 300 ms). */
-async function panelsShow(range: [number, number], since: number, limit = 20_000) {
-  const first = String(within(range)[0]), sum = sumsIn(range)[0]!; let tables = 0;
+// The time at which the scatter finished drawing the name of an interval; the rest of that drawing runs in the same call.
+const scatterDrew = new Map<string, number>(), fillText = CanvasRenderingContext2D.prototype.fillText;
+CanvasRenderingContext2D.prototype.fillText = function (value, ...place) {
+  fillText.call(this, value, ...place);
+  if (this.canvas instanceof HTMLCanvasElement && this.canvas.closest('[data-panel="scatter"]')) queueMicrotask(() => scatterDrew.set(value, performance.now()));
+};
+const cells = (panel: string, id: number, row: string) => [...document.querySelectorAll<HTMLElement>(`[data-panel="${panel}"] [data-shows="${id}"] [data-row-id]`)].filter(found => found.dataset.rowId === row).flatMap(found => [...found.children].map(cell => cell.textContent?.trim().replaceAll(',', '')));
+/** What the panels must show for an interval: its first bar and the first row's sum. Costs a pass over the bars, so it is made before a clock starts. */
+const expected = ({ id, range }: Interval) => { const sum = sumsIn(range)[0]!; return { id, first: String(within(range)[0]), row: sum.id, sum: String(sum.sec) }; };
+/** Resolves with the time at which both tables and the scatter show the interval, the scatter for the last time (it draws nothing more for 300 ms). `late`: they may have shown it before `since`. */
+async function panelsShow(want: ReturnType<typeof expected>, since: number, { late = false, limit = 20_000 } = {}) {
+  let tables = 0;
   for (;;) {
-    const now = await nextFrame();
-    tables ||= cells('list', first).length && cells('compare', sum.id).includes(String(sum.sec)) ? now : 0;
-    if (tables && scatterDrawn >= since && now - scatterDrawn > 300) return Math.max(tables, scatterDrawn);
-    if (now - since > limit) throw new Error(`the panels did not show the interval in ${limit} ms`);
+    const now = await nextFrame(), scatter = scatterDrew.get(`${axisName(want.id)} (분)`);
+    tables ||= cells('list', want.id, want.first).length && cells('compare', want.id, want.row).includes(want.sum) ? now : 0;
+    if (tables && scatter !== undefined && (late || scatter >= since) && now - scatter > 300) return Math.max(tables, scatter);
+    if (now - since > limit) throw new Error(`the panels did not show the interval in ${limit} ms: tables ${tables > 0}, scatter drew ${[...scatterDrew.keys()].join(' | ')}`);
   }
 }
 /** Chooses another interval once, as letting go of its edge does, and waits until all three panels show it. */
 async function release(times = 10) {
-  const took: number[] = [], [a, b] = interval;
+  const took: number[] = [], [a, b] = interval.range;
   for (let i = 1; i <= times; i++) {
-    const next: [number, number] = [a + i * 7 * MINUTE % (ALL / 3), b + i * 7 * MINUTE % (ALL / 3)];
-    await new Promise(resolve => setTimeout(resolve, 100));
-    const start = performance.now(); choose(next); took.push(await panelsShow(next, start) - start);
+    const next: [number, number] = [a + i * 7 * MINUTE % (ALL / 3), b + i * 7 * MINUTE % (ALL / 3)], want = expected({ id: interval.id + 1, range: next });
+    await pause(100);
+    const start = performance.now(); choose(next); took.push(await panelsShow(want, start) - start);
   }
   return spread(took);
 }
 /** From the start of the document until the timeline and the first interval's panels are on screen. The bars are made in between. */
-const opened = () => panelsShow(interval, 0).then(Math.round);
+const opened = () => panelsShow(expected(interval), 0).then(Math.round);
 Object.assign(window, { bench: { wheel, drag, release, opened } });

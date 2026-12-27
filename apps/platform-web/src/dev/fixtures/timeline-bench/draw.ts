@@ -23,10 +23,10 @@ function viewAt(move: Move, i: number, n: number, hours: number, rows: number): 
 const round = (v: number) => Math.round(v * 10) / 10;
 const stats = (values: number[]) => { const s = [...values].sort((a, b) => a - b); return { mean: round(s.reduce((a, b) => a + b, 0) / s.length), p50: round(s[Math.floor(s.length * 0.5)]!), p95: round(s[Math.floor(s.length * 0.95)]!), max: round(s.at(-1)!) }; };
 
-async function run(kind: keyof typeof painters, hours: number, move: Move, frames = 120) {
+async function run(kind: keyof typeof painters, hours: number, move: Move, frames = 120, scale = devicePixelRatio) {
   const d = rowsOf(hours), old = document.querySelector('canvas')!, canvas = document.createElement('canvas');
   canvas.style.cssText = `width:${WIDTH}px;height:${HEIGHT}px`; old.replaceWith(canvas);
-  const painter = painters[kind](canvas, d); painter.resize(WIDTH, HEIGHT, devicePixelRatio);
+  const painter = painters[kind](canvas, d); painter.resize(WIDTH, HEIGHT, scale);
   const script: number[] = [], gaps: number[] = [];
   let last = 0;
   // `gaps` is the whole frame: with the browser's frame limit off, the next frame waits only for this one.
@@ -42,7 +42,7 @@ async function run(kind: keyof typeof painters, hours: number, move: Move, frame
   if (gl?.isContextLost()) return { painter: painter.name, hours, move, failed: 'the WebGL context was lost' };
   // A page can hold few GPU connections; a run gives its own back.
   gl?.getExtension('WEBGL_lose_context')?.loseContext();
-  return { rowsShown: Math.min(d.rows, Math.ceil(HEIGHT / rowHeight)), painter: painter.name, hours, move, script: stats(script), frame: stats(gaps), prepareMs: round(painter.prepareMs), mb: round(painter.bytes / 1e6), bars: d.start.length };
+  return { scale, rowsShown: Math.min(d.rows, Math.ceil(HEIGHT / rowHeight)), painter: painter.name, hours, move, script: stats(script), frame: stats(gaps), prepareMs: round(painter.prepareMs), mb: round(painter.bytes / 1e6), bars: d.start.length };
 }
 function renderer() {
   const gl = document.createElement('canvas').getContext('webgl2'), info = gl?.getExtension('WEBGL_debug_renderer_info');
