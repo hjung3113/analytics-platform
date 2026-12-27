@@ -35,6 +35,106 @@ function readPreferences(key: string, legacyKey: string | undefined, fallback: P
   }, fallback });
 }
 
+export type PreferencePatch =
+  | {
+    kind: 'patch';
+    sizing?: Readonly<Record<string, number | null>>;
+    visibility?: Readonly<Record<string, boolean | null>>;
+    pinning?: { readonly add: readonly string[]; readonly remove: readonly string[] };
+    order?: readonly string[];
+    groups?: StoredColumnGroups | null;
+  }
+  | {
+    kind: 'reset';
+    keepGroups: boolean;
+    fallback: Preferences;
+  };
+
+export function diffPreferences(before: Preferences, after: Preferences): PreferencePatch | null {
+  const sizing: Record<string, number | null> = {};
+  let hasSizing = false;
+  for (const [id, width] of Object.entries(after.sizing)) {
+    if (before.sizing[id] !== width) { sizing[id] = width; hasSizing = true; }
+  }
+  for (const id of Object.keys(before.sizing)) {
+    if (!(id in after.sizing)) { sizing[id] = null; hasSizing = true; }
+  }
+  const visibility: Record<string, boolean | null> = {};
+  let hasVisibility = false;
+  for (const [id, visible] of Object.entries(after.visibility)) {
+    if (before.visibility[id] !== visible) { visibility[id] = visible; hasVisibility = true; }
+  }
+  for (const id of Object.keys(before.visibility)) {
+    if (!(id in after.visibility)) { visibility[id] = null; hasVisibility = true; }
+  }
+  const beforeLeft = before.pinning.left ?? [];
+  const afterLeft = after.pinning.left ?? [];
+  const beforeSet = new Set(beforeLeft);
+  const afterSet = new Set(afterLeft);
+  const add = afterLeft.filter(id => !beforeSet.has(id));
+  const remove = beforeLeft.filter(id => !afterSet.has(id));
+  const hasPinning = add.length > 0 || remove.length > 0;
+  const hasOrder = before.order.length !== after.order.length || before.order.some((id, i) => id !== after.order[i]);
+  const hasGroups = JSON.stringify(before.groups ?? null) !== JSON.stringify(after.groups ?? null);
+  if (!hasSizing && !hasVisibility && !hasPinning && !hasOrder && !hasGroups) return null;
+  return {
+    kind: 'patch',
+    ...(hasSizing && { sizing }),
+    ...(hasVisibility && { visibility }),
+    ...(hasPinning && { pinning: { add, remove } }),
+    ...(hasOrder && { order: [...after.order] }),
+    ...(hasGroups && { groups: after.groups ?? null }),
+  };
+}
+
+export function applyEdit(value: Preferences, patch: PreferencePatch): Preferences {
+  if (patch.kind === 'reset') {
+    return patch.keepGroups && value.groups !== undefined
+      ? { ...patch.fallback, groups: value.groups }
+      : { ...patch.fallback };
+  }
+  let sizing = value.sizing;
+  if (patch.sizing) {
+    sizing = { ...value.sizing };
+    for (const [id, width] of Object.entries(patch.sizing)) {
+      if (width === null) delete sizing[id];
+      else sizing[id] = width;
+    }
+  }
+  let visibility = value.visibility;
+  if (patch.visibility) {
+    visibility = { ...value.visibility };
+    for (const [id, visible] of Object.entries(patch.visibility)) {
+      if (visible === null) delete visibility[id];
+      else visibility[id] = visible;
+    }
+  }
+  let pinning = value.pinning;
+  if (patch.pinning) {
+    const removeSet = new Set(patch.pinning.remove);
+    const kept = (value.pinning.left ?? []).filter(id => !removeSet.has(id));
+    const keptSet = new Set(kept);
+    const added = patch.pinning.add.filter(id => !keptSet.has(id));
+    pinning = { left: [...kept, ...added], right: [] };
+  }
+  const order = patch.order ? [...patch.order] : value.order;
+  const groups = 'groups' in patch ? (patch.groups ?? undefined) : value.groups;
+  return {
+    sizing,
+    visibility,
+    pinning,
+    order,
+    ...(groups !== undefined && { groups }),
+  };
+}
+
+/** What a gesture does: a new value from the one on the screen, or a reset. */
+type PreferenceEdit = ((previous: Preferences) => Preferences) | Extract<PreferencePatch, { kind: 'reset' }>;
+
+function applyEdits(value: Preferences, patches: readonly PreferencePatch[]): Preferences {
+  return patches.reduce(applyEdit, value);
+}
+
 type SlotOwner = {
   controller: PreferenceController | null;
   localKey: string;
@@ -45,12 +145,10 @@ type PreferenceSlot = {
   owner: SlotOwner;
   baseline: string | null;
   touched: boolean;
-  /** Edits made before the first server read arrived, replayed in order onto the stored value when it hydrates (C3). */
-  preReadEdits?: readonly ((previous: Preferences) => Preferences)[];
+  /** Patches made before the first server read arrived, replayed in order onto the stored value when it hydrates (C3). */
+  preReadPatches?: readonly PreferencePatch[];
   /** The user's last change or reset of the column groups in this slot, a new object each time; gone with the slot (#4592). */
   groupsEdit?: object;
-  /** True once a group edit, apply, or reset replaced groups in this slot; keeps pre-read server groups from reappearing. */
-  groupsTouched?: boolean;
   value: Preferences;
 };
 
@@ -63,28 +161,25 @@ export function adoptStored(slot: PreferenceSlot, stored: JsonValue | undefined,
   if (slot.baseline === baseline) return slot;
   const sanitized = sanitize(stored as Parameters<typeof sanitize>[0] ?? null, fallback);
   if (!slot.touched) return { ...slot, baseline, value: sanitized };
-  if (slot.baseline === null && slot.preReadEdits?.length) {
-    const { preReadEdits, ...rest } = slot;
-    const value = preReadEdits.reduce((acc, edit) => edit(acc), sanitized);
-    return { ...rest, baseline, value };
+  if (slot.baseline === null && slot.preReadPatches?.length) {
+    const { preReadPatches, ...rest } = slot;
+    return { ...rest, baseline, value: applyEdits(sanitized, preReadPatches) };
   }
   return { ...slot, baseline };
 }
 
-export function editSlot(slot: PreferenceSlot, update: (previous: Preferences) => Preferences, editsGroups = false, preserveGroups = !editsGroups): PreferenceSlot {
-  const value = update(slot.value);
-  if (value === slot.value) return slot;
-  const preReadEdits = slot.owner.controller !== null && slot.baseline === null
-    ? [...(slot.preReadEdits ?? []), update]
-    : slot.preReadEdits;
-  return {
-    ...slot,
-    touched: true,
-    value,
-    ...(preReadEdits && { preReadEdits }),
-    ...(editsGroups && { groupsEdit: {} }),
-    ...(!preserveGroups && { groupsTouched: true }),
-  };
+/**
+ * The edit runs once, on the value the person sees. Before the first server read it is kept as a patch, which gives the same
+ * result when applied to a stored value that already holds it.
+ */
+export function editSlot(slot: PreferenceSlot, edit: PreferenceEdit, editsGroups = false): PreferenceSlot {
+  const next = typeof edit === 'function' ? edit(slot.value) : applyEdit(slot.value, edit);
+  if (next === slot.value) return slot;
+  const edited = { ...slot, touched: true, value: next, ...(editsGroups && { groupsEdit: {} }) };
+  if (slot.owner.controller === null || slot.baseline !== null) return edited;
+  const patch = typeof edit === 'function' ? diffPreferences(slot.value, next) : edit;
+  if (patch === null) return slot;
+  return { ...edited, value: applyEdit(slot.value, patch), preReadPatches: [...(slot.preReadPatches ?? []), patch] };
 }
 
 /**
@@ -127,21 +222,25 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   // The pending write remembers the controller (account generation) it was made under; a later generation never receives it.
   const pending = useRef<{
     key: string;
-    value: Preferences;
+    /** The slot after the gesture; its patches are the write until the first read arrives. */
+    slot: PreferenceSlot;
     controller: PreferenceController | null;
     mode: 'now' | 'later';
-    fromBaseline: string | null;
-    slot: PreferenceSlot;
-    merge?: (current: JsonValue | undefined) => JsonValue;
+    /** When a delayed write is due, counted from the last gesture. */
+    dueAt: number;
+    fallback: Preferences;
   } | null>(null);
   const flush = useCallback(() => {
     const next = pending.current;
     pending.current = null;
     if (!next) return;
+    const { value, preReadPatches } = next.slot;
     if (next.controller) {
-      if (next.merge && next.controller.updateTable) next.controller.updateTable(next.key, next.merge);
-      else next.controller.setTable(next.key, next.value as unknown as JsonValue);
-    } else writeLocalStorage(next.key, JSON.stringify(next.value));
+      if (preReadPatches && next.controller.updateTable) {
+        next.controller.updateTable(next.key, current =>
+          applyEdits(sanitize(current as Parameters<typeof sanitize>[0] ?? null, next.fallback), preReadPatches) as unknown as JsonValue);
+      } else next.controller.setTable(next.key, value as unknown as JsonValue);
+    } else writeLocalStorage(next.key, JSON.stringify(value));
   }, []);
   useEffect(() => {
     const intent = pending.current;
@@ -151,9 +250,12 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
       flush();
       return;
     }
-    const timer = setTimeout(flush, 300);
+    // The first read arrived while the write waited: the slot now holds the stored value with the patches on it.
+    if (intent.slot.baseline !== slot.baseline) intent.slot = slot;
+    const remaining = Math.max(0, intent.dueAt - Date.now());
+    const timer = setTimeout(flush, remaining);
     return () => clearTimeout(timer);
-  }, [preferences, preferenceKey, localKey, controller, flush]);
+  }, [slot, preferenceKey, localKey, controller, flush]);
   useEffect(() => {
     window.addEventListener('pagehide', flush);
     return () => { window.removeEventListener('pagehide', flush); flush(); };
@@ -162,28 +264,17 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
   const groupsReady = !controller || (controllerState.status === 'ready' && slot.baseline !== null);
   return useMemo(() => {
     // Capture owner and value together in the event, before a batched identity change can reset state.
-    const updatePreferences = (update: (previous: Preferences) => Preferences, mode: 'now' | 'later', editsGroups = false, preserveGroups = !editsGroups) => {
+    const updatePreferences = (edit: PreferenceEdit, mode: 'now' | 'later', editsGroups = false) => {
       if (preview) return;
       const key = controller ? preferenceKey : localKey;
       const previous = pending.current;
       const sameOwner = previous?.key === key && previous.controller === controller;
       if (previous && !sameOwner) flush();
-      // A still-pending pre-read write must not bring back the partial value once the first stored value has arrived (C3).
-      const chainPrevious = sameOwner && previous.fromBaseline === slot.baseline;
-      const base = chainPrevious ? previous.slot : slot;
-      const edited = editSlot(base, update, editsGroups, preserveGroups);
+      // A write made before the read must not bring back its partial value once the stored value has arrived.
+      const base = sameOwner && previous.slot.baseline === slot.baseline ? previous.slot : slot;
+      const edited = editSlot(base, edit, editsGroups);
       if (edited === base) return;
-      const prevMerge = chainPrevious ? previous.merge : undefined;
-      const shouldMerge = controller !== null && (!groupsReady || prevMerge !== undefined);
-      const merge = shouldMerge
-        ? (current: JsonValue | undefined): JsonValue => {
-          const basePrefs = prevMerge
-            ? (prevMerge(current) as unknown as Preferences)
-            : sanitize(current as Parameters<typeof sanitize>[0] ?? null, fallback);
-          return update(basePrefs) as unknown as JsonValue;
-        }
-        : undefined;
-      pending.current = { key, value: edited.value, controller, mode, fromBaseline: slot.baseline, slot: edited, ...(merge && { merge }) };
+      pending.current = { key, slot: edited, controller, mode, dueAt: Date.now() + 300, fallback };
       setSlot(edited);
     };
     const onColumnSizingChange: OnChangeFn<ColumnSizingState> = u => updatePreferences(pr => ({ ...pr, sizing: typeof u === 'function' ? u(pr.sizing) : u }), 'later');
@@ -196,17 +287,16 @@ export function useColumnPreferences(preferenceKey: string, initialLeft: readonl
     const onColumnOrderChange = (order: string[]) => updatePreferences(pr => ({ ...pr, order }), 'now');
     /** Membership and its gathered order are one intent; width uses the same delayed write as column widths. */
     const onColumnGroupsChange = (update: (previous: Preferences) => { groups: StoredColumnGroups; order?: string[] } | null, mode: 'now' | 'later') => {
-      let computed: { groups: StoredColumnGroups; order?: string[] } | null | undefined;
       updatePreferences(pr => {
-        if (computed === undefined) computed = update(pr);
-        return computed === null ? pr : { ...pr, ...computed };
+        const next = update(pr);
+        return next === null ? pr : { ...pr, ...next };
       }, mode, true);
     };
     /** Visibility, width, pin and order back to the column defaults; sort, page and selection stay. When `keepGroups` is true (open view), personal groups are kept. */
-    const resetPreferences = (options?: { keepGroups?: boolean }) =>
-      options?.keepGroups
-        ? updatePreferences(pr => (pr.groups === undefined ? { ...fallback } : { ...fallback, groups: pr.groups }), 'now', false, true)
-        : updatePreferences(() => ({ ...fallback }), 'now', true);
+    const resetPreferences = (options?: { keepGroups?: boolean }) => {
+      const keepGroups = options?.keepGroups ?? false;
+      updatePreferences({ kind: 'reset', keepGroups, fallback }, 'now', !keepGroups);
+    };
     return { preferences, groupsReady, groupsEdit: slot.groupsEdit, onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange, onColumnOrderChange, onColumnGroupsChange, resetPreferences };
   }, [controller, fallback, flush, groupsReady, localKey, preferenceKey, preferences, preview, slot]);
 }

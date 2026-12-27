@@ -399,6 +399,19 @@ it('O7: replay of save as new with a newer copy takes the returned view tables a
   expect(views.state.modified).toBe(false);
 });
 
+it('O2: a reload at the kept address shows the groups of the newly read copy', async () => {
+  const store = await mount([row('v', { page: [['filter', 'a']], tables: { raw: grouped } })]);
+  await act(async () => { await views.select('v'); });
+  expect(shownValue).toEqual(grouped);
+  cleanup();
+  // Reload at the kept address while the stored copy's tables updated on the server; matching selection keeps ID.
+  window.history.replaceState(null, '', '/?v=1&filter=a');
+  store.rows.set('v', { ...row('v', { page: [['filter', 'a']], tables: { raw: { groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } } } }), version: 2 });
+  render(<I18nProvider><PlatformProvider registry={registry} adapter={testAdapter()} savedViews={store}><Probe /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await waitFor(() => expect(shownValue).toEqual({ groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } }));
+});
+
 it('O2: re-entry with changed conditions still opens the accepted ready row tables', async () => {
   const reloaded: TableViewState = { groups: { basis: '[]', items: [{ id: 'u:n', label: 'Reloaded', members: ['a'] }] } };
   const store = createFakeSavedViewStore([row('v', { page: [['filter', 'a']], tables: { raw: grouped } })]);
@@ -497,7 +510,7 @@ describe('O8: failed, conflicting, unknown or cancelled saves leave the opening 
     expect(views.state.modified).toBe(true);
   });
 
-  it('save cancelled at its confirmation question keeps opening, edit and modified state', async () => {
+  it('overwrite saved without a confirmed version is refused with conflict and keeps opening, edit and modified state', async () => {
     const store = await mount([row('v', { tables: { raw: grouped } })]);
     await act(async () => { await views.select('v'); });
     act(() => editTable(edited));

@@ -38,6 +38,7 @@ const viewWith = (over: Partial<MenuView> = {}) => viewOf({
 let platform: ReturnType<typeof useHostPlatform>;
 let tabs: ReturnType<typeof useMainTabOptional>;
 let savedViews: SavedViews;
+let shownTable: TableViewState = {};
 let setTableState: (value: TableViewState) => void;
 let setPanelsState: (value: MenuViewPanels | null, made?: boolean) => void;
 
@@ -60,6 +61,7 @@ function ScreenBody() {
     onViewIdChange: (_id, saved) => { if (saved) setState(now => ({ ...now, made: false })); },
   });
   const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: true });
+  shownTable = rowsTable.shown;
   setTableState = value => { if (!rowsTable.edit(value)) setTable(value); };
   const shown = state.value?.instances.map(({ id }) => id) ?? [];
   return <>
@@ -979,5 +981,29 @@ describe('Review findings C1, C3, C5, C6, C8 (#4745)', () => {
     await settle();
     expect(savedViews.selected?.view.version).toBe(2);
     expect(savedViews.state.modified).toBe(false);
+  }, TIMEOUT);
+
+  it('O8: dismissing the overwrite question after editing column groups sends no write and keeps the edited groups and «수정됨»', async () => {
+    const mine = viewWith();
+    const other = viewWith({ id: 'l2', name: '둘째 뷰' });
+    const { user, store, sent } = await openScreen(mine, { extraViews: [other] });
+    const edited = groups('내 묶음');
+    act(() => { setTableState(edited); });
+    await settle();
+    expect(shownTable).toEqual(edited);
+    expect(screen.getByText('수정됨')).toBeVisible();
+
+    store.rows.set(mine.id, viewWith({ version: 2, tables: { rows: groups('동료 묶음') } }));
+    await act(async () => { savedViews.refresh(); });
+    await settle();
+
+    await pressSave(user, 'menu');
+    expect(question()).toHaveTextContent('저장본이 바뀌었습니다');
+    await answer(user, false);
+
+    expect(question()).toBeNull();
+    expect(sent()).toEqual([]);
+    expect(shownTable).toEqual(edited);
+    expect(screen.getByText('수정됨')).toBeVisible();
   }, TIMEOUT);
 });
