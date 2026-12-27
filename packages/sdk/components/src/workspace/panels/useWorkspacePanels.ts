@@ -138,13 +138,6 @@ interface Held {
   /** The slot whose closing returns focus once it is gone. */
   readonly focus: string | null;
 }
-/** What `useTabWork` keeps for a screen: untouched view panels survive tab returns only; unsaved panels (or a late save result) also outlive a session renewal (#4746). */
-interface KeptPanels {
-  readonly panels: PanelState;
-  readonly session: object;
-  readonly revision: number;
-  readonly mine: boolean;
-}
 /** The panels each graph a save can take was read from. A save can land after the screen it was read in was taken down with its tab. */
 const readFrom = new WeakMap<MenuViewPanels, Entries>();
 interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: boolean; alive: boolean; returning: boolean }
@@ -165,12 +158,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const [draftReason, blockSave] = useState<Text>();
   // The one refused edit everything below reads: the menu's own, or the draft its settings drawer reports.
   const refusedEdit = saveBlocked ?? draftReason;
-  // The panels as the person left them with their tab (#4523) or before a renewal of the same session (#4746). `settle` takes them for the same owner only, and closes what other conditions close.
-  const work = useTabWork<KeptPanels>();
-  const [held, setHeld] = useState<Held>(() => ({
-    panels: work?.left && ((work.left.session === session && work.left.revision === revision) || work.left.mine) ? work.left.panels : null,
-    at: '', turn: {}, focus: null,
-  }));
+  // Tab memory decides what comes back after a tab switch or renewal. `settle` applies the current address to those panels.
+  const work = useTabWork<PanelState>();
+  const [held, setHeld] = useState<Held>(() => ({ panels: work?.left ?? null, at: '', turn: {}, focus: null }));
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
@@ -254,8 +244,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const keepWork = (kept: PanelState, at: PanelNow, fromLateSave = false): boolean => {
     if (!work) return false;
     const level = unsavedOf(rules, kept, at, false);
-    const payload: KeptPanels = { panels: kept, session, revision, mine: fromLateSave || level !== null };
-    if (level !== 'costly') return work.keep(payload, false);
+    if (level !== 'costly') return work.keep(kept, false, undefined, fromLateSave || level === 'easy');
     const settledState = kept.settled ? kept : { ...kept, settled: { query: at.query, depth: at.depth } };
     const herePageKey = pageKeyRef.current;
     const losesOn = (next: PanelNow) => {
@@ -267,7 +256,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
       });
       return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
     };
-    return work.keep(payload, true, destination => {
+    return work.keep(kept, true, destination => {
       if (destination === null) {
         return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: OTHER_STEP }));
       }

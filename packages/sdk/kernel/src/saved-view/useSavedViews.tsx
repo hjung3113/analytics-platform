@@ -524,8 +524,11 @@ function useSavedViewController(
     const keepingPanels = view.kind === 'menu-view' && panelSlots !== undefined && panelSlots.keepsSlot(PANELS_SLOT, PANELS_SLOT, handed, view.id);
     const sameRunningArrangement = running?.lifetime !== undefined && panelSlots?.lifetimeOf(PANELS_SLOT, PANELS_SLOT) === running.lifetime;
     const runningMatchesHanded = running?.panels === undefined || jsonEqual(running.panels, handed);
-    const canContinueKept = kept !== null && kept.revision === revision && kept.scopeId === scopeId && view.version >= kept.version
-      && (!running || sameRunningArrangement || runningMatchesHanded);
+    // After a renewal the current list must admit the view before its pending overwrite can
+    // continue on the same panel arrangement. That answer still owns this open record.
+    const sameRevisionOrRunning = kept?.revision === revision || (tab.id !== '' && sameRunningArrangement);
+    const canContinueKept = kept !== null && sameRevisionOrRunning && kept.scopeId === scopeId && view.version >= kept.version
+      && (!running || (!running.holderUnavailable && (sameRunningArrangement || runningMatchesHanded)));
     const takeNewer = (target: OpenView, how: 'applied' | 'kept') => {
       if (target.running) return;
       const now = committedConditions.current?.();
@@ -543,6 +546,7 @@ function useSavedViewController(
     let open: OpenView;
     if (canContinueKept) {
       open = kept;
+      open.revision = revision;
       open.takenBy.add(entryGen);
       open.takenBy.add(arrival);
     } else {
@@ -557,7 +561,7 @@ function useSavedViewController(
     if (view.kind === 'menu-view' && panelSlots && (keepingPanels || !samePanels(open, view))) return how => takeNewer(open, how);
     takeNewer(open, 'applied');
     return undefined;
-  }, [readRecord, takeContent, records, place, paneId, key, revision, sessionGen, entryGen, arrival, panelSlots, support, anchor]);
+  }, [readRecord, takeContent, records, place, paneId, key, revision, sessionGen, entryGen, arrival, panelSlots, support, anchor, tab.id]);
   const deliverSelection = useCallback((delivery: SelectionDelivery) => {
     switch (delivery.kind) {
       case 'clear':
@@ -779,7 +783,13 @@ function useSavedViewController(
       if (cancelled) return;
       for (const item of [...menuViews, ...conditionSets]) if (!item.denied) isNewest(item.view);
       const freshNow = freshRef.current?.screen === screen ? freshRef.current : null;
-      releasePanels(holder => !menuViews.some(item => entryOf(item)?.view.id === holder) && !(freshNow && freshNow.entry.view.id === holder && freshNow.seq > seq));
+      const notReadable = (id: string) =>
+        !menuViews.some(item => entryOf(item)?.view.id === id) && !(freshNow && freshNow.entry.view.id === id && freshNow.seq > seq);
+      const open = records.at(place);
+      if (open?.running && open.view.kind === 'menu-view' && open.scopeId === currentScope && notReadable(open.view.id)) {
+        open.running.holderUnavailable = true;
+      }
+      releasePanels(notReadable);
       const mv = menuViews.filter(item => item.denied || item.view.kind === 'menu-view');
       const cs = conditionSets.filter(item => item.denied || item.view.kind === 'condition-set');
       if (listSync.current.screen === screen) {
@@ -799,7 +809,7 @@ function useSavedViewController(
       setData({ gen, tick, seq, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
     });
     return () => { cancelled = true; sharedList.current = null; };
-  }, [enabled, readLists, screen, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest, wakeListWaiters, setListSync]);
+  }, [enabled, readLists, screen, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest, wakeListWaiters, setListSync, records, place, currentScope]);
   useLayoutEffect(() => {
     live.current = latest;
     if (listSync.current.screen !== screen) {
@@ -1341,9 +1351,10 @@ function useSavedViewController(
         let result: Result<SavedViewEntry>;
         try { result = await store.update(view.id, updatePatch, { expectedVersion: consent.version }); } catch { result = OFF; }
         // First of all, since what follows calls the host, which can throw.
-        records.finish(open, running, result.ok && result.value.view.kind !== 'custom-group' ? result.value.view : null);
-        if (paneId === null && openAtStart && result.ok && result.value.view.kind === 'menu-view' && !records.ended) {
-          records.openings.updateSource(place, openAtStart, result.value.view.tables, { version: result.value.view.version, sent: tables ?? {} });
+        const savedView = result.ok && !running.holderUnavailable && result.value.view.kind !== 'custom-group' ? result.value.view : null;
+        records.finish(open, running, savedView);
+        if (paneId === null && openAtStart && savedView?.kind === 'menu-view' && !records.ended) {
+          records.openings.updateSource(place, openAtStart, savedView.tables, { version: savedView.version, sent: tables ?? {} });
         }
         if (result.ok) {
           if (receipt && consent.handover !== null) settleHandover(entryGen, consent.handover);
@@ -1353,7 +1364,7 @@ function useSavedViewController(
           // Keep the version the store refused (never raises open.version); cleared when open.version changes (#4745).
           if (open.version <= consent.version) open.refusedVersion = Math.max(open.refusedVersion ?? 0, consent.version);
         }
-        if (result.ok && receipt && !records.ended) {
+        if (result.ok && receipt && !records.ended && !running.holderUnavailable) {
           const shownNow = !left();
           const newestVersion = shownNow
             ? isNewest(result.value.view)
@@ -1382,7 +1393,7 @@ function useSavedViewController(
         }
         if (stale(at)) return result;
         if (result.ok) {
-          viewWritten(result.value, at, consent.version);
+          if (!running.holderUnavailable) viewWritten(result.value, at, consent.version);
         // Both a conflict and a lost answer reread the list (06 §21.2, #4745): the selection and the applied conditions stay.
         } else if (result.reason === 'conflict' || result.reason === 'unavailable') refresh();
         return result;

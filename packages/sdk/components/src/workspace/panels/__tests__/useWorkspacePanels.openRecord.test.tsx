@@ -158,7 +158,7 @@ describe('a slow overwrite that lands after something else happened', () => {
     ...row('another Scope', ALL, 'conflict', 'another Scope ends the record'),
     ...row('the same Scope checked again', ALL, 'saved', 'a check ends nothing'),
     ...row('the session renewed', ['none', 'unchanged'], 'conflict', 'the renewal began a new record that the old answer does not raise'),
-    ...row('the session renewed', ['made'], 'conflict', 'the renewed screen has not the chart that was sent'),
+    ...row('the session renewed', ['made'], 'saved', 'the renewed screen kept the panels and the overwrite record'),
     ...row('another menu in the same tab, and back', ['none', 'unchanged'], 'saved', 'the same panels came back'),
     ...row('another menu in the same tab, and back', ['made'], 'conflict', 'the made chart was lost on leaving'),
     ...row('the tab closed, and opened again after the answer', ALL, 'saved', 'the answer raised the version kept for the tab'),
@@ -172,6 +172,7 @@ describe('a slow overwrite that lands after something else happened', () => {
     const [between, after] = WAYS[way];
     const land = await slowSave(store);
     await between();
+    if (way === 'the session renewed' && made) expect(shownIds()).toEqual(['held', 'new']);
     await land();
     await after();
     const saved = kind === 'none' ? [] : made ? ['held', 'new'] : ['held'];

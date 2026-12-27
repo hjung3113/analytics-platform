@@ -294,6 +294,67 @@ describe('kept work whose view was deleted (#4854)', () => {
     next.work.leave(MAIN, mount);
     expect(asks()).toBe(false);
   });
+  it('hidden work whose view this window deleted keeps the leave warning and its value across a renewal, while untouched work does not (#4746)', () => {
+    const { work, asks, store } = held();
+    work.viewDeleted(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    const renewed: TabGeneration = { ...NOW, renewal: 's1:1' };
+    const next = store.of(renewed);
+    // Even before enter commits, the renewed generation reads the lost-holder work and drops untouched SIDE.
+    expect(next.work.read(MAIN)).toBe('main work');
+    const sideBeforeCommit = next.work.read(SIDE);
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(sideBeforeCommit).toBeUndefined();
+    expect(next.work.read(MAIN)).toBe('main work');
+    expect(next.work.read(SIDE)).toBeUndefined();
+    expect(next.work.isDeleted('v')).toBe(false);
+    // Earlier generation messages cannot undo the warning.
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(true);
+    // Another renewal still keeps it. Another owner clears it.
+    const renewed2: TabGeneration = { ...NOW, renewal: 's1:2' };
+    store.enter(renewed2);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    expect(store.of(renewed2).work.read(MAIN)).toBe('main work');
+    const otherPerson: TabGeneration = { user: 'u2', session: 's2', renewal: 's2:0' };
+    store.enter(otherPerson);
+    store.reconcile();
+    expect(asks()).toBe(false);
+    expect(store.of(otherPerson).work.read(MAIN)).toBeUndefined();
+  });
+  it.each(['restore', 'store replacement'])('retiring a lost holder after renewal: %s', end => {
+    const { work, asks, store } = held();
+    work.viewDeleted(STORE, 'v', 3);
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    store.reconcile();
+    expect(asks()).toBe(true);
+    const next = store.of(renewed);
+    next.work.viewRead(STORE, 'v', 3);
+    expect(asks()).toBe(true);
+    if (end === 'restore') next.work.viewRead(STORE, 'v', 4);
+    else {
+      store.serve(NEXT);
+      store.reconcile();
+    }
+    expect(asks()).toBe(false);
+    expect(next.work.read(MAIN)).toBe('main work');
+    store.enter({ ...renewed, renewal: 's1:2' });
+    expect(store.of({ ...renewed, renewal: 's1:2' }).work.read(MAIN)).toBeUndefined();
+  });
+
+  it('an undone delete before a renewal leaves the work held by the view', () => {
+    const { work, asks, store } = held();
+    work.viewDeleted(STORE, 'v', 3);
+    work.viewRead(STORE, 'v', 4);
+    expect(asks()).toBe(false);
+    const renewed = { ...NOW, renewal: 's1:1' };
+    store.enter(renewed);
+    expect(store.of(renewed).work.read(MAIN)).toBeUndefined();
+  });
 });
 
 describe('whether the shown tab has unsaved work in a place', () => {

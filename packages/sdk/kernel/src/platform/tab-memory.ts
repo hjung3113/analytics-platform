@@ -36,12 +36,14 @@ export type TabNote = 'unapplied' | 'viewOpen' | 'viewControl';
 type Work = WorkPlace & {
   readonly value: unknown;
   readonly unsaved: boolean;
+  readonly mine: boolean;
   readonly loses?: WorkLoses;
   readonly drawn: boolean;
   readonly givenUp: boolean;
   readonly mount: object;
   readonly onMessage?: (message: unknown) => boolean | void;
   readonly holder?: () => WorkHolder;
+  readonly lostHolder?: { readonly id: string; readonly version: number };
 };
 type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
 
@@ -72,12 +74,19 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   const views = { store: null as unknown, versions: new Map<string, number>(), deleted: new Set<string>() };
   const forgetViews = () => { views.versions.clear(); views.deleted.clear(); };
 
-  /** Read when it is asked, never written on the work: an undone delete leaves nothing to put back. */
-  const isUnsaved = ({ unsaved, holder }: Work): boolean => {
-    if (unsaved || views.deleted.size === 0) return unsaved;
+  /** A delete is provisional until the store confirms a newer copy of the holder. */
+  const lostHolderOf = ({ holder, lostHolder }: Work): Work['lostHolder'] => {
+    if (views.deleted.size === 0 && lostHolder === undefined) return undefined;
     const held = holder?.();
-    return held !== undefined && held.viewId !== null && held.losesAlone && views.deleted.has(held.viewId);
+    if (!held?.losesAlone || held.viewId === null) return undefined;
+    const id = held.viewId;
+    const version = views.deleted.has(id) ? views.versions.get(id) : undefined;
+    if (id === lostHolder?.id && (version === undefined || version <= lostHolder.version)) return lostHolder;
+    return version === undefined ? undefined : { id, version };
   };
+  const isUnsaved = (work: Work): boolean => work.unsaved || lostHolderOf(work) !== undefined;
+  const keepsAcrossRenewal = (work: Work, lostHolder: Work['lostHolder']): boolean =>
+    work.mine || lostHolder !== undefined;
   /** A reload would lose open hidden tabs; a history move that loses work asks for closed tabs too. What is drawn asks by itself. */
   const sync = () => {
     const open = attached && works.some(work => !work.drawn && !work.givenUp && !closed.has(work.tab) && isUnsaved(work));
@@ -124,7 +133,15 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
     enter(generation: TabGeneration) {
       if (current?.user !== generation.user) works = [];
-      else if (current.renewal !== generation.renewal) works = works.map(work => (work.drawn ? { ...work, drawn: false } : work));
+      else if (current.renewal !== generation.renewal) {
+        works = works.flatMap(work => {
+          const lostHolder = lostHolderOf(work);
+          if (!keepsAcrossRenewal(work, lostHolder)) return [];
+          return [work.drawn || lostHolder !== undefined
+            ? { ...work, drawn: false, ...(lostHolder !== undefined && { lostHolder }) }
+            : work];
+        });
+      }
       if (current?.renewal !== generation.renewal) forgetViews();
       if (current?.session !== generation.session) shown = null;
       current = generation;
@@ -135,6 +152,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       if (views.store === store) return;
       views.store = store;
       forgetViews();
+      works = works.map(work => work.lostHolder === undefined ? work : { ...work, lostHolder: undefined });
     },
     /** Tells the guard, from a layout effect, what `serve` changed. */
     reconcile: () => { sync(); },
@@ -184,9 +202,14 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         },
         /** What a person made in a screen. Lives for the `user` (adapter + person); outlives a renewal of the same session. */
         work: {
-          read: (at: WorkPlace): unknown => (isUserCurrent() ? works.find(work => samePlace(work, at))?.value : undefined),
+          read: (at: WorkPlace): unknown => {
+            if (!isUserCurrent()) return undefined;
+            const kept = works.find(work => samePlace(work, at));
+            if (!kept) return undefined;
+            return isCurrent() || keepsAcrossRenewal(kept, lostHolderOf(kept)) ? kept.value : undefined;
+          },
           /** `mount` draws the screen, or drew it last: its late answer still changes the work it left, and nothing once that work is gone or drawn again. Whether it was taken. */
-          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean, loses?: WorkLoses): boolean {
+          put(at: WorkPlace, mount: object, value: unknown, unsaved: boolean, drawn: boolean, loses?: WorkLoses, keepOnRenewal = unsaved): boolean {
             if (!isUserCurrent()) return false;
             if (drawn && !isCurrent()) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
@@ -195,8 +218,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
             if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             const onMessage = kept?.mount === mount ? kept.onMessage : undefined;
             const holder = kept?.mount === mount ? kept.holder : undefined;
+            const lostHolder = kept?.mount === mount ? kept.lostHolder : undefined;
             const givenUp = drawn ? false : kept?.givenUp ?? false;
-            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(holder && { holder }) }];
+            works = [...works.filter(work => work !== kept), { ...at, mount, value, unsaved, mine: unsaved || keepOnRenewal, ...(loses && { loses }), drawn, givenUp, ...(onMessage && { onMessage }), ...(holder && { holder }), lostHolder }];
             sync();
             return true;
           },
@@ -224,7 +248,11 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           viewRead(store: unknown, id: string, version: number) {
             if (!isCurrent() || views.store !== store || version <= (views.versions.get(id) ?? -Infinity)) return;
             views.versions.set(id, version);
-            if (views.deleted.delete(id)) sync();
+            const clearedDeleted = views.deleted.delete(id);
+            const restoredHolder = (work: Work) => work.lostHolder?.id === id && work.lostHolder.version < version;
+            const clearedLost = works.some(restoredHolder);
+            if (clearedLost) works = works.map(work => restoredHolder(work) ? { ...work, lostHolder: undefined } : work);
+            if (clearedDeleted || clearedLost) sync();
           },
           /** Whether this window deleted that view and has not heard of it since. */
           isDeleted: (id: string): boolean => isCurrent() && views.deleted.has(id),
