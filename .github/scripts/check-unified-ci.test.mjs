@@ -801,24 +801,32 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
   assert.doesNotMatch(step, /pnpm build|--update/);
 });
 
-// The test files `step node …` runs, as bash reads the stage: a comment ends its line, also when a `\` follows in it.
-function stageTestFiles(stage) {
-  const commands = stage.replace(/(^|\s)#.*$/gm, '$1').replaceAll('\\\n', ' ');
-  return [...commands.matchAll(/^\s*step node (.+)$/gm)].flatMap(([, args]) => {
-    const words = args.trim().split(/\s+/).map((word) => word.replaceAll('"', ''));
-    const files = words.filter((word) => /\.test\.(?:mjs|ts)$/.test(word));
-    // Without --test, node runs the first file and hands it the others as arguments.
-    assert.ok(files.length < 2 || words.includes('--test'), `several test files need --test: ${args}`);
-    return files.map((file) => file.replace('$FEATURE_OPS', 'ops/platform-api'));
+// The test files a gate stage really runs: bash runs the stage with a `step` that only records its arguments, so comments, quotes
+// and continued lines are read as bash reads them. Then as node reads them: options end at the first file, and without --test
+// before it only that file runs; the others are its arguments.
+function stageTestFiles(body) {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.' },
   });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
+    const first = args.findIndex((arg) => !arg.startsWith('-'));
+    if (first < 0) return [];
+    return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
 }
 
-test('a test file that static-extra names without running it does not count as listed', () => {
-  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" \\\n    "b.test.mjs"\n'), ['a.test.mjs', 'b.test.mjs']);
-  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" # "b.test.mjs"\n'), ['a.test.mjs']);
-  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" # \\\n    "b.test.mjs"\n'), ['a.test.mjs']);
-  assert.deepEqual(stageTestFiles('  # step node --test "a.test.mjs"\n'), []);
-  assert.throws(() => stageTestFiles('  step node "a.test.mjs" "b.test.mjs"\n'), /several test files need --test/);
+test('a test file that a stage names without running it does not count as listed', () => {
+  for (const [body, runs] of [
+    ['step node --test --test-concurrency="$(echo 4)" "$FEATURE_OPS/a.test.mjs" \\\n  "b.test.mjs"', ['ops/platform-api/a.test.mjs', 'b.test.mjs']],
+    [`step node --test --test-name-pattern='.*|phase #1' a.test.mjs`, ['a.test.mjs']],
+    ['step node --test a.test.mjs # b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs;# a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs # \\\n#  b.test.mjs', ['a.test.mjs']],
+    ['# step node a.test.mjs', []],
+    ['step node a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node a.test.mjs b.test.mjs --test', ['a.test.mjs']],
+  ]) assert.deepEqual(stageTestFiles(body), runs, body);
 });
 
 // New focused Node tests must enter static-extra even though these packages have no test script.
