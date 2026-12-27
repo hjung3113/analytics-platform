@@ -175,19 +175,61 @@ bk_dc() { # compose with the production file; BK_COMPOSE_OVERRIDE (temporary) an
   [ -z "${BK_COMPOSE_PINS:-}" ] || files+=(-f "$BK_COMPOSE_PINS")
   docker compose --env-file "$ENV_FILE" "${files[@]}" -p "$PROJECT" "$@"
 }
-# The two names say where the data is, and a value in the shell wins over the env file: without it a printed command can start on other
-# volumes than this run used. No other value: the rest of the shell can hold secrets, and moves no data in the shipped compose file.
-bk_shell_volumes() { # the volume names this run got from its shell, quoted, as the start of a printed command (a blank at the end); empty when it got none
-  local name
-  for name in RELEASE_POSTGRES_VOLUME RELEASE_MINIO_VOLUME; do [ -z "${!name+x}" ] || printf '%s=%q ' "$name" "${!name}"; done
+# Three values decide where an installation writes its data: the two volume names and the attachment bucket. Compose takes them from the
+# shell, the env file (which can itself name a shell variable), a compose file or an override, so only its resolved configuration says what
+# they are. That holds secrets: it goes through this pipe only, and its errors, which can quote a line of the env file, are not shown.
+BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
+BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
+bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
+  local names
+  names="$(bk_dc config 2>/dev/null | awk '
+    function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
+    /^[^ ]/ { top = $1; service = ""; part = "" }
+    top == "volumes:" && /^  [^ ]/ { key = $1; name[key] = "" }
+    top == "volumes:" && /^    name:/ { sub(/^    name: */, ""); name[key] = $0 }
+    top == "services:" && /^  [^ ]/ { service = $1; part = "" }
+    top == "services:" && /^    [^ ]/ { part = $1 }
+    service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
+    END { names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket; gsub(/["\047]/, "", names); print names }')" || return 1
+  [[ "$names" =~ $BK_DATA_NAMES_RE ]] || return 1
+  printf '%s\n' "$names"
 }
-BK_HINT_NO_VOLUMES='' # 1: restore.sh, which exports the names of its target and puts the right ones before each command itself
-bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values and volume names; more files (override, pin file) in the order given, empty ones left out
-  local cmd='' file
-  [ -n "$BK_HINT_NO_VOLUMES" ] || cmd="$(bk_shell_volumes)"
-  cmd="${cmd}docker compose -p $(printf '%q' "$PROJECT") --env-file $(printf '%q' "$ENV_FILE") -f $(printf '%q' "$COMPOSE_FILE")"
+bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
+  [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"
+  [ "$2" = - ] || printf 'RELEASE_MINIO_VOLUME=%q ' "$2"
+  printf 'STORAGE_S3_BUCKET=%q ' "$3"
+}
+BK_HINT_VALUES='' # bk_data_values of the installation: in front of every printed command, which can be run in another shell and after a change of the env file
+bk_read_hint_values() { # sets BK_HINT_VALUES, once and before anything stops; refuses when a printed command could not name the data
+  local names again pg minio bucket see
+  see="$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+  names="$(bk_data_names)" \
+    || bk_die "could not read from docker compose which volumes and which attachment bucket this installation uses (the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $see"
+  read -r pg minio bucket <<<"$names"
+  # A compose file can make another name out of a variable (`name: ${RELEASE_POSTGRES_VOLUME}-x`): the resolved name in it would then give a third one.
+  again="$(
+    [ "$pg" = - ] || export RELEASE_POSTGRES_VOLUME="$pg"
+    [ "$minio" = - ] || export RELEASE_MINIO_VOLUME="$minio"
+    export STORAGE_S3_BUCKET="$bucket"
+    bk_data_names
+  )" || again=''
+  [ "$again" = "$names" ] \
+    || bk_die "a compose file or an override makes the name of a data volume or of the attachment bucket out of RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME or STORAGE_S3_BUCKET instead of using the value as it is, so no command could name the data of this installation. Nothing was stopped or started. Write the resolved name there, then run this again."
+  BK_HINT_VALUES="$(bk_data_values "$pg" "$minio" "$bucket")"
+}
+bk_dc_hint() { # bk_dc_hint [compose file...]: the compose command an operator runs for this installation, with this run's values; more files (override, pin file) in the order given, empty ones left out
+  local cmd file
+  cmd="${BK_HINT_VALUES}docker compose -p $(printf '%q' "$PROJECT") --env-file $(printf '%q' "$ENV_FILE") -f $(printf '%q' "$COMPOSE_FILE")"
   for file in "$@"; do [ -z "$file" ] || cmd="$cmd -f $(printf '%q' "$file")"; done
   printf '%s\n' "$cmd"
+}
+bk_script_hint() { # bk_script_hint <script>: the start of a printed call of upgrade.sh or restore.sh for this installation
+  printf '%s' "$BK_HINT_VALUES"
+  [ -z "${BK_COMPOSE_OVERRIDE:-}" ] || printf 'BK_COMPOSE_OVERRIDE=%q ' "$BK_COMPOSE_OVERRIDE"
+  printf 'BACKUP_ROOT=%q bash %q' "$BACKUP_ROOT" "$1"
+}
+bk_shell_note() { # once per run, before its commands: the other values can be secrets, and move no data
+  bk_log 'The commands printed here name the data volumes and the attachment bucket themselves. Any other value that you gave only in the shell (a password, a port) must be given again when you run them in another shell.'
 }
 # The one rule for the container of an installed service, stopped ones included, for every caller. By label: `compose ps -a` also
 # names a one-off `run` container, which can hold another image.

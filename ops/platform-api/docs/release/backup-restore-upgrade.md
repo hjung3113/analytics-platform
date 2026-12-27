@@ -127,25 +127,25 @@ uses the operator's real settings** from `.env.production`. The verification sta
 
 The script prints the manifest's backup time (`createdAt`) and the count of active API tokens (unrevoked, with no expiry or an expiry still in the future), followed by a warning to reconcile access before switching traffic. Restore never revokes tokens automatically.
 
-**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, before starting the serving backend/edge, with both compose files and the two target values in front of the command:
-`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres </dev/null`.
+**Reconcile access before traffic.** Re-revoke API tokens and re-apply every capability grant/deny and role change made after the printed backup time, before traffic goes to the restored stack. Revocations after the backup and their audit rows are not in the dump; tokens without `expires_at` never expire. Use the original stack's records or operator records to identify those changes; the restored audit trail cannot supply them. Start only the restored database for this operator work, before starting the serving backend/edge, with both compose files and the three target values in front of the command (the bucket is the one in `manifest.json`):
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio STORAGE_S3_BUCKET=platform-attachments docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate --no-deps --wait postgres </dev/null`.
 
-**Switch traffic.** Put the two printed lines `RELEASE_POSTGRES_VOLUME=…` and `RELEASE_MINIO_VOLUME=…` into
+**Switch traffic.** Put the three printed values `RELEASE_POSTGRES_VOLUME=…`, `RELEASE_MINIO_VOLUME=…` and `STORAGE_S3_BUCKET=…`, each on its own line, into
 `.env.production`, and change or unset the same variables where the shell exports them: an exported value wins over the file.
 With a declaration bundle, also select the snapshot and bundle of the restored backend image ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 Stop the old stack's `edge` (and `backend`), then start the restored stack on the published port:
-`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate </dev/null`
-(the script prints the exact command). It names both volumes and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
+`RELEASE_POSTGRES_VOLUME=platform-restore_postgres RELEASE_MINIO_VOLUME=platform-restore_minio STORAGE_S3_BUCKET=platform-attachments docker compose --env-file .env.production -f docker-compose.production.yml -f docker-compose.restore-platform-restore.yml -p platform-restore up -d --force-recreate </dev/null`
+(the script prints the exact command). It names both volumes and the bucket and recreates the containers, so it also works again after a way back, but only with the pin file that is in place before the way back (this restore wrote it, a later upgrade may have replaced it), because the way back overwrites or moves it away: copy it to the backup directory before the way back, and before you switch again put it back in place, keeping the earlier pin file for the next way back. Before you switch again, check that no unsettled upgrade is left on the restored volumes ([Starting a restored installation](#starting-a-restored-installation)). **Later-start rule: if `docker-compose.restore-<project>.yml` exists, every compose command for that project uses both `-f` files; `upgrade.sh` keeps the pin file current.** Before a later start, read that section too. The pin file is installation state: git-ignored, and backed up together with `.env.production`. To keep the
 project name `platform-api` instead, run the restore with `--project platform-api --replace-live` and
 `RESTORE_CONFIRM=platform-api`: the live containers are stopped first, the live volumes stay untouched, and
 the script prints the command that goes back to them (see «Way back» below). A pin file the installation already had is
 replaced only after verification and kept as `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (the script prints the path).
 
 **Way back after `--replace-live`.** With a declaration bundle, first select the snapshot and bundle of the backend image you go back to ([Upgrade](#upgrade), «Declaration-backed release inputs»). After a failed or a successful run, use the command the script prints: it sets the old
-`RELEASE_*` values (the volume names compose resolved before the restore), uses the pin file the installation had before (none if there was none) and recreates the containers (`--force-recreate`). The `RELEASE_*`
+`RELEASE_*` values (the names compose resolved before the restore) and the attachment bucket, uses the pin file the installation had before (none if there was none) and recreates the containers (`--force-recreate`). The `RELEASE_*`
 values alone are not enough on compose older than 2.32, because the existing containers stay on the restored volumes. If
-you already put the two printed lines into `.env.production`, put the old values back there too,
-and in the shell if it exports the two variables.
+you already put the three printed values into `.env.production`, put the old ones back there too,
+and in the shell if it exports these variables.
 
 The old volumes need the images that ran on them. With the complete output of the run (otherwise see «Output lost or cut off» below):
 
@@ -171,7 +171,7 @@ pin file is in place; the files next to the compose file do. If the output is co
    - Only `.pre-` is there: the pin file was replaced. Put the copy back with `mv -f` over `docker-compose.restore-<project>.yml`.
    - Neither is there: an earlier pin file, if there was one, is still in place. If the installation had none before the run, move a
      pin file that is there now away and check the `:local` tags as described above.
-4. Start with the volume names the installation used before the run (the script changes neither `.env.production` nor the
+4. Start with the volume names and the bucket the installation used before the run (the script changes neither `.env.production` nor the
    shell), with both `-f` files if there is a pin file now, and with `up -d --force-recreate </dev/null`. With a declaration bundle, select
    the snapshot and bundle of the backend image that starts first ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
@@ -335,7 +335,7 @@ Limits of this check:
 - an override that mounts the installed data at a second path and puts a config or secret there: Compose writes that file into the data when the check container starts, before the backup. The refusal compares the written paths with those the installed container has its data at; it follows neither a second mount nor a link;
 - another container that has the name of a check container (`<project>-volcheck-<pid>-<random>-<n>`): the cleanup after any failed or interrupted check removes by that name, with the unnamed volumes of the container. Do not use such names;
 - a `PGDATA` that names another folder of the same volume than before: the mounts are the same, so the upgrade can run on an older database in that folder. Do not change `PGDATA` for an upgrade;
-- a `postgres` or `minio` container that is removed after step 0 and before the backup: the script makes it again with the current settings, as `backup.sh` does. When these name other data, the start can initialise that place and the backup of this run holds that data; the comparison in step 3 then stops the run before the migration. Do not remove containers during the run;
+- a `postgres` or `minio` container that is removed after step 0 and before the backup: the script makes it again with the current settings, as `backup.sh` does. When these name other data, the start can initialise that place, and a backup that then completes holds that data; the run stops before the migration, in the backup itself or at the comparison in step 3. Do not remove containers during the run;
 - a way back with another compose file or override than the run used: the printed commands hold the files of the run, and the script cannot know the other name. Put it in every one of them, otherwise the later command attaches the other volume again;
 - the printed command that also replaces the pin file: it does so when `up` has succeeded, without waiting for `/health/ready` and without the maintenance lock. Run it while no other release script runs for the project, and check `/health/ready` afterwards. The earlier file stays as `.pre-<UTC timestamp>`.
 
@@ -378,7 +378,7 @@ To move data to another volume or folder, either do it as a separate step **befo
    before the migration, and compares the mounts of the started containers with the ones recorded in step 0. The comparison is made in the same way when that start failed or was interrupted, and without a whole record of step 0 it fails. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
    In both cases below the command it prints recreates the two containers (`--force-recreate`): compose older than 2.32 leaves them on the
    volumes they have when only a volume name changed. It recreates a service they take volumes from as well (`--always-recreate-deps`). An exported volume variable wins over the env file only. The command holds the `-f` files of this
-   run, and in front of it `RELEASE_POSTGRES_VOLUME` and `RELEASE_MINIO_VOLUME` when the shell of this run had them (so has every command the script prints that uses the installation): when the earlier volumes come from another compose file or override, name that one in the command.
+   run, and in front of it `RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME` and `STORAGE_S3_BUCKET` ([why](#names-in-the-printed-commands)): when the earlier volumes come from another compose file or override, name that one in the command.
    - *They did not become ready, or their start was interrupted, and both are still on the recorded data:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
      and `RELEASE_MINIO_VOLUME`, or the volumes of a compose file or an override) name the volumes that were in use before this run, and start both with
      the command it prints. After an interrupted start the first run of that command may only clean up and fail: run it once more then. If it fails again,
@@ -398,7 +398,7 @@ To move data to another volume or folder, either do it as a separate step **befo
    starts the rest with `up -d --no-build`, compares once more (that start can recreate the two), then waits for `/health/ready` 200. `UPGRADE OK` is printed only after the last comparison.
    The comparison is also made when one of the two starts fails or is interrupted. On a difference, or when it cannot be made, the run fails and the script stops the backend and says so (what it wrote in between may be in the data that is attached now). The migration has
    finished then, on the recorded data. The script prints what was recorded, what is attached now and the order of the way back: name the earlier volumes again, run
-   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run and the volume names of its shell: when the earlier volumes come from another file, name that one in both. No volume is removed.
+   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. Both commands hold the `-f` files of this run and name its volumes and bucket: when the earlier volumes come from another file, name that one in both. No volume is removed.
 
    The start does not build images, so a `pull_policy: build` in the
    compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
@@ -422,6 +422,14 @@ with the image rollback, but only when the pin file named the installed backend 
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.
+
+### Names in the printed commands
+
+Before step 0 the script asks Compose once for the two volume names and the attachment bucket as it resolves them from the shell, the env file,
+the compose file and the override. Every command it prints for the installation starts with these three (without a volume that no service uses),
+so it reaches the same data in another shell and after a change of the env file; `backup.sh` and `restore.sh` do the same. When a name cannot be
+read, or a compose file makes another name out of one of the three variables (`name: ${RELEASE_POSTGRES_VOLUME}-x`), the script refuses before it stops anything.
+**Any other value that you gave only in the shell (a password, a port) must be given again when you run a printed command in another shell.**
 
 ### The backend was not running when the script started
 

@@ -360,6 +360,9 @@ services:
     volumes:
       - type: volume
         source: release-postgres-data
+  backend:
+    environment:
+      STORAGE_S3_BUCKET: \${STUB_LIVE_BUCKET-platform-attachments}
 networks:
   default:
     name: any_default
@@ -509,12 +512,35 @@ data_applied() { grep -Eq ' up -d (--no-deps )?--wait postgres minio$' "${logFil
 # postgres and minio, each with its own state (STUB_POSTGRES, STUB_MINIO: running, exited, missing or unhealthy), which changes with the calls.
 data_state() { cat "${logFile}.\$1" 2>/dev/null && return; case "\$1" in postgres) echo "\${STUB_POSTGRES:-running}" ;; *) echo "\${STUB_MINIO:-running}" ;; esac; }
 data_runs() { case " \${STUB_NEVER_HEALTHY:-} " in *" \$1 "*) echo unhealthy ;; *) echo running ;; esac >"${logFile}.\$1"; }
-# The volume a container was created with (RELEASE_..._VOLUME as given to that call) is in <log>.<service>.volume.
-data_created() { data_runs "\$1"; case "\$1" in postgres) echo "\${RELEASE_POSTGRES_VOLUME:-}" ;; *) echo "\${RELEASE_MINIO_VOLUME:-}" ;; esac >"${logFile}.\$1.volume"; }
+# The names as Compose resolves them: the shell over the env file (its last line, which can name another shell variable), an empty value
+# is the default, and a later compose file that writes the name of a volume itself wins.
+resolve() { # resolve <variable> <default> <volume key or -> <compose arguments...>
+  local var="\$1" default="\$2" key="\$3" prev='' arg envf='' own value; shift 3
+  for arg in "$@"; do [ "\$prev" != --env-file ] || envf="\$arg"; prev="\$arg"; done
+  if [ -n "\${!var+x}" ]; then value="\${!var}"; else eval "value=\"\$(sed -n "s/^\$var=//p" "\$envf" | tail -n 1)\""; fi
+  value="\${value:-\$default}"; prev=''
+  for arg in "$@"; do
+    [ "\$prev" != -f ] || own="\$(sed -n "s/^  \$key: {name: \\(.*\\)}$/\\1/p" "\$arg" 2>/dev/null)"
+    [ "\$prev" != -f ] || [ -z "\$own" ] || value="\$(declare "\$var=\$value"; eval "echo \"\$own\"")"
+    prev="\$arg"
+  done
+  printf '%s' "\$value"
+}
+names() {
+  v_pg="\$(resolve RELEASE_POSTGRES_VOLUME ${DEFAULT_PG} release-postgres-data "$@")"
+  v_minio="\$(resolve RELEASE_MINIO_VOLUME ${DEFAULT_MINIO} release-minio-data "$@")"
+  v_bucket="\$(resolve STORAGE_S3_BUCKET platform-attachments - "$@")"
+}
+# STUB_ENV_LINE_BEFORE: the operator adds this line to the env file right before the \`up\` of step 3.
+case "$*" in *" up -d --wait postgres minio") prev=''
+  for arg in "$@"; do [ "\$prev" != --env-file ] || [ -z "\${STUB_ENV_LINE_BEFORE:-}" ] || echo "\$STUB_ENV_LINE_BEFORE" >>"\$arg"; prev="\$arg"; done ;; esac
+# The volume a container was created with is in <log>.<service>.volume.
+data_created() { data_runs "\$1"; case "\$1" in postgres) echo "\$v_pg" ;; *) echo "\$v_minio" ;; esac >"${logFile}.\$1.volume"; }
 # Like Compose: \`up\` creates a missing container, starts a stopped one, recreates one whose settings changed
 # (STUB_DATA_CHANGED) unless --no-recreate, or any with --force-recreate, and restarts both for a changed network (STUB_NETWORK_CHANGED) also with --no-recreate.
 case "$*" in "compose "*" up -d"*)
-  printf 'pg=%s minio=%s\\n' "\${RELEASE_POSTGRES_VOLUME-unset}" "\${RELEASE_MINIO_VOLUME-unset}" >>"${logFile}.up-volumes"
+  names "$@"
+  printf 'pg=%s minio=%s bucket=%s\\n' "\$v_pg" "\$v_minio" "\$v_bucket" >>"${logFile}.up-volumes"
   [ -z "\${STUB_UP_STDIN_LOG:-}" ] || printf 'UP:%s\\n' "\$(cat)" >>"\$STUB_UP_STDIN_LOG"
   wanted=''; for svc in postgres minio; do case " $* " in *" \$svc "*) wanted="\$wanted \$svc" ;; esac; done
   case "$*" in *" -d --no-build") wanted=' postgres minio' ;; esac
@@ -742,6 +768,16 @@ case "$*" in
   cat "\$last" >"${logFile}.check"
   [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
   exit "\${STUB_MENU_CHECK_RC:-0}" ;;
+# STUB_NAMES_RC, STUB_NO_NAME ("postgres", "minio", "bucket"): Compose cannot resolve the configuration, or it lacks that name.
+*" config") names "$@"
+  printf 'pg=%s minio=%s bucket=%s\\n' "\$v_pg" "\$v_minio" "\$v_bucket" >>"${logFile}.config-names"
+  case "\${STUB_NO_NAME:-}" in postgres) v_pg='' ;; minio) v_minio='' ;; bucket) v_bucket='' ;; esac
+  printf 'name: any\\nservices:\\n  backend:\\n    environment:\\n      SMTP_PASSWORD: ${CONFIG_SECRET}\\n      STORAGE_S3_BUCKET: %s\\n' "\$v_bucket"
+  printf '  minio-bootstrap:\\n    environment:\\n      STORAGE_S3_BUCKET: another-service\\nvolumes:\\n'
+  [ -n "\${STUB_MINIO_UNUSED:-}" ] || printf '  release-minio-data:\\n    name: %s\\n    labels:\\n      a: b\\n' "\$v_minio"
+  printf '  release-postgres-data:\\n    name: %s\\nx-logging:\\n  name: not-a-volume\\n' "\$v_pg"
+  echo "config problem ${CONFIG_SECRET}" >&2
+  exit "\${STUB_NAMES_RC:-0}" ;;
 *" config --hash postgres" | *" config --hash minio")
   # STUB_<SVC>_SETS: which of post_start and configs the service has. The hash changes when the last file takes one away.
   [ -z "\${STUB_HASH_RC:-}" ] || { echo "\$STUB_CONFIG_ERR" >&2; exit "\$STUB_HASH_RC"; }
@@ -798,7 +834,7 @@ case "$*" in
 *" --entrypoint mc "*" bk/"*)
   [ -z "\${STUB_BUCKET_ERR_BEFORE:-}" ] || data_applied || { echo "mc: <ERROR> \$STUB_BUCKET_ERR_BEFORE" >&2; exit 1; }
   [ -z "\${STUB_BUCKET_ERR_AFTER:-}" ] || ! data_applied || { echo "mc: <ERROR> \$STUB_BUCKET_ERR_AFTER" >&2; exit 1; }
-  case "$* " in *" bk/platform-attachments "*) exit 0 ;; esac; echo 'mc: <ERROR> Bucket does not exist.' >&2; exit 1 ;;
+  case "$* " in *" bk/\${STUB_BUCKET:-platform-attachments} "*) exit 0 ;; esac; echo 'mc: <ERROR> Bucket does not exist.' >&2; exit 1 ;;
 *"exec -T minio printenv "*) [ -z "\${STUB_MINIO_ENV_AFTER_RC:-}" ] || ! data_applied || exit "\$STUB_MINIO_ENV_AFTER_RC"
   case "$*" in *MINIO_ROOT_USER) echo minioadmin ;; *) echo ${SECRET} ;; esac; exit 0 ;;
 *"select version from pgboss.version"*) if grep -q 'run --rm --no-deps .*migrate' "${logFile}"; then echo "\${STUB_QUEUE_AFTER-30}"; exit "\${STUB_QUEUE_AFTER_RC:-0}"; else echo "\${STUB_QUEUE_BEFORE:-30}"; fi; exit 0 ;;
@@ -848,13 +884,24 @@ function readArgv(logFile) {
     calls.push(words.slice(i + 1, i + 1 + Number(words[i])));
   return calls;
 }
+// Every printed command names the data itself: the env file and the shell can say something else where it is run (#4787).
+const values = (pg = DEFAULT_PG, minio = DEFAULT_MINIO, bucket = 'platform-attachments') =>
+  `RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} STORAGE_S3_BUCKET=${bucket} `;
 // Every compose start command in a script's output; its paths can be shell-escaped (`/a\;b/env`). Compose 5.8.0 asks on
 // stdin whether to delete a volume with a changed definition, so each one must close it (#4787); returned without that ending.
 const STDIN_CLOSED = ' </dev/null';
 const printedStarts = (err) =>
-  (
-    err.match(/docker compose -p ((?!docker compose)(\\.|[^\\;&\n]))* up -d(\\.|[^\\;&\n])*/g) ?? []
-  ).map((command) => {
+  [
+    ...err.matchAll(
+      /docker compose -p ((?!docker compose)(\\.|[^\\;&\n]))* up -d(\\.|[^\\;&\n])*/g,
+    ),
+  ].map(({ 0: command, index }) => {
+    assert.match(
+      err.slice(0, index),
+      command.includes('--env-file <')
+        ? /RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> $/
+        : / STORAGE_S3_BUCKET=\S+ $/,
+    );
     assert.ok(
       command
         .replace(/\.$| $/, '')
@@ -863,6 +910,11 @@ const printedStarts = (err) =>
     );
     return command.replace(STDIN_CLOSED, '').trimEnd();
   });
+// What an operator pastes: a printed line from the names of the data to its end, `&&` part and stdin included.
+const printedLines = (err) =>
+  (err.match(/RELEASE_POSTGRES_VOLUME=.*$/gm) ?? []).filter((line) => / up -d |\bbash /.test(line));
+const SHELL_NOTE =
+  'Any other value that you gave only in the shell (a password, a port) must be given again when you run them in another shell.';
 // How to stop backend and edge before a restore: never through compose, which reads its files again.
 const STOP_BY_NAME = 'docker stop platform-api-backend-1 platform-api-edge-1';
 const STOP_FIND =
@@ -1056,16 +1108,23 @@ describe('upgrade.sh ordering (stub docker)', () => {
       bin,
       root,
       envFile,
-      // The volume names each `up` got from its environment.
+      // The names that Compose resolved for each `up`, and for each reading of the configuration.
       upVolumes: () => readFileSync(`${log}.up-volumes`, 'utf8').trimEnd().split('\n'),
+      configNames: () => readFileSync(`${log}.config-names`, 'utf8').trimEnd().split('\n'),
       volumes: () =>
         ['postgres', 'minio'].map((svc) => readFileSync(`${log}.${svc}.volume`, 'utf8').trim()),
       log: calls.join('\n'),
     };
   }
+  // Runs a printed line as it is, in a shell that has nothing of the run but the stub tools. Only the project name to choose is filled in.
+  const inNewShell = (r, line) =>
+    run('bash', ['-c', line.replace('<new-project>', 'restored')], {
+      PATH: `${r.bin}:${process.env.PATH}`,
+      STUB_BUCKET: 'in-use-bucket',
+    });
   // The compose command the operator is told to run, with the values of this run (CI--16).
   const dcCmd = (envFile, rest) =>
-    `docker compose -p platform-api --env-file ${envFile} -f ${COMPOSE} ${rest}`;
+    `${values()}docker compose -p platform-api --env-file ${envFile} -f ${COMPOSE} ${rest}`;
   const idx = (calls, re) => calls.findIndex((c) => re.test(c));
   // Any way to start the backend: `docker start` of its container, `compose start backend`, or `up -d` that names backend (with or without --no-deps) or names nothing. Not the one of the data services.
   const startsBackend = (c) =>
@@ -1206,7 +1265,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         if (pins) writeFileSync(pinFile, 'services: {}\n');
         const r = go({ STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '30' }, { composeFile });
         assertUntouched(r);
-        const dc = `docker compose -p platform-api --env-file ${r.envFile} -f ${composeFile}${pins ? ` -f ${pinFile}` : ''}`;
+        const dc = `${values()}docker compose -p platform-api --env-file ${r.envFile} -f ${composeFile}${pins ? ` -f ${pinFile}` : ''}`;
         const steps = [
           `${dc} stop backend\n`,
           `${dc} exec -T postgres psql -U postgres -d platform -c 'update pgboss.version set version = 30'\n`,
@@ -1482,12 +1541,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
     };
     // The files of the way back, not the arguments of the failed run: those can name the other volumes again.
     const RERUN =
-      'run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE) and the volume names it starts with, if any';
+      'run upgrade.sh again for the same version and project, with the env file, compose file and override used for that command (--env-file, --compose-file, BK_COMPOSE_OVERRIDE) and the names it starts with';
     // The two volume variables against the env file, and the files that the printed command holds.
     const assertVolumeSettings = (r) => {
       for (const text of [
         `RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, where an exported value wins over the one in ${r.envFile}; or the volumes of a compose file or an override)`,
-        'The command below holds the -f files of this run, and the volume names it got from the shell, which were right when it started: when the earlier volumes come from another compose file or override, name that one there.',
+        'The command below holds the -f files of this run, and names the volumes and the attachment bucket that the settings gave when it started: when the earlier volumes come from another compose file or override, name that one there.',
       ])
         assertInOrder(r.err, [text, ' up -d --force-recreate ']);
     };
@@ -1620,28 +1679,32 @@ describe('upgrade.sh ordering (stub docker)', () => {
         ],
       ])
         test(`the start with other volumes ${name}, backend ${backend} at the start: the printed command puts both containers back on the earlier ones (#4759)`, () => {
-          const volumes = (name) => ({
-            RELEASE_POSTGRES_VOLUME: `${name}-pg`,
-            RELEASE_MINIO_VOLUME: `${name}-minio`,
-          });
-          const r = go({ ...CHANGED, ...start, ...env, ...volumes('other') });
+          // The env file names another volume from that start on.
+          const r = go(
+            { ...CHANGED, ...start, ...env, STUB_ENV_LINE_BEFORE: 'RELEASE_MINIO_VOLUME=other' },
+            { secretEnv: 'RELEASE_POSTGRES_VOLUME=earlier-pg\nRELEASE_MINIO_VOLUME=earlier\n' },
+          );
           assert.equal(r.code, 1, r.err);
-          assert.deepEqual(r.volumes(), ['other-pg', 'other-minio']);
-          const [command, ...more] = printedStarts(r.err);
+          assert.deepEqual(r.volumes(), ['earlier-pg', 'other']);
+          const [line, ...more] = printedLines(r.err).filter((text) => / up -d /.test(text));
           assert.deepEqual(more, []);
-          // The names of the shell are in the command (next tests). Here the operator names others in their place.
-          const ran = run('bash', ['-c', command], {
-            PATH: `${r.bin}:${process.env.PATH}`,
-            ...volumes('earlier'),
-          });
+          const ran = inNewShell(r, line);
           assert.equal(ran.code, 0, ran.err);
-          assert.deepEqual(r.volumes(), ['earlier-pg', 'earlier-minio']);
+          assert.deepEqual(r.volumes(), ['earlier-pg', 'earlier']);
         });
 
-    // The env file can hold other names: without the ones of the shell, a printed command would start on those (#4787).
-    const SHELL_VOLUMES = { RELEASE_POSTGRES_VOLUME: "pg's own", RELEASE_MINIO_VOLUME: 'in-use' };
-    const VOLUMES_FIRST = "RELEASE_POSTGRES_VOLUME=pg\\'s\\ own RELEASE_MINIO_VOLUME=in-use ";
-    for (const [name, env, starts] of [
+    // A printed command must reach the data of the run in a shell that has none of its values, and whatever the env file says there.
+    const USED = 'pg=in-use-pg minio=in-use-minio bucket=in-use-bucket';
+    const USED_VALUES = values('in-use-pg', 'in-use-minio', 'in-use-bucket');
+    const OLD =
+      'RELEASE_POSTGRES_VOLUME=old-pg\nRELEASE_MINIO_VOLUME=old-minio\nSTORAGE_S3_BUCKET=old-bucket\n';
+    const IN_USE = {
+      RELEASE_POSTGRES_VOLUME: 'in-use-pg',
+      RELEASE_MINIO_VOLUME: 'in-use-minio',
+      STORAGE_S3_BUCKET: 'in-use-bucket',
+      STUB_BUCKET: 'in-use-bucket',
+    };
+    const FAILURES = [
       ['step 3 does not start', { STUB_DATA_RC: '1' }, 1],
       ['the bucket is gone after step 3', { STUB_BUCKET_ERR_AFTER: 'Bucket does not exist.' }, 1],
       ['the migrate job fails', { STUB_MIGRATE_RC: '1' }, 0],
@@ -1651,36 +1714,116 @@ describe('upgrade.sh ordering (stub docker)', () => {
       ['the mounts cannot be read in step 5', { STUB_MINIO_AT_LAST: 'unreadable' }, 2],
       ['the backend is not ready', { STUB_READY_RC: '1' }, 0],
       ['the job queue is newer', { STUB_QUEUE_BEFORE: '49', STUB_BACKEND_QUEUE: '30' }, 0],
-      ['the menu check fails', { STUB_HASH_RC: '1' }, 0],
-    ])
-      test(`volume names given in the shell, ${name}: every printed command has them, and as printed it starts on them`, () => {
-        const r = go({ ...CHANGED, ...SHELL_VOLUMES, ...env, POSTGRES_PASSWORD: 'sample-secret' });
-        assert.equal(r.code, 1, r.err);
-        assert.ok(!r.err.includes('sample-secret'));
-        const printed = [
-          ...r.err.matchAll(
-            /docker compose -p |(?:BK_COMPOSE_OVERRIDE=\S+ )?BACKUP_ROOT=\S+ bash /g,
-          ),
-        ];
-        assert.ok(printed.length > 0, r.err);
-        for (const { index } of printed)
-          assert.ok(
-            r.err.slice(0, index).endsWith(VOLUMES_FIRST),
-            r.err.slice(Math.max(0, index - 90), index + 90),
-          );
-        const commands = printedStarts(r.err);
-        assert.equal(commands.length, starts, r.err);
-        // As printed, in a new shell in which only the env file is left to name volumes.
-        const PATH = `${r.bin}:${process.env.PATH}`;
-        for (const command of commands) {
-          const ran = run('bash', ['-c', `${VOLUMES_FIRST}${command}${STDIN_CLOSED}`], { PATH });
+      [
+        'the data services cannot be started',
+        { STUB_POSTGRES: 'exited', STUB_DATA_START_RC: '1' },
+        1,
+      ],
+    ];
+    const assertAsPrinted = (r, starts) => {
+      assert.equal(r.code, 1, r.err);
+      const printed = [
+        ...r.err.matchAll(
+          /docker compose -p |(?:BK_COMPOSE_OVERRIDE=(?:\\.|\S)+ )?BACKUP_ROOT=\S+ bash /g,
+        ),
+      ];
+      assert.ok(printed.length > 0, r.err);
+      for (const { index } of printed)
+        assert.ok(
+          r.err.slice(0, index).endsWith(USED_VALUES),
+          r.err.slice(Math.max(0, index - 150), index + 90),
+        );
+      const lines = printedLines(r.err);
+      assert.equal(lines.filter((line) => / up -d /.test(line)).length, starts, r.err);
+      for (const line of lines) {
+        const before = r.configNames().length;
+        const ran = inNewShell(r, line);
+        if (/ up -d /.test(line)) {
           assert.equal(ran.code, 0, ran.err);
-          assert.equal(r.upVolumes().at(-1), "pg=pg's own minio=in-use");
-        }
+          assert.equal(r.upVolumes().at(-1), USED, line);
+        } else assert.equal(r.configNames()[before], USED, `${line}\n${ran.err}`);
+      }
+      return lines;
+    };
+    for (const [name, env, starts] of FAILURES) {
+      test(`names given only in the shell, ${name}: every printed line, run as it is in a new shell, is on the data of the run`, () => {
+        const r = go(
+          { ...CHANGED, ...IN_USE, ...env, POSTGRES_PASSWORD: 'sample-secret' },
+          { secretEnv: OLD },
+        );
+        assertAsPrinted(r, starts);
+        assert.ok(!r.err.includes('sample-secret'));
       });
-    test('volume names: an empty one of the shell is printed too, one that the shell does not have is not', () => {
-      const r = go({ ...CHANGED, STUB_DATA_RC: '1', RELEASE_MINIO_VOLUME: '' });
-      assert.match(r.err, /recreates both containers: RELEASE_MINIO_VOLUME='' docker compose -p /);
+      test(`names that the env file takes from other variables of the shell, ${name}: every printed line, run as it is in a new shell, is on the data of the run`, () => {
+        const r = go(
+          {
+            ...CHANGED,
+            ...env,
+            SITE_PG: 'in-use-pg',
+            SITE_MINIO: 'in-use-minio',
+            STORAGE_S3_BUCKET: 'in-use-bucket',
+            STUB_BUCKET: 'in-use-bucket',
+          },
+          {
+            secretEnv:
+              'RELEASE_POSTGRES_VOLUME=${SITE_PG:-old-pg}\nRELEASE_MINIO_VOLUME=${SITE_MINIO:-old-minio}\n',
+          },
+        );
+        assertAsPrinted(r, starts);
+      });
+    }
+    test('names that an override writes itself: they are in every printed line, with the override', () => {
+      const override = join(tmp(), 'site override.yml');
+      writeFileSync(
+        override,
+        'volumes:\n  release-postgres-data: {name: in-use-pg}\n  release-minio-data: {name: in-use-minio}\n',
+      );
+      const env = { BK_COMPOSE_OVERRIDE: override, STORAGE_S3_BUCKET: 'in-use-bucket' };
+      const r = go({ ...CHANGED, ...env, STUB_BUCKET: 'in-use-bucket', STUB_DATA_RC: '1' });
+      const lines = assertAsPrinted(r, 1);
+      assert.equal(lines.length, 2, r.err);
+      assert.match(lines[0], /restore\.sh /);
+      for (const line of lines) assert.ok(line.includes('site\\ override.yml'), line);
+    });
+    test('a volume that no service uses is not named', () => {
+      const r = go({ ...CHANGED, STUB_MINIO_UNUSED: '1', STUB_DATA_RC: '1' });
+      assert.match(
+        r.err,
+        /recreates both containers: RELEASE_POSTGRES_VOLUME=\S+ STORAGE_S3_BUCKET=\S+ docker compose -p /,
+      );
+    });
+    for (const [name, env, override] of [
+      ['Compose cannot resolve the configuration', { STUB_NAMES_RC: '1' }],
+      ['no name of the Postgres volume', { STUB_NO_NAME: 'postgres' }],
+      ['no name of the MinIO volume', { STUB_NO_NAME: 'minio' }],
+      ['no bucket', { STUB_NO_NAME: 'bucket' }],
+      ['a name with a blank', { RELEASE_MINIO_VOLUME: 'two words' }],
+      ['a name made out of the variable', {}, '${RELEASE_POSTGRES_VOLUME}-x'],
+    ])
+      test(`the names of the data cannot be put in a command (${name}): refused before anything stops, and no secret is shown or kept`, () => {
+        const kept = tmp();
+        const file = join(tmp(), 'override.yml');
+        if (override)
+          writeFileSync(file, `volumes:\n  release-postgres-data: {name: ${override}}\n`);
+        const r = go({ ...env, ...(override ? { BK_COMPOSE_OVERRIDE: file } : {}), TMPDIR: kept });
+        assert.equal(r.code, 1, r.err);
+        assert.match(r.err, /REFUSING: .*(names?|bucket).* Nothing was stopped or started\./);
+        assert.ok(
+          !r.calls.some((c) => / (stop|up|run|exec|start) |^(stop|start|tag|run) /.test(c)),
+          r.log,
+        );
+        assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
+        assert.deepEqual(readdirSync(kept), []);
+        assert.deepEqual(readdirSync(r.root), []);
+      });
+    test('the names are read before the data check, and the nested backup does not read them again', () => {
+      const r = go(CHANGED);
+      assert.equal(r.code, 0, r.err);
+      const reads = r.calls.flatMap((c, i) => (/ config$/.test(c) ? [i] : []));
+      assert.equal(reads.length, 2, 'once, and once more with the names in the shell');
+      assert.ok(reads[1] < idx(r.calls, / config --hash /), r.log);
+      assert.ok(!(r.out + r.err).includes(CONFIG_SECRET));
+      assert.equal(r.err.split(SHELL_NOTE).length, 2, r.err);
     });
 
     for (const [name, env] of [
@@ -1768,7 +1911,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.match(r.err, /up -d --force-recreate --no-deps --wait minio <\/dev\/null$/m);
       assert.equal(idx(r.calls, / up -d|(^| )start | stop |^tag |pg_dump/), -1, r.log);
     });
-    const applied = (r) => dcCmd(r.envFile, 'up -d --no-deps --wait postgres minio');
+    const applied = (r) =>
+      dcCmd(r.envFile, 'up -d --no-deps --wait postgres minio').replace(values(), ''); // as printedStarts gives it
     for (const [name, env, says, fix] of [
       [
         'does not start',
@@ -4047,7 +4191,7 @@ describe('OPS-04 restore: journal check always, images pinned (stub docker)', ()
       ),
       r.err,
     );
-    assert.ok(r.err.includes(`put both lines in ${r.envFile}`), r.err);
+    assert.ok(r.err.includes(`put each of them on its own line in ${r.envFile}`), r.err);
   });
 
   test('storage provisioning failure refuses backend startup and readiness', () => {
@@ -4762,11 +4906,11 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
   const COMMAND = String.raw`docker compose -p platform-api --env-file \S+/env -f \S+/docker-compose\.production\.yml`;
   const wayBack = (pg, minio) =>
     new RegExp(
-      `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=${pg} RELEASE_MINIO_VOLUME=${minio} ${COMMAND} up -d --force-recreate </dev/null$`,
+      `^\\[restore\\]   ${values(pg, minio)}${COMMAND} up -d --force-recreate </dev/null$`,
       'gm',
     );
   const SWITCH_OVER = new RegExp(
-    `^\\[restore\\]   RELEASE_POSTGRES_VOLUME=platform-api_postgres RELEASE_MINIO_VOLUME=platform-api_minio ${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate </dev/null$`,
+    `^\\[restore\\]   ${values('platform-api_postgres', 'platform-api_minio')}${COMMAND} -f \\S+/docker-compose\\.restore-platform-api\\.yml up -d --force-recreate </dev/null$`,
     'm',
   );
   // [case, shell, env file, names as compose reports them (YAML scalars), the same names in the command]
@@ -4837,11 +4981,15 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     ['compose config fails', { STUB_CONFIG_RC: '1' }],
     ['no Postgres volume name', { STUB_LIVE_PG: '' }],
     ['no MinIO volume name', { STUB_LIVE_MINIO: '""' }],
+    ['no bucket', { STUB_LIVE_BUCKET: '' }],
   ]) {
     test(`#4712 unknown live volumes refuse the restore before anything is stopped or started: ${name}`, () => {
       const r = restoreRun({ ...confirm, ...env }, live);
       assert.equal(r.code, 1, r.err);
-      assert.match(r.err, /REFUSING: could not read the volume names .* Nothing was stopped/);
+      assert.match(
+        r.err,
+        /REFUSING: could not read the volume names and the attachment bucket .* Nothing was stopped/,
+      );
       assert.match(r.err, /`release-postgres-data` and `release-minio-data`/);
       assert.equal(
         r.calls.findIndex((c) => c.endsWith(' stop') || anyStart(c)),
@@ -4875,6 +5023,19 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     assert.ok(cleanup > r.err.search(wayBack(DEFAULT_PG, DEFAULT_MINIO)), r.err);
   });
 
+  test('the way back holds the override of the operator, the start of the target does not: it could name the live volumes (#4787)', () => {
+    const override = join(tmp(), 'site.yml');
+    writeFileSync(override, 'services: {}\n');
+    for (const env of [{}, { STUB_PGRESTORE_RC: '1' }]) {
+      const r = restoreRun({ ...confirm, ...env, BK_COMPOSE_OVERRIDE: override }, live);
+      const starts = r.err.split('\n').filter((l) => / up -d --force-recreate /.test(l));
+      const back = starts.at(-1);
+      assert.ok(back.startsWith(`[restore]   ${values()}${r.dc} -f ${override} up -d `), r.err);
+      for (const other of starts.slice(0, -1)) assert.ok(!other.includes(override), other);
+      assert.equal(r.err.split(SHELL_NOTE).length, 2, r.err);
+    }
+  });
+
   test('#4712 a new project: no way back, its own cleanup, and the target volumes in the switch-over command', () => {
     const names = { STUB_LIVE_PG: 'old-pg', STUB_LIVE_MINIO: 'old-minio' };
     const failed = restoreRun({ ...names, STUB_PGRESTORE_RC: '1' });
@@ -4882,18 +5043,18 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     // Pasted into a shell, the volumes go only after a successful `down`, and no placeholder is left to fill in.
     assert.match(
       failed.err,
-      /^\[restore\] {3}docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml down && docker volume rm restored_postgres restored_minio$/m,
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio STORAGE_S3_BUCKET=platform-attachments docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml down && docker volume rm restored_postgres restored_minio$/m,
     );
     const running = restoreRun({ ...names, STUB_STOP_RC: '1' });
     assert.match(
       running.err,
-      /stop it yourself: docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml stop$/m,
+      /stop it yourself: RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio STORAGE_S3_BUCKET=platform-attachments docker compose -p restored --env-file \S+\/env -f \S+\/docker-compose\.production\.yml stop$/m,
     );
     const ok = restoreRun(names);
     assert.doesNotMatch(ok.err, /old-pg/);
     assert.match(
       ok.err,
-      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio docker compose -p restored .* up -d --force-recreate <\/dev\/null$/m,
+      /^\[restore\] {3}RELEASE_POSTGRES_VOLUME=restored_postgres RELEASE_MINIO_VOLUME=restored_minio STORAGE_S3_BUCKET=platform-attachments docker compose -p restored .* up -d --force-recreate <\/dev\/null$/m,
     );
     assert.match(ok.err, /exported in the shell .* change or unset them too/);
   });
@@ -4910,7 +5071,7 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       assert.deepEqual(
         wayBackLines(r),
         [
-          `[restore]   RELEASE_POSTGRES_VOLUME=old-pg RELEASE_MINIO_VOLUME=old-minio ${r.dc}${pinArgs} up -d --force-recreate </dev/null`,
+          `[restore]   ${values('old-pg', 'old-minio')}${r.dc}${pinArgs} up -d --force-recreate </dev/null`,
         ],
         r.err,
       );
@@ -5273,7 +5434,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       ...r,
       calls,
       log: calls.join('\n'),
-      dc: `docker compose -p platform-api --env-file ${envFile} -f ${compose} -f ${pinFile}`,
+      dc: `${values()}docker compose -p platform-api --env-file ${envFile} -f ${compose} -f ${pinFile}`,
       pinFile,
       path: env.PATH,
       files,
@@ -5359,7 +5520,7 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     assert.ok(!r.err.includes(temporary), r.err);
     assert.ok(withPins(r.calls.find((c) => MIGRATE_RUN.test(c))), r.log);
     // The installed images are read and compared after the check as without one: the pin file is still the way back.
-    assert.deepEqual(printedStarts(r.err), [`${r.dc} up -d`]);
+    assert.deepEqual(printedStarts(r.err), [`${r.dc} up -d`.replace(values(), '')]);
   });
 
   test('failing migrate: the pin file is unchanged, no copy, no leftover; the rollback names it', () => {
@@ -5519,7 +5680,7 @@ PATH="\${PATH#*:}" exec docker "$@"
       const r = pinned('v2', { extraEnv: env });
       assert.equal(r.code, 1, r.err);
       assert.equal(r.pins, OLD_PINS);
-      const [, command] = r.err.match(/then start it: (docker compose .*)$/m);
+      const [, command] = r.err.match(/then start it: (RELEASE_POSTGRES_VOLUME=.*)$/m);
       const again = (extraEnv) =>
         run('bash', ['-c', command], { PATH: r.path, STUB_DISTINCT_IDS: '1', ...extraEnv });
       assert.notEqual(again({ STUB_UP_RC: '1' }).code, 0);
@@ -5572,7 +5733,7 @@ PATH="\${PATH#*:}" exec docker "$@"
           assert.match(r.err, new RegExp(`pending in the target image: ${pending}\\b`));
           // After a failed start the last command is the one of the new release, with the pin file this run wrote.
           const [previous, ...more] = printedStarts(r.err);
-          assert.equal(previous, `${r.dc} up -d`);
+          assert.equal(previous, `${r.dc} up -d`.replace(values(), ''));
           assert.equal(more.length, failure === 'start' ? 1 : 0, r.err);
           for (const next of more) assert.match(next, /\.yml\.new-\S+ up -d --no-build$/);
           const start = r.err.indexOf(`${r.dc} up -d`);
@@ -5810,7 +5971,7 @@ PATH="\${PATH#*:}" exec docker "$@"
       test(`${name}: the pin file is a way back`, () => {
         const { step3, late, done } = threeRuns(pinText, env);
         assert.match(step3.err, /or first move :local back: docker tag /);
-        assert.deepEqual(printedStarts(late.err), [`${late.dc} up -d`]);
+        assert.deepEqual(printedStarts(late.err), [`${late.dc} up -d`.replace(values(), '')]);
         assert.match(done.err, /to roll the pins back: mv -f /);
         for (const r of [step3, late, done]) assert.doesNotMatch(r.err, /Do NOT start/);
       });
@@ -5887,7 +6048,7 @@ PATH="\${PATH#*:}" exec docker "$@"
       const same = pinned('v2', { extraBin: bin, extraEnv: { STUB_TWO_TAGS: '1' } });
       assert.equal(same.code, 1, same.err);
       assert.doesNotMatch(same.err, /already names the new images/);
-      assert.deepEqual(printedStarts(same.err), [`${same.dc} up -d`]);
+      assert.deepEqual(printedStarts(same.err), [`${same.dc} up -d`.replace(values(), '')]);
     });
   }
 

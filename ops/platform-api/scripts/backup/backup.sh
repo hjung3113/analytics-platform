@@ -118,6 +118,8 @@ trap 'exit 129' HUP
 trap cleanup EXIT
 bk_lock_acquire backup
 bk_require_mc_image
+# Under the lock of upgrade.sh: its printed commands name the data as it was when that run started.
+if [ "$BK_LOCK_HELD" -eq 0 ] && [ -n "${BK_PARENT_VALUES:-}" ]; then BK_HINT_VALUES="$BK_PARENT_VALUES"; else bk_read_hint_values; fi
 
 # 1. Data services up (no dependencies started), identity check.
 bk_log "project $PROJECT: starting postgres and minio if needed"

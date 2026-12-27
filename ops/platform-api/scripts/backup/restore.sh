@@ -48,7 +48,6 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 OPS_ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/lib.sh"
-BK_HINT_NO_VOLUMES=1 # LIVE_VOLUMES or TARGET_VOLUMES stand before the commands that need them
 
 BACKUP_DIR=''
 PROJECT=''
@@ -105,18 +104,17 @@ bk_require_compose
 PG_VOL="${PROJECT}_postgres"
 MINIO_VOL="${PROJECT}_minio"
 [ "$PG_VOL" != "$MINIO_VOL" ] || bk_die 'target volume names are identical'
-# The live volume names as compose resolves them (shell over env file, quotes, comments, defaults), read before this script
-# exports its own values. The resolved config holds secrets: it only goes through this pipe, and its errors are not shown.
-src_volumes="$(bk_dc config 2>/dev/null | awk '
-  /^[^ ]/ { top = $1 }
-  top == "volumes:" && /^  [^ ]/ { key = $1 }
-  top == "volumes:" && /^    name:/ { gsub(/["\047]/, "", $2); name[key] = $2 }
-  END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
-src_pg="${src_volumes%%|*}"
-src_minio="${src_volumes#*|}"
-{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose ($COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
-LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
-TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
+# The live names, read before this script exports its own values and puts its own override in the place of the one it got.
+LIVE_OVERRIDE="${BK_COMPOSE_OVERRIDE:-}"
+src_names="$(bk_data_names)" || src_names='- - -'
+read -r src_pg src_minio src_bucket <<<"$src_names"
+{ [ "$src_pg" != - ] && [ "$src_minio" != - ]; } || bk_die "could not read the volume names and the attachment bucket of the live stack from docker compose ($COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $(bk_dc_hint "$LIVE_OVERRIDE") config --quiet"
+LIVE_VALUES="$(bk_data_values "$src_pg" "$src_minio" "$src_bucket")"
+BK_HINT_VALUES="$(bk_data_values "$PG_VOL" "$MINIO_VOL" "$BUCKET")" # the target: the bucket the objects are restored into
+live_dc_hint() { # live_dc_hint <pin file or empty>: the command for the live stack
+  local BK_HINT_VALUES="$LIVE_VALUES"
+  bk_dc_hint "$LIVE_OVERRIDE" "$1"
+}
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
   [ "$src" != "$PG_VOL" ] && [ "$src" != "$MINIO_VOL" ] || bk_die "target volume '$src' is a source/live volume; choose another --project"
 done
@@ -196,11 +194,12 @@ fail_hint() {
       if [ -z "$PINS_UNREAD" ]; then bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
       else bk_log "WARNING: the pin file $PINS_FILE could not be read after the failed mv. Before you use it, make sure it has the content of $PINS_UNREAD (the copy from before this restore)."; fi
     fi
+    { [ "$LIVE_STOP_TRIED" -eq 0 ] && [ "$TARGET_STARTED" -eq 0 ]; } || bk_shell_note
     if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
       [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
       [ "$HAS_PINS" -eq 1 ] || bk_log "$LOCAL_IMAGES_NOTE"
       bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
-      bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$live_pins") up -d --force-recreate </dev/null"
+      bk_log "  $(live_dc_hint "$live_pins") up -d --force-recreate </dev/null"
     fi
     if [ "$TARGET_STARTED" -eq 1 ]; then
       bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
@@ -410,10 +409,11 @@ trap '' PIPE XFSZ
 set +e # the restore is done: every step below is tried, whatever happened to the one before
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
+bk_shell_note
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
-bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
+bk_log "  $BK_HINT_VALUES(put each of them on its own line in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate </dev/null"
+bk_log "  $(bk_dc_hint "$PINS_FILE") up -d --force-recreate </dev/null"
 [ "$HAS_PINS" -eq 0 ] || bk_log "The earlier pin file is kept: $PINS_PRE"
 if [ "$IS_LIVE" -eq 1 ]; then
   bk_log 'Way back to the old volumes: first stop this stack, then'
@@ -426,7 +426,7 @@ if [ "$IS_LIVE" -eq 1 ]; then
     bk_log "  move the pin file $PINS_FILE away. $LOCAL_IMAGES_NOTE"
   fi
   bk_log '  and start the old one:'
-  bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate </dev/null"
+  bk_log "  $(live_dc_hint "$back_pins") up -d --force-recreate </dev/null"
 fi
 # Exit 1 reports that this last line could not be written. It stands for the result above, whose lines are not checked one by
 # one. The cleanup and the lock release still run; the new pin file and the copy of the earlier one stay.
