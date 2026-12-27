@@ -41,8 +41,13 @@ export interface TriageFullOutput {
 // carries no triage_state or updated_at.
 export type TriageOutput = TriageFullOutput | VocSummaryEnvelope;
 
-export function isTriageFullOutput(output: TriageOutput): output is TriageFullOutput {
-  return 'updated_at' in output && typeof output.updated_at === 'string';
+export function isTriageFullOutput(output: unknown): output is TriageFullOutput {
+  return (
+    typeof output === 'object' &&
+    output !== null &&
+    'updated_at' in output &&
+    typeof output.updated_at === 'string'
+  );
 }
 
 // Snapshot type for the undo compensate path — captures the prior field values

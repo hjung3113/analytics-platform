@@ -2588,4 +2588,36 @@ describe('triage screen follows its own saved record and holds a running command
       expect(screen.queryByText(/VOC-102/)).toBeNull();
     },
   );
+
+  it.each(['postpone', 'undo'] as const)(
+    'C16 (%s). a numeric success answer triggers a detail re-read without a write error or retry',
+    async (mode) => {
+      let answeredWithNumber = false;
+      let detailReadsAfterAnswer = 0;
+      installTransport({
+        triage: () => list(v(AT_1)),
+        detail: () => {
+          if (answeredWithNumber) detailReadsAfterAnswer += 1;
+          return json(detailEnvelope(VOC_1, T0, v(AT_1)));
+        },
+        patch: (_id, body) => {
+          if (mode === 'undo' && body.postpone_review === true) return ans(AT_2, 'untriaged');
+          answeredWithNumber = true;
+          return json(42);
+        },
+      });
+      mountNav(HIGH);
+      await screen.findByText(`${T0} 본문`);
+
+      await act(async () => fireEvent.click(btn(/보류/)));
+      if (mode === 'undo') await undo();
+
+      await quiet();
+      expect(notices.filter((notice) => notice.tone === 'error')).toEqual([]);
+      await waitFor(() => expect(detailReadsAfterAnswer).toBeGreaterThan(0), fast);
+      expect(patchCalls.map(({ body }) => body.postpone_review)).toEqual(
+        mode === 'postpone' ? [true] : [true, false],
+      );
+    },
+  );
 });
