@@ -52,8 +52,7 @@ const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = []
 
 /** Says that the code of the dock did not load, above the screens that are drawn without it. */
 function DockFailure() {
-  const failed = useSyncExternalStore(tabDockModule.subscribe, () => tabDockModule.status().status === 'failed');
-  return failed && <ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody>;
+  return <ScreenPartBody module={tabDockModule} pending={null}>{() => null}</ScreenPartBody>;
 }
 
 function bindMainScrollReset(main: HTMLElement | null) {
@@ -293,7 +292,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
     <div className={review ? 'flex min-h-0 flex-1' : 'contents'}>
     <div data-shell-content className="flex min-w-0 flex-1 flex-col">
       {menuTabs.strip(split && halves.stacked, panes.inFront)}
-      {sides.length > 0 && !review && <ShellBoundary><DockFailure /></ShellBoundary>}
+      {panes.dockFailed && !review && <ShellBoundary><DockFailure /></ShellBoundary>}
       {/* The board window's area (893d2): a positioned box around main only, so a window is placed against main, not against its scrolling content, and never covers the rail, sidebar, or the chip row. It is `relative`, so every `absolute` element inside main (sr-only text, …) now has it as containing block: `contain: paint` clips what overflows it (as the root's clipping did before) without an `overflow` clip, which `contract-components` (PageFilterBar 접힘 요약) reads as a clipped ancestor of text. */}
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>

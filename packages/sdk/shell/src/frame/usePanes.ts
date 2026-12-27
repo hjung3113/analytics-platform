@@ -31,7 +31,8 @@ export function usePanes({ mainTab, arranged, onWork, gaveUp }: {
   else if (told && told.sheet.panes.length === ids.length + 1 && ids.every(id => told.sheet.panes.some(pane => pane.id === id))) next = { tab, kind: 'dock', dock: told };
   else if (ids.length === 1 && !told && (arranged.tab === tab || arranged.tab === null || gaveUp)) next = { tab, kind: 'pair', side: first };
   else if (gaveUp) next = { tab, kind: 'dock', dock: null };
-  const snapshot = useScreenModule(next?.kind === 'dock' || (next === null && ids.length > 1) ? tabDockModule : undefined);
+  const needsDock = next?.kind === 'dock' || (next === null && ids.length > 1);
+  const snapshot = useScreenModule(needsDock ? tabDockModule : undefined);
   const part = snapshot.status === 'ready' ? snapshot.value : null;
 
   const [front, setFront] = useState<{ tab: string | null; places: PanePlaces } | null>(null);
@@ -82,5 +83,7 @@ export function usePanes({ mainTab, arranged, onWork, gaveUp }: {
     /** Of the card of a pane that the dock places. */
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',
+    /** This tab needs the dock, and its code did not load. */
+    dockFailed: needsDock && snapshot.status === 'failed',
   };
 }
