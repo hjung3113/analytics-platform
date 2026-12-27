@@ -140,7 +140,8 @@ test('the new-row band shows above the bottom chips', async ({ page }, testInfo)
   }
 });
 
-for (const [item, name] of [['왼쪽으로 접기', 'left'], ['위로 접기', 'top'], ['오른쪽으로 접기', 'right'], ['아래로 접기', 'bottom']] as const) {
+// The accent lies on the side of the dock.
+for (const [item, name, accent] of [['왼쪽으로 접기', 'left', '-2px 0px'], ['위로 접기', 'top', '0px -2px'], ['오른쪽으로 접기', 'right', '2px 0px'], ['아래로 접기', 'bottom', '0px 2px']] as const) {
   test(`on the ${name} edge the focus outline stays inside the chip and an open peek shows on it under the pointer`, async ({ page }, testInfo) => {
     const look = (id: string) => chip(page, id).evaluate(element => {
       const style = getComputedStyle(element);
@@ -173,7 +174,24 @@ for (const [item, name] of [['왼쪽으로 접기', 'left'], ['위로 접기', '
     const opened = await look('alarms');
     await evidence(page, testInfo, `edges-open-hovered-${name}`);
     expect(opened.background, name).not.toBe(hovered.background);
-    expect(opened.shadow).toContain('inset');
+    expect(opened.shadow).toContain(`${accent} 0px 0px inset`);
     await page.keyboard.press('Escape');
+  });
+}
+
+for (const [item, name] of [['위로 접기', 'top'], ['아래로 접기', 'bottom']] as const) {
+  test(`larger text keeps the ${name} chip and its focus outline inside the 36px row`, async ({ page }, testInfo) => {
+    await open(page);
+    await collapse(page, '설비별 알람', item);
+    await expect(chip(page, 'alarms')).toBeFocused();
+    for (const size of ['16px', '20px']) {
+      await page.evaluate(value => { document.documentElement.style.fontSize = value; }, size);
+      const row = (await settledBox(page.locator(`[data-workspace-edge="${name}"]`)))!;
+      const box = (await settledBox(chip(page, 'alarms')))!;
+      await evidence(page, testInfo, `edges-text-${size}-${name}`);
+      expect(row.height).toBe(36);
+      expect(box.y).toBeGreaterThanOrEqual(row.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(row.y + row.height);
+    }
   });
 }

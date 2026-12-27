@@ -8,6 +8,11 @@
   scrollbar-width: none;
 }
 
+/* A chip grows with the root font size and the row does not: a taller chip would lose its outline to the scroll clip. */
+[data-workspace-edge="top"] > [data-workspace-edge-panel], [data-workspace-edge="bottom"] > [data-workspace-edge-panel] {
+  max-height: 100%;
+}
+
 /* Match dock tabs' inset focus outline so neither the scrolling row nor the page beside a rail can clip it. */
 [data-workspace-edge] > [data-workspace-edge-panel]:focus-visible {
   outline: 2px solid rgb(var(--focus-ring));
