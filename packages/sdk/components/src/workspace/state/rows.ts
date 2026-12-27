@@ -58,6 +58,16 @@ export function sharedDeclaration(node: FreeNode, declarations: readonly SharedR
   return ids.length ? declarations.find(({ panels }) => ids.every((id) => panels.includes(id))) : undefined;
 }
 
+/** The shared row of `node`, also with panels that the menu splits into it. Those are no members, but the row keeps its remembered height. */
+function sharedWithSplits(node: FreeNode, spec: WorkspaceSpec): SharedRow | undefined {
+  const members = rowMemberIds(node);
+  return spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every((id) => {
+    if (panels.includes(id)) return true;
+    const split = spec.panelSplits?.[id];
+    return split && 'before' in split && panels.includes(split.before);
+  }));
+}
+
 export function clampRow(px: number, node: FreeNode, ctx: Ctx): number {
   return keepRowPx(Math.min(px, ctx.viewport?.visible ?? Infinity), node, ctx.spec);
 }
@@ -162,12 +172,7 @@ export function automaticRows(state: WorkspaceState, spec: WorkspaceSpec): boole
   if (!first || rest.length || first.px !== undefined || rowPreferred(first.node, spec) !== undefined) return false;
   if (!companion) return true;
   if (companion.px !== undefined) return false;
-  const members = rowMemberIds(companion.node);
-  const shared = spec.sharedRows?.find(({ panels }) => members.length > 0 && members.every((id) => {
-    if (panels.includes(id)) return true;
-    const split = spec.panelSplits?.[id];
-    return split && 'before' in split && panels.includes(split.before);
-  }));
+  const shared = sharedWithSplits(companion.node, spec);
   if (shared) return state.sharedRows?.[shared.id]?.height === undefined;
   const [id, ...others] = rowMemberIds(companion.node);
   return id !== undefined && others.length === 0 && (spec.below?.includes(id) ?? false);
@@ -295,23 +300,21 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
 /**
  * Gives rows their heights and answers preferences. With `waiting`, unsized rows can still take their preset share;
  * new rows take a height immediately, even when they have no fit height.
- * `arranged` has the same rows with the panels that are still to be split into them: the preset is compared with that one.
  * An `entry` still being staged takes its heights afterwards, and a `stored` state read without an area is answered at its opening (`opened`).
  */
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', waiting = false, arranged = state.layout }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean); arranged?: Layout } = {},
+  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean) } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
-  const final = arranged === layout ? state : { ...state, layout: arranged };
-  const automatic = automaticRows(final, spec);
+  const automatic = automaticRows(state, spec);
   const waitsForShare = typeof waiting === 'function' ? waiting : () => waiting;
-  const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(final, spec) : undefined);
+  const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(state, spec) : undefined);
   const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = weights && fit !== undefined ? weights.map(weight => roundProduct(extent, weight, sumWeights(weights))) : [];
   const unmeasured = viewport === null && fit === undefined;
@@ -320,7 +323,8 @@ export function allocateStackRows(
   const answersOf = new Map<string, number>();
   const rows = layout.rows.map((row, index) => {
     const shared = sharedDeclaration(row.node, spec.sharedRows)?.id;
-    const sharedHeight = shared === undefined ? undefined : state.sharedRows?.[shared]?.height;
+    const holder = sharedWithSplits(row.node, spec);
+    const sharedHeight = holder && panelOrder(row.node).some(id => holder.panels.includes(id)) ? state.sharedRows?.[holder.id]?.height : undefined;
     const asked = rowPreferred(row.node, spec);
     let height = row.px;
     if (height === undefined) {

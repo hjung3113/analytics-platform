@@ -1090,6 +1090,32 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX11:
     expect(rowsIn(measured.state.layout).map(({ px }) => px)).toEqual([302, 540, 420]);
   });
 
+  it.each<[string, Area]>([['measured', 900], ['narrow, then widened', null]])('a panel split into the only automatic row brings its preferred height, %s', (_name, at) => {
+    const d: Declared = { steps, shown: {}, prefs: {}, minimum: 200, revision: 0 };
+    const only: WorkspaceSpec = { ...specOf(d), presets: [{ id: 'base', layout: upper }] };
+    const viewportOf = (visible: Area) => ctxOf(d, visible).viewport;
+    const opening = openScope({ spec: only, viewport: viewportOf(at) }, null);
+    expect(rowsIn(opening.state.layout).map(({ px }) => px)).toEqual([undefined]);
+    const spec: WorkspaceSpec = {
+      ...only, panelIds: [...only.panelIds, 'extra'], panelSplits: { extra: { before: 'main', share: 500_000 } },
+      preferredHeights: new Map([['extra', 700]]), rowPreferred: node => rowsIn({ mode: 'stack', rows: [{ node: node as never }] })[0]?.panels.includes('extra') ? 700 : undefined,
+    };
+    const declared = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: only.rowMinimum }, { spec, viewport: viewportOf(at) });
+    const settled = settleWaitingRows(declared, { spec, viewport: { visible: 900, fitBaseline: 860, oneRow: 300 } });
+    expect(rowsIn(settled.state.layout).map(({ px }) => px)).toEqual([700]);
+    expect(settled.state.preferredSeen).toEqual({ extra: 700 });
+  });
+
+  it.each<Area>([null, 600])('a panel split into a waiting row brings its preferred height, declared at %s', (at) => {
+    const d: Declared = { steps, shown: { third: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const opening = openScope(ctxOf(d, null), record([[upper, 302], [group('third'), undefined]], { preferredSeen: { main: 302 } }));
+    const joined: Declared = { ...d, shown: { third: true, extra: true }, prefs: { main: 302, extra: 700 } };
+    const spec: WorkspaceSpec = { ...specOf(joined), panelSplits: { extra: { before: 'third', share: 500_000 } } };
+    const declared = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: specOf(d).rowMinimum }, { spec, viewport: ctxOf(d, at).viewport });
+    const settled = settleWaitingRows(declared, { spec, viewport: { visible: 600, fitBaseline: 860, oneRow: 300 } });
+    expect(rowsIn(settled.state.layout).map(({ px }) => px)).toEqual([302, 700]);
+  });
+
   it.runIf(steps)('a height that only a past minimum gave does not come back after a tab choice and another step', () => {
     const at = (minimum: number, detail: boolean): Step => ({ declare: { shown: { detail, low: true }, minimum } });
     const start: Start = { shown: { detail: true, low: true }, minimum: 200, record: record([[upper, 400], [group('detail'), 300], [group('low'), 320]]), area: 900 };
