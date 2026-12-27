@@ -153,7 +153,7 @@ describe('DetailDrawer hidden tabpanel focus recovery (#4819)', () => {
     act(() => {
       tabpanelB.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: null }));
     });
-    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 
     const tabA = within(dialog).getByRole('tab', { name: '속성', selected: true });
     expect(document.activeElement).toBe(tabA);

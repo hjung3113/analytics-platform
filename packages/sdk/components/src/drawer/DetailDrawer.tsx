@@ -7,7 +7,7 @@ import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from '@ap/kernel/host';
-import { Button, canHoldFocus, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useFocusFrame, useSurfacePaused, cn } from '@ap/ui';
+import { Button, canHoldFocus, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, focusFrameOwnsFocus, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useFocusFrame, useSurfacePaused, cn } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
@@ -149,9 +149,6 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const concealedRef = useRef(concealed);
   useInsertionEffect(() => { concealedRef.current = concealed; });
   const id = useId();
-  // Focus inside a portaled dialog opened by this drawer (e.g. discard confirm) is outside `panel.current` in the DOM
-  // yet still belongs to this drawer's React tree, so closing through it still returns focus to the opener.
-  const inPortal = useRef(false);
   const focusFrame = useFocusFrame<HTMLDivElement>({
     name: concealed ? t('loading') : { labelledBy: `${id}-t` },
     role: 'dialog',
@@ -251,10 +248,9 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
         host.dispatchEvent(new CustomEvent('platform:detail-offer-focus-return', { detail: destination }));
       }
       if (autoClosed.current && listFocusRef) return;
-      const inside = panel.current?.contains(document.activeElement) ?? false;
       // A panel that never took focus must not treat the untouched body as its own.
-      // `inPortal` follows React's tree, so a dialog the panel opened (portaled to body, e.g. a discard confirm) counts: closing through it still returns focus.
-      const restore = inside || inPortal.current || (claim && (document.activeElement === document.body || explicitReturn));
+      // The frame follows React's tree, so a dialog the panel opened (portaled to body, e.g. a discard confirm) counts: closing through it still returns focus.
+      const restore = focusFrameOwnsFocus(panel.current) || (claim && (document.activeElement === document.body || explicitReturn));
       if (!restore) return;
       const restoreIfUnclaimed = () => {
         const unclaimed = document.activeElement === document.body || document.activeElement === null;
@@ -298,15 +294,6 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
   const displayId = recordId === undefined ? undefined : shortId(recordId);
   const fullId = displayId !== recordId ? recordId : undefined;
   return <HeldScrollContext.Provider value={owner}><div {...focusFrame} ref={panelRef} aria-modal="false" aria-description={concealed ? undefined : fullId} aria-busy={concealed || undefined}
-    onFocusCapture={e => {
-      inPortal.current = !panel.current?.contains(e.target as Node);
-      focusFrame.onFocusCapture(e);
-    }}
-    onBlurCapture={e => {
-      const to = e.relatedTarget as Node | null;
-      if (to ? !panel.current?.contains(to) : canHoldFocus(e.target as HTMLElement)) inPortal.current = false;
-      focusFrame.onBlurCapture(e);
-    }}
     onKeyDown={onKeyDown}
     className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail group/detail-drawer', !pausedNow && !entryRetired && 'detail-drawer-enter', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
     {owner && <HeldRegionGeometry key={`${typeof identity}:${identity}`} owner={owner} holding={concealed} paused={pausedNow} />}

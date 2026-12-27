@@ -1,471 +1,255 @@
-import { useCallback, useInsertionEffect, useLayoutEffect, useRef, type FocusEvent as ReactFocusEvent, type FocusEventHandler, type RefCallback } from 'react';
+import { useCallback, useInsertionEffect, useLayoutEffect, useRef, type FocusEvent as ReactFocusEvent, type RefCallback } from 'react';
 
-/** Whether an element can hold focus now: attached, not the body, and not hidden, inert or disabled. */
+/** Whether an element is eligible for focus: attached, not the body, and not under `hidden`, `inert`, `aria-hidden` or `:disabled`. CSS and a missing `tabindex` are not checked. */
 export function canHoldFocus(element: HTMLElement | null | undefined): element is HTMLElement {
   return !!element?.isConnected
     && element !== element.ownerDocument.body
     && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
 }
 
-export type FocusFrameRole = 'region' | 'group' | 'tabpanel' | 'dialog';
-
 export interface FocusFrameOptions {
-  /** Required: the frame can receive focus. */
+  /** Required: the frame can receive focus. Fixed text, or an element that stays: never the content the frame may lose. */
   name: string | { labelledBy: string };
   /** Default 'region'. */
-  role?: FocusFrameRole;
+  role?: 'region' | 'group' | 'tabpanel' | 'dialog';
   /** Read when the control has gone. Default: the frame itself. */
   target?: () => HTMLElement | null | undefined;
   /** The frame's content is concealed for now. A loss waits until this ends. */
   suspended?: boolean;
 }
 
-export interface FocusFrameProps<T extends HTMLElement> {
-  ref: RefCallback<T>;
-  role: FocusFrameRole;
-  tabIndex: -1;
-  'aria-label': string | undefined;
-  'aria-labelledby': string | undefined;
-  onFocusCapture: FocusEventHandler<T>;
-  onBlurCapture: FocusEventHandler<T>;
+interface Frame {
+  element: HTMLElement | null;
+  options: FocusFrameOptions;
 }
 
-interface FrameEntry {
-  element: HTMLElement;
-  target: () => HTMLElement | null | undefined;
-  suspended: boolean;
-}
-
-type ClaimMode = 'held' | 'held-off' | 'overlay' | 'leaving' | 'returning';
-
+/** The control that had focus last, inside at least one frame. */
 interface Claim {
-  id: number;
-  mode: ClaimMode;
   control: HTMLElement;
-  /** Registered frames containing the control (or owning its portal), inner to outer. */
-  chain: FrameEntry[];
-  opener: HTMLElement | null;
-  destination: HTMLElement | null;
-  pointerOutside: boolean;
+  /** Frames around the control, inner to outer; the owners of its portal come after those around it in the document. */
+  chain: Frame[];
+  /** Its blur named a destination. Focus on `BODY` after that means the destination went away. */
+  moving?: boolean;
+  /** A press landed outside every frame of the chain. Focus on `BODY` after that is where the person put it. */
+  left?: boolean;
+  /** Seen behind `inert` or a suspended frame: held rather than lost (unlike `[hidden]` alone, e.g. an inactive tab), so it takes focus back when usable again. */
+  held?: boolean;
 }
 
-class DocumentFocusTracker {
-  private readonly frames = new Map<HTMLElement, FrameEntry>();
+/**
+ * One rule per document. Any sign of a loss only schedules `check`, and `check` reads the page: nothing is decided inside an event.
+ */
+class FocusTracker {
+  private readonly frames = new Map<Element, Frame>();
   private claim: Claim | null = null;
-  private watching = false;
-  private observer: MutationObserver | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
-  private lastFocusNativeEvent: Event | null = null;
-  private lastBlurNativeEvent: Event | null = null;
-  private claimId = 0;
+  private watched: Node[] = [];
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private readonly observer = new MutationObserver(() => {
+    const control = this.claim?.control;
+    if (!control) return;
+    this.watch();
+    if (!control.isConnected || this.doc.activeElement !== control) this.schedule();
+  });
 
   constructor(private readonly doc: Document) {}
 
-  register(entry: FrameEntry) {
-    this.frames.set(entry.element, entry);
+  register(element: HTMLElement, frame: Frame) {
+    if (this.frames.size === 0) this.listen('addEventListener');
+    this.frames.set(element, frame);
+    // `autoFocus`, or a ref attached again: focus came before the frame.
+    const active = this.doc.activeElement;
+    if (active && active !== this.doc.body && element.contains(active)) this.land(active as HTMLElement);
+    else if (this.claim?.chain.includes(frame)) { this.watch(); this.schedule(); }
   }
 
-  unregister(entry: FrameEntry) {
-    this.frames.delete(entry.element);
-    if (!this.claim) return;
-    if (!this.claim.chain.some(frame => this.frames.has(frame.element))) {
-      this.stop();
-    }
-  }
-
-  onReactFocusCapture(entry: FrameEntry, event: ReactFocusEvent) {
-    const target = event.target;
-    if (!(target instanceof HTMLElement)) return;
-
-    if (event.nativeEvent === this.lastFocusNativeEvent && this.claim && this.claim.control === target) {
-      if (!this.claim.chain.includes(entry)) this.claim.chain.unshift(entry);
-      const innermost = this.claim.chain[0];
-      const inOverlay = innermost ? !innermost.element.contains(target) : true;
-      this.claim.mode = inOverlay ? 'overlay' : 'held';
-      if (!inOverlay) this.claim.opener = null;
-      this.syncObserver();
-      return;
-    }
-
-    this.lastFocusNativeEvent = event.nativeEvent;
-    this.clearTimer();
-
-    const inOverlay = !entry.element.contains(target);
-    let opener: HTMLElement | null = null;
-    if (inOverlay) {
-      if (this.claim?.mode === 'overlay') opener = this.claim.opener;
-      else if (this.claim && this.claim.control !== target) opener = this.claim.control;
-    }
-
-    this.claimId += 1;
-    this.claim = {
-      id: this.claimId,
-      mode: inOverlay ? 'overlay' : 'held',
-      control: target,
-      chain: [entry],
-      opener,
-      destination: null,
-      pointerOutside: false,
-    };
-    this.startWatching();
-    this.syncObserver();
-  }
-
-  onReactBlurCapture(event: ReactFocusEvent) {
-    if (event.nativeEvent === this.lastBlurNativeEvent) return;
-    this.lastBlurNativeEvent = event.nativeEvent;
-    const claim = this.claim;
-    if (!claim || event.target !== claim.control) return;
-
-    const rel = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
-    if (canHoldFocus(rel)) {
-      this.enterLeaving(rel);
-      return;
-    }
-    // React disables its own dispatch during DOM mutations. A React-reported blur with no
-    // destination while the control can still hold focus means blur() or user exit (C14a).
-    if (canHoldFocus(claim.control)) {
-      this.stop();
-    } else {
-      this.enterHeldOff(claim);
-    }
-  }
-
-  onFrameResumed(entry: FrameEntry) {
-    const claim = this.claim;
-    if (!claim || !claim.chain.includes(entry)) return;
-    if (this.isAnySuspended(claim.chain)) return;
-    if (!this.isBodyFocus()) return;
-    if (claim.pointerOutside) {
-      this.stop();
-      return;
-    }
-    if (canHoldFocus(claim.control)) {
-      claim.control.focus({ preventScroll: true });
-      if (this.doc.activeElement === claim.control) {
-        claim.mode = 'held';
-        return;
-      }
-    }
-    this.recover();
-  }
-
-  private startWatching() {
-    if (this.watching) return;
-    this.watching = true;
-    this.observer = new MutationObserver(this.onMutation);
-    this.doc.addEventListener('blur', this.onNativeBlur, true);
-    this.doc.addEventListener('focusin', this.onFocusIn, false);
-    this.doc.addEventListener('pointerdown', this.onPointerDown, true);
-    this.doc.addEventListener('pointerup', this.onPointerUp, true);
-    this.doc.addEventListener('pointercancel', this.onPointerUp, true);
-  }
-
-  /** Single teardown path: removes all listeners, the observer and any pending timer. */
-  private stop() {
-    this.claim = null;
-    this.claimId += 1;
-    this.clearTimer();
-    if (!this.watching) return;
-    this.watching = false;
-    this.observer?.disconnect();
-    this.observer = null;
-    this.doc.removeEventListener('blur', this.onNativeBlur, true);
-    this.doc.removeEventListener('focusin', this.onFocusIn, false);
-    this.doc.removeEventListener('pointerdown', this.onPointerDown, true);
-    this.doc.removeEventListener('pointerup', this.onPointerUp, true);
-    this.doc.removeEventListener('pointercancel', this.onPointerUp, true);
-  }
-
-  private clearTimer() {
-    if (this.timer !== null) {
-      clearTimeout(this.timer);
-      this.timer = null;
-    }
-  }
-
-  private scheduleTimer(callback: () => void) {
-    this.clearTimer();
-    this.timer = setTimeout(() => {
-      this.timer = null;
-      callback();
-    }, 0);
-  }
-
-  private syncObserver() {
-    if (!this.observer || !this.claim) return;
+  unregister(element: HTMLElement) {
+    this.frames.delete(element);
+    if (this.frames.size > 0) return;
+    this.listen('removeEventListener');
+    clearTimeout(this.timer);
+    this.timer = undefined;
     this.observer.disconnect();
-    const parents = new Set<Node>();
-    const collect = (node: HTMLElement | null) => {
-      for (let parent = node?.parentNode ?? null; parent && parent !== this.doc; parent = parent.parentNode) {
-        parents.add(parent);
-      }
-    };
-    collect(this.claim.control);
-    collect(this.claim.opener);
-    collect(this.claim.destination);
-    for (const parent of parents) {
-      this.observer.observe(parent, { childList: true });
+    this.watched = [];
+    // A new ref callback detaches and attaches in one commit, which may also be the one that takes the control.
+    queueMicrotask(() => { if (this.frames.size === 0) this.claim = null; });
+  }
+
+  /** React's path shows the frames that own a portal, which the document does not. Capture runs outer to inner. */
+  adopt(frame: Frame, control: HTMLElement) {
+    if (this.claim?.control !== control) this.claim = { control, chain: [] };
+    const { chain } = this.claim;
+    if (!chain.includes(frame)) chain.splice(chain.filter(({ element }) => element?.contains(control)).length, 0, frame);
+    this.watch();
+  }
+
+  resume(frame: Frame) {
+    if (!this.claim?.chain.includes(frame)) return;
+    this.claim.held = true;
+    this.schedule();
+  }
+
+  /**
+   * Behind `inert` or a suspended frame means held rather than lost, so focus returns to the control once the hold ends.
+   * Recorded at the sign too because a short hold (e.g. a fast re-read) can end before `check` runs.
+   */
+  private isHeld(claim: Claim) {
+    const behind = (claim.control.isConnected && claim.control.closest('[inert]') !== null)
+      || claim.chain.some(({ element, options }) => element !== null && options.suspended === true);
+    if (behind) claim.held = true;
+    return behind;
+  }
+
+  owns(element: HTMLElement) {
+    return !!this.claim && !this.claim.left && this.claim.chain.some(frame => frame.element === element);
+  }
+
+  /** Focus is on `control`: start or keep its claim, or end the former one when no frame holds it. */
+  private land(control: HTMLElement) {
+    const around: Frame[] = [];
+    for (let node: Element | null = control; node; node = node.parentElement) {
+      const frame = this.frames.get(node);
+      if (frame) around.push(frame);
     }
+    const owners = this.claim?.control === control ? this.claim.chain.filter(frame => !around.includes(frame)) : [];
+    const chain = [...around, ...owners];
+    this.claim = chain.length > 0 ? { control, chain } : null;
+    this.watch();
   }
 
-  private isBodyFocus(): boolean {
-    return this.doc.activeElement === this.doc.body || this.doc.activeElement === null;
+  /**
+   * Each new sign restarts the wait: Chrome dispatches `blur` during commit before a closing overlay schedules its return timer,
+   * so waiting from the last sign lets the overlay go first.
+   * Waiting two timer tasks instead of one also lets a passive `useEffect` that focuses only from `BODY` finish first in a busy commit.
+   */
+  private schedule() {
+    if (this.claim) this.isHeld(this.claim);
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => { this.timer = setTimeout(this.check, 0); }, 0);
   }
 
-  private isAnySuspended(chain: FrameEntry[]): boolean {
-    return chain.some(frame => this.frames.has(frame.element) && frame.suspended);
-  }
-
-  private hasUsableFrame(chain: FrameEntry[]): boolean {
-    return chain.some(frame => this.frames.has(frame.element) && canHoldFocus(frame.element));
-  }
-
-  private enterHeldOff(claim: Claim) {
-    if (claim.pointerOutside) {
-      this.stop();
-      return;
-    }
-    const alreadyHeldOff = claim.mode === 'held-off';
-    claim.mode = 'held-off';
-    if (alreadyHeldOff || !claim.control.closest('[hidden]')) return;
-    const id = claim.id;
-    queueMicrotask(() => {
-      const current = this.claim;
-      if (!current || current.id !== id || current.mode !== 'held-off') return;
-      if (!current.control.isConnected || !current.control.closest('[hidden]')) return;
-      if (!this.isBodyFocus() || current.pointerOutside) {
-        this.stop();
-        return;
-      }
-      if (this.isAnySuspended(current.chain) || !this.hasUsableFrame(current.chain)) return;
-      this.recover();
-    });
-  }
-
-  private enterLeaving(destination: HTMLElement) {
-    const claim = this.claim;
+  private readonly check = () => {
+    this.timer = undefined;
+    const { claim, doc } = this;
     if (!claim) return;
-    claim.mode = 'leaving';
-    claim.destination = destination;
-    this.syncObserver();
-    this.scheduleTimer(() => {
-      if (this.claim?.mode === 'leaving' && this.isBodyFocus()) {
-        this.stop();
-      }
-    });
-  }
-
-  private enterReturning() {
-    const claim = this.claim;
-    if (!claim) return;
-    claim.mode = 'returning';
-    this.scheduleTimer(() => {
-      const current = this.claim;
-      if (!current || current.mode !== 'returning') return;
-      if (!this.isBodyFocus() || current.pointerOutside) {
-        this.stop();
-        return;
-      }
-      // If the opener survived, the overlay owns returning focus to it.
-      if (canHoldFocus(current.opener)) {
-        this.stop();
-        return;
-      }
-      if (this.isAnySuspended(current.chain)) return;
-      this.recover();
-    });
-  }
-
-  private recover() {
-    const claim = this.claim;
-    if (!claim) return;
-    if (!this.isBodyFocus() || claim.pointerOutside) {
-      this.stop();
-      return;
+    const active = doc.activeElement;
+    // An iframe takes focus without a `focusin` here.
+    if (active && active !== doc.body) { this.land(active as HTMLElement); return; }
+    const { control, chain, moving, left, held } = claim;
+    if (left) { this.end(); return; }
+    if (this.isHeld(claim)) return;
+    const shown = control.isConnected && !control.closest('[hidden]') && (typeof control.checkVisibility !== 'function' || control.checkVisibility());
+    if (shown && !moving) {
+      // Disabled: wait until it goes. Usable: somebody put focus on `BODY`, unless the frame was holding it.
+      if (!canHoldFocus(control)) return;
+      if (!held) { this.end(); return; }
+      if (this.take(control)) return;
     }
-    const lost = claim.control;
-    for (const frame of claim.chain) {
-      if (!this.frames.has(frame.element) || !canHoldFocus(frame.element)) continue;
-      const named = frame.target();
-      if (canHoldFocus(named) && named !== lost) {
-        named.focus({ preventScroll: true });
-        if (this.doc.activeElement === named) return;
-      }
-      frame.element.focus({ preventScroll: true });
-      if (this.doc.activeElement === frame.element) return;
+    for (const { element, options } of chain) {
+      if (canHoldFocus(element) && (this.take(options.target?.()) || this.take(element))) return;
     }
-    this.stop();
-  }
-
-  private readonly onNativeBlur = (event: FocusEvent) => {
-    const claim = this.claim;
-    if (!claim || event.target !== claim.control) return;
-    const rel = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
-    if (canHoldFocus(rel)) {
-      this.enterLeaving(rel);
-      return;
-    }
-    if (!canHoldFocus(claim.control)) {
-      this.enterHeldOff(claim);
-      return;
-    }
-    const id = claim.id;
-    queueMicrotask(() => {
-      const current = this.claim;
-      if (!current || current.id !== id || (current.mode !== 'held' && current.mode !== 'overlay')) return;
-      if (current.control.isConnected && canHoldFocus(current.control) && this.doc.activeElement !== current.control) {
-        this.stop();
-      }
-    });
   };
 
-  private readonly onFocusIn = (event: FocusEvent) => {
+  /** Whether focus is off `BODY` after the attempt, on `element` or wherever its focus handler sent it. */
+  private take(element: HTMLElement | null | undefined) {
+    if (canHoldFocus(element) && element.ownerDocument === this.doc) element.focus({ preventScroll: true });
+    return this.doc.activeElement !== null && this.doc.activeElement !== this.doc.body;
+  }
+
+  private end() {
+    this.claim = null;
+    this.watch();
+  }
+
+  /** The control can only leave the page when it or an ancestor is taken from its parent. */
+  private watch() {
+    const parents: Node[] = [];
+    for (let node = this.claim?.control.parentNode; node; node = node.parentNode) parents.push(node);
+    if (parents.length === this.watched.length && parents.every((node, index) => node === this.watched[index])) return;
+    this.watched = parents;
+    this.observer.disconnect();
+    for (const node of parents) this.observer.observe(node, { childList: true });
+  }
+
+  private listen(method: 'addEventListener' | 'removeEventListener') {
+    // Capture on the document: nobody below can stop these, and they run before React's own listeners.
+    this.doc[method]('focusin', this.onFocusIn, true);
+    this.doc[method]('blur', this.onBlur, true);
+    this.doc[method]('pointerdown', this.onPointerDown, true);
+  }
+
+  private readonly onFocusIn = (event: Event) => { this.land(event.target as HTMLElement); };
+
+  private readonly onBlur = (event: Event) => {
+    if (!this.claim || event.target !== this.claim.control) return;
+    this.claim.moving = (event as FocusEvent).relatedTarget !== null;
+    this.schedule();
+  };
+
+  private readonly onPointerDown = (event: Event) => {
     if (!this.claim) return;
-    if (event.target === this.claim.control) return;
-    // Focus landed outside every frame (including foreign portals): release in the same event (C10).
-    this.stop();
-  };
-
-  private readonly onPointerDown = (event: PointerEvent) => {
-    const claim = this.claim;
-    if (!claim) return;
-    if (claim.mode === 'held-off' || claim.mode === 'returning') {
-      this.stop();
-      return;
-    }
-    if (event.target instanceof Node && !claim.control.contains(event.target)) {
-      claim.pointerOutside = true;
-    }
-  };
-
-  private readonly onPointerUp = () => {
-    if (this.claim) this.claim.pointerOutside = false;
-  };
-
-  private readonly onMutation = () => {
-    const claim = this.claim;
-    if (!claim) return;
-
-    if (claim.mode === 'leaving') {
-      if (canHoldFocus(claim.destination)) return;
-      this.clearTimer();
-      claim.destination = null;
-      claim.mode = claim.opener !== null ? 'overlay' : 'held';
-      if (!this.isBodyFocus()) return;
-      if (claim.pointerOutside) {
-        this.stop();
-        return;
-      }
-      if (claim.opener !== null && !claim.control.isConnected) {
-        this.enterReturning();
-        return;
-      }
-      if (this.isAnySuspended(claim.chain)) return;
-      this.recover();
-      return;
-    }
-
-    if (claim.mode === 'overlay') {
-      if (claim.control.isConnected) {
-        this.syncObserver();
-        return;
-      }
-      if (!this.isBodyFocus() || claim.pointerOutside) {
-        this.stop();
-        return;
-      }
-      this.enterReturning();
-      return;
-    }
-
-    if (claim.mode === 'held' || claim.mode === 'held-off') {
-      if (claim.control.isConnected) {
-        this.syncObserver();
-        return;
-      }
-      if (!this.isBodyFocus() || claim.pointerOutside) {
-        this.stop();
-        return;
-      }
-      if (this.isAnySuspended(claim.chain)) return;
-      this.recover();
-    }
+    const target = event.target as Node;
+    this.claim.left = !this.claim.control.contains(target)
+      && !this.claim.chain.some(({ element }) => element?.contains(target));
+    this.schedule();
   };
 }
 
-const trackers = new WeakMap<Document, DocumentFocusTracker>();
+const trackers = new WeakMap<Document, FocusTracker>();
 
-function getTracker(doc: Document): DocumentFocusTracker {
+function trackerOf(doc: Document): FocusTracker {
   let tracker = trackers.get(doc);
-  if (!tracker) {
-    tracker = new DocumentFocusTracker(doc);
-    trackers.set(doc, tracker);
-  }
+  if (!tracker) trackers.set(doc, tracker = new FocusTracker(doc));
   return tracker;
+}
+
+/** Whether focus is, or was until it was lost, inside this frame or a portal it owns. For a frame that returns focus when it closes. */
+export function focusFrameOwnsFocus(frame: HTMLElement | null): boolean {
+  return !!frame && trackerOf(frame.ownerDocument).owns(frame);
 }
 
 /**
  * Declares an element that stays on screen as the owner of focus that would otherwise fall to `BODY`
- * when a focused descendant leaves the document or is hidden (06 §26).
+ * when a focused descendant leaves the document or is no longer shown (06 §26). Spread the result on that element.
+ *
+ * The frame acts two tasks after the loss, and only if focus is still on `BODY`: a layout effect, a focus handler or a closing overlay goes first.
+ * A disabled control that stays in place is not lost until it leaves. One document per frame: a portal into another document is not followed.
  */
-export function useFocusFrame<T extends HTMLElement>(options: FocusFrameOptions): FocusFrameProps<T> {
-  const optionsRef = useRef(options);
-  const entryRef = useRef<FrameEntry | null>(null);
-  const prevSuspended = useRef(options.suspended === true);
+export function useFocusFrame<T extends HTMLElement>(options: FocusFrameOptions) {
+  const frame = useRef<Frame>({ element: null, options });
+  useInsertionEffect(() => { frame.current.options = options; });
 
-  useInsertionEffect(() => {
-    optionsRef.current = options;
-    if (entryRef.current) {
-      entryRef.current.suspended = options.suspended === true;
-    }
-  });
-
+  const suspended = options.suspended === true;
   useLayoutEffect(() => {
-    const now = options.suspended === true;
-    const was = prevSuspended.current;
-    prevSuspended.current = now;
-    if (was && !now && entryRef.current) {
-      getTracker(entryRef.current.element.ownerDocument).onFrameResumed(entryRef.current);
-    }
-  }, [options.suspended]);
+    if (!suspended) return undefined;
+    const held = frame.current;
+    return () => { if (held.element) trackerOf(held.element.ownerDocument).resume(held); };
+  }, [suspended]);
 
-  const ref = useCallback<RefCallback<T>>(node => {
-    if (!node) return;
-    const tracker = getTracker(node.ownerDocument);
-    const entry: FrameEntry = {
-      element: node,
-      target: () => optionsRef.current.target?.(),
-      suspended: optionsRef.current.suspended === true,
-    };
-    entryRef.current = entry;
-    tracker.register(entry);
+  const ref = useCallback<RefCallback<T>>(element => {
+    if (!element) return undefined;
+    const own = frame.current;
+    own.element = element;
+    const tracker = trackerOf(element.ownerDocument);
+    tracker.register(element, own);
     return () => {
-      entryRef.current = null;
-      tracker.unregister(entry);
+      own.element = null;
+      tracker.unregister(element);
     };
   }, []);
 
-  const onFocusCapture = useCallback<FocusEventHandler<T>>(event => {
-    const entry = entryRef.current;
-    if (!entry) return;
-    getTracker(entry.element.ownerDocument).onReactFocusCapture(entry, event);
-  }, []);
-
-  const onBlurCapture = useCallback<FocusEventHandler<T>>(event => {
-    const entry = entryRef.current;
-    if (!entry) return;
-    getTracker(entry.element.ownerDocument).onReactBlurCapture(event);
+  const onFocusCapture = useCallback((event: ReactFocusEvent<T>) => {
+    const control = event.target as HTMLElement;
+    if (event.currentTarget.contains(control) || event.currentTarget.ownerDocument !== control.ownerDocument) return;
+    trackerOf(control.ownerDocument).adopt(frame.current, control);
   }, []);
 
   const { name, role = 'region' } = options;
   return {
     ref,
     role,
-    tabIndex: -1,
+    tabIndex: -1 as const,
     'aria-label': typeof name === 'string' ? name : undefined,
     'aria-labelledby': typeof name === 'string' ? undefined : name.labelledBy,
     onFocusCapture,
-    onBlurCapture,
   };
 }

@@ -67,12 +67,12 @@ describe('DetailDrawer concealed focus reveal (DESIGN2 §6)', () => {
     view.rerender(scene(true));
     control.blur();
     act(() => { dropControl?.(); });
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.activeElement).toBe(document.body);
 
     // Reveal: focus moves to the selected tab (or panel when single-tab).
     view.rerender(scene(false));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     const expected = multiTab
       ? within(dialog).getByRole('tab', { name: '속성', selected: true })
       : dialog;
@@ -102,12 +102,12 @@ describe('DetailDrawer concealed focus reveal (DESIGN2 §6)', () => {
     // Conceal: body is hidden and inert, Chrome drops focus to BODY.
     view.rerender(scene(true));
     control.blur();
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.activeElement).toBe(document.body);
 
     // Reveal: same control is usable again and nobody moved focus -> returns to the same control.
     view.rerender(scene(false));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.activeElement).toBe(control);
   });
 
@@ -137,7 +137,7 @@ describe('DetailDrawer concealed focus reveal (DESIGN2 §6)', () => {
     outside.focus();
 
     view.rerender(scene(false));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     expect(document.activeElement).toBe(outside);
   });
 });

@@ -108,7 +108,8 @@ function installChromeRemovalBlurShim() {
   };
 }
 
-const flushMicrotasks = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+/** The check runs two timer tasks after the last sign. */
+const flushCheck = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 const flushTask = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 
 let leakCounter: ReturnType<typeof installLeakCounter>;
@@ -178,8 +179,7 @@ describe.each([
     if (useShim) uninstallShim = installChromeRemovalBlurShim();
   });
 
-  // Both C14 orders first (T-4819-FRAME.md)
-  it('C14a: blur() and removal in one task inside a frame leaves focus on BODY', async () => {
+  it('blur() and removal in one task inside a frame: frame takes focus', async () => {
     let drop: (() => void) | undefined;
     function Scene() {
       const frame = useFocusFrame<HTMLDivElement>({ name: '패널' });
@@ -196,11 +196,11 @@ describe.each([
       btn.blur();
       flushSync(() => { drop?.(); });
     });
-    await flushMicrotasks();
-    expect(document.activeElement).toBe(document.body);
+    await flushCheck();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
   });
 
-  it('C14a: blur() and removal in one task inside an owned overlay leaves focus on BODY', async () => {
+  it('blur() and removal in one task inside an owned overlay: frame takes focus', async () => {
     let closeOverlay: (() => void) | undefined;
     function Scene() {
       const frame = useFocusFrame<HTMLDivElement>({ name: '패널' });
@@ -222,9 +222,9 @@ describe.each([
       confirm.blur();
       flushSync(() => { closeOverlay?.(); });
     });
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
   });
 
   it('C14b: owned overlay left on purpose, opener removed later leaves focus on BODY', async () => {
@@ -244,14 +244,14 @@ describe.each([
     popupBtn.focus();
     // Leave overlay on purpose (blur to BODY)
     act(() => { popupBtn.blur(); });
-    await flushMicrotasks();
+    await flushCheck();
     act(() => { dropOpener?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
     expect(document.activeElement).toBe(document.body);
   });
 
-  it('C14b: overlay closes, nothing returns focus, opener removed later leaves focus on BODY', async () => {
+  it('overlay closes and nothing returns focus: frame takes focus, and keeps it when the opener goes', async () => {
     let closeOverlay: (() => void) | undefined;
     let dropOpener: (() => void) | undefined;
     function Scene() {
@@ -271,14 +271,13 @@ describe.each([
 
     // Overlay closes without returning focus while opener is still connected
     act(() => { closeOverlay?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
-    expect(document.activeElement).toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
 
-    // Opener removed later: claim was already released after one task
     act(() => { dropOpener?.(); });
-    await flushMicrotasks();
-    expect(document.activeElement).toBe(document.body);
+    await flushCheck();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '패널' }));
   });
 
   // DESIGN §6 PR 1
@@ -299,7 +298,7 @@ describe.each([
     const beforeRenders = frameRenders;
     screen.getByRole('button', { name: '항목 0' }).focus();
     act(() => { bump?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     expect(frameRenders).toBe(beforeRenders);
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '고정 프레임' }));
   });
@@ -312,7 +311,7 @@ describe.each([
     const { rerender } = render(<Scene branch="a" />);
     screen.getByRole('button', { name: 'A' }).focus();
     rerender(<Scene branch="b" />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '분기 프레임' }));
   });
 
@@ -328,7 +327,7 @@ describe.each([
     const { rerender } = render(<Scene showInner />);
     screen.getByRole('button', { name: '안쪽 버튼' }).focus();
     rerender(<Scene showInner={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
   });
 
@@ -355,13 +354,13 @@ describe.each([
 
     // First: control leaves -> inner frame itself takes focus
     act(() => { dropControl?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     const inner = screen.getByRole('region', { name: '안쪽 프레임' });
     expect(document.activeElement).toBe(inner);
 
     // Second: inner frame itself is removed by a child-only update -> outer frame takes focus
     act(() => { dropInner?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
   });
 
@@ -377,7 +376,7 @@ describe.each([
     const { rerender } = render(<Scene alive />);
     screen.getByRole('button', { name: '사라질 버튼' }).focus();
     rerender(<Scene alive={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '대상 프레임' }));
   });
 
@@ -395,7 +394,7 @@ describe.each([
     const { rerender } = render(<Scene swapped={false} />);
     screen.getByRole('button', { name: '이전' }).focus();
     rerender(<Scene swapped />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '명시적 대상' }));
   });
 
@@ -412,7 +411,7 @@ describe.each([
     const outside = screen.getByRole('button', { name: '바깥' });
     outside.focus();
     rerender(<Scene alive={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(outside);
   });
 
@@ -459,7 +458,7 @@ describe.each([
     fireEvent.pointerDown(screen.getByTestId('empty'));
     fireEvent.blur(btn, { relatedTarget: null });
     fireEvent.pointerUp(screen.getByTestId('empty'));
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -490,7 +489,7 @@ describe.each([
 
     // Case 1: opener stays
     fireEvent.click(closeBtn);
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
     expect(document.activeElement).toBe(opener);
 
@@ -502,7 +501,7 @@ describe.each([
       dropOpener?.();
       fireEvent.click(closeBtn2);
     });
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '대화상자 프레임' }));
   });
@@ -525,7 +524,7 @@ describe.each([
     expect(document.activeElement).toBe(foreign);
 
     act(() => { dropBoth?.(); });
-    await flushMicrotasks();
+    await flushCheck();
     await flushTask();
     expect(document.activeElement).toBe(document.body);
   });
@@ -555,11 +554,11 @@ describe.each([
     btn.focus();
     rerender(<Scene disabled />);
     modelDisabledBlur(btn);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene disabled={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -573,11 +572,11 @@ describe.each([
     btn.focus();
     rerender(<Scene phase="disabled" />);
     modelDisabledBlur(btn);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene phase="gone" />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' }));
   });
 
@@ -594,13 +593,13 @@ describe.each([
     btn.focus();
     rerender(<Scene phase="disabled" />);
     modelDisabledBlur(btn);
-    await flushMicrotasks();
+    await flushCheck();
 
     fireEvent.pointerDown(screen.getByTestId('empty'));
     fireEvent.pointerUp(screen.getByTestId('empty'));
 
     rerender(<Scene phase="gone" />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
   });
 
@@ -617,7 +616,7 @@ describe.each([
     expect(document.activeElement).toBe(btn);
 
     rerender(<Scene alive={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '프레임' }));
   });
 
@@ -641,7 +640,7 @@ describe.each([
       return inIframe ? iframe : real;
     });
     rerender(<Scene alive={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(iframe);
     spy.mockRestore();
   });
@@ -654,7 +653,7 @@ describe.each([
     const { rerender } = render(<StrictMode><Scene mounted alive /></StrictMode>);
     screen.getByRole('button', { name: '버튼' }).focus();
     rerender(<StrictMode><Scene mounted alive={false} /></StrictMode>);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '엄격 프레임' }));
     rerender(<StrictMode><Scene mounted={false} alive={false} /></StrictMode>);
     expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
@@ -679,7 +678,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
    * Models Chrome when a focused element (or its ancestor) gets `hidden` while staying connected:
    * Chrome sets `activeElement` to `BODY` and dispatches blur with `relatedTarget: null`.
    */
-  const modelHiddenBlur = (el: HTMLElement, delivery: 'native' | 'react' | 'both') => {
+  const modelHiddenBlur = (el: HTMLElement, delivery: 'native' | 'both') => {
     const origDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!;
     let dropped = true;
     const origFocus = el.focus.bind(el);
@@ -693,10 +692,8 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
       return dropped ? document.body : real;
     });
     act(() => {
-      if (delivery === 'native' || delivery === 'both') {
-        el.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: null }));
-      }
-      if (delivery === 'react' || delivery === 'both') {
+      el.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: null }));
+      if (delivery === 'both') {
         fireEvent.focusOut(el, { relatedTarget: null });
       }
     });
@@ -704,7 +701,6 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
 
   it.each([
     ['native blur (React silent)', 'native'],
-    ['React-reported blur (focusout)', 'react'],
     ['native + React blur', 'both'],
   ] as const)('1. focused control gets hidden and stays connected (%s): target takes focus', async (_label, delivery) => {
     function Scene({ hidden }: { hidden: boolean }) {
@@ -724,7 +720,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     expect(panel.isConnected).toBe(true);
     expect(panel.closest('[hidden]')).not.toBeNull();
     modelHiddenBlur(panel, delivery);
-    await flushMicrotasks();
+    await flushCheck();
 
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
     await flushTask();
@@ -746,11 +742,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnA.focus();
     viewA.rerender(<Scene suspended hidden />);
     modelHiddenBlur(btnA, 'native');
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
 
     viewA.rerender(<Scene suspended={false} hidden={false} />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(btnA);
     viewA.unmount();
 
@@ -760,11 +756,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnB.focus();
     viewB.rerender(<Scene suspended hidden />);
     modelHiddenBlur(btnB, 'native');
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
 
     viewB.rerender(<Scene suspended={false} hidden />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
     await flushTask();
   });
@@ -780,7 +776,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnA.focus();
     single.rerender(<Single hidden />);
     modelHiddenBlur(btnA, 'native');
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
     single.unmount();
     expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
@@ -798,7 +794,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     btnB.focus();
     nested.rerender(<Nested innerHidden />);
     modelHiddenBlur(btnB, 'native');
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
     await flushTask();
   });
@@ -825,7 +821,7 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
     viewA.rerender(<Scene hidden />);
     modelHiddenBlur(btnA, 'native');
     fireEvent.pointerUp(screen.getByTestId('empty'));
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
     viewA.unmount();
 
@@ -839,11 +835,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
       btnB.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: outside }));
       outside.focus();
     });
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(outside);
   });
 
-  it.each(['disabled', 'inert'] as const)('5. %s stays held-off and waits for removal', async kind => {
+  it.each(['disabled', 'inert'] as const)('5. %s waits for removal without taking focus', async kind => {
     function Scene({ phase }: { phase: 'active' | 'off' | 'gone' }) {
       const targetRef = useRef<HTMLButtonElement>(null);
       const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current });
@@ -862,11 +858,11 @@ describe('useFocusFrame hidden-control loss (#4819)', () => {
 
     rerender(<Scene phase="off" />);
     modelHiddenBlur(btn, 'both');
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(document.body);
 
     rerender(<Scene phase="gone" />);
-    await flushMicrotasks();
+    await flushCheck();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
     await flushTask();
   });

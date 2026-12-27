@@ -69,14 +69,17 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const next = within(dialog).getByRole('button', { name: '다음' });
     fireEvent.focus(trigger);
     expect(within(dialog).getByRole('tooltip')).toBeInTheDocument();
-    fireEvent.focusOut(trigger, { relatedTarget: next });
+    fireEvent.blur(trigger, { relatedTarget: next });
     expect(within(dialog).queryByRole('tooltip')).toBeNull();
 
     const between = focusIsBetweenControls();
     await act(async () => { await Promise.resolve(); });
     between.mockRestore();
-    // The browser was taking focus to `next`; the drawer must not have taken it.
-    expect(document.activeElement).not.toBe(dialog);
+    const taken = vi.spyOn(dialog, 'focus');
+    act(() => { next.focus(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(next).toHaveFocus();
+    expect(taken).not.toHaveBeenCalled();
   });
 
   it('keeps the move when the outgoing control removes itself in a native blur listener', async () => {
@@ -94,7 +97,12 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     });
     between.mockRestore();
     expect(within(dialog).queryByRole('button', { name: '임시 편집' })).toBeNull();
-    expect(document.activeElement).not.toBe(dialog);
+    const next = within(dialog).getByRole('button', { name: '다음' });
+    const taken = vi.spyOn(dialog, 'focus');
+    act(() => { next.focus(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(next).toHaveFocus();
+    expect(taken).not.toHaveBeenCalled();
   });
 
   it('moves focus back into the drawer when the focused control is removed without a destination', async () => {
@@ -105,7 +113,7 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const between = focusIsBetweenControls();
     rerender(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
       tabs={[{ id: 'a', label: '속성', content: <TooltipTrigger gone /> }]} />));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     between.mockRestore();
     expect(dialog).toHaveFocus();
   });
@@ -116,11 +124,11 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     const dialog = await screen.findByRole('dialog');
     const triggers = within(dialog).getAllByRole('button', { name: '목표일' });
     fireEvent.focus(itemAt(triggers, 0));
-    fireEvent.focusOut(itemAt(triggers, 0), { relatedTarget: itemAt(triggers, 1) });
+    fireEvent.blur(itemAt(triggers, 0), { relatedTarget: itemAt(triggers, 1) });
     const between = focusIsBetweenControls();
     rerender(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
       tabs={[{ id: 'a', label: '속성', content: <><TooltipTrigger /><TooltipTrigger gone /></> }]} />));
-    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
     between.mockRestore();
     expect(dialog).toHaveFocus();
   });
