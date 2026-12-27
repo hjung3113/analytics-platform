@@ -673,3 +673,201 @@ describe.each([
     expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
   });
 });
+
+describe('useFocusFrame hidden-control loss (#4819)', () => {
+  /**
+   * Models Chrome when a focused element (or its ancestor) gets `hidden` while staying connected:
+   * Chrome sets `activeElement` to `BODY` and dispatches blur with `relatedTarget: null`.
+   */
+  const modelHiddenBlur = (el: HTMLElement, delivery: 'native' | 'react' | 'both') => {
+    const origDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'activeElement')!;
+    let dropped = true;
+    const origFocus = el.focus.bind(el);
+    vi.spyOn(el, 'focus').mockImplementation(options => {
+      dropped = false;
+      return origFocus(options);
+    });
+    vi.spyOn(document, 'activeElement', 'get').mockImplementation(() => {
+      const real = origDesc.get!.call(document);
+      if (real !== el) dropped = false;
+      return dropped ? document.body : real;
+    });
+    act(() => {
+      if (delivery === 'native' || delivery === 'both') {
+        el.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: null }));
+      }
+      if (delivery === 'react' || delivery === 'both') {
+        fireEvent.focusOut(el, { relatedTarget: null });
+      }
+    });
+  };
+
+  it.each([
+    ['native blur (React silent)', 'native'],
+    ['React-reported blur (focusout)', 'react'],
+    ['native + React blur', 'both'],
+  ] as const)('1. focused control gets hidden and stays connected (%s): target takes focus', async (_label, delivery) => {
+    function Scene({ hidden }: { hidden: boolean }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current });
+      return <div {...frame}>
+        <button ref={targetRef} type="button">복구 대상</button>
+        <div hidden={hidden} tabIndex={0} data-testid="panel">본문</div>
+      </div>;
+    }
+    const { rerender } = render(<Scene hidden={false} />);
+    const panel = screen.getByTestId('panel');
+    panel.focus();
+    expect(document.activeElement).toBe(panel);
+
+    rerender(<Scene hidden />);
+    expect(panel.isConnected).toBe(true);
+    expect(panel.closest('[hidden]')).not.toBeNull();
+    modelHiddenBlur(panel, delivery);
+    await flushMicrotasks();
+
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
+    await flushTask();
+  });
+
+  it('2. hidden while suspended: nothing while suspended; resumes to control when usable, or target when still hidden', async () => {
+    function Scene({ suspended, hidden }: { suspended: boolean; hidden: boolean }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current, suspended });
+      return <div {...frame}>
+        <button ref={targetRef} type="button">복구 대상</button>
+        <div hidden={hidden}><button type="button">안쪽 버튼</button></div>
+      </div>;
+    }
+
+    // Case A: suspension ends with control usable again -> control gets focus back
+    const viewA = render(<Scene suspended={false} hidden={false} />);
+    const btnA = screen.getByRole('button', { name: '안쪽 버튼' });
+    btnA.focus();
+    viewA.rerender(<Scene suspended hidden />);
+    modelHiddenBlur(btnA, 'native');
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(document.body);
+
+    viewA.rerender(<Scene suspended={false} hidden={false} />);
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(btnA);
+    viewA.unmount();
+
+    // Case B: suspension ends with control still hidden -> target gets focus
+    const viewB = render(<Scene suspended={false} hidden={false} />);
+    const btnB = screen.getByRole('button', { name: '안쪽 버튼' });
+    btnB.focus();
+    viewB.rerender(<Scene suspended hidden />);
+    modelHiddenBlur(btnB, 'native');
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(document.body);
+
+    viewB.rerender(<Scene suspended={false} hidden />);
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
+    await flushTask();
+  });
+
+  it('3. whole frame hidden: no focus move and no leak; outer visible frame takes focus', async () => {
+    // Case A: whole frame hidden (no outer frame)
+    function Single({ hidden }: { hidden: boolean }) {
+      const frame = useFocusFrame<HTMLDivElement>({ name: '단독 프레임' });
+      return <div {...frame} hidden={hidden}><button type="button">안쪽</button></div>;
+    }
+    const single = render(<Single hidden={false} />);
+    const btnA = screen.getByRole('button', { name: '안쪽' });
+    btnA.focus();
+    single.rerender(<Single hidden />);
+    modelHiddenBlur(btnA, 'native');
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(document.body);
+    single.unmount();
+    expect(leakCounter.counts()).toEqual({ listeners: 0, observers: 0, timers: 0 });
+
+    // Case B: inner frame hidden, outer frame visible -> outer frame takes focus
+    function Nested({ innerHidden }: { innerHidden: boolean }) {
+      const outer = useFocusFrame<HTMLDivElement>({ name: '바깥 프레임' });
+      const inner = useFocusFrame<HTMLDivElement>({ name: '안쪽 프레임' });
+      return <div {...outer}>
+        <div {...inner} hidden={innerHidden}><button type="button">안쪽 버튼</button></div>
+      </div>;
+    }
+    const nested = render(<Nested innerHidden={false} />);
+    const btnB = screen.getByRole('button', { name: '안쪽 버튼' });
+    btnB.focus();
+    nested.rerender(<Nested innerHidden />);
+    modelHiddenBlur(btnB, 'native');
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: '바깥 프레임' }));
+    await flushTask();
+  });
+
+  it('4. hidden while the person pressed or tabbed elsewhere: focus is not taken back', async () => {
+    function Scene({ hidden }: { hidden: boolean }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current });
+      return <>
+        <div {...frame}>
+          <button ref={targetRef} type="button">복구 대상</button>
+          <div hidden={hidden}><button type="button">안쪽 버튼</button></div>
+        </div>
+        <div data-testid="empty">빈 공간</div>
+        <button type="button">바깥 버튼</button>
+      </>;
+    }
+
+    // Case A: person pressed outside before hidden blur
+    const viewA = render(<Scene hidden={false} />);
+    const btnA = screen.getByRole('button', { name: '안쪽 버튼' });
+    btnA.focus();
+    fireEvent.pointerDown(screen.getByTestId('empty'));
+    viewA.rerender(<Scene hidden />);
+    modelHiddenBlur(btnA, 'native');
+    fireEvent.pointerUp(screen.getByTestId('empty'));
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(document.body);
+    viewA.unmount();
+
+    // Case B: person tabbed to another button while control gets hidden
+    const viewB = render(<Scene hidden={false} />);
+    const btnB = screen.getByRole('button', { name: '안쪽 버튼' });
+    const outside = screen.getByRole('button', { name: '바깥 버튼' });
+    btnB.focus();
+    viewB.rerender(<Scene hidden />);
+    act(() => {
+      btnB.dispatchEvent(new FocusEvent('blur', { bubbles: false, relatedTarget: outside }));
+      outside.focus();
+    });
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it.each(['disabled', 'inert'] as const)('5. %s stays held-off and waits for removal', async kind => {
+    function Scene({ phase }: { phase: 'active' | 'off' | 'gone' }) {
+      const targetRef = useRef<HTMLButtonElement>(null);
+      const frame = useFocusFrame<HTMLDivElement>({ name: '프레임', target: () => targetRef.current });
+      return <div {...frame}>
+        <button ref={targetRef} type="button">복구 대상</button>
+        {phase !== 'gone' && (
+          <div inert={kind === 'inert' && phase === 'off' ? true : undefined}>
+            <button type="button" disabled={kind === 'disabled' && phase === 'off'}>작업</button>
+          </div>
+        )}
+      </div>;
+    }
+    const { rerender } = render(<Scene phase="active" />);
+    const btn = screen.getByRole('button', { name: '작업' });
+    btn.focus();
+
+    rerender(<Scene phase="off" />);
+    modelHiddenBlur(btn, 'both');
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(document.body);
+
+    rerender(<Scene phase="gone" />);
+    await flushMicrotasks();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '복구 대상' }));
+    await flushTask();
+  });
+});

@@ -127,7 +127,7 @@ class DocumentFocusTracker {
     if (canHoldFocus(claim.control)) {
       this.stop();
     } else {
-      claim.mode = 'held-off';
+      this.enterHeldOff(claim);
     }
   }
 
@@ -217,6 +217,32 @@ class DocumentFocusTracker {
     return chain.some(frame => this.frames.has(frame.element) && frame.suspended);
   }
 
+  private hasUsableFrame(chain: FrameEntry[]): boolean {
+    return chain.some(frame => this.frames.has(frame.element) && canHoldFocus(frame.element));
+  }
+
+  private enterHeldOff(claim: Claim) {
+    if (claim.pointerOutside) {
+      this.stop();
+      return;
+    }
+    const alreadyHeldOff = claim.mode === 'held-off';
+    claim.mode = 'held-off';
+    if (alreadyHeldOff || !claim.control.closest('[hidden]')) return;
+    const id = claim.id;
+    queueMicrotask(() => {
+      const current = this.claim;
+      if (!current || current.id !== id || current.mode !== 'held-off') return;
+      if (!current.control.isConnected || !current.control.closest('[hidden]')) return;
+      if (!this.isBodyFocus() || current.pointerOutside) {
+        this.stop();
+        return;
+      }
+      if (this.isAnySuspended(current.chain) || !this.hasUsableFrame(current.chain)) return;
+      this.recover();
+    });
+  }
+
   private enterLeaving(destination: HTMLElement) {
     const claim = this.claim;
     if (!claim) return;
@@ -281,7 +307,7 @@ class DocumentFocusTracker {
       return;
     }
     if (!canHoldFocus(claim.control)) {
-      claim.mode = 'held-off';
+      this.enterHeldOff(claim);
       return;
     }
     const id = claim.id;
@@ -381,7 +407,7 @@ function getTracker(doc: Document): DocumentFocusTracker {
 
 /**
  * Declares an element that stays on screen as the owner of focus that would otherwise fall to `BODY`
- * when a focused descendant leaves the document (06 §26).
+ * when a focused descendant leaves the document or is hidden (06 §26).
  */
 export function useFocusFrame<T extends HTMLElement>(options: FocusFrameOptions): FocusFrameProps<T> {
   const optionsRef = useRef(options);
