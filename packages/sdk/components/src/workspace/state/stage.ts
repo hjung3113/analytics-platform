@@ -8,7 +8,7 @@ import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
-import { allocateStackRows, applyRowMinimums, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, samePanels, sharedDeclaration, unsizeSharedRows } from './rows';
+import { allocateStackRows, applyRowMinimums, automaticRows, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, samePanels, sharedDeclaration, unsizeSharedRows } from './rows';
 import { alreadyShown, carryRaised, carryWhole, heldBy, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
@@ -434,19 +434,16 @@ export function reconcileStage(
   }
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
-  const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
-  const shares = priorWaits.length && origin === 'live' && !edited
-    ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
-  // A restored wait with no preset share still takes its ordinary fallback at measurement.
-  const restoredWaits = (origin === 'live' && !edited && (layout === state.layout || (!!spec.awayIds && alreadyShown(layout, state.layout))))
-    || (origin === 'opened' && layout === state.layout);
-  const waits = ({ node }: StackRow) => (restoredWaits || shares !== undefined) && priorWaits.some(old => samePanels(old.node, node));
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
-  const unanswered = layout;
-  layout = sized.layout;
+  // A height is the answer of the row as it will be, so the split panels are in it first.
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
+  const arranged = layout;
+  const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
+  const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout }, spec) ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
+  const waits = ({ node }: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, node));
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
+  layout = sized.layout;
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
     // With steps, only an older version wrote them, and the screen of one step does not say that a place is gone.
@@ -480,7 +477,7 @@ export function reconcileStage(
   const onScreen = keepLimits(raised.layout, state.layout, ctx);
   const kept = spec.awayIds ? onScreen : notLowered(onScreen, divided, ctx);
   const staged = kept === raised.layout ? raised : { ...raised, layout: kept };
-  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: unanswered }, { ...staged, wholeLayout: opened.whole }, ctx, waits).wholeLayout : undefined;
+  const whole = spec.awayIds && opened.whole ? carryRaised({ ...state, layout: arranged }, { ...staged, wholeLayout: opened.whole }, ctx, waits).wholeLayout : undefined;
   // A panel nobody placed is opened again at every stage. When that gives the arrangement on screen, the screen stays, with its front tabs.
   const final = spec.awayIds && staged.layout !== state.layout && alreadyShown(staged.layout, state.layout) ? { ...staged, layout: state.layout } : staged;
   const { memory: _memory, wholeLayout: _whole, ...base } = final;

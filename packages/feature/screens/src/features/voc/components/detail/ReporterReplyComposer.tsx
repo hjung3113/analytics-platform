@@ -39,6 +39,7 @@
 
 import { useComposerEditorFocus } from '../../../cross-system/composer-editor/useComposerEditorFocus';
 import { useDraftSendRevision } from '../../../cross-system/progress-notes/useDraftSendRevision';
+import { vocConversationPrefixKey, vocDetailQueryKey } from '../../../../lib/cross-system/vocQueryKeys';
 import { useVocReporterReplyMutation } from '../../hooks/useVocReporterReplyMutation';
 import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import type { MeResponse } from '../../../../lib/api/me';
@@ -212,7 +213,7 @@ export function ReporterReplyComposer({
   const mutation = useVocReporterReplyMutation({
     onSuccess: (_data, vars) => {
       draftRevision.markSucceeded(vars.idempotencyKey);
-      queryClient.invalidateQueries({ queryKey: ['voc', voc.id] });
+      queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(voc.id) });
       const linkedIds = sentAttachmentIdsRef.current;
       if (linkedIds.length > 0) {
         setAttachmentReset((prev) => ({ token: prev.token + 1, serverIds: linkedIds }));
@@ -228,8 +229,8 @@ export function ReporterReplyComposer({
     onError: (error, vars) => {
       if (error.code === 'conflict.idempotency_key_reuse') {
         draftRevision.markConflict(vars.idempotencyKey);
-        void queryClient.invalidateQueries({ queryKey: ['voc', vars.vocId] });
-        void queryClient.invalidateQueries({ queryKey: ['voc-conversation', vars.vocId] });
+        void queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vars.vocId) });
+        void queryClient.invalidateQueries({ queryKey: vocConversationPrefixKey(vars.vocId) });
       }
       if (getComposerErrorTone(error.code) == null) {
         notifyError(mapUnknownError(error).message);

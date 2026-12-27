@@ -32,6 +32,7 @@ packageExtensionsChecksum: sha256-TUCdP7s4DwDbBGwhi5PcQgUmH1JcH1WUOPtz6bazXWk=
 
 patchedDependencies:
   '@formkit/auto-animate@0.10.0': e771eb408539ecf7a54beccc207081c929e018f3d314a3bd1c96f3a70492ea9d
+  '@tanstack/query-core@5.62.7': 8d18106e5a5c428b3d3f8a8512646eb847a2c4f02a01b278b6fe29ebd7aad51f
   echarts@6.1.0: c983f468d4a9301c89882566d0a8482910a9e4f237693b2196fd4948d48d032e
 
 importers:
@@ -12840,11 +12841,11 @@ snapshots:
 
   '@tanstack/history@1.162.0': {}
 
-  '@tanstack/query-core@5.62.7': {}
+  '@tanstack/query-core@5.62.7(patch_hash=8d18106e5a5c428b3d3f8a8512646eb847a2c4f02a01b278b6fe29ebd7aad51f)': {}
 
   '@tanstack/react-query@5.62.7(react@19.3.1)':
     dependencies:
-      '@tanstack/query-core': 5.62.7
+      '@tanstack/query-core': 5.62.7(patch_hash=8d18106e5a5c428b3d3f8a8512646eb847a2c4f02a01b278b6fe29ebd7aad51f)
       react: 19.3.1
 
   '@tanstack/react-router@1.170.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':

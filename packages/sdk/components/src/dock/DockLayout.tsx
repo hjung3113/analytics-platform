@@ -444,6 +444,8 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       focusRevealing(inSlot[inSlot.length - 1] ?? stop.tab, root, rowMode);
       return true;
     }
+    // Focus moved to the panel itself (a control in it went away) goes on to what the panel holds now.
+    if (target === panel && items[0]) { focusRevealing(items[0], root, rowMode); return true; }
     if (target !== panel && target !== (items[items.length - 1] ?? fallback)) return false;
     return after(at);
   };

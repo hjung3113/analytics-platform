@@ -164,7 +164,17 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
   };
   const blockedMessage = saveBlock?.reasons ?? m('savedViewBlocked');
   const fail = (reason: Extract<Result<never>, { ok: false }>['reason']) => failureText({ ok: false, reason }, tx);
-  const refusal = (code: SaveRefusal) => code === 'blocked' ? blockedMessage : code === 'not-reopened' ? m('savedViewNotReopened') : code === 'saving' ? m('savedViewSaving') : code === 'list-unread' ? m('savedViewListUnread') : shellMessage('savedViewStaleSchema');
+  const refusal = (code: SaveRefusal): string => {
+    switch (code) {
+      case 'blocked': return blockedMessage;
+      case 'not-reopened': return m('savedViewNotReopened');
+      case 'saving': return m('savedViewSaving');
+      case 'list-unread': return m('savedViewListUnread');
+      case 'save-unknown': return m('savedViewSaveUnknown');
+      case 'stale-schema': return shellMessage('savedViewStaleSchema');
+      case 'newer-copy': return failureText({ ok: false, reason: 'conflict' }, tx, { overwrite: true });
+    }
+  };
   const report = (result: Result<unknown> & { code?: SaveRefusal }, done: string, { overwrite = false } = {}): boolean => {
     if (result.ok) toast(done);
     else toast(result.code ? refusal(result.code) : failureText(result, tx, { overwrite }), { tone: 'warning' });
@@ -458,6 +468,10 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     } else result = await saving.saveAs({ name: input.name, kind: input.unit, myMenu: input.myMenu, isCurrent: () => isCurrentAttempt(attempt) });
     if (!isCurrentAttempt(attempt)) return done;
     if (!result.ok && 'code' in result) return { ...result, detail: refusal(result.code) };
+    if (!result.ok && input.mode === 'new' && result.reason === 'invalid' && result.detail === 'not-found') {
+      const gone = { ...result, code: 'gone' as const, detail: m('savedViewGone', { name: input.name }) };
+      return gone;
+    }
     if (result.ok) {
       toast(input.mode === 'update' ? updatedMessage(saving) : m('savedViewSavedAs', { name: input.name }));
       dispatchSaveShare({ type: 'saved', attempt });
@@ -487,7 +501,8 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       dispatchSaveShare({ type: 'created', attempt, view: storedCopy(item.view) });
       return item.view;
     };
-    const noCopy = (why: 'missing' | 'forbidden' | 'unavailable') => why === 'missing' ? m('savedViewGone', { name: made.name }) : m('savedViewSharingUnread', { name: made.name, reason: fail(why) });
+    const shareFail = (reason: Extract<Result<never>, { ok: false }>['reason']) => reason === 'unavailable' ? m('savedViewRetryLater') : fail(reason);
+    const noCopy = (why: 'missing' | 'forbidden' | 'unavailable') => why === 'missing' ? m('savedViewGone', { name: made.name }) : m('savedViewSharingUnread', { name: made.name, reason: shareFail(why) });
     /**
      * Takes the answer of a write to the stored view: the copy that holds what was asked for, or `null` when the attempt is over or the step stays and the picker says why.
      * Only an `ok` is final. A write that reads as refused can have been applied, or have met another tab's (#2046, #4799, #4803), so after it the store is asked and
@@ -508,7 +523,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       else if (applied(now)) return now;
       else {
         const rejected = failed === 'savedViewSavedRequestFailed' && now.approval === 'rejected' && now.version > version;
-        const outcome = rejected ? m('savedViewRequestRejected', { name: now.name }) : m(failed, { name: now.name, reason: fail(result.reason) });
+        const outcome = rejected ? m('savedViewRequestRejected', { name: now.name }) : m(failed, { name: now.name, reason: shareFail(result.reason) });
         stay(already, isPublished(now) ? '' : outcome, sharingText(now, { afterShare: failed !== 'savedViewPrivateFailed' }));
       }
       return null;
@@ -539,15 +554,21 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       }
       return view !== null && finish(m('savedViewNowPrivate', { name: view.name }));
     };
+    let savedView: SavedView | null = null;
     if (!created) {
       const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) }).catch(() => NO_ANSWER);
       if (!isCurrentAttempt(attempt)) return false;
-      if (!saved.ok) return 'code' in saved ? false : stay(m('savedViewSaveFailed', { name: made.name, reason: fail(saved.reason) }));
-      created = storedCopy(saved.value.view);
+      if (!saved.ok) {
+        if ('code' in saved) return saved.code === 'save-unknown' ? stay(m('savedViewSaveUnknown')) : false;
+        if (saved.reason === 'invalid' && saved.detail === 'not-found') return stay(m('savedViewGone', { name: made.name }));
+        return stay(m('savedViewSaveFailed', { name: made.name, reason: fail(saved.reason) }));
+      }
+      savedView = saved.value.view;
+      created = storedCopy(savedView);
       dispatchSaveShare({ type: 'created', attempt, view: created });
     }
     const { id } = created;
-    if (draft.mode === 'private') return sharing.created ? keepPrivate(id) : finish(m('savedViewSavedAs', { name: made.name }));
+    if (draft.mode === 'private') return sharing.created || (savedView !== null && !onlyMine(savedView)) ? keepPrivate(id) : finish(m('savedViewSavedAs', { name: made.name }));
     if (views.readSaveBlocks().length > 0) return false;
     const official = draft.mode === 'official';
     const visibility: ViewVisibility = draft.mode === 'people' ? { kind: 'people', userIds: draft.people.map(p => p.userId) } : { kind: 'groups', groupIds: [...draft.groupIds] };

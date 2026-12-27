@@ -104,6 +104,7 @@ export const PACK_17_TOKENS: TokenEntry[] = [
   { tokenName: '--surface-card', raw: 'var(--color-graphite)' },
   { tokenName: '--surface-card-elevated', raw: 'var(--color-graphite)' },
   { tokenName: '--surface-band', raw: 'var(--color-graphite)' },
+  { tokenName: '--surface-pane-floor', hex: '#dce1e7', rgb: '220 225 231' },
 
   // --- Border tokens ---
   { tokenName: '--border-subtle', raw: 'var(--color-charcoal-grey)' },
@@ -111,6 +112,7 @@ export const PACK_17_TOKENS: TokenEntry[] = [
   { tokenName: '--border-card', raw: 'var(--color-muted-ash)' },
   { tokenName: '--border-chrome', hex: '#e3e7ec', rgb: '227 231 236' },
   { tokenName: '--border-row', hex: '#eef1f5', rgb: '238 241 245' },
+  { tokenName: '--border-pane', hex: '#8b96a7', rgb: '139 150 167' },
   { tokenName: '--border-selected', raw: 'var(--color-aether-blue)' },
   { tokenName: '--border-default-fallback', hex: '#e5e7eb', rgb: '229 231 235' },
   // #2028: shared accent definitions moved from platform-tokens.css; values unchanged.

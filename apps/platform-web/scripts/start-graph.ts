@@ -11,7 +11,7 @@ import type { Plugin, Rollup } from 'vite';
  * The start may not exceed this, gzip, in whole KB. It only goes down: lower it to the size a cut reaches, never raise it. CI's Linux x64
  * reading decides. The same bytes compress about 1.6 KB smaller on macOS arm64, so set the budget at least 2 KB above a reading taken there.
  */
-export const START_BUDGET_GZIP_KB = 496;
+export const START_BUDGET_GZIP_KB = 484;
 
 /** A `start-text.ts` holds the few words the start reads; a table over this size carries a screen's words under that name (#4648). */
 export const START_TEXT_LIMIT_KB = 4;
@@ -25,7 +25,7 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'shell condition bar', test: id => /\/packages\/sdk\/shell\/src\/context\/((QueryBar|TargetPicker|ShareControl|QueryHistoryControl|ContextBarLayout|GlobalContextBar)\.tsx|text\.ts)$/.test(id) },
   { label: 'saved views', test: id => /\/packages\/sdk\/shell\/src\/saved-view\/(SavedViewControl\.tsx|text\.ts)$/.test(id) || /\/packages\/sdk\/components\/src\/saved-view\/((ViewSelector|ShareTargetPicker|SaveViewDialog|ViewManagement)\.tsx|text\.ts)$/.test(id) },
   // Their readers are lazy already, so a static import of these words is the only way back into the start (#4648, #4900).
-  { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
+  { label: 'component words', test: id => /\/packages\/sdk\/components\/src\/((table|file-attach|chart|filters|drawer|activity|action-outcome|status-change|people|dock|workspace\/panels)\/messages|chart\/nextAnalysisMessages|state\/statCardMessages)\.ts$/.test(id) },
   { label: 'page condition editor', test: id => /\/packages\/sdk\/components\/src\/filters\/PageCondition(Categories|Tree)\.tsx$/.test(id) },
   { label: 'module screen frame', test: id => /\/packages\/sdk\/shell\/src\/routing\/(ModuleScreen\.tsx|moduleText\.ts)$/.test(id) },
   // The frame of the settings window opens at once; everything else in its folder loads on first use, new files too (#4648).
@@ -33,6 +33,8 @@ const FORBIDDEN: { label: string; test: (id: string, renderedBytes: number) => b
   { label: 'board destination dialog', test: id => /\/packages\/sdk\/shell\/src\/board\/OpenInBoardDialog\.tsx$/.test(id) },
   { label: 'board text', test: id => /\/packages\/sdk\/shell\/src\/board\/text\.ts$/.test(id) },
   { label: 'board storage', test: id => /\/packages\/sdk\/shell\/src\/board\/board(Model|Session|Store)\.ts$/.test(id) },
+  // The reads of the start load their response schemas with `start-parsers.ts`, so no static import may bring the library back (#4924).
+  { label: 'zod', test: id => /\/node_modules\/zod\//.test(id) },
 ];
 
 export type StartModule = { id: string; renderedBytes: number };

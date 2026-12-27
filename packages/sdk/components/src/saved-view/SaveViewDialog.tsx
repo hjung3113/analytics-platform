@@ -87,7 +87,7 @@ function DialogBody({ units, updatable, initialMode, initialName = '', showMyMen
           close();
         } else if (updating && result.reason === 'conflict') {
           setFailure(m('svFailureOverwriteConflict') + (result.detail ? ` (${result.detail})` : ''));
-        } else if (updating && result.detail && 'code' in result && result.code === 'list-unread') {
+        } else if (result.detail && 'code' in result && (result.code === 'save-unknown' || result.code === 'gone' || (updating && result.code === 'list-unread'))) {
           setFailure(result.detail);
         } else setFailure(failureText(result, tx) + (result.detail ? ` (${result.detail})` : ''));
       } catch {

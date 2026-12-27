@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { expect, it } from 'vitest';
-import { normalizeWorkspace, readWorkspace } from '../read';
+import { normalizeWorkspace, restoreWorkspace } from '../read';
 import { standaloneWorkspaceKeys } from '../storage';
 import { readWorkspaceRecord } from '../store';
 import { writeThroughStore } from './storeTestHelper';
@@ -49,6 +49,6 @@ it('normalizes live and persisted workspaces to the same state', () => {
     };
 
     writeThroughStore(keys, state, null, storage, spec.panelIds);
-    expect(normalizeWorkspace(state, ctx)).toStrictEqual(readWorkspace(readWorkspaceRecord(keys, storage, null).input, spec, ctx));
+    expect(normalizeWorkspace(state, ctx)).toStrictEqual(restoreWorkspace(readWorkspaceRecord(keys, storage, null).input, ctx, 'opened').state);
   }), { seed: 3548, numRuns: 300 });
 });

@@ -18,9 +18,10 @@ import { apiPath } from '../../../lib/api/path';
 import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { parseConversationReceipt } from './parseConversationReceipt';
+import { useVocConversationMutation } from './useVocConversationMutation';
 import type { VocDetailEnvelope, VocSummaryEnvelope } from '@ap/feature-shared';
 import type { TipTapDoc } from '@ap/ui';
-import { type UseMutationResult, useMutation } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -71,7 +72,7 @@ export function useVocReporterReplyMutation(
 ): VocReporterReplyMutationResult {
   const { onSuccess, onError } = args;
 
-  return useMutation<ReporterReplySuccess, ApiError, ReporterReplyVars>({
+  return useVocConversationMutation<ReporterReplySuccess, ReporterReplyVars>({
     mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
       const res = await apiRequest(
         'POST',

@@ -287,6 +287,16 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
     const [id = ''] = panels;
     const recorded = panels.length === 1 && !wasShown.has(id) ? standing.get(id) : undefined;
     if (recorded === px) return { px, limit: left.get(id)?.limit };
+    // Ordinary new row without a predecessor: remembered shared height, else declared preference, else 360.
+    if (near.length === 0 && records.length === 0 && recorded === undefined) {
+      const restoredIds = new Set((s0.state.memory?.departures ?? []).map(({ panelId }) => panelId).filter(id => !wasShown.has(id) && shown.has(id)));
+      const reserved = !d.steps && !command && panels.every(isMember)
+        && next.some(other => other !== row && other.panels.some(id => restoredIds.has(id)) && other.panels.some(isMember));
+      const shared = !reserved && singletons(row.node) && panels.every(id => isMember(id) && declaredIds(d).includes(id))
+        ? s0.state.sharedRows?.details?.height : undefined;
+      const asked = reserved ? undefined : preferenceOf(d, panels);
+      return given(Math.max(minimumOf(d, panels), shared ?? asked ?? 360, askedAnew(s0, d, panels) ?? 0), area);
+    }
     // An answer: a preference, the remembered height, a minimum or 360, «at least the height the row was drawn at before».
     const lower = [...(alone ? [alone] : []), ...records.filter(other => other.panels.every(id => panels.includes(id)) && (!alone || (stepped && other.px !== alone.px)))].filter(other => (other.px ?? Infinity) < px);
     // The row a record gave back is the one that is raised.
@@ -312,7 +322,7 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
       if (asked !== undefined && asked > (predecessor.px ?? 0)) {
         const projected = shownRows(predecessor, shown, s.state, d);
         const [fromWhole] = projected;
-        if (part.px === asked || (predecessor.px === undefined && fromWhole && projected.length === 1 && same(fromWhole, part))) {
+        if (part.px === asked || (predecessor.px === undefined && part.px === row.px && fromWhole && projected.length === 1 && same(fromWhole, part))) {
           return { ...row, px: part.px, limit: part.limit };
         }
         const unchangedStep = wasShown.size === visible.length && visible.every(id => wasShown.has(id));

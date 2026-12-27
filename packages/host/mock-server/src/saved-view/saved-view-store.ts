@@ -15,6 +15,7 @@ const DEFAULT_KEY_PREFIX = 'platform:saved-view-default:v1:';
 export const savedViewDefaultStorageKey = (userId: string, menuId: string | null) => DEFAULT_KEY_PREFIX + tuple(userId, menuId);
 const defaultActorsKey = (menuId: string | null) => 'platform:saved-view-default-actors:v1:' + tuple(menuId);
 const receiptKey = (actorId: string, key: string) => 'platform:saved-view-receipt:v1:' + tuple(actorId, key);
+const RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 export const savedViewGroupsStorageKey = () => 'platform:saved-view-groups:v1:' + tuple();
 /** One origin lock serializes every mutation of every key (views, defaults, groups) across tabs. */
@@ -28,17 +29,28 @@ const REVOKE_NOTE = '공식 등록이 회수되어 개인 비공개로 돌아왔
 
 const fail = (reason: 'conflict' | 'forbidden' | 'unavailable' | 'invalid', detail?: string): Result<never> => ({ ok: false, reason, ...(detail ? { detail } : {}) });
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** JSON array elements in index order, turning holes and undefined slots into null as JSON.stringify does. */
+const jsonArrayElements = (items: readonly unknown[]): unknown[] => Array.from(items, item => item ?? null);
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${jsonArrayElements(value).map(canonicalJson).join(',')}]`;
+  if (isObject(value)) {
+    const entries = Object.entries(value)
+      .filter(([, v]) => v !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`);
+    return `{${entries.join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 
 /** Saved content is JSON: array order matters, object key order does not. An array hole is stored as null, so it compares as null. */
 function sameContent(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (Array.isArray(left) && Array.isArray(right)) {
-    if (left.length !== right.length) return false;
-    // An index loop, not `every`: `every` skips holes.
-    for (let index = 0; index < left.length; index += 1) {
-      if (!sameContent(left[index] ?? null, right[index] ?? null)) return false;
-    }
-    return true;
+    const leftItems = jsonArrayElements(left);
+    const rightItems = jsonArrayElements(right);
+    return leftItems.length === rightItems.length && leftItems.every((item, index) => sameContent(item, rightItems[index]));
   }
   if (!isObject(left) || !isObject(right)) return false;
   const keys = Object.keys(left);
@@ -279,28 +291,38 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
     return [...candidates].filter(userId => readDefault(storage, { userId, menuId }) === view.id);
   }
 
-  function withReceipt<T extends SavedViewDeletionReceipt>(
-    c: { storage: StoragePort; actor: Actor; tx: Tx }, op: 'remove' | 'restore', id: string,
-    opts: { expectedVersion?: number; idempotencyKey?: string } | undefined, work: () => Result<T>,
+  function withReceipt<T>(
+    c: { storage: StoragePort; actor: Actor; tx: Tx },
+    key: string | undefined,
+    request: string,
+    replay: (value: unknown) => Result<T>,
+    storeValue: (value: T) => unknown,
+    work: () => Result<T>,
   ): Result<T> {
-    const key = opts?.idempotencyKey;
     if (key === undefined) return work();
     if (!UUID_V4.test(key)) return fail('invalid', 'invalid-idempotency-key');
     const name = receiptKey(c.actor.userId, key.toLowerCase());
-    const request = JSON.stringify([op, id, opts?.expectedVersion ?? null]);
     const raw = c.storage.getItem(name);
     if (raw !== null) {
       const receipt: unknown = JSON.parse(raw);
-      if (!isObject(receipt) || receipt.request !== request) return fail('invalid', 'idempotency-key-reused');
-      const value = receipt.value;
+      if (!isObject(receipt)) return fail('invalid', 'idempotency-key-reused');
+      const expired = typeof receipt.writtenAt === 'number' && Number.isFinite(receipt.writtenAt) && now() - receipt.writtenAt >= RECEIPT_TTL_MS;
+      if (!expired) {
+        if (receipt.request !== request) return fail('invalid', 'idempotency-key-reused');
+        return replay(receipt.value);
+      }
+    }
+    const result = work();
+    if (result.ok) c.tx.metadata.set(name, JSON.stringify({ request, value: storeValue(result.value), writtenAt: now() }));
+    return result;
+  }
+
+  const deletionReceipt = <T extends SavedViewDeletionReceipt>(op: 'remove' | 'restore', id: string) =>
+    (value: unknown): Result<T> => {
       if (!isObject(value) || value.id !== id || !Number.isSafeInteger(value.version)
         || (op === 'restore' && (!Number.isSafeInteger(value.notRestored) || Number(value.notRestored) < 0))) return fail('unavailable');
       return { ok: true, value: value as T };
-    }
-    const result = work();
-    if (result.ok) c.tx.metadata.set(name, JSON.stringify({ request, value: result.value }));
-    return result;
-  }
+    };
 
   async function run<T>(work: (c: { storage: StoragePort; actor: Actor; groups: GroupRecord[]; tx: Tx; bucket: (ownerId: string, menuId: string | null) => Stored[] | null; loadBucket: (ownerId: string, menuId: string | null) => Bucket | null }) => Result<T>): Promise<Result<T>> {
     if (!locks) return fail('unavailable');
@@ -413,19 +435,36 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
         || right.view.updatedAt - left.view.updatedAt || left.view.id.localeCompare(right.view.id));
     },
     get: async id => { const storage = getStorage(); return find(storage, actorNow(), id, readGroups(storage).groups); },
-    save: input => run(c => {
+    save: (input, opts) => run(c => {
       const checked = validateSavedView(input); if (!checked.ok) return checked;
-      const draft: SavedViewDraft = checked.value; const menuId = draft.kind === 'menu-view' ? draft.menuId : null;
-      if (menuId?.includes('|')) return fail('invalid', 'menuId');
-      const unknownMenu = menuId !== null && menuPermissionsOf(menuId) === undefined;
-      if (unknownMenu) return fail('invalid', 'unknown-menu');
-      if (denial(draft, c.actor, menuPermissionsOf)) return fail('forbidden');
-      const views = c.bucket(c.actor.userId, menuId); if (!views) return fail('unavailable');
-      // Never derived from the remaining rows: a reused id would let an old default or an old version point at a new view.
-      const seq = `${now().toString(36)}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
-      const view = { ...draft, name: draft.name.trim(), id: `${c.actor.userId}|${menuId ?? ''}|${seq}`, ownerId: c.actor.userId, version: 1, updatedAt: now(), visibility: { kind: 'private' }, approval: 'none' } as SavedView;
-      views.push(view);
-      return { ok: true, value: ev(view, c.actor, c.groups, { forced: true }) as SavedViewEntry };
+      const draft: SavedViewDraft = checked.value;
+      const request = canonicalJson(['save', { ...draft, name: draft.name.trim() }]);
+      return withReceipt<SavedViewEntry>(
+        c, opts?.idempotencyKey, request,
+        value => {
+          if (!isObject(value) || typeof value.id !== 'string') return fail('unavailable');
+          const at = parseId(value.id);
+          const bucket = at ? readBucket(c.storage, at.ownerId, at.menuId) : null;
+          if (bucket?.future) return fail('unavailable');
+          const existing = bucket?.views.find(v => v.id === value.id);
+          const item = existing ? ev(existing, c.actor, c.groups) : null;
+          return item && !item.denied ? { ok: true, value: item } : fail('invalid', 'not-found');
+        },
+        entry => ({ id: entry.view.id }),
+        () => {
+          const menuId = draft.kind === 'menu-view' ? draft.menuId : null;
+          if (menuId?.includes('|')) return fail('invalid', 'menuId');
+          const unknownMenu = menuId !== null && menuPermissionsOf(menuId) === undefined;
+          if (unknownMenu) return fail('invalid', 'unknown-menu');
+          if (denial(draft, c.actor, menuPermissionsOf)) return fail('forbidden');
+          const views = c.bucket(c.actor.userId, menuId); if (!views) return fail('unavailable');
+          // Never derived from the remaining rows: a reused id would let an old default or an old version point at a new view.
+          const seq = `${now().toString(36)}-${globalThis.crypto.randomUUID().slice(0, 8)}`;
+          const view = { ...draft, name: draft.name.trim(), id: `${c.actor.userId}|${menuId ?? ''}|${seq}`, ownerId: c.actor.userId, version: 1, updatedAt: now(), visibility: { kind: 'private' }, approval: 'none' } as SavedView;
+          views.push(view);
+          return { ok: true, value: ev(view, c.actor, c.groups, { forced: true }) as SavedViewEntry };
+        },
+      );
     }),
     update: (id, patch: SavedViewPatch, { expectedVersion }) => run(c => {
       const t = target(c, id, expectedVersion, e => e.capabilities.canEdit || (patch.myMenu === undefined && e.view.ownerId === c.actor.userId && isOfficial(e.view)));
@@ -465,7 +504,8 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       }
       return commit(c, { ...next, approval, ...(approvalNote === undefined ? {} : { approvalNote }) } as StoredContent, c.actor, c.groups);
     }),
-    remove: (id, opts) => run(c => withReceipt<SavedViewDeletionReceipt>(c, 'remove', id, opts, () => {
+    remove: (id, opts) => run(c => withReceipt<SavedViewDeletionReceipt>(
+      c, opts?.idempotencyKey, JSON.stringify(['remove', id, opts?.expectedVersion ?? null]), deletionReceipt('remove', id), v => v, () => {
       const at = parseId(id);
       const bucket = at ? c.loadBucket(at.ownerId, at.menuId) : null;
       const view = bucket?.views.find(v => v.id === id);
@@ -480,7 +520,8 @@ export function createLocalSavedViewStore({ getStorage = () => localStorage, loc
       bucket.views.splice(bucket.views.indexOf(view), 1);
       return { ok: true, value: { id, version } };
     })),
-    restore: (id, opts) => run(c => withReceipt<SavedViewRestoreReceipt>(c, 'restore', id, opts, () => {
+    restore: (id, opts) => run(c => withReceipt<SavedViewRestoreReceipt>(
+      c, opts.idempotencyKey, JSON.stringify(['restore', id, opts.expectedVersion]), deletionReceipt('restore', id), v => v, () => {
       const at = parseId(id);
       if (!at || at.ownerId !== c.actor.userId) return fail('invalid', 'not-found');
       const bucket = c.loadBucket(at.ownerId, at.menuId);
