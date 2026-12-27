@@ -1,5 +1,6 @@
 import { StatusBadgeFrame } from '@ap/ui';
 import type * as React from 'react';
+import { REPORTER_STATUS_LABELS } from '../../lib/copy/reporter-status-labels';
 
 /**
  * Reporter-facing VOC status enum — mirrors `reporterFacingStatusEnumSchema`
@@ -22,21 +23,6 @@ export interface ReporterStatusBadgeProps {
   className?: string;
 }
 
-/**
- * Korean labels verbatim from `ReporterStatusLabels` in
- * `docs/design/history/feedbackops-prototype/data.js`.
- */
-const LABELS: Record<ReporterFacingStatusEnum, string> = {
-  received: '접수됨',
-  reviewing: '검토 중',
-  assigned: '담당자 배정됨',
-  progress: '처리 중',
-  prep: '해결 준비 중',
-  resolved: '해결됨',
-  reopened: '다시 처리 중',
-  closed: '종료됨',
-};
-
 const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string }> = {
   received: { text: 'text-status-reporter-received-label', dot: 'bg-status-reporter-received' },
   reviewing: { text: 'text-status-reporter-reviewing-label', dot: 'bg-status-reporter-reviewing' },
@@ -58,7 +44,7 @@ const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string
  *     before reading the label;
  *   - the label text uses the same token directly.
  */
-export function ReporterStatusBadge({ status, label = LABELS[status], className }: ReporterStatusBadgeProps) {
+export function ReporterStatusBadge({ status, label = REPORTER_STATUS_LABELS[status], className }: ReporterStatusBadgeProps) {
   const token = `--status-reporter-${status}`;
   const statusClass = STATUS_CLASS[status];
 

@@ -1,9 +1,11 @@
-import { useContext, useMemo } from 'react';
+import { useContext, useMemo, useSyncExternalStore } from 'react';
 import { periodFromTimeRange, type GlobalContext } from '@ap/contracts';
 import { placeableMenus, type MenuEntry } from '../registry/registry';
-import { MainTabContext } from './contexts';
+import { MainTabContext, SideScreenContext } from './contexts';
 import { useHostPlatformOptional, useScreenPlace } from './platform';
-import { useMainTabOptional, useTabKey } from './useMainTab';
+import { useTabKey } from './useMainTab';
+
+const noSubscribe = () => () => {};
 
 type Period = { [K in 'from' | 'to']: NonNullable<GlobalContext[K]> };
 export type OpenBeside = {
@@ -19,12 +21,12 @@ export type OpenBeside = {
 
 /** Opening another menu beside the main screen («옆에 열기», #4523). Null inside a pane or a preview and in a host without `mainTabs`. */
 export function useOpenBeside(): OpenBeside | null {
-  const writeSide = useContext(MainTabContext)?.writeSide;
+  const tabs = useContext(MainTabContext);
   const screenKey = useTabKey();
   const { registry, canOpen, paneId, resolveLink, route, global } = useHostPlatformOptional() ?? {};
   const [menuId, from, to] = [route?.menu.id, global?.from ?? null, global?.to ?? null];
   return useMemo(() => {
-    if (!writeSide || !registry || !canOpen || !resolveLink || paneId !== null || menuId === undefined) return null;
+    if (!tabs || !registry || !canOpen || !resolveLink || paneId !== null || menuId === undefined) return null;
     const menus = placeableMenus(registry, canOpen).map(menu => ({ menu, usesPeriod: menu.context.time === 'apply' }));
     return {
       menus,
@@ -35,13 +37,17 @@ export function useOpenBeside(): OpenBeside | null {
         const link = target && resolveLink(targetId, applied ? { global: applied } : {});
         if (link?.kind !== 'link') return false;
         const at = link.href.indexOf('?');
-        return writeSide(screenKey, {
-          menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
-          ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
+        return tabs.writeSide(screenKey, {
+          do: 'open',
+          over: tabs.sides()[0]?.id ?? null,
+          screen: {
+            menuId: targetId, params: {}, query: at === -1 ? '' : link.href.slice(at),
+            ...(applied && (applied.from !== from || applied.to !== to) && { carried: { menuId, before: { from, to } } }),
+          },
         }, { kind: 'navigate', opens: true });
       },
     };
-  }, [writeSide, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);
+  }, [tabs, screenKey, registry, canOpen, paneId, resolveLink, menuId, from, to]);
 }
 
 /**
@@ -50,18 +56,23 @@ export function useOpenBeside(): OpenBeside | null {
  */
 export function useSideBySide(): boolean {
   const place = useScreenPlace();
-  const side = useMainTabOptional()?.side;
-  return place === 'side' || (place === 'main' && !!side);
+  const tabs = useContext(MainTabContext);
+  const hasSide = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, () => (tabs ? tabs.sides().length > 0 : false));
+  return place === 'side' || (place === 'main' && hasSide);
 }
 
 /**
- * On the screen beside the first one, while its period is still the range it was opened with: the menu the range was selected in, and
+ * On a screen beside the first one, while its period is still the range it was opened with: the menu the range was selected in, and
  * `clear`, which puts back the period the first screen had then. Null anywhere else and once the period was changed.
  */
 export function useCarriedPeriod(): { source: MenuEntry | undefined; clear: () => void } | null {
-  const place = useScreenPlace();
-  const carried = useMainTabOptional()?.side?.carried;
+  const sideId = useContext(SideScreenContext);
+  const tabs = useContext(MainTabContext);
+  const carried = useSyncExternalStore(
+    tabs?.subscribe ?? noSubscribe,
+    () => (sideId !== null && tabs ? tabs.sides().find(item => item.id === sideId)?.screen.carried ?? null : null),
+  );
   const { registry, setGlobal } = useHostPlatformOptional() ?? {};
-  return useMemo(() => (place === 'side' && carried && registry && setGlobal
-    ? { source: registry.has(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [place, carried, registry, setGlobal]);
+  return useMemo(() => (sideId !== null && carried && registry && setGlobal
+    ? { source: registry.has(carried.menuId) ? registry.menuById(carried.menuId) : undefined, clear: () => { setGlobal(carried.before); } } : null), [sideId, carried, registry, setGlobal]);
 }
