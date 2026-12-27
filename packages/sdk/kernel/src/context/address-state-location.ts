@@ -2,6 +2,7 @@ import {
   addressStateId, ADDRESS_STATE_ID_PATTERN, ADDRESS_STATE_KEY, ADDRESS_STATE_TTL_MS, isAddressStateHref, isRecord, SHARE_SNAPSHOT_HREF_MAX_BYTES,
   type AddressStateStore,
 } from '@ap/contracts';
+import { addressPath, addressStateReference } from './address-state-reference';
 import { createAddressStateCache, type AddressCacheLimits, type AddressCacheRow } from './address-state-cache';
 import { hasPersonalSettings, withPersonalSettings } from '../links/detail-expansion';
 import { isAppPath, type PlatformLocation } from './location';
@@ -30,21 +31,8 @@ export function retireAddressStateSession(store: AddressStateStore, userId: stri
   }
 }
 
-export const addressPath = (href: string) => href.split('?')[0] ?? '';
-
 /** Who a history entry's state belongs to: this person on this deployment. */
 export const historyOwner = (deployment: string, userId: string) => JSON.stringify([deployment, userId]);
-
-export function addressStateReference(href: string): { path: string; id: string } | null {
-  const q = href.indexOf('?');
-  if (q < 0) return null;
-  const path = href.slice(0, q);
-  if (isBoardPath(path) || isSharePath(path)) return null;
-  const params = new URLSearchParams(href.slice(q + 1));
-  if (!params.has(ADDRESS_STATE_KEY)) return null;
-  const ids = params.getAll(ADDRESS_STATE_KEY);
-  return { path, id: ids.length === 1 && params.size === 1 ? ids[0] ?? '' : '' };
-}
 
 export type AddressStatePolicy = {
   userId: string;
