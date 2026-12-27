@@ -554,6 +554,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
       }
       return view !== null && finish(m('savedViewNowPrivate', { name: view.name }));
     };
+    let savedView: SavedView | null = null;
     if (!created) {
       const saved = await saving.saveAs({ name: made.name, kind: made.unit, myMenu: made.myMenu, isCurrent: () => isCurrentAttempt(attempt) }).catch(() => NO_ANSWER);
       if (!isCurrentAttempt(attempt)) return false;
@@ -562,11 +563,12 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
         if (saved.reason === 'invalid' && saved.detail === 'not-found') return stay(m('savedViewGone', { name: made.name }));
         return stay(m('savedViewSaveFailed', { name: made.name, reason: fail(saved.reason) }));
       }
-      created = storedCopy(saved.value.view);
+      savedView = saved.value.view;
+      created = storedCopy(savedView);
       dispatchSaveShare({ type: 'created', attempt, view: created });
     }
     const { id } = created;
-    if (draft.mode === 'private') return sharing.created ? keepPrivate(id) : finish(m('savedViewSavedAs', { name: made.name }));
+    if (draft.mode === 'private') return sharing.created || (savedView !== null && !onlyMine(savedView)) ? keepPrivate(id) : finish(m('savedViewSavedAs', { name: made.name }));
     if (views.readSaveBlocks().length > 0) return false;
     const official = draft.mode === 'official';
     const visibility: ViewVisibility = draft.mode === 'people' ? { kind: 'people', userIds: draft.people.map(p => p.userId) } : { kind: 'groups', groupIds: [...draft.groupIds] };

@@ -38,6 +38,11 @@ beforeEach(() => {
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+const MSG_SAVE_FAILED = '커스텀 조회 그룹을 저장하지 못했습니다.';
+const MSG_SAVE_UNKNOWN = '저장됐는지 확인하지 못했습니다. 입력은 그대로이니 다시 시도하세요.';
+const MSG_SHARE_FAILED = '그룹은 저장했지만 공유 대상은 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요.';
+const MSG_SHARE_UNKNOWN = '그룹은 저장했지만 공유 대상이 바뀌었는지 확인하지 못했습니다. 잠시 뒤 다시 시도하세요.';
+
 it.each(['loseSave', 'throw'] as const)(
   'stores one custom group when the first save answer is lost (%s) and the user presses save again',
   async mode => {
@@ -85,9 +90,13 @@ it.each(['loseSave', 'throw'] as const)(
 
     fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
     fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Photo only' } });
+    const listReadsBefore = store.reads.filter(r => r === 'list').length;
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
 
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+    expect(within(dialog).getByRole('textbox', { name: '이름' })).toHaveValue('Photo only');
+    expect(within(dialog).getByRole('radio', { name: '나만' })).toBeChecked();
+    await waitFor(() => expect(store.reads.filter(r => r === 'list').length).toBeGreaterThan(listReadsBefore));
     expect(store.rows.size).toBe(1);
 
     if (mode === 'loseSave') store.loseSave = false;
@@ -171,7 +180,7 @@ it.each([
     const { dialog } = await openPhotoSaveForm(store);
     fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
     expect(store.rows.size).toBe(1);
 
     // Advance stored version and set stored visibility before the second press.
@@ -205,7 +214,7 @@ it.each([
     const { dialog } = await openPhotoSaveForm(store);
     fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
 
     const stored = store.rows.get('v1')!;
     store.rows.set('v1', { ...stored, version: 2, visibility: storedVisibility });
@@ -233,7 +242,7 @@ it.each(['공유 그룹 · Ops', '나만'] as const)(
     const { dialog } = await openPhotoSaveForm(store);
     fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
     expect(store.rows.size).toBe(1);
 
     store.rows.delete('v1');
@@ -242,7 +251,7 @@ it.each(['공유 그룹 · Ops', '나만'] as const)(
 
     fireEvent.click(within(dialog).getByRole('radio', { name: nextRadio }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_FAILED);
     expect(store.reads.filter(r => r === 'get')).toHaveLength(1);
     expect(store.calls.slice(callsBeforeSecond)).toEqual([]);
     expect(store.rows.size).toBe(0);
@@ -267,7 +276,7 @@ it.each(['failGet', 'denied'] as const)(
     const { dialog } = await openPhotoSaveForm(store);
     fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
 
     store.failShare = false;
     if (failure === 'failGet') store.failGet = true;
@@ -275,7 +284,7 @@ it.each(['failGet', 'denied'] as const)(
 
     fireEvent.click(within(dialog).getByRole('radio', { name: '나만' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
     expect(store.calls).toEqual(['save', 'setVisibility']);
 
     store.failGet = false;
@@ -300,7 +309,7 @@ it.each(['name', 'target', 'scope'] as const)(
     const { dialog, ui, adapter } = await openPhotoSaveForm(store);
     fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
     expect(store.rows.size).toBe(1);
 
     store.failShare = false;
@@ -350,7 +359,7 @@ it('applies wanted private visibility when a repeated save returns a non-private
 
   const { dialog } = await openPhotoSaveForm(store);
   fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('커스텀 조회 그룹을 저장하지 못했습니다.');
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
   expect(store.rows.size).toBe(1);
 
   const stored = store.rows.get('v1')!;
@@ -362,4 +371,157 @@ it('applies wanted private visibility when a repeated save returns a non-private
   expect(store.rows.size).toBe(1);
   expect(setVisibilitySpy).toHaveBeenCalledWith('v1', { kind: 'private' }, { expectedVersion: 3 });
   expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'private' });
+});
+
+it.each([
+  { label: 'refused share (forbidden)', fault: async () => ({ ok: false as const, reason: 'forbidden' as const }), expected: MSG_SHARE_FAILED },
+  { label: 'lost share (unavailable)', fault: async () => ({ ok: false as const, reason: 'unavailable' as const }), expected: MSG_SHARE_UNKNOWN },
+  { label: 'lost share (throw)', fault: async () => { throw new Error('network dropped'); }, expected: MSG_SHARE_UNKNOWN },
+])(
+  'shows distinct outcome text on $label, keeps name and chosen target, and next press sends only share',
+  async ({ fault, expected }) => {
+    const store = createFakeSavedViewStore();
+    store.groups = shareGroups;
+    const realSetVisibility = store.setVisibility.bind(store);
+    let failOnce = true;
+    store.setVisibility = async (...args) => {
+      if (failOnce) {
+        failOnce = false;
+        return fault();
+      }
+      return realSetVisibility(...args);
+    };
+
+    const { dialog } = await openPhotoSaveForm(store);
+    const opsRadio = await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' });
+    fireEvent.click(opsRadio);
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(expected);
+    expect(within(dialog).getByRole('textbox', { name: '이름' })).toHaveValue('Photo shared');
+    expect(within(dialog).getByRole('radio', { name: '공유 그룹 · Ops' })).toBeChecked();
+    expect(store.rows.size).toBe(1);
+    expect(store.calls.filter(c => c === 'save')).toHaveLength(1);
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+    expect(await within(dialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+    expect(store.rows.size).toBe(1);
+    expect(store.calls.filter(c => c === 'save')).toHaveLength(1);
+    expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'groups', groupIds: ['ops'] });
+  },
+);
+
+it('shows save-failed when the store refuses the save', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  const realSave = store.save.bind(store);
+  store.save = async () => ({ ok: false, reason: 'forbidden' });
+
+  const { dialog } = await openPhotoSaveForm(store);
+  const listReadsBefore = store.reads.filter(r => r === 'list').length;
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_FAILED);
+  expect(within(dialog).getByRole('textbox', { name: '이름' })).toHaveValue('Photo shared');
+  expect(store.rows.size).toBe(0);
+  expect(store.reads.filter(r => r === 'list').length).toBe(listReadsBefore);
+  store.save = realSave;
+});
+
+async function reopenPhotoSaveForm(name = 'Photo shared') {
+  fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: /공정 2개/ })).toBeVisible());
+  fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
+  fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: name } });
+  return dialog;
+}
+
+it('starts fresh after closing and reopening following an unknown save', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.loseSave = true;
+
+  const { dialog } = await openPhotoSaveForm(store);
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SAVE_UNKNOWN);
+  expect(store.rows.size).toBe(1);
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  store.loseSave = false;
+  const nextDialog = await reopenPhotoSaveForm('Photo shared');
+  fireEvent.click(within(nextDialog).getByRole('button', { name: '저장' }));
+  expect(await within(nextDialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  expect(store.rows.size).toBe(2);
+});
+
+it('starts fresh after closing and reopening following a failed share', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  store.failShare = true;
+
+  const { dialog } = await openPhotoSaveForm(store);
+  fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(MSG_SHARE_UNKNOWN);
+  expect(store.rows.size).toBe(1);
+  expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'private' });
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  store.failShare = false;
+  const nextDialog = await reopenPhotoSaveForm('Photo shared');
+  fireEvent.click(await within(nextDialog).findByRole('radio', { name: '공유 그룹 · Eng' }));
+  fireEvent.click(within(nextDialog).getByRole('button', { name: '저장' }));
+  expect(await within(nextDialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  expect(store.rows.size).toBe(2);
+  expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'private' });
+  expect(store.rows.get('v2')?.visibility).toEqual({ kind: 'groups', groupIds: ['eng'] });
+});
+
+it('finishes the share of a save whose dialog was closed, and its late answer changes nothing in the newly opened dialog', async () => {
+  const store = createFakeSavedViewStore();
+  store.groups = shareGroups;
+  let releaseFirstSave: (() => void) | null = null;
+  const realSave = store.save.bind(store);
+  let holdNext = true;
+  store.save = async (...args) => {
+    if (holdNext) {
+      holdNext = false;
+      const res = await realSave(...args);
+      await new Promise<void>(resolve => { releaseFirstSave = resolve; });
+      return res;
+    }
+    return realSave(...args);
+  };
+
+  const { dialog } = await openPhotoSaveForm(store);
+  fireEvent.click(await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' }));
+  fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
+  await waitFor(() => expect(releaseFirstSave).not.toBeNull());
+
+  fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  const nextDialog = await reopenPhotoSaveForm('Photo shared');
+  releaseFirstSave!();
+  await waitFor(() => expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'groups', groupIds: ['ops'] }));
+  await new Promise(resolve => setTimeout(resolve, 20));
+
+  expect(within(nextDialog).queryByRole('alert')).toBeNull();
+  expect(within(nextDialog).queryByText('그룹을 저장했습니다.')).toBeNull();
+  expect(store.calls).toEqual(['save', 'setVisibility']);
+
+  fireEvent.click(await within(nextDialog).findByRole('radio', { name: '공유 그룹 · Eng' }));
+  fireEvent.click(within(nextDialog).getByRole('button', { name: '저장' }));
+  expect(await within(nextDialog).findByText('그룹을 저장했습니다.')).toBeVisible();
+  expect(store.rows.size).toBe(2);
+  expect(store.rows.get('v1')?.visibility).toEqual({ kind: 'groups', groupIds: ['ops'] });
+  expect(store.rows.get('v2')?.visibility).toEqual({ kind: 'groups', groupIds: ['eng'] });
 });

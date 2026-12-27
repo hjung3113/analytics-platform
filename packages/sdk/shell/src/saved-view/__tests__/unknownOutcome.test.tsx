@@ -252,6 +252,28 @@ describe.each(FORMS)('case 1: the first save is stored and its answer lost (%s)'
     expect(screen.getByText('패널: trend')).toBeInTheDocument();
     expect(made(store)).toHaveLength(1);
   }, 15_000);
+
+  it.each([
+    ['shared with a group', { visibility: SHARED }, GROUP_FACT, ['setVisibility']],
+    ['waiting for official approval', { approval: 'pending' }, `${REQUEST_FACT} «나만»으로 바꾸면 공식 등록 신청이 취소됩니다.`, ['withdraw']],
+  ] as const)('share step «나만» after lost first save asks before changing when stored view is %s', async (_label, intervening, promptText, expectedWrites) => {
+    const { user, store } = await start({ share: true });
+    loseNext(store, 'save', form);
+    await pressShare(user);
+    expect(await alertText()).toBe(UNKNOWN);
+    change(store, intervening);
+    await user.click(sharePicker().getByRole('radio', { name: '나만' }));
+    const writesBefore = store.calls.length;
+    await pressShare(user);
+    const confirmDialog = await screen.findByRole('alertdialog', { name: '«나만»으로 바꿀까요?' });
+    expect(confirmDialog).toHaveTextContent(promptText);
+    expect(store.calls.slice(writesBefore)).toEqual(['save']);
+    await user.click(within(confirmDialog).getByRole('button', { name: '«나만»으로 바꾸기' }));
+    await noDialog();
+    expect(made(store)).toMatchObject([{ name: NAME, visibility: { kind: 'private' }, approval: 'none' }]);
+    expect(store.calls.slice(writesBefore)).toEqual(['save', ...expectedWrites]);
+    expect(toasts()).toEqual([`"${NAME}" 뷰는 이제 나만 볼 수 있습니다.`]);
+  }, 15_000);
 });
 
 describe.each(FORMS)('the share is stored and its answer lost (%s)', form => {

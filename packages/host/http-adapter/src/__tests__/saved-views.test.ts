@@ -215,7 +215,7 @@ describe('HTTP saved-view store (#1105)', () => {
   });
 
   it.each([
-    ['an unrelated 422', () => json({ ...schemaRejection, message: 'malformed request' }, { status: 422 }), { ok: false, reason: 'invalid', detail: 'malformed' }],
+    ['an unrelated 422', () => json({ ...schemaRejection, message: 'malformed request' }, { status: 422 }), { ok: false, reason: 'unavailable' }],
     ['a 400 carrying the schema rejection body', () => json(schemaRejection, { status: 400 }), { ok: false, reason: 'unavailable' }],
     ['a 503 carrying the schema rejection body', () => json(schemaRejection, { status: 503 }), { ok: false, reason: 'unavailable' }],
     ['an unreadable 200 reply', () => new Response('{not json', { status: 200, headers: { 'Content-Type': 'application/json' } }), { ok: false, reason: 'unavailable' }],

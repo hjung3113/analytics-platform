@@ -12,6 +12,8 @@ export type CustomGroupOptions = {
   blocked: readonly BlockedGroup[];
   /** Adds or replaces a group the user just saved, without reloading the list. */
   remember(entry: SavedViewListItem): void;
+  /** Re-reads the list through the shared query after an unknown save outcome. */
+  refresh(): void;
 };
 
 /** A blocked group's reason code → its short word; the code itself stays in the query's technical detail. */
@@ -29,7 +31,7 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
   const savedViewStore = useHostPlatformSelector(platform => platform.savedViewStore);
   const m = useMessages(CONDITION_MESSAGES);
   const current = useCustomGroupList(scopeId, canEditCondition);
-  const { remember } = current;
+  const { remember, refresh } = current;
   const optionsById = useMemo(() => {
     const result = new Map<string, GroupOption>();
     const blocked = (id: string, reason: string): GroupOption => {
@@ -54,5 +56,5 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
     return option?.reasonWord && option.reason !== 'loading' ? [{ id, reason: option.reasonWord }] : [];
   }) : []);
   const blocked = useMemo(() => JSON.parse(blockedKey) as BlockedGroup[], [blockedKey]);
-  return useMemo(() => ({ optionsById, blocked, remember }), [optionsById, blocked, remember]);
+  return useMemo(() => ({ optionsById, blocked, remember, refresh }), [optionsById, blocked, remember, refresh]);
 }

@@ -76,11 +76,13 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     return sameSession(generation, outcome) as T;
   }
 
-  /** Mutations never reject. 422 (the server refused the body) is `invalid`; every other failure leaves the effect unknown: `unavailable`. */
+  /** Mutations never reject. 422 (the server refused the body) is `invalid`, except an initial keyed `save` non-schema 422 which is `unavailable`; every other failure leaves the effect unknown: `unavailable`. */
   async function write<T>(op: SavedViewOp, fields: Record<string, unknown>, key: SavedViewKey | null = null, presentation?: { personPresentation: true }): Promise<Result<T>> {
     if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
     const generation = context.store.generation();
     if (generation === null) return unavailable;
+    const keyedSave = op === 'save' && fields['idempotencyKey'] !== undefined;
+    let resent = false;
     try {
       const body = op === 'remove' && fields['idempotencyKey'] === undefined
         ? { ...fields, idempotencyKey: randomUuidV4() } : fields;
@@ -89,12 +91,16 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
       // The previous strict v1 route rejects the extra key before executing the command.
       if (fallback !== null && !outcome.ok && outcome.error instanceof TransportError
         && outcome.error.code === 'command_schema_rejected' && context.store.generation() === generation) {
+        resent = true;
         outcome = await settle(post(op, fallback, undefined, presentation));
       }
       return sameSession(generation, outcome) as Result<T>;
     } catch (error) {
       if (error instanceof TransportError) {
-        if (error.code === MALFORMED) return { ok: false, reason: 'invalid', detail: 'malformed' };
+        if (error.code === MALFORMED) {
+          if (keyedSave && !resent) return unavailable;
+          return { ok: false, reason: 'invalid', detail: 'malformed' };
+        }
         if (error.code === 'command_too_large' || error.code === 'invalid_command') return { ok: false, reason: 'invalid', detail: error.code };
       }
       return unavailable;

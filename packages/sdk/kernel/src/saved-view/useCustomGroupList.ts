@@ -10,6 +10,7 @@ export type CustomGroupList = {
   status: 'loading' | 'ready' | 'error';
   items: readonly SavedViewListItem[];
   remember(entry: SavedViewListItem): void;
+  refresh(): void;
 };
 const EMPTY_ITEMS: readonly SavedViewListItem[] = [];
 
@@ -43,6 +44,10 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
       items: [...(previous?.ok ? previous.items : []).filter(item => customGroupItemId(item) !== customGroupItemId(entry)), entry],
     }));
   }, [identity, active, client, gen, userId]);
+  const refresh = useCallback(() => {
+    if (!identity.live || !active) return;
+    void refetch({ cancelRefetch: false });
+  }, [identity, active, refetch]);
   let status: CustomGroupList['status'] = 'ready';
   let items = EMPTY_ITEMS;
   if (requested) {
@@ -50,5 +55,5 @@ export function useCustomGroupList(scopeId: string | null, enabled: boolean): Cu
     else if (!query.data.ok) status = 'error';
     else items = query.data.items;
   }
-  return useMemo(() => ({ status, items, remember }), [status, items, remember]);
+  return useMemo(() => ({ status, items, remember, refresh }), [status, items, remember, refresh]);
 }
