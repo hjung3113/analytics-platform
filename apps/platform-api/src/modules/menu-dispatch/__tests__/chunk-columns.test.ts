@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { packColumnarRows } from '@ap/contract-schemas/columnar';
+import { readFileSync } from 'node:fs';
 
 import type { PlatformActor } from '../../platform-port/permissions.js';
+import { createHttpConnector } from '../connectors/http/mapped.js';
 import type { Connector, ConnectorFactories, RoutingLog } from '../connectors/types.js';
 import { declaredContribution } from '../declared-endpoints.js';
 import { type DeclarationBundle, validateDeclarationBundle } from '../declarations-file.js';
@@ -13,6 +14,7 @@ import { routedBootProblems } from '../routing.js';
 import type { Call } from '../bundle/calls.js';
 import type { Routing } from '../bundle/routing.js';
 import type { EndpointDeclarationSpec, MenuEndpointDeclaration } from '../types.js';
+import { defined } from '../../../test-support/defined.js';
 import { menuSnapshotFor } from '../../../test-support/menu-snapshot.js';
 import { stubCheckService } from '../../../test-support/platform-route-stubs.js';
 import { routedBundle } from './bundle-fixtures.js';
@@ -143,8 +145,8 @@ describe('versionCheck and Scope in handleRouted', () => {
     correlationId: 'corr-1',
   };
 
-  function runWithConnector(connector: Connector, log?: (entry: RoutingLog) => void, signal?: AbortSignal, timeoutMs = 10_000) {
-    const bundle = validateDeclarationBundle(chunkBundle()) as DeclarationBundle;
+  function runWithConnector(connector: Connector, log?: (entry: RoutingLog) => void, signal?: AbortSignal, timeoutMs = 10_000, routing: Partial<Routing> = {}) {
+    const bundle = validateDeclarationBundle(chunkBundle(routing)) as DeclarationBundle;
     const endpoint = bundle.endpoints[0];
     if (!endpoint) throw new Error('missing endpoint');
     const owner = bundle.endpointOwners[endpoint.id] as Routing;
@@ -165,6 +167,74 @@ describe('versionCheck and Scope in handleRouted', () => {
     const res = await runWithConnector(connector);
     expect(res.outcome).toBe('ok');
     expect(res.data).toEqual([{ ts: Date.UTC(2026, 8, 25, 0, 5, 0, 250), state: 'RUN' }]);
+    expect(res.assessments).toEqual([{ kind: 'coverage', state: 'unknown', reason: 'source_unavailable' }]);
+  });
+
+  it.each(['v2', 'stale', false])('judges the moved key before releasing version %j', async (requestedAtLookup) => {
+    const seen: string[] = [];
+    let room = 'RA1';
+    const connector: Connector = {
+      async *query({ call }) {
+        if (!('statement' in call)) throw new Error('expected statement');
+        if (call.statement.includes('part_versions')) {
+          seen.push('version');
+          room = 'RA2';
+          yield { ver: requestedAtLookup };
+        } else if (call.statement.includes('key_rooms')) {
+          seen.push('key');
+          yield { site: 'SITE-A', room };
+        } else {
+          seen.push('data');
+          yield { room, ts: '2026-09-25 00:05:00', state: 'RUN' };
+        }
+      },
+    };
+    const result = await runWithConnector(connector, undefined, undefined, 10_000, {
+      call: {
+        statement: 'SELECT ts, state FROM syn.bars WHERE room = :rooms AND ts >= :from AND ts < :to',
+        params: { rooms: 'scope.rooms', from: 'params.from', to: 'params.to' },
+      },
+      scopeCheck: {
+        mode: 'resolve-keys', keys: 'scope.rooms', siteField: '/site', roomField: '/room',
+        lookup: { statement: 'SELECT room FROM syn.key_rooms WHERE id = :key', params: { key: 'scope.rooms' } },
+      },
+    });
+    expect(result).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(seen).toEqual(['version', 'key']);
+  });
+
+  it.each([
+    ['9007199254740992', '9007199254740993'],
+    ['true', 'false'],
+    ['1.5', '1.5'],
+    ['null', 'null'],
+  ])('refuses mapped HTTP version values %s and %s as unavailable', async (first, second) => {
+    const bundle = validateDeclarationBundle({
+      ...chunkBundle({
+        call: { mode: 'mapped', method: 'GET', path: '/rows', query: { rooms: 'scope.rooms', from: 'params.from', to: 'params.to' }, response: {} },
+        versionCheck: { lookup: { mode: 'mapped', method: 'GET', path: '/version', response: {} }, field: '/ver' },
+      }),
+      targets: { 'tgt-1': { kind: 'http', baseUrl: 'https://synthetic.test' } },
+    });
+    const endpoint = defined(bundle.endpoints[0]);
+    let versionCalls = 0;
+    const http = createHttpConnector({ fetch: async (url) => String(url).endsWith('/version')
+      ? new Response(`[{"ver":${versionCalls++ === 0 ? first : second}}]`)
+      : new Response('[{"room":"RA1","state":"RUN"}]') });
+    await expect(handleRouted(endpoint, bundle.endpointOwners[endpoint.id] as Routing, bundle,
+      { connectorFactories: { http }, timeoutMs: 10_000 },
+      { ...validArgs, params: { ...validArgs.params, version: first } },
+    )).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('answers error when a chunk selects no leg', async () => {
+    const bundle = validateDeclarationBundle(chunkBundle());
+    const endpoint = defined(bundle.endpoints[0]);
+    const sql = vi.fn<NonNullable<ConnectorFactories['sql']>>();
+    const result = await handleRouted(endpoint, bundle.endpointOwners[endpoint.id] as Routing, bundle,
+      { connectorFactories: { sql }, timeoutMs: 10_000 }, { ...validArgs, scopes: [] });
+    expect(result).toMatchObject({ outcome: 'error', data: null });
+    expect(sql).not.toHaveBeenCalled();
   });
 
   it('returns empty when both version checks match and data has zero rows', async () => {
@@ -296,12 +366,12 @@ describe('versionCheck and Scope in handleRouted', () => {
 });
 
 describe('row cap and columns packing in runQuery and forwarder', () => {
-  function runWithRows(rows: unknown[], maxRows = 2, dictionary: readonly string[] = ['state']) {
+  function runWithRows(rows: unknown[] | null, maxRows = 2, dictionary: readonly string[] = ['state']) {
     const declaration: MenuEndpointDeclaration = {
       spec: chunkSpec({ limits: { maxRows }, columns: { dictionary } }),
       authorize: async () => true,
       validate: () => ({ ok: true }),
-      handle: async () => ({ outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead: rows.length }),
+      handle: async () => ({ outcome: rows?.length ? 'ok' : 'empty', data: rows, ...(rows === null ? {} : { rowsRead: rows.length }) }),
     };
     const registry = createMenuDispatchRegistry([{ endpoints: [declaration] }], { scopeResolver: SCOPE_RESOLVER });
     const shape = judgeQueryShape({
@@ -334,15 +404,13 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
   });
 
   it('packs column order, dictionary order, nulls, __proto__/constructor, and zero rows', async () => {
-    const row1 = JSON.parse('{"z":1,"state":"IDLE","__proto__":"p1","constructor":"c1"}');
-    const row2 = JSON.parse('{"state":null,"z":2,"__proto__":"p2","constructor":"c2"}');
-    const row3 = JSON.parse('{"z":3,"state":"IDLE","__proto__":"p1","constructor":"c1"}');
-    const res = await runWithRows([row1, row2, row3], 10, ['state', '__proto__']);
+    const fixture = JSON.parse(readFileSync(new URL('../../../../../../tooling/test-support/chunk-columns.json', import.meta.url), 'utf8'));
+    const res = await runWithRows(fixture.rows, 10, fixture.dictionary);
     expect(res.outcome).toBe('ok');
     const data = res.data as { count: number; columns: Record<string, unknown> };
     expect(Object.keys(data.columns)).toEqual(['z', 'state', '__proto__', 'constructor']);
     expect(Object.getPrototypeOf(data.columns)).toBe(Object.prototype);
-    expect(data).toEqual(packColumnarRows([row1, row2, row3], { dictionary: ['state', '__proto__'] }));
+    expect(data).toEqual(fixture.answer);
 
     const empty = await runWithRows([], 10);
     expect(empty.outcome).toBe('empty');
@@ -353,16 +421,28 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     await expect(runWithRows([{ a: 1, b: 2 }, { a: 1, c: 3 }], 10)).rejects.toMatchObject({ kind: 'unavailable' });
   });
 
+  it.each([
+    ['undefined', undefined], ['NaN', NaN], ['Infinity', Infinity], ['-Infinity', -Infinity],
+    ['bigint', 1n], ['object', {}], ['array', []],
+  ])('refuses invalid %s cells in direct and dictionary columns', async (_label, cell) => {
+    await expect(runWithRows([{ ts: cell, state: 'RUN' }])).rejects.toMatchObject({ kind: 'unavailable' });
+    await expect(runWithRows([{ ts: 1, state: cell }])).rejects.toMatchObject({ kind: 'unavailable' });
+  });
+
+  it('packs a null empty handler result as the zero block', async () => {
+    expect(await runWithRows(null)).toMatchObject({ outcome: 'empty', data: { count: 0, columns: {} } });
+  });
+
   it('validates envelope upstream columnar shape in forwarder', async () => {
     const signer = { sign: () => 'tok' };
-    const callForwarder = (payload: unknown) => createMenuForwarder({
+    const callForwarder = (payload: unknown, outcome = 'ok') => createMenuForwarder({
       baseUrl: 'https://upstream.example',
       timeoutMs: 5000,
       signer,
       fetch: async () => ({
         ok: true,
         status: 200,
-        json: async () => ({ outcome: 'ok', data: payload, assessments: [], trust: null, correlationId: 'corr-env' }),
+        json: async () => ({ outcome, data: payload, assessments: [], trust: null, correlationId: 'corr-env' }),
       }),
     }).forward({
       endpointId: 'syn.bars',
@@ -374,6 +454,18 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     const ok = await callForwarder({ count: 2, columns: { ts: [1, 2], state: { values: ['RUN'], at: [0, 0] } } });
     expect(ok.outcome).toBe('ok');
     expect(ok.preColumnar).toBe(true);
+
+    await expect(callForwarder({ count: 0, columns: {} }, 'empty')).resolves.toMatchObject({ outcome: 'empty' });
+    await expect(callForwarder({ count: 1, columns: { state: { values: ['RUN', 'RUN', 'unused'], at: [1] } } })).resolves.toMatchObject({ outcome: 'ok' });
+    for (const malformed of [
+      { count: 0, columns: {} },
+      { count: 1, columns: { state: ['RUN'] } },
+      { count: 1, columns: { ts: { values: [1], at: [0] } } },
+      { count: 1, columns: { ts: [{}] } },
+    ]) {
+      await expect(callForwarder(malformed)).rejects.toMatchObject({ kind: 'unavailable' });
+    }
+    await expect(callForwarder({ count: 1, columns: { ts: [1] } }, 'empty')).rejects.toMatchObject({ kind: 'unavailable' });
 
     // Wrong column length
     await expect(callForwarder({ count: 2, columns: { ts: [1] } })).rejects.toMatchObject({ kind: 'unavailable' });
@@ -406,6 +498,7 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
         },
       },
     };
+    let stale = false;
     let upstreamPayload: unknown = {
       count: 2,
       columns: { ts: [1000, 2000], state: { values: ['RUN'], at: [0, 0] } },
@@ -417,7 +510,10 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
       fetch: async () => ({
         ok: true,
         status: 200,
-        json: async () => ({ outcome: 'ok', data: upstreamPayload, assessments: [], trust: null, correlationId: 'corr-env-chunk' }),
+        json: async () => ({
+          outcome: stale ? 'error' : 'ok', data: upstreamPayload, assessments: [], trust: null, correlationId: 'corr-env-chunk',
+          ...(stale ? { message: 'chunk_version_changed', recovery: { retryable: false } } : {}),
+        }),
       }),
     });
     const contribution = declaredContribution({
@@ -440,6 +536,11 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
 
     upstreamPayload = { count: 2, columns: { ts: [1000] } };
     await expect(runQuery(shape, ACTOR, 'corr-env-chunk', undefined, async () => 'sv-1')).rejects.toMatchObject({ kind: 'unavailable' });
+
+    stale = true;
+    const changed = await runQuery(shape, ACTOR, 'corr-env-chunk', undefined, async () => 'sv-1');
+    expect(changed).toMatchObject({ outcome: 'error', data: null, message: 'chunk_version_changed' });
+    expect(changed).not.toHaveProperty('recovery');
   });
 });
 
@@ -504,6 +605,23 @@ describe('boot refusals for 1, 2, 3', () => {
   });
 
   it.each([
+    ['data call binding Context from', () => chunkBundle({
+      call: { statement: 'SELECT room FROM syn.bars WHERE room = :rooms AND ts >= :from AND ts < :to',
+        params: { rooms: 'scope.rooms', from: 'context.from', to: 'params.to' } },
+    }), /chunk data call must bind params.from/],
+    ['data call binding Context to', () => chunkBundle({
+      call: { statement: 'SELECT room FROM syn.bars WHERE room = :rooms AND ts >= :from AND ts < :to',
+        params: { rooms: 'scope.rooms', from: 'params.from', to: 'context.to' } },
+    }), /chunk data call must bind params.to/],
+    ['non-string version', () => {
+      const base = chunkBundle();
+      return chunkBundle({}, { paramTypes: { ...base.endpoints[0]?.paramTypes, version: { type: 'number' } } });
+    }, /chunk paramTypes.version must be string without an enum/],
+    ['enum on from', () => {
+      const base = chunkBundle();
+      return chunkBundle({}, { paramTypes: { ...base.endpoints[0]?.paramTypes, from: { type: 'string', enum: [PERIOD.from] } } });
+    }, /chunk paramTypes.from must be string without an enum/],
+    ['skip unrouted rooms', () => chunkBundle({ unroutedRooms: 'skip' }), /unroutedRooms skip is refused on a core-answered chunk endpoint/],
     ['core chunk without versionCheck', () => chunkBundle({ versionCheck: undefined }), /needs versionCheck/],
     ['versionCheck on non-chunk endpoint', () => chunkBundle({}, { chunk: undefined }), /versionCheck is only allowed/],
     ['envelope versionCheck.lookup', () => chunkBundle({ versionCheck: { lookup: { mode: 'envelope' }, field: '/ver' } }), /non-envelope/],

@@ -114,7 +114,14 @@ export function routingProblems(bundle: {
       } else if (endpoint.limits?.maxRows === undefined) add('non-paged core-answered endpoint needs limits.maxRows');
       if (endpoint.paramKeys.includes('filters')) add('filters is refused on a core-answered endpoint');
     }
-    if (isChunk && core && !owner.versionCheck) add('core-answered chunk endpoint needs versionCheck');
+    if (isChunk && core) {
+      if (!owner.versionCheck) add('core-answered chunk endpoint needs versionCheck');
+      if (owner.unroutedRooms === 'skip') add('unroutedRooms skip is refused on a core-answered chunk endpoint');
+      for (const key of ['from', 'to', 'version']) {
+        const param = endpoint.paramTypes?.[key];
+        if (param?.type !== 'string' || param.enum !== undefined) add(`chunk paramTypes.${key} must be string without an enum`);
+      }
+    }
     if ((!isChunk || !core) && owner.versionCheck) add('versionCheck is only allowed on a core-answered chunk endpoint');
     if (isChunk) {
       if (owner.merge !== undefined) add('merge is refused on a chunk endpoint');
@@ -158,6 +165,12 @@ export function routingProblems(bundle: {
     for (const [index, route] of owner.routes.entries()) {
       const prefix = `route ${index}`;
       const call = routeCall(owner, route);
+      if (isChunk && !isEnvelope(call)) {
+        const bindings = callBindings(call);
+        for (const bound of ['params.from', 'params.to']) {
+          if (!bindings.includes(bound)) add(`${prefix}: chunk data call must bind ${bound}`);
+        }
+      }
       const check = owner.scopeCheck;
       if (check?.mode === 'resolve-keys' && !isEnvelope(call)) {
         const keyless = typeof check.keys !== 'string' && Array.isArray(check.keys.const) && check.keys.const.length === 0;

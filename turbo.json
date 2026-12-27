@@ -49,7 +49,8 @@
         "$TURBO_ROOT$/tooling/test-support/vitest-projects.mjs",
         "$TURBO_ROOT$/tooling/test-support/late-timers-setup.mjs",
         "$TURBO_ROOT$/tooling/test-support/node-project-setup.mjs",
-        "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs"
+        "$TURBO_ROOT$/tooling/test-support/browser-globals.mjs",
+        "$TURBO_ROOT$/tooling/test-support/chunk-columns.json"
       ]
     },
     "build": {

@@ -11,8 +11,7 @@ export type ColumnarDictionaryColumn<T = unknown> = { values: T[]; at: number[] 
 export type ColumnarColumn<T = unknown> = T[] | ColumnarDictionaryColumn<T>;
 export type ColumnarRows = { count: number; columns: Record<string, ColumnarColumn> };
 
-export const CHUNK_PARAM_KEYS = ['from', 'to', 'version'] as const;
-export const CHUNK_VERSION_MAX_LENGTH = 200;
+const CHUNK_VERSION_MAX_LENGTH = 200;
 
 const CALENDAR_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/;
 const MINUTE_MS = 60_000;
@@ -68,9 +67,21 @@ export function chunkParamsProblem(
 const isRecordObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
+const isColumnCell = (value: unknown): boolean =>
+  value === null || typeof value === 'string' || typeof value === 'boolean' ||
+  (typeof value === 'number' && Number.isFinite(value));
+
+function isCellArray(value: unknown): value is unknown[] {
+  if (!Array.isArray(value)) return false;
+  for (let i = 0; i < value.length; i += 1) {
+    if (!isColumnCell(value[i])) return false;
+  }
+  return true;
+}
+
 /**
  * Packs a row array into the columnar wire shape in the field order of the first row.
- * Returns `null` when any row is not a record object or rows do not share the exact same own keys.
+ * Returns `null` for invalid rows or cells, or when rows do not share the same own keys.
  * Safe for keys such as `__proto__` and `constructor`.
  */
 export function packColumnarRows(rows: readonly unknown[], spec: ColumnsSpec): ColumnarRows | null {
@@ -96,6 +107,7 @@ export function packColumnarRows(rows: readonly unknown[], spec: ColumnsSpec): C
       const at: number[] = new Array<number>(rows.length);
       for (let i = 0; i < rows.length; i += 1) {
         const value = (rows[i] as Record<string, unknown>)[key];
+        if (!isColumnCell(value)) return null;
         let index = indexByValue.get(value);
         if (index === undefined) {
           index = values.length;
@@ -113,7 +125,9 @@ export function packColumnarRows(rows: readonly unknown[], spec: ColumnsSpec): C
     } else {
       const column: unknown[] = new Array<unknown>(rows.length);
       for (let i = 0; i < rows.length; i += 1) {
-        column[i] = (rows[i] as Record<string, unknown>)[key];
+        const value = (rows[i] as Record<string, unknown>)[key];
+        if (!isColumnCell(value)) return null;
+        column[i] = value;
       }
       Object.defineProperty(columns, key, {
         value: column,
@@ -130,7 +144,7 @@ export function packColumnarRows(rows: readonly unknown[], spec: ColumnsSpec): C
  * Validates the columnar shape returned by an envelope upstream:
  * `{ count, columns }` with exact keys, every column length equal to `count`, and dictionary indices in range.
  */
-export function isValidColumnarRows(value: unknown): value is ColumnarRows {
+export function isValidColumnarRows(value: unknown, spec: ColumnsSpec): value is ColumnarRows {
   if (!isRecordObject(value)) return false;
   const topKeys = Object.keys(value);
   if (topKeys.length !== 2 || !Object.hasOwn(value, 'count') || !Object.hasOwn(value, 'columns')) return false;
@@ -139,17 +153,18 @@ export function isValidColumnarRows(value: unknown): value is ColumnarRows {
   if (!isRecordObject(columns)) return false;
   const colKeys = Object.keys(columns);
   if (count === 0) return colKeys.length === 0;
+  const dictionary = new Set(spec.dictionary);
   for (const key of colKeys) {
     const col = columns[key];
-    if (Array.isArray(col)) {
-      if (col.length !== count) return false;
+    if (!dictionary.has(key)) {
+      if (!isCellArray(col) || col.length !== count) return false;
       continue;
     }
     if (!isRecordObject(col)) return false;
     const dictKeys = Object.keys(col);
     if (dictKeys.length !== 2 || !Object.hasOwn(col, 'values') || !Object.hasOwn(col, 'at')) return false;
     const { values, at } = col;
-    if (!Array.isArray(values) || !Array.isArray(at) || at.length !== count) return false;
+    if (!isCellArray(values) || !Array.isArray(at) || at.length !== count) return false;
     for (let i = 0; i < at.length; i += 1) {
       const idx = at[i];
       if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0 || idx >= values.length) return false;

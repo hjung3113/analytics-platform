@@ -101,6 +101,7 @@ async function createTransportApp(opts: {
   await installCoreRequestGates({
     app,
     pool,
+    workspaceId: WORKSPACE_ID,
     apiTokenService: { authenticate: authenticate as never },
     sessionService: { lookupActorIdByToken },
   });
@@ -320,9 +321,11 @@ describe('core-transport root Fastify setup (#4466 slice 1)', () => {
 
   it('gives authenticated sessions a separate 600/min bucket on POST /api/v1/menu-query without touching the 100/min ordinary bucket', async () => {
     const actor2 = '10000000-0000-4000-8000-000000000002';
+    const foreignWorkspace = '10000000-0000-4000-8000-000000000099';
     const sessions = new Map<string, { workspace_id: string; actor_id: string }>([
       ['sess-1', { workspace_id: WORKSPACE_ID, actor_id: ACTOR_ID }],
       ['sess-2', { workspace_id: WORKSPACE_ID, actor_id: actor2 }],
+      ['sess-foreign', { workspace_id: foreignWorkspace, actor_id: ACTOR_ID }],
     ]);
     const built = await createTransportApp({
       sessionLookup: async (tok) => sessions.get(tok) ?? null,
@@ -347,6 +350,17 @@ describe('core-transport root Fastify setup (#4466 slice 1)', () => {
       } as never,
     });
     await app.ready();
+
+    const foreignHeaders = { cookie: `${SESSION_COOKIE_NAME}=sess-foreign` };
+    for (let request = 0; request < 2; request += 1) {
+      const denied = await app.inject({ method: 'POST', url: MENU_QUERY_PREFIX, headers: foreignHeaders, payload: {} });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.json()).toMatchObject({ code: 'auth.workspace_mismatch' });
+    }
+    expect(built.lookupActorIdByToken).toHaveBeenCalledTimes(1);
+    expect(built.rows.filter(row => row.routeGroup === 'global').map(row => row.key)).toEqual([
+      `${foreignWorkspace}:${ACTOR_ID}`, `${foreignWorkspace}:${ACTOR_ID}`,
+    ]);
 
     // Actor 1: 600 menu queries pass, #601 is 429 with retry_after_seconds; ordinary route still passes.
     const sess1Headers = { cookie: `${SESSION_COOKIE_NAME}=sess-1` };

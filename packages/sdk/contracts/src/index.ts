@@ -54,10 +54,7 @@ export {
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export {
-  CHUNK_PARAM_KEYS,
-  CHUNK_VERSION_MAX_LENGTH,
   chunkParamsProblem,
-  isValidColumnarRows,
   packColumnarRows,
   type ChunkSpec,
   type ColumnarColumn,

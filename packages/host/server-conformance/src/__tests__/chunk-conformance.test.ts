@@ -19,14 +19,16 @@ const chunkEndpoint = defineEndpoint<{ from: string; to: string; version: string
 });
 
 describe('server-conformance chunk refusals', () => {
-  it('derives and passes chunk window and version refusals without extra sample data', async () => {
+  it.each([30, Number.MAX_SAFE_INTEGER])('isolates each refusal with a maxMinutes of %s', async maxMinutes => {
+    const spec = { ...chunkEndpoint, chunk: { maxMinutes } };
+    let simulateStaleVersion = false;
     const adapter = {
       menuQuery: async (req: MenuQuery): Promise<ApiResponse<unknown>> => {
         if (req.endpoint !== chunkEndpoint.id) {
           return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'c', message: 'unknown' };
         }
-        const problem = chunkParamsProblem(
-          chunkEndpoint.chunk!,
+        const problem = simulateStaleVersion ? 'chunk_version_changed' : chunkParamsProblem(
+          spec.chunk,
           req.context,
           (req.params ?? {}) as Record<string, unknown>,
         );
@@ -48,7 +50,7 @@ describe('server-conformance chunk refusals', () => {
       context: { scopeId: 'MEM', from: '2026-09-25T00:00:00', to: '2026-09-25T08:00:00' },
       foreignScopeId: 'OTHER',
       cases: [{
-        spec: chunkEndpoint,
+        spec,
         params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
       }],
       ports: {
@@ -70,7 +72,7 @@ describe('server-conformance chunk refusals', () => {
     expect(chunkChecks.map((check) => check.id)).toEqual([
       'syn.bars · chunk from before context.from → error',
       'syn.bars · chunk to after context.to → error',
-      'syn.bars · chunk window longer than maxMinutes → error',
+      ...(maxMinutes === 30 ? ['syn.bars · chunk window longer than maxMinutes → error'] : []),
       'syn.bars · chunk reversed window (from >= to) → error',
       'syn.bars · chunk impossible calendar date → error',
       'syn.bars · chunk blank version → error',
@@ -79,6 +81,9 @@ describe('server-conformance chunk refusals', () => {
 
     const results = await runServerConformance(harness);
     const chunkResults = results.filter((result) => result.id.startsWith('syn.bars · chunk '));
-    expect(chunkResults.every((result) => result.status === 'passed')).toBe(true);
+    expect(chunkResults.map(result => [result.id, result.status])).toEqual(chunkChecks.map(check => [check.id, 'passed']));
+    simulateStaleVersion = true;
+    const failures = await Promise.all(chunkChecks.map(check => check.run()));
+    expect(failures).toEqual(chunkChecks.map(() => expect.stringContaining('got error (chunk_version_changed)')));
   });
 });

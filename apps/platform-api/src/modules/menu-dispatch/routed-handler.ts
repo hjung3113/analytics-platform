@@ -22,6 +22,7 @@ export interface RoutedDependencies {
 }
 const noData = (outcome: 'error' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
 const coreUnknownAssessments = (kinds: DeclaredEndpoint['kinds']) => (kinds ?? []).map((kind) => ({ kind, state: 'unknown' as const, reason: 'source_unavailable' as const }));
+const versionChanged = (): UntypedEndpointResult => ({ ...noData('error'), message: 'chunk_version_changed' });
 
 /** Final contract projection. Driver-specific precision/time handling belongs in the connector. */
 export function projectRow(row: unknown, call: Call): unknown {
@@ -108,6 +109,7 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
   const rooms = allowedRooms(endpoint.context.roomNames === 'apply', args);
   const selected = selectRoutes(owner, site, rooms);
   if (!selected.ok) return noData('error');
+  if (selected.legs.length === 0 && endpoint.chunk !== undefined) return noData('error');
   if (selected.legs.length === 0) return { outcome: 'empty', data: null, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   const partial = owner.merge?.partial === 'coverage';
   const paged = endpoint.paramKeys.includes('page');
@@ -195,6 +197,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       routed: { baseUrl: target.baseUrl, ...(target.aud ? { aud: target.aud } : {}), site, rooms: chosen.rooms },
       ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }),
       ...(endpoint.columns === undefined ? {} : { columns: endpoint.columns }),
+      ...(endpoint.chunk === undefined ? {} : { chunk: true }),
     });
   }
   const factory = target && deps.connectorFactories[target.kind];
@@ -215,6 +218,19 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
     deps.log?.({ actorId: args.actor.actor_id, correlationId: args.correlationId, endpointId: endpoint.id, targetId: chosen.targetId });
     const connector = factory(target, deps.targetSecrets?.[chosen.targetId]);
     const leg = (legCall: Call, override?: Parameters<typeof resolveBindings>[4]): ConnectorLeg => ({ targetId: chosen.targetId, call: legCall, site: mappedSite, rooms: outgoingRooms, bindings: resolveBindings(legCall, args, mappedSite, outgoingRooms, override) });
+    const checkVersion = async (): Promise<boolean> => {
+      if (!owner.versionCheck) return true;
+      const resolved: unknown[] = [];
+      await readRows(connector, leg(owner.versionCheck.lookup), signal, deadlineAt, 2, (row) => resolved.push(row));
+      if (resolved.length !== 1) return false;
+      const raw = pointerValue(resolved[0], owner.versionCheck.field);
+      if (typeof raw !== 'string' && !(typeof raw === 'number' && Number.isSafeInteger(raw))) {
+        throw new MenuUpstreamError('unavailable');
+      }
+      return String(raw) === args.params.version;
+    };
+    // Read the version before resolving keys and give a Scope refusal precedence over the lookup result.
+    const [initialVersion] = owner.versionCheck ? await Promise.allSettled([checkVersion()]) : [];
     if (owner.scopeCheck?.mode === 'resolve-keys') {
       const check = owner.scopeCheck;
       const keys = bindingValue(check.keys, args, mappedSite, outgoingRooms);
@@ -230,16 +246,8 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
         }
       }
     }
-    const checkVersion = async (): Promise<boolean> => {
-      if (!owner.versionCheck) return true;
-      const resolved: unknown[] = [];
-      await readRows(connector, leg(owner.versionCheck.lookup), signal, deadlineAt, 2, (row) => resolved.push(row));
-      if (resolved.length !== 1) return false;
-      const raw = pointerValue(resolved[0], owner.versionCheck.field);
-      if (raw === undefined || raw === null || !['string', 'number', 'bigint', 'boolean'].includes(typeof raw)) return false;
-      return String(raw) === args.params.version;
-    };
-    if (owner.versionCheck && !(await checkVersion())) return { outcome: 'error', data: null, assessments: [], trust: null, message: 'chunk_version_changed' };
+    if (initialVersion?.status === 'rejected') throw initialVersion.reason;
+    if (initialVersion?.value === false) return versionChanged();
     let rowsRead = 0;
     const rows: unknown[] = [];
     await readRows(connector, leg(call), signal, deadlineAt, rowCap, (row) => {
@@ -252,7 +260,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       if (allowed) rows.push(projectRow(row, call));
       if (rowsRead === rowCap) onOverflow?.();
     });
-    if (owner.versionCheck && !(await checkVersion())) return { outcome: 'error', data: null, assessments: [], trust: null, message: 'chunk_version_changed' };
+    if (owner.versionCheck && !(await checkVersion())) return versionChanged();
     return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   } catch (error) {
     if (error instanceof ScopeFailure) throw error;

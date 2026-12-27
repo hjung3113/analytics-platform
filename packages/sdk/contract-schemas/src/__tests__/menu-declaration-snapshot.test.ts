@@ -80,23 +80,27 @@ describe('menu declaration snapshot', () => {
     expect(weaker.digest).not.toBe(snapshot.digest);
   });
 
-  it('emits chunk and columns when declared, moves the digest, and leaves endpoints without them unchanged', () => {
-    const base = menuDeclarationSnapshot(input);
-    const chunked = defineEndpoint<{ from: string; to: string; version: string }, unknown>({
+  it('pins the digest of a populated snapshot without chunk or columns', () => {
+    expect(menuDeclarationSnapshot(input).digest).toBe('sha256:a77c5de9c3be12b9d2d5697e971989562d0cb0b39bac5f8650d378fb2a8482c1');
+  });
+
+  it.each([
+    { chunk: { maxMinutes: 30 } },
+    { columns: { dictionary: ['state'] } },
+  ])('includes %j in the digest for an otherwise identical endpoint', (field) => {
+    const endpoint = defineEndpoint<{ from: string; to: string; version: string }, unknown>({
       ...rows,
       id: 'syn.bars',
       paramKeys: { from: true, to: true, version: true },
-      chunk: { maxMinutes: 30 },
-      columns: { dictionary: ['state'] },
     });
-    const withChunk = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, chunked] });
-    expect(menuDeclarationSnapshotSchema.parse(withChunk)).toEqual(withChunk);
-    expect(withChunk.endpoints.find((row) => row.id === 'syn.rows')).toEqual(base.endpoints.find((row) => row.id === 'syn.rows'));
-    expect(withChunk.endpoints.find((row) => row.id === 'syn.bars')).toMatchObject({
-      chunk: { maxMinutes: 30 },
-      columns: { dictionary: ['state'] },
+    const before = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, endpoint] });
+    const after = menuDeclarationSnapshot({ ...input, endpoints: [sum, rows, { ...endpoint, ...field }] });
+    expect(menuDeclarationSnapshotSchema.parse(after)).toEqual(after);
+    expect(after.endpoints.find((row) => row.id === 'syn.bars')).toEqual({
+      ...before.endpoints.find((row) => row.id === 'syn.bars'),
+      ...field,
     });
-    expect(withChunk.digest).not.toBe(base.digest);
+    expect(after.digest).not.toBe(before.digest);
   });
 
   it.each([

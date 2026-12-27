@@ -1,0 +1,17 @@
+{
+  "rows": [
+    { "z": 1, "state": "IDLE", "__proto__": "p1", "constructor": "c1" },
+    { "state": null, "z": 2, "__proto__": "p2", "constructor": "c2" },
+    { "z": 3, "state": "IDLE", "__proto__": "p1", "constructor": "c1" }
+  ],
+  "dictionary": ["state", "__proto__"],
+  "answer": {
+    "count": 3,
+    "columns": {
+      "z": [1, 2, 3],
+      "state": { "values": ["IDLE", null], "at": [0, 1, 0] },
+      "__proto__": { "values": ["p1", "p2"], "at": [0, 1, 0] },
+      "constructor": ["c1", "c2", "c1"]
+    }
+  }
+}

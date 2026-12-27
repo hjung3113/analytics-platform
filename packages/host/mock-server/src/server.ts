@@ -338,7 +338,12 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
   const explicitEmptySet = [o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0);
   if (endpointOutcome === 'empty') {
-    return { ...base, outcome: 'empty', assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment) };
+    return {
+      ...base,
+      outcome: 'empty',
+      ...(o.columns !== undefined && !explicitEmptySet ? { data: packColumnarRows([], o.columns) as T } : {}),
+      assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment),
+    };
   }
   const { maxFixedEquipment } = o;
   const selectedCount = o.global.selection?.length ?? 0;
@@ -420,7 +425,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     if (data.length > o.maxRows) return { ...base, outcome: 'too_large', message: `Result has ${data.length} rows, over the declared maxRows ${o.maxRows}` };
   }
   let wireData: T = data;
-  let columnarEmpty = false;
+  let columnarEmpty: boolean | undefined;
   if (o.columns !== undefined && s !== 'malformed') {
     const rowsToPack = mart && s === 'empty' ? [] : data;
     if (!Array.isArray(rowsToPack)) return { ...base, outcome: 'error', message: 'unavailable' };
@@ -429,9 +434,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     wireData = packed as T;
     columnarEmpty = packed.count === 0;
   }
-  const empty = (mart && s === 'empty')
-    || columnarEmpty
-    || (s !== 'malformed' && o.isEmpty?.(data) === true);
+  const empty = columnarEmpty ?? ((mart && s === 'empty') || (s !== 'malformed' && o.isEmpty?.(data) === true));
   if (mart && o.responseMetadata) {
     const envelope = { correlationId, data: wireData, outcome: empty ? 'empty' : 'ok' } as const;
     const kinds = [...new Set(o.kinds)];

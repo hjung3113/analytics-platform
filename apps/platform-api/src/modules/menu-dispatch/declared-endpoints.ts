@@ -124,6 +124,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
             args,
             ...(maxEquipment === undefined ? {} : { limits: { maxEquipment } }),
             ...(columns === undefined ? {} : { columns }),
+            ...(chunk === undefined ? {} : { chunk: true }),
           });
         },
       };

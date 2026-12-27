@@ -102,7 +102,7 @@ export interface RoutedEnvelopeDestination {
 }
 export interface MenuForwarder {
   /** `limits` is sent to the upstream, which judges it on the equipment it resolves (real-server-checklist §3). */
-  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination; limits?: { maxEquipment: number }; columns?: ColumnsSpec }): Promise<UntypedEndpointResult>;
+  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination; limits?: { maxEquipment: number }; columns?: ColumnsSpec; chunk?: boolean }): Promise<UntypedEndpointResult>;
 }
 
 /** Server-owned evidence for equipment matching this query, independent of the envelope provider's reply. */
@@ -187,7 +187,7 @@ export function createMenuForwarder({
 }): MenuForwarder {
   const normalizedBaseUrl = normalizeMenuUpstreamBaseUrl(baseUrl);
   return {
-    async forward({ endpointId, path, args, routed, limits, columns }) {
+    async forward({ endpointId, path, args, routed, limits, columns, chunk }) {
       const destination = routed ? new URL(normalizeMenuUpstreamBaseUrl(routed.baseUrl)) : destinationOf(normalizedBaseUrl, path);
       const token = signer.sign({
         sub: args.actor.actor_id,
@@ -227,10 +227,12 @@ export function createMenuForwarder({
       const envelope = parsed.data;
       const columnarAnswered = columns !== undefined && (envelope.outcome === 'ok' || envelope.outcome === 'empty');
       if (columnarAnswered) {
-        if (!isValidColumnarRows(envelope.data)) throw new MenuUpstreamError('unavailable');
-        if (envelope.outcome === 'empty' && (envelope.data.count !== 0 || Object.keys(envelope.data.columns).length !== 0)) {
+        if (!isValidColumnarRows(envelope.data, columns) || (envelope.outcome === 'empty') !== (envelope.data.count === 0)) {
           throw new MenuUpstreamError('unavailable');
         }
+      }
+      if (chunk && envelope.outcome === 'error' && envelope.message === 'chunk_version_changed') {
+        return { outcome: 'error', data: null, assessments: envelope.assessments, trust: envelope.trust, message: envelope.message };
       }
       // An upstream denial target reaches the access-request dialog only when it names this request's own Site, and
       // for a room one of the submitted rooms; anything else is not evidence about this denial (#2595 review C3).

@@ -11,6 +11,7 @@ import { loadMenuDeclarationSetup } from '../../../menu-declarations.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
+import { defined } from '../../../test-support/defined.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { uid } from '../../../test-support/ids.js';
 import { withMenuSnapshotFile } from '../../../test-support/menu-snapshot.js';
@@ -65,7 +66,7 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
 
   const query = (
     id: string,
-    params: { from: string; to: string; version: string },
+    params: { from: string; to: string; version: string; key?: string },
     rooms: string[] | null = ['RA1'],
   ) =>
     app.inject({
@@ -138,7 +139,16 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
 
     const bundleFile = join(dir, 'bundle.json');
     await writeFile(bundleFile, JSON.stringify({
-      endpoints: [endpoint('chunk'), endpoint('chunkLocked'), endpoint('chunkUnfiltered')],
+      endpoints: [
+        { ...endpoint('chunk'), kinds: ['collection', 'coverage'] },
+        endpoint('chunkLocked'),
+        endpoint('chunkUnfiltered'),
+        {
+          ...endpoint('chunkKeyLocked'),
+          paramKeys: ['from', 'to', 'version', 'key'],
+          paramTypes: { ...endpoint('chunkKeyLocked').paramTypes, key: { type: 'string' } },
+        },
+      ],
       actions: [],
       permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
       targets,
@@ -161,6 +171,22 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
             response,
           },
           scopeCheck,
+          versionCheck,
+        },
+        'syn.chunkKeyLocked': {
+          routes: route,
+          call: {
+            statement: `SELECT ts, state FROM ${schema}.records WHERE site = :site AND seq = :key::integer AND ts >= :from::timestamp AND ts < :to::timestamp`,
+            params: { site: 'scope.site', key: 'params.key', from: 'params.from', to: 'params.to' },
+            response,
+          },
+          scopeCheck: {
+            mode: 'resolve-keys', keys: 'params.key', siteField: '/site', roomField: '/room',
+            lookup: {
+              statement: `SELECT site, room, pg_advisory_xact_lock_shared(${LOCK_CLASS_ID}, ${LOCK_OBJ_ID}) AS _gate FROM ${schema}.records WHERE seq = :key::integer`,
+              params: { key: 'params.key' },
+            },
+          },
           versionCheck,
         },
         'syn.chunkUnfiltered': {
@@ -245,6 +271,10 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
     expect(hit.statusCode).toBe(200);
     expect(hit.json()).toMatchObject({
       outcome: 'ok',
+      assessments: [
+        { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+        { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+      ],
       data: {
         count: 3,
         columns: {
@@ -309,6 +339,77 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
       );
       await lockConn.end();
     }
+  });
+
+  it('includes key resolution in the version window when a key changes rooms', async () => {
+    const lockConn = new pg.Client({ connectionString: MIGRATE_URL });
+    await lockConn.connect();
+    let pending: ReturnType<typeof query> | undefined;
+    try {
+      await lockConn.query('BEGIN');
+      await lockConn.query('SELECT pg_advisory_xact_lock($1, $2)', [LOCK_CLASS_ID, LOCK_OBJ_ID]);
+      pending = query('chunkKeyLocked', { ...FILLED_PART, key: '1', version: 'v2' });
+      await expect.poll(async () => {
+        const waiting = await migrate.pool.query(
+          `SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND classid = $1 AND objid = $2 AND NOT granted`,
+          [LOCK_CLASS_ID, LOCK_OBJ_ID],
+        );
+        return waiting.rows.length;
+      }).toBeGreaterThan(0);
+      await lockConn.query(`UPDATE ${schema}.records SET room = 'RA2' WHERE seq = 1`);
+      await lockConn.query(`UPDATE ${schema}.part_versions SET ver = 'v2' WHERE site = $1 AND part_from = $2 AND part_to = $3`,
+        ['SITE-A', FILLED_PART.from, FILLED_PART.to]);
+      await lockConn.query('COMMIT');
+
+      const changed = await pending;
+      expect(changed.statusCode).toBe(200);
+      expect(changed.json()).toMatchObject({ outcome: 'error', data: null, message: 'chunk_version_changed' });
+      const denied = await query('chunkKeyLocked', { ...FILLED_PART, key: '1', version: 'v1' });
+      expect(denied.statusCode).toBe(200);
+      expect(denied.json()).toMatchObject({ outcome: 'forbidden', data: null });
+    } finally {
+      await lockConn.end();
+      await pending?.catch(() => {});
+      await migrate.pool.query(`UPDATE ${schema}.records SET room = 'RA1' WHERE seq = 1`);
+      await migrate.pool.query(`UPDATE ${schema}.part_versions SET ver = 'v1' WHERE site = $1 AND part_from = $2 AND part_to = $3`,
+        ['SITE-A', FILLED_PART.from, FILLED_PART.to]);
+    }
+  });
+
+  it('judges Scope and permission afresh for every part of one HTTP session', async () => {
+    const first = await query('chunk', { ...FILLED_PART, version: 'v1' });
+    expect(first.statusCode).toBe(200);
+    expect(first.json()).toMatchObject({ outcome: 'ok', data: { count: 3 } });
+    expect(logs).toHaveLength(1);
+
+    logs.length = 0;
+    grants = [];
+    const scopeDenied = await query('chunk', { from: '2026-11-01T00:05:00', to: FILLED_PART.to, version: 'v1' });
+    expect(scopeDenied.statusCode).toBe(200);
+    expect(scopeDenied.json()).toMatchObject({ outcome: 'forbidden', data: null });
+    expect(logs).toHaveLength(0);
+
+    grants = [{ site: 'SITE-A', rooms: ['RA1'] }];
+    const actor = defined(actorId);
+    const deny = await migrate.pool.query<{ id: string }>(
+      `INSERT INTO permission.permission_denies (workspace_id, actor_id, capability, reason, created_by_actor_id)
+       VALUES ($1, $2, 'workspace.read', 'Synthetic chunk permission withdrawal', $2) RETURNING id`,
+      [WORKSPACE_ID, actor],
+    );
+    const denyId = defined(deny.rows[0]).id;
+    try {
+      const permissionDenied = await query('chunk', { from: '2026-11-01T00:10:00', to: FILLED_PART.to, version: 'v1' });
+      expect(permissionDenied.statusCode).toBe(200);
+      expect(permissionDenied.json()).toMatchObject({ outcome: 'forbidden', data: null });
+      expect(logs).toHaveLength(0);
+    } finally {
+      await migrate.pool.query('DELETE FROM permission.permission_denies WHERE id = $1', [denyId]);
+    }
+
+    const restored = await query('chunk', { ...EMPTY_PART, version: 'v1' });
+    expect(restored.statusCode).toBe(200);
+    expect(restored.json()).toMatchObject({ outcome: 'empty', data: { count: 0, columns: {} } });
+    expect(logs).toHaveLength(1);
   });
 
   it('answers empty for a part with zero rows and the right version', async () => {

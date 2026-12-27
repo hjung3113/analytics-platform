@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
-  defineEndpoint, groupId, packColumnarRows,
+  defineEndpoint, groupId, type ColumnarRows,
   type Capability, type ContextKey, type EndpointSpec, type MenuMeta,
 } from '@ap/contracts';
 import { createMockAdapter } from '../adapter';
-import { defineMockEndpoint, MockRegistrationError, MockRequestError } from '../query/endpoints';
+import { defineMockAsyncEndpoint, defineMockEndpoint, MockRegistrationError, MockRequestError } from '../query/endpoints';
 import { getRole, setRole, setScenario } from '../server';
 import type { RoleId } from '../world';
 
@@ -31,9 +32,10 @@ const registry = {
 };
 
 type ChunkParams = { from: string; to: string; version: string };
+interface SampleRow { z: number; state: string | null; }
 
-function chunkSpec(over: Partial<EndpointSpec<ChunkParams, unknown>> = {}): EndpointSpec<ChunkParams, unknown> {
-  return defineEndpoint<ChunkParams, unknown>({
+function chunkSpec<T = unknown>(over: Partial<EndpointSpec<ChunkParams, T>> = {}): EndpointSpec<ChunkParams, T> {
+  return defineEndpoint<ChunkParams, T>({
     id: 'syn.bars',
     menuId: 'owner',
     paramKeys: { from: true, to: true, version: true },
@@ -111,24 +113,24 @@ describe('mock-server chunk & columns', () => {
   });
 
   it('packs columns matching server output, enforces maxRows before packing, handles zero rows and chunk_version_changed', async () => {
-    const rows = [
-      JSON.parse('{"ts":1,"state":"IDLE","__proto__":"a"}'),
-      JSON.parse('{"state":null,"ts":2,"__proto__":"b"}'),
-    ];
+    const fixture = JSON.parse(readFileSync('../../../tooling/test-support/chunk-columns.json', 'utf8'));
+    const rows: SampleRow[] = fixture.rows;
     let mode: 'ok' | 'over' | 'empty' | 'uneven' | 'version' = 'ok';
-    const adapter = createMockAdapter({
-      endpoints: [defineMockEndpoint(chunkSpec({ columns: { dictionary: ['state', '__proto__'] } }), {
-        handle: () => {
-          if (mode === 'version') throw new MockRequestError('chunk_version_changed');
-          if (mode === 'empty') return [];
-          if (mode === 'over') return [...rows, { ts: 3, state: 'RUN', __proto__: 'c' }];
-          if (mode === 'uneven') return [{ ts: 1, state: 'RUN' }, { ts: 2, other: 'X' }];
-          return rows;
-        },
-      })],
-      registry,
-      latency: 0,
+    const spec = chunkSpec<ColumnarRows>({ columns: { dictionary: fixture.dictionary }, limits: { maxRows: 3 } });
+    const asyncEndpoint = defineMockAsyncEndpoint(spec, { handle: async () => rows });
+    expectTypeOf(asyncEndpoint.spec).toEqualTypeOf<EndpointSpec<ChunkParams, ColumnarRows>>();
+    const mockEndpoint = defineMockEndpoint(spec, {
+      isEmpty: () => true,
+      handle: () => {
+        if (mode === 'version') throw new MockRequestError('chunk_version_changed');
+        if (mode === 'empty') return [];
+        if (mode === 'over') return [...rows, { ts: 3, state: 'RUN', __proto__: 'c' }];
+        if (mode === 'uneven') return [{ ts: 1, state: 'RUN' }, { ts: 2, other: 'X' }];
+        return rows;
+      },
     });
+    expectTypeOf(mockEndpoint.spec).toEqualTypeOf<EndpointSpec<ChunkParams, ColumnarRows>>();
+    const adapter = createMockAdapter({ endpoints: [mockEndpoint], registry, latency: 0 });
     const req = {
       endpoint: 'syn.bars',
       context: { scopeId: 'MEM', ...PERIOD },
@@ -137,7 +139,12 @@ describe('mock-server chunk & columns', () => {
 
     const ok = await adapter.menuQuery(req);
     expect(ok.outcome).toBe('ok');
-    expect(ok.data).toEqual(packColumnarRows(rows, { dictionary: ['state', '__proto__'] }));
+    expect(ok.data).toEqual(fixture.answer);
+
+    const forced = createMockAdapter({
+      endpoints: [asyncEndpoint], registry, latency: 0, endpointOutcomes: new Map([[spec.id, 'empty']]),
+    });
+    expect(await forced.menuQuery(req)).toMatchObject({ outcome: 'empty', data: { count: 0, columns: {} } });
 
     mode = 'over';
     const over = await adapter.menuQuery(req);
@@ -160,5 +167,22 @@ describe('mock-server chunk & columns', () => {
     expect(version.message).toBe('chunk_version_changed');
     expect(version.data).toBeNull();
     expect(version.recovery).toBeUndefined();
+  });
+
+  it.each([
+    ['undefined', undefined], ['NaN', NaN], ['Infinity', Infinity], ['-Infinity', -Infinity],
+    ['bigint', 1n], ['object', {}], ['array', []],
+  ])('refuses invalid %s cells in direct and dictionary columns', async (_label, cell) => {
+    let row: Record<string, unknown> = { ts: cell, state: 'RUN' };
+    const endpoint = defineMockEndpoint(chunkSpec<ColumnarRows>(), { handle: () => [row] });
+    const adapter = createMockAdapter({ endpoints: [endpoint], registry, latency: 0 });
+    const req = {
+      endpoint: endpoint.spec.id,
+      context: { scopeId: 'MEM', ...PERIOD },
+      params: { from: PERIOD.from, to: '2026-09-25T00:30:00', version: 'v1' },
+    };
+    expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'error', message: 'unavailable', data: null });
+    row = { ts: 1, state: cell };
+    expect(await adapter.menuQuery(req)).toMatchObject({ outcome: 'error', message: 'unavailable', data: null });
   });
 });
