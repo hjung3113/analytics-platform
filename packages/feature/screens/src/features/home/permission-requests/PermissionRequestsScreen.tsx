@@ -232,6 +232,8 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const declared = declaredRead.data ?? NO_DECLARED_CAPABILITIES;
   // Kept while a retry runs, so the pressed button stays in place until the read succeeds.
   const declaredFailed = declaredRead.isError || (declaredRead.data === undefined && declaredRead.errorUpdateCount > 0);
+  // Before the first answer nobody can tell what else could be asked for, so nothing is sent yet.
+  const declaredLoading = declaredRead.data === undefined && !declaredFailed;
   const requestableDeclared = declared.filter((item) => item.requestable && item.grant_scope !== 'site_room');
   const scopeDeclared = declared.filter((item) => item.requestable && item.grant_scope === 'site_room');
   // With no such capability the Site modes ask for `scope.read` alone and show no list.
@@ -349,18 +351,20 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   }, [sent]);
 
   // The retry button leaves with the notice; focus then goes to the list it brought, or to the target kind when there is none.
-  const retriedDeclared = React.useRef(false);
+  // Only the latest press may clear the mark: a second press cancels the first read, which then answers with the old error.
+  const retriedDeclared = React.useRef(0);
   React.useEffect(() => {
-    if (declaredFailed || !retriedDeclared.current) return;
-    retriedDeclared.current = false;
+    if (declaredFailed || retriedDeclared.current === 0) return;
+    retriedDeclared.current = 0;
     if (document.activeElement !== null && document.activeElement !== document.body) return;
     (capabilityRef.current ?? document.getElementById('permission-request-target-kind'))?.focus();
   }, [declaredFailed]);
 
   const retryDeclared = async () => {
-    retriedDeclared.current = true;
+    const attempt = retriedDeclared.current + 1;
+    retriedDeclared.current = attempt;
     const { isError } = await declaredRead.refetch();
-    if (isError) retriedDeclared.current = false;
+    if (isError && retriedDeclared.current === attempt) retriedDeclared.current = 0;
   };
 
   const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
@@ -380,7 +384,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   let disabledReason: string | { describedBy: string } | undefined;
   if (overLimit) disabledReason = { describedBy: limitMessageId };
   else if (scopeUnavailable) disabledReason = { describedBy: 'permission-request-scope-status' };
-  else disabledReason = Object.values(validation).find(Boolean);
+  else disabledReason = Object.values(validation).find(Boolean) ?? (isScope && declaredLoading ? COPY.declaredLoading : undefined);
   const surface = useFormSurface({
     values: { targetKind, capability: JSON.stringify(capabilities), system: managedSystemId, origin: origin?.id, scopeCapability, site: scopeSite, room: scopeRoom, reason },
     defaults: {
@@ -583,12 +587,11 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
       ], lang)} />,
   ) : null;
 
-  // Which rights the Site modes offer is unknown while this read fails; `scope.read` can still be requested.
-  const flowCopy = PERMISSION_REQUEST_FLOW_COPY[lang];
+  // `scope.read` can still be requested while this read fails. An earlier list that is still shown offers more than that.
   const declaredNotice = declaredFailed ? (
     <PermissionScopeCandidatesStatus id="permission-request-declared-status"
       candidates={{ isPending: false, isError: true, refetch: retryDeclared }}
-      copy={{ loading: flowCopy.checkingEligibility, loadError: flowCopy.eligibilityCheckError, retry: flowCopy.retry }} />
+      copy={{ loading: COPY.declaredLoading, loadError: showScopeCapabilities ? COPY.declaredLoadError : COPY.declaredLoadErrorScopeReadOnly, retry: scopeCopy.retry }} />
   ) : null;
 
   const managedSystemField = showManagedSystem ? (

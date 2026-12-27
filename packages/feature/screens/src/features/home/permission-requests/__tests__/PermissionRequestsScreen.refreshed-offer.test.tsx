@@ -15,23 +15,29 @@ const EDIT = 'ext.sample.edit';
 const NOTE = 'ext.sample.note';
 const VIEW = 'ext.sample.view';
 const SITE_KIND = 'Site 전체 (이후 추가되는 공정 포함)';
-const FAILED = '권한을 요청할 수 있는지 확인하지 못했습니다.';
+const FAILED = '다른 권한 목록을 불러오지 못했습니다. 지금은 Site·공정 조회만 요청할 수 있습니다.';
+const REFRESH_FAILED = '다른 권한 목록을 불러오지 못했습니다.';
+const LOADING = '권한 목록을 불러오는 중입니다.';
 const right = (id: string, name: string, unit: string) => ({ id, display_name: name, sensitive: false, requestable: true, grant_scope: unit });
 const site = (name: string, rooms = ['R1', 'R2']) => ({ site: name, label: name, siteGranted: false, rooms: rooms.map(room => ({ room, granted: false })) });
 
 let posts: unknown[] = [];
 let declared: unknown[] | 'fail' = [];
+/** Holds the next declared-names answers until released. */
+let held: Promise<void> | null = null;
 let sites: unknown[] = [];
 
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
   configureApiClient({ basePath: '/api/features' });
   posts = [];
+  held = null;
   declared = [right(EDIT, '샘플 편집', 'site_room'), right(NOTE, '샘플 메모', 'workspace')];
   sites = [site('S1')];
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = new URL(String(input), 'http://x').pathname.replace('/api/features', '');
     if (path === '/managed-systems') return Response.json({ items: [], total: 0 });
+    if (path === '/me/permissions/declared-capabilities') await held;
     if (path === '/me/permissions/declared-capabilities') return declared === 'fail' ? new Response('down', { status: 500 }) : Response.json({ items: declared });
     if (path === '/permission-groups') return Response.json({ items: [] });
     if (path === '/permission-requests/mine') return Response.json({ requests: [] });
@@ -149,6 +155,54 @@ describe('선언된 권한 목록을 읽지 못했을 때', () => {
     await screen.findByText(FAILED);
     await choose('Site', 'S1');
     await user.type(reasonField(), '조회가 필요합니다');
+    await user.click(send());
+    await waitFor(() => expect(posts).toEqual([{
+      requested_capability: 'scope.read', requested_scope_kind: 'site', requested_scope_site: 'S1', reason: '조회가 필요합니다',
+    }]));
+  });
+
+  it('does not claim that only Site read can be requested while the earlier list is still offered', async () => {
+    const { user, reread, choose } = mount();
+    await choose('요청 대상', SITE_KIND);
+    await user.click(await screen.findByRole('radio', { name: /샘플 편집/ }));
+    declared = 'fail';
+    await reread(declaredCapabilitiesKey);
+    expect(await screen.findByText(REFRESH_FAILED)).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /샘플 편집/ })).toBeChecked();
+  });
+
+  it('moves focus after two quick retries as after one', async () => {
+    declared = [];
+    const { user, reread, choose } = mount();
+    await choose('요청 대상', SITE_KIND);
+    await screen.findByRole('combobox', { name: 'Site' });
+    declared = 'fail';
+    await reread(declaredCapabilitiesKey);
+    await screen.findByText(FAILED);
+    declared = [];
+    let release = () => {};
+    held = new Promise<void>(resolve => { release = resolve; });
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    await user.click(retry);
+    await user.click(retry);
+    await act(async () => { release(); await held; });
+    await waitFor(() => expect(screen.queryByText(FAILED)).not.toBeInTheDocument());
+    await waitFor(() => expect(document.activeElement?.id === 'permission-request-target-kind').toBe(true));
+  });
+
+  it('sends nothing before the first read says which rights there are, then keeps the form', async () => {
+    let release = () => {};
+    held = new Promise<void>(resolve => { release = resolve; });
+    const { user, choose } = mount();
+    await choose('요청 대상', SITE_KIND);
+    await choose('Site', 'S1');
+    await user.type(reasonField(), '조회가 필요합니다');
+    expect(screen.getByText(LOADING)).toBeInTheDocument();
+    await user.click(send());
+    expect(posts).toEqual([]);
+    await act(async () => { release(); await held; });
+    expect(await screen.findByRole('radio', { name: /샘플 편집/ })).toBeInTheDocument();
+    expect(screen.queryByText(LOADING)).not.toBeInTheDocument();
     await user.click(send());
     await waitFor(() => expect(posts).toEqual([{
       requested_capability: 'scope.read', requested_scope_kind: 'site', requested_scope_site: 'S1', reason: '조회가 필요합니다',

@@ -653,7 +653,7 @@ catalog in #1844d; no catalog means every site/room write fails closed with
 `422 validation.failed`, message `scope catalog is not configured` and the kind
 field path. Existing Managed System flows do not depend on this catalog.
 
-`scope.read` and declared capabilities with `grantScope: 'site_room'` ([ADR-0192](../../../adr/0192-site-room-grant-scope-for-capabilities.md), [05-permission-policy.md](../05-permission-policy.md#declared-capabilities-adr-0157-1902)) accept `site` and `site_room` and never accept `managed_system`. Every `workspace`-scoped capability retains `managed_system` and rejects `site` and `site_room`. Input fields are optional without schema defaults; services resolve omitted kind to `managed_system`. Managed System payloads keep their existing keys and values. Site/room responses add scope fields and retain the nullable Managed System field. Site scope includes future rooms added to that site's catalog. Site/room writes reject Managed System or object authorization fields and unknown catalog values with `validation.failed` and the relevant field path.
+`scope.read` and declared capabilities with `grantScope: 'site_room'` ([ADR-0192](../../../adr/0192-site-room-grant-scope-for-capabilities.md), [05-permission-policy.md](../05-permission-policy.md#declared-capabilities-adr-0157-1902)) accept `site` and `site_room` and never accept `managed_system`. Every `workspace`-scoped capability retains `managed_system` and rejects `site` and `site_room`, except `saved_view.approve`, which is granted directly for a `space` only. Input fields are optional without schema defaults; services resolve omitted kind to `managed_system`. Managed System payloads keep their existing keys and values. Site/room responses add scope fields and retain the nullable Managed System field. Site scope includes future rooms added to that site's catalog. Site/room writes reject Managed System or object authorization fields and unknown catalog values with `validation.failed` and the relevant field path.
 
 ### Request and decision fields
 
@@ -687,7 +687,9 @@ Rejection and needs-more-info retain the requested fields. Explicit deny is
 review never offers `deny` in those cases. When a request's scope kind does not
 match the capability's current `grantScope` (in either direction), selected
 review offers no approval, edit or supplement candidate and no `deny`; an admin
-can still reject it and the owner withdraw it. Selected admin `effective_access`
+can still reject it and the owner withdraw it. The owner also gets only
+`withdraw` when a site/room target left the catalog or the owner's current Role
+Level may no longer hold the capability. Selected admin `effective_access`
 for a site/room request reflects the authoritative room judgment (current Role
 Level, capability-wide explicit deny as `explicit_deny`, current `grantScope`,
 active grant) and adds `scope_kind`, `scope_site`, `scope_room` and, when held,

@@ -28,6 +28,7 @@ import { createCheckService } from '../check-service.js';
 import { countOutOfCatalogScopeGrants, createGrantTableScopeResolver } from '../grant-table-scope-resolver.js';
 import { permissionsRoutes } from '../routes.js';
 import { parseScopeCatalog } from '../scope-catalog.js';
+import { createSelectedReadService } from '../selected-read-service.js';
 import { createPermissionServices } from '../services.js';
 import { createSourceSummaryProviderRegistry } from '../source-summary-provider.js';
 
@@ -760,5 +761,29 @@ describe.skipIf(!runIntegration)('site_room capabilities (#4873)', () => {
       payload: { expected_revision: 1 },
     });
     expect(withdrawB.statusCode, withdrawB.body).toBe(200);
+  });
+
+  it('C2c. owner detail offers only withdraw when the target left the catalog or the Role Level no longer allows the right', async () => {
+    const created = await requestGrant({ requested_scope_kind: 'site_room', requested_scope_site: 'S1', requested_scope_room: 'R2' });
+    expect(created.statusCode, created.body).toBe(201);
+    const id = created.json().id as string;
+    const readWith = (sites: Parameters<typeof parseScopeCatalog>[0]) => createSelectedReadService({
+      db: handle.db, checkService, scopeCatalog: parseScopeCatalog(sites), sourceSummaryProviders: createSourceSummaryProviderRegistry([]),
+    }).ownerDetail(actorOf(dev.id, 'developer'), id);
+    const all = [{ site: 'S1', label: 'Site 1', rooms: ['R1', 'R2'] }];
+
+    const editable = await readWith(all);
+    expect(editable.allowed_actions).toEqual(['edit', 'withdraw']);
+    expect(editable.editable_scope_candidates).toHaveLength(1);
+
+    const roomGone = await readWith([{ site: 'S1', label: 'Site 1', rooms: ['R1'] }]);
+    expect(roomGone.allowed_actions).toEqual(['withdraw']);
+    expect(roomGone.editable_scope_candidates).toEqual([]);
+
+    // The session still says developer; the database says user.
+    await migrate.db.update(actors).set({ roleLevel: 'user' }).where(eq(actors.id, dev.id));
+    const demoted = await readWith(all);
+    expect(demoted.allowed_actions).toEqual(['withdraw']);
+    expect(demoted.editable_scope_candidates).toEqual([]);
   });
 });

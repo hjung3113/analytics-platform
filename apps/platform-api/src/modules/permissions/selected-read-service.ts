@@ -7,6 +7,7 @@ import {
   type PermissionRequestAdminDetail,
   type PermissionRequestOwnerDetail,
   type PermissionRiskIndicator,
+  type RoleLevel,
   isCapability,
   isDeclaredCapabilityId,
   permissionRequestAdminDetailSchema,
@@ -161,6 +162,10 @@ export function createSelectedReadService(deps: {
     }
   }
 
+  /** The Role Level condition of a write: `validateSupportedScope` refuses the same people. */
+  const roleMayHold = (cap: CapabilityName, role: RoleLevel) =>
+    !capabilities.excludesRole(cap, role) && (!isCapability(cap) || roleLevelMayHold(cap, role));
+
   async function ownerDetail(
     actor: ActorContext,
     id: string,
@@ -191,10 +196,17 @@ export function createSelectedReadService(deps: {
         const isSiteRoomRequest = row.requestedScopeKind !== 'managed_system';
         const isSiteRoomCap = capabilities.meta(cap).grantScope === 'site_room';
         const unitMatches = isSiteRoomRequest === isSiteRoomCap;
-        const editable_scope_candidates = !unitMatches
+        // An edit keeps the Site or room, and the server checks it again with the current Role Level, so a target that left the
+        // catalog or a lowered Role Level leaves only the withdrawal.
+        const requester = isSiteRoomRequest && unitMatches
+          ? await findWorkspaceActorDisplay(tx, { workspaceId: actor.workspace_id, actorId: actor.actor_id })
+          : null;
+        const editable = unitMatches && (!isSiteRoomRequest
+          || (requester !== null && roleMayHold(cap, requester.role_level) && isValidSiteRequest(cap, row)));
+        const editable_scope_candidates = !editable
           ? []
           : isSiteRoomRequest
-            ? (isValidSiteRequest(cap, row) ? [{ managed_system_id: null, ...scopeFields(requestScope(row)) }] : [])
+            ? [{ managed_system_id: null, ...scopeFields(requestScope(row)) }]
             : await supportedScopeCandidates(
                 tx,
                 actor.workspace_id,
@@ -206,7 +218,7 @@ export function createSelectedReadService(deps: {
           latest_admin_question,
           latest_admin_decision,
           editable_scope_candidates,
-          allowed_actions: !unitMatches
+          allowed_actions: !editable
             ? (open ? ['withdraw'] : [])
             : row.status === 'pending'
               ? ['edit', 'withdraw']
@@ -273,8 +285,7 @@ export function createSelectedReadService(deps: {
           const matching_denies = cap === 'scope.read'
             ? []
             : await overlappingDenies(tx, actor.workspace_id, requester.id, cap, null);
-          const roleAllowed = !capabilities.excludesRole(cap, requester.role_level)
-            && (!isCapability(cap) || roleLevelMayHold(cap, requester.role_level));
+          const roleAllowed = roleMayHold(cap, requester.role_level);
           // The same conditions `grantedRooms` judges with: unit and catalog, current Role Level, explicit deny, active grant.
           const covering = validTarget && roleAllowed && matching_denies.length === 0
             ? await findCoveringSiteGrant(tx, actor.workspace_id, requester.id, target, capabilities, cap)
