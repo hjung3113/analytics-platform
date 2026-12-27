@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { seriesColors as fills, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { absentLabel } from './chartApplicability';
 import type { BoxPlotSpec, BoxStats } from './AnalysisChart';
@@ -38,10 +38,10 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
   const number = valueWriter(spec.valueFormat, chartPrecision(statistics), lang);
   const cell = (v: number) => number(v);
   const reading = (v: number) => valueWithUnit(number(v), unit);
-  const noneLabel = formatText(COMPONENTS_MESSAGES.chartNone, lang);
+  const noneLabel = formatText(CHART_MESSAGES.chartNone, lang);
   const rowTexts = (g: typeof groups[number], text: (v: number) => string) => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(v => v === undefined ? unknown : text(v)), g.stats?.n === undefined ? unknown : valueText(g.stats.n, WHOLE, lang), g.stats ? (g.stats.outliers ?? []).map(text).join('; ') || noneLabel : unknown];
   const tableValues = writtenOnce(() => groups.map(g => rowTexts(g, cell)));
-  const names = [formatText(COMPONENTS_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(COMPONENTS_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(COMPONENTS_MESSAGES.chartOutliers, lang)];
+  const names = [formatText(CHART_MESSAGES.chartGroup, lang), 'Min', 'Q1', formatText(CHART_MESSAGES.chartMedian, lang), 'Q3', 'Max', 'n', formatText(CHART_MESSAGES.chartOutliers, lang)];
   const headers = names.map((name, i) => i > 0 && i !== 6 ? withUnit(name, unit) : name);
   const outliers = groups.flatMap((g, i) => (g.stats?.outliers ?? []).map(value => ({ group: i, value })));
   const medians = groups.flatMap((g, group) => g.stats ? [{ group, value: g.stats.median }] : []);
@@ -54,7 +54,7 @@ export function boxPlotData(spec: BoxPlotSpec, lang: Lang, unit: string): KindPr
     get tableValues() { return tableValues(); },
     csvHeaders: headers,
     csvValues: groups.map(g => [g.label, ...[g.stats?.min, g.stats?.q1, g.stats?.median, g.stats?.q3, g.stats?.max].map(value => value ?? unknown), g.stats?.n ?? unknown, g.stats ? JSON.stringify(g.stats.outliers ?? []) : unknown]),
-    summary: formatText(spec.whisker === 'tukey' ? COMPONENTS_MESSAGES.chartBoxSummaryTukey : COMPONENTS_MESSAGES.chartBoxSummaryMinMax, lang, {
+    summary: formatText(spec.whisker === 'tukey' ? CHART_MESSAGES.chartBoxSummaryTukey : CHART_MESSAGES.chartBoxSummaryMinMax, lang, {
       groups: groups.length,
       unknown: groups.filter(g => !g.stats).length,
     }),

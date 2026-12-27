@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import type { Lang, useMessages } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
-import type { COMPONENTS_MESSAGES } from '../messages';
+import type { CHART_MESSAGES } from './messages';
 import { PanelListRows } from '../workspace/PanelListRows';
 import type { AnalysisChartHorizontalOptions, ChartPoint, ChartPointAction, ChartSeries } from './AnalysisChartFrame';
 import { absentLabel } from './chartApplicability';
@@ -13,7 +13,7 @@ import type { FramePointEntry, useFramePointActivation, useFramePointSelection }
 import type { useFrameSelectionOutput } from './useFrameSelectionOutput';
 import type { PointMenuAnchor, usePointMenu } from './usePointMenu';
 
-type Messages = ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+type Messages = ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
 type MenuProps = {
   menu: ReturnType<typeof usePointMenu>;
   menuAnchor: PointMenuAnchor | undefined;

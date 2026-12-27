@@ -2,7 +2,7 @@ import type { ActionResult } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import type { TipTapDoc } from '@ap/ui';
 import { useRef, useState } from 'react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { ACTIVITY_MESSAGES } from './messages';
 import type { RichCommentComposerProps } from './RichCommentComposer';
 
 /**
@@ -55,7 +55,7 @@ const STILL_UNCONFIRMED: readonly string[] = ['unknown', 'error'];
  *   so no answer is read twice.
  */
 export function useCommentSends<R extends CommentSendResult>({ errorText, onPosted }: CommentSendsOptions<R>) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTIVITY_MESSAGES);
   const [slots, setSlots] = useState<Record<string, Slot<R>>>({});
   const owner = useRef<string | null>(null);
   const empty: Slot<R> = { draft: null, reset: 0 };
