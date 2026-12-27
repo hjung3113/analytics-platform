@@ -9,7 +9,10 @@ import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
 import { useTriageCommand } from '../../hooks/useTriageCommand';
-import { useTriagePanelState } from '../../hooks/useTriagePanelState';
+import {
+  type TriagePanelDrafts,
+  useTriagePanelState,
+} from '../../hooks/useTriagePanelState';
 import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
 import type { CallToken } from '../../hooks/useUndoableMutation';
 import type { TriageInput } from '../../lib/triage-types';
@@ -17,6 +20,7 @@ import type { OwnerCandidate } from './OwnerPicker';
 
 export function useTriagePanelController({
   voc,
+  panelDrafts,
   serverReviewPostponedAt = null,
   onAct,
   onOptimisticRemove,
@@ -30,6 +34,7 @@ export function useTriagePanelController({
   onMutationFailure,
 }: {
   voc: VocListItem;
+  panelDrafts?: TriagePanelDrafts;
   serverReviewPostponedAt?: string | null;
   onAct?: (
     kind: 'confirm' | 'finding' | 'skip',
@@ -52,7 +57,10 @@ export function useTriagePanelController({
   onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
 }) {
   const { notify, dismiss } = useHostNotice();
-  const { panelState, baseline, dispatch, dirty } = useTriagePanelState(voc);
+  const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
+    voc,
+    panelDrafts,
+  );
   const ownerCandidatesQuery = useQuery<VocOwnerCandidates>({
     queryKey: ['voc', normalizeVocId(voc.id), 'owner-candidates'] as const,
     queryFn: ({ signal }) => fetchVocOwnerCandidates(voc.id, signal),
@@ -144,6 +152,8 @@ export function useTriagePanelController({
     onProcessed,
     onOptimisticRestore,
     onOptimisticRollback,
+    onDraftRollback: (input) => restore(input.vocId, input),
+    onDraftDiscard: (input) => discard(input.vocId, input),
     onQueueOutcome,
     onMutationFailure,
   });
@@ -173,6 +183,8 @@ export function useTriagePanelController({
         ownerTeamId: panelState.ownerTeamId,
         analyticsAreaId: panelState.analyticsAreaId,
       };
+
+      take(input);
 
       // Optimistic remove synchronously
       onOptimisticRemove?.(voc.id, ...(onQueueOutcome ? [input] : []));
@@ -226,6 +238,7 @@ export function useTriagePanelController({
       voc.title,
       voc.severity,
       panelState,
+      take,
       onOptimisticRemove,
       onQueueOutcome,
       onUndoConfirm,
@@ -244,6 +257,8 @@ export function useTriagePanelController({
       vocId: voc.id,
       ifMatch: voc.updated_at,
     };
+
+    take(input);
 
     // The active tab determines whether postponing removes or marks the row.
     (onOptimisticPostpone ?? onOptimisticRemove)?.(voc.id, ...(onQueueOutcome ? [input] : []));
@@ -276,6 +291,7 @@ export function useTriagePanelController({
     voc.id,
     voc.display_id,
     voc.updated_at,
+    take,
     onOptimisticRemove,
     onOptimisticPostpone,
     onQueueOutcome,

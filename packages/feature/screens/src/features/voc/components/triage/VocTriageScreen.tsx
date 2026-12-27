@@ -49,10 +49,12 @@ import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
+import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
 export interface VocTriageScreenProps {
+  panelDrafts?: TriagePanelDrafts;
   items: VocListItem[];
   queueFooter?: React.ReactNode;
   hasMore?: boolean;
@@ -64,6 +66,8 @@ export interface VocTriageScreenProps {
   queueError?: boolean;
   /** #935: retry handler for a failed queue read, wired to the load-error state's button. */
   onRetryQueue?: () => void;
+  /** False while there is no queue answer to read rows from: before the first one, and after a refusal withdrew it. */
+  queueAnswered?: boolean;
   /** Exclusion context: tab and Managed System scope, independent of selection/pin. */
   queueContext?: string;
   /** True only after a successful, non-placeholder queue read, with no fetch in flight. */
@@ -126,6 +130,7 @@ function PanelContent({ children }: { children: React.ReactNode }): React.ReactE
 }
 
 export function VocTriageScreen({
+  panelDrafts,
   items,
   queueFooter,
   hasMore,
@@ -134,6 +139,7 @@ export function VocTriageScreen({
   queuePending,
   queueError,
   onRetryQueue,
+  queueAnswered = true,
   queueContext,
   queueSettled,
   queueTotal,
@@ -286,30 +292,79 @@ export function VocTriageScreen({
     queueContext: queueContext ?? activeTab,
     queueSettled: queueSettled === true,
   });
-  // The VOC whose panel is on screen: the selected one, or the first of the queue. If that first one answers with a summary and leaves the
-  // queue, its panel stays until the person selects another VOC or the queue context changes.
+  // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
+  // leaves by a server answer of the queue while its own detail read is running, keep it on screen
+  // until that read ends; if it holds a summary, keep the summary view until another selection, a
+  // changed queue context (for the first of the queue), or a non-summary detail answer.
   const shownContext = queueContext ?? activeTab;
+  const detailState = (id: string) =>
+    queryClient.getQueryCache().find<VocDetailResult>({ queryKey: vocDetailQueryKey(id), exact: true })
+      ?.state;
   const holdsSummary = (id: string): boolean => {
-    const cached = queryClient.getQueryData<VocDetailResult>(vocDetailQueryKey(id));
-    return cached !== undefined && !('title' in cached);
+    const data = detailState(id)?.data;
+    return data !== undefined && !('title' in data);
   };
-  const [firstShown, setFirstShown] = useState<{ id: string; context: string } | null>(null);
-  const keepsFirst = firstShown !== null && firstShown.context === shownContext && holdsSummary(firstShown.id);
-  const firstId = selectedId !== null ? null : keepsFirst ? firstShown.id : (selectedVoc?.id ?? null);
-  if (firstId !== (firstShown?.id ?? null) || (firstShown !== null && firstShown.context !== shownContext)) {
-    setFirstShown(firstId === null ? null : { id: firstId, context: shownContext });
+  const isDetailFetching = (id: string): boolean => detailState(id)?.fetchStatus === 'fetching';
+  const [shown, setShown] = useState<{
+    id: string;
+    voc: VocListItem | null;
+    selectedId: string | null;
+    context: string;
+  } | null>(null);
+  const sameSelection = shown !== null && shown.selectedId === selectedId;
+  const sameContext = shown !== null && shown.context === shownContext;
+  // A refused queue withdraws the row, which is not an answer without it. A VOC shown in place of the selected one gives way when that returns.
+  const keepsShown =
+    sameSelection &&
+    sameContext &&
+    queueAnswered &&
+    (selectedId === null || shown.id === selectedId || !liveQueue.some((voc) => voc.id === selectedId));
+  const waitingForDetail =
+    keepsShown &&
+    shown.voc !== null &&
+    !items.some((voc) => voc.id === shown.id) &&
+    !holdsSummary(shown.id) &&
+    isDetailFetching(shown.id);
+  const keepsShownSummary = keepsShown && holdsSummary(shown.id);
+  const keepsSelectedSummary = selectedId !== null && holdsSummary(selectedId);
+  const shownId =
+    waitingForDetail || keepsShownSummary
+      ? shown.id
+      : keepsSelectedSummary
+        ? selectedId
+        : (selectedVoc?.id ?? null);
+  const nextShownVoc = waitingForDetail
+    ? shown.voc
+    : keepsShownSummary || keepsSelectedSummary
+      ? null
+      : selectedVoc;
+  if (
+    shownId !== (shown?.id ?? null) ||
+    nextShownVoc !== (shown?.voc ?? null) ||
+    (shown !== null && (shown.selectedId !== selectedId || shown.context !== shownContext))
+  ) {
+    setShown(
+      shownId === null
+        ? null
+        : { id: shownId, voc: nextShownVoc, selectedId, context: shownContext },
+    );
   }
-  const shownId = selectedId ?? firstId;
-  const shownDetailQuery = useVocDetail(shownId !== null && holdsSummary(shownId) ? shownId : null);
+  const shownDetailQuery = useVocDetail(
+    shownId !== null && (waitingForDetail || holdsSummary(shownId)) ? shownId : null,
+  );
+  // Read fetchStatus so TanStack Query tracks it and re-renders when a waited-on read settles
+  // with unchanged data or a transient error.
+  void shownDetailQuery.fetchStatus;
   const selectedSummary: VocSummaryEnvelope | null =
     shownId !== null && shownDetailQuery.data !== undefined && !('title' in shownDetailQuery.data)
       ? shownDetailQuery.data
       : null;
+  const panelVoc = selectedSummary !== null ? null : nextShownVoc;
 
   const { isFullscreen, toggle, close } = useFullscreenPanel();
   useEffect(() => {
-    if (selectedVoc === null && selectedSummary === null) close();
-  }, [close, selectedSummary, selectedVoc]);
+    if (panelVoc === null && selectedSummary === null) close();
+  }, [close, panelVoc, selectedSummary]);
   useEffect(() => {
     if (!pendingFocus) return;
     if (
@@ -321,7 +376,7 @@ export function VocTriageScreen({
     }
     if (createFindingTarget) return;
     // Wait for the URL-driven selection to render before moving focus.
-    if (pendingFocus.id !== (selectedVoc?.id ?? null)) return;
+    if (pendingFocus.id !== (panelVoc?.id ?? null)) return;
     const target =
       pendingFocus.id === null
         ? rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
@@ -337,7 +392,7 @@ export function VocTriageScreen({
     pendingFocus,
     createFindingTarget,
     selectedId,
-    selectedVoc,
+    panelVoc,
     isFullscreen,
     queueContext,
     activeTab,
@@ -558,7 +613,7 @@ export function VocTriageScreen({
             {...(hasMore === true ? { hasMore } : {})}
             activeTab={activeTab}
             vocs={liveQueue}
-            selectedId={selectedSummary !== null ? null : (selectedVoc?.id ?? null)}
+            selectedId={selectedSummary !== null ? null : (panelVoc?.id ?? null)}
             onSelect={handleSelectVoc}
             {...(queuePending === true ? { queuePending } : {})}
             {...(queueError === true ? { queueError } : {})}
@@ -590,7 +645,7 @@ export function VocTriageScreen({
 
         {/* Right: the detail panel, or the summary view when the VOC on screen answered with a summary. One frame for both, so that it can
             take the focus when the control that had it goes away with the other content. */}
-        {(selectedSummary !== null || selectedVoc !== null) && (
+        {(selectedSummary !== null || panelVoc !== null) && (
           <PanelFrame
             className={isFullscreen ? 'flex-1 min-w-0 bg-surface-detail' : 'w-detail-panel shrink-0'}
             tab={() => rootRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')}
@@ -613,20 +668,27 @@ export function VocTriageScreen({
                     </div>
                     <SummaryPermissionBody data={selectedSummary} />
                   </div>
-                ) : selectedVoc !== null ? (
+                ) : panelVoc !== null ? (
                   <PanelContent>
                     <TriagePanel
-                      voc={selectedVoc}
-                      serverReviewPostponedAt={serverReviewPostponedAt}
+                      voc={panelVoc}
+                      {...(panelDrafts !== undefined ? { panelDrafts } : {})}
+                      serverReviewPostponedAt={
+                        panelVoc.id === selectedVoc?.id
+                          ? serverReviewPostponedAt
+                          : (panelVoc.review_postponed_at ?? null)
+                      }
                       onAct={handleAct}
                       onConfirmSuccess={handleConfirmSuccess}
                       onUndoConfirm={handleUndoConfirm}
                       onOptimisticRemove={(id, input) => {
                         setPendingFocus(null);
+                        setShown(null);
                         handleOptimisticRemove(id, input);
                       }}
                       onOptimisticPostpone={(id, input) => {
                         setPendingFocus(null);
+                        setShown(null);
                         handleOptimisticPostpone(id, input);
                       }}
                       onMutationFailure={handleSelectVoc}
@@ -655,7 +717,7 @@ export function VocTriageScreen({
             setPendingFocus(null);
           }}
           onClose={() => {
-            if (pendingFocus?.id !== (selectedVoc?.id ?? null)) setPendingFocus(null);
+            if (pendingFocus?.id !== (panelVoc?.id ?? null)) setPendingFocus(null);
             closeCreateFinding();
           }}
         />

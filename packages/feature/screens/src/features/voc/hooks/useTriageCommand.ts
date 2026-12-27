@@ -51,6 +51,8 @@ export interface UseTriageCommandArgs {
   onQueueOutcome?: ((input: TriageInput, outcome: TriageQueueOutcome) => void) | undefined;
   onOptimisticRollback?: ((vocId: string, input?: TriageInput) => void) | undefined;
   onOptimisticRestore?: ((vocId: string, input?: TriageInput) => void) | undefined;
+  onDraftRollback?: ((input: TriageInput) => void) | undefined;
+  onDraftDiscard?: ((input: TriageInput) => void) | undefined;
 }
 
 export interface UseTriageCommandResult {
@@ -66,6 +68,8 @@ export function useTriageCommand({
   onConfirmSuccess,
   onOptimisticRestore,
   onOptimisticRollback,
+  onDraftRollback,
+  onDraftDiscard,
   onQueueOutcome,
   onMutationFailure,
   onProcessed,
@@ -111,6 +115,12 @@ export function useTriageCommand({
   const onOptimisticRestoreRef = React.useRef(onOptimisticRestore);
   onOptimisticRestoreRef.current = onOptimisticRestore;
 
+  const onDraftRollbackRef = React.useRef(onDraftRollback);
+  onDraftRollbackRef.current = onDraftRollback;
+
+  const onDraftDiscardRef = React.useRef(onDraftDiscard);
+  onDraftDiscardRef.current = onDraftDiscard;
+
   const {
     mutate: undoableMutate,
     undoLast,
@@ -122,6 +132,7 @@ export function useTriageCommand({
     mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
       try {
         const output = await patchVocTriage(input);
+        onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
           ownerUserId: voc.owner_user_id ?? null,
           ownerTeamId: voc.owner_team_id ?? null,
@@ -212,6 +223,7 @@ export function useTriageCommand({
     // later, only if the forward PATCH succeeds.
     onAbort: (input: TriageInput) => {
       undoneRef.current.add(input);
+      onDraftDiscardRef.current?.(input);
       onOptimisticRestoreRef.current?.(input.vocId, ...(onQueueOutcomeRef.current ? [input] : []));
       invalidateTriageLists();
     },
@@ -236,12 +248,14 @@ export function useTriageCommand({
         onMutationFailureRef.current?.(input.vocId);
       }
       if (decision.restore) {
+        onDraftRollbackRef.current?.(input);
         (onOptimisticRollbackRef.current ?? onOptimisticRestoreRef.current)?.(
           input.vocId,
           ...(onQueueOutcomeRef.current ? [input] : []),
         );
       }
       if (!decision.restore) {
+        onDraftDiscardRef.current?.(input);
         onQueueOutcomeRef.current?.(input, decision.lockPanel ? 'locked' : 'archived');
         invalidateTriageLists();
       }
