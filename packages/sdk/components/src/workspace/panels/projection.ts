@@ -73,8 +73,8 @@ export interface PanelProjection {
   readonly graph: MenuViewPanels | null;
   /** Raw graph before withholding unconfirmed holds; only for saving and comparison. Same object as `graph` when nothing is withheld. */
   readonly stored: MenuViewPanels | null;
-  /** Why what these panels hold cannot be saved now, over all of them. `hidden`: only panels this step does not show hold it. `keepable`: one it shows offers `keepConfirmed`. */
-  readonly unconfirmed: { readonly problem: HeldConfirmProblem; readonly hidden: boolean; readonly keepable: boolean } | null;
+  /** Why what these panels hold cannot be saved now, over all of them. `hidden`: only panels this step does not show hold it. `action`: the way out a panel it shows offers. */
+  readonly unconfirmed: { readonly problem: HeldConfirmProblem; readonly hidden: boolean; readonly action: HeldConfirmAction | null } | null;
   readonly offers: { readonly chart: PanelRefusal | null; readonly panels: Readonly<Record<string, PanelOffer>> };
   readonly reveal: { readonly panelId: string; readonly seq: number } & RevealOptions | null;
   /** Pins of panels the opened view lists as missing, and the one replace that removes them. */
@@ -268,11 +268,11 @@ export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow)
   const raw = entries.map(({ instance }) => instance);
   const problems = confirm ? entries.flatMap(({ instance }) => {
     const problem = heldConfirmationProblem(rules, raw, instance, confirm);
-    return problem ? [{ problem, hidden: !open.some(panel => panel.problem === problem && panel.instance.id === instance.id) }] : [];
+    return problem ? [{ problem, hidden: !open.some(panel => panel.problem && panel.instance.id === instance.id) }] : [];
   }) : [];
   const unconfirmed = (['unconfirmed', 'checkFailed', 'checking'] as const).flatMap(problem => {
     const same = problems.filter(other => other.problem === problem);
-    return same.length ? [{ problem, hidden: same.every(({ hidden }) => hidden), keepable: open.some(({ confirmAction }) => confirmAction === 'keepConfirmed') }] : [];
+    return same.length ? [{ problem, hidden: same.every(({ hidden }) => hidden), action: open.find(panel => panel.problem === problem && panel.confirmAction)?.confirmAction ?? null }] : [];
   })[0] ?? null;
   const missing = pins.filter(pin => !declaration.toleratedPins?.includes(pin) && open.some(({ panel, problem }) => problem === 'missing' && panel === pin));
   const [first] = reveal.queue;

@@ -2,11 +2,11 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type MenuQuery, type PanelInstance } from '@ap/contracts';
+import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type MenuQuery, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { usePlatform, useQueryDraft } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
 import { MOTION_EQUIPMENT_KEY, hwTime, type HwTimeTableData, type HwTimeTableParams } from '../../endpoints';
-import { answer, openPanelPicker, renderOverview } from './test-support';
+import { answer, openPanelPicker, renderOverview, requests } from './test-support';
 import { drawn } from '../../shared/test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -817,6 +817,44 @@ it('blocks the table population and export until a rejected held filter is remov
   fireEvent.click(within(settings).getByRole('radio', { name: '무시' }));
   await waitFor(() => expect(reads.some(request => request.endpoint === hwTime.tableRows.id)).toBe(true));
   expect(screen.queryByText('유지하던 설비 선택을 적용할 수 없습니다.')).toBeNull();
+});
+
+it.each([
+  { publisher: 'names equipment', dimension: EQUIPMENT_SELECTION_DIMENSION, tab: '원본 표 · 선택 유지 중', refused: '유지한 설비 가운데 지금 확인할 수 없는 것이 있어 표시하지 않습니다.' },
+  { publisher: 'names a retired dimension', dimension: 'stale-equipment', tab: '원본 표 · 선택 유지 중', refused: '유지하던 설비 선택을 적용할 수 없습니다.' },
+])('gives no held equipment of a saved view to the screen, a request or a save until it is confirmed, when its publisher $publisher (#4746)', async ({ dimension, tab, refused }) => {
+  const held = ['HELD0901', 'HELD0902'];
+  const source: PanelInstance = { id: 'current', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
+    outputs: [{ key: MOTION_EQUIPMENT_KEY, shape: 'set', dimension }] };
+  const table: PanelInstance = { id: 'table', source: { kind: 'declared', panel: 'table' }, outputs: [],
+    inputs: [{ key: MOTION_EQUIPMENT_KEY, mode: 'hold', use: 'filter', from: `current.${MOTION_EQUIPMENT_KEY}`, value: { shape: 'set', values: held } }] };
+  const store = createFakeSavedViewStore([testSavedView({
+    id: 'held', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM', context,
+    page: page.filter(([key]) => key !== 'pins'), chartOptions: {}, layout: null, panels: { version: 1, instances: [source, table] },
+  })]);
+  let refuse!: () => void;
+  const resolveSelection = vi.fn<PlatformAdapter['resolveSelection']>(({ ids }) => new Promise(resolve => {
+    refuse = () => resolve({ items: ids.map(id => ({ id, status: 'forbidden' as const })) });
+  }));
+  requests.length = 0;
+  await renderOverview('', answer, { savedViews: store, children: <Controls />, realWorkspace: true, showDetail: true, resolveSelection });
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select('held')).toMatchObject({ ok: true }); });
+  const expectWithheld = async () => {
+    expect(document.documentElement.outerHTML).not.toContain('HELD09');
+    expect(JSON.stringify(requests)).not.toContain('HELD09');
+    expect(window.location.href).not.toContain('HELD09');
+    await act(async () => { expect(await views.saveAs({ name: 'Copy', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+    await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'blocked' }); });
+  };
+  fireEvent.click(await screen.findByRole('tab', { name: tab }));
+  await waitFor(() => expect(resolveSelection).toHaveBeenCalledWith(expect.objectContaining({ ids: expect.arrayContaining(held) }), expect.anything()));
+  await expectWithheld();
+  await act(async () => refuse());
+  expect(await screen.findByText(refused)).toBeTruthy();
+  await expectWithheld();
+  await openTableSettings({ name: tab });
+  await expectWithheld();
 });
 
 it.each([

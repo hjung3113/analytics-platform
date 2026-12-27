@@ -11,9 +11,23 @@ type HeldSetInput = Extract<PanelInstanceInput, { mode: 'hold' }> & { readonly v
 
 const EMPTY_HELD_SET: AnalysisSelection = { shape: 'set', values: [] };
 
-function heldDimension(rules: PanelSlotRules, instances: readonly PanelInstance[], instance: PanelInstance, input: PanelInstanceInput): string | undefined {
-  const output = instances.flatMap(other => other.outputs.filter(({ key }) => panelOutputRef(other.id, key) === input.from))[0];
-  return output?.dimension ?? ruleOf(rules, declOf(rules, instance), input.key)?.dimension;
+/** A held set can be long and is asked about several times a render, so whether it reads is worked out once per value. */
+const readable = new WeakMap<AnalysisSelection, boolean>();
+function reads(value: AnalysisSelection): boolean {
+  const known = readable.get(value) ?? heldSelectionProblem(value) === null;
+  readable.set(value, known);
+  return known;
+}
+
+/**
+ * Whether `input` may name equipment. The stored publisher can be older than the declaration, so either one saying equipment is enough,
+ * and a dimension that no declaration knows says nothing.
+ */
+function mayNameEquipment(rules: PanelSlotRules, instances: readonly PanelInstance[], instance: PanelInstance, input: PanelInstanceInput): boolean {
+  const stored = instances.flatMap(other => other.outputs.filter(({ key }) => panelOutputRef(other.id, key) === input.from))[0]?.dimension;
+  const declared = ruleOf(rules, declOf(rules, instance), input.key)?.dimension;
+  if (stored === EQUIPMENT_SELECTION_DIMENSION || declared === EQUIPMENT_SELECTION_DIMENSION) return true;
+  return declared === undefined && !rules.panels.some(({ inputs }) => Object.values(inputs).some(({ dimension }) => dimension === stored));
 }
 
 /** Whether this held input must be confirmed by the current session before it can be shown or requested (#4746). */
@@ -24,9 +38,7 @@ export function needsConfirmation(
   input: PanelInstanceInput,
 ): input is HeldSetInput {
   if (input.mode !== 'hold' || input.value.shape !== 'set') return false;
-  if (heldSelectionProblem(input.value) !== null) return false;
-  const dimension = heldDimension(rules, instances, instance, input);
-  return dimension === undefined || dimension === EQUIPMENT_SELECTION_DIMENSION;
+  return mayNameEquipment(rules, instances, instance, input) && reads(input.value);
 }
 
 /** All held equipment ID lists across `instances` that require confirmation in this session. */
@@ -117,6 +129,7 @@ export function heldConfirmAction(
   confirm: HeldConfirm,
 ): HeldConfirmAction | null {
   const problem = heldConfirmationProblem(rules, instances, instance, confirm);
-  if (problem === 'unconfirmed') return narrowedHolds(rules, instances, instance, confirm) ? 'keepConfirmed' : null;
-  return problem === 'checkFailed' && instance.inputs.some(input => needsConfirmation(rules, instances, instance, input) && confirm(input.value.values).retryable) ? 'retry' : null;
+  const verdicts = instance.inputs.flatMap(input => needsConfirmation(rules, instances, instance, input) ? [confirm(input.value.values)] : []);
+  if (problem === 'unconfirmed') return verdicts.every(({ status, confirmed }) => status !== 'unconfirmed' || confirmed.size > 0) ? 'keepConfirmed' : null;
+  return problem === 'checkFailed' && verdicts.some(({ retryable }) => retryable) ? 'retry' : null;
 }

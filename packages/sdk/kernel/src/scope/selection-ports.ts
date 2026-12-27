@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { parseDateTime, type AxisOption, type AxisOptionsInput, type Condition, type EquipmentFacts, type EquipmentSummary, type IdSet, type MembershipPeriod, type SelectionResolution } from '@ap/contracts';
 import type { RequestState } from '../query/query';
-import { useHostPlatform, useQueryEngine, useSelectionPortCache } from '../platform/platform';
+import { useHostPlatform, useQueryEngine, useScopeValidationId, useSelectionPortCache } from '../platform/platform';
 import { idlePage, type PortFailure, type PortPageState, type PortStatus } from './selection-port-cache';
 import { equipmentFactsQueryKey, equipmentFactsQueryOptions } from './equipment-facts-cache';
 import { useQuery } from '@tanstack/react-query';
@@ -97,25 +97,44 @@ function listKeyOf(ids: readonly string[]): string {
   return key;
 }
 
+const portKey = (port: string, input: unknown) => JSON.stringify([port, canonical(input)]);
+/** What this session may see can change while a person is in another Scope, so an answer lasts one validation of the Scope and is shared inside it. */
+const resolveKey = (input: { readonly scopeId: string; readonly ids: readonly string[] }, validation: number | null) => JSON.stringify(['resolve', canonical(input), validation]);
+
 function usePortPages<T>(requests: readonly PortPageRequest<T>[]) {
   const { paneId } = useHostPlatform();
   const cache = useSelectionPortCache();
   const owner = paneId === null ? 'main' : `pane:${paneId}`;
-  const sig = JSON.stringify(requests.map(r => [r.key, r.enabled, r.error ? [r.error.code, r.error.message, r.error.retryable] : null]));
+  const sig = useMemo(() => JSON.stringify(requests.map(r => [r.key, r.enabled, r.error ? [r.error.code, r.error.message, r.error.retryable] : null])), [requests]);
   // Parsing the canonical key gives effects stable closures without render-time ref writes.
   const work = useMemo(() => ({
     items: requests.map(r => ({ ...r, errorState: r.error ? ({ ...idlePage, status: 'error' as const, error: r.error }) : null })),
-    active: false,
     last: null as readonly PortPageState<T>[] | null,
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `send` and `itemId` are fresh closures each render; the canonical `sig` identifies the work
   }), [cache, owner, sig]);
-  const subscribe = useCallback((listener: () => void) => {
-    work.active = true;
-    const unsubscribes = work.items.flatMap(item =>
-      item.enabled && !item.error ? [cache.ensure(owner, item.key, item.send, item.itemId).subscribe(listener)] : [],
-    );
-    return () => { work.active = false; unsubscribes.forEach(fn => fn()); };
-  }, [cache, owner, work]);
+  // Lives as long as the owner, not the work: a request both the old and the new work name keeps its subscription and is not sent again.
+  const held = useMemo(() => {
+    const entries = new Map<string, () => void>();
+    let listener: (() => void) | null = null, current: object | null = null;
+    return {
+      isCurrent: (of: object) => current === of,
+      subscribe(next: () => void) {
+        listener = next;
+        return () => { listener = null; current = null; entries.forEach(release => release()); entries.clear(); };
+      },
+      /** Asks for what `next` names, then lets go of what it no longer names. */
+      take(next: { readonly items: readonly PortPageRequest<T>[] }) {
+        current = next;
+        const wanted = next.items.filter(({ enabled, error }) => enabled && !error), keys = new Set(wanted.map(({ key }) => key));
+        for (const { key, send, itemId } of wanted) {
+          const entry = cache.ensure(owner, key, send, itemId);
+          if (!entries.has(key)) entries.set(key, entry.subscribe(() => listener?.()));
+          entry.start();
+        }
+        for (const [key, release] of entries) if (!keys.has(key)) { entries.delete(key); release(); }
+      },
+    };
+  }, [cache, owner]);
   const snapshot = useCallback((): readonly PortPageState<T>[] => {
     if (!work.items.length) return EMPTY_PORT_STATES;
     const next = work.items.map(item =>
@@ -127,29 +146,24 @@ function usePortPages<T>(requests: readonly PortPageRequest<T>[]) {
     work.last = next;
     return next;
   }, [cache, owner, work]);
-  const states = useSyncExternalStore(subscribe, snapshot, snapshot);
-  useEffect(() => {
-    for (const item of work.items) {
-      if (item.enabled && !item.error) cache.ensure(owner, item.key, item.send, item.itemId).start();
-    }
-  }, [cache, owner, work]);
+  const states = useSyncExternalStore(held.subscribe, snapshot, snapshot);
+  useEffect(() => { held.take(work); }, [held, work]);
   const retry = useCallback(() => {
-    if (!work.active) return;
+    if (!held.isCurrent(work)) return;
     for (const item of work.items) {
       if (item.enabled && !item.error) cache.read<T>(owner, item.key)?.retry();
     }
-  }, [cache, owner, work]);
+  }, [cache, held, owner, work]);
   const loadMore = useCallback(() => {
-    if (!work.active) return;
+    if (!held.isCurrent(work)) return;
     for (const item of work.items) {
       if (item.enabled && !item.error) cache.read<T>(owner, item.key)?.loadMore();
     }
-  }, [cache, owner, work]);
+  }, [cache, held, owner, work]);
   return { states, retry, loadMore };
 }
 
-function usePortPage<T>(port: string, input: unknown, enabled: boolean, error: PortFailure | null, send: (cursor: string | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor: string | null; total?: number }>, itemId: (item: T) => string): PortPageResult<T> {
-  const key = JSON.stringify([port, canonical(input)]);
+function usePortPage<T>(key: string, enabled: boolean, error: PortFailure | null, send: (cursor: string | null, signal: AbortSignal) => Promise<{ items: T[]; nextCursor: string | null; total?: number }>, itemId: (item: T) => string): PortPageResult<T> {
   const { states, retry, loadMore } = usePortPages<T>([{ key, enabled, error, send, itemId }]);
   return { ...(states[0] ?? idlePage), retry, loadMore };
 }
@@ -167,7 +181,7 @@ export function useAxisOptions(params: AxisOptionsParams): PortPageResult<AxisOp
   // Options have no Condition/PRC pairing requirement; eligibility concerns target and supplied parents.
   if (readiness === null && context.membershipBasis === 'asOf' && [params.axisId, ...Object.keys(params.parents ?? {})].some(id => id !== 'prcGroups' && !platform.equipmentAxes.find(a => a.id === id)?.membershipHistory)) error = { code: 'membership_basis_unsupported', message: 'Axis has no membership history', retryable: false };
   const ready = readiness !== 'idle' && (readiness !== null || !(context.membershipBasis === 'asOf' && !context.period));
-  return usePortPage('options', input, ready, ready ? error : null, (cursor, signal) => platform.adapter.listAxisOptions({ ...input, cursor }, signal), item => item.id);
+  return usePortPage(portKey('options', input), ready, ready ? error : null, (cursor, signal) => platform.adapter.listAxisOptions({ ...input, cursor }, signal), item => item.id);
 }
 export function useEquipmentSearch(params: EquipmentSearchParams = {}): PortPageResult<EquipmentSummary> {
   const platform = useHostPlatform();
@@ -176,14 +190,14 @@ export function useEquipmentSearch(params: EquipmentSearchParams = {}): PortPage
   const error = readiness !== 'idle' ? readiness ?? contextError(context, platform.equipmentAxes) : null;
   const input = { ...context, period: context.membershipBasis === 'asOf' ? context.period : null, query: params.query ?? '', limit: params.pageSize ?? 50 };
   const ready = readiness !== 'idle' && (readiness !== null || !(context.membershipBasis === 'asOf' && !context.period));
-  return usePortPage('search', input, ready, ready ? error : null, (cursor, signal) => platform.adapter.searchEquipment({ ...input, cursor }, signal), item => item.equipmentId);
+  return usePortPage(portKey('search', input), ready, ready ? error : null, (cursor, signal) => platform.adapter.searchEquipment({ ...input, cursor }, signal), item => item.equipmentId);
 }
 export function useResolvedSelection(ids: readonly string[], params: ResolvedSelectionParams = {}): ResolvedSelectionResult {
   const platform = useHostPlatform();
   const input = { scopeId: params.scopeId ?? platform.global.scopeId ?? '', ids: [...new Set(ids)] };
   const readiness = gate(platform, input.scopeId, params.enabled);
   const error = readiness !== 'idle' ? readiness ?? (ids.some(id => typeof id !== 'string' || !id.trim()) ? invalid : null) : null;
-  const result = usePortPage<SelectionResolution>('resolve', input, readiness !== 'idle', error, async (_cursor, signal) => ({ ...await platform.adapter.resolveSelection(input, signal), nextCursor: null }), item => item.id);
+  const result = usePortPage<SelectionResolution>(resolveKey(input, useScopeValidationId()), readiness !== 'idle', error, async (_cursor, signal) => ({ ...await platform.adapter.resolveSelection(input, signal), nextCursor: null }), item => item.id);
   const byId = new Map<string, 'ok' | 'forbidden' | 'not_found'>();
   const summaries = new Map<string, EquipmentSummary>();
   const items = new Map(result.items.map(item => [item.id, item]));
@@ -200,20 +214,22 @@ export function useConfirmedSelections(lists: readonly (readonly string[])[], pa
   const scopeId = params.scopeId ?? platform.global.scopeId ?? '';
   const hasScope = scopeId.length > 0;
   const readiness = gate(platform, scopeId, params.enabled);
+  const validation = useScopeValidationId();
+  const { adapter } = platform;
   const count = lists.length;
   // A list key is JSON, so it holds no raw line break.
-  const listsSig = lists.map(listKeyOf).join('\n');
+  const listsSig = useMemo(() => lists.map(listKeyOf).join('\n'), [lists]);
   const distinct = useMemo(() => [...new Set(listsSig.split('\n'))].filter(listKey => listKey !== '').map(listKey => {
     const input = { scopeId, ids: JSON.parse(listKey) as string[] };
-    return { listKey, input, key: JSON.stringify(['resolve', canonical(input)]) };
-  }), [listsSig, scopeId]);
-  const requests = distinct.map(({ input, key }): PortPageRequest<SelectionResolution> => ({
+    return { listKey, input, key: resolveKey(input, validation) };
+  }), [listsSig, scopeId, validation]);
+  const requests = useMemo(() => distinct.map(({ input, key }): PortPageRequest<SelectionResolution> => ({
     key,
     enabled: hasScope && readiness !== 'idle',
     error: readiness === 'idle' ? null : readiness ?? (input.ids.some(id => typeof id !== 'string' || !id.trim()) ? invalid : null),
-    send: async (_cursor, signal) => ({ ...await platform.adapter.resolveSelection(input, signal), nextCursor: null }),
+    send: async (_cursor, signal) => ({ ...await adapter.resolveSelection(input, signal), nextCursor: null }),
     itemId: item => item.id,
-  }));
+  })), [distinct, hasScope, readiness, adapter]);
   const { states, retry } = usePortPages<SelectionResolution>(requests);
   const waitingScope = hasScope && readiness === 'idle';
   return useMemo(() => {

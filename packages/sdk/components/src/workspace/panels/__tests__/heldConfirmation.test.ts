@@ -98,6 +98,16 @@ describe('heldConfirmation pure module', () => {
     expect(heldEquipmentLists(RULES, instances)).toEqual([['EQ-SECRET-1', 'EQ-SECRET-2'], ['EQ-X']]);
   });
 
+  it('asks by the current declaration when the stored publisher names another dimension, and when nothing declared knows it', () => {
+    const stale: PanelInstance = { ...SOURCE_EQ, outputs: SOURCE_EQ.outputs.map(output => ({ ...output, dimension: 'stale-equipment' })) };
+    const retired: PanelInstance = { ...HELD_TABLE, inputs: [{ key: 'gone', from: 'held-source.eq', mode: 'hold', value: { shape: 'set', values: ['EQ-X'] } }] };
+    const kept: PanelInstance = { ...retired, inputs: [{ key: 'gone', from: 'held-source.store', mode: 'hold', value: { shape: 'set', values: ['STORE-1'] } }] };
+    expect(needsConfirmation(RULES, [stale, HELD_TABLE], HELD_TABLE, HELD_TABLE.inputs[0]!)).toBe(true);
+    expect(needsConfirmation(RULES, [stale, retired], retired, retired.inputs[0]!)).toBe(true);
+    // A dimension the menu still declares, and that is not equipment, is known.
+    expect(needsConfirmation(RULES, [SOURCE_EQ, kept], kept, kept.inputs[0]!)).toBe(false);
+  });
+
   it('orders panel state unconfirmed > checkFailed > checking and computes narrowedHolds in stored order', () => {
     const multi: PanelInstance = {
       id: 'multi',

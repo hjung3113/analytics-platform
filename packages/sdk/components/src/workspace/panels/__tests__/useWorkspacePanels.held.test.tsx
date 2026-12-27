@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, spaceId, type MenuViewPanels, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
+import { contextCapabilities, defineEndpoint, groupId, menuPermission, NO_FEATURES, PortError, spaceId, type MenuViewPanels, type PanelInstance, type PlatformAdapter } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { useMainTabOptional } from '@ap/kernel/host';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testMenu, testSavedView, testSession, testSpace, useSavedViews, type SavedViews } from '@ap/kernel/testing';
@@ -57,7 +57,7 @@ function Tabbed(props: { depth: number }) {
   return usePlatform().route?.menu.id === 'other' ? null : <Harness key={tabs?.screenKey} {...props} />;
 }
 const BASE = '/mars/demo?v=1&scopeId=MEM&from=2026-11-01T00%3A00%3A00&to=2026-11-02T00%3A00%3A00';
-async function mount(savedScopeId?: string) {
+async function mount(savedScopeId?: string, graph: MenuViewPanels = GRAPH) {
   window.history.replaceState(null, '', BASE);
   const session = testSession(['analytics:view']), listeners = new Set<() => void>();
   const resolveSelection: PlatformAdapter['resolveSelection'] = ({ scopeId, ids }) => new Promise((resolve, reject) => {
@@ -70,7 +70,7 @@ async function mount(savedScopeId?: string) {
   });
   const adapter = testAdapter({ session: () => session, resolveSelection, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
   renew = () => act(async () => { listeners.forEach(listener => listener()); });
-  const view = testSavedView({ id: 'view', kind: 'menu-view', menuId: 'demo', menuSchemaVersion: 1, context: { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' }, page: [], chartOptions: {}, layout: null, panels: GRAPH, ...(savedScopeId && { savedScopeId }) });
+  const view = testSavedView({ id: 'view', kind: 'menu-view', menuId: 'demo', menuSchemaVersion: 1, context: { from: '2026-11-01T00:00:00', to: '2026-11-02T00:00:00' }, page: [], chartOptions: {}, layout: null, panels: graph, ...(savedScopeId && { savedScopeId }) });
   const store = createFakeSavedViewStore([view]);
   const draw = (depth: number) => act(async () => root.render(
     <I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={store} mainTabs><Tabbed depth={depth} /></PlatformProvider></I18nProvider>));
@@ -159,6 +159,25 @@ it('asks again after a failed check', async () => {
   expect(seen()).toEqual(SHOWN);
 });
 
+it('does not advise asking again when that cannot change the answer', async () => {
+  await mount();
+  await openView();
+  await last().answer(new PortError('scope_forbidden', 'refused'));
+  expect(table()).toMatchObject({ problem: 'checkFailed', confirmAction: null });
+  expect(reasons()).toEqual(['유지한 설비를 확인하지 못해 저장할 수 없습니다. 따라가기로 바꾸거나 패널을 닫으세요.']);
+});
+
+it('holds back equipment whose stored publisher names a dimension the menu no longer uses, on the screen and in both ways to save', async () => {
+  await mount(undefined, { version: 1, instances: [{ ...SOURCE, outputs: [{ key: 'eq', dimension: 'stale-equipment', shape: 'set' }] }, TABLE] });
+  await openView();
+  expect(table()?.problem).toBe('unreadable');
+  await last().answer({});
+  expect(reasons()).toEqual(['확인할 수 없는 설비를 유지하는 패널이 있어 저장할 수 없습니다. 따라가기로 바꾸거나 패널을 닫으세요.']);
+  await act(async () => { expect(await views.saveAs({ name: 'copy', kind: 'menu-view' })).toMatchObject({ ok: false, code: 'blocked' }); });
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, code: 'blocked' }); });
+  expect(given).not.toContain('EQ-HELD');
+});
+
 it('a renewed session starts without the earlier answer, and a late one of the earlier session changes nothing', async () => {
   await mount();
   await openView();
@@ -206,6 +225,19 @@ it('a view that does not say its Scope is asked about anew in another Scope, wit
   expect(last().scopeId).toBe('MEM2');
   expect(given).not.toContain('EQ-HELD');
   await last().answer({});
+  expect(given).not.toContain('EQ-HELD');
+});
+
+it('equipment confirmed in a Scope is not given on the return to it until it is confirmed again', async () => {
+  await mount();
+  await openView();
+  await last().answer(OK);
+  await act(async () => platform.setGlobal({ scopeId: 'MEM2' }));
+  await last().answer({});
+  given = '';
+  const before = asked.length;
+  await act(async () => platform.setGlobal({ scopeId: 'MEM' }));
+  expect(asked.length).toBe(before + 1);
   expect(given).not.toContain('EQ-HELD');
 });
 

@@ -219,3 +219,54 @@ it('asks again on session/revision renewal, ignores late answers from the earlie
   await act(async () => { at(resolvers, 2)({ items: [okItem('EQ-1')] }); });
   await waitFor(() => expect(result!.results[0]?.status).toBe('ok'));
 });
+
+it('asks again when the person comes back to a Scope, without giving its earlier answer', async () => {
+  const resolvers: Array<(v: { items: SelectionResolution[] }) => void> = [];
+  const resolveSelection = vi.fn<PlatformAdapter['resolveSelection']>(() => new Promise(resolve => { resolvers.push(resolve); }));
+  const statuses: string[] = [];
+  let platform: ReturnType<typeof usePlatform>;
+  function Probe() {
+    platform = usePlatform();
+    const shared = useResolvedSelection(['EQ-1']);
+    statuses.push(at(useConfirmedSelections([['EQ-1']]).results, 0).status, shared.byId.get('EQ-1') ?? shared.status);
+    return null;
+  }
+  mount(fixture({ resolveSelection }), <Probe />);
+  await waitFor(() => expect(resolvers).toHaveLength(1));
+  await act(async () => { at(resolvers, 0)({ items: [okItem('EQ-1')] }); });
+  expect(statuses.slice(-2)).toEqual(['ok', 'ok']);
+
+  act(() => { platform!.setGlobal({ scopeId: 'S2' }); });
+  await waitFor(() => expect(resolvers).toHaveLength(2));
+  await act(async () => { at(resolvers, 1)({ items: [{ id: 'EQ-1', status: 'forbidden' }] }); });
+  statuses.length = 0;
+  act(() => { platform!.setGlobal({ scopeId: 'S' }); });
+  // Both readers of the Scope share the one new question.
+  await waitFor(() => expect(resolvers).toHaveLength(3));
+  expect(statuses).not.toContain('ok');
+  await act(async () => { at(resolvers, 2)({ items: [{ id: 'EQ-1', status: 'not_found' }] }); });
+  expect(statuses.slice(-2)).toEqual(['unconfirmed', 'not_found']);
+  expect(statuses).not.toContain('ok');
+});
+
+it('lets the question of an unchanged list go on while other lists come and go, and drops the one that left', async () => {
+  const asked: Array<{ ids: readonly string[]; signal: AbortSignal | undefined; answer: () => void }> = [];
+  const resolveSelection = vi.fn<PlatformAdapter['resolveSelection']>(({ ids }, signal) => new Promise(resolve => {
+    asked.push({ ids, signal, answer: () => resolve({ items: ids.map(okItem) }) });
+  }));
+  let result: ReturnType<typeof useConfirmedSelections>;
+  function Probe({ lists }: { lists: readonly (readonly string[])[] }) { result = useConfirmedSelections(lists); return null; }
+  const adapter = fixture({ resolveSelection });
+  const page = (lists: readonly (readonly string[])[]) => <I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}><Probe lists={lists} /></PlatformProvider></I18nProvider>;
+  const tree = render(page([['EQ-1']]));
+  await waitFor(() => expect(asked).toHaveLength(1));
+  tree.rerender(page([['EQ-1'], ['EQ-2']]));
+  await waitFor(() => expect(asked).toHaveLength(2));
+  tree.rerender(page([['EQ-1']]));
+  await act(async () => {});
+  expect(asked.map(({ ids, signal }) => [ids[0], signal?.aborted])).toEqual([['EQ-1', false], ['EQ-2', true]]);
+  await act(async () => at(asked, 0).answer());
+  expect(at(result!.results, 0).status).toBe('ok');
+  tree.unmount();
+  expect(resolveSelection).toHaveBeenCalledTimes(2);
+});
