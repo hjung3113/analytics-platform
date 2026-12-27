@@ -564,6 +564,174 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     expect(changed).toMatchObject({ outcome: 'error', data: null, message: 'chunk_version_changed' });
     expect(changed).not.toHaveProperty('recovery');
   });
+
+  it.each<[string, string | Routing]>([
+    ['string owner', '/bars'],
+    ['routed envelope', {
+      unroutedRooms: 'error',
+      routes: [{ sites: ['SITE-A'], targets: ['env-1'] }],
+      call: { mode: 'envelope' },
+    }],
+  ])('normalizes stale chunk_version_changed from %s to the minimal core error without recovery, assessments or trust', async (_label, owner) => {
+    const bundle: DeclarationBundle = {
+      endpoints: [{
+        id: 'syn.bars',
+        menuId: 'syn',
+        paramKeys: ['from', 'to', 'version'],
+        permission: 'syn:view',
+        requiresScope: true,
+        context: { time: 'apply' },
+        kinds: ['coverage'],
+        mergeTimeDomain: false,
+        chunk: { maxMinutes: 30 },
+        columns: { dictionary: ['state'] },
+      }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      ...(typeof owner === 'string' ? {} : { targets: { 'env-1': { kind: 'http', baseUrl: 'https://upstream.example' } } }),
+      endpointOwners: { 'syn.bars': owner },
+    };
+    const forwarder = createMenuForwarder({
+      baseUrl: 'https://default.example',
+      timeoutMs: 5000,
+      signer: { sign: () => 'tok' },
+      fetch: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          outcome: 'error',
+          data: null,
+          message: 'chunk_version_changed',
+          recovery: {
+            retryable: true,
+            affectedEquipmentIds: ['EQ-SECRET-1'],
+            authorizedEquipmentIds: ['EQ-SECRET-1', 'EQ-SECRET-2'],
+          },
+          assessments: [{
+            kind: 'coverage',
+            state: 'confirmed',
+            statusSource: 'upstream',
+            observedAt: '2026-09-25T00:00:00Z',
+            detail: 'SECRET-ASSESSMENT-DETAIL',
+          }],
+          trust: {
+            updatedAt: '2026-09-25T00:00:00Z',
+            dataThrough: null,
+            coverage: 0.5,
+            metricVersion: 'v1',
+            provisional: false,
+            source: 'upstream.mart',
+          },
+          correlationId: 'corr-stale-env',
+        }),
+      }),
+    });
+    const contribution = declaredContribution({
+      bundle,
+      snapshot: menuSnapshotFor(bundle),
+      forwarder,
+      checkService: stubCheckService(true),
+    });
+    const registry = createMenuDispatchRegistry([contribution], { scopeResolver: SCOPE_RESOLVER });
+    const shape = judgeQueryShape({
+      endpoint: 'syn.bars',
+      context: { scopeId: 'SITE-A', ...PERIOD },
+      params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
+    }, registry);
+    if (!shape.ok) throw new Error(shape.message);
+
+    const res = await runQuery(shape, ACTOR, 'corr-stale-env', undefined, async () => 'sv-1');
+    expect(res).toEqual({
+      outcome: 'error',
+      data: null,
+      assessments: [],
+      trust: null,
+      message: 'chunk_version_changed',
+    });
+    expect(res).not.toHaveProperty('recovery');
+    expect(JSON.stringify(res)).not.toContain('SECRET-ASSESSMENT-DETAIL');
+    expect(JSON.stringify(res)).not.toContain('EQ-SECRET-1');
+  });
+
+  it('answers declared coverage as unknown for core-answered column endpoints without chunk, for rows and zero rows', async () => {
+    let rowsToYield: Array<{ room: string; ts: number; state: string }> = [{ room: 'RA1', ts: 1000, state: 'RUN' }];
+    const connector: Connector = {
+      async *query() {
+        for (const row of rowsToYield) yield row;
+      },
+    };
+    const mkBundle = (withColumns: boolean): DeclarationBundle => ({
+      endpoints: [{
+        id: 'syn.standalone',
+        menuId: 'syn',
+        permission: 'syn:view',
+        requiresScope: true,
+        context: { time: 'apply' },
+        mergeTimeDomain: false,
+        paramKeys: [],
+        paramTypes: {},
+        kinds: ['coverage', 'collection'],
+        limits: { maxRows: 10 },
+        ...(withColumns ? { columns: { dictionary: ['state'] } } : {}),
+      }],
+      actions: [],
+      permissions: [{ permission: 'syn:view', capability: 'workspace.read' }],
+      targets: { 'tgt-1': { kind: 'sql', dialect: 'postgres', connectionFile: '/run/secrets/pg' } },
+      endpointOwners: {
+        'syn.standalone': {
+          unroutedRooms: 'error',
+          routes: [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'] }],
+          scopeCheck: { mode: 'verify-rows', roomField: '/room' },
+          call: {
+            statement: 'SELECT room, ts, state FROM t WHERE room = :rooms',
+            params: { rooms: 'scope.rooms' },
+            response: { fields: { ts: { from: '/ts', type: 'number' }, state: { from: '/state', type: 'string' } } },
+          },
+        },
+      },
+    });
+    const runStandalone = async (withColumns: boolean) => {
+      const bundle = mkBundle(withColumns);
+      const contribution = declaredContribution({
+        bundle,
+        snapshot: menuSnapshotFor(bundle),
+        connectorFactories: { sql: () => connector },
+        checkService: stubCheckService(true),
+      });
+      const registry = createMenuDispatchRegistry([contribution], { scopeResolver: SCOPE_RESOLVER });
+      const shape = judgeQueryShape({
+        endpoint: 'syn.standalone',
+        context: { scopeId: 'SITE-A', ...PERIOD },
+        params: {},
+      }, registry);
+      if (!shape.ok) throw new Error(shape.message);
+      return runQuery(shape, ACTOR, 'corr-standalone');
+    };
+
+    const withRows = await runStandalone(true);
+    expect(withRows.outcome).toBe('ok');
+    expect(withRows.data).toEqual({ count: 1, columns: { ts: [1000], state: { values: ['RUN'], at: [0] } } });
+    expect(withRows.assessments).toEqual([
+      { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    ]);
+
+    rowsToYield = [];
+    const zeroRows = await runStandalone(true);
+    expect(zeroRows.outcome).toBe('empty');
+    expect(zeroRows.data).toEqual({ count: 0, columns: {} });
+    expect(zeroRows.assessments).toEqual([
+      { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    ]);
+
+    rowsToYield = [{ room: 'RA1', ts: 1000, state: 'RUN' }];
+    const plain = await runStandalone(false);
+    expect(plain.outcome).toBe('ok');
+    expect(plain.assessments).toEqual([
+      { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    ]);
+  });
 });
 
 describe('wallclockMs projection', () => {

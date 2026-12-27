@@ -44,7 +44,7 @@ export type MockEndpoint<P, T, Result extends MockHandlerData<T> | Promise<MockH
    */
   validate?: (input: { context: GlobalContext; params: P }) => string | null;
   /**
-   * A well-formed answer for a request whose seeded answer is empty (`isEmpty`), served in its place only by an adapter created
+   * A well-formed answer for a request whose seeded answer is empty (`isEmpty`, or zero rows for a `columns` endpoint), served in its place only by an adapter created
    * with `probeSamples: true`. An outcome check compares a forced outcome with this answer; a dev server never opts in, so the
    * seed stays what a person sees. The outcome engine consumes this sample synchronously.
    */

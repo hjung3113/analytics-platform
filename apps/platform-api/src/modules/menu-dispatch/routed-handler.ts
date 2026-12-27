@@ -10,7 +10,7 @@ import type { SelectedLeg } from './routing.js';
 import { mergeRows, pagePlan } from './merge.js';
 import { allowedRooms, effectiveValueMap, mapValue, selectRoutes } from './routing.js';
 import { enforceRowScope, pointerValue, rowInScope } from './scope-check.js';
-import { MenuUpstreamError, type MenuForwarder } from './forwarder.js';
+import { chunkVersionChanged, MenuUpstreamError, type MenuForwarder } from './forwarder.js';
 import type { EndpointHandlerArgs, UntypedEndpointResult } from './types.js';
 
 export interface RoutedDependencies {
@@ -22,7 +22,6 @@ export interface RoutedDependencies {
 }
 const noData = (outcome: 'error' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
 const coreUnknownAssessments = (kinds: DeclaredEndpoint['kinds']) => (kinds ?? []).map((kind) => ({ kind, state: 'unknown' as const, reason: 'source_unavailable' as const }));
-const versionChanged = (): UntypedEndpointResult => ({ ...noData('error'), message: 'chunk_version_changed' });
 
 /** Final contract projection. Driver-specific precision/time handling belongs in the connector. */
 export function projectRow(row: unknown, call: Call): unknown {
@@ -247,7 +246,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       }
     }
     if (initialVersion?.status === 'rejected') throw initialVersion.reason;
-    if (initialVersion?.value === false) return versionChanged();
+    if (initialVersion?.value === false) return chunkVersionChanged();
     let rowsRead = 0;
     const rows: unknown[] = [];
     await readRows(connector, leg(call), signal, deadlineAt, rowCap, (row) => {
@@ -260,7 +259,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       if (allowed) rows.push(projectRow(row, call));
       if (rowsRead === rowCap) onOverflow?.();
     });
-    if (owner.versionCheck && !(await checkVersion())) return versionChanged();
+    if (owner.versionCheck && !(await checkVersion())) return chunkVersionChanged();
     return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   } catch (error) {
     if (error instanceof ScopeFailure) throw error;

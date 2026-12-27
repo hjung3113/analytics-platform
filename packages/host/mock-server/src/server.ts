@@ -192,7 +192,7 @@ export type ServeOptions<T> = {
   /** `role` is the request's pinned session actor, for sources keyed by who asks (my VOCs). */
   compute: (ctx: { equipment: Equipment[]; role: RoleId; can: (permission: string) => boolean }) => T | Promise<T>;
   isEmpty?: (data: T) => boolean;
-  /** @internal Replaces an `isEmpty` answer the seed gave; never the empty or malformed scenario's (MP-03). */
+  /** @internal Replaces an empty answer the seed gave (`isEmpty`, or zero rows for a `columns` endpoint); never the empty or malformed scenario's (MP-03). */
   probeSample?: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
@@ -412,10 +412,8 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const seeded = s === 'malformed' ? ({} as T) : await o.compute({ equipment, role: requestRole, can });
   o.signal?.throwIfAborted();
   // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
-  const seedEmpty = o.columns !== undefined
-    ? Array.isArray(seeded) && seeded.length === 0
-    : o.isEmpty?.(seeded) === true;
-  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && seedEmpty
+  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty')
+    && (o.columns !== undefined ? Array.isArray(seeded) && seeded.length === 0 : o.isEmpty?.(seeded) === true)
     ? o.probeSample({ equipment, role: requestRole })
     : seeded;
   // The empty scenario is a successful zero: a page result whose handler ignores equipment must not keep its rows or total (#1175 UX-1).

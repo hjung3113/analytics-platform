@@ -172,6 +172,11 @@ function fixedEquipmentRefusal(message: string | undefined, reason: string): str
   return `${prefix}${count}/${limit}`;
 }
 
+/** Canonical stale-chunk answer shared by core version checks and forwarded envelope chunks. */
+export function chunkVersionChanged(): UntypedEndpointResult {
+  return { outcome: 'error', data: null, assessments: [], trust: null, message: 'chunk_version_changed' };
+}
+
 export function createMenuForwarder({
   baseUrl,
   timeoutMs,
@@ -232,7 +237,7 @@ export function createMenuForwarder({
         }
       }
       if (chunk && envelope.outcome === 'error' && envelope.message === 'chunk_version_changed') {
-        return { outcome: 'error', data: null, assessments: envelope.assessments, trust: envelope.trust, message: envelope.message };
+        return chunkVersionChanged();
       }
       // An upstream denial target reaches the access-request dialog only when it names this request's own Site, and
       // for a room one of the submitted rooms; anything else is not evidence about this denial (#2595 review C3).
