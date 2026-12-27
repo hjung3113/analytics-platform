@@ -54,7 +54,7 @@ stage_static() {
   fi
   step feature_ops feature:typecheck
   step node "$FEATURE_REPO_ROOT/tooling/architecture/check-boundaries.test.mjs"
-  step stage_static_extra
+  (step stage_static_extra) # in its own shell: what it unsets stays set for the lint below
   step env FEATURE_LINT_BASE="${base:-${FEATURE_LINT_BASE:-origin/main}}" pnpm --filter @ap/platform-api-ops lint
 }
 

@@ -21,7 +21,8 @@ export type { SideWriteOptions, TabOpenOptions, TabWriteOptions };
  */
 export function useTabKey(): string {
   const tabs = useContext(MainTabContext);
-  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.screenKey ?? noTab);
+  const read = tabs?.screenKey ?? noTab;
+  return useSyncExternalStore(tabs?.subscribe ?? noSubscribe, read, read);
 }
 
 const NO_TAB = { key: '', id: '' };
@@ -29,7 +30,8 @@ const NO_TAB = { key: '', id: '' };
 export function useMainTabIdentity(paneId: string | null): { key: string; id: string } {
   const tabs = useContext(MainTabContext);
   const key = useTabKey();
-  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, tabs?.tab ?? noTab);
+  const readId = tabs?.tab ?? noTab;
+  const id = useSyncExternalStore(tabs?.subscribe ?? noSubscribe, readId, readId);
   return paneId === null ? { key, id } : NO_TAB;
 }
 

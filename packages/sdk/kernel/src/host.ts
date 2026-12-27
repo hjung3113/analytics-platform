@@ -17,6 +17,7 @@ export { useConfirmedPreference, useToldPreferenceFailures, type ToldPreferenceF
 export { useAfterPress } from './platform/useAfterPress';
 export { useScreenIdentity } from './platform/useScreenIdentity';
 export { useMainTab, useMainTabOptional, useTabKey, useTabNote } from './platform/useMainTab';
+export { useTabDisplay, type TabDisplay } from './platform/useTabDisplay';
 export type { TabNote } from './platform/tab-memory';
 export { readPaneScreen } from './platform/tab-stamp';
 export { useCarriedPeriod, useOpenBeside, type OpenBeside } from './platform/useOpenBeside';

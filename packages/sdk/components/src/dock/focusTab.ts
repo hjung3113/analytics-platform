@@ -1,7 +1,7 @@
 import { alignUnderChrome, revealInScrollContainer, USER_SCROLL_INPUT, type RowPlacement } from '../visibleArea';
 import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 
-/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome (`revealInScrollContainer`). */
+/** Focus without the browser's scroll; in row mode the workspace's scroll container then reveals the element below its sticky chrome. */
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
   element.focus({ preventScroll: true });
   if (rowMode && layout) revealInScrollContainer(element, layout, placement);

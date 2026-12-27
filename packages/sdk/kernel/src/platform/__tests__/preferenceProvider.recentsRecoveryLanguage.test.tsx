@@ -8,6 +8,8 @@ import { useHostPlatform } from '../../host';
 import { usePreferenceController } from '../preferenceContext';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, testScreen } from '../../testing';
+import type { UpdatingPreferenceController } from '../preferenceController';
+import { expectTableEditsReported } from './expectTableEditsReported';
 
 // The Provider's server-preference effects: a visit before the account list is known is merged into recents, the online event recovers a failed first load, and the document language follows the visible language.
 const registry = createRegistry({
@@ -127,6 +129,76 @@ describe('production recovery after a failed first load', () => {
     await vi.advanceTimersByTimeAsync(10);
     expect(reads).toBe(after);
   });
+});
+
+it.each(['success', 'failure'] as const)('C9: a mixed save refusal gives the resize one fresh read (%s)', async outcome => {
+  const raw = 'c9-table';
+  const importedAt = '2026-10-29T00:00:00Z';
+  let values: Record<string, JsonValue> = { theme: 'blue', recents: [{ menuId: 'home', url: '/', at: Date.now() }] };
+  const calls: string[] = [];
+  const first = gated<void>();
+  const read = vi.fn<PlatformAdapter['readPreferences']>(async () => {
+    calls.push('read');
+    return wrap({ values, importedAt });
+  });
+  const save: PlatformAdapter['patchPreferences'] = async body => {
+    calls.push('patch');
+    values = { ...values, ...body.set };
+    return wrap({ values, importedAt });
+  };
+  const patch = vi.fn(save);
+  const adapter = testAdapter({ session: () => sessionA, readPreferences: read, patchPreferences: patch });
+  let c!: UpdatingPreferenceController;
+  function ControllerProbe() {
+    c = usePreferenceController() as UpdatingPreferenceController;
+    return null;
+  }
+  render(<I18nProvider><PlatformProvider serverPreferences equipmentAxes={[]} adapter={adapter} registry={registry}><ControllerProbe /></PlatformProvider></I18nProvider>);
+  await eventually(() => expect(c.state().status).toBe('ready'));
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  calls.length = 0;
+  patch.mockClear();
+  read.mockClear();
+
+  const hash = (await c.tableKey(raw))!;
+  patch.mockImplementationOnce(async body => {
+    await first.promise;
+    return save(body);
+  }).mockImplementationOnce(async () => {
+    calls.push('refused');
+    return { ...wrap(null), outcome: 'error' };
+  });
+  if (outcome === 'failure') read.mockImplementationOnce(async () => {
+    calls.push('read');
+    return { ...wrap(null), outcome: 'error' };
+  });
+  act(() => c.update('favorites', () => ['m1']));
+  await act(async () => { await c.updateTable?.(raw, () => ({ width: 180 })); });
+  act(() => c.set('theme', 'green', { revertOnFailure: true }));
+  expect(c.get('theme')).toBe('green');
+  await act(async () => { first.release(); });
+  expect(patch.mock.calls.map(([body]) => body).slice(0, 2)).toEqual([
+    { set: { favorites: ['m1'] } },
+    { set: { theme: 'green', [hash]: { width: 180 } } },
+  ]);
+  expect(c.get('theme')).toBe('blue');
+  expect(c.state().reverted).toBe(1);
+  expect(c.untoldReverts(0)).toBe(true);
+  expect(c.get(hash)).toEqual({ width: 180 });
+  expectTableEditsReported(c, hash);
+  expect(calls).toEqual(outcome === 'success' ? ['patch', 'refused', 'read', 'patch'] : ['patch', 'refused', 'read']);
+  expect(values.theme).toBe('blue');
+  if (outcome === 'failure') {
+    expect(c.untold()).toBe(true);
+    expect(values[hash]).toBeUndefined();
+    await act(async () => { window.dispatchEvent(new Event('online')); });
+    expect(calls).toEqual(['patch', 'refused', 'read', 'read', 'patch']);
+  }
+  expect(patch.mock.calls.map(([body]) => body).at(-1)).toEqual({ set: { [hash]: { width: 180 } } });
+  expect(values[hash]).toEqual({ width: 180 });
+  expect(c.state().failure).toBeNull();
+  expect(c.untold()).toBe(false);
+  expectTableEditsReported(c, hash);
 });
 
 describe('the document language follows the visible language', () => {

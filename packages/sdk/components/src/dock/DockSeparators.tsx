@@ -167,7 +167,8 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
     });
     const split = byPath.get(separatorKey(boundary.path, 0));
     const pairPx = (split?.tracks[boundary.index] ?? 0) + (split?.tracks[boundary.index + 1] ?? 0);
-    const bounds = pairBounds(boundary, pairPx, split?.tracks[boundary.index]);
+    const rawBounds = pairBounds(boundary, pairPx, split?.tracks[boundary.index]);
+    const bounds = split?.scrolls ? { min: rawBounds.now, max: rawBounds.now, now: rawBounds.now } : rawBounds;
     const row = boundary.dir === 'row';
     const move = (to: number) => {
       const minBefore = (bounds.min / 100) * boundary.pairPercent;
@@ -197,7 +198,7 @@ export function DockSeparators({ layout, addressLayout, splits, minPanelSize, pa
         if (target === null) return;
         event.preventDefault();
         event.stopPropagation();
-        move((Math.min(bounds.max, Math.max(bounds.min, target)) / 100) * boundary.pairPercent);
+        if (bounds.min !== bounds.max) move((Math.min(bounds.max, Math.max(bounds.min, target)) / 100) * boundary.pairPercent);
       }}
       className={cn(
         'touch-none absolute left-(--dock-left) top-(--dock-top) z-20 h-(--dock-height) w-(--dock-width) rounded-xs outline-none',

@@ -191,7 +191,7 @@ describe('table drag lifetime (#3650)', () => {
     const f = fixture({ serverPreferences: true });
     render(f.tree());
     await ready(f);
-    const old = vi.spyOn(f.controller(), 'setTable');
+    const old = vi.spyOn(f.controller(), 'updateTable');
     const width = site === 'column' ? colWidth() + 20 : 320;
     if (site === 'column') {
       fireEvent.mouseDown(columnHandle(), { button: 0, clientX: 250 });
@@ -204,7 +204,7 @@ describe('table drag lifetime (#3650)', () => {
     }
     expect(old).not.toHaveBeenCalled();
     f.swapController();
-    const next = vi.spyOn(f.controller(), 'setTable');
+    const next = vi.spyOn(f.controller(), 'updateTable');
     expect(next).not.toBe(old);
     if (site === 'column') {
       fireEvent.mouseMove(document, { clientX: 350 });
@@ -215,7 +215,8 @@ describe('table drag lifetime (#3650)', () => {
     }
     flush();
     expect(next).not.toHaveBeenCalled();
-    expect(old).toHaveBeenCalledExactlyOnceWith('drag', expect.objectContaining(site === 'column'
+    expect(old).toHaveBeenCalledExactlyOnceWith('drag', expect.any(Function));
+    expect(old.mock.calls[0]![1](undefined)).toEqual(expect.objectContaining(site === 'column'
       ? { sizing: { a: width } }
       : { groups: expect.objectContaining({ items: [expect.objectContaining({ id: 'G', width })] }) }));
     await waitFor(() => expect(f.patch).toHaveBeenCalledTimes(1));

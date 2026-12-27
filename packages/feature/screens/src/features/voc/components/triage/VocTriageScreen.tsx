@@ -42,19 +42,21 @@ import {
 } from '@ap/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Flag } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type * as React from 'react';
 import { VocAreaFilterSelect } from '../VocAreaFilterSelect';
 import { TriagePanel } from './TriagePanel';
 import { TriageQueue } from './TriageQueue';
 import { useVocTriageScreenController } from './useVocTriageScreenController';
 import { canUsePublicComposer } from '../../hooks/useComposerVisibility';
+import { type TriageOwnWrites, shownRow, useTriageOwnWrites } from '../../hooks/useTriageOwnWrites';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 
 export type TriageTab = 'unassigned' | 'untriaged' | 'high' | 'waiting';
 
 export interface VocTriageScreenProps {
   panelDrafts?: TriagePanelDrafts;
+  ownWrites?: TriageOwnWrites;
   items: VocListItem[];
   queueFooter?: React.ReactNode;
   hasMore?: boolean;
@@ -131,6 +133,7 @@ function PanelContent({ children }: { children: React.ReactNode }): React.ReactE
 
 export function VocTriageScreen({
   panelDrafts,
+  ownWrites: sharedOwnWrites,
   items,
   queueFooter,
   hasMore,
@@ -274,7 +277,6 @@ export function VocTriageScreen({
   const {
     liveQueue,
     selectedVoc,
-    serverReviewPostponedAt,
     deepLinkTargetMissing,
     createFindingTarget,
     handleAct,
@@ -282,7 +284,7 @@ export function VocTriageScreen({
     handleOptimisticPostpone,
     handleOptimisticRestore,
     handleOptimisticRollback,
-    handleQueueOutcome,
+    handleArchived,
     closeCreateFinding,
   } = useVocTriageScreenController({
     items,
@@ -292,6 +294,9 @@ export function VocTriageScreen({
     queueContext: queueContext ?? activeTab,
     queueSettled: queueSettled === true,
   });
+  const localOwnWrites = useTriageOwnWrites();
+  const ownWrites = sharedOwnWrites ?? localOwnWrites;
+  const queueRows = useMemo(() => liveQueue.map((voc) => shownRow(voc, ownWrites)), [liveQueue, ownWrites]);
   // The VOC whose panel is on screen: the selected one, or the first of the queue. If its row
   // leaves by a server answer of the queue while its own detail read is running, keep it on screen
   // until that read ends; if it holds a summary, keep the summary view until another selection, a
@@ -612,7 +617,7 @@ export function VocTriageScreen({
             {...(queueSettled !== undefined ? { queueSettled } : {})}
             {...(hasMore === true ? { hasMore } : {})}
             activeTab={activeTab}
-            vocs={liveQueue}
+            vocs={queueRows}
             selectedId={selectedSummary !== null ? null : (panelVoc?.id ?? null)}
             onSelect={handleSelectVoc}
             {...(queuePending === true ? { queuePending } : {})}
@@ -673,28 +678,28 @@ export function VocTriageScreen({
                     <TriagePanel
                       voc={panelVoc}
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}
-                      serverReviewPostponedAt={
-                        panelVoc.id === selectedVoc?.id
-                          ? serverReviewPostponedAt
-                          : (panelVoc.review_postponed_at ?? null)
-                      }
+                      ownWrites={ownWrites}
                       onAct={handleAct}
                       onConfirmSuccess={handleConfirmSuccess}
                       onUndoConfirm={handleUndoConfirm}
-                      onOptimisticRemove={(id, input) => {
+                      onOptimisticRemove={(id) => {
                         setPendingFocus(null);
                         setShown(null);
-                        handleOptimisticRemove(id, input);
+                        handleOptimisticRemove(id);
                       }}
-                      onOptimisticPostpone={(id, input) => {
+                      onOptimisticPostpone={(id) => {
                         setPendingFocus(null);
                         setShown(null);
-                        handleOptimisticPostpone(id, input);
+                        return handleOptimisticPostpone(id);
                       }}
                       onMutationFailure={handleSelectVoc}
-                      onQueueOutcome={handleQueueOutcome}
-                      onOptimisticRollback={handleOptimisticRollback}
-                      onOptimisticRestore={handleOptimisticRestore}
+                      onArchived={handleArchived}
+                      onOptimisticRollback={(id) => {
+                        if (!ownWrites.isExcluded(id)) handleOptimisticRollback(id);
+                      }}
+                      onOptimisticRestore={(id) => {
+                        if (!ownWrites.isExcluded(id)) handleOptimisticRestore(id);
+                      }}
                       {...(onProcessed !== undefined ? { onProcessed } : {})}
                     />
                   </PanelContent>
