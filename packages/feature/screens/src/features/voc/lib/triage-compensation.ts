@@ -17,7 +17,7 @@
 // the refreshed envelope instead of falling back to the stale snapshot
 // baseline.
 
-import type { QueryClient } from '@tanstack/react-query';
+import { type QueryClient, isCancelledError } from '@tanstack/react-query';
 import { type VocDetailResult, vocDetailQueryOptions } from '../../../lib/cross-system/useVocDetail';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { executeCompensatingPatch } from './triage-transport';
@@ -29,10 +29,11 @@ export async function runTriageCompensation(args: {
   // useUndoableMutation types the output as TOutput | null, but an empty 200
   // body arrives as undefined at runtime — accept both (REV-3 Cluster Y).
   output: TriageOutput | null | undefined;
+  isCommandUserActive?: () => boolean;
   beforePatch?: () => void;
   restore: (vocId: string) => void;
-}): Promise<TriageOutput> {
-  const { queryClient, snapshot, output, beforePatch, restore } = args;
+}): Promise<TriageOutput | undefined> {
+  const { queryClient, snapshot, output, isCommandUserActive, beforePatch, restore } = args;
 
   // A summary forward response (writer lost voc.read, #1187) has no updated_at:
   // it takes the refetch path, whose summary detail has none either, so the
@@ -52,20 +53,30 @@ export async function runTriageCompensation(args: {
         type: 'all',
       });
       let fresh = queryClient.getQueryData<VocDetailResult>(vocDetailQueryKey(snapshot.vocId));
-      if (!fresh) {
-        fresh = await queryClient.fetchQuery(vocDetailQueryOptions(queryClient, snapshot.vocId));
+      while (!fresh) {
+        if (isCommandUserActive?.() === false) return;
+        const options = vocDetailQueryOptions(queryClient, snapshot.vocId);
+        const read = queryClient.fetchQuery(options);
+        const filter = { queryKey: options.queryKey, exact: true };
+        const query = queryClient.getQueryCache().find(filter);
+        try {
+          fresh = await read;
+        } catch (err) {
+          // A generation change clears the old query. Ask again if the command's user is still active.
+          if (!isCancelledError(err) || queryClient.getQueryCache().find(filter) === query) {
+            throw err;
+          }
+        }
       }
-      if (fresh && 'updated_at' in fresh && typeof fresh.updated_at === 'string') {
+      if (isCommandUserActive?.() === false) return;
+      if ('updated_at' in fresh && typeof fresh.updated_at === 'string') {
         freshUpdatedAt = fresh.updated_at;
       }
     } catch (refetchErr) {
       // REV-4 P1: Refetch itself failed (network, etc.). Do NOT fall through
       // to executeCompensatingPatch with a stale If-Match — that's a
       // guaranteed 409 and provides no value to the user. Tag the error so
-      // onCompensateError can skip double-toasting (the hook toasts the
-      // refetch copy), and throw so undoLast's .catch handler can surface the
-      // error cleanly. No compensating PATCH, no restore.
-      // Tag so onCompensateError can skip double-toasting.
+      // the command can show the refetch-specific notice.
       const tagged = Object.assign(
         refetchErr instanceof Error ? refetchErr : new Error(String(refetchErr)),
         { __refetchFailure: true as const },

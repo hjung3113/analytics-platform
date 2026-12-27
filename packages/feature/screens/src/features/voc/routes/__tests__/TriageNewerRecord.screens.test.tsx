@@ -1662,6 +1662,37 @@ describe('triage screen follows its own saved record and holds a running command
   const row = () => screen.getByRole('button', { name: /VOC-101/ });
   const fast = { timeout: 1500 };
 
+  it('restores the row after undo when the panel remounts in the same session before the answer', async () => {
+    const forward = deferred<Response>();
+    const compensation = deferred<Response>();
+    installTransport({
+      triage: (url) => url.searchParams.get('tab') === 'unassigned'
+        ? list()
+        : list(v(AT_1), listRow(VOC_2, '다음 VOC', { severity: 'high' })),
+      detail: (id) => json(detailEnvelope(id, id === VOC_1 ? T0 : '다음 VOC')),
+      patch: () => (patchCalls.length === 1 ? forward.promise : compensation.promise),
+    });
+    mountNav(HIGH);
+    await screen.findByText(`${T0} 본문`);
+
+    fireEvent.click(btn(/확정/));
+    await screen.findByText('다음 VOC 본문');
+    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /미배정/ }));
+    await waitFor(() => expect(screen.queryByTestId('triage-panel-column')).toBeNull());
+    act(() => setSearchParams({ ...HIGH, selected: VOC_2 }));
+    await screen.findByText('다음 VOC 본문');
+
+    await act(async () => forward.resolve(ans(AT_2, 'triaged')));
+    await undo();
+    await waitFor(() => expect(patchCalls).toHaveLength(2));
+    expect(patchCalls[1]).toMatchObject({ id: VOC_1, ifMatch: AT_2 });
+
+    await act(async () => compensation.resolve(ans(AT_3, 'untriaged')));
+    expect(await screen.findByRole('button', { name: /VOC-101/ })).toBeInTheDocument();
+  });
+
   it('P1. after postpone is answered, confirm is ready at once and sends the newest saved version even if reads fail or wait', async () => {
     let lists = 0;
     let details = 0;
