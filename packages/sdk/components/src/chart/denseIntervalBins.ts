@@ -1,7 +1,7 @@
 import { formatNumber } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
 import { itemAt } from '../itemAt';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 
 /** A row is drawn in bins when the median width of its visible positive-length intervals is below this many px. */
 export const DENSE_MEDIAN_PX = 4;
@@ -520,10 +520,10 @@ export type DenseBinHit = {
 
 /** Formats undeclared colour-state names collected from a bin: 0 -> neutral wording, 1 -> A, 2 -> A, B, 3+ -> A, B 외 n. */
 export function formatUndeclaredStateNames(names: readonly string[], lang: Lang): string {
-  if (names.length === 0) return formatText(COMPONENTS_MESSAGES.denseBinUnnamedState, lang);
+  if (names.length === 0) return formatText(CHART_MESSAGES.denseBinUnnamedState, lang);
   if (names.length === 1) return itemAt(names, 0);
   if (names.length === 2) return `${itemAt(names, 0)}, ${itemAt(names, 1)}`;
-  return formatText(COMPONENTS_MESSAGES.denseBinStateMore, lang, {
+  return formatText(CHART_MESSAGES.denseBinStateMore, lang, {
     first: itemAt(names, 0),
     second: itemAt(names, 1),
     rest: names.length - 2,
@@ -531,7 +531,7 @@ export function formatUndeclaredStateNames(names: readonly string[], lang: Lang)
 }
 
 function formatSharePercent(share: number, lang: Lang): string {
-  if (share < 0.01) return formatText(COMPONENTS_MESSAGES.denseBinUnderOnePercent, lang);
+  if (share < 0.01) return formatText(CHART_MESSAGES.denseBinUnderOnePercent, lang);
   return `${Math.round(share * 100)}%`;
 }
 
@@ -550,8 +550,8 @@ export function formatDenseBinTooltip(
   const header = `${laneName} · ${formatAxis(hit.range[0])}–${formatAxis(hit.range[1])}`;
   const countLine =
     hit.count === 1
-      ? formatText(COMPONENTS_MESSAGES.denseBinCountOne, lang)
-      : formatText(COMPONENTS_MESSAGES.denseBinCount, lang, { count: formatNumber(hit.count, lang) });
+      ? formatText(CHART_MESSAGES.denseBinCountOne, lang)
+      : formatText(CHART_MESSAGES.denseBinCount, lang, { count: formatNumber(hit.count, lang) });
   const parts: string[] = [];
   const base = hit.binIndex * row.stateCount;
   for (let s = 0; s < row.stateCount; s++) {
@@ -559,9 +559,9 @@ export function formatDenseBinTooltip(
     if (share > 0) parts.push(`${stateLabel(s)} ${formatSharePercent(share, lang)}`);
   }
   if (hit.uncoveredShare > 1e-6) {
-    parts.push(`${formatText(COMPONENTS_MESSAGES.denseBinNoInterval, lang)} ${formatSharePercent(hit.uncoveredShare, lang)}`);
+    parts.push(`${formatText(CHART_MESSAGES.denseBinNoInterval, lang)} ${formatSharePercent(hit.uncoveredShare, lang)}`);
   }
-  const hint = formatText(COMPONENTS_MESSAGES.denseBinZoomHint, lang);
+  const hint = formatText(CHART_MESSAGES.denseBinZoomHint, lang);
   return parts.length > 0 ? `${header}\n${countLine}\n${parts.join(' · ')}\n${hint}` : `${header}\n${countLine}\n${hint}`;
 }
 

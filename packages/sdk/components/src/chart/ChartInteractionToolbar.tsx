@@ -4,6 +4,7 @@ import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
 import { programmaticFocus } from '../dock/programmaticFocus';
 import { useElementSize } from '../state/useElementSize';
@@ -39,11 +40,12 @@ type Props = {
 };
 
 export function ChartInteractionToolbar(p: Props) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const moreLabelId = useId();
   const moreLabel = chartMoreLabel(m('chartMoreFor'), p.chartTitleId, `${moreLabelId}-trigger`);
   const dialogLabel = chartMoreLabel(m('chartMoreDialogFor'), p.chartTitleId, `${moreLabelId}-dialog`);
-  const more = m('chartMore');
+  const more = shared('chartMore');
   const handedOffFocus = useRef(false);
   const moreTrigger = useRef<HTMLButtonElement>(null);
   const docked = p.dockMaximize !== undefined;
@@ -167,7 +169,7 @@ function DockedChartTableToggle(table: NonNullable<Props['table']>) {
 
 /** `표로 보기`: the chart tool row's table toggle, shared by the Frame, category and canvas charts (#2792). */
 export function ChartTableToggle({ shown, toggle, compact = false, disabled, buttonRef }: { shown: boolean; toggle: () => void; compact?: boolean; disabled?: boolean; buttonRef?: Ref<HTMLButtonElement> }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   return <Button ref={buttonRef} type="button" variant={chartToolVariant(compact, shown)} size={compact ? 'icon-xs' : 'toolbar'} aria-label={m('chartShowAsTable')} title={m('chartShowAsTable')} aria-pressed={shown} disabled={disabled} onClick={toggle}>
     <Table2 className="size-3.5" aria-hidden />{!compact && <span className="t-chart-tool">{m('chartShowAsTable')}</span>}
   </Button>;
@@ -196,7 +198,7 @@ type GestureOptions = {
 };
 
 export function useChartGestureHint({ point, additive = true, drill, range = false, brushing = false }: GestureOptions) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const gestures: string[] = [];
   if (point && !brushing) gestures.push(m('chartHintSelect'));
   if (point && additive && !brushing) gestures.push(m('chartHintAdd'));

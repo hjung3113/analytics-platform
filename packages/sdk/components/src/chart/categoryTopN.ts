@@ -1,6 +1,6 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { canClientSum, type Reaggregation } from '@ap/contracts';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { isNotApplicable, type ProjectedSeries } from './chartApplicability';
 import { chartDiagnostic } from './chartRows';
@@ -31,9 +31,9 @@ export function readCategoryTopN(options: CategoryTopN | undefined, reaggregatio
   return categoryOtherBlocked(options, reaggregation) ? { ...options, other: false } : options;
 }
 
-export const otherLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartOther, lang);
+export const otherLabel = (lang: Lang) => formatText(CHART_MESSAGES.chartOther, lang);
 export const otherGroupLabel = (lang: Lang, count: number) =>
-  formatText(COMPONENTS_MESSAGES.chartOtherGroup, lang, { label: otherLabel(lang), count });
+  formatText(CHART_MESSAGES.chartOtherGroup, lang, { label: otherLabel(lang), count });
 
 export function splitCategories<T>(ordered: readonly T[], count: number, { other }: { other: boolean }) {
   return { kept: ordered.slice(0, count), remainder: other ? ordered.slice(count) : [] };

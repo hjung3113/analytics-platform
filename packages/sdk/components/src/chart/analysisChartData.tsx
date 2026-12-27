@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { topNData } from './topNBar';
 import { histogramData } from './histogram';
 import { seriesColors, type KindProjection } from './analysisChartShared';
@@ -72,7 +72,7 @@ export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cel
     const nullLabel = heatmapNullLabel(spec, lang);
     return { cells, total: 0, rows: cells.map(c => {
       const category = c.category === undefined ? undefined : categories?.get(c.category);
-      const categoryLabel = categories && formatText(category ? category.label : COMPONENTS_MESSAGES.chartUnknown, lang);
+      const categoryLabel = categories && formatText(category ? category.label : CHART_MESSAGES.chartUnknown, lang);
       const label = [c.y, c.x, categoryLabel, c.value === null ? nullLabel : undefined].filter(part => part !== undefined).join(' · ');
       return { key: cellKey(c.x, c.y), label, ...(categoryLabel === undefined ? {} : { categoryLabel }), x: c.x, y: c.y, value: c.value, ...(c.status && { status: c.status, ...(category?.statusEdge && { statusEdge: category.statusEdge }) }), ...(c.reading && { reading: c.reading }), drill: c.actionable !== false && spec.onCellClick ? () => spec.onCellClick?.(c.x, c.y) : undefined, ...(c.markSelectable === false && { markSelectable: false }) };
     }) };
@@ -106,7 +106,7 @@ export function chartData(spec: CategoryChartSpec, lang: Lang, unit = ''): { cel
     color: chartColors.remainder, ...(options ? { groupLabel: otherGroupLabel(lang, remainder.length) } : {}),
   };
   if (other && !options) rows.push(other);
-  if (unclassified > 0) rows.push({ key: 'unclassified', label: formatText(COMPONENTS_MESSAGES.chartUnclassified, lang), value: unclassified, share: unclassified / total * 100, color: chartColors.unknown });
+  if (unclassified > 0) rows.push({ key: 'unclassified', label: formatText(CHART_MESSAGES.chartUnclassified, lang), value: unclassified, share: unclassified / total * 100, color: chartColors.unknown });
   if (other && options) rows.push(other);
   return { cells: [], rows, total };
 }
