@@ -2,12 +2,12 @@
 // outcome), never an empty page. The list filters are the table filter model of ADR-0105.
 
 import { DATASET_STATUSES, type DatasetStatus } from '@ap/feature-shared/enums';
+import { isUuid } from '../../../lib/input/fields.js';
 import type { CatalogFilterFieldSpec, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { SCENARIO_TAGS } from './scenario-tags.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
@@ -47,5 +47,5 @@ export function parseDatasetsParams(params: Record<string, unknown>): DatasetsPa
 
 export function parseDatasetDetailParams(params: Record<string, unknown>): { ok: true; value: string } | Fail {
   const v = params.datasetId;
-  return typeof v === 'string' && UUID.test(v) ? { ok: true, value: v.toLowerCase() } : fail('datasetId must be a uuid string');
+  return isUuid(v) ? { ok: true, value: v.toLowerCase() } : fail('datasetId must be a uuid string');
 }

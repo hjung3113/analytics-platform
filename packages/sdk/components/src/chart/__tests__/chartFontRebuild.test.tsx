@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { getInstanceByDom, type ECharts } from 'echarts/core';
 import { I18nProvider } from '@ap/kernel';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
+import { DeclaredQueryPanelContext, WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart } from '../AnalysisChart';
 import { AnalysisChartFrame, type AnalysisChartFrameProps } from '../AnalysisChartFrame';
 import { frameOverrides } from '../__fixtures__/frameOverrides';
@@ -236,6 +236,27 @@ describe('a font that arrives after time labels were fitted (#4577)', () => {
     expect(columnX()).toEqual(before.columns);
     expect(texts(main)).not.toEqual(before.texts);
     expectClear(labels(main));
+  });
+
+  /** Names whose fit the engine asks for in its own pass, without a new option. */
+  const NAMES = Array.from({ length: 12 }, (_, index) => `11-22-33-44-55-66-77-${index + 10}`);
+  const drawn = (chart: ECharts) => chart.getZr().storage.getDisplayList(true).flatMap(mark => (mark.type === 'tspan' ? [(mark as unknown as { style: { text: string } }).style.text] : []));
+  it.each([['time labels', COLUMNS, 'time'], ['column names', NAMES, 'category']] as const)('fits the %s of a hidden heatmap for an image copy, and keeps them when it is shown (#3591)', async (_name, columns, xType) => {
+    const yLabels = ['Alpha', 'Beta'];
+    const chart = heatmap({ xType, xLabels: columns, yLabels, cells: yLabels.flatMap(y => columns.map(x => ({ x, y, value: 1 }))) });
+    const panel = (visible: boolean) => <WorkspacePanelVisibleContext value={visible}>{chart}</WorkspacePanelVisibleContext>;
+    const { main, rerender } = await mount(panel(true));
+    const fallback = drawn(main);
+    rerender(<I18nProvider>{panel(false)}</I18nProvider>);
+    await arrive();
+    expect(drawn(main)).toEqual(fallback);
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+    act(() => { main.getDataURL({ type: 'png' }); });
+    const copied = drawn(main);
+    expect(copied).not.toEqual(fallback);
+    rerender(<I18nProvider>{panel(true)}</I18nProvider>);
+    await frames();
+    expect(drawn(main)).toEqual(copied);
   });
 
   // A declared panel holds its last equal drawing, and functions compare equal.

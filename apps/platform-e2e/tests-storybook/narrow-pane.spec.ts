@@ -23,6 +23,32 @@ for (const chrome of ['standard', 'full']) {
     for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
 
     const card = (await summary.boundingBox())!;
+    if (chrome === 'standard') {
+      const range = summary.getByText(/^선택 구간: /);
+      const box = (await range.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(card.x);
+      expect(box.x + box.width, await range.innerText()).toBeLessThanOrEqual(card.x + card.width);
+      expect(await range.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      for (const button of await summary.getByRole('button').all()) {
+        const b = (await button.boundingBox())!;
+        expect(b.x).toBeGreaterThanOrEqual(card.x);
+        expect(b.x + b.width).toBeLessThanOrEqual(card.x + card.width);
+      }
+      expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+
+      await expect(summary.getByRole('button', { name: '지우기' })).toBeInViewport({ ratio: 1 });
+
+      const drawn = (await plot.boundingBox())!;
+      expect(drawn.height, 'the plot keeps its 72 px floor').toBeGreaterThanOrEqual(72);
+      expect(card.y, 'the footer starts below the plot').toBeGreaterThanOrEqual(drawn.y + drawn.height - 1);
+
+      await pane.getByRole('button', { name: '차트 설명' }).click();
+      const tip = page.getByRole('tooltip');
+      await expect(tip).toBeVisible();
+      expect((await tip.innerText()).match(/: n=\d+/g) ?? []).toHaveLength(12);
+      return;
+    }
+
     const texts = await summary.getByText(/^선택 구간: |: n=\d+/).all();
     expect(texts).toHaveLength(13);
     for (const text of texts) {

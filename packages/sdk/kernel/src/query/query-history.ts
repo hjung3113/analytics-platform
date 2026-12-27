@@ -157,7 +157,8 @@ export function deriveScreenHistory(derive: Derive, input: DraftInputs, store: D
   function initializeDraft() {
     const state = store.get(); const view = history.get();
     if (!enabled || !historyCurrent() || !state || state.historyInitialized || view.status !== 'ready' || view.rows[0]?.status === 'loading' || !authorizedScope()) return;
-    store.put({ ...state, historyInitialized: true });
+    // No screen reads this mark. A restored row below is announced by `replace`.
+    store.settle({ ...state, historyInitialized: true });
     if (state.editRevision !== 0 || !historyEmpty(input) || !view.rows.length) return;
     const [row] = view.rows;
     if (row !== undefined && row.status === 'ready') replace(row.candidate);

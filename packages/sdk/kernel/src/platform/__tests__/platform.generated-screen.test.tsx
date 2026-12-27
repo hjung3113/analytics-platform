@@ -182,6 +182,8 @@ it('keeps the same derived screen and committed readers across generated input s
       renders.length = 0;
       const priorPage = api.pageParam('page');
       const priorRenders = pageRenders;
+      const priorDerivations = scratch.mock.calls.length;
+      const priorRooms = api.global.roomNames;
       const wasFavorite = api.favorites.includes(id);
       const wasAllowed = api.canOpen(id);
       resolveVerdict = false;
@@ -209,10 +211,13 @@ it('keeps the same derived screen and committed readers across generated input s
         expect(api.scope.status).toBe('valid');
         checkedVerdict = true;
       }
+      // These always change what the screen shows, so each was compared with a derivation from scratch. The other events may change nothing.
+      const changed = ['page', 'navigate', 'pop', 'global', 'permission'].includes(event)
+        || (event === 'reset' && priorRooms !== null) || (wasAllowed && (event === 'draft' || resolveVerdict));
+      if (changed) expect(scratch.mock.calls.length, event + '/' + origin).toBeGreaterThan(priorDerivations);
       if ((event === 'favorite' || event === 'draft') && api.pageParam('page') === priorPage) expect(pageRenders, event + '/' + origin).toBe(priorRenders);
     }
     expect(checkedVerdict).toBe(true);
-    expect(scratch.mock.calls.length).toBeGreaterThan(schedule.length);
   } finally {
     window.removeEventListener('fixture-menu-edit', native);
   }

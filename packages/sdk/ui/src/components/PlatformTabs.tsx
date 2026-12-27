@@ -229,6 +229,7 @@ const MenuTabsList = React.forwardRef<
             <button
               ref={buttonRef}
               type="button"
+              data-tabs-more
               tabIndex={selectedHidden ? 0 : -1}
               aria-label={selectedHidden ? `${moreLabel}: ${buttonLabel}` : undefined}
               data-selected={selectedHidden ? '' : undefined}

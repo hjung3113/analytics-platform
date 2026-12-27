@@ -1,7 +1,7 @@
 import { commonMessages, importMessages } from '../../messages';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Info, X } from 'lucide-react';
-import { isAnswered, type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
+import { isAnswered, isLostRead, type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { OutcomeView, PastedRowsInput, type PastedRowsInputHandle } from '@ap/components';
 import {
@@ -14,7 +14,6 @@ import {
   type ImportApplyCounts, type ImportApplyResult, type ImportCancelInput, type ImportDetail, type ImportDetailParams, type ImportPasteInput, type ImportPasteResult, type ImportResolveInput,
   type ImportRowView, type ImportStepResult, type ImportValidateInput,
 } from '../../endpoints';
-import { isLostRead } from '../lostRead';
 import { useFocusKeeper } from '../useFocusKeeper';
 import { ImportRowsTable } from './ImportTables';
 import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportFile, type ImportRows } from './importDraft';

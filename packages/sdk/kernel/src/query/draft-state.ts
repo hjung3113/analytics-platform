@@ -30,6 +30,8 @@ export function createDraftStore() {
     get: () => snapshot,
     subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; },
     put: (next: Snapshot) => { if (snapshot !== next) { snapshot = next; listeners.forEach(fn => fn()); } },
+    /** Writes without a notice. Only for a state whose readers already draw the same content. */
+    settle: (next: Snapshot) => { snapshot = next; },
   };
 }
 export type DraftStore = ReturnType<typeof createDraftStore>;
@@ -56,6 +58,7 @@ export function createTabDrafts() {
   const view = (current: () => string): DraftStore => ({
     get: () => of(current()).get(),
     put: next => of(current()).put(next),
+    settle: next => of(current()).settle(next),
     subscribe: listener => listen(drafts, listener),
     history: {
       active: () => of(current()).history.active(),
@@ -207,13 +210,19 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
   const input = retain('draftInput', rawInput, shallowEqual);
   const store = input.store ?? local;
   const mode = input.menu?.query?.mode ?? 'live';
+  // What this render draws. Once written down it reconciles to itself, so reading it back keeps the identity of `queryDraft`.
+  const drawn = derive('draft-state/drawn', [snapshot, input], () => reconcile(snapshot, input));
   function reconcileAddress() {
     if (mode !== 'apply') return;
-    const next = reconcile(store.get(), input);
+    // A store that still holds the state this render started from gets what was drawn, so no reader has anything new to hear.
+    // A store that moved on since may reconcile to something else, and a cleared `pending` changes `canApply` and `applying`: both are announced.
+    const held = store.get();
+    const next = held === snapshot ? drawn : reconcile(held, input);
+    const write = held === snapshot ? store.settle : store.put;
     const { pending } = next;
-    if (pending?.target !== input.url) { store.put(next); return; }
+    if (pending?.target !== input.url) { write(next); return; }
     const acknowledgement = pending.record ? historyAcknowledgement(input) : 'discard';
-    store.put(acknowledgement === 'waiting' ? next : { ...next, pending: null });
+    if (acknowledgement === 'waiting') write(next); else store.put({ ...next, pending: null });
     if (pending.record && acknowledgement === 'record') {
       const event = pending.record;
       void Promise.resolve().then(async () => {
@@ -233,7 +242,7 @@ export function deriveScreenDraft({ derive, retain }: ReturnType<typeof nextDeri
   });
   const normalizeFor = derive('draft-state/normalizeFor', [input], () => (values: Values) => normalize(input, values));
   const historyState = deriveScreenHistory(derive, input, store, normalizeFor, replace, historySnapshot);
-  const queryDraft = derive('draft-state/queryDraft', [input, store, snapshot, active], (): QueryDraft => draftApi(input, store, reconcile(snapshot, input), active));
+  const queryDraft = derive('draft-state/queryDraft', [input, store, drawn, active], (): QueryDraft => draftApi(input, store, drawn, active));
   return { historyState, queryHistory: historyState.queryHistory, queryDraft, reconcileAddress };
 }
 export function useScreenDraftEffects({ historyState, reconcileAddress }: ReturnType<typeof deriveScreenDraft>, active: { current: boolean }) {

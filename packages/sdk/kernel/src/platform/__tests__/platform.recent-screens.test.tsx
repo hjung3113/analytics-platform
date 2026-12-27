@@ -104,6 +104,16 @@ describe('a row is added when the person leaves a screen', () => {
     expect(seen()).toEqual([]);
   });
 
+  it('and not by the settings window over it, whose key is in no row (#4648)', async () => {
+    open(at('a', '&type=PM'));
+    act(() => { main().platform.setSettingsOpen(true); });
+    expect([main().platform.settingsOpen, pairs().has('personal-settings'), seen()]).toEqual([true, true, []]);
+    drill('module', '1');
+    await act(async () => { const popped = new Promise(done => { window.addEventListener('popstate', done, { once: true }); }); main().platform.setSettingsOpen(false); await popped; });
+    expect([main().platform.settingsOpen, seen()]).toEqual([false, ['PM']]);
+    expect(JSON.stringify(main().recent.screens)).not.toContain('personal-settings');
+  });
+
   it('and not while the question about unsaved input is open or refused', () => {
     open();
     act(() => { main().edit(true); });

@@ -346,3 +346,25 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     expect(new URL(window.location.href).searchParams.get('expand')).toBe('1');
   });
 });
+
+it('lets the view hold another row until the user discards the typed text (#4801)', async () => {
+  setVfItemView(StubView);
+  mount(() => page(['VF-001', 'VF-002']));
+  await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());
+  let proceed: (() => void) | null = null;
+  const held: string[] = [];
+  click(itemLink('VF-001')!);
+  stub.props!.leaveRef!.current = (next, go) => { held.push(next.itemId); proceed = go; };
+  const before = window.location.href;
+
+  click(itemLink('VF-002')!);
+  expect(held).toEqual(['VF-002']);
+  expect(stub.props?.selection?.itemId).toBe('VF-001');
+  expect(window.location.href).toBe(before);
+
+  stub.props!.leaveRef!.current = null;
+  act(() => proceed!());
+  expect(stub.props?.selection?.itemId).toBe('VF-002');
+  expect(stub.props?.returnFocusRef.current).toBe(itemLink('VF-002'));
+  expect(window.location.href).toBe(before);
+});

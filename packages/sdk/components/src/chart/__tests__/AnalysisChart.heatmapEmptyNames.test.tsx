@@ -55,20 +55,20 @@ it('keeps the cells in a group of their own, then heads the columns and the rows
   expect([...screen.getByRole('table').querySelectorAll('thead th')].map(cell => cell.textContent)).toContain('값 (s)');
   expect(groups()).toEqual([
     { heading: null, lines: [['A', 'Row 1', '5', ''], ['B', 'Row 1', '0', ''], ['C', 'Row 3', '미측정', '']] },
-    { heading: '칸이 없는 열 1개', lines: [['D', '', '비어 있음', '']] },
-    { heading: '칸이 없는 행 1개', lines: [['', 'Row 2', '비어 있음', '']] },
+    { heading: '칸이 없는 열 1개', lines: [['D', '', '데이터 없음', '']] },
+    { heading: '칸이 없는 행 1개', lines: [['', 'Row 2', '데이터 없음', '']] },
   ]);
   const headings = [...screen.getByRole('table').querySelectorAll<HTMLTableCellElement>('tbody th')];
   expect(headings.map(({ scope, colSpan }) => ({ scope, colSpan }))).toEqual([{ scope: 'rowgroup', colSpan: 4 }, { scope: 'rowgroup', colSpan: 4 }]);
 });
 
 it('tells a null cell whose nullLabel is the missing word from a column without a cell', () => {
-  render(chart({ ...heat, xLabels: ['Alpha', 'Beta'], yLabels: [''], nullLabel: 'Missing', cells: [{ x: 'Alpha', y: '', value: null }] }));
+  render(chart({ ...heat, xLabels: ['Alpha', 'Beta'], yLabels: [''], nullLabel: 'No data', cells: [{ x: 'Alpha', y: '', value: null }] }));
   openTable();
   fireEvent.click(screen.getByRole('button', { name: 'english' }));
   expect(groups()).toEqual([
-    { heading: null, lines: [['Alpha', '', 'Missing', '']] },
-    { heading: 'Columns without cells: 1', lines: [['Beta', '', 'Missing', '']] },
+    { heading: null, lines: [['Alpha', '', 'No data', '']] },
+    { heading: 'Columns without cells: 1', lines: [['Beta', '', 'No data', '']] },
   ]);
 });
 
@@ -77,8 +77,8 @@ it('tells which axis a blank name without a cell belongs to', () => {
   openTable();
   expect(groups()).toEqual([
     { heading: null, lines: [] },
-    { heading: '칸이 없는 열 1개', lines: [['', '', '비어 있음', '']] },
-    { heading: '칸이 없는 행 2개', lines: [['', '', '비어 있음', ''], ['', ' \t', '비어 있음', '']] },
+    { heading: '칸이 없는 열 1개', lines: [['', '', '데이터 없음', '']] },
+    { heading: '칸이 없는 행 2개', lines: [['', '', '데이터 없음', ''], ['', ' \t', '데이터 없음', '']] },
   ]);
 });
 
@@ -125,7 +125,7 @@ it('builds the lines again only when a name, an accepted cell, the language or t
   expect(lines()).toHaveLength(2);
   view.rerender(chart(spec({ categories: [] })));
   expect(lines()).toHaveLength(2);
-  expect(groups()[1]!.lines).toEqual([['D', '', 'Missing', '', '']]);
+  expect(groups()[1]!.lines).toEqual([['D', '', 'No data', '', '']]);
 });
 
 it('names every column and row without a cell once, apart from 0 and null', () => {
@@ -133,16 +133,16 @@ it('names every column and row without a cell once, apart from 0 and null', () =
   openTable();
   expect(texts()).toEqual([
     ['A', 'Row 1', '5', ''], ['B', 'Row 1', '0', ''], ['C', 'Row 3', '미측정', ''],
-    ['D', '', '비어 있음', ''], ['', 'Row 2', '비어 있음', ''],
+    ['D', '', '데이터 없음', ''], ['', 'Row 2', '데이터 없음', ''],
   ]);
 });
 
 it('keeps a nullLabel for null cells only and follows a language switch', () => {
   render(chart({ ...heat, nullLabel: '비교 보류' }));
   openTable();
-  expect(texts().slice(2).map(row => row[2])).toEqual(['비교 보류', '비어 있음', '비어 있음']);
+  expect(texts().slice(2).map(row => row[2])).toEqual(['비교 보류', '데이터 없음', '데이터 없음']);
   fireEvent.click(screen.getByRole('button', { name: 'english' }));
-  expect(texts().slice(2).map(row => row[2])).toEqual(['비교 보류', 'Missing', 'Missing']);
+  expect(texts().slice(2).map(row => row[2])).toEqual(['비교 보류', 'No data', 'No data']);
 });
 
 it('gives names that start alike, or that a column and a row share, a line each', () => {
@@ -160,17 +160,17 @@ it('names every column and row of a heatmap with no cells, while the plot stays 
   render(chart({ ...heat, cells: [] }));
   openTable();
   expect(texts().map(row => row.slice(0, 3))).toEqual([
-    ['A', '', '비어 있음'], ['B', '', '비어 있음'], ['C', '', '비어 있음'], ['D', '', '비어 있음'],
-    ['', 'Row 1', '비어 있음'], ['', 'Row 2', '비어 있음'], ['', 'Row 3', '비어 있음'],
+    ['A', '', '데이터 없음'], ['B', '', '데이터 없음'], ['C', '', '데이터 없음'], ['D', '', '데이터 없음'],
+    ['', 'Row 1', '데이터 없음'], ['', 'Row 2', '데이터 없음'], ['', 'Row 3', '데이터 없음'],
   ]);
-  expect(screen.getByText('데이터 없음')).toBeVisible();
+  expect(screen.getByText('데이터 없음', { selector: 'p' })).toBeVisible();
 });
 
 it('counts a name whose only cell is ignored as empty', () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   render(chart({ ...heat, cells: [...heat.cells, { x: 'D', y: 'Row 2', value: Number.NaN }] }));
   openTable();
-  expect(texts().slice(3).map(row => row.slice(0, 3))).toEqual([['D', '', '비어 있음'], ['', 'Row 2', '비어 있음']]);
+  expect(texts().slice(3).map(row => row.slice(0, 3))).toEqual([['D', '', '데이터 없음'], ['', 'Row 2', '데이터 없음']]);
   error.mockRestore();
 });
 
@@ -178,7 +178,7 @@ it('adds no cell to the count, the selection or the CSV', () => {
   const onChange = vi.fn();
   render(chart({ ...heat, onCellClick: vi.fn() }, { markSelection: { keys: [], onChange } }));
   const region = screen.getByRole('region', { name: 'Heat' });
-  const description = '3칸 · 9칸 비어 있음 · 1칸 미측정 단위: s';
+  const description = '3칸 · 9칸 데이터 없음 · 1칸 미측정 단위: s';
   expect(region).toHaveAccessibleDescription(description);
   openTable();
   expect(region).toHaveAccessibleDescription(description);
@@ -200,7 +200,7 @@ it('fills the category and status columns so each line has a cell under every he
   }));
   openTable();
   expect(within(screen.getByRole('table')).getAllByRole('columnheader')).toHaveLength(6);
-  expect(texts().slice(3)).toEqual([['D', '', '비어 있음', '', '', ''], ['', 'Row 2', '비어 있음', '', '', '']]);
+  expect(texts().slice(3)).toEqual([['D', '', '데이터 없음', '', '', ''], ['', 'Row 2', '데이터 없음', '', '', '']]);
 });
 
 it('looks for empty names only while the table is open', () => {

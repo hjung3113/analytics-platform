@@ -1,8 +1,6 @@
 import { parseDateTime } from '@ap/contracts';
-import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { EChartsCoreOption } from 'echarts/core';
-import { COMPONENTS_MESSAGES } from '../messages';
 import type { CategoryChartSpec, HistogramBin } from './AnalysisChart';
 import type { ChartRow } from './chartRows';
 import { CHART_MARKS, rangeBandFill } from './chartMarks';
@@ -56,7 +54,6 @@ export function writtenOnce<T>(write: () => T): () => T {
   return () => (written ??= { value: write() }).value;
 }
 export const legendColor = (color: KindProjection['legend'][number]['color']) => typeof color === 'string' ? token(color) : color.resolved;
-export const unknownLabel = (lang: Lang) => formatText(COMPONENTS_MESSAGES.chartUnknown, lang);
 export const isBrushableKind = (kind: CategoryChartSpec['kind']) => kind === 'heatmap' || kind === 'scatter';
 export const isSingleSelectKind = (kind: CategoryChartSpec['kind']) => kind === 'donut' || kind === 'boxPlot' || kind === 'histogram';
 export function brushOptions({ heatmap = false } = {}) {

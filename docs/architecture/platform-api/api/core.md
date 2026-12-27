@@ -118,6 +118,22 @@ default and every existing row `open`). `PATCH /managed-systems/:id` accepts it 
 `POST /managed-systems` does not take the field (a new system is `open`). The rule it drives is in
 `api/voc.md` §VOC create permission per Managed System.
 
+`PATCH /managed-systems/:id` accepts an optional `expected_updated_at` (UTC ISO 8601 date-time ending
+in `Z`, as the server returns it; included in the idempotency request hash like the rest of the body). Inside the transaction, after the
+`workspace.admin` check and `FOR UPDATE` row lock (and the archived-row refusal), before any other
+change validation, the server compares `expected_updated_at` against the stored `updated_at` at
+millisecond precision (`getTime()`). A mismatch rejects with `409 conflict.stale_write` and
+`detail: { current_updated_at }`, writing nothing and emitting no audit event. Omitting
+`expected_updated_at` preserves prior behavior. Every effective row write (PATCH update, archive,
+and startup sync rename) advances `updated_at` by at least 1 ms over the stored value at
+millisecond precision even within the same clock tick; an effective no-op keeps `updated_at`
+unchanged and writes no audit event, so a client can tell from the returned `updated_at` whether
+its own call changed the row. Replaying a stored idempotent response for `POST /managed-systems`,
+`PATCH /managed-systems/:id`, or `POST /managed-systems/:id/archive` re-checks current
+`workspace.admin` authorization before returning the stored answer (`403 permission.denied` if
+revoked or denied), and a same-key replay after a successful PATCH returns the stored `200` answer
+rather than `conflict.stale_write`.
+
 `GET /managed-systems/space-links` (#1289 node j) is session-only too and workspace-scoped:
 `{ items: [{ space_id, managed_system_id, declared }], platform_managed_system_id: uuid | null }`,
 every `core.space_links` row of the workspace (`declared=false` rows stay, the app shows them as

@@ -2,6 +2,7 @@
 import { Suspense } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ActionResponse, ApiResponse, RoundWorkspace } from '@ap/contracts';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -94,7 +95,7 @@ function mount(url: string, adapter = mockAdapter()) {
   return render(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+        <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
       </PlatformProvider>
     </I18nProvider>,
   );
@@ -202,7 +203,7 @@ async function startWorkspaceRecheck(options: RecheckOptions = {}) {
       view.rerender(
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-            <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+            <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
           </PlatformProvider>
         </I18nProvider>,
       );
@@ -212,7 +213,7 @@ async function startWorkspaceRecheck(options: RecheckOptions = {}) {
       view.rerender(
         <I18nProvider>
           <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-            <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+            <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
           </PlatformProvider>
         </I18nProvider>,
       );
@@ -409,7 +410,13 @@ it.each(['pending', 'error'] as const)(
     const closeButton = within(dialog()).getByRole('button', { name: 'Close' });
     expect(closeButton).toBeEnabled();
     fireEvent.click(closeButton);
+    // The changed date is unsent text, so closing asks first (#4801), also while the form is locked.
+    const question = screen.getByRole('alertdialog', { name: 'Discard what you were writing?' });
+    expect(question).toBeVisible();
+    expect(dialog()).toBeVisible();
+    fireEvent.click(within(question).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update project' })).toBeNull());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   },
   30_000,
 );
@@ -1067,7 +1074,7 @@ it('C4: displays Korean partial-save and skipped-step notices using GLOSSARY ter
   view.rerender(
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
-        <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+        <DetailPanelSlotProvider><KernelFormSurfaceHost><RouteHost /><DetailHost /></KernelFormSurfaceHost></DetailPanelSlotProvider>
       </PlatformProvider>
     </I18nProvider>,
   );

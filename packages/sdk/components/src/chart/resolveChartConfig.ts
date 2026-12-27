@@ -140,8 +140,17 @@ export function resolveChartConfig(config: ChartConfig, rows: readonly ChartConf
     }
     const start = measure.color ? CHART_CONFIG_COLORS.indexOf(measure.color) : 0;
     for (const [label, values] of bySplit) {
-      const points = [...xs].map((x): [string, number | null] => [x, values.get(x) ?? null]);
-      series.push({ id: label, name: label, color: token(start + series.length), points, unit: unitOf(unit), kind: config.kind, ...axisOf(measure) });
+      const points: [string, number | null][] = [];
+      const noRecord = new Set<string>();
+      for (const x of xs) {
+        if (!values.has(x)) noRecord.add(x);
+        points.push([x, values.get(x) ?? null]);
+      }
+      series.push({
+        id: label, name: label, color: token(start + series.length), points,
+        ...(noRecord.size ? { noRecord } : {}),
+        unit: unitOf(unit), kind: config.kind, ...axisOf(measure),
+      });
     }
   } else {
     for (const row of rows) {

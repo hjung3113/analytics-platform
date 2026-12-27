@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
+import { randomUuidV4 } from '@ap/contracts';
 import { createBasePathLocation, usePlatform } from '@ap/kernel';
 import { clearAddressStateCache, retireAddressStateSession } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
@@ -11,7 +12,7 @@ import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
 import { takeEarlySession } from './early-session';
 import { afterImport, runLocalImport, type LocalImportDeps } from './local-import';
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
-import { restoreLoginReturn, saveLoginReturn, supersedeLoginReturn } from './login-return';
+import { attemptAddress, restoreLoginReturn, saveLoginReturn, splitAttempt, supersedeLegacyReturn } from './login-return';
 import { loginNoticeMessages, loginReturnRestoreFailed, throttledMessages } from './messages';
 import { platformAddressMode } from '../address-mode';
 
@@ -28,14 +29,21 @@ export const LOGIN_RETURN_TO_LIMIT = 2048;
 
 /** Feature reads `return_to` raw, so encode it whole; long conditions travel once in this tab instead (#2195). */
 export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: string): string => {
-  const address = where.pathname + where.search;
+  supersedeLegacyReturn();
+  const { rest } = splitAttempt(where.search);
+  // An id with no other conditions is a login still in progress: send it again, so that login can still restore its record.
+  const address = where.pathname + (rest === '' ? where.search : rest);
   let returnTo = address;
   if (actorId !== undefined || address.length > LOGIN_RETURN_TO_LIMIT) {
-    const saved = saveLoginReturn(where.pathname, where.search, actorId);
-    if (saved || actorId !== undefined) returnTo = where.pathname;
-    if (!saved) onSaveFailure?.();
-  } else {
-    supersedeLoginReturn();
+    const attempt = randomUuidV4();
+    const bound = attemptAddress(where.pathname, attempt);
+    const fits = bound.length <= LOGIN_RETURN_TO_LIMIT;
+    if (fits && saveLoginReturn(attempt, where.pathname, rest, actorId)) returnTo = bound;
+    else {
+      // The server opens the home page for a longer address, so a path that leaves no room for the id goes alone.
+      if (actorId !== undefined || !fits) returnTo = where.pathname;
+      onSaveFailure?.();
+    }
   }
   return `/auth/login?return_to=${encodeURIComponent(returnTo)}`;
 };

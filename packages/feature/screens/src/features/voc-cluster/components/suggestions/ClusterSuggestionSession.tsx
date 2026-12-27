@@ -31,7 +31,7 @@ type UndoRecord = {
   position: number;
   result: DiscardVocClusterSuggestionResponse;
 };
-type FocusTarget = { kind: 'row' | 'undo' | 'list'; id: string };
+type FocusTarget = { kind: 'row' | 'undo' | 'list'; id: string; restored?: boolean };
 function reviewedBody(item: ReviewedSuggestion, revision = item.revision) {
   return {
     expected_revision: revision,
@@ -168,6 +168,10 @@ export function ClusterSuggestionSession({
         : focus.kind === 'undo'
           ? undoNodes.current.get(focus.id)
           : listNode.current;
+    // Focus that waits for a restored row ends when the person goes on to another control (#4819).
+    const onFocusIn = () => {
+      if (focus.restored) setFocus(null);
+    };
     if (target) {
       target.focus();
       setFocus(null);
@@ -177,7 +181,11 @@ export function ClusterSuggestionSession({
       listNode.current?.focus();
       setFocus(null);
     }, 1000);
-    return () => clearTimeout(fallback);
+    document.addEventListener('focusin', onFocusIn);
+    return () => {
+      clearTimeout(fallback);
+      document.removeEventListener('focusin', onFocusIn);
+    };
   }, [focus]);
 
   const removePair = useCallback(
@@ -274,13 +282,14 @@ export function ClusterSuggestionSession({
             body: reviewedBody(captured, undo?.result.revision ?? captured.revision),
           });
           if (!alive.current) return;
+          const undoHadFocus = undoNodes.current.get(captured.id) === document.activeElement;
           setUndos((current) => current.filter((entry) => entry.item.id !== captured.id));
           setRemoved((current) => {
             const next = new Set(current);
             next.delete(captured.id);
             return next;
           });
-          setFocus({ kind: 'row', id: captured.id });
+          if (undoHadFocus) setFocus({ kind: 'row', id: captured.id, restored: true });
         }
         intents.current.delete(captured.id);
       } catch (error) {
@@ -362,7 +371,8 @@ export function ClusterSuggestionSession({
               <Button
                 variant="secondary"
                 size="sm"
-                disabled={pending.has(row.item.id)}
+                aria-disabled={pending.has(row.item.id) || undefined}
+                className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
                 ref={(node) => {
                   if (node) {
                     undoNodes.current.set(row.item.id, node);
@@ -372,7 +382,9 @@ export function ClusterSuggestionSession({
                     }
                   } else undoNodes.current.delete(row.item.id);
                 }}
-                onClick={() => void actOn('restore', row.item, row.undo)}
+                onClick={() => {
+                  if (!pending.has(row.item.id)) void actOn('restore', row.item, row.undo);
+                }}
               >
                 {COPY.undo}
               </Button>

@@ -3,6 +3,7 @@
 // `platform:view`, the workspace is the session actor's. Item visibility is the item list's: published items whose latest
 // revision names the target. `targetKey` is the escaped stable key (`module_key` or `module_key/event_key`).
 
+import { isUuid } from '../../lib/input/fields.js';
 import { PAGE_SIZE_MAX } from '../../lib/list-params/list-params.js';
 import { markTypedHandler, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
@@ -12,13 +13,11 @@ import { listSubjectItems } from './repositories/item-read.js';
 import { TARGET_KEY_MAX } from './domain/spec-target-key.js';
 import { unsafeText } from '../../lib/text-safety.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 type Judged = { ok: true; modelId: string; targetKey: string; page: number; pageSize: number } | { ok: false; message: string };
 
 function judge(params: Record<string, unknown>): Judged {
   const { modelId, targetKey } = params;
-  if (typeof modelId !== 'string' || !UUID.test(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
+  if (!isUuid(modelId)) return { ok: false, message: 'modelId must be a uuid string' };
   if (typeof targetKey !== 'string' || targetKey.trim() === '' || targetKey.length > TARGET_KEY_MAX || unsafeText(targetKey)) {
     return { ok: false, message: `targetKey must be non-blank text of at most ${TARGET_KEY_MAX} characters` };
   }

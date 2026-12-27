@@ -40,13 +40,13 @@ it('follows the controlled cell coordinates across updates and clears the border
   const missing = () => option().series.find(series => series.id === '__missingOutline')?.data;
   const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
   expect(selection()).toEqual([[0, 0, 0]]);
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
   expect(selection()).toEqual([[1, 0, 0]]);
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
   view.update({ ...heat, selectedCell: null });
   expect(selection()).toBeUndefined();
-  expect(missing()).toEqual([[1, 0, 0]]);
+  expect(missing()).toEqual([{ value: [1, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {
@@ -251,7 +251,7 @@ it.each([
   ['warning', 'accent-warn-soft', 'text-text-warning-label'],
   ['danger', 'accent-danger-soft', 'text-text-danger-label'],
   ['neutral', 'accent-neutral-soft', 'text-text-secondary'],
-  ['info', 'accent-primary-soft', 'text-text-info-label'],
+  ['info', 'accent-info-soft', 'text-text-info-label'],
 ] as const)('uses existing paired tokens with at least 4.5:1 value text contrast for %s', async (tone, fill, text) => {
   mount({ ...heat, categories: [{ id: 'c', label: { ko: '범주', en: 'Category' }, tone }], cells: [{ ...itemAt(heat.cells, 0), category: 'c' }] });
   await screen.findByRole('img');

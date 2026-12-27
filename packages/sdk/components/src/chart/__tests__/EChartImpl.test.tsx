@@ -138,7 +138,7 @@ describe('EChartImpl typography (#2726)', () => {
         expect(next.yAxis[0].nameTextStyle).toEqual({ fontSize: 14, fontWeight: 400, color: 'currentColor' });
         expect(next.series).toEqual(input.series);
         expect(next.dataZoom).toEqual(input.dataZoom);
-        expect(mode).toEqual({ replaceMerge: ['xAxis', 'yAxis', 'series'] });
+        expect(mode).toEqual({ replaceMerge: ['xAxis', 'yAxis', 'series', 'dataZoom', 'brush'] });
       });
       expect(init).toHaveBeenCalledTimes(1);
     } finally {

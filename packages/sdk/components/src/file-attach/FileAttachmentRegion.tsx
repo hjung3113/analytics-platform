@@ -1,7 +1,7 @@
 import { DATA_FILE_EXTENSIONS, type ActionResult, type Text } from '@ap/contracts';
 import { formatFileSize, useI18n, useScopeValidationId } from '@ap/kernel';
 import { useHostPlatformOptional, useScreenIdentity } from '@ap/kernel/host';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, FormField, Textarea, cn, useFormSurface } from '@ap/ui';
 import { isValidElement, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { LoadingBlock } from '../StateView';
 import { useDetailReading } from '../drawer/DetailRegions';
@@ -210,21 +210,24 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
   }, [failure, reading]);
 
   function discard() {
-    if (active) updateDraft(file.id, active.token, null);
+    const token = active?.token ?? retainedDraft?.token;
+    if (token) updateDraft(file.id, token, null);
     setDialog(null);
   }
+  const reasonText = active?.reason ?? retainedDraft?.reason ?? '';
+  const surface = useFormSurface({ values: reasonText, dirty: reasonText.trim() !== '', modal: true, onClose: discard, onSubmit: submit });
   function changeOpen(next: boolean) {
     // The drawer scope removes its portal before requesting close. A retained page portal can still close explicitly.
     if (reading) {
       if (!next) {
-        if (reasonControl.current) discard();
+        if (reasonControl.current) surface.requestExit();
         else setDialog(null);
       }
       return;
     }
     if (pending) return;
     if (!next) {
-      discard();
+      surface.requestExit();
       return;
     }
     const draft = retainedDraft ?? { token: Symbol('file delete draft'), reason: '' };
@@ -267,7 +270,7 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
       if (stillCurrent()) setFailure({ kind: 'request' });
     }
   }
-  return <Dialog open={!!active} onOpenChange={changeOpen}>
+  return <><Dialog open={!!active} onOpenChange={changeOpen}>
     <DialogTrigger asChild>
       <Button type="button" size="sm" variant="ghost" aria-label={tx(attachmentMessages.removeFile(file.fileName))}>{tx(attachmentMessages.remove)}</Button>
     </DialogTrigger>
@@ -278,7 +281,8 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
         <DialogTitle>{tx(attachmentMessages.removeTitle)}</DialogTitle>
         <DialogDescription>{tx(hint)}</DialogDescription>
       </DialogHeader>
-      <form className="grid gap-3" noValidate onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {/* `submit` tells an older send from a newer one itself, so the surface's one-send lock stays out. */}
+      <form {...surface.formProps} className="grid gap-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
         <FormField label={tx(attachmentMessages.reason)} required error={visibleFailure?.kind === 'field' ? visibleFailure.message : undefined}>
           {control => <Textarea {...control} ref={reasonControl} required value={active.reason} disabled={pending}
             onChange={event => {
@@ -287,10 +291,10 @@ function DeleteFile({ file, run, pending, hint, owner, retainedDraft, updateDraf
         </FormField>
         {visibleFailure?.kind === 'request' && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.removeFailed)}</p>}
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={discard} disabled={pending}>{t('cancel')}</Button>
+          <Button type="button" variant="outline" onClick={() => surface.requestExit()} disabled={pending}>{t('cancel')}</Button>
           <Button type="submit" variant="destructive" disabled={reading} loading={pending}>{tx(attachmentMessages.remove)}</Button>
         </DialogFooter>
       </form>
     </DialogContent>}
-  </Dialog>;
+  </Dialog>{surface.confirmation}</>;
 }

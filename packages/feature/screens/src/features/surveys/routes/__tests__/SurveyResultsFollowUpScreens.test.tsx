@@ -27,7 +27,10 @@ const {
   markFollowUp: vi.fn(),
 }));
 
-vi.mock('../../hooks/useSurveys', () => ({ useSurvey }));
+vi.mock('../../hooks/useSurveys', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../hooks/useSurveys')>()),
+  useSurvey,
+}));
 vi.mock('../../hooks/useOutcomeFollowUp', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useOutcomeFollowUp')>()),
   useSurveyOutcomeRead,
@@ -46,10 +49,8 @@ vi.mock('../../../admin/public', () => ({
     </button>
   ),
 }));
-vi.mock('../../../findings/components/FindingDetail/FindingRequestTaskDraftHost', () => ({
+vi.mock('../../../findings/public', () => ({
   FindingRequestTaskDraftHost: () => null,
-}));
-vi.mock('../../../findings/hooks/useFindingDetail', () => ({
   useFindingDetail: () => ({ data: undefined, isError: false, isFetching: false }),
 }));
 vi.mock('../../components/results/CreateFindingDraftPanel', () => ({
@@ -291,7 +292,7 @@ describe('SurveyFollowUpScreen states under a bare host', () => {
 
   it('renders not-found', () => {
     followUpQueries();
-    useSurvey.mockReturnValue({ data: undefined, isLoading: false, isError: true });
+    useSurvey.mockReturnValue({ data: undefined, isLoading: false, isError: true, error: new ApiError(404, envelope('not_found.record')) });
     mount(<SurveyFollowUpScreen surveyId={SURVEY_ID} />, host().seam);
     expect(screen.getByText('설문을 찾을 수 없습니다.')).toBeInTheDocument();
   });

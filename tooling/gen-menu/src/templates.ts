@@ -24,7 +24,7 @@ export type MenuInputs = {
   binding: string;
 };
 
-export const SDK_RANGE = '>=0.68.0 <0.69.0';
+export const SDK_RANGE = '>=0.69.0 <0.70.0';
 
 /**
  * The scaffold's one permission: the manifest declares it and the sample endpoint's ACL requires
@@ -124,7 +124,7 @@ function packageJson(i: MenuInputs): string {
       [`${PACKAGE_PREFIX}contracts`]: 'workspace:*',
       [`${PACKAGE_PREFIX}kernel`]: 'workspace:*',
       [`${PACKAGE_PREFIX}mock-server`]: 'workspace:*',
-      'lucide-react': '^1.94.0',
+      'lucide-react': '^1.95.0',
     },
     peerDependencies: { 'react': '^19.3.1', 'react-dom': '^19.3.1' },
     devDependencies: {

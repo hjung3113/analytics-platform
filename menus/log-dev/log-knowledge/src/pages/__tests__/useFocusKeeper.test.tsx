@@ -40,3 +40,16 @@ it('leaves focus the person moved inside the area while the work ran', () => {
   show({ off: true });
   expect(document.activeElement).toBe(screen.getByRole('button', { name: '먼 단추' }));
 });
+
+function Nested({ inner = true, control = true }: { inner?: boolean; control?: boolean }) {
+  const outside = useFocusKeeper(false, () => screen.getByRole('heading')), inside = useFocusKeeper(false, () => null);
+  return <div {...outside}><h1 tabIndex={-1}>제목</h1>{inner && <article {...inside}>{control && <button type="button">확인</button>}</article>}</div>;
+}
+it('takes over the focus of an area inside it only once that area is gone as a whole', () => {
+  const view = render(<Nested />);
+  screen.getByRole('button').focus();
+  view.rerender(<Nested control={false} />);
+  expect(document.activeElement).toBe(document.body);
+  view.rerender(<Nested inner={false} />);
+  expect(document.activeElement).toBe(screen.getByRole('heading'));
+});

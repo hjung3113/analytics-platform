@@ -21,6 +21,12 @@ describe('preferences', () => {
     expect((await readPreferences(undefined, as('engineer'))).data?.values).toEqual({ lang: 'ko', lastScope: null });
   });
 
+  it('keep a whole theme, with the chart part no screen reads yet', async () => {
+    const theme = { version: 1, name: 'A', from: 'green', chart: { series: ['#112233'] } };
+    await patchPreferences({ set: { theme } }, undefined, as('engineer'));
+    expect((await readPreferences(undefined, as('engineer'))).data?.values).toEqual({ theme });
+  });
+
   it('are isolated per session user: another role neither reads nor overwrites them', async () => {
     await patchPreferences({ set: { lang: 'ko' } }, undefined, as('engineer'));
     expect((await readPreferences(undefined, as('admin'))).data?.values).toEqual({});

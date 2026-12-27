@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -183,6 +183,106 @@ describe.skipIf(!runIntegration)('platform systems startup sync', () => {
       [ws],
     );
     expect(audit.rows[0]?.detail).toMatchObject({ managed_system_id: before?.id, changes: { name: { from: 'MARS', to: 'MARS 2' } } });
+  });
+
+  it('rename under a fixed clock advances updated_at by at least 1 ms over the stored value', async () => {
+    const ws = await newWorkspace();
+    const synthetic: Declared = [{ space_id: 'synth-clock', name: 'Synth Clock' }];
+    await syncOf(ws, await writeDeclaration(synthetic)).sync.run();
+    const before = (await rows(ws)).find((r) => r.slug === 'synth-clock');
+    expect(before).toBeDefined();
+    await ops.pool.query(
+      `update core.managed_systems set updated_at = '2026-12-26T00:00:00.500999Z'::timestamptz where id = $1`,
+      [before?.id],
+    );
+    const fixedMs = Date.parse('2026-12-26T00:00:00.500Z');
+    vi.useFakeTimers({ now: fixedMs, toFake: ['Date'] });
+    try {
+      const result = await syncOf(
+        ws,
+        await writeDeclaration([{ space_id: 'synth-clock', name: 'Synth Clock 2' }]),
+      ).sync.run();
+      expect(result.renamed).toEqual(['synth-clock']);
+      const after = await ops.pool.query<{ updated_at: Date }>(
+        `select updated_at from core.managed_systems where id = $1`,
+        [before?.id],
+      );
+      expect(after.rows[0]?.updated_at.getTime()).toBeGreaterThanOrEqual(fixedMs + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('rename locks the row so a concurrent PATCH committing first still produces a strictly newer updated_at and accurate audit from', async () => {
+    const ws = await newWorkspace();
+    await syncOf(ws, await writeDeclaration([{ space_id: 'synth-race', name: 'Synth Initial' }])).sync.run();
+    const before = (await rows(ws)).find((r) => r.slug === 'synth-race');
+    expect(before).toBeDefined();
+    const t0Iso = '2026-12-26T00:00:00.500Z';
+    const t0Ms = Date.parse(t0Iso);
+    const t1Iso = new Date(t0Ms + 1).toISOString();
+    await ops.pool.query(
+      `update core.managed_systems set updated_at = $2::timestamptz where id = $1`,
+      [before?.id, t0Iso],
+    );
+
+    const patcher = await appHandle.pool.connect();
+    let syncPromise: Promise<Awaited<ReturnType<ReturnType<typeof syncOf>['sync']['run']>>> | undefined;
+    let committed = false;
+    vi.useFakeTimers({ now: t0Ms, toFake: ['Date'] });
+    try {
+      await patcher.query('begin');
+      const pid = (await patcher.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid;
+      if (!pid) throw new Error('Patcher PID missing');
+      await patcher.query('select 1 from core.managed_systems where id = $1 for update', [before?.id]);
+
+      const declFile = await writeDeclaration([{ space_id: 'synth-race', name: 'Synth Declared' }]);
+      syncPromise = syncOf(ws, declFile).sync.run();
+
+      const deadline = performance.now() + 3000;
+      let waiting = false;
+      while (performance.now() < deadline) {
+        const observed = await ops.pool.query(
+          'select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))',
+          [pid],
+        );
+        if (observed.rowCount) {
+          waiting = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+
+      await patcher.query(
+        `update core.managed_systems set name = 'Synth Patched', updated_at = $2::timestamptz where id = $1`,
+        [before?.id, t1Iso],
+      );
+      await patcher.query('commit');
+      committed = true;
+
+      const result = await syncPromise;
+      expect(result.renamed).toEqual(['synth-race']);
+    } finally {
+      if (!committed) await patcher.query('rollback').catch(() => {});
+      patcher.release();
+      if (syncPromise) await syncPromise.catch(() => {});
+      vi.useRealTimers();
+    }
+
+    const after = await ops.pool.query<{ name: string; updated_at: Date }>(
+      `select name, updated_at from core.managed_systems where id = $1`,
+      [before?.id],
+    );
+    expect(after.rows[0]?.name).toBe('Synth Declared');
+    expect(after.rows[0]?.updated_at.getTime()).toBeGreaterThan(Date.parse(t1Iso));
+
+    const audit = await ops.pool.query<{ detail: { changes?: { name?: { from: string; to: string } } } }>(
+      `select detail from core.audit_log where workspace_id = $1 and event_type = 'managed_system_updated' and subject_id = $2`,
+      [ws, before?.id],
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]?.detail.changes?.name).toEqual({ from: 'Synth Patched', to: 'Synth Declared' });
   });
 
   it('a manual row with the same slug and no registry key is reported and never adopted', async () => {

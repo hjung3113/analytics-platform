@@ -224,7 +224,8 @@ export class Screen {
   /** Each bar of a histogram counts the values between its edges, and together they count all. A value on an edge may count on either side. */
   private checkCounts(root: HTMLElement, { name, values, says = {} }: Saying<Counts>) {
     const drawing = this.live(root).find(({ series }) => series?.[0]?.id === 'histogram-bins');
-    expect(drawing?.legend).toEqual([name]);
+    // The axis names what is counted, and no legend repeats it.
+    expect([drawing?.yAxis?.name, drawing?.legend]).toEqual([name, []]);
     expect(drawing && saidBy(drawing)).toEqual(says);
     const bars = drawing?.series?.[0]?.data?.map(item => numberOf(item) as [number, number, number]) ?? [];
     const between = (low: number, high: number, slack: number) => values.filter(value => value > low - slack && value < high + slack).length;

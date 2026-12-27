@@ -15,6 +15,8 @@ import { FORM_SURFACE_MESSAGES as copy } from './formSurfaceMessages';
 /** Host integration for guard registration in the form's own screen or pane context. */
 export interface FormSurfaceGuardProps {
   dirty: boolean;
+  /** `useFormSurface` `leaves`; omitted = `'address'`. */
+  leaves?: 'path' | 'address' | { pageKeys: readonly string[] } | undefined;
   onRequest: () => void;
   onDiscard: () => void;
   attachRelease: (release: (() => void) | null) => void;
@@ -72,6 +74,12 @@ export type FormSurfaceOptions<T> = DirtySource<T> & {
   onClose?: () => void;
   /** Override cleanup before the Kernel replays a confirmed navigation. */
   onRouteDiscard?: () => void;
+  /**
+   * Which address moves drop the form, so its host asks first. `'address'` (default) asks before every pushed address change;
+   * `'path'` suits a form that stays open while its screen changes page keys; `{ pageKeys }` asks when leaving the path or
+   * changing any named page key.
+   */
+  leaves?: 'path' | 'address' | { pageKeys: readonly string[] } | undefined;
   /** Dialog or Sheet owns Escape and mount autofocus. Bind the returned handlers to it. */
   modal?: boolean;
   /** Set false when the owner keeps a closed or inactive form mounted. */
@@ -101,10 +109,22 @@ function sameFields<T>(values: T, defaults: T): boolean {
     keys.every(key => Object.hasOwn(defaults, key) && Object.is(values[key], defaults[key]));
 }
 
+/**
+ * Where an open form puts its `requestExit`, for an owner whose tab, row or filter change drops the form; null while no form is open.
+ * The owner goes through `requestFormExit`. An address change that replaces is not held, so nothing else asks there.
+ */
+export type FormExitRef = { current: ((proceed: () => void) => void) | null };
+
+/** Asks the open form before its text is lost; proceeds at once when no form is open. */
+export function requestFormExit(form: FormExitRef | undefined, proceed: () => void): void {
+  if (form?.current) form.current(proceed);
+  else proceed();
+}
+
 /** Shared write behavior. The surface owner retains its layout and data mutation. */
 export function useFormSurface<T>({
   values, defaults, dirty: declaredDirty, validate, onSubmitAttempt, onSubmit, onClose, onRouteDiscard = onClose, modal = false,
-  active = true, disabledReason,
+  active = true, disabledReason, leaves,
 }: FormSurfaceOptions<T>) {
   const host = useContext(SurfaceHost);
   const lang = host?.lang ?? 'ko';
@@ -114,6 +134,7 @@ export function useFormSurface<T>({
   const dirty = active && (declaredDirty ?? !sameFields(values, defaults));
   const [exit, setExit] = useState<(() => void) | null>(null);
   if (exit && (!enabled || !dirty)) setExit(null);
+  const [confirmedExits, setConfirmedExits] = useState(0);
   const [pending, setPending] = useState(false);
   const inFlight = useRef(false);
   const form = useRef<HTMLFormElement>(null);
@@ -204,7 +225,8 @@ export function useFormSurface<T>({
     submitProps: { pending, disabledReason },
     confirmation: (
       <>
-        <Guard dirty={dirty} attachRelease={attachRelease}
+        {/* A confirmed exit releases the guard. A form that is still here with text afterwards needs a new one. */}
+        <Guard key={confirmedExits} dirty={dirty} leaves={leaves} attachRelease={attachRelease}
           onRequest={() => setExit(null)}
           onDiscard={() => onRouteDiscard?.()}
         />
@@ -216,6 +238,7 @@ export function useFormSurface<T>({
             setExit(null);
             releaseNavigationGuard.current?.();
             exit?.();
+            setConfirmedExits(count => count + 1);
           }}
         />
       </>

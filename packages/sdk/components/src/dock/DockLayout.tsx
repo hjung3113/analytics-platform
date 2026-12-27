@@ -13,7 +13,7 @@ import { groupOf, preparePercentDockLayout } from './percent';
 import { stackedTree, visiblePanelIds } from './displayModel';
 import { DEFAULT_MIN_PANEL_SIZE, type DockEdit, type DockFloating, type DockLayoutProps, type DockRows } from './dockTypes';
 import { focusRevealing } from './focusTab';
-import { programmaticFocus } from './programmaticFocus';
+import { programmaticFocus, type ProgrammaticFocusKind } from './programmaticFocus';
 import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
@@ -102,7 +102,7 @@ function openGroupMenu(root: HTMLElement, tab: HTMLElement, rowMode: boolean, pe
   const slot = slots.find(item => item.dataset.dockActive === panelId) ?? (tries >= 10 ? tab.closest('.dv-groupview')?.querySelector<HTMLElement>('[data-dock-group-actions]') : undefined);
   const trigger = slot?.querySelector<HTMLElement>('[data-dock-group-menu]');
   if (!trigger) { if (tries < 10 && root.isConnected) pending.later(() => { openGroupMenu(root, tab, rowMode, pending, tries + 1); }, 30); return; }
-  programmaticFocus(() => { focusRevealing(trigger, root, rowMode); });
+  programmaticFocus(() => { focusRevealing(trigger, root, rowMode); }, 'interaction');
   trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
   // Radix opens a keyboard-opened menu on its first item; this is the safety net for a menu that did not.
@@ -133,7 +133,7 @@ function returnToTab(trigger: HTMLElement, tab: HTMLElement, root: HTMLElement, 
       const focus = document.activeElement;
       if (focus === trigger) {
         const target = tab.isConnected ? tab : Array.from(root.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]')).find(item => item.dataset.tabPanelId === tab.dataset.tabPanelId && tabOf(item, root));
-        if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); });
+        if (target) programmaticFocus(() => { focusRevealing(target, root, rowMode); }, 'recovery');
       } else if ((focus === document.body || focus === null || focus.closest('[role="menu"]')) && attempt < 10) {
         pending.later(() => { settle(attempt + 1); }, 30);
       }
@@ -305,9 +305,9 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }
   }, [editDock, onTabActivate, narrow, previewTabs, display, onEdit]);
 
-  const focusTab = useCallback((panelId: string) => {
+  const focusTab = useCallback((panelId: string, kind: ProgrammaticFocusKind) => {
     const tab = Array.from(container.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []).find(item => item.dataset.tabPanelId === panelId && tabOf(item, container.current));
-    if (tab) programmaticFocus(() => { focusRevealing(tab, container.current, rowMode); });
+    if (tab) programmaticFocus(() => { focusRevealing(tab, container.current, rowMode); }, kind);
   }, [rowMode]);
   useLayoutEffect(() => {
     const root = container.current;
@@ -321,7 +321,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       const choice = group.panels[previewTabIndex(key, group.panels.indexOf(id), group.panels.length)];
       if (first === undefined || choice === undefined) return false;
       if (choice !== group.active) setPreviewSelection(previous => new Map(previous).set(first, choice));
-      focusTab(choice);
+      focusTab(choice, 'interaction');
       return true;
     });
     return () => { previewTabs.delete(root); };
@@ -335,7 +335,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     const previous = wasMaximized.current;
     wasMaximized.current = maximized;
     const focus = document.activeElement;
-    if (previous && !maximized && (focus === document.body || focus === null || container.current?.contains(focus))) focusTab(previous);
+    if (previous && !maximized && (focus === document.body || focus === null || container.current?.contains(focus))) focusTab(previous, 'recovery');
   }, [maximized, focusTab]);
 
   /**
@@ -480,7 +480,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       event.preventDefault();
       event.stopPropagation();
       activate(id);
-      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); });
+      if (selected !== tab) programmaticFocus(() => { focusRevealing(selected, container.current, rowMode); }, 'interaction');
     }
   };
 
@@ -540,7 +540,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
           const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
           // The claimed press suppresses native mouse focus. Carry its modality to the content.
           const mouseFocus = { preventScroll: true, focusVisible: false };
-          programmaticFocus(() => content?.focus(mouseFocus));
+          programmaticFocus(() => content?.focus(mouseFocus), 'interaction');
         }
         event.preventDefault();
         // Keep claimed touch and pen presses from reaching document listeners.

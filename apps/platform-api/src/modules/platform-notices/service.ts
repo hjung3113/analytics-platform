@@ -12,6 +12,7 @@ import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import type { AuditService } from '../core/audit/audit-service.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
 import { createIdempotencyService } from '../core/idempotency/idempotency-service.js';
@@ -32,7 +33,6 @@ import {
 import {
   type NoticeOperation,
   type NoticeWriteHeaders,
-  isUuid,
   parseNoticeWrite,
 } from './parse-write.js';
 import type { ActionAnswer, FieldError, HomeNotice, Notice } from './types.js';

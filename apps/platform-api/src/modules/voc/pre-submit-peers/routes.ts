@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 
 import { sendError } from '../../../lib/errors.js';
-import { UUID_REGEX } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import type { SessionService } from '../../auth/session-service.js';
@@ -29,7 +29,7 @@ export const preSubmitVocPeersRoutes: FastifyPluginAsync<PreSubmitVocPeersRoutes
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
       const { managed_system_id: managedSystemId } = req.query as { managed_system_id?: string };
-      if (!managedSystemId || !UUID_REGEX.test(managedSystemId)) {
+      if (!managedSystemId || !isUuid(managedSystemId)) {
         return sendError(reply, 'validation.failed', 'managed_system_id must be a valid UUID', {
           fields: [{ path: ['managed_system_id'], code: 'invalid' }],
         });

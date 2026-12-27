@@ -112,6 +112,27 @@ describe('SurveyList empty state', () => {
     expect(screen.getByRole('textbox', { name: '설문 검색' })).toHaveValue('');
   });
 
+  it('moves focus to the search field when pressing 필터 초기화 from the empty filtered state (#4819)', async () => {
+    render(
+      <SurveyList
+        surveys={[survey]}
+        isLoading={false}
+        error={null}
+        onSelect={vi.fn()}
+        onRetry={vi.fn()}
+      />,
+    );
+
+    const search = screen.getByRole('textbox', { name: '설문 검색' });
+    await userEvent.type(search, '찾을 수 없음');
+    const resetButton = await screen.findByRole('button', { name: '필터 초기화' });
+    resetButton.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(await screen.findByText('Q3 사용성 진단')).toBeInTheDocument();
+    expect(document.activeElement).toBe(search);
+  });
+
   it('places the request and participation buttons in one action row', () => {
     renderEmptyList({
       canCreate: false,

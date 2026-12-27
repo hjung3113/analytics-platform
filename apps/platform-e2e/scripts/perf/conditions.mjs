@@ -21,7 +21,9 @@ export const lineOf = (action, net = DEFAULT_NET) => (action.fresh && !action.wa
 const describeLine = name => ({ name, ...NET_PROFILES[name] });
 
 /** What `results.json` and the header of `results.md` state for the run. */
-export const runConditions = ({ sites, net = DEFAULT_NET, serverMs = 0, cpu }) => ({
+export const runConditions = ({ sites, browser = null, net = DEFAULT_NET, serverMs = 0, cpu }) => ({
+  /** The Chromium version the run launched; `null` when no browser opened. */
+  browser,
   builds: Object.fromEntries(sites.map(site => [site.name, site.build ?? 'mock'])),
   firstVisitLine: describeLine(net),
   repeatOpenLine: describeLine('none'),

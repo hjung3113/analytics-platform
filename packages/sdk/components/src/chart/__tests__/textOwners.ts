@@ -51,7 +51,7 @@ function seriesRole({ subType, id, option }: Model, owner: Element, text: string
     if (id.startsWith('__line-status')) return 'M';
     if (id.startsWith('__total')) return 'O';
     if (id.startsWith('__rowLabel')) return 'D';
-    if (text === 'Unknown') return 'X';
+    if (option.fitText === 'caption' || text === 'Not measured') return 'X';
     return (option.data as { labelText?: string }[]).some(item => item?.labelText !== undefined) ? 'H' : undefined;
   }
   if (subType !== 'custom') return undefined;

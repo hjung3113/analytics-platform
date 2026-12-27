@@ -80,7 +80,7 @@ role names byte for byte; this document names a role by its final name whenever 
   (`drizzle-kit migrate` has no target version); `rename` uses an admin connection to the `postgres` database to
   rename the nine roles in one transaction, then renames the database in a separate statement outside any
   transaction (PostgreSQL forbids renaming the database or login you are connected to); `migrate` is the ordinary
-  `db:migrate` as `platform_migrate` and applies `0076` and everything after it. From then on migrations run
+  `drizzle-kit migrate` as `platform_migrate` and applies `0076` and everything after it. From then on migrations run
   without any admin credential.
 - **Admin credential stays out of the backend.** Only the script reads `CUTOVER_ADMIN_URL`
   (`postgres://<superuser>[:<pw>]@host:port/postgres`; never the database being renamed or a renamed role). The password may be left out of the URL and given as libpq `PGPASSWORD` instead, which is how the release `cutover` job passes an existing password that contains URL-reserved characters; the script keeps `PGPASSWORD` for psql.
@@ -142,7 +142,7 @@ The integration bootstrap (`src/test-support/global-setup.ts`) truncates every p
   - A URL without a port is resolved, not refused: `PGPORT` when set, else 5432. The run passes only when that resolved host, port and database equal the grant, so `localhost/platform` plus `PGPORT=5434` is the development database and is refused as such.
   - Query overrides of host, port, user or database (`?host=`, `?port=`, …) and ambiguous URLs (host lists, an `@` in the query, unparsable) are refused rather than guessed.
   - A URL is accepted only in one plain shape, because the pinned `pg` client reads some inputs differently from the check: `postgres://<user>[:<password>]@<host>[:<port>]/<database>[?<ssl parameters>]` with no whitespace, every `%` a complete escape, a host of letters, digits, `.` and `-`, and a database of letters, digits, `_` and `-` written plainly. Percent-encoded credentials are fine (`%40` for `@`). Refused: a raw space anywhere, a malformed `%` escape, a percent-encoded host or database (the database must be spelled as in the grant), and a raw `/`, `?`, `#` or `@` inside the credential.
-- **Where the grant comes from.** `ops/platform-api/conductor/scripts/verify-db.sh create` generates it for the issue database it just created and writes it into that `env.verify.<issue>`; `ops/platform-api/scripts/ci/gate.sh integration` writes it for the database it created. The template `env.verify.template` (`verify-db.sh up`) gets no grant, the name `template` is reserved for it, and the reset grant, `PLATFORM_API_ALLOW_DEV_DB` and `TEST_DB_NO_RESET` found in the ordinary `ops/platform-api/.env` are dropped from every generated file, so an issue env resets by default. That file is read as data, never evaluated: each line is `KEY=value` or `export KEY=value` with an unquoted value (letters, digits and `_ @ % + = : , . / -`), a `'single-quoted'` value, or a `"double-quoted"` value without `$`, a backtick or a backslash; blank lines and comments pass. Anything else — a multi-key `export A=1 B=2`, `$(…)`, a variable, a trailing command — stops `up` and `create` before any database is created and names the key only. Only the grant generator's stdout is written, and only when it is exactly the two grant lines for the database being created. For any other env file export both for that run only. Never add them to `ops/platform-api/.env` or `.env.example`.
+- **Where the grant comes from.** `ops/platform-api/conductor/scripts/verify-db.sh create` generates it for the issue database it just created and writes it into that `env.verify.<issue>`, with the `CI_PG_ADMIN_URL` of the same server; `ops/platform-api/scripts/ci/gate.sh integration` writes it for the database it created. The template `env.verify.template` (`verify-db.sh up`) gets neither, the name `template` is reserved for it, and `CI_PG_ADMIN_URL`, the reset grant, `PLATFORM_API_ALLOW_DEV_DB`, `TEST_DB_NO_RESET` and the libpq connection variables (`PGHOST`, `PGHOSTADDR`, `PGSERVICE` and the like) found in the ordinary `ops/platform-api/.env` are dropped from every generated file, so an issue env resets by default. That file is read as data, never evaluated: each line is `KEY=value` or `export KEY=value` with an unquoted value (letters, digits and `_ @ % + = : , . / -`), a `'single-quoted'` value, or a `"double-quoted"` value without `$`, a backtick or a backslash; blank lines and comments pass. Anything else — a multi-key `export A=1 B=2`, `$(…)`, a variable, a trailing command — stops `up` and `create` before any database is created and names the key only. Only the grant generator's stdout is written, and only when it is exactly the two grant lines for the database being created. For any other env file export both for that run only. Never add them to `ops/platform-api/.env` or `.env.example`.
 - **Running against the generated issue DB.** One-shot, from the repository root, with the absolute env file:
   ```sh
   PLATFORM_API_ENV_FILE=<wave scratch>/env.verify.<issue> pnpm --filter @ap/platform-api test:integration src/modules/voc
@@ -159,7 +159,7 @@ The integration bootstrap (`src/test-support/global-setup.ts`) truncates every p
 - **One clone per file (#4451).** With `CI_PG_ADMIN_URL` set (a superuser URL on the same server, connected to another database such as `/postgres`), the reset and seeded target is a template. Every `*.integration.test.ts` file, and any other test file that names `DATABASE_URL`, starts on its own new copy, so files run in parallel up to `VITEST_MAX_WORKERS` (one when unset) and none sees rows another left. The copy is `<target>_c<run>_<slot>` and is replaced at the next file on that worker slot. A file outside that rule points at `<target>_c<run>_none`, which does not exist: name `DATABASE_URL` in the test if it needs the database. Three files run one at a time at the end; `vitest.config.ts` gives each reason.
   - A new clone has no planner statistics, and autovacuum does not reach it in time. A test that times a query over many rows it just inserted runs `analyze` first.
   - The clone's URLs and grant pass the same policy. An admin URL for another server, or one connected to the target itself, stops the run before the reset. `platform_migrate` gets no `CREATEDB`.
-  - Clones are dropped at the end of the run; the next run on the same target drops what a killed run left. Keep the target name to 35 characters or fewer (Postgres allows 63, and the isolation test clones a clone). Nothing else may stay connected to the target during the run, because Postgres refuses to copy a database in use.
+  - Clones are dropped at the end of the run; the next run on the same target, or `verify-db.sh drop <issue>`, drops what a killed run left. `drop` leaves what its name does not prove to be its own: a `platform_boot_*` database of a killed artifact boot test, a clone of a clone, or a clone killed while it was being made. `verify-db.sh down` then names it, and `down --force` is the way out. Keep the target name to 35 characters or fewer, `platform_` included (Postgres allows 63, and the isolation test clones a clone); `verify-db.sh create` refuses a longer name and one that ends like a clone (`_c<8 hex>_<number>`). Nothing else may stay connected to the target during the run, because Postgres refuses to copy a database in use.
   - Without the admin URL, with `TEST_DB_NO_RESET=1` or on port 5434, the suites share the target and run one file at a time, whatever `VITEST_MAX_WORKERS` says.
   - `pg_locks` and `pg_stat_activity` show every database of the server. A test that waits for a lock limits its query to its own database: `LOCKS_IN_THIS_DATABASE` in `src/test-support/lock-scope.ts`, or `datname = current_database()`.
 - **`TEST_DB_NO_RESET=1`** skips only the reset of an authorized target (suites still write). It is never an authorization.
@@ -1252,6 +1252,43 @@ in every product schema, including `knowledge`, `eqv` and `platform`. A coverage
 assertion compares the registry with live non-system schemas (excluding infrastructure
 `pgboss` and `drizzle`). Every intentional restriction belongs in `EXPECTED_GRANTS`;
 new tables otherwise require full DML and cannot silently escape the drift check.
+
+## pg-boss schema
+
+The `pgboss` schema belongs to our migrations, not to the running library. `createBoss` (`src/lib/jobs.ts`) starts pg-boss
+with `migrate: false`, `createSchema: false`, `persistQueueStats: false` and `reindex: false`, because `platform_app` has no
+right to create, change or drop anything there. pg-boss refuses to start on a schema older than its own. 12.18 also refuses
+a newer one; 12.43 accepts it and logs a warning.
+
+| Migration | Library | Schema version |
+| --- | --- | --- |
+| `0002_pgboss_v12` | 12.18 | 30 |
+| `0183_pgboss_schema_49` | 12.43 | 49 |
+
+- **A library update that expects a newer schema needs a migration.** `src/db/__tests__/pgboss-schema.integration.test.ts`
+  fails until it exists: it compares the version, then the whole catalog with a fresh install by the installed package. The
+  allowed differences are listed by name in that test.
+- **Write it** with `drizzle-kit generate --custom` and the text of `getMigrationPlans` from the installed package. Take out
+  the transaction statements and `CONCURRENTLY`, and run in the file every index build that pg-boss would queue in
+  `pgboss.bam`: our server never works that table. Name the file `NNNN_pgboss_schema_<version>.sql`.
+- **After a rollback the version is raised again only on request.** `scripts/raise-pgboss-version.mjs` raises a lower
+  `pgboss.version` to the installed package's and fails when the ledger lacks the file of that name. It never lowers it.
+  It runs after `drizzle-kit migrate` in `db:migrate` and in the release migrate job when `RAISE_JOB_QUEUE_VERSION=1`, which
+  only `upgrade.sh` sets on its migrate call. The cutover does not run it: on a new or pre-0076 database the migration writes
+  the number, and a repeated cutover must leave one that was put back. Never put the variable in a compose file:
+  on a rolled-back installation any `up -d`, `start` or `run` that also runs the migrate job would then raise the number, and
+  the 12.18 backend would refuse its next start. Without it the job changes nothing and prints one line when it can read the
+  version and finds it lower.
+- **`pgboss.create_queue` is our `SECURITY DEFINER` wrapper** (0007, 0008) over `_create_queue_unsafe`. It refuses partitioned
+  queues. pg-boss replaces `create_queue` in its own migrations, so send a new body to `_create_queue_unsafe`.
+- **Grants:** give `platform_app` only what the library uses with our options. 0183 gives DML on `instance`, `SELECT` and
+  `DELETE` on `job_dependency`, `EXECUTE` on `job_now()`, and nothing on `queue_stats`. Flows (`flow()`, `redrive()`), queue
+  history and `delete_queue` need a grant before use.
+- **Only add.** The previous backend runs on the new schema after a rollback. For a 12.18 backend the version number is put
+  back by hand first:
+  [Job queue schema version](../../../ops/platform-api/docs/release/backup-restore-upgrade.md#job-queue-schema-version).
+- **Locks:** index builds inside the migration block the `job` table. For 0183 on a local PostgreSQL 16: 0.5 s with
+  100,000 finished jobs, 5.3 s with 1,000,000. `upgrade.sh` stops the backend first; do not run the migration beside one.
 
 ### Session credential hashing
 

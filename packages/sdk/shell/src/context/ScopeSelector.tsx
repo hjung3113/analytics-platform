@@ -73,7 +73,7 @@ export function ScopeSelector({ layout = 'chip' }: { layout?: 'chip' | 'bar' }) 
       aria-describedby={descriptionId}
       onFocusCapture={capture} onPointerDownCapture={capture}
       className={cn('flex h-8 items-center rounded-md border border-border-control px-2 text-left text-sm hover:bg-surface-row-hover', bar ? 'w-52 gap-2' : 'w-full min-w-0 max-w-56 gap-1.5')}>
-      {marked && <span data-scope-mark className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary')}>
+      {marked && <span data-scope-mark className={cn('grid size-5 shrink-0 place-items-center rounded text-xs font-semibold', warn ? 'bg-accent-warn-soft text-text-warning-label' : 'bg-accent-primary-soft text-accent-primary-label')}>
         {scopeStatus === 'validating' ? <Loader2 className="size-3 animate-spin" aria-hidden />
           : scopeStatus === 'none' ? <MapPin className="size-3" aria-hidden />
             : warn ? <ShieldAlert className="size-3" aria-hidden /> : <span aria-hidden>{name.slice(0, 1)}</span>}

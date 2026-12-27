@@ -8,7 +8,7 @@ import { ComposerReplyPreview } from '../ComposerReplyPreview';
 const BASE_VOC = {
   id: 'voc-uuid-reply-1',
   display_id: 'VOC-0002',
-  title: '답장 미리보기 테스트',
+  title: '답글 미리보기 테스트',
   reporter_facing_status: 'received',
   created_at: '2026-05-01T00:00:00Z',
   description_rich_content: {

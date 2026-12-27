@@ -1155,7 +1155,7 @@ describe('DetailDrawer rendered from a hidden region (c, B4, B7)', () => {
     const firstBar = view.container.querySelector('[data-detail-reading-stand-in] [aria-hidden="true"] > div');
     expect(firstBar).toHaveClass('bg-border-row');
     expect(firstBar?.parentElement).toHaveAttribute('data-detail-default-stand-in');
-    expect(firstBar?.parentElement).toHaveClass('brightness-95');
+    expect(firstBar?.parentElement).toHaveClass('brightness-(--stand-in-brightness)');
     view.rerender(scene(<LoadingBlock rows={1} />));
     expect(view.container.querySelector('[data-detail-default-stand-in]')).toBeNull();
     expect(view.container.querySelector('[data-detail-reading-stand-in] [aria-busy="true"] > div')).toHaveClass('bg-surface-blocked');

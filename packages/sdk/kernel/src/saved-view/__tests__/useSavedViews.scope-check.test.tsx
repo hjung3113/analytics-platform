@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuViewPanels, type PlatformAdapter, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels } from '../../index';
 import { useHostPlatform, useSavedViewTableState, useSavedViews, type SavedViews } from '../../host';
-import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSpace } from '../../testing';
+import { createFakeSavedViewStore, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // What a view hands to a screen part that is not ready yet waits for it; a Scope check that ends on the same screen leaves it waiting (#4612).
 const support: SavedViewSupport = { menuId: 'home', menuSchemaVersion: 1, contextKeys: [], pageKeys: [] };
@@ -152,4 +152,143 @@ it.each(['session', 'user', 'adapter', 'store'])('another %s drops what waits', 
   act(() => setReady(true));
   expect(tableGiven).not.toHaveBeenCalled();
   expect(panelsGiven).not.toHaveBeenCalled();
+});
+
+// C2 (#4745): waiting for a list read belongs to the controller across generations on the same screen, and settles when reading stops.
+it('C2: a save waiting on a held list read survives a same-Scope validating -> valid transition with a condition set and resolves once', async () => {
+  const condSet = testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', context: {} });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  let resolveScope: ((v: { status: 'valid'; grantedRooms: string[] }) => void) | null = null;
+  const validateScope: PlatformAdapter['validateScope'] = () => new Promise(resolve => { resolveScope = resolve; });
+  const reg = registryOf(false);
+  const store = createFakeSavedViewStore([condSet]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async key => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(key);
+  };
+  const sent: number[] = [];
+  const origUpdate = store.update.bind(store);
+  store.update = async (id, patch, opts) => {
+    sent.push(opts.expectedVersion);
+    return origUpdate(id, patch, opts);
+  };
+  const adapter = testAdapter({ validateScope });
+  render(<I18nProvider><PlatformProvider registry={reg} adapter={adapter} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  expect(host.scope.status).toBe('validating');
+  await act(async () => { expect(await views.select('cs1')).toMatchObject({ ok: true }); });
+
+  // Another client writes v2; conflict on v1 while list refresh is held.
+  store.rows.set('cs1', testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', version: 2, context: { roomNames: ['ETCH'] } }));
+  holdList = true;
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+  expect(sent).toEqual([1]);
+
+  // Press save again while list is held -> waiting promise.
+  const over = views.startSave().overwrite();
+  expect(over.waiting).not.toBeNull();
+  let settled: Awaited<NonNullable<typeof over.waiting>> | null = null;
+  const waiter = over.waiting!.then(next => { settled = next; return next; });
+
+  // Same-Scope validating -> valid advances `gen` while keeping `screen`.
+  await act(async () => { resolveScope!({ status: 'valid', grantedRooms: [] }); });
+  await waitFor(() => expect(host.scope.status).toBe('valid'));
+  expect(settled).toBeNull();
+
+  // Release all held list reads: waiter must resolve once with v2 newerCopy and no recursion error.
+  holdList = false;
+  await act(async () => { while (listGates.length) listGates.shift()!(); });
+  const next = await waiter;
+  expect(next.refused).toBeNull();
+  expect(next.loss?.newerCopy?.version).toBe(2);
+  expect(sent).toEqual([1]);
+});
+
+it('C2: a save waiting on a held list read settles immediately with list-unread when the last reader unmounts', async () => {
+  const condSet = testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', context: {} });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const reg = registryOf(true);
+  const store = createFakeSavedViewStore([condSet]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async key => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(key);
+  };
+  let setShowPicker!: (show: boolean) => void;
+  let capturedViews!: SavedViews;
+  function Picker() {
+    capturedViews = useSavedViews();
+    return null;
+  }
+  function Host() {
+    const [show, setShow] = useState(true);
+    setShowPicker = setShow;
+    return show ? <Picker /> : null;
+  }
+  const sess = testSession(['platform:view']);
+  const adapter = testAdapter({ session: () => sess });
+  render(<I18nProvider><PlatformProvider registry={reg} adapter={adapter} savedViews={store}><Host /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(capturedViews.status).toBe('ready'));
+  await act(async () => { expect(await capturedViews.select('cs1')).toMatchObject({ ok: true }); });
+
+  store.rows.set('cs1', testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', version: 2, context: { roomNames: ['ETCH'] } }));
+  holdList = true;
+  await act(async () => { expect(await capturedViews.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+  const over = capturedViews.startSave().overwrite();
+  expect(over.waiting).not.toBeNull();
+
+  // Unmount the last reader while list is still held: waiter must settle immediately with list-unread.
+  act(() => { setShowPicker(false); });
+  const result = await Promise.race([
+    over.waiting!.then(next => next.refused),
+    new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 200)),
+  ]);
+  expect(result).toMatchObject({ ok: false, reason: 'unavailable', code: 'list-unread' });
+  holdList = false;
+  while (listGates.length) listGates.shift()!();
+});
+
+it('C2: a save waiting on a held list read survives a cancelled-and-replaced read and wakes when the newer read finishes', async () => {
+  const condSet = testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', context: {} });
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const reg = registryOf(false);
+  const store = createFakeSavedViewStore([condSet]);
+  const origList = store.list.bind(store);
+  let holdList = false;
+  const listGates: (() => void)[] = [];
+  store.list = async key => {
+    if (holdList) await new Promise<void>(resolve => { listGates.push(resolve); });
+    return origList(key);
+  };
+  const adapter = testAdapter();
+  render(<I18nProvider><PlatformProvider registry={reg} adapter={adapter} savedViews={store}><Screen /></PlatformProvider></I18nProvider>);
+  await waitFor(() => expect(views.status).toBe('ready'));
+  await act(async () => { expect(await views.select('cs1')).toMatchObject({ ok: true }); });
+
+  store.rows.set('cs1', testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', version: 2, context: { roomNames: ['ETCH'] } }));
+  holdList = true;
+  await act(async () => { expect(await views.saveToSelected()).toMatchObject({ ok: false, reason: 'conflict' }); });
+  const over = views.startSave().overwrite();
+  expect(over.waiting).not.toBeNull();
+  let settled: Awaited<NonNullable<typeof over.waiting>> | null = null;
+  const waiter = over.waiting!.then(next => { settled = next; return next; });
+
+  // Cancel first read and start a replacement read with v3.
+  const firstBatch = listGates.splice(0);
+  store.rows.set('cs1', testSavedView({ id: 'cs1', kind: 'condition-set', name: '조건 세트', version: 3, context: { roomNames: ['DIFF'] } }));
+  act(() => { views.refresh(); });
+  // Resolving the cancelled first read must not wake the waiter.
+  await act(async () => { for (const release of firstBatch) release(); });
+  expect(settled).toBeNull();
+
+  // Resolving the replacement read wakes the waiter with v3.
+  holdList = false;
+  await act(async () => { while (listGates.length) listGates.shift()!(); });
+  const next = await waiter;
+  expect(next.loss?.newerCopy?.version).toBe(3);
 });

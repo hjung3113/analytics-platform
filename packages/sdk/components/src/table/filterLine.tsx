@@ -9,6 +9,7 @@ import type { ColumnFilter, Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, cn, Input, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { outcomePresentation } from '../state/outcomePresentation';
 import { describeFilter } from './columnFilters';
 import type { FilterLimit } from './columnFilters';
@@ -55,7 +56,7 @@ function FieldSlot({ field, active, lang, onApply, onRemove, limit, check }: {
   field: ResolvedFilterField; active: ColumnFilter | undefined; lang: Lang; onApply: (next: ColumnFilter | null) => void; onRemove: () => void; limit: Limit; check?: ValueCheck;
 }) {
   const i18n = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   const suffix = optionOutcomeSuffix(field, i18n);
   const [open, setOpen] = useState(false);
   return <span data-filter-slot={field.id} data-column-filter-chip={active ? field.id : undefined}
@@ -68,7 +69,7 @@ function FieldSlot({ field, active, lang, onApply, onRemove, limit, check }: {
       </PopoverTrigger>
       {open && <FilterEditorContent field={field} active={active} lang={lang} limit={next => limit(field.id, next)} check={check} onApply={next => { setOpen(false); onApply(next); }} />}
     </Popover>
-    {active && <button type="button" data-filter-remove={field.id} aria-label={m('tableFilterClearOne', { label: field.label })}
+    {active && <button type="button" data-filter-remove={field.id} aria-label={common('tableFilterClearOne', { label: field.label })}
       className={cn('inline-flex size-6 items-center justify-center rounded-r-md text-text-secondary hover:text-text-primary', slotFocus)} onClick={onRemove}><X className="size-3" aria-hidden /></button>}
   </span>;
 }
@@ -83,7 +84,7 @@ const SEARCH_FROM = 8;
 /** `+ 필터`: a searchable list of every filterable field (grouped), then the editor for the chosen one in the same popover. */
 function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: readonly ResolvedFilterField[]; filters: readonly ColumnFilter[]; lang: Lang; onApply: (field: ResolvedFilterField, next: ColumnFilter | null) => void; limit: Limit; check?: ValueCheck }) {
   const i18n = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const [open, setOpen] = useState(false);
   const [chosen, setChosen] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -161,7 +162,7 @@ export function FilterLine({ fields, filters, lang, dropped, onChange, onClear, 
 }) {
   // Sits inside the result line (06 §15, 1217c): the line owns the border and the padding.
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const root = useRef<HTMLDivElement>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
   // A removed chip takes its focus with it: hand focus to what is left (after Radix's own close focus, hence the timeout).
@@ -189,7 +190,7 @@ export function FilterLine({ fields, filters, lang, dropped, onChange, onClear, 
 
 /** The funnel in a filterable column header: the same editor, anchored to the header. Quiet until the header is hovered, focused or the column is filtered. */
 export function HeaderFunnel({ field, active, lang, onApply, limit, check }: { field: ResolvedFilterField; active: ColumnFilter | undefined; lang: Lang; onApply: (next: ColumnFilter | null) => void; limit: Limit; check?: ValueCheck }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const [open, setOpen] = useState(false);
   return <Popover open={open} onOpenChange={setOpen}>
     <PopoverTrigger asChild>

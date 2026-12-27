@@ -260,7 +260,7 @@ describe('a box plot group label without a value adds no `Group:` segment (#3498
     { item: { seriesIndex: 2, dataIndex: 0 }, where: 'empty label, median', line: statistics },
     { item: { seriesIndex: 0, dataIndex: 1 }, where: 'whitespace label', line: statistics },
     { item: { seriesIndex: 0, dataIndex: 2 }, where: 'named label', line: `그룹: Group C · ${statistics}` },
-    { item: { seriesIndex: 0, dataIndex: 3 }, where: 'label with Unknown statistics', line: '그룹: Group D · Min: 미확인 · Q1: 미확인 · 중앙값: 미확인 · Q3: 미확인 · Max: 미확인 · n: 미확인 · 이상치: 미확인' },
+    { item: { seriesIndex: 0, dataIndex: 3 }, where: 'label with Unknown statistics', line: '그룹: Group D · Min: 미측정 · Q1: 미측정 · 중앙값: 미측정 · Q3: 미측정 · Max: 미측정 · n: 미측정 · 이상치: 미측정' },
     { item: { seriesIndex: 0, dataIndex: 4 }, where: 'label with None outliers', line: '그룹: Group E · Min: 1 s · Q1: 2 s · 중앙값: 3 s · Q3: 4 s · Max: 5 s · n: 12 · 이상치: 없음' },
   ])('$where: $line', async ({ item, line }) => {
     const { tooltip } = await mount(spec);

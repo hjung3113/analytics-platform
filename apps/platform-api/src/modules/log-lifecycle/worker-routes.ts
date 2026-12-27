@@ -15,7 +15,7 @@ import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest, pr
 
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError, sendError } from '../../lib/errors.js';
-import { UUID_REGEX } from '../../lib/http-headers.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import { refuseLostTokenContext } from '../api-tokens/gate.js';
@@ -66,7 +66,7 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
   };
   const idOf = (req: FastifyRequest): string => {
     const id = (req.params as { id?: string }).id ?? '';
-    if (!UUID_REGEX.test(id)) throw new HttpError('validation.failed', 'request id must be a uuid', { fields: [{ path: ['id'], code: 'malformed' }] });
+    if (!isUuid(id)) throw new HttpError('validation.failed', 'request id must be a uuid', { fields: [{ path: ['id'], code: 'malformed' }] });
     return id.toLowerCase();
   };
   const attemptNoOf = (body: unknown): number => {

@@ -68,7 +68,11 @@ const histogramLabelRow = () => Math.ceil(chartMarkFontSize() * 1.1);
 export const verticalLines = (marks: readonly ChartReferenceMark[]) => marks
   .filter((mark): mark is ChartReferenceLine => mark.type === 'line' && mark.axis === 'x').sort((a, b) => a.value - b.value);
 
-type LinePlacement = { scatterX?: boolean; histogramMidpoint?: number };
+type LinePlacement = {
+  scatterX?: boolean;
+  histogramMidpoint?: number;
+  axisSide?: 'left' | 'right';
+};
 
 export function referenceLineOption(theme: Theme, marks: readonly ChartReferenceMark[] | undefined, placement: LinePlacement = {}): MarkLine {
   const style = theme.referenceLine;
@@ -77,6 +81,7 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
   const ranked = histogram ? verticalLines(marks ?? []) : [];
   return {
     ...style,
+    fitText: 'reference',
     // The engine would round a value to two decimals: a limit of milliseconds in seconds then stands beside its place, or off an axis that ends on it.
     precision: -1,
     ...(histogram ? { symbol: ['none', 'none'] } : {}),
@@ -88,13 +93,16 @@ export function referenceLineOption(theme: Theme, marks: readonly ChartReference
           label: chartReferenceLineTheme.histogramXLabel(style.label.position, color, mark.label, mark.value < placement.histogramMidpoint,
             ranked.indexOf(mark) % 2 ? -histogramLabelRow() : 0) }];
       }
+      const sidePosition = mark.axis === 'y' && placement.axisSide === 'left' ? 'insideStartTop' as const : undefined;
       return [{
         name: mark.label,
         [mark.axis === 'x' ? 'xAxis' : 'yAxis']: mark.value,
         ...(mark.tone ? { lineStyle: { color } } : {}),
         ...(mark.axis === 'x' && placement.scatterX
           ? { label: { ...chartReferenceLineTheme.scatterXLabel, ...(mark.tone ? { color } : {}) } }
-          : mark.tone ? { label: { color } } : {}),
+          : (sidePosition || mark.tone)
+            ? { label: { ...(sidePosition ? { position: sidePosition } : {}), ...(mark.tone ? { color } : {}) } }
+            : {}),
       }];
     }),
   };
@@ -110,11 +118,11 @@ export function referenceBandData(theme: Theme, marks?: readonly ChartReferenceM
   });
 }
 
-export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[]): { markLine?: MarkLine; markArea?: MarkArea } {
+export function referenceMarkOptions(theme: Theme, marks?: readonly ChartReferenceMark[], placement: LinePlacement = {}): { markLine?: MarkLine; markArea?: MarkArea } {
   const valid = marks?.filter(isFiniteReferenceMark);
   const bands = referenceBandData(theme, valid);
   return {
-    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid), fitText: 'reference' as const } } : {}),
+    ...(valid?.some(mark => mark.type === 'line') ? { markLine: { ...referenceLineOption(theme, valid, placement), fitText: 'reference' as const } } : {}),
     ...(bands.length ? { markArea: { silent: true, fitText: 'reference' as const, data: bands } } : {}),
   };
 }

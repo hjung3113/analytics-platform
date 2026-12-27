@@ -93,7 +93,7 @@ const chipLabelClass = 'inline-flex min-w-0 items-center gap-1 pl-2 pr-1';
 function chipClass({ wrap, muted }: { wrap?: boolean; muted: boolean }) {
   return cn('inline-flex min-w-0 items-center rounded-full text-xs font-medium',
     wrap ? 'min-h-6.5' : 'h-6.5',
-    muted ? 'bg-accent-neutral-soft text-text-secondary' : 'bg-accent-primary-soft text-accent-primary');
+    muted ? 'bg-accent-neutral-soft text-text-secondary' : 'bg-accent-primary-soft text-accent-primary-label');
 }
 
 type ChipActionsProps = {

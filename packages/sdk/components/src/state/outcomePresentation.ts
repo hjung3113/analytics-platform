@@ -56,7 +56,7 @@ export function outcomePresentation(response: ApiResponse<unknown>, { t, lang }:
     }
     case 'timeout': return { title: t('stateTimeout'), body: t('stateTimeoutBody'), label: t('sharedOutcomeTimeout'), Icon: Clock };
     case 'error': {
-      const guide = errorGuidance(response.message);
+      const guide = errorGuidance(response.message, response.recovery);
       const fixedEquipmentReason = fixedEquipmentGuidance(response, lang);
       return {
         title: t(guide.blocked ? 'stateQueryBlocked' : 'stateError'),

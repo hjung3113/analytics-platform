@@ -315,6 +315,19 @@ describe('TaskRequestsRoute display ids', () => {
     expect(screen.queryByText('현재 조건에 맞는 Task 요청이 없습니다')).not.toBeInTheDocument();
   });
 
+  it('moves focus to the reviewer filter when pressing 필터 초기화 (#4819)', async () => {
+    renderWithClient(<TaskRequestsRoute />);
+
+    await screen.findByRole('button', { name: /REQ-42/ });
+    await userEvent.click(screen.getByRole('tab', { name: /^승인됨/ }));
+    const reset = await screen.findByRole('button', { name: '필터 초기화' });
+    const reviewerFilter = screen.getByRole('combobox', { name: '검토자 필터' });
+    reset.focus();
+    await userEvent.keyboard('{Enter}');
+
+    expect(document.activeElement).toBe(reviewerFilter);
+  });
+
   it('announces whole-queue denial in the shared card', async () => {
     vi.mocked(fetchTaskRequests).mockRejectedValueOnce(
       new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }),

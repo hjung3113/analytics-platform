@@ -10,16 +10,16 @@ import {
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail, VfReview } from '../../endpoints';
 import { issueText, vfItemText } from '../../messages';
+import { readRefused } from '../readRefused';
 import { LifecycleDetailDrawer, type LifecycleDrawerProps } from '../LifecycleDetailDrawer';
 import { VfActivity } from './VfActivity';
 import { VfConflictOnly, VfDecide } from './VfDecide';
 import { VfIssueLink, showsIssueRow, useVfIssueOffer, type VfIssueRights } from './VfIssueLink';
 
-type Props = Omit<VfItemDetailParts, 'roundSeq' | 'onIssueChanged'> & {
+type Props = Omit<VfItemDetailParts, 'roundSeq'> & {
   api: ProtectedLifecycleApi;
   issueRights: VfIssueRights;
   roundSeq?: number;
-  onIssueChanged?: () => void;
   fullPageHref?: string | undefined;
   copyHref?: string | undefined;
   fromReviewPreview?: boolean;
@@ -129,7 +129,7 @@ export function ProtectedVfItemDetail(props: Props) {
     visible.current = !reading;
     return () => { visible.current = false; };
   }, [reading]);
-  const issueOffer = useVfIssueOffer(api, JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), props.onIssueChanged, {
+  const issueOffer = useVfIssueOffer(JSON.stringify([target.roundId, target.requestId, target.attemptId, itemId]), {
     create: createIssue, link: linkIssue, isVisible: () => visible.current,
   });
   // An answered review can omit the item after a decision conflict or receipt. Keep only the local receipt/draft UI.
@@ -141,6 +141,12 @@ export function ProtectedVfItemDetail(props: Props) {
   const loss = query.denied ? 'denied' : 'hidden';
   const blocked = subject.isLost && !receiptOnly && !closeMissing ? loss : null;
   const { deleteDraft } = writes;
+  const refused = readRefused(query, subject.isLost);
+  const linked = !!subject.value?.selected && subject.value.selected.issueLink !== 'none';
+  const { locked: issueLocked, withdraw: withdrawIssueText, retire: retireIssueText } = issueOffer;
+  useLayoutEffect(() => { if (refused) withdrawIssueText(); }, [refused, withdrawIssueText]);
+  // A write still in flight settles its own text.
+  useLayoutEffect(() => { if (linked && !issueLocked) retireIssueText(); }, [linked, issueLocked, retireIssueText]);
   useLayoutEffect(() => {
     if (closeMissing) {
       deleteDraft(itemId);

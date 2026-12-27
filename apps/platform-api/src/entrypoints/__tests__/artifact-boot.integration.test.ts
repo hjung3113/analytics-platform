@@ -18,7 +18,6 @@ import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer as createHttpServer, type Server as HttpServer } from 'node:http';
-import { createServer } from 'node:net';
 import { createRequire, isBuiltin } from 'node:module';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -424,20 +423,14 @@ async function startStorageStub(): Promise<{ endpoint: string; headBucketCount: 
   };
 }
 
-async function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const addr = server.address();
-      const port = typeof addr === 'object' && addr ? addr.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
+/**
+ * The address in the child's start log. The child opens port 0 itself: a port picked here and closed again can be taken
+ * by any other socket before the child, seconds later, listens on it (#4788).
+ */
+const listeningOrigin = (stdout: string) => /Server listening at (http:\/\/127\.0\.0\.1:\d+)"/.exec(stdout)?.[1];
 
 async function waitForReady(
-  port: number,
+  origin: () => string | undefined,
   deadlineMs: number,
   exitPromise: Promise<{ code: number | null; signal: NodeJS.Signals | null }>,
 ): Promise<Response> {
@@ -454,7 +447,9 @@ async function waitForReady(
       throw new Error(`child exited before ready: ${JSON.stringify(exitInfo)}`);
     }
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/health/ready`, {
+      const at = origin();
+      if (!at) throw new Error('child has not logged its address');
+      const res = await fetch(`${at}/health/ready`, {
         signal: AbortSignal.timeout(1_500),
       });
       if (res.status === 200) return res;
@@ -469,7 +464,6 @@ async function waitForReady(
 }
 
 async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>, entry: string = DIST_ENTRY) {
-  const port = await freePort();
   const storageStub = await startStorageStub();
   const childEnv: NodeJS.ProcessEnv = { ...process.env };
   for (const key of SCRUBBED_CHILD_ENV_KEYS) delete childEnv[key];
@@ -482,7 +476,7 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
       ...childEnv,
       NODE_ENV: 'development',
       HOST: '127.0.0.1',
-      PORT: String(port),
+      PORT: '0',
       DATABASE_URL: databaseUrl,
       WORKSPACE_ID,
       AUTH_PROVIDER: 'mock',
@@ -508,7 +502,7 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
 
   let shutdownTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const ready = await waitForReady(port, 20_000, exitPromise);
+    const ready = await waitForReady(() => listeningOrigin(stdout), 20_000, exitPromise);
     expect(ready.status).toBe(200);
     const body = await ready.json() as { status: string; checks: Record<string, string> };
     expect(body).toEqual({
@@ -516,7 +510,7 @@ async function bootAndStop(databaseUrl: string, extraEnv: Record<string, string>
       checks: { database: 'ok', pg_boss: 'ok', storage: 'ok' },
     });
     expect(storageStub.headBucketCount()).toBeGreaterThanOrEqual(1);
-    const live = await fetch(`http://127.0.0.1:${port}/health/live`, {
+    const live = await fetch(`${listeningOrigin(stdout)}/health/live`, {
       signal: AbortSignal.timeout(1_500),
     });
     expect(live.status).toBe(200);

@@ -164,12 +164,12 @@ describe('one number text per Frame (#4578)', () => {
 
   it.each([NaN, Infinity])('a reading of %s is missing on every surface', async bad => {
     await mount({ ...STACK, horizontal: { valueLabels: 'both' }, series: [bar('a', [-3.25, 0, 1]), bar('b', [bad, bad, 2])], onPointClick: vi.fn() });
-    expect(tooltip(0)).toContain('미확인');
+    expect(tooltip(0)).toContain('미측정');
     expect(tooltip(0)).not.toContain('0.00');
     expect(tooltip(1)).toContain('0.00 s');
     fireEvent.click(screen.getByRole('button', { name: /더보기/ }));
-    expect(screen.getAllByRole('option').map(option => option.textContent)).toContain('R0 · B · 미확인');
-    expect(cells(openTable())).toEqual([['-3.25', '—', '≥ -3.25 (B 미측정)'], ['0.00', '—', '≥ 0.00 (B 미측정)'], ['1.00', '2.00', '3.00']]);
+    expect(screen.getAllByRole('option').map(option => option.textContent)).toContain('R0 · B · 미측정');
+    expect(cells(openTable())).toEqual([['-3.25', '미측정', '≥ -3.25 (B 미측정)'], ['0.00', '미측정', '≥ 0.00 (B 미측정)'], ['1.00', '2.00', '3.00']]);
   });
 
   describe('a partial total whose known part is smaller than the chart writes', () => {
@@ -188,7 +188,7 @@ describe('one number text per Frame (#4578)', () => {
 
     it('is the same lower bound in the table', async () => {
       await mount({ ...STACK, series: PARTIAL });
-      expect(cells(openTable())).toEqual([['1,000', '1', '1,001'], ['<1', '—', '≥ 0.4 (B 미측정)']]);
+      expect(cells(openTable())).toEqual([['1,000', '1', '1,001'], ['<1', '미측정', '≥ 0.4 (B 미측정)']]);
     });
 
     it('reads the same when zoomed to its row', async () => {

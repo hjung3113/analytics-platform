@@ -1,5 +1,5 @@
 import { formatText } from '@ap/kernel';
-import { IMPROVEMENT_ITEMS_MESSAGES } from './messages';
+import { START_MESSAGES } from './start-text';
 import { formatWallClock } from '@ap/contracts';
 import type { ColumnFilter } from '@ap/contracts';
 import type { Effect, Origin, Quest, Target } from './endpoints';
@@ -27,8 +27,8 @@ export function questPresentation(state: QuestState, snapshot: string, quest: Qu
 }
 /** Analysis Context is wall-clock time in KST; actionDate is a separate calendar day. */
 export function originPeriod(context: Record<string, unknown>, lang: 'ko' | 'en'): string {
-  const from = formatOriginEndpoint(context.from, formatText(IMPROVEMENT_ITEMS_MESSAGES.modelUnknownStart, lang));
-  const to = formatOriginEndpoint(context.to, formatText(IMPROVEMENT_ITEMS_MESSAGES.modelUnknownEnd, lang));
+  const from = formatOriginEndpoint(context.from, formatText(START_MESSAGES.modelUnknownStart, lang));
+  const to = formatOriginEndpoint(context.to, formatText(START_MESSAGES.modelUnknownEnd, lang));
   return `${from} – ${to} KST`;
 }
 

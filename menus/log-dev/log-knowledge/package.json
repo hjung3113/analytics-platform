@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.13.2",
   "ap": {
-    "sdk": ">=0.68.0 <0.69.0"
+    "sdk": ">=0.69.0 <0.70.0"
   },
   "type": "module",
   "exports": {
@@ -21,7 +21,7 @@
     "@ap/contracts": "workspace:*",
     "@ap/feature-screens": "workspace:*",
     "@ap/kernel": "workspace:*",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.95.0",
     "@ap/mock-server": "workspace:*",
     "@ap/components": "workspace:*",
     "@ap/ui": "workspace:*"

@@ -150,7 +150,7 @@ function PageRegionAnswer({ root, identity, reading, standIn, announce, children
       waitWhile={() => parts.size > 0} onGaveUp={() => platform?.toast(m('detailPlaceNotRestored'))} />
     {reading && <div ref={placeholder} data-detail-reading-stand-in className={holding ? 'sticky top-[var(--held-stand-in-top,var(--page-sticky-offset,0px))]' : undefined}>
       {relocate ? createPortal(status, destination) : status}
-      <div aria-hidden="true" inert data-detail-default-stand-in={standIn == null ? '' : undefined} className={standIn == null ? 'space-y-2 brightness-95' : undefined}>
+      <div aria-hidden="true" inert data-detail-default-stand-in={standIn == null ? '' : undefined} className={standIn == null ? 'space-y-2 brightness-(--stand-in-brightness)' : undefined}>
         {standIn ?? <LoadingSkeletonLines rows={3} appearance="panel" />}
       </div>
     </div>}

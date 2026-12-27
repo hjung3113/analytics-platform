@@ -1,3 +1,4 @@
+import { wallClockEpochMs } from '@ap/contracts';
 import { itemAt } from '../itemAt';
 import { rowAxisFont } from './chartMarks';
 import { measureChartText, type ChartTextFont } from './chartTextMeasure';
@@ -14,6 +15,12 @@ export type TimeTickStep = number | 'month';
 
 /** Wall-clock to the second, extended years included (`+010000-01-01 12:34:56`). */
 export function utcTick(time: number) { return new Date(time).toISOString().replace(/\.\d{3}Z$/, '').replace('T', ' '); }
+
+/** A point's time as the tooltip heads it. A value that is no time stays as it is given. */
+export function pointTimeText(x: string) {
+  const time = wallClockEpochMs(x);
+  return time === null ? x : utcTick(time);
+}
 
 /** The one rule for tick text on a time scale: the first tick and each change of day or year say so; the others stay short. */
 export function timeTickLabel(tick: number, previousTick: number | undefined, step: TimeTickStep): string {

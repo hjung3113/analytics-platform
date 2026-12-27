@@ -8,8 +8,7 @@ import { targetBodyOf, SUBJECT_RELATION_LABEL } from '../items/subjectModel';
 import { conceptFieldErrors, CONCEPT_RELATION_LABEL, groupByConcept } from './conceptModel';
 import { Pager, SpecField, SpecSelect } from './SpecControls';
 import { useConceptActions, useSpecSubjectItems } from './useConceptData';
-import { isLostRead } from '../lostRead';
-import type { ApiResponse, Text } from '@ap/contracts';
+import { isLostRead, type ApiResponse, type Text } from '@ap/contracts';
 export function EventRelatedItems({ modelId, identity }: { modelId: string; identity: string }) {
   const { tx } = useI18n(), { linkTo } = usePlatform(), [page, setPage] = useState(0), query = useSpecSubjectItems(modelId, identity, true, page);
   const response = query.response, data = response?.outcome === 'ok' ? response.data : null;

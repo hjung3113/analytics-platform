@@ -97,6 +97,22 @@ function mount(ui: ReactNode, adapter: PlatformAdapter, url = `/main?scopeId=MEM
 }
 const flush = async () => { await act(async () => { await new Promise(r => setTimeout(r, 0)); }); };
 
+describe('the settings window’s key is taken out where an address enters a pane (#4648)', () => {
+  const key = 'personal-settings=1';
+  it.each<[string, string, (pane: Platform) => void, PaneScreen]>([
+    ['a move on its own route', `?${window1}`, pane => { pane.navigate(`/mars/board-a?${window1}&tab=a%2Bb+c&${key}&expand=1`); }, screenA(`?${window1}&tab=a%2Bb+c&expand=1`)],
+    ['a move to another board menu', `?${window1}`, pane => { pane.navigate(`/mars/board-b?${window1}&${key}&tab=a%2Bb+c`); }, { menuId: 'board-b', params: {}, query: `?${window1}&tab=a%2Bb+c` }],
+    ['a page write on a screen given with it', `?v=1&${key}&${window1}`, pane => { pane.setPage({ tab: 'x' }); }, screenA(expect.not.stringContaining(key) as string)],
+  ])('%s', async (_name, query, write, next) => {
+    const s = spies();
+    mount(<Pane id="one" initial={screenA(query)} spies={s} />, fixture().adapter);
+    await flush();
+    expect([at('one').url, at('one').settingsOpen]).toEqual([expect.not.stringContaining(key), false]);
+    act(() => { write(at('one')); });
+    expect(s.onChange.mock.lastCall?.[0]).toEqual(next);
+  });
+});
+
 describe('main screen writes in one event (#2821)', () => {
   it('keeps both page patches and their push entries', async () => {
     mount(<Probe id="main" />, fixture().adapter);

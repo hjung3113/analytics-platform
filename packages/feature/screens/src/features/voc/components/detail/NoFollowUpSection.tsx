@@ -12,6 +12,7 @@ import {
   DialogTitle,
   Textarea,
   personFallbackLabel,
+  useFormSurface,
 } from '@ap/ui';
 import { useVocNoFollowUpController } from './useVocNoFollowUpController';
 
@@ -67,6 +68,17 @@ export function NoFollowUpSection({
   actorDirectoryState?: ActorDirectoryState | undefined;
 }) {
   const controller = useVocNoFollowUpController(vocId);
+  const dialogOpen = Boolean(state && canTriage && state.can_record && controller.draft !== null);
+  const surface = useFormSurface({
+    values: { reason: controller.draft?.reason ?? '' },
+    dirty: dialogOpen && (controller.draft?.reason.trim().length ?? 0) > 0,
+    active: dialogOpen,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onClose: controller.cancel,
+    onRouteDiscard: controller.cancel,
+  });
   if (!state || (!state.decision && !(canTriage && state.can_record))) return null;
   return (
     <section className="flex flex-col gap-2 py-3" aria-label={copy.current}>
@@ -108,9 +120,9 @@ export function NoFollowUpSection({
         </p>
       )}
       <Dialog
-        open={canTriage && state.can_record && controller.draft !== null}
+        open={dialogOpen}
         onOpenChange={(open) => {
-          if (!open) controller.cancel();
+          if (!open) surface.requestExit();
         }}
       >
         <DialogContent>
@@ -134,7 +146,10 @@ export function NoFollowUpSection({
             </p>
           )}
           <DialogFooter>
-            <Button variant="secondary" onClick={controller.cancel}>
+            <Button
+              variant="secondary"
+              onClick={() => surface.requestExit()}
+            >
               {copy.cancel}
             </Button>
             <Button
@@ -145,13 +160,18 @@ export function NoFollowUpSection({
                 !controller.draft?.reason.trim() ||
                 controller.draft.reason.length > 2000
               }
-              onClick={() => void controller.submit('record')}
+              onClick={() => {
+                void controller.submit('record').then((ok) => {
+                  if (ok) surface.markSaved();
+                });
+              }}
             >
               {copy.submit}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {surface.confirmation}
     </section>
   );
 }

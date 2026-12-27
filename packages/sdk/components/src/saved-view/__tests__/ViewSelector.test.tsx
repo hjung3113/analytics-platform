@@ -75,6 +75,62 @@ describe('ViewSelector', () => {
     expect(onSaveAs).toHaveBeenCalledTimes(1);
   });
 
+  it('uses the current entry prop when the selected view is not in views yet, keeping views for browsing (C6)', async () => {
+    const user = userEvent.setup();
+    const fresh = entry('fresh', 'Fresh view');
+    const onSave = vi.fn();
+    render(<Harness currentId="fresh" current={fresh} state="modified" onSave={onSave} />);
+    expect(screen.getByRole('button', { name: '저장된 뷰: Fresh view' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '저장' }));
+    const saveCurrent = screen.getByRole('menuitem', { name: '현재 뷰에 저장' });
+    expect(saveCurrent).not.toHaveAttribute('aria-disabled');
+    await user.click(saveCurrent);
+    expect(onSave).toHaveBeenCalledTimes(1);
+    await open(user);
+    expect(screen.queryByRole('button', row('Fresh view'))).toBeNull();
+    expect(screen.getByRole('button', row('Alpha'))).toBeVisible();
+  });
+
+  it('runs a My Menus selectionRequest for the open view through choose even while the picker list failed, but waits while loading or for another view (C3)', async () => {
+    const onSelect = vi.fn();
+    let pendingId: string | null = 'a';
+    const request = { viewId: 'a', take: () => { const id = pendingId; pendingId = null; return id; }, onSelect };
+    const reopens = (id?: string) => id === undefined || id === 'a';
+    const { rerender } = render(<Harness views={[]} currentId="a" loading awaitsReopening={reopens} selectionRequest={request} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(pendingId).toBe('a');
+
+    // A non-reopening pick of another view still waits while the picker list failed.
+    let otherId: string | null = 'b';
+    const otherReq = { viewId: 'b', take: () => { const id = otherId; otherId = null; return id; }, onSelect };
+    rerender(<Harness views={[]} currentId="a" error awaitsReopening={reopens} selectionRequest={otherReq} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(otherId).toBe('b');
+
+    // A request that does not name its view waits too: it could be a pick of any view.
+    const unnamed = { take: otherReq.take, onSelect };
+    rerender(<Harness views={[]} currentId="a" error awaitsReopening={reopens} selectionRequest={unnamed} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(otherId).toBe('b');
+
+    // Picking the open view awaiting reopening goes through choose during list failure.
+    rerender(<Harness views={[]} currentId="a" error awaitsReopening={reopens} selectionRequest={request} />);
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('a');
+    expect(pendingId).toBeNull();
+  });
+
+  it('asks before discarding changes for a My Menus selectionRequest while the picker list failed (C3)', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    let pendingId: string | null = 'a';
+    const request = { viewId: 'a', take: () => { const id = pendingId; pendingId = null; return id; }, onSelect };
+    render(<Harness views={[]} currentId="a" state="modified" error awaitsReopening={id => id === undefined || id === 'a'} selectionRequest={request} />);
+    expect(onSelect).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: '버리고 이동' }));
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('a');
+  });
+
   it('offers save, new and revert when the view is modified', async () => {
     const user = userEvent.setup();
     render(<Harness state="modified" />);
@@ -848,5 +904,59 @@ describe('ViewSelector rename (#3764 UX-05)', () => {
     expect(onRename).toHaveBeenCalledOnce();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
     await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
+  });
+
+  it('returns focus to the search box after pressing Retry so arrow keys work again (#4819)', async () => {
+    function RetryHarness() {
+      const [query, setQuery] = useState('');
+      const [filter, setFilter] = useState<ViewSelectorProps['filter']>('all');
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState(true);
+      const [views, setViews] = useState<readonly SavedViewListItem[]>([]);
+      return <I18nProvider><ViewSelector
+        views={views} currentId={null} defaultId={null} state="clean" userId="me"
+        loading={loading} error={error}
+        onRetry={() => {
+          setError(false);
+          setLoading(true);
+          setTimeout(() => { setViews(VIEWS); setLoading(false); }, 10);
+        }}
+        query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} onSelect={vi.fn()}
+      /></I18nProvider>;
+    }
+    render(<RetryHarness />);
+    const user = await open();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    retry.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByRole('button', row('Alpha'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole('searchbox', { name: '뷰 이름 검색' })).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(screen.getByRole('button', row('Alpha'))).toHaveFocus();
+  });
+
+  it('does not steal focus moved elsewhere when the error state clears (#4819)', async () => {
+    function RetryHarness() {
+      const [query, setQuery] = useState('');
+      const [filter, setFilter] = useState<ViewSelectorProps['filter']>('all');
+      const [error, setError] = useState(true);
+      return <I18nProvider>
+        <button type="button" onClick={() => setError(false)}>clear-error</button>
+        <ViewSelector
+          views={error ? [] : VIEWS} currentId={null} defaultId={null} state="clean" userId="me"
+          error={error} onRetry={vi.fn()}
+          query={query} onQuery={setQuery} filter={filter} onFilter={setFilter} onSelect={vi.fn()}
+        />
+      </I18nProvider>;
+    }
+    render(<RetryHarness />);
+    await open();
+    const mine = screen.getByRole('button', { name: '내 뷰' });
+    mine.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'clear-error' }));
+    await screen.findByRole('button', row('Alpha'));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(mine).toHaveFocus();
   });
 });

@@ -9,7 +9,7 @@ const api = vi.hoisted(() => ({ apiClient: vi.fn() }));
 vi.mock('../../../../../lib/api/client', async (original) => ({ ...(await original<typeof import('../../../../../lib/api/client')>()), apiClient: api.apiClient }));
 vi.mock('../VocTriageScreen', () => ({ VocTriageScreen: ({ items, queueFooter }: VocTriageScreenProps) => <TriageQueue vocs={items} selectedId={null} onSelect={vi.fn()}>{queueFooter}</TriageQueue> }));
 vi.mock('../../../../../lib/api/nav', () => ({ fetchNavCounts: async () => ({ counts: {} }) }));
-vi.mock('../../../../../lib/api/me', () => ({ useMeBridge: () => ({ isLoading: false }) }));
+vi.mock('../../../../../lib/api/me', () => ({ useMeBridge: () => ({ isLoading: false, data: { workspace_id: 'ws-1', actor: { id: 'actor-1', external_id: 'x', email: 'x@example.test', display_name: '운영자', role_level: 'developer' } } }) }));
 vi.mock('../../../../../lib/cross-system/usePermissionCheckBridge', () => ({ usePermissionCheckBridge: () => ({ isPending: false, data: { state: 'approved' } }) }));
 import { TriageScreen } from '../TriageScreen';
 
@@ -30,6 +30,10 @@ it.each([false, true])('keeps load-more focus pending and hands off at the termi
   expect(document.activeElement).toBe(more);
   expect(more).toHaveAttribute('aria-disabled', 'true');
   expect(more).not.toBeDisabled();
+  expect(more.className).not.toContain('aria-disabled:pointer-events-none');
+  const callsWhileBusy = api.apiClient.mock.calls.length;
+  fireEvent.click(more);
+  expect(api.apiClient).toHaveBeenCalledTimes(callsWhileBusy);
   if (moveFocus) screen.getByRole('button', { name: 'Elsewhere' }).focus();
   await act(async () => resolve({ data: { items: [], page: { has_more: false } } }));
   await waitFor(() => expect(more.isConnected).toBe(false));

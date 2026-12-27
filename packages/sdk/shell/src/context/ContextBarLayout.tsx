@@ -5,7 +5,7 @@ import type { ContextKey } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { CONTEXT_CHIP, CONTEXT_CHIP_TONE } from './contextChip';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 /** Measuring copies are inert and must never make adapter requests. */
 export const MeasuringContext = createContext(false);
@@ -55,7 +55,7 @@ export function ContextBarLayout({ controls, revision, actions, regionName, acti
   hasPeriodEditor: boolean;
 }) {
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   // The bar draws no visible label (#914, 06 §7); the region name is its accessible name.
   const barLabel = regionName ?? t('globalContext');
   const host = useRef<HTMLDivElement>(null);

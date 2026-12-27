@@ -1,5 +1,5 @@
 import { useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
-import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from './messages';
+import { START_MESSAGES, useStartCopy } from './start-text';
 import { useId } from 'react';
 import { Button } from '@ap/ui';
 import { itemsEndpoint, IMPROVEMENT_ITEMS_MENU_ID, type ListParams } from './endpoints';
@@ -10,8 +10,8 @@ const mine: ListParams = { page: 0, pageSize: 1, sorting: [], filters: filtersFo
 const pending: ListParams = { ...mine, filters: [...filtersForView('mine').filter(f => f.id !== 'status'), { id: 'status', op: 'in', value: ['done'] }] };
 
 export default function HomeAssignments() {
-  const m = useMessages(IMPROVEMENT_ITEMS_MESSAGES);
-  const c = useCopy(), { canOpen, linkTo } = usePlatform();
+  const m = useMessages(START_MESSAGES);
+  const c = useStartCopy(), { canOpen, linkTo } = usePlatform();
   const titleId = useId();
   const allowed = canOpen(IMPROVEMENT_ITEMS_MENU_ID);
   const assigned = useMenuQuery(itemsEndpoint, mine, allowed);

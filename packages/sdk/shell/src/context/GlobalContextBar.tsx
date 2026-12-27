@@ -18,7 +18,7 @@ import { CONDITION_CHIP } from './contextChip';
 import { CONTEXT_KEYS, contextBarVisible } from './contextBarVisible';
 import { ConditionPresetSelector } from './ConditionPresetSelector';
 import { useCustomGroupOptions } from './customGroupOptions';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 const EMPTY_GROUP_IDS: readonly string[] = [];
 
@@ -49,7 +49,7 @@ function LiveContextBar({ label, whenEmpty, line }: {
 }) {
   const { route, global, setGlobal, resetContext, revision } = useHostPlatformSelector(({ route, global, setGlobal, resetContext, revision }) => ({ route, global, setGlobal, resetContext, revision }), 'shallow');
   const { t, lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const axes = useEquipmentAxes();
   const basisText = global.membershipBasis === 'asOf' ? ` · ${t('membershipAsOf')}` : '';
   const preset = useConditionPreset();
@@ -128,7 +128,7 @@ function LiveContextLine({ chips, controls, pinnedTarget, reset, recoveryKey }: 
   recoveryKey?: 'target' | 'time';
 }) {
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const handle = useRef<HTMLButtonElement>(null);
   const actions = useRef<HTMLButtonElement>(null);
   const editorControls = useRef<HTMLDivElement>(null);
@@ -203,7 +203,7 @@ function CapTag({ cap }: { cap: Capability }) {
 /** Preserved context the current page does not edit: never silently dropped (§6); removable explicitly. */
 function CarriedChip({ k, cap, value, onRemove }: { k: ContextKey; cap: Capability; value: string; onRemove: () => void }) {
   const { tx, t, lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const global = useHostPlatformSelector(platform => platform.global);
   const fullValue = k === 'time' ? (global.from ? formatPeriod(global.from, global.to, lang) : t('selectPeriod')) : value;
   return <span role={k === 'time' ? 'group' : undefined} aria-label={k === 'time' ? `${tx(CONTEXT_LABELS[k])}: ${fullValue}${capStatus(cap, t)}` : undefined} className={cn('inline-flex h-8 max-w-full min-w-0 items-center gap-1.5 rounded-md border pl-2.5 pr-1 whitespace-nowrap text-xs',
@@ -244,7 +244,7 @@ function CustomRange({ onDone }: { onDone(): void }) {
   const { global, setGlobal, paneId, url } = useHostPlatformSelector(({ global, setGlobal, paneId, url }) => ({ global, setGlobal, paneId, url }), 'shallow');
   const source = JSON.stringify([useSessionKey(), paneId, global.scopeId, url]);
   const { t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const [edit, setEdit] = useContextEditorState<{ source: string; dates: PeriodDates } | null>('periodDates', null);
   const activeEdit = edit?.source === source ? edit : null;

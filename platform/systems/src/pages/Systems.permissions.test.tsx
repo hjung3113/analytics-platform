@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { stubCompactTableGeometry } from '@ap/components/testing';
 import { memoryStorage } from '@ap/kernel/testing';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { featureQueryClient } from '@ap/feature-bridge';
@@ -8,7 +9,9 @@ const P = '00000000-0000-4000-8000-000000000001';
 const A = '00000000-0000-4000-8000-000000000002';
 const json = (data: unknown) => new Response(JSON.stringify(data), { headers: { 'content-type': 'application/json' } });
 beforeAll(warmPages, 60_000);
+let restoreGeometry: () => void;
 beforeEach(() => {
+  restoreGeometry = stubCompactTableGeometry(1000);
   vi.stubGlobal('localStorage', memoryStorage());
   setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
@@ -20,11 +23,13 @@ beforeEach(() => {
     return json({ items: [{ id: P, slug: 'platform', name: '플랫폼', external_key: 'platform', archived_at: null, voc_create_mode: 'open' }, { id: A, slug: 'production', name: '생산 분석', external_key: 'space:operations', archived_at: null, voc_create_mode: 'restricted' }], total: 2 });
   }));
 });
-afterEach(() => { cleanup(); featureQueryClient.clear(); setFeatureApi(null); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); restoreGeometry(); featureQueryClient.clear(); setFeatureApi(null); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+/** The table row of a system, once its settings are read. */
+const rowOf = async (name: string) => (await screen.findByRole(name === '플랫폼' ? 'button' : 'checkbox', { name: name === '플랫폼' ? '플랫폼 선택 잠김' : `선택 ${name}` }, { timeout: 20_000 })).closest<HTMLElement>('[data-row-id]')!;
 describe('production systems permission shell', () => {
   it('opens the actual shell drawer with Enter and restores row focus on Escape', async () => {
     mountAt('/operations/systems');
-    const row = await screen.findByRole('row', { name: '생산 분석 VOC 등록 설정 행' }, { timeout: 20_000 });
+    const row = await rowOf('생산 분석');
     await screen.findByText('지정 0명');
     row.focus(); fireEvent.keyDown(row, { key: 'Enter' });
     const dialog = await screen.findByRole('dialog');
@@ -38,8 +43,8 @@ describe('production systems permission shell', () => {
   }, 30_000);
   it('returns focus to the current row after switching an open drawer', async () => {
     mountAt('/operations/systems');
-    const first = await screen.findByRole('row', { name: '생산 분석 VOC 등록 설정 행' }, { timeout: 20_000 });
-    const second = screen.getByRole('row', { name: '플랫폼 VOC 등록 설정 행' });
+    const first = await rowOf('생산 분석');
+    const second = await rowOf('플랫폼');
     first.focus(); fireEvent.keyDown(first, { key: 'Enter' });
     await screen.findByRole('dialog');
     second.focus(); fireEvent.keyDown(second, { key: 'Enter' });
@@ -48,7 +53,7 @@ describe('production systems permission shell', () => {
   }, 30_000);
   it('opens the locked platform settings by clicking its row', async () => {
     mountAt('/operations/systems');
-    const row = await screen.findByRole('row', { name: '플랫폼 VOC 등록 설정 행' }, { timeout: 20_000 });
+    const row = await rowOf('플랫폼');
     fireEvent.click(within(row).getByText('플랫폼'));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('radio', { name: '지정한 사람만' }).hasAttribute('disabled')).toBe(true);

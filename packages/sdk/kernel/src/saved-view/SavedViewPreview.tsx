@@ -107,7 +107,7 @@ function PreviewScreen({ view, href, readOnly = false, children }: SavedViewPrev
     patchPreferences: refuseWrite, importPreferences: refuseWrite,
   } : adapter, [adapter, readOnly]);
   const readOnlyPreferences = useMemo(() => preferences && {
-    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, tableKey: preferences.tableKey,
+    state: preferences.state, subscribe: preferences.subscribe, get: preferences.get, confirmed: preferences.confirmed, tableKey: preferences.tableKey,
     set: ignore, remove: ignore, setTable: ignore, start: ignore, stop: ignore, retry: ignore,
   }, [preferences]);
   const preview = useMemo(() => ({

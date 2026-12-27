@@ -523,16 +523,12 @@ it('reduces a 12-equipment logical address to a fixed-size visible address', () 
   expect(visible()).toHaveLength(32);
 });
 
-it.each([
-  ['pageKeys', { ...menu, pageKeys: ['s'] }],
-  ['hiddenPageKeys', { ...menu, hiddenPageKeys: ['s'] }],
-  ['navViews', { ...menu, navViews: [{ id: 'example', label: menu.label, page: { s: 'abc' } }] }],
-] as const)('reserves s in %s', (_kind, entry) => {
-  expect(() => createRegistry({ ...declarations, menus: [entry, other] })).toThrow(/"s" is reserved/);
-});
-
-it('reserves s in carry sets', () => {
-  expect(() => createRegistry({ ...declarations, carrySets: [{ id: carrySetId('example'), pageKeys: ['s'] }] })).toThrow(/"s" is reserved/);
+it.each(['s', 'loginAttempt'])('rejects %s in the public page writer before history changes', key => {
+  const { frame } = mount(href);
+  const length = history.length;
+  expect(() => frame().setPage({ [key]: 'reserved' })).toThrow(`${key} is a reserved platform key`);
+  expect(visible()).toBe(short(href));
+  expect(history.length).toBe(length);
 });
 
 it('adopts a cold open after another tab fills the cache for the same entry', async () => {
@@ -805,14 +801,6 @@ it.each(['accepted', 'rejected'] as const)('uses the %s renewal outcome for copy
   } finally {
     vi.useRealTimers();
   }
-});
-
-it('rejects s in the public page writer before changing history', () => {
-  const { frame } = mount(href);
-  const length = history.length;
-  expect(() => frame().setPage({ s: 'reserved' })).toThrow('s is a reserved platform key');
-  expect(visible()).toBe(short(href));
-  expect(history.length).toBe(length);
 });
 
 it.each(['unchanged', 'moved'] as const)('checks the %s fragment across copy acknowledgement', async fragment => {

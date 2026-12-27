@@ -14,6 +14,7 @@ import { IssueComposer, type IssueCitations, type IssueComments } from './IssueC
 import { IssueOccurrences } from './IssueOccurrences';
 import { IssueStateControl } from './IssueState';
 import { roundLabel } from './issueDisplay';
+import { readRefused } from '../readRefused';
 import type { IssueApi } from './issueApi';
 
 type IssueDetailParts = Parameters<NonNullable<Presentation['issueDetail']>>[0];
@@ -21,6 +22,8 @@ type Props = IssueDetailParts & {
   api: IssueApi; actorId: string; canContribute: boolean; comments: IssueComments; epoch: number;
   /** The Round host retains citations, and whether their files are withdrawn, with the comment body while this drawer is closed. */
   citations?: IssueCitations;
+  /** The issue itself was refused or is gone, so its host drops the unsent comment. */
+  onRefused?(): void;
   /** `validationIssueChangeState`, given only to a holder of `lifecycle:issue-triage`; absent, the state is read-only. */
   triage?: Action | undefined;
 };
@@ -41,7 +44,7 @@ function IssueDetailLoading({ loading }: { loading: boolean }) {
   return null;
 }
 
-function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, epoch, triage, source, hostRoundId, linkedRequest, returnFocusRef, onClose }: Props) {
+function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribute, comments, citations, onRefused, epoch, triage, source, hostRoundId, linkedRequest, returnFocusRef, onClose }: Props) {
   const { lang, t, tx } = useI18n();
   const { can, linkTo, pageParam, route } = usePlatform();
   const params = { issueId };
@@ -66,6 +69,8 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
   });
   const subject = evaluateSubject(identity, exactIssue, requireRight(!pages.blocked));
   const readable = subject.value;
+  const refused = hasReadAnswer(requestProof) && (readRefused(detail, isReadLost(exactIssue)) || !!pages.blocked);
+  useLayoutEffect(() => { if (refused) onRefused?.(); }, [refused, onRefused]);
   const { send: sendState } = useSubject(evaluateSubject(identity, exactIssue, requireRight(!pages.blocked && !!triage)));
   const parentReading = useRef(true);
   useLayoutEffect(() => { parentReading.current = outerReading; }, [outerReading]);

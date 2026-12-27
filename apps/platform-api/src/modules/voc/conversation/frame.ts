@@ -38,19 +38,33 @@ export async function lockVocForConversationCommand(
   return row;
 }
 
-export function runConversationCommand<TBody>(args: {
+// 128 KiB stored-response bound for the three VOC conversation commands: the
+// stored payload is the single entry receipt (without `voc`), and one large
+// rich-content entry can exceed the 16 KiB default. Matches platform-notices/service.ts.
+export const CONVERSATION_REPLAY_MAX_BYTES = 128 * 1024;
+
+export function runConversationCommand<TBody, TStored = TBody>(args: {
   db: Db;
   idempotencyService: Pick<IdempotencyService, 'lookup' | 'record'>;
   actorId: string;
   idempotencyKey: string;
   requestHash: string;
   recoveryWorkspaceId?: string;
+  toStoredBody?: (body: TBody) => TStored;
+  onReplay: (
+    tx: Tx,
+    stored: { status: number; body: TStored },
+  ) => Promise<TBody>;
   work: (tx: Tx) => Promise<TBody>;
 }): Promise<{ status: number; body: TBody }> {
-  return runIdempotentCommand({ ...args, status: 201 });
+  return runIdempotentCommand({
+    ...args,
+    status: 201,
+    responseBodyMaxBytes: CONVERSATION_REPLAY_MAX_BYTES,
+  });
 }
 
-// ── Permission helper (reused from service.ts pattern) ────────────────────────
+// ── Permission helpers (shared by first run and idempotent replay) ────────────
 
 /**
  * Re-evaluates voc.triage capability for the actor on the given MS inside `tx`.
@@ -68,6 +82,37 @@ export async function checkTriageCapability(
     { workspace_id: actor.workspace_id, managed_system_id: managedSystemId },
     { tx },
   );
+}
+
+/**
+ * Enforces voc.triage write access (admin or MS-scoped developer grant).
+ * Shared by the first run and `onReplay` of public update and internal comment.
+ */
+export async function assertTriageWriteAccess(
+  checkService: CheckService,
+  tx: Tx,
+  actor: ConversationActor,
+  managedSystemId: string,
+): Promise<void> {
+  const decision = await checkTriageCapability(checkService, tx, actor, managedSystemId);
+  if (decision.allow !== true) {
+    throw mapTriageDenyToHttpError(decision.reason, actor.role_level, managedSystemId);
+  }
+}
+
+/**
+ * Enforces reporter-only write access.
+ * Shared by the first run and `onReplay` of reporter reply.
+ */
+export function assertReporterWriteAccess(
+  actor: ConversationActor,
+  reporterId: string,
+): void {
+  if (actor.actor_id !== reporterId) {
+    throw new HttpError('permission.denied', 'only the reporter may post a reporter reply', {
+      reason: 'not_reporter',
+    });
+  }
 }
 
 /**

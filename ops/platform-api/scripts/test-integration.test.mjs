@@ -7,7 +7,7 @@
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -329,6 +329,148 @@ ${grant(THROWAWAY)}`,
     assert.ok(run.stderr.includes(`does not set ${missing}`));
   }
   console.log('ok - integration requires each of the three DB environment inputs');
+  // #4771: the file `verify-db.sh create` writes goes through the wrapper and its guard, and hands the run the admin URL
+  // of the same server on another database. The ordinary .env cannot supply that URL. psql and pnpm are stubs that log
+  // their arguments and the libpq variables they see; psql lists ISSUE_DATABASES, or ISSUE_CLONES when asked for the
+  // databases with the setting only `freshClone` makes.
+  const issueRoot = join(dir, 'issue-root');
+  const issueBin = join(dir, 'issue-bin');
+  for (const path of [
+    join(issueRoot, 'ops/platform-api'),
+    join(issueRoot, 'apps/platform-api/migrations/meta'),
+    issueBin,
+  ]) {
+    mkdirSync(path, { recursive: true });
+  }
+  writeFileSync(
+    join(issueRoot, 'ops/platform-api/.env'),
+    `WORKSPACE_ID=test\nexport CI_PG_ADMIN_URL=postgres://u:${PASSWORD}@db.invalid:5432/postgres\nPGHOSTADDR=192.0.2.1\nexport PGSERVICE=other\n`,
+  );
+  writeFileSync(
+    join(issueRoot, 'apps/platform-api/migrations/meta/_journal.json'),
+    '{"entries":[]}',
+  );
+  const issueLog = join(dir, 'issue-calls.log');
+  const logCall = `const [tool, ...args] = [process.argv[1].split('/').pop(), ...process.argv.slice(2)];
+const libpq = Object.keys(process.env).filter((key) => key.startsWith('PG') && key !== 'PGPASSWORD');
+require('node:fs').appendFileSync(${JSON.stringify(issueLog)}, JSON.stringify({ tool, args, libpq }) + '\\n');
+`;
+  writeFileSync(
+    join(issueBin, 'psql'),
+    `#!/usr/bin/env node
+${logCall}const list = args.find((arg) => arg.startsWith('SELECT datname FROM pg_database'));
+if (list) console.log(process.env[list.includes('synchronous_commit=off') ? 'ISSUE_CLONES' : 'ISSUE_DATABASES'] ?? '');
+`,
+  );
+  writeFileSync(
+    join(issueBin, 'pnpm'),
+    `#!/usr/bin/env node
+${logCall}if (args[0] === 'exec') process.stdout.write(JSON.stringify([process.env.DATABASE_URL, process.env.CI_PG_ADMIN_URL]));
+`,
+  );
+  for (const bin of ['psql', 'pnpm']) chmodSync(join(issueBin, bin), 0o755);
+  const issueCaller = {
+    ...clean,
+    PATH: `${issueBin}:${process.env.PATH}`,
+    NODE_ENV: 'test',
+    WAVE_STATE: join(dir, 'issue-state'),
+    VERIFY_DB_ROOT: issueRoot,
+    CI_PG_ADMIN_URL: '',
+  };
+  const verifyDb = fileURLToPath(new URL('../conductor/scripts/verify-db.sh', import.meta.url));
+  /** Runs verify-db.sh and returns the result with the psql and pnpm calls it made. */
+  const runVerifyDb = (args, extraEnv = {}) => {
+    writeFileSync(issueLog, '');
+    const result = spawnSync('bash', [verifyDb, ...args], {
+      env: { ...issueCaller, ...extraEnv },
+      encoding: 'utf8',
+    });
+    const calls = readFileSync(issueLog, 'utf8').split('\n').filter(Boolean).map(JSON.parse);
+    return { ...result, calls };
+  };
+  const created = runVerifyDb(['create', '4771'], {
+    PGHOSTADDR: '192.0.2.1',
+    PGSERVICE: 'other',
+    PGOPTIONS: '-c search_path=other',
+  });
+  assert.equal(created.status, 0, `${created.stdout}${created.stderr}`);
+  const issueEnvFile = join(issueCaller.WAVE_STATE, 'env.verify.4771');
+  assert.equal(
+    readFileSync(issueEnvFile, 'utf8').match(/CI_PG_ADMIN_URL=/g)?.length,
+    1,
+    'one admin URL: the generated one',
+  );
+  const issueRun = spawnSync('bash', [SCRIPT], {
+    env: { ...issueCaller, PLATFORM_API_ENV_FILE: issueEnvFile },
+    encoding: 'utf8',
+  });
+  assert.equal(issueRun.status, 0, issueRun.stderr);
+  assert.deepEqual(JSON.parse(issueRun.stdout), [
+    'postgres://platform_app:platform_app@localhost:5439/platform_4771',
+    'postgres://postgres:postgres@localhost:5439/postgres',
+  ]);
+  process.stdout.write(
+    'ok - the issue DB env file supplies its own CI_PG_ADMIN_URL to the integration run\n',
+  );
+  // Neither the caller's shell nor the ordinary .env can point psql or the migration at another server.
+  assert.deepEqual(
+    [...new Set(created.calls.map(({ tool }) => tool))].sort(),
+    ['pnpm', 'psql'],
+    'both clients ran',
+  );
+  for (const { tool, args, libpq } of created.calls) {
+    assert.deepEqual(libpq, [], `${tool} ${args.join(' ')} sees libpq variables`);
+  }
+  assert.doesNotMatch(readFileSync(issueEnvFile, 'utf8'), /^(export )?PG/m);
+  process.stdout.write('ok - verify-db.sh create runs without libpq variables\n');
+  // `create` refuses a name whose clones could not be made, or that a cleanup would take for a clone; `drop` still
+  // takes both, for databases made before the check.
+  const atLimit = 'a'.repeat(35 - 'platform_'.length);
+  assert.equal(runVerifyDb(['create', atLimit]).status, 0, 'a name of 35 characters is accepted');
+  for (const [name, expected] of [
+    [`${atLimit}a`, /35 characters or fewer/],
+    ['12_c0a1b2c3d_1', /_c<8 hex>_<number>/],
+    ['c0a1b2c3d_1', /_c<8 hex>_<number>/],
+  ]) {
+    const refused = runVerifyDb(['create', name]);
+    assert.equal(refused.status, 2, `create ${name}: exit`);
+    assert.match(refused.stderr, expected);
+    assert.deepEqual(refused.calls, [], `create ${name}: no database client ran`);
+    assert.equal(runVerifyDb(['drop', name]).status, 0, `drop ${name}: exit`);
+  }
+  process.stdout.write('ok - verify-db.sh create refuses names that clones cannot share\n');
+  // `drop` takes the target and the clones a killed run of it left, and no other database.
+  const own = ['platform_12', 'platform_12_c0a1b2c3d_1', 'platform_12_c0a1b2c3d_10'];
+  // An issue database named like a clone, from before `create` refused such names.
+  const legacy = 'platform_12_cfeedbeef_9';
+  const otherClones = [
+    `${legacy}_c00abcdef_1`,
+    'platform_12_c0a1b2c3d_2_cdeadbeef_1',
+    'platform_1_c0a1b2c3d_1',
+    'platform_123_c0a1b2c3d_1',
+    'platform_12-b_c0a1b2c3d_1',
+    'platform_12_c0a1b2c3d_1_b',
+    'platform_12_c0a1b2c_1',
+    'platformx12_c0a1b2c3d_1',
+  ];
+  const clones = [...otherClones, ...own.slice(1)];
+  const dropped = runVerifyDb(['drop', '12'], {
+    ISSUE_CLONES: clones.join('\n'),
+    ISSUE_DATABASES: [
+      'postgres',
+      'platform',
+      'platform_12',
+      'platform_123',
+      legacy,
+      ...clones,
+    ].join('\n'),
+  });
+  assert.equal(dropped.status, 0, `${dropped.stdout}${dropped.stderr}`);
+  const statements = dropped.calls.flatMap(({ args }) => args).join('\n');
+  const named = (pattern) => [...statements.matchAll(pattern)].map(([, name]) => name).sort();
+  assert.deepEqual(named(/DROP DATABASE IF EXISTS "([^"]+)"/g), own);
+  assert.deepEqual(named(/pg_terminate_backend.* datname='([^']+)'/g), own);
+  process.stdout.write('ok - verify-db.sh drop takes the clones of its own target only\n');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

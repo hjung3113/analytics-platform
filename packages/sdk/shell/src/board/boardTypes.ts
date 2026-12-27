@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import type { PaneScreen } from '@ap/kernel/host';
+import { readPaneScreen, type PaneScreen } from '@ap/kernel/host';
 
 /** `rows x columns`; panes are numbered row by row, so `1x2` is two side by side and `2x1` two stacked. */
 export type BoardLayout = '1x1' | '1x2' | '2x1' | '2x2';
@@ -89,10 +89,8 @@ export function parseGridMemory(value: unknown): GridMemory | undefined {
 
 export function parsePane(value: unknown): PaneScreen | null | undefined {
   if (value === null) return null;
-  if (!isRecord(value) || typeof value.menuId !== 'string' || typeof value.query !== 'string' || !isRecord(value.params)) return undefined;
-  if (value.query !== '' && !value.query.startsWith('?')) return undefined;
-  const entries = Object.entries(value.params);
-  if (!entries.every((entry): entry is [string, string] => typeof entry[1] === 'string')) return undefined;
+  const screen = readPaneScreen(value);
+  if (!screen) return undefined;
   // fromEntries defines own keys (#3510): assigning a stored param named `__proto__` would hit the inherited setter.
-  return { menuId: value.menuId, params: Object.fromEntries(entries), query: value.query };
+  return { menuId: screen.menuId, params: Object.fromEntries(Object.entries(screen.params)), query: screen.query };
 }

@@ -201,6 +201,7 @@ const makeFakeBrowser = () => {
   };
 
   return {
+    version: () => '161.0.0.0',
     async newContext() {
       const ctxListeners = [];
       reqListeners = ctxListeners;

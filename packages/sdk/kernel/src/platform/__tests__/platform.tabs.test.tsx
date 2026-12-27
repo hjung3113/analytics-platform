@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressStateId, groupId, spaceId } from '@ap/contracts';
-import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useSessionDraft, useUnsavedGuard } from '../../index';
+import { I18nProvider, PlatformProvider, createBrowserLocation, createRegistry, useSessionDraft, useTabWork, useUnsavedGuard } from '../../index';
 import { useHostPlatform, useLeaveRequest, useMainTab, useScreenIdentity, type LeaveRequest } from '../../host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '../../testing';
 import { originPosition } from '../return-origin';
@@ -36,10 +36,13 @@ let setDirty: (dirty: boolean) => void = () => {};
 let identity = '';
 let kept = '';
 let setKept: (value: string) => void = () => {};
+let keepWork: ((value: string, unsaved: boolean) => boolean) | null = null;
 function Probe() {
   const [dirty, set] = useState(false);
   setDirty = set;
   useUnsavedGuard(dirty, { onRequest: asked });
+  const work = useTabWork<string>();
+  keepWork = work ? (value, unsaved) => work.keep(value, unsaved) : null;
   platform = useHostPlatform();
   leave = useLeaveRequest();
   identity = useScreenIdentity();
@@ -633,5 +636,37 @@ describe('the main screen tab in the address (#4523)', () => {
     expect([stamp(), tabs.screenKey]).toEqual([theirs, '']);
     act(() => { platform.setPage({ q: 'x' }, { replace: true }); });
     expect(stamp()).toMatchObject({ owner: owner('other'), side: [] });
+  });
+
+  it.each(['open', 'closed'] as const)('keeps %s hidden tab work guarded when a confirmed destination is refused by run', state => {
+    mount('/mars/editor?v=1');
+    act(() => { tabs.holdTabs(['a', 'b'], []); keepWork?.('chart', true); });
+    act(() => { platform.navigate('/board'); });
+    if (state === 'closed') act(() => { tabs.holdTabs(['b'], ['a']); });
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    expect(unload()).toBe(state === 'open');
+    act(() => { platform.navigate('/mars/other', { run: () => false }); });
+    expect(leave).not.toBeNull();
+    act(() => leave!.confirm());
+    expect([here(), unload()]).toEqual(['/board', state === 'open']);
+    // Next move to a losing destination must ask again.
+    act(() => { platform.navigate('/mars/other'); });
+    expect(leave).not.toBeNull();
+    expect(here()).toBe('/board');
+  });
+
+  it('keeps hidden tab work guarded when a confirmed destination is overtaken by another write', () => {
+    mount('/mars/editor?v=1');
+    act(() => { tabs.holdTabs(['a', 'b'], []); keepWork?.('chart', true); });
+    act(() => { platform.navigate('/board'); });
+    const unload = () => { const e = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(e); return e.defaultPrevented; };
+    act(() => {
+      platform.navigate('/mars/other', { run: () => { platform.navigate('/board?x=1'); return true; } });
+    });
+    expect(leave).not.toBeNull();
+    act(() => leave!.confirm());
+    expect([here(), unload()]).toEqual(['/board?x=1', true]);
+    act(() => { platform.navigate('/mars/other'); });
+    expect(leave).not.toBeNull();
   });
 });

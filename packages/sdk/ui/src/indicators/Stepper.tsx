@@ -25,7 +25,7 @@ export function Stepper({ steps, current, completed = [], 'aria-label': label, c
         const circleTone = active
           ? 'border-accent-primary text-accent-primary'
           : done
-            ? 'border-accent-primary-soft bg-accent-primary-soft text-accent-primary'
+            ? 'border-accent-primary-soft bg-accent-primary-soft text-accent-primary-label'
             : 'border-border-control text-text-muted';
         return (
           <li key={`${typeof id}:${id}`} aria-current={active ? 'step' : undefined} className="flex flex-1 items-center gap-2 text-xs">

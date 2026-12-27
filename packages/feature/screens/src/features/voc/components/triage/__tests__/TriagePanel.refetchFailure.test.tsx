@@ -237,6 +237,14 @@ describe('TriagePanel — refetch-failure path (REV-4 반복 VOC Y)', () => {
             ...MOCK_VOC,
             triage_state: 'triaged',
             updated_at: REFETCHED_UPDATED_AT,
+            description_rich_content: null,
+            next_actions: [],
+            next_reporter_states: { allowed: [], forbidden: {} },
+            linked_execution: { findingRef: null, taskRef: null },
+            conversation_timeline: [],
+            conversation_page: { has_more: false },
+            permission_decisions: {},
+            attachments: [],
           });
         }
         return jsonResponse({ actors: [] });
@@ -308,6 +316,14 @@ describe('TriagePanel — refetch-failure path (REV-4 반복 VOC Y)', () => {
             ...MOCK_VOC,
             triage_state: 'triaged',
             updated_at: REFETCHED_UPDATED_AT,
+            description_rich_content: null,
+            next_actions: [],
+            next_reporter_states: { allowed: [], forbidden: {} },
+            linked_execution: { findingRef: null, taskRef: null },
+            conversation_timeline: [],
+            conversation_page: { has_more: false },
+            permission_decisions: {},
+            attachments: [],
           });
         }
         return jsonResponse({ actors: [] });

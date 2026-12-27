@@ -46,8 +46,14 @@ export const ADMIN_PERMISSIONS_COPY = {
     inactive: '현재 활성 상태인 권한이 아닙니다.',
     success: (count: number) => `권한 ${count}개를 회수했습니다.`,
     interrupted: {
-      ko: (succeeded: number, failed: number) => `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패`,
-      en: (succeeded: number, failed: number) => `Permission revocation · ${succeeded} succeeded · ${failed} failed`,
+      ko: (succeeded: number, failed: number, unknown = 0) =>
+        unknown > 0
+          ? `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패 · ${unknown}개 미확정`
+          : `권한 회수 · ${succeeded}개 완료 · ${failed}개 실패`,
+      en: (succeeded: number, failed: number, unknown = 0) =>
+        unknown > 0
+          ? `Permission revocation · ${succeeded} succeeded · ${failed} failed · ${unknown} unconfirmed`
+          : `Permission revocation · ${succeeded} succeeded · ${failed} failed`,
     },
   },
   revokeConfirmTitle: '권한 취소 확인',
@@ -206,6 +212,11 @@ export const BATCH_REVOKE_ACTION_COPY = {
   ko: ADMIN_PERMISSIONS_COPY.batchRevoke.action,
   en: (count: number) => count === 1 ? 'Revoke 1 grant' : `Revoke ${count} grants`,
 };
+
+export const BATCH_WRITE_UNCONFIRMED_COPY = {
+  ko: '저장됐는지 확인하지 못했습니다. 결과를 확인해 주세요.',
+  en: 'We could not confirm whether this was saved. Check the result.',
+} as const;
 
 export const PERMISSION_REVIEW_TEXT = {
   title: { ko: '권한 요청 검토', en: 'Permission request review' },

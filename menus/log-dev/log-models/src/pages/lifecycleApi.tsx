@@ -1,6 +1,6 @@
 import { OutcomeView, useOutcomeLabel } from '@ap/components';
 import { useActorLabels, useI18n, useMenuAction, useMenuQuery, usePeopleNames, usePlatform, useProtectedRead, useScreenReadRetry } from '@ap/kernel';
-import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
+import { defineEndpoint, isAnswered, isLostRead, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type Params, type ProtectedLifecycleApi, type ReadState, type SharedLifecycleRead } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { actionNamed, endpointNamed, endpoints, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint } from '../endpoints';
 import { lifecycleMessages } from '../messages';
@@ -74,8 +74,7 @@ function useLifecycleRead<T>(
   if (response) {
     if (response.outcome === 'ok') outcome = 'answered';
     else if (response.outcome === 'empty') outcome = 'empty';
-    else if (response.outcome === 'forbidden' || response.message === 'http_404' || response.message === 'not_found'
-      || response.outcome === 'too_large' || response.recovery?.retryable === false) outcome = 'lost';
+    else if (isLostRead(response) || response.message === 'http_404' || response.message === 'not_found') outcome = 'lost';
     else outcome = 'blocked';
   } else if (cancelled) {
     outcome = 'blocked';

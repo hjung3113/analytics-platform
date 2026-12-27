@@ -330,7 +330,7 @@ it('uses the empty category label in table and CSV based on displayed series onl
     fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
     return vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2].at(-1);
   };
-  expect(cells()).toEqual(['EQ2 · PM1', '—', '4']);
+  expect(cells()).toEqual(['EQ2 · PM1', '미측정', '4']);
   expect(exportRow()).toEqual(['EQ2 · PM1', '', 4]);
 
   view.update({ series: [itemAt(series, 0), { ...itemAt(series, 1), points: itemAt(series, 1).points.slice(0, -1) }] });
@@ -344,7 +344,7 @@ it('uses the empty category label in table and CSV based on displayed series onl
   expect(exportRow()).toEqual(['EQ2 · PM1', emptyCategoryLabel]);
 
   view.update({ visibleSeriesIds: ['a'], orientation: 'vertical' });
-  expect(cells()).toEqual(['EQ2 · PM1', '—']);
+  expect(cells()).toEqual(['EQ2 · PM1', '미측정']);
   expect(exportRow()).toEqual(['EQ2 · PM1', '']);
 });
 
@@ -442,7 +442,7 @@ it('replaces the plot and hidden-row notice while retaining rows in the keyboard
   expect.soft(screen.queryByText(/값 없는 줄/)).toBeNull();
   expect.soft(screen.queryByRole('img')).toBeNull();
   const table = await showTable();
-  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '—', '—', 'PM2', '—', '—']);
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '미측정', '미측정', 'PM2', '미측정', '데이터 없음']);
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
   expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', ''], ['PM2', '', '']]);
@@ -455,7 +455,7 @@ it('keeps declared row labels in the keyboard table and CSV while the empty stat
   expect.soft(screen.queryByRole('img')).toBeNull();
   const table = await showTable();
   expect(within(table).getByRole('columnheader', { name: 'Runs · Share' })).toBeVisible();
-  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '—', '—', 'PM1 unmeasured', 'PM2', '—', '—', 'PM2 unmeasured']);
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '미측정', '미측정', 'PM1 unmeasured', 'PM2', '미측정', '데이터 없음', 'PM2 unmeasured']);
   fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
   fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
   expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', '', 'PM1 unmeasured'], ['PM2', '', '', 'PM2 unmeasured']]);

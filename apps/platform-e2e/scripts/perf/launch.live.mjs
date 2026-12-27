@@ -63,17 +63,18 @@ const SOURCE_POSITIONS = 'V8.CollectSourcePositions';
 const FIRST = { id: 'open.fixture.first', nav: true, fresh: true, start: '/', first: { role: 'heading', level: 1 } };
 
 /**
- * One guarded browser and one mock site whose start module V8 parses again as soon as `Runtime` is enabled.
+ * One guarded browser and one mock site with a function V8 parses again as soon as `Runtime` is enabled.
  * `tap(command)` sees every command to the page: it may change it and returns the commands to send in its place.
  */
 async function withFixtureSite(run) {
   const root = mkdtempSync(join(tmpdir(), 'perf-raw-page-'));
   const functions = Array.from({ length: 4000 }, (_, i) => `function a${i}(x){return x+${i}}`).join('\n');
-  const calls = Array.from({ length: 4000 }, (_, i) => `a${i}(1)`).join(';');
+  const calls = Array.from({ length: 20_000 }, (_, i) => `a${i % 4000}(1)`).join(';');
   // A new module URL per load: V8 keeps the positions it collected for a script it has already compiled in this process.
   writeFileSync(join(root, 'index.html'), '<!doctype html><title>x</title><main><h1>x</h1></main><script>const s=document.createElement("script");s.type="module";s.src="/m.js?"+performance.timeOrigin;document.body.append(s)</script>');
-  // An error object is what makes V8 collect the positions of the whole module for the `Runtime` domain.
-  writeFileSync(join(root, 'm.js'), `${functions}\n${calls};\nfunction mk(){return new Error('x')};mk();`);
+  // An error object is what makes V8 collect source positions for the `Runtime` domain. Since Chromium 161 it parses only the
+  // function that creates the error again, not the whole module, so the bulk of the module sits in that function.
+  writeFileSync(join(root, 'm.js'), `${functions}\nfunction mk(){${calls};return new Error('x')};mk();`);
   const browser = await chromium.launch(guardedLaunchOptions(chromium));
   const control = { tap: command => [command] };
   const openSession = browser.newBrowserCDPSession.bind(browser);
@@ -112,7 +113,7 @@ for (const [kind, action] of [['first', FIRST], ['repeat', { ...FIRST, id: 'open
       assert.equal(measured.error, null);
       assert.ok(analyze(measured.recording, action).done > 0);
 
-      // The same page with the domain on: a second parse of the whole module, so the measured page must stay far below it.
+      // The same page with the domain on: a second parse of the large function, so the measured page must stay far below it.
       control.tap = command => (command.method === 'Page.enable' ? [{ id: 0, method: 'Runtime.enable', params: {} }, command] : [command]);
       const [measuredMs, enabledMs] = [sourcePositionMs(measured), sourcePositionMs(await record(action))];
       assert.ok(enabledMs > 1, `the fixture no longer shows an enabled Runtime domain (${enabledMs} ms)`);

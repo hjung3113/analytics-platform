@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react';
-import { Button } from '@ap/ui';
+import { Button, requestFormExit, type FormExitRef } from '@ap/ui';
 import { mintIdempotencyKey } from '../../lib/api/idempotency';
 import type { Comparison, DatasetDetail, Page, Run, RunItem, ReadState, ScreenProps, SuiteDetail, SuiteRow } from './contracts';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
@@ -11,7 +11,7 @@ import { useHostText, type HostText } from '../../lib/host/host-text';
 import type { QueueStatus } from '../log-lifecycle/contracts';
 import { unclaimedProfileText } from '../log-lifecycle/messages';
 
-type RunsProps = ScreenProps & { dataset: DatasetDetail; suiteRunId?: string; compare?: boolean; render?: (content: ReactNode, primaryAction?: ReactNode, readNotices?: ReactNode) => ReactNode };
+type RunsProps = ScreenProps & { dataset: DatasetDetail; suiteRunId?: string; leaveForm?: FormExitRef; compare?: boolean; render?: (content: ReactNode, primaryAction?: ReactNode, readNotices?: ReactNode) => ReactNode };
 function frame(props: RunsProps, content: ReactNode, action?: ReactNode, readNotices?: ReactNode) {
   return props.render ? props.render(content, action, readNotices) : <>{action}{content}</>;
 }
@@ -27,7 +27,12 @@ export function RunsPanel(props: RunsProps) {
   const firstSuiteId = suites.notice ? undefined : suites.data?.rows[0]?.id;
   const suiteId = props.suiteRunId ? pinned.data?.run.suiteId : selected || firstSuiteId;
   if (!suiteId) return frame(props, <ReadView query={suites}>{() => <p role="status" className="text-sm text-text-secondary">{tx(m.run.noSuite)}</p>}</ReadView>, undefined, suites.notice);
-  return <SuiteRuns key={suiteId} {...props} suiteId={suiteId} pinnedRun={props.suiteRunId ? pinned.data?.run : undefined} suites={suites} onSelect={id => { setSelected(id); props.runNavigation?.change({ suiteId: id, page: 0, suitePage }); if (props.suiteRunId) props.navigate(props.dataset.id); }} suitePager={suites.data && suites.data.total > 25 ? <Pager page={suitePage} total={suites.data.total} onChange={setSuitePage} /> : null} />;
+  function selectSuite(id: string) {
+    setSelected(id);
+    props.runNavigation?.change({ suiteId: id, page: 0, suitePage });
+    if (props.suiteRunId) props.navigate(props.dataset.id);
+  }
+  return <SuiteRuns key={suiteId} {...props} suiteId={suiteId} pinnedRun={props.suiteRunId ? pinned.data?.run : undefined} suites={suites} onSelect={id => requestFormExit(props.leaveForm, () => selectSuite(id))} suitePager={suites.data && suites.data.total > 25 ? <Pager page={suitePage} total={suites.data.total} onChange={setSuitePage} /> : null} />;
 }
 function SuiteRuns(props: RunsProps & { suiteId: string; pinnedRun?: Comparison['run'] | undefined; suites: ReadState<Page<SuiteRow>>; onSelect(id: string): void; suitePager: ReactNode }) {
   const [page, updatePage] = useState(props.runNavigation?.current.suiteId === props.suiteId ? props.runNavigation.current.page : 0);

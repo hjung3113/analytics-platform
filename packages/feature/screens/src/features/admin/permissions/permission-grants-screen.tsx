@@ -1,7 +1,7 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, Callout, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { Button, Callout, Card, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { createPortal } from 'react-dom';
@@ -51,7 +51,11 @@ export type PermissionGrantBatchParts = ReturnType<typeof useBatchRevokePermissi
   reasonMaxLength: number;
   rows: readonly { id: string; label: string; content: React.ReactNode }[];
   onSuccess(count: number): void;
-  onLeaveDuringWait(succeeded: number, failures: readonly { label: string; reason: string }[]): void;
+  onLeaveDuringWait(
+    succeeded: number,
+    failures: readonly { label: string; reason: string }[],
+    unknowns?: readonly { label: string; reason: string }[],
+  ): void;
   /** The screen-owned slot in the tab row. Occupy it only while selection controls are present. */
   toolbar?: { render(controls: React.ReactNode): React.ReactNode; setOccupied(occupied: boolean): void };
 };
@@ -322,11 +326,15 @@ export function PermissionGrantsScreen({
       setOccupied: setBatchToolbarOccupied,
     },
     onSuccess: count => { notify({ tone: 'success', message: batchCopy.success(count) }); },
-    onLeaveDuringWait: (succeeded, failures) => {
+    onLeaveDuringWait: (succeeded, failures, unknowns = []) => {
       queueMicrotask(() => {
         if (!canReadAdminLists(client)) return;
-        const description = failures.map(({ label, reason }) => `${label} · ${reason}`).join(' / ');
-        notify({ tone: failures.length ? 'warning' : 'success', message: batchCopy.interrupted(succeeded, failures.length), description });
+        const description = [...failures, ...unknowns].map(({ label, reason }) => `${label} · ${reason}`).join(' / ');
+        notify({
+          tone: failures.length > 0 || unknowns.length > 0 ? 'warning' : 'success',
+          message: batchCopy.interrupted(succeeded, failures.length, unknowns.length),
+          description,
+        });
       });
     },
   }) : null;
@@ -398,8 +406,16 @@ export function PermissionGrantsScreen({
               </Callout>
             </div>
           )}
-          <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
-          {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
+          <div className="p-4">
+            {/* Clip, not hidden: a hidden card scrolls by the 1px below when focus reaches the last row. */}
+            <Card className="overflow-clip">
+              <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={copy} />
+              {/* The last row's line falls on the card's own border. */}
+              <div className="-mb-px">
+                {batch == null ? rows.map(row => row.content) : <div ref={captureBatchFocusOnDetach}>{batch}</div>}
+              </div>
+            </Card>
+          </div>
         </section>
       }
       {...(renderDetail ? {} : { detailPanel: detail })}

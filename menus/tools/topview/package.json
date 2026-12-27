@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.10",
   "ap": {
-    "sdk": ">=0.68.0 <0.69.0"
+    "sdk": ">=0.69.0 <0.70.0"
   },
   "type": "module",
   "sideEffects": [
@@ -37,7 +37,7 @@
     "@eqv/replay": "workspace:*",
     "@eqv/ui": "workspace:*",
     "@eqv/views": "workspace:*",
-    "lucide-react": "^1.94.0"
+    "lucide-react": "^1.95.0"
   },
   "devDependencies": {
     "@ap/eslint-config": "workspace:*",
@@ -52,7 +52,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^5.9.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vitest": "^5.1.2"
   }
 }

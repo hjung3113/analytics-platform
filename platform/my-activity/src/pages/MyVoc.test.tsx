@@ -1,12 +1,13 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
-import type { Permission } from '@ap/contracts';
+import { groupId, type Permission } from '@ap/contracts';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
 import { featureQueryClient } from '@ap/feature-bridge';
-import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
-import { ID_A, ID_B, json, mountAt, stubFetch, switchableAdapter, type Call } from '../feature/test-support';
+import { createFeatureMenuHarness, LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
+import { UserRound } from 'lucide-react';
+import { ID_A, ID_B, json, mountAt, registry, stubFetch, switchableAdapter, type Call } from '../feature/test-support';
 
 const origin = () => window.location.origin;
 const session = (extra: Permission[] = []) => switchableAdapter('user-a', ['platform:view', 'voc:view', ...extra]);
@@ -512,6 +513,52 @@ describe('VOC through the feature bridge', () => {
     expect(new URL(href.searchParams.get('returnTo')!, origin()).pathname).toBe('/voc');
   });
 
+  it('#4694: the pane keeps its actions on the detail header line, and the full page has none', async () => {
+    vocFetch();
+    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    const line = screen.getByRole('list', { name: '진행 단계' }).parentElement!.parentElement!;
+    expect(within(line).getByRole('button', { name: '목록 보기' })).toBeTruthy();
+    expect(within(line).getByRole('link', { name: '업무 흐름에서 처리' })).toBeTruthy();
+    expect(within(line).getByRole('link', { name: '전체 화면' })).toBeTruthy();
+    cleanup();
+    mountAt(session(['features:access']).adapter, `/voc/${ID_B}?v=1`);
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    for (const name of ['업무 흐름에서 처리', '전체 화면']) expect(screen.queryByRole('link', { name })).toBeNull();
+    expect(screen.queryByRole('button', { name: '목록 보기' })).toBeNull();
+  });
+
+  it('#4694: an action focused while the detail loads keeps focus when the detail arrives', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vocFetch({ pub: async id => { await gate; return json(publicView(id, '차트가 안 열립니다')); } });
+    mountAt(session().adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
+    screen.getByRole('link', { name: '전체 화면' }).focus();
+    release();
+    await screen.findByText('공개 본문입니다.', {}, LAZY_MOUNT_WAIT);
+    expect(document.activeElement).toBe(screen.getByRole('link', { name: '전체 화면' }));
+  });
+
+  it.each([
+    ['not found', 404, 'not_found.record', 'VOC를 찾을 수 없습니다'],
+    ['failed', 500, 'internal.unexpected', '데이터를 불러오지 못했습니다.'],
+  ])('#4694: a VOC that is %s has no full page to open, and the way back to the list stays', async (_name, status, code, text) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    vocFetch({ pub: async () => { await gate; return json({ code, message: 'boom' }, status); } });
+    mountAt(session(['features:access']).adapter, `/voc?v=1&focus=${ID_B}`);
+    await screen.findByLabelText('VOC 상세 불러오는 중', {}, LAZY_MOUNT_WAIT);
+    screen.getByRole('link', { name: '전체 화면' }).focus();
+    release();
+    expect(await screen.findByText(text, {}, LAZY_MOUNT_WAIT)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: '전체 화면' })).toBeNull();
+    const pane = screen.getByRole('region', { name: 'VOC 상세' });
+    expect(within(pane).getByRole('button', { name: '목록 보기' })).toBeTruthy();
+    // The action that held focus has no successor here: the pane takes it.
+    expect(document.activeElement).toBe(pane);
+  });
+
   it('V7: the detail page offers the way back to the origin, and only that', async () => {
     vocFetch();
     mountAt(session().adapter, `/voc/${ID_A}?v=1&returnTo=${encodeURIComponent('/notifications?v=1')}`);
@@ -544,5 +591,68 @@ describe('VOC through the feature bridge', () => {
     expect(onSessionLost).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('list', { name: 'toasts' }).children).toHaveLength(0);
     expect(window.location.pathname).toBe('/voc');
+  });
+
+  it('#4801: asks before leaving unsent reply text in the reading pane and full page (another row, closing pane, full screen and back, reload)', async () => {
+    vocFetch();
+    const user = userEvent.setup();
+    const harness = createFeatureMenuHarness({
+      manifests: registry.menus.filter(m => m.id === 'filler'),
+      homeMenuId: 'filler',
+      group: { id: groupId('filler'), label: { ko: '채움', en: 'Filler' }, icon: UserRound },
+      permissions: ['platform:view', 'voc:view', 'features:access'],
+    });
+    harness.mountAt(`/voc?v=1&focus=${ID_A}`, { registry, leaveGuard: true });
+    const pane = await screen.findByRole('region', { name: 'VOC 상세' });
+    const composer = await waitForReplyEditor(pane);
+    const editor = within(composer).getByRole('textbox', { name: '신고자 답글 내용' }) as HTMLElement & {
+      editor?: { commands: { setContent: (v: string) => void }; getText: () => string };
+    };
+
+    // Clean: reload does not ask.
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+
+    // Type text into the TipTap editor.
+    act(() => { editor.editor!.commands.setContent('보내기 전 답글'); });
+    await waitFor(() => expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false));
+
+    // Another row asks; cancel keeps the reply and stays on ID_A.
+    await user.click(screen.getByText('차트가 안 열립니다'));
+    const rowDialog = await screen.findByRole('alertdialog');
+    await user.click(within(rowDialog).getByRole('button', { name: /머무르기|계속 작성|취소/ }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(search().get('focus')).toBe(ID_A);
+    expect(editor.editor?.getText()).toContain('보내기 전 답글');
+
+    // Closing the pane (목록 보기) asks.
+    await user.click(within(pane).getByRole('button', { name: '목록 보기' }));
+    const closeDialog = await screen.findByRole('alertdialog');
+    await user.click(within(closeDialog).getByRole('button', { name: /머무르기|계속 작성|취소/ }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(search().get('focus')).toBe(ID_A);
+
+    // Full screen link asks; confirming moves to /voc/:id.
+    await user.click(within(pane).getByRole('link', { name: '전체 화면' }));
+    const fullDialog = await screen.findByRole('alertdialog');
+    await user.click(within(fullDialog).getByRole('button', { name: /이동|버리기|나가기/ }));
+    await waitFor(() => expect(window.location.pathname).toBe(`/voc/${ID_A}`));
+
+    // Full page: type again, then ReturnLink asks and reload asks.
+    const fullComposer = await waitForReplyEditor(document.body);
+    const fullEditor = within(fullComposer).getByRole('textbox', { name: '신고자 답글 내용' }) as HTMLElement & {
+      editor?: { commands: { setContent: (v: string) => void }; getText: () => string };
+    };
+    act(() => { fullEditor.editor!.commands.setContent('전체 화면 답글'); });
+    await waitFor(() => expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false));
+
+    const more = screen.queryByRole('button', { name: '더보기' });
+    if (more) await user.click(more);
+    const backLink = screen.getAllByRole('link').find(link => new URL(link.getAttribute('href')!, origin()).pathname === '/voc');
+    expect(backLink).toBeTruthy();
+    await user.click(backLink!);
+    const backDialog = await screen.findByRole('alertdialog');
+    await user.click(within(backDialog).getByRole('button', { name: /머무르기|계속 작성|취소/ }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(window.location.pathname).toBe(`/voc/${ID_A}`);
   });
 });

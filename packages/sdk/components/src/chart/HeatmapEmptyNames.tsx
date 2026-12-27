@@ -38,7 +38,7 @@ export function HeatmapEmptyNames({ spec, rows, columnCount }: { spec: HeatmapSp
   const m = useMessages(COMPONENTS_MESSAGES);
   const columns = useNamesWithoutCell(spec.xLabels, rows, 'x');
   const rowNames = useNamesWithoutCell(spec.yLabels, rows, 'y');
-  const shared = { missing: m('chartHeatmapEmpty'), columnCount };
+  const shared = { missing: m('chartNoData'), columnCount };
   return <>
     {columns.length > 0 && <NameGroup axis="x" names={columns} heading={m('chartHeatmapEmptyColumns', { count: columns.length })} {...shared} />}
     {rowNames.length > 0 && <NameGroup axis="y" names={rowNames} heading={m('chartHeatmapEmptyRows', { count: rowNames.length })} {...shared} />}

@@ -45,7 +45,10 @@ it('pins the time stacked-bar option and rounded status outlines with shared typ
   // #4577 adds the full-date `axisPointer` label to the time axis; nothing else in the option moved.
   // #4604 draws a reference line at its exact value: `precision: -1` on the `markLine`. `fitText` marks the texts the SDK may fit, and nothing else moved.
   // #4605 keeps the name of the axis out of the room of the plot (`outerBoundsContain`) and lets the SDK fit it (`fitTitle`); nothing else moved.
-  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('a46e988e7f9fac61d957cfc11fe3166f4a092e268edc13e0898586ec1dba1538');
+  // #4778 names the status outlines (`name: 'statusOutline'`), by which the glyphs keep off them, and gives the backing its place in the group also where none is drawn; nothing else moved.
+  // #4560 C2+C3+G+B1 sets upright Frame column `barMaxWidth: 64`, `sdkMark: 'bar'`, and uses unified `resolveBarSlotRect` geometry.
+  // #4560 D3 drops the 1px status-coloured frame from `statusMarker` (keeps card-coloured backing and padding).
+  expect(createHash('sha256').update(JSON.stringify({ option, rendered })).digest('hex')).toBe('73055ccd412507ee4de16e2facae1817051fbb7eea25cb78f3736ca40ae57e2c');
 });
 
 it('adds a dashed emphasis around only the matching status bar', () => {
@@ -79,7 +82,7 @@ describe('effective status borders drawn by ECharts (#2326 C1)', () => {
     const input = baselineInput({ ...extra, categories, displayed, activeCategory: null, extremes: undefined, palette: resolveChartPalette(displayed), pointStatus: p => ({ tone: p.seriesId === 'a' ? 'warning' : 'danger', label: 'Status' }) });
     const option = buildChartOption(input) as { series: CustomSeriesOption[] };
     const captured = new Map<number, { shape: Rect; lineWidth: number }[][]>();
-    for (const [slot, s] of option.series.filter(s => s.type === 'custom' && s.z === 3).entries()) {
+    for (const [slot, s] of option.series.filter(s => s.type === 'custom' && String(s.id ?? '').startsWith('__statusBarBacking')).entries()) {
       const original = s.renderItem as Exclude<CustomSeriesOption['renderItem'], undefined | string>;
       s.renderItem = (params, api) => {
         const result = original(params, api) as { children: { shape: Rect; style: { fill: string; lineWidth: number } }[] };
@@ -163,8 +166,8 @@ it('draws every bar status ring in the inset layer, including a status that need
 describe('status rings stay inside thin cells (#2351)', () => {
   type Drawn = { shape: Rect; style: { lineWidth: number } };
   const drawn = (width: number, height: number) => (heatmapStatusOutlines([{ value: [0, 0, 25], status: { tone: 'danger', label: 'D' }, fill: token('chart-status-critical') }], [width, height], new Set()) as unknown as
-    { z: number; data: unknown[][]; renderItem: (params: unknown, api: unknown) => Drawn }[])
-    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0]?.[d], coord: () => [100, 50] }) }));
+    { z: number; data: { value: unknown[] }[]; renderItem: (params: unknown, api: unknown) => Drawn }[])
+    .map(s => ({ z: s.z, ...s.renderItem({}, { value: (d: number) => s.data[0]?.value[d], coord: () => [100, 50] }) }));
   it.each([[80, 40], [24, 15], [30, 8], [6, 6]])('a %ix%i cell keeps both rings inside the cell and at most a quarter of its short side', (width, height) => {
     const ring = statusRing(Math.min(width, height));
     expect(ring.border + ring.backing).toBeLessThanOrEqual(Math.min(width, height) / 4 + 1e-9);

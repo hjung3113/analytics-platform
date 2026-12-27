@@ -14,7 +14,9 @@ export type IntervalTableRow = { key: string; cells: ReactNode[]; selected?: boo
  * The `표로 보기` table of `LaneTimeline` and `OrderedIntervalTrack` (#2792): one row per interval, paged by
  * `INTERVAL_TABLE_PAGE_SIZE`. `rows(from, to)` builds only the shown page, so a large lane model stays lazy.
  */
-export function IntervalTable({ title, columns, count, rows, page, onPage, caption, describedBy }: {
+export function IntervalTable({ title, columns, count, rows, page, onPage, caption, describedBy, scrolled = false }: {
+  /** The box around the table scrolls it, both ways, under its header. */
+  scrolled?: boolean;
   title: ReactNode;
   columns: IntervalTableColumn[];
   count: number;
@@ -31,10 +33,10 @@ export function IntervalTable({ title, columns, count, rows, page, onPage, capti
   const from = current * INTERVAL_TABLE_PAGE_SIZE;
   return <>
     <p className="px-4 py-2 t-caption">{title} · {current + 1}/{pages}</p>
-    <div className="mx-4 mb-2 overflow-x-auto rounded-md border border-border-subtle tabular">
+    <div className={cn('mx-4 mb-2 rounded-md border border-border-subtle tabular', scrolled ? 'w-max min-w-[calc(100%-2rem)]' : 'overflow-x-auto')}>
       <Table density="compact" aria-describedby={describedBy}>
         {caption != null ? <TableCaption className="text-left">{caption}</TableCaption> : <TableCaption srOnly>{title}</TableCaption>}
-        <TableHeader><TableRow>
+        <TableHeader className={cn(scrolled && 'sticky top-0 z-1')}><TableRow>
           {columns.map(column => <TableHead key={column.label} scope="col" align={column.numeric ? 'end' : undefined}>{column.label}</TableHead>)}
         </TableRow></TableHeader>
         <TableBody>{rows(from, Math.min(count, from + INTERVAL_TABLE_PAGE_SIZE)).map(row => <TableRow key={row.key} aria-selected={row.selected} current={row.selected}>

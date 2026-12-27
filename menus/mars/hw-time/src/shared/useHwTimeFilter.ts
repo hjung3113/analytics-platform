@@ -3,7 +3,7 @@ import type { Pair } from '@ap/contracts';
 import { invalidValueSentence, useI18n, usePlatform } from '@ap/kernel';
 import { type HwTimeModuleType, type HwTimePanelParams } from '../endpoints';
 import { HW_TIME_LABELS as HW_TIME_MESSAGES } from '../manifestLabels';
-import { checkedMotionsByModule, modulesForMotion, NO_TYPES, type CheckedAxes } from './hierarchy';
+import { checkedMotionsByModule, modulesForMotion, NO_TYPES, typeCheck, type CheckedAxes } from './hierarchy';
 import { useStableCallback } from './useStableCallback';
 
 /**
@@ -33,6 +33,44 @@ export function excludedChecks(typeId: string, required: CheckedAxes, checked: C
   if (modules.length || motions.length) return { typeId, modules, motions };
 }
 
+/** Nothing of the type is on: it has no checked Module or no checked Motion. */
+const nothingChecked = ({ modules, motions }: CheckedAxes) => modules.length === 0 || motions.length === 0;
+
+/** How a panel hidden by checks comes back: what its notice says and what its button turns on. */
+export type RecoveryPlan = {
+  /** The checks it turns on. A Module ID is one check for every type; a Motion belongs to its type. The names follow from it, so equal ids say the same. */
+  id: string;
+  /** The checkbox of every type is off: the notice names nothing and the button does what the hierarchy head does. */
+  all: boolean;
+  names: readonly string[];
+  restores: readonly FilterExclusion[];
+};
+
+/**
+ * The one source of the sentence, the action, the shared line and «does a bar come back», in hierarchy order.
+ * A type whose checkbox is off is named itself and gets all its Motions back, as from that checkbox.
+ */
+export function recoveryPlan(exclusions: readonly FilterExclusion[], { types, selectionFor }: Pick<HwTimeFilter, 'types' | 'selectionFor'>): RecoveryPlan {
+  const isOff = (type: HwTimeModuleType) => typeCheck(type, selectionFor(type.id)) === false;
+  const all = types.length > 0 && types.every(isOff);
+  const restores = types.flatMap(type => {
+    if (all) return [{ typeId: type.id, modules: type.modules, motions: type.motions }];
+    const own = exclusions.filter(({ typeId }) => typeId === type.id);
+    if (own.length === 0) return [];
+    return [{ typeId: type.id, modules: type.modules.filter(id => own.some(({ modules }) => modules.includes(id))),
+      motions: isOff(type) ? type.motions : type.motions.filter(id => own.some(({ motions }) => motions.includes(id))) }];
+  });
+  const modules = new Set(restores.flatMap(restore => restore.modules));
+  const motions = new Set(restores.flatMap(({ typeId, motions }) => motions.map(id => motionKey(typeId, id))));
+  // From the checks alone, not from the panel that misses them: the same button never comes with two sentences.
+  const names = all ? [] : [...new Set(types.flatMap(type => {
+    const ownModules = type.modules.filter(id => modules.has(id));
+    const ownMotions = type.motions.filter(id => motions.has(motionKey(type.id, id)));
+    return ownMotions.length > 0 && isOff(type) ? [type.id, ...ownModules] : [...ownModules, ...ownMotions];
+  }))];
+  return { id: JSON.stringify([[...modules].sort(), [...motions].sort()]), all, names, restores };
+}
+
 export type HwTimeFilter = {
   /** Legacy single-type table projection; charts use selectionFor so step 1 includes every type. */
   moduleType?: HwTimeModuleType;
@@ -42,6 +80,8 @@ export type HwTimeFilter = {
   setTypeChecked: (typeId: string, checks: { modules?: readonly string[]; motions?: readonly string[] }) => void;
   /** Add back only the named display exclusions, in one URL write. */
   restoreExcluded: (exclusions: readonly FilterExclusion[]) => void;
+  /** Every check back on, in one URL write. */
+  checkAll: () => void;
   /** The checks `restoreExcluded` would leave, without writing them. */
   selectionAfterRestoring: (exclusions: readonly FilterExclusion[]) => HwTimeFilter['selectionFor'];
   /** Checked Modules and Motions of the active type, in catalog order. */
@@ -176,10 +216,7 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
 
   return {
     moduleType, types, modules, motions, selectionFor,
-    empty: types.length > 0 && (rawType && moduleType ? [moduleType] : types).every(type => {
-      const checks = selectionFor(type.id);
-      return checks.modules.length === 0 || checks.motions.length === 0;
-    }), split: 'none', unusable,
+    empty: types.length > 0 && (rawType && moduleType ? [moduleType] : types).every(type => nothingChecked(selectionFor(type.id))), split: 'none', unusable,
     restoreExcluded: exclusions => {
       const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
       const change: Record<string, string[] | null> = {};
@@ -187,6 +224,7 @@ function projectFilter(types: readonly HwTimeModuleType[], rawType: string | nul
       if (motions.size !== motionSet.size) change.motion = encodeSelection(motionKeys, motions);
       if (Object.keys(change).length) setPage(change, { replace: true });
     },
+    checkAll: () => setPage({ module: null, motion: null }, { replace: true }),
     selectionAfterRestoring: exclusions => {
       const { modules, motions } = withRestored(types, { moduleSet, motionSet }, exclusions);
       const selected = (values: ReadonlySet<string>): Parsed => ({ all: false, selected: [...values], malformed: null });

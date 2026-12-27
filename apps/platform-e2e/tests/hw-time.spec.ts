@@ -715,7 +715,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await expect(runs).toBeHidden();
 
     await page.getByRole('button', { name: '최근 본 화면' }).click();
-    const row = page.getByRole('menuitem', { name: /^PM 본 화면/ });
+    const row = page.getByRole('menuitem', { name: /^PM\s*선택한 Module: PM1/ });
     await expect(row).toContainText('선택한 Module: PM1');
     await row.click();
     await expect(runs).toBeHidden();

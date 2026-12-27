@@ -3,6 +3,7 @@ import type { Lang } from '@ap/kernel';
 import type { AnalysisChartHorizontalOptions, ChartSeries } from './AnalysisChartFrame';
 import { projectStackShares } from './analysisChartGeometry';
 import { projectCategoryBars, type CategoryTopN } from './categoryTopN';
+import type { ProjectedSeries } from './chartApplicability';
 import { emptyCategoryKeys, emptyCategoryLabels, withoutCategories } from './chartEmptyCategories';
 import { resolveRowTotals, type ValueLabels } from './chartValueLabels';
 
@@ -34,7 +35,8 @@ function projectCategoryRows({ xType, lang, sourcePoints, visibleSeries, categor
   if (xType === 'category') {
     return projectCategoryBars([...new Set(sourcePoints?.map(([x]) => x))], visibleSeries, categoryTopN, lang);
   }
-  return { categories: [], realCategories: [], displayed: visibleSeries, other: undefined };
+  const displayed: ProjectedSeries[] = visibleSeries;
+  return { categories: [], realCategories: [], displayed, other: undefined };
 }
 
 type CategoryRows = ReturnType<typeof projectCategoryRows>;

@@ -26,7 +26,13 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
   renderedAreaCount: number;
   resolved: ResolveActorsResponse | undefined;
   actorsPending: boolean;
-  listQuery: { isPending: boolean; isError: boolean; isFetching: boolean; error: unknown };
+  listQuery: {
+    isPending: boolean;
+    isError: boolean;
+    isFetching: boolean;
+    error: unknown;
+    refetch: () => Promise<{ data?: { items: ManagedSystemDto[]; total: number } | undefined; isError: boolean }>;
+  };
   diagnosticsQuery: ReturnType<typeof useDefaultDiagnostics>;
   invalidate: () => Promise<void>;
 } {
@@ -100,6 +106,7 @@ export function useManagedSystemsRegistry(includeArchived: boolean): {
       isError: listQuery.isError,
       isFetching: listQuery.isFetching || areasQuery.isFetching,
       error: listQuery.error,
+      refetch: () => listQuery.refetch(),
     },
     diagnosticsQuery,
     invalidate,

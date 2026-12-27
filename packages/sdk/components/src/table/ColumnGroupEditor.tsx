@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEve
 import { ArrowLeft, MoreHorizontal } from 'lucide-react';
 import { useMessages, usePlatformSelector, useQueryContext } from '@ap/kernel';
 import { Button, Checkbox, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Label, useImeEnterGuard } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { MAX_GROUP_LABEL_LENGTH, MIN_GROUP_WIDTH, validGroupName } from './columnGroups';
 import { useTableHandleDrag } from './useTableHandleDrag';
 import { MAX_GROUP_MEMBERS, MAX_GROUP_ID_LENGTH } from '@ap/contracts';
@@ -41,7 +41,7 @@ export function ColumnGroupChooseView({ editor, columns, idPrefix, onSave, onCan
   /** Leaves the choose view; the table hands focus back to the control that opened it. */
   onCancel: () => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const ime = useImeEnterGuard();
   const draft = editor.draft;
   if (draft.kind !== 'choose') return null;
@@ -70,7 +70,7 @@ export function ColumnGroupChooseView({ editor, columns, idPrefix, onSave, onCan
 
 /** onSave(byKey): Enter hands focus back to the group's menu; a blur save keeps wherever the person moved focus. */
 export function ColumnGroupRename({ name, onName, onSave, onCancel }: { name: string; onName: (name: string) => void; onSave: (byKey: boolean) => void; onCancel: () => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const ime = useImeEnterGuard();
   return <Input autoFocus inputSize="toolbar" className="min-w-0 w-full" aria-label={m('tableGroupName')} maxLength={MAX_GROUP_LABEL_LENGTH} value={name} onChange={event => onName(event.target.value)} onBlur={() => onSave(false)}
     onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
@@ -81,7 +81,7 @@ export function ColumnGroupRename({ name, onName, onSave, onCancel }: { name: st
     }} />;
 }
 export function ColumnGroupRowMenu({ triggerId, name, onRename, onMembers, onUngroup }: { triggerId: string; name: string; onRename: () => void; onMembers: () => void; onUngroup: () => void }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const editing = useRef(false);
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild><Button id={triggerId} type="button" variant="ghost" size="icon-xs" className="shrink-0" aria-label={m('tableGroupMenu', { name })}><MoreHorizontal className="size-3.5" aria-hidden /></Button></DropdownMenuTrigger>
@@ -145,7 +145,7 @@ export function ColumnGroupResizer({ id, controlId, name, width, widthScale, res
   resize: ReturnType<typeof useColumnGroupResize>;
   onWidth: (id: string, width: number | undefined) => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   return <span id={controlId} role="separator" tabIndex={0} aria-orientation="vertical" aria-label={m('tableGroupResize', { name })} aria-valuenow={Math.round(width)} aria-valuemin={MIN_GROUP_WIDTH * widthScale}
     data-column-resizer data-column-group-resizer className="group/resize absolute -right-4 inset-y-0 flex w-2 cursor-col-resize touch-none justify-end focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
     onPointerDown={event => resize.start(event, id, width)} onDoubleClick={event => { event.preventDefault(); onWidth(id, undefined); }}

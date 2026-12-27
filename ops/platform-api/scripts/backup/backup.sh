@@ -22,12 +22,15 @@
 # looked at until the final restart or failure exit; upgrade.sh holds it and its nested backup runs under it. A second
 # backup/upgrade exits 3 at once, touching nothing. A stale lock is reported with its holder pid, never taken over.
 #
-# Images: the manifest records the image ids of the containers that produced the data (backend, the last successful
-# migrate run, the edge), not the mutable :local tags. If the backend container's image cannot be identified the backup
-# still runs, images.backend is empty and images.verified is false (restore then treats it as a mismatch).
+# Images: the manifest records the image ids of the installed containers (backend, edge, and migrate when it exited 0; never
+# a one-off `run`), not the mutable :local tags. If the image of the backend cannot be identified (no container, several with
+# at most one running, or an image that is not readable), or that of an edge that is there, the backup still runs, that id is empty
+# and images.verified is false (restore then treats it as a mismatch). Two running backend containers, or a docker that cannot
+# answer which one runs, are refused before anything is stopped.
 #
 # Runs on the docker host against the compose project; psql/pg_dump run inside the postgres container, the bucket is
-# mirrored with mc from the pinned MinIO server image on the project network. No credential is written to a file, log or argument:
+# mirrored on the project network with mc from the image that BACKUP_MC_IMAGE or MINIO_IMAGE (shell, then env file) names now, which can
+# differ from the image of the running server. No credential is written to a file, log or argument:
 # the MinIO key reaches mc through an exported MC_HOST_bk variable that docker passes by name.
 #
 # Supported identity: database `platform` with roles platform_* (v0.24.0 and later). A pre-0076 `feedbackops`/fops_* or
@@ -35,8 +38,8 @@
 #
 # Environment: BACKUP_ROOT (required), BACKUP_KEEP (default 7), STORAGE_S3_BUCKET (else read from the env file, default
 # platform-attachments), BACKUP_MC_IMAGE (default: MINIO_IMAGE of the stack env, entrypoint mc), BACKUP_MIGRATE_IMAGE
-# (default platform-release-migrate:local; recorded only when its migrations equal the database journal and no migrate
-# container is left), BACKUP_MAINTENANCE_DIR (default <ops>/.maintenance).
+# (default platform-release-migrate:local; used only when the installed migrate container gives no image, and recorded only
+# when its migrations equal the database journal), BACKUP_MAINTENANCE_DIR (default <ops>/.maintenance).
 # stdout: only the final backup directory path. Everything else goes to stderr.
 
 set -Eeuo pipefail
@@ -53,7 +56,7 @@ ENV_FILE="${BACKUP_ENV_FILE:-$OPS_ROOT/.env.production}"
 COMPOSE_FILE="${BACKUP_COMPOSE_FILE:-$OPS_ROOT/docker-compose.production.yml}"
 KEEP_STOPPED=0
 
-usage() { sed -n '3,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
+usage() { sed -n '3,/^$/p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; }
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --help|-h) usage; exit 0 ;;
@@ -82,13 +85,15 @@ BACKEND_WAS_RUNNING=0
 BACKEND_STOPPED=0
 STOP_AT=0
 RESTART_FAILED=0
+NOTE_DUE=0 # 1 while a refusal can print a compose command; upgrade.sh writes the note for its nested backup
 restart_backend() {
   if [ "$BACKEND_STOPPED" -eq 1 ] && [ "$KEEP_STOPPED" -eq 0 ] && [ "$BACKEND_WAS_RUNNING" -eq 1 ]; then
-    if bk_dc start backend >/dev/null 2>&1; then
+    # shellcheck disable=SC2046 # three plain words: bk_read_running_backend checked the name
+    if $(bk_start_backend_cmd) >/dev/null 2>&1; then
       bk_log 'backend started again'
     else
       RESTART_FAILED=1
-      bk_log 'ERROR: could not start the backend again; it is STOPPED. Start it: '"$(bk_dc_hint)"' start backend'
+      bk_log 'ERROR: could not start the backend again; it is STOPPED. Start it: '"$(bk_start_backend_cmd)"
     fi
     BACKEND_STOPPED=0
   fi
@@ -99,6 +104,7 @@ cleanup() {
   # between commands, so an interrupt waits for the active docker call and this cleanup then restarts and releases.
   trap '' INT TERM HUP
   trap - EXIT
+  { [ "$rc" -eq 0 ] || [ "$NOTE_DUE" -eq 0 ]; } || bk_shell_note
   restart_backend
   bk_lock_release
   if [ -d "$WORK" ]; then
@@ -114,10 +120,13 @@ trap 'exit 129' HUP
 trap cleanup EXIT
 bk_lock_acquire backup
 bk_require_mc_image
+# Under the lock of upgrade.sh: its printed commands name the data as it was when that run started.
+if [ "$BK_LOCK_HELD" -eq 0 ] && [ -n "${BK_PARENT_VALUES:-}" ]; then BK_HINT_VALUES="$BK_PARENT_VALUES"; else bk_read_hint_values; NOTE_DUE=1; fi
 
 # 1. Data services up (no dependencies started), identity check.
 bk_log "project $PROJECT: starting postgres and minio if needed"
-bk_dc up -d --no-deps --wait postgres minio >/dev/null
+bk_data_services_up
+NOTE_DUE=0
 ident="$(bk_psql -d postgres -c "select (select count(*) from pg_database where datname='platform') || ' ' || (select count(*) from pg_database where datname='feedbackops') || ' ' || (select count(*) from pg_roles where rolname in ('platform_app','platform_migrate')) || ' ' || (select count(*) from pg_roles where rolname like 'fops\\_%')")"
 if [ "$ident" != '1 0 2 0' ]; then
   bk_die "unsupported identity (database platform / feedbackops / platform_* roles / fops_* roles = '$ident'). Backup supports installs on the platform identity (v0.24.0 and later). A pre-0076 or mixed install must finish the identity cutover first: ops/platform-api/docs/release/oidc-and-images.md and apps/platform-api/docs/04-database-and-migrations.md."
@@ -125,32 +134,31 @@ fi
 IDENTITY=platform
 BUCKET="$(bk_bucket)"
 MIGRATE_IMAGE="${BACKUP_MIGRATE_IMAGE:-$BK_IMAGE_MIGRATE_DEFAULT}"
-# Fail closed: an error while asking compose is not "backend stopped" (the dump would then run against live writers).
-if ! RUNNING_SERVICES="$(bk_dc ps --status running --services)"; then
-  bk_die 'could not read the backend state (docker compose ps failed); nothing was dumped, the backend was not touched'
-fi
-if printf '%s\n' "$RUNNING_SERVICES" | grep -qx backend; then BACKEND_WAS_RUNNING=1; fi
+bk_read_running_backend
 
 mkdir -p "$WORK/objects"
 chmod 700 "$WORK" "$WORK/objects"
 
 # 1b. Images that produced this data, read from the containers (never from the mutable :local tags). Done before the stop;
 # the lock keeps them from changing meanwhile.
-BACKEND_ID="$(bk_container_image backend)" || BACKEND_ID=''
-WEB_ID="$(bk_container_image edge)" || WEB_ID=''
-MIGRATE_ID="$(bk_container_image migrate ok)" || MIGRATE_ID=''
+IMAGES_VERIFIED=true
+unidentified() { # unidentified <service> <reason>
+  IMAGES_VERIFIED=false
+  bk_log "WARNING: the $1 image could not be identified: $2. The backup runs, but images.verified is false and a restore will treat the images as a mismatch"
+}
+[ "$BACKEND_FOUND" -eq 0 ] || unidentified backend "$BACKEND_WHY"
+edge_found=0
+bk_service_image edge || edge_found=$?
+WEB_ID="$SVC_IMAGE"
+[ "$edge_found" -le 1 ] || unidentified web "$SVC_WHY" # an installation without an edge has no image to identify
+MIGRATE_ID="$(bk_migrate_image)" || MIGRATE_ID=''
 if [ -z "$MIGRATE_ID" ]; then
-  # `run --rm` leaves no container: trust the migrate image ref only if its migrations are exactly the applied ones.
+  # No installed migrate container that exited 0: trust the migrate image ref only if its migrations are exactly the applied ones.
   if bk_db_hashes >"$WORK/.db-hashes" 2>/dev/null && ( bk_image_hashes "$MIGRATE_IMAGE" ) >"$WORK/.img-hashes" 2>/dev/null \
     && [ "$(bk_journal_pending "$WORK/.db-hashes" "$WORK/.img-hashes" 2>/dev/null)" = 0 ]; then
     MIGRATE_ID="$(docker image inspect --format '{{.Id}}' "$MIGRATE_IMAGE" 2>/dev/null)" || MIGRATE_ID=''
   fi
   rm -f -- "$WORK/.db-hashes" "$WORK/.img-hashes"
-fi
-IMAGES_VERIFIED=true
-if [ -z "$BACKEND_ID" ]; then
-  IMAGES_VERIFIED=false
-  bk_log 'WARNING: the backend container image could not be identified; the backup runs, but images.verified is false and a restore will treat the images as a mismatch'
 fi
 [ -n "$MIGRATE_ID" ] || bk_log 'note: no migrate image could be identified for this data; restore decides by the journal check'
 
@@ -235,6 +243,6 @@ removed="$(bk_retention "$BACKUP_ROOT" "$BACKUP_KEEP" "$STAMP")"
 bk_log "backup complete: $FINAL (database + $OBJ_COUNT objects / $OBJ_BYTES bytes)"
 printf '%s\n' "$FINAL"
 if [ "$RESTART_FAILED" -eq 1 ]; then
-  bk_log "BACKUP IS VALID ($FINAL) but the backend could NOT be started again and is stopped; start it, then check /health/ready."
+  bk_log "BACKUP IS VALID ($FINAL) but the backend could NOT be started again and is stopped; start it ($(bk_start_backend_cmd)), then check /health/ready."
   exit 1
 fi

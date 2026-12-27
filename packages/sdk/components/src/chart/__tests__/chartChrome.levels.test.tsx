@@ -78,14 +78,14 @@ describe('Chart chrome levels (#2372)', () => {
     expect(more.querySelector('[data-chart-notes]')).toBeNull();
     expect(within(more).queryByRole('group', { name: '범례' })).toBeNull();
   });
-  it.each(['frame', 'heatmap', 'donut'])('%s defaults to a bottom legend with the caption last', kind => {
+  it.each(['frame', 'heatmap', 'donut'])('%s defaults to a top legend with the caption last', kind => {
     mount(kind, true, undefined, { legendCaption: 'Context caption' });
     const layout = screen.getByTestId('chart-legend-layout');
-    expect(layout).toHaveAttribute('data-legend-placement', 'bottom');
+    expect(layout).toHaveAttribute('data-legend-placement', 'top');
     const legend = screen.getByRole('group', { name: '범례' });
     expect(legend.lastElementChild).toHaveTextContent('Context caption');
-    expect(layout.lastElementChild).toBe(legend);
-    expect(layout.firstElementChild).toContainElement(screen.getByRole('img', { name: 'plot' }));
+    expect(layout.firstElementChild).toBe(legend);
+    expect(layout.lastElementChild).toContainElement(screen.getByRole('img', { name: 'plot' }));
   });
   it.each(['top', 'bottom', 'side'] as const)('applies explicit %s placement to Frame and kinds', legendPlacement => {
     for (const kind of ['frame', 'heatmap', 'donut']) {
@@ -145,7 +145,7 @@ describe('Chart chrome levels (#2372)', () => {
   it('ellipsizes a long heatmap null label and keeps its full name (#2889)', () => {
     const nullLabel = '측정되지 않은 구간 — 장비가 꺼져 있거나 수집이 멈춘 시간';
     render(<I18nProvider><InWorkspacePanelProvider value>
-      <AnalysisChart chartId="chart" title="Chart" description="Explanation" unit="s" size="fill" legendPlacement="side" spec={{ ...specs.heatmap, nullLabel } as ChartSpec} />
+      <AnalysisChart chartId="chart" title="Chart" description="Explanation" unit="s" size="fill" legendPlacement="side" spec={{ ...specs.heatmap, cells: [{ x: 'A', y: 'B', value: null }], nullLabel } as ChartSpec} />
     </InWorkspacePanelProvider></I18nProvider>);
     const name = within(screen.getByRole('group', { name: '범례' })).getByText(nullLabel);
     expect(name).toHaveAttribute('title', nullLabel);

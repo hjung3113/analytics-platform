@@ -82,7 +82,8 @@ export function motionRangeDrillPatch(types: readonly HwTimeModuleType[], next: 
 export type MotionRangeLink = {
   store: ReturnType<typeof createMotionRangeSelection>;
   brush: MotionDateRange | null;
-  clearBrush: () => void;
+  /** `source`: the control that asks. It goes away with the range, so the focus it had goes to the trend. */
+  clearBrush: (source: HTMLElement) => void;
   distributionLinked: boolean;
   toggleDistributionLink: () => void;
   trendDates: TrendDates;

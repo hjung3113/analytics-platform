@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Info, Pin, PinOff, X } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
@@ -11,6 +11,7 @@ import { useCompactPageDensity } from '../pageDensity';
 import { focusPageFallback } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { itemAt } from '../itemAt';
+import { lineFoldOrder, useLineFold } from './lineFold';
 
 type PublishSummary = (summary: readonly PageFilterSummaryItem[]) => () => void;
 /** Only the page editor publishes its filter summaries; panel-local filters never reach this line. */
@@ -41,10 +42,16 @@ export const WorkspaceQueryBarContext = createContext<{
 
 /**
  * The page head a one-line page puts at both ends of its conditions line; null on a page that draws its own title row. `tail` gets what
- * has no room on the line, the workspace's tools and the actions on the conditions, to put in the page's `⋯`. Both draw nothing until the
- * line is up.
+ * has no room on the line, the workspace's tools and the actions on the conditions, to put in the page's `⋯` (`menu`). Both draw nothing
+ * until the line is up. `corner` is the room of a host control drawn over the end of the line: it stands beside the line, not on it.
  */
-export const PageLineHeadContext = createContext<{ lead: ReactNode; tail: (tools: ReactNode) => ReactNode } | null>(null);
+export const PageLineHeadContext = createContext<{
+  lead: (tight: boolean, squeeze?: boolean) => ReactNode;
+  tail: (menu: RefObject<HTMLButtonElement | null>, tools: ReactNode) => ReactNode;
+  corner: ReactNode;
+} | null>(null);
+/** Closes the page's `⋯` without pulling focus back to it, for a row there that opens a layer outside the menu. */
+export const LeavePageMenuContext = createContext<() => void>(() => {});
 
 const MESSAGES = {
   page: COMPONENTS_MESSAGES.workspacePageConditions,
@@ -82,6 +89,11 @@ const FOCUS = 'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:r
 
 function ChipText({ item }: { item: PageFilterSummaryItem }) {
   return <span className="min-w-0 truncate"><span className="text-text-secondary">{item.label}</span>{' '}<span className="font-medium text-text-primary">{item.value}</span></span>;
+}
+
+function ClearChip({ item, watch }: { item: Chip; watch: (node: HTMLElement | null) => void }) {
+  return <button ref={watch} type="button" aria-label={item.clearLabel} title={item.clearLabel} onClick={item.onClear}
+    className={cn('grid size-6 shrink-0 place-items-center rounded-xs hover:bg-surface-row-hover', FOCUS)}><X className="size-3" aria-hidden /></button>;
 }
 
 /** Read the real chip widths and reserve the correct width for the eventual +n count. */
@@ -168,7 +180,15 @@ function ContextLine(props: LineProps & {
   const oneLine = head !== null;
   // One set of tools moves between the line and the page's `⋯`: it stays mounted while that menu is closed and when a second screen opens or closes.
   const { host: toolsHost, adopt: adoptTools } = useMovableHost({ enabled: true, tag: 'div', className: 'contents' });
+  // The same for what the line gives up when it is narrow: a layer opened from there and the state in it outlive the move.
+  const { host: conditionsHost, adopt: adoptConditions } = useMovableHost({ enabled: true, tag: 'div', className: 'contents' });
+  const { host: selectionHost, adopt: adoptSelection } = useMovableHost({ enabled: true, tag: 'div', className: 'contents' });
   const { query, page, actions, chip, selection, pinnedTarget, liveEditor, status, setParameterTarget, setToolbarTarget } = props;
+  useLayoutEffect(() => {
+    if (!(conditionsHost instanceof HTMLDivElement)) return;
+    setParameterTarget(conditionsHost);
+    return () => { setParameterTarget(null); };
+  }, [conditionsHost, setParameterTarget]);
   useLayoutEffect(() => {
     if (!(toolsHost instanceof HTMLDivElement)) return;
     setToolbarTarget(toolsHost);
@@ -180,6 +200,7 @@ function ContextLine(props: LineProps & {
   const compact = useCompactPageDensity();
   const [fallbackPinnedTarget, setFallbackPinnedTarget] = useState<HTMLDivElement | null>(null);
   const pageEditor = useLineEditor(page.extension);
+  const notesEditor = useLineEditor();
   const live = useLineEditor();
   const { trigger: pageTrigger } = pageEditor;
   const queryExpanded = props.liveEditor ? live.shown : props.queryOpen;
@@ -188,6 +209,22 @@ function ContextLine(props: LineProps & {
   const previewMoreTrigger = useRef<HTMLSpanElement>(null);
   const moreContent = useRef<HTMLDivElement>(null);
   const visibleChips = useRef<HTMLDivElement>(null);
+  const pageMenu = useRef<HTMLButtonElement>(null);
+  const row = useRef<HTMLDivElement>(null);
+  const hasNotes = page.notes.length > 0;
+  const pageLabel = m('page');
+  const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
+  const [firstQuery] = query;
+  const present = {
+    notes: hasNotes, status: !hasNotes && Boolean(status), page: Boolean(page.extension), conditions: true, clear: Boolean(firstQuery?.onClear),
+    title: true, selection: Boolean(selection), actions: Boolean(props.actionsNeeded), lead: true,
+  };
+  // Before the focus fallbacks below, which take a lost focus to the start of the line.
+  const folded = useLineFold({
+    row, enabled: oneLine, menu: pageMenu, parts: lineFoldOrder.filter(part => present[part]),
+    content: [pageLabel, pageState, page.notes.length, firstQuery?.onClear ? firstQuery.value : ''].join('|'),
+    keepsOwnFocus: active => Boolean(lane.current?.contains(active) || moreContent.current?.contains(active)),
+  });
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
   // Where focus was when React detached the +n trigger, one live item of its list or a visible chip, and +n's place then (the lane's
   // last child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
@@ -240,7 +277,6 @@ function ContextLine(props: LineProps & {
   const pageInlineRegion = useRef<HTMLElement | null>(null);
   const watchPageEditorTrigger = useDetachFocusFallback(focusLineFallback, () => [pagePopoverContent.current, pageInlineRegion.current]);
   const hasPageEditor = Boolean(page.extension);
-  const hasNotes = page.notes.length > 0;
   const noticeLabel = t('pageNotesCount', { count: page.notes.length });
   const chips: Chip[] = [...query.map(item => ({ ...item, tone: 'query' as const })), ...page.summary.map(item => ({ ...item, tone: 'page' as const }))];
   const beforeFit = useCallback((expectedFit: number, changed: boolean) => {
@@ -262,7 +298,14 @@ function ContextLine(props: LineProps & {
   // Clearing turns the chip into a plain one, so its button leaves with the focus.
   const watchClear = useDetachFocusFallback(() => {
     const first = visibleChips.current?.querySelector<HTMLElement>('[data-context-chip]');
-    if (first) first.focus({ preventScroll: true });
+    const next = first ?? moreTrigger.current;
+    if (next) next.focus({ preventScroll: true });
+    else focusLineFallback();
+  });
+  // In `+n` the row stays, as text or as a button.
+  const watchListedClear = useDetachFocusFallback(() => {
+    const next = moreContent.current?.querySelector<HTMLElement>('button') ?? moreTrigger.current;
+    if (next) next.focus({ preventScroll: true });
     else focusLineFallback();
   });
   const { lane, probe, measuredFit } = useChipFit(chips.length, JSON.stringify(chips.map(chipKey)), beforeFit);
@@ -288,8 +331,6 @@ function ContextLine(props: LineProps & {
   const overflowDigits = chips.length ? String(chips.length).length : 0;
   const chipClass = (item: Chip) => cn(chip[item.onClear ? 'page' : item.tone], 'min-w-0 shrink-0', item.onClear && 'gap-1 pr-1',
     item.tone === 'query' && item.key === 'time' ? 'w-max' : 'max-w-48', FOCUS);
-  const pageLabel = m('page');
-  const pageState = [page.pending, page.issues].filter(Boolean).join(' · ');
   const [overflowOpen, setOverflowOpen] = useState(false);
   const overflowFocusReturnOwner = useRef<WeakRef<EventTarget> | null>(null);
   const dismissPreviewDisclosure = useCallback((target: Node) => {
@@ -354,26 +395,29 @@ function ContextLine(props: LineProps & {
           const label = `${item.label} ${item.value}`;
           const className = cn(chip[item.tone], 'h-auto min-h-8 whitespace-normal [overflow-wrap:anywhere] py-1');
           const text = <><span className="shrink-0 whitespace-nowrap text-text-secondary">{item.label}</span><span className="min-w-0 font-medium text-text-primary">{item.value}</span></>;
-          return <li key={chipKey(item)} ref={overflowItem}>
+          return <li key={chipKey(item)} ref={overflowItem} className={cn(item.onClear && 'flex items-center gap-1')}>
             {!previewGestures && liveEditor && (item.tone === 'query' || hasPageEditor)
               ? <button type="button" title={label} aria-label={label} aria-haspopup={item.tone === 'page' && editor.inline ? false : 'dialog'} aria-expanded={editor.shown} aria-controls={editor.id}
                   className={className} onClick={() => openFromOverflow(editor)}>{text}</button>
               : <span role="group" aria-label={label} className={className}>{text}</span>}
+            {item.onClear && <ClearChip item={item} watch={watchListedClear} />}
           </li>;
         })}
       </ul>
     </PopoverContent>
   </Popover>;
-  return <>
-    <div data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]')}>
-      {head?.lead}
+  const conditions = <div ref={adoptConditions} className="shrink-0 has-[>:empty]:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />;
+  const selected = <div ref={adoptSelection} className="contents" />;
+  const pageText = <>{pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}</>;
+  const line = <div ref={row} data-workspace-query-row className={cn('flex h-10 min-w-0 items-center gap-2 overflow-x-auto border-b border-border-chrome', compact ? 'px-4' : 'px-3', oneLine && '[scrollbar-width:none]', head?.corner && 'flex-1')}>
+      {head?.lead(folded.has('title'), folded.has('lead'))}
       {liveEditor ? <LineEditor editor={live} label={liveEditor.label} handle={live.shown ? liveEditor.handle.collapse : liveEditor.handle.expand}
         className={chip.query} content={liveEditor.content} pinnedTarget={pinnedTarget} fallback={moreTrigger} handleRef={liveEditor.handleRef}>
         {liveEditor.icon}
       </LineEditor> : props.queryHandle}
       <div ref={lane} data-context-chip-lane className="relative flex min-w-min flex-1 items-center overflow-hidden">
         {/* Keep enough inline space to show +n even when every chip folds, and a chip to clear in any case. */}
-        {chips[0]?.onClear && <span aria-hidden className={cn(chipClass(chips[0]), 'invisible mr-1')}><ChipText item={chips[0]} /><span className="size-6 shrink-0" /></span>}
+        {chips[0]?.onClear && !folded.has('clear') && <span aria-hidden className={cn(chipClass(chips[0]), 'invisible mr-1')}><ChipText item={chips[0]} /><span className="size-6 shrink-0" /></span>}
         {overflowDigits > 0 && <span aria-hidden className={cn(overflowClass, 'invisible')}>+{'0'.repeat(overflowDigits)}</span>}
         <div aria-hidden inert className="invisible absolute inset-x-0 top-0 h-0 overflow-hidden">
           <div ref={probe} data-context-chip-measure className={cn(LANE, 'w-max')}>
@@ -399,36 +443,43 @@ function ContextLine(props: LineProps & {
               }}><ChipText item={item} /></button>;
             if (!item.onClear) return open;
             return <span key={key} className={chipClass(item)}>{open}
-              <button ref={watchClear} type="button" aria-label={item.clearLabel} title={item.clearLabel} onClick={item.onClear}
-                className={cn('grid size-6 shrink-0 place-items-center rounded-xs hover:bg-surface-row-hover', FOCUS)}><X className="size-3" aria-hidden /></button>
+              <ClearChip item={item} watch={watchClear} />
             </span>;
           })}
           {previewGestures ? <TransientOverlayScope active detached>{overflow}</TransientOverlayScope> : overflow}
         </div>
       </div>
       {page.extension && <LineEditor editor={pageEditor} label={pageLabel} handle={pageName} className={chip.page}
-        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={moreTrigger} extension={page.extension}
-        watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}>
-        {pageLabel}{pageState && <span className="max-w-32 truncate text-text-secondary">{pageState}</span>}
+        pinnedTarget={pinnedTarget ?? fallbackPinnedTarget} fallback={folded.has('page') ? pageMenu : moreTrigger} extension={page.extension}
+        menu={folded.has('page') ? pageMenu : undefined} watchTrigger={watchPageEditorTrigger} popoverContentRef={pagePopoverContent} inlineRegionRef={pageInlineRegion}>
+        {pageText}
       </LineEditor>}
-      <div ref={setParameterTarget} className="shrink-0 empty:hidden [&_[data-page-condition-triggers]]:flex-nowrap [&_[data-page-condition-triggers]]:py-0" />
-      {selection}
-      {!hasNotes && status}
+      {!folded.has('conditions') && conditions}
+      {selectionHost && createPortal(selection, selectionHost)}
+      {!folded.has('selection') && selected}
+      {/* A folded status is still read out when it changes. */}
+      {!hasNotes && status && (folded.has('status') ? <span className="sr-only">{status}</span> : status)}
       {!oneLine && <div ref={adoptTools} data-workspace-toolbar-slot className="flex shrink-0 items-center has-[>:empty]:hidden" />}
-      {hasNotes && <Popover>
-        <PopoverTrigger asChild>
-          <button ref={watchNoticeTrigger} type="button" className={cn(chip.query, 'shrink-0', FOCUS)} title={noticeLabel} aria-label={noticeLabel}>
-            <Info className="size-4" aria-hidden />{page.notes.length}
-          </button>
-        </PopoverTrigger>
-        <PopoverContent ref={noticeContent} align="end" aria-label={noticeLabel} className="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto">
-          {page.noticeStatus}
-          <ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul>
-        </PopoverContent>
-      </Popover>}
-      {(!oneLine || props.actionsNeeded) && actions}
-      {head?.tail(<><div ref={adoptTools} className="contents" />{!props.actionsNeeded && actions}</>)}
-    </div>
+      {hasNotes && <LineEditor editor={notesEditor} label={noticeLabel} handle={noticeLabel} className={chip.query}
+        pinnable={false} align="end" contentClassName="w-auto max-w-md max-h-[var(--radix-popover-content-available-height)] overflow-y-auto"
+        content={<>{page.noticeStatus}<ul data-page-notes className="space-y-2">{page.notes.map((note, index) => <li key={index}>{note}</li>)}</ul></>}
+        fallback={folded.has('notes') ? pageMenu : moreTrigger} menu={folded.has('notes') ? pageMenu : undefined}
+        watchTrigger={watchNoticeTrigger} popoverContentRef={noticeContent}>
+        <Info className="size-4" aria-hidden />{page.notes.length}
+      </LineEditor>}
+      {(!oneLine || props.actionsNeeded) && !folded.has('actions') && actions}
+      {head?.tail(pageMenu, <>
+        {folded.has('actions') && actions}
+        {folded.has('selection') && selected}
+        {folded.has('page') && <FoldedEditorTrigger editor={pageEditor} handle={pageName} className={chip.page} menu={pageMenu}>{pageText}</FoldedEditorTrigger>}
+        {folded.has('conditions') && conditions}
+        {folded.has('notes') && <FoldedEditorTrigger editor={notesEditor} handle={noticeLabel} className={chip.query} menu={pageMenu}><Info className="size-4" aria-hidden />{noticeLabel}</FoldedEditorTrigger>}
+        {folded.has('status') && status}
+        <div ref={adoptTools} className="contents" />{!props.actionsNeeded && actions}
+      </>)}
+    </div>;
+  return <>
+    {head?.corner ? <div className="flex">{line}{head.corner}</div> : line}
     {!pinnedTarget && <div ref={setFallbackPinnedTarget} className="empty:hidden" />}
   </>;
 }
@@ -455,7 +506,19 @@ function useLineEditor(control?: Pick<PageExtension, 'state' | 'setState'> | nul
   return { id, state, setState, opener, trigger, outside, shown, inline: isInlineEditor(state), toggle };
 }
 
-function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, handleRef, watchTrigger, popoverContentRef, inlineRegionRef }: {
+/** The trigger of an editor that stays on the line while its button is in the page's `⋯`. */
+function FoldedEditorTrigger({ editor, handle, className, menu, children }: {
+  editor: ReturnType<typeof useLineEditor>; handle: string; className: string; menu: RefObject<HTMLButtonElement | null>; children: ReactNode;
+}) {
+  const leaveMenu = useContext(LeavePageMenuContext);
+  return <button type="button" className={cn(className, FOCUS)} title={handle} aria-label={handle} aria-haspopup={editor.inline ? false : 'dialog'}
+    aria-expanded={editor.shown} aria-controls={editor.id} onClick={() => {
+      // An editor that opens takes focus itself; the press that closes one leaves the menu open.
+      if (editor.toggle(menu.current)) leaveMenu();
+    }}>{children}</button>;
+}
+
+function LineEditor({ editor, label, handle, className, content, extension, children, pinnedTarget, fallback, menu, handleRef, watchTrigger, popoverContentRef, inlineRegionRef, pinnable = true, align = 'start', contentClassName }: {
   editor: ReturnType<typeof useLineEditor>;
   label: string;
   handle: string;
@@ -465,10 +528,15 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   children: ReactNode;
   pinnedTarget?: HTMLDivElement | null;
   fallback: React.RefObject<HTMLButtonElement | null>;
+  /** The page's `⋯` while it holds this editor's trigger: the popover opens there. */
+  menu?: RefObject<HTMLButtonElement | null>;
   handleRef?: React.RefObject<HTMLButtonElement | null>;
   watchTrigger?: (node: HTMLElement | null) => void;
   popoverContentRef?: React.RefObject<HTMLDivElement | null>;
   inlineRegionRef?: React.RefObject<HTMLElement | null>;
+  pinnable?: boolean;
+  align?: 'start' | 'end';
+  contentClassName?: string;
 }) {
   const { id, state, setState, opener, trigger, outside, shown, inline, toggle } = editor;
   const m = useMessages(MESSAGES);
@@ -479,7 +547,7 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const localPin = useRef<HTMLButtonElement>(null);
   const pin = extension?.linePin ?? localPin;
   const focusPin = useRef(false);
-  const { host: localHost, adopt } = useMovableHost({ enabled: !extension, restoreFocus: shown });
+  const { host: localHost, adopt } = useMovableHost({ enabled: pinnable && !extension, restoreFocus: shown });
   const [localEvents] = useState(() => new WeakSet<Event>());
   const ownedEvents = extension?.ownedEvents ?? localEvents;
   const focusOpener = () => {
@@ -536,12 +604,12 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
   const recordLocalEvent = (event: { nativeEvent: Event }) => { localEvents.add(event.nativeEvent); };
   return <>
     <Popover open={state === 'popover'} onOpenChange={open => { if (!open) setState('closed'); }}>
-      <PopoverAnchor asChild><span className="flex shrink-0">
+      {menu ? <PopoverAnchor virtualRef={menu as RefObject<HTMLButtonElement>} /> : <PopoverAnchor asChild><span className="flex shrink-0">
         <button ref={setTrigger} type="button" className={cn(className, FOCUS)} title={handle}
           aria-label={handle} aria-haspopup={extension && inline ? false : 'dialog'} aria-expanded={shown} aria-controls={id}
           onClick={event => toggle(event.currentTarget)}>{children}</button>
-      </span></PopoverAnchor>
-      <PopoverContent ref={popoverContentRef} align="start" id={id} aria-label={label} className="w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto"
+      </span></PopoverAnchor>}
+      <PopoverContent ref={popoverContentRef} align={align} id={id} aria-label={label} className={contentClassName ?? 'w-auto max-w-3xl max-h-[var(--radix-popover-content-available-height)] overflow-auto'}
         onOpenAutoFocus={event => {
           // Start on the pin, as before it moved to the row end: Radix's first tabbable can be an info tip at the start of
           // the content, whose focus-opened tooltip would take the first Escape and leave the editor open.
@@ -559,11 +627,11 @@ function LineEditor({ editor, label, handle, className, content, extension, chil
           event.preventDefault();
           if (state === 'closed' && !outside.current) focusOpener();
         }}>
-        {state === 'popover' && body}
+        {state === 'popover' && (pinnable ? body : content)}
       </PopoverContent>
     </Popover>
     {inlineRegion && pinnedTarget && createPortal(inlineRegion, pinnedTarget)}
-    {state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
+    {pinnable && state === 'closed' && <div hidden ref={extension?.adopt ?? adopt} />}
     {localHost && createPortal(<TransientOverlayScope active={shown}>
       <div className="contents" onFocusCapture={recordLocalEvent} onPointerDownCapture={recordLocalEvent}>{content}</div>
     </TransientOverlayScope>, localHost)}

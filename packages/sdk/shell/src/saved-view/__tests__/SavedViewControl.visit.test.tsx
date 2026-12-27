@@ -10,6 +10,7 @@ import { ToastProbe, createFakeSavedViewStore, memoryStorage, noContext, testAda
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
 import { SHELL_MESSAGES } from '../../messages';
+import { SAVED_VIEW_MESSAGES } from '../text';
 import { OpenApprovalReview, type ApprovalReview, type ReviewHandle } from '../approvalReview';
 
 function Conditions() { return <p>{useHostPlatform().global.roomNames?.join(',') ?? '기존 화면'}</p>; }
@@ -100,7 +101,7 @@ const errorNotice = () => screen.queryByText('뷰를 불러오지 못했습니�
 const doneToasts = () =>
   Array.from(document.querySelectorAll('[data-toast-item]'))
     .map(el => (el.textContent ?? '').trim())
-    .filter(text => text.includes(SHELL_MESSAGES.savedViewReviewDone.ko));
+    .filter(text => text.includes(SAVED_VIEW_MESSAGES.savedViewReviewDone.ko));
 
 function stubRaf() {
   const rafQueue = new Map<number, FrameRequestCallback>();
@@ -446,7 +447,7 @@ describe('P7, P8, P10, P18 & R5-1: single review slot store', () => {
             onAction: async () => {
               await gate.promise;
               settled.resolve();
-              if (ok && handle?.isOpen()) openerToast(SHELL_MESSAGES.savedViewReviewDone.ko);
+              if (ok && handle?.isOpen()) openerToast(SAVED_VIEW_MESSAGES.savedViewReviewDone.ko);
               return ok ? { ok: true as const, value: null } : { ok: false as const, reason: 'unavailable' as const };
             },
           },
@@ -869,7 +870,7 @@ describe('S1-S3: controlled PaneScreenProvider review slot under Activity (DESIG
             if (!handle?.isOpen()) return { ok: false as const, reason: 'unavailable' as const };
             withdrawn = true;
             const res = await ctx.store.withdraw!(ctx.waiting.id, { expectedVersion: ctx.waiting.version });
-            if (handle.isOpen()) ctx.getHost().toast(SHELL_MESSAGES.savedViewReviewDone.ko);
+            if (handle.isOpen()) ctx.getHost().toast(SAVED_VIEW_MESSAGES.savedViewReviewDone.ko);
             return res;
           },
         },

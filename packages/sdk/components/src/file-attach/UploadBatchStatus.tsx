@@ -2,7 +2,7 @@ import { formatNumber, type Text } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILE_ATTACH_MESSAGES } from './messages';
 import type { UploadPause } from './uploadQueue';
 
 type Props = {
@@ -23,7 +23,7 @@ type Props = {
 const ANNOUNCEMENT_INTERVAL_MS = 3000;
 
 export function UploadBatchStatus({ successful, waiting, failed, archive, hint, reason, subscribe, pause, capacitySummary, onCancel, onRetryAll, children }: Props) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILE_ATTACH_MESSAGES);
   const { lang, tx } = useI18n();
   const scope = useId();
   const total = successful + waiting + failed;

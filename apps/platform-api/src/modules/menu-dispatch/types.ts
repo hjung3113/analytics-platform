@@ -234,6 +234,11 @@ export interface MenuDispatchContribution {
   endpoints?: readonly MenuEndpointDeclaration[];
   /** Client-declared endpoint ids intentionally not implemented on this server yet; answered with `endpoint_not_implemented` unless another contribution registers them. */
   unimplementedEndpoints?: readonly string[];
+  /**
+   * Set by the declaration-bundle contribution (#4459): registration is refused when any contribution implements an id of its
+   * `unimplementedEndpoints`, so an operator's list cannot go stale. A module's own list stays overridable.
+   */
+  unimplementedMustStayAbsent?: true;
   actions?: readonly MenuActionDeclaration[];
 
   replayJudges?: Readonly<Record<string, ReplayJudge>>;
@@ -245,6 +250,11 @@ export interface MenuDispatchContribution {
    * contribution's own check service read the same vocabulary.
    */
   capabilities?: CapabilityRegistry;
+  /**
+   * The menu declaration snapshot this contribution was checked against (#4459, ADR-0156): only the declaration-bundle contribution
+   * carries it, on both assembly paths. The registry requires every id to be served and gives both ports the digest.
+   */
+  declarationSnapshot?: { readonly endpointIds: readonly string[]; readonly digest: string };
 }
 
 export type ActionOutcome = 'ok' | 'invalid' | 'conflict' | 'forbidden' | 'not_found' | 'error';

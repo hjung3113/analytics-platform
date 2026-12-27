@@ -182,6 +182,16 @@ describe('LentPanel held time', () => {
 });
 
 describe('LentPanel', () => {
+  it('reports stale declarations under the receiving screen, as the panel has no route of its own (#4459)', async () => {
+    registerLentPanel(source, { component: SourceSummary });
+    const session = testSession([receiving, owning, reading]);
+    const reportClientError = vi.fn(async () => ({ accepted: true }));
+    const adapter = testAdapter({ session: () => session, reportClientError, menuQuery: async () => ({ ...answer, outcome: 'error', data: null, message: 'declarations_stale: web a, server b' }) });
+    window.history.replaceState(null, '', url);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Receiver selection={values} /></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(reportClientError).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: 'declarations_stale', menuId: 'receiver' })));
+  });
+
   it('gives a lent source a stable empty recent list even when main has recents', async () => {
     vi.stubGlobal('localStorage', memoryStorage());
     localStorage.setItem('platform:recent:u1', JSON.stringify([

@@ -1,6 +1,6 @@
 # @ap/components
 
-[Archetype design](src/archetypes/DESIGN.md) · [Chart design](src/chart/DESIGN.md) · [Table design](src/table/DESIGN.md) · [Filter design](src/filters/DESIGN.md)
+[Archetype design](src/archetypes/DESIGN.md) · [Chart design](src/chart/DESIGN.md) · [Table design](src/table/DESIGN.md) · [Filter design](src/filters/DESIGN.md) · [Rules](rules.md)
 
 Platform Component layer (06 §13), chart contract (§16) and page archetype skeletons (§12). Menus assemble these parts.
 

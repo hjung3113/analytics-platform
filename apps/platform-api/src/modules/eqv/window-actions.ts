@@ -6,13 +6,14 @@
 import { buildInventory } from '@eqv/core';
 
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { type AttachmentsService, PLATFORM_FILE_MAX_BYTES } from '../attachments/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { equipmentSubjectId, recordEquipmentRegistered, recordWindowImported, recordWindowReplaced, recordWindowRetired } from './audit.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
 import { actionInput, type ImportWindowWire, type RawActionInput, type WindowActionWire } from './domain/action-input.js';
-import { isEquipmentId, isUuid } from './domain/mapping-checks.js';
+import { isEquipmentId } from './domain/mapping-checks.js';
 import { checkWindowFile, isWindowHex, parseUploadJson, registerErrors, type RegisterInput, windowHashOf } from './domain/window-checks.js';
 import { EQV_ONBOARDING_MENU_ID, EQV_WINDOW_IMPORT_CAPABILITY, EQV_WINDOW_IMPORT_PERMISSION } from './menu.js';
 import { equipmentScope, type ModelLookup } from './onboarding-scope.js';

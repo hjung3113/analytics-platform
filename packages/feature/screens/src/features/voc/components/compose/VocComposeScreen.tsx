@@ -10,7 +10,7 @@ import { VOC_CREATE_COPY } from '../../../../lib/copy/voc';
 import { createVocRequestSchema, isTipTapDocBlank } from '@ap/feature-shared';
 import { AnalyticsAreaPicker, ManagedSystemPicker } from '../../../../ui/index';
 import { Button, FieldLabel, Input, RichEditor, Skeleton, type TipTapDoc, useImeEnterGuard } from '@ap/ui';
-import type * as React from 'react';
+import * as React from 'react';
 import { Controller } from 'react-hook-form';
 import { AttachmentDropzone } from '../create/AttachmentDropzone';
 import { SourceContextSegmented } from '../create/SourceContextSegmented';
@@ -65,6 +65,7 @@ export function VocComposeScreen({
     hasAttachmentErrors,
     attachmentLimitExceeded,
     attachmentQueue,
+    dirty,
     uploadEditorAttachment,
     setAttachmentIds,
     setAttachmentsUploading,
@@ -74,6 +75,18 @@ export function VocComposeScreen({
     notifyError,
     discardDraft,
   } = useVocComposeController({ initialManagedSystemId, contextBlock, errorReport, onSubmitted, onDirtyChange });
+
+  // VocDrawer keeps this instance alive across in-app navigation and asks before closing;
+  // only a browser reload drops the in-memory draft, so guard beforeunload directly.
+  React.useEffect(() => {
+    if (!dirty) return;
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirty]);
 
   const [title, description, managedSystemId] = form.watch([
     'title',

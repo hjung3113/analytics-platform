@@ -29,6 +29,7 @@ const PREFIX = uid('it-audit-settings');
 // update body gains a field, and the exact `changes` below fail when SQL and judgement disagree.
 type Judgement = 'released' | 'withheld';
 const SYSTEM_FIELDS = {
+  expected_updated_at: 'withheld', // concurrency precondition, never stored in audit changes
   name: 'released',
   external_key: 'withheld', // free text: can hold a connection string
   default_owner_actor_id: 'released',

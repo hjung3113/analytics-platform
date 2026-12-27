@@ -1,0 +1,629 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: false) > cleared 1`] = `
+"<div>
+<p role="status" aria-live="polite" class="sr-only">
+</p>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: false) > partly failed 1`] = `
+"<div class="space-y-2 border border-border-subtle bg-surface-card p-3">
+<div class="flex flex-wrap items-start gap-2" aria-busy="false">
+<span class="flex h-8 items-center text-sm font-medium tabular">1개 선택</span>
+<div class="flex min-w-0 flex-col gap-1.5">
+<div class="grid content-start gap-1.5">
+<label class="text-sm font-medium text-text-primary leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="id1">사유</label>
+<div class="flex items-center gap-2">
+<div class="grid min-w-0 flex-1">
+<input data-size="toolbar" class="flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger h-8 bg-surface-sunken px-2.5 py-0 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium" id="id1" value="">
+</div>
+<div class="flex shrink-0 empty:hidden">
+<div class="flex flex-wrap items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">Apply</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">선택 해제</button>
+</div>
+</div>
+</div>
+</div>
+<p id="id1-error" aria-live="polite" class="sr-only">
+</p>
+</div>
+</div>
+<p role="status" aria-live="polite" class="text-sm">
+<span class="block">1개 완료 · 1개 실패</span>
+</p>
+<ul class="space-y-1 text-sm text-accent-danger">
+<li>
+<strong>Beta</strong> · Changed by someone else</li>
+</ul>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">실패한 행만 다시 시도</button>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: false) > running 1`] = `
+"<div class="space-y-2 border border-border-subtle bg-surface-card p-3">
+<div class="flex flex-wrap items-start gap-2" aria-busy="true">
+<span class="flex h-8 items-center text-sm font-medium tabular">1개 선택</span>
+<div class="flex min-w-0 flex-col gap-1.5">
+<div class="grid content-start gap-1.5">
+<label class="text-sm font-medium text-text-primary leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="id1">사유</label>
+<div class="flex items-center gap-2">
+<div class="grid min-w-0 flex-1">
+<input data-size="toolbar" class="flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger h-8 bg-surface-sunken px-2.5 py-0 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium" id="id1" value="" disabled="">
+</div>
+<div class="flex shrink-0 empty:hidden">
+<div class="flex flex-wrap items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button" disabled="">Apply</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button" disabled="">선택 해제</button>
+</div>
+</div>
+</div>
+</div>
+<p id="id1-error" aria-live="polite" class="sr-only">
+</p>
+</div>
+</div>
+<p role="status" aria-live="polite" class="text-sm">처리 중</p>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: false) > selected 1`] = `
+"<div class="space-y-2 border border-border-subtle bg-surface-card p-3">
+<div class="flex flex-wrap items-start gap-2" aria-busy="false">
+<span class="flex h-8 items-center text-sm font-medium tabular">2개 선택</span>
+<div class="flex min-w-0 flex-col gap-1.5">
+<div class="grid content-start gap-1.5">
+<label class="text-sm font-medium text-text-primary leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70" for="id1">사유</label>
+<div class="flex items-center gap-2">
+<div class="grid min-w-0 flex-1">
+<input data-size="toolbar" class="flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger h-8 bg-surface-sunken px-2.5 py-0 text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium" id="id1" value="">
+</div>
+<div class="flex shrink-0 empty:hidden">
+<div class="flex flex-wrap items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">Apply</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">선택 해제</button>
+</div>
+</div>
+</div>
+</div>
+<p id="id1-error" aria-live="polite" class="sr-only">
+</p>
+</div>
+</div>
+<p role="status" aria-live="polite" class="sr-only">
+</p>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: true) > cleared 1`] = `
+"<div>
+<p tabindex="-1" role="status" aria-live="polite" class="sr-only">
+</p>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: true) > partly failed 1`] = `
+"<div class="space-y-2 border border-border-subtle bg-surface-card p-3">
+<div>
+<div class="@container/batch w-full min-w-0">
+<div role="group" aria-labelledby="id1" class="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
+<span id="id1" class="shrink-0 text-sm font-medium tabular @max-xl/batch:sr-only">1개 선택</span>
+<div class="flex min-w-16 items-center gap-2 @max-xl/batch:flex-1">
+<label class="text-sm font-medium text-text-primary leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 shrink-0 @max-xl/batch:sr-only" for="id2">
+<span>사유</span>
+</label>
+<div class="w-44 min-w-16 @max-xl/batch:w-full">
+<input data-size="toolbar" class="flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger h-8 bg-surface-sunken px-2.5 py-0 text-sm @max-xl:px-1 @max-xl:placeholder:text-xs @max-xl:placeholder:text-text-secondary @xl:placeholder:opacity-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium" id="id2" placeholder="사유" value="">
+</div>
+</div>
+<div class="flex shrink-0 items-center gap-2 @max-xl/batch:gap-1">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:max-w-36 @max-xl/batch:whitespace-normal" type="button">
+<span class="@max-xl/batch:leading-none">Apply</span>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:w-8" type="button" aria-label="선택 해제" title="선택 해제">
+<span class="@max-xl/batch:hidden">선택 해제</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x hidden size-4 shrink-0 @max-xl/batch:inline-block" aria-hidden="true">
+<path d="M18 6 6 18">
+</path>
+<path d="m6 6 12 12">
+</path>
+</svg>
+</button>
+</div>
+<p id="id2-error" aria-live="polite" class="min-w-0 flex-1 truncate text-xs leading-none text-text-danger-label @max-3xl/batch:sr-only">
+</p>
+</div>
+</div>
+</div>
+<p tabindex="-1" role="status" aria-live="polite" class="text-sm">
+<span class="block">1개 완료 · 1개 실패</span>
+</p>
+<ul tabindex="0" class="space-y-1 text-sm text-accent-danger max-h-24 overflow-y-auto wrap-anywhere">
+<li>
+<strong>Beta</strong> · Changed by someone else</li>
+</ul>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button">실패한 행만 다시 시도</button>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: true) > running 1`] = `
+"<div>
+<div>
+<div class="@container/batch w-full min-w-0">
+<div role="group" aria-labelledby="id1" class="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
+<span id="id1" class="shrink-0 text-sm font-medium tabular @max-xl/batch:sr-only">1개 선택</span>
+<div tabindex="-1" role="status" class="min-w-0 text-xs leading-tight @max-xl/batch:flex-1">처리 중</div>
+<div class="flex shrink-0 items-center gap-2 @max-xl/batch:gap-1">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:max-w-36 @max-xl/batch:whitespace-normal" type="button" disabled="">
+<span class="@max-xl/batch:leading-none">Apply</span>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:w-8" type="button" aria-label="선택 해제" title="선택 해제" disabled="">
+<span class="@max-xl/batch:hidden">선택 해제</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x hidden size-4 shrink-0 @max-xl/batch:inline-block" aria-hidden="true">
+<path d="M18 6 6 18">
+</path>
+<path d="m6 6 12 12">
+</path>
+</svg>
+</button>
+</div>
+</div>
+</div>
+</div>
+<p tabindex="-1" role="status" aria-live="polite" class="sr-only">
+</p>
+</div>"
+`;
+
+exports[`keeps the bulk bar markup through a partly failed run (toolbar: true) > selected 1`] = `
+"<div>
+<div>
+<div class="@container/batch w-full min-w-0">
+<div role="group" aria-labelledby="id1" class="flex min-w-0 items-center gap-2 @max-xl/batch:gap-1">
+<span id="id1" class="shrink-0 text-sm font-medium tabular @max-xl/batch:sr-only">2개 선택</span>
+<div class="flex min-w-16 items-center gap-2 @max-xl/batch:flex-1">
+<label class="text-sm font-medium text-text-primary leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 shrink-0 @max-xl/batch:sr-only" for="id2">
+<span>사유</span>
+</label>
+<div class="w-44 min-w-16 @max-xl/batch:w-full">
+<input data-size="toolbar" class="flex w-full rounded-md border border-border-control text-text-primary placeholder:text-text-muted aria-invalid:border-accent-danger h-8 bg-surface-sunken px-2.5 py-0 text-sm @max-xl:px-1 @max-xl:placeholder:text-xs @max-xl:placeholder:text-text-secondary @xl:placeholder:opacity-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 file:border-0 file:bg-transparent file:text-sm file:font-medium" id="id2" placeholder="사유" value="">
+</div>
+</div>
+<div class="flex shrink-0 items-center gap-2 @max-xl/batch:gap-1">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:max-w-36 @max-xl/batch:whitespace-normal" type="button">
+<span class="@max-xl/batch:leading-none">Apply</span>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 @max-xl/batch:w-8" type="button" aria-label="선택 해제" title="선택 해제">
+<span class="@max-xl/batch:hidden">선택 해제</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-x hidden size-4 shrink-0 @max-xl/batch:inline-block" aria-hidden="true">
+<path d="M18 6 6 18">
+</path>
+<path d="m6 6 12 12">
+</path>
+</svg>
+</button>
+</div>
+<p id="id2-error" aria-live="polite" class="min-w-0 flex-1 truncate text-xs leading-none text-text-danger-label @max-3xl/batch:sr-only">
+</p>
+</div>
+</div>
+</div>
+<p tabindex="-1" role="status" aria-live="polite" class="sr-only">
+</p>
+</div>"
+`;
+
+exports[`keeps the table markup: header, select column and the bar above the rows > nothing selected 1`] = `
+"<section tabindex="-1" aria-label="table" style="--ap-table-row-h: 32px;" data-table-size="normal" class="flex flex-col rounded-lg border border-border-subtle bg-surface-card">
+<div data-table-toolbar="true" class="flex items-center justify-between gap-2 min-h-14 p-4">
+<div class="flex min-w-0 flex-1 items-center gap-2">
+<div data-table-lead="true" class="flex min-w-0 max-w-full shrink-0 items-center gap-2">
+<div class="min-w-0 max-w-80">
+<div class="flex min-w-0 items-center gap-1">
+<h2 class="t-card-title min-w-0 truncate" title="T">T</h2>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<div data-table-controls="true" class="flex shrink-0 items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" data-table-size-select="true" type="button" id="radix-id1" aria-haspopup="menu" aria-expanded="false" data-state="closed">표 크기: 보통<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-3.5" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-columns-3 lucide-panels-left-right size-3.5" aria-hidden="true">
+<rect width="18" height="18" x="3" y="3" rx="2">
+</rect>
+<path d="M9 3v18">
+</path>
+<path d="M15 3v18">
+</path>
+</svg>컬럼</button>
+</div>
+</div>
+</div>
+<div data-table-status-line="true" class="relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted min-h-9 border-t border-border-subtle px-3 py-1.5">
+<div class="min-w-0 flex-1 basis-80">
+<div role="group" aria-label="필터" data-filter-line="true" class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+<button type="button" data-filter-add="true" aria-label="필터 추가" class="inline-flex h-6 items-center rounded-md border text-xs gap-1 border-border-control px-2 text-text-secondary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus size-3" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>필터</button>
+<span role="status" data-filter-dropped="true" class="sr-only">
+</span>
+</div>
+</div>
+<span class="min-w-0 tabular wrap-anywhere ml-auto" aria-live="polite">3건 · 1/1 페이지</span>
+<span data-table-result-trust="true" class="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
+</span>
+</div>
+<div aria-busy="false">
+<div tabindex="0" aria-label="스크롤 가능한 행 영역" class="scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none] overscroll-contain" style="max-height: 300px;">
+<div role="table" aria-label="table" aria-rowcount="4" aria-busy="false" class="min-w-full" style="width: 800px;">
+<div role="rowgroup" class="sticky top-0 z-[5]">
+<div role="row" class="flex">
+<div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
+</button>
+</div>
+<div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
+<span class="min-w-0 truncate">Name</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-down size-3 shrink-0 opacity-40" aria-hidden="true">
+<path d="m21 16-4 4-4-4">
+</path>
+<path d="M17 20V4">
+</path>
+<path d="m3 8 4-4 4 4">
+</path>
+<path d="M7 4v16">
+</path>
+</svg>
+</button>
+<button type="button" aria-label="Name 필터" aria-pressed="false" data-column-filter="name" class="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-xs hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring opacity-0 group-hover/head:opacity-100 data-[state=open]:opacity-100" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list-filter size-3" aria-hidden="true">
+<path d="M2 5h20">
+</path>
+<path d="M6 12h12">
+</path>
+<path d="M9 19h6">
+</path>
+</svg>
+</button>
+<div aria-hidden="true" data-column-resizer="true" class="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+<span class="h-full w-px bg-border-subtle group-hover/resize:bg-accent-primary">
+</span>
+</div>
+</div>
+</div>
+</div>
+<div role="rowgroup" class="relative" style="height: 2400px;">
+<div role="row" data-index="0" aria-rowindex="2" aria-selected="false" data-row-id="a" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(0px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 a">
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Alpha</div>
+</div>
+<div role="row" data-index="1" aria-rowindex="3" aria-selected="false" data-row-id="b" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(800px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 b">
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Beta</div>
+</div>
+<div role="row" data-index="2" aria-rowindex="4" aria-selected="false" data-row-id="c" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(1600px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 c">
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Gamma</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-end gap-2 border-t border-border-subtle p-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">이전</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">다음</button>
+</div>
+</section>"
+`;
+
+exports[`keeps the table markup: header, select column and the bar above the rows > one selected 1`] = `
+"<section tabindex="-1" aria-label="table" style="--ap-table-row-h: 32px;" data-table-size="normal" class="flex flex-col rounded-lg border border-border-subtle bg-surface-card">
+<div data-table-toolbar="true" class="flex items-center justify-between gap-2 min-h-14 p-4">
+<div class="flex min-w-0 flex-1 items-center gap-2">
+<div data-table-lead="true" class="flex min-w-0 max-w-full shrink-0 items-center gap-2">
+<div class="min-w-0 max-w-80">
+<div class="flex min-w-0 items-center gap-1">
+<h2 class="t-card-title min-w-0 truncate" title="T">T</h2>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<div data-table-controls="true" class="flex shrink-0 items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" data-table-size-select="true" type="button" id="radix-id1" aria-haspopup="menu" aria-expanded="false" data-state="closed">표 크기: 보통<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-3.5" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-columns-3 lucide-panels-left-right size-3.5" aria-hidden="true">
+<rect width="18" height="18" x="3" y="3" rx="2">
+</rect>
+<path d="M9 3v18">
+</path>
+<path d="M15 3v18">
+</path>
+</svg>컬럼</button>
+</div>
+</div>
+</div>
+<div data-table-status-line="true" class="relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted min-h-9 border-t border-border-subtle px-3 py-1.5">
+<div class="min-w-0 flex-1 basis-80">
+<div role="group" aria-label="필터" data-filter-line="true" class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+<button type="button" data-filter-add="true" aria-label="필터 추가" class="inline-flex h-6 items-center rounded-md border text-xs gap-1 border-border-control px-2 text-text-secondary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus size-3" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>필터</button>
+<span role="status" data-filter-dropped="true" class="sr-only">
+</span>
+</div>
+</div>
+<span class="min-w-0 tabular wrap-anywhere ml-auto" aria-live="polite">3건 · 1/1 페이지</span>
+<span data-table-result-trust="true" class="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
+</span>
+</div>
+<div class="flex min-h-10 flex-wrap items-center gap-3 border-t border-border-subtle bg-accent-primary-soft px-3 py-2 text-xs">
+<span class="font-semibold tabular" data-testid="selected-count">1행 선택</span>
+<button type="button">Apply a</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2">선택 해제</button>
+<span class="text-text-secondary">선택은 현재 조회 결과 안에서만 유지되며 Context 변경 시 해제됩니다.</span>
+</div>
+<div aria-busy="false">
+<div tabindex="0" aria-label="스크롤 가능한 행 영역" class="scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none] overscroll-contain" style="max-height: 300px;">
+<div role="table" aria-label="table" aria-rowcount="4" aria-busy="false" class="min-w-full" style="width: 800px;">
+<div role="rowgroup" class="sticky top-0 z-[5]">
+<div role="row" class="flex">
+<div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" role="checkbox" aria-checked="mixed" data-state="indeterminate" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
+<span data-state="indeterminate" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-minus h-4 w-4" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
+<span class="min-w-0 truncate">Name</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-down size-3 shrink-0 opacity-40" aria-hidden="true">
+<path d="m21 16-4 4-4-4">
+</path>
+<path d="M17 20V4">
+</path>
+<path d="m3 8 4-4 4 4">
+</path>
+<path d="M7 4v16">
+</path>
+</svg>
+</button>
+<button type="button" aria-label="Name 필터" aria-pressed="false" data-column-filter="name" class="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-xs hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring opacity-0 group-hover/head:opacity-100 data-[state=open]:opacity-100" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list-filter size-3" aria-hidden="true">
+<path d="M2 5h20">
+</path>
+<path d="M6 12h12">
+</path>
+<path d="M9 19h6">
+</path>
+</svg>
+</button>
+<div aria-hidden="true" data-column-resizer="true" class="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+<span class="h-full w-px bg-border-subtle group-hover/resize:bg-accent-primary">
+</span>
+</div>
+</div>
+</div>
+</div>
+<div role="rowgroup" class="relative" style="height: 2400px;">
+<div role="row" data-index="0" aria-rowindex="2" aria-selected="true" data-row-id="a" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(0px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 a">
+<span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
+<path d="M20 6 9 17l-5-5">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Alpha</div>
+</div>
+<div role="row" data-index="1" aria-rowindex="3" aria-selected="false" data-row-id="b" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(800px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 b">
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Beta</div>
+</div>
+<div role="row" data-index="2" aria-rowindex="4" aria-selected="false" data-row-id="c" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(1600px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="false" data-state="unchecked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 c">
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Gamma</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-end gap-2 border-t border-border-subtle p-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">이전</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">다음</button>
+</div>
+</section>"
+`;
+
+exports[`keeps the table markup: header, select column and the bar above the rows > page selected 1`] = `
+"<section tabindex="-1" aria-label="table" style="--ap-table-row-h: 32px;" data-table-size="normal" class="flex flex-col rounded-lg border border-border-subtle bg-surface-card">
+<div data-table-toolbar="true" class="flex items-center justify-between gap-2 min-h-14 p-4">
+<div class="flex min-w-0 flex-1 items-center gap-2">
+<div data-table-lead="true" class="flex min-w-0 max-w-full shrink-0 items-center gap-2">
+<div class="min-w-0 max-w-80">
+<div class="flex min-w-0 items-center gap-1">
+<h2 class="t-card-title min-w-0 truncate" title="T">T</h2>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center gap-2 shrink-0">
+<div data-table-controls="true" class="flex shrink-0 items-center gap-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" data-table-size-select="true" type="button" id="radix-id1" aria-haspopup="menu" aria-expanded="false" data-state="closed">표 크기: 보통<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-chevron-down size-3.5" aria-hidden="true">
+<path d="m6 9 6 6 6-6">
+</path>
+</svg>
+</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2" type="button" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-columns-3 lucide-panels-left-right size-3.5" aria-hidden="true">
+<rect width="18" height="18" x="3" y="3" rx="2">
+</rect>
+<path d="M9 3v18">
+</path>
+<path d="M15 3v18">
+</path>
+</svg>컬럼</button>
+</div>
+</div>
+</div>
+<div data-table-status-line="true" class="relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted min-h-9 border-t border-border-subtle px-3 py-1.5">
+<div class="min-w-0 flex-1 basis-80">
+<div role="group" aria-label="필터" data-filter-line="true" class="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+<button type="button" data-filter-add="true" aria-label="필터 추가" class="inline-flex h-6 items-center rounded-md border text-xs gap-1 border-border-control px-2 text-text-secondary hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-plus size-3" aria-hidden="true">
+<path d="M5 12h14">
+</path>
+<path d="M12 5v14">
+</path>
+</svg>필터</button>
+<span role="status" data-filter-dropped="true" class="sr-only">
+</span>
+</div>
+</div>
+<span class="min-w-0 tabular wrap-anywhere ml-auto" aria-live="polite">3건 · 1/1 페이지</span>
+<span data-table-result-trust="true" class="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
+</span>
+</div>
+<div class="flex min-h-10 flex-wrap items-center gap-3 border-t border-border-subtle bg-accent-primary-soft px-3 py-2 text-xs">
+<span class="font-semibold tabular" data-testid="selected-count">3행 선택</span>
+<button type="button">Apply a,b,c</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 text-text-primary hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2">선택 해제</button>
+<span class="text-text-secondary">선택은 현재 조회 결과 안에서만 유지되며 Context 변경 시 해제됩니다.</span>
+</div>
+<div aria-busy="false">
+<div tabindex="0" aria-label="스크롤 가능한 행 영역" class="scrollbar-panel overflow-auto border-t border-border-subtle [overflow-anchor:none] overscroll-contain" style="max-height: 300px;">
+<div role="table" aria-label="table" aria-rowcount="4" aria-busy="false" class="min-w-full" style="width: 800px;">
+<div role="rowgroup" class="sticky top-0 z-[5]">
+<div role="row" class="flex">
+<div role="columnheader" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="현재 페이지 전체 선택">
+<span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
+<path d="M20 6 9 17l-5-5">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="columnheader" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" title="Name" aria-sort="none" class="flex min-h-8 items-center overflow-hidden whitespace-nowrap px-4 py-1 pointer-coarse:min-h-11 group/head t-table-header border-b border-border-subtle bg-surface-sunken text-text-secondary">
+<button type="button" class="-mx-1 inline-flex min-w-0 items-center gap-1 rounded-xs px-1 hover:text-text-primary">
+<span class="min-w-0 truncate">Name</span>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-arrow-up-down size-3 shrink-0 opacity-40" aria-hidden="true">
+<path d="m21 16-4 4-4-4">
+</path>
+<path d="M17 20V4">
+</path>
+<path d="m3 8 4-4 4 4">
+</path>
+<path d="M7 4v16">
+</path>
+</svg>
+</button>
+<button type="button" aria-label="Name 필터" aria-pressed="false" data-column-filter="name" class="ml-1 inline-flex size-6 shrink-0 items-center justify-center rounded-xs hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring opacity-0 group-hover/head:opacity-100 data-[state=open]:opacity-100" aria-haspopup="dialog" aria-expanded="false" data-state="closed">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-list-filter size-3" aria-hidden="true">
+<path d="M2 5h20">
+</path>
+<path d="M6 12h12">
+</path>
+<path d="M9 19h6">
+</path>
+</svg>
+</button>
+<div aria-hidden="true" data-column-resizer="true" class="group/resize absolute right-0 top-0 flex h-full w-2 cursor-col-resize touch-none justify-end">
+<span class="h-full w-px bg-border-subtle group-hover/resize:bg-accent-primary">
+</span>
+</div>
+</div>
+</div>
+</div>
+<div role="rowgroup" class="relative" style="height: 2400px;">
+<div role="row" data-index="0" aria-rowindex="2" aria-selected="true" data-row-id="a" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(0px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 a">
+<span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
+<path d="M20 6 9 17l-5-5">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Alpha</div>
+</div>
+<div role="row" data-index="1" aria-rowindex="3" aria-selected="true" data-row-id="b" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(800px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 b">
+<span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
+<path d="M20 6 9 17l-5-5">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Beta</div>
+</div>
+<div role="row" data-index="2" aria-rowindex="4" aria-selected="true" data-row-id="c" class="group absolute left-0 top-0 flex w-full" style="transform: translateY(1600px);">
+<div role="cell" data-column="_select" style="width: 60px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">
+<button type="button" role="checkbox" aria-checked="true" data-state="checked" value="on" class="peer shrink-0 rounded-sm border border-border-control focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-accent-primary data-[state=checked]:bg-accent-primary data-[state=checked]:text-text-on-accent data-[state=indeterminate]:border-accent-primary data-[state=indeterminate]:bg-accent-primary data-[state=indeterminate]:text-text-on-accent size-3.5" aria-label="선택 c">
+<span data-state="checked" class="flex items-center justify-center text-current" style="pointer-events: none;">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-check h-4 w-4" aria-hidden="true">
+<path d="M20 6 9 17l-5-5">
+</path>
+</svg>
+</span>
+</button>
+</div>
+<div role="cell" data-column="name" style="width: 740px; flex-shrink: 0; position: relative;" class="flex min-h-8 items-center px-4 py-1 pointer-coarse:min-h-11 overflow-visible whitespace-normal [overflow-wrap:anywhere] t-body border-b border-border-row bg-surface-card group-hover:bg-surface-row-hover group-aria-selected:bg-surface-row-selected">Gamma</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="flex items-center justify-end gap-2 border-t border-border-subtle p-2">
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">이전</button>
+<button class="inline-flex items-center justify-center whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 bg-surface-raised on-canvas-band:bg-transparent text-text-primary border border-border-subtle hover:bg-surface-row-hover h-8 shrink-0 gap-1.5 px-2 aria-disabled:cursor-not-allowed aria-disabled:opacity-50" disabled="">다음</button>
+</div>
+</section>"
+`;

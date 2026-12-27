@@ -268,14 +268,14 @@ describe('<ConversationTimeline>', () => {
 
 describe('deduplicated timeline rendering', () => {
   const publicInline = [
-    makeEntry('public-1', 'reporter_reply', 'first public body', '2026-05-01T01:00:00Z'),
-    makeEntry('public-2', 'public_update', 'second public body', '2026-05-01T02:00:00Z'),
     makeEntry('public-3', 'reporter_reply', 'third public body', '2026-05-01T03:00:00Z'),
+    makeEntry('public-2', 'public_update', 'second public body', '2026-05-01T02:00:00Z'),
+    makeEntry('public-1', 'reporter_reply', 'first public body', '2026-05-01T01:00:00Z'),
   ];
   const internalInline = [
-    makeEntry('internal-1', 'internal_comment', 'first internal body', '2026-05-01T01:30:00Z'),
-    makeEntry('internal-2', 'internal_comment', 'second internal body', '2026-05-01T02:30:00Z'),
     makeEntry('internal-3', 'internal_comment', 'third internal body', '2026-05-01T03:30:00Z'),
+    makeEntry('internal-2', 'internal_comment', 'second internal body', '2026-05-01T02:30:00Z'),
+    makeEntry('internal-1', 'internal_comment', 'first internal body', '2026-05-01T01:30:00Z'),
   ];
 
   it.each([
@@ -313,9 +313,9 @@ describe('deduplicated timeline rendering', () => {
   ] as const)(
     'AC-A3b %s timeline keeps the older page entry and the deduplicated inline entries in order',
     (_, Component, inline, older) => {
-      const { container } = renderTimeline(Component, inline, [[older, ...inline]]);
+      const { container } = renderTimeline(Component, inline, [[...inline, older]]);
       const ids = renderedIds(container);
-      const expectedIds = [older.id, ...inline.map((entry) => entry.id)];
+      const expectedIds = [...inline.map((entry) => entry.id), older.id];
 
       expect(ids).toEqual(expectedIds);
       expect(new Set(ids)).toEqual(new Set(expectedIds));
@@ -421,7 +421,7 @@ describe('deduplicated timeline rendering', () => {
       );
 
       expect(screen.getByRole('alert')).toHaveTextContent('대화를 불러오지 못했습니다.');
-      expect(renderedIds(container)).toEqual([older.id, ...inline.map((entry) => entry.id)]);
+      expect(renderedIds(container)).toEqual([...inline.map((entry) => entry.id), older.id]);
       fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
       expect(fetchNextPage).toHaveBeenCalledTimes(1);
       expect(refetch).not.toHaveBeenCalled();

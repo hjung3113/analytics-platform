@@ -128,7 +128,7 @@ describe('CommandPalette state definitions (#4132)', () => {
           expect(options[0]).toHaveClass('bg-accent-primary-soft', 'forced-active-outline');
           expect(search).toHaveAttribute('aria-activedescendant', options[0]!.id);
           const overlay = document.querySelector<HTMLElement>('[data-state="open"][class*="inset-0"]');
-          expect(overlay).toHaveClass('bg-accent-primary/16');
+          expect(overlay).toHaveClass('bg-scrim-palette');
           break;
         }
         case 'open-filtering': {

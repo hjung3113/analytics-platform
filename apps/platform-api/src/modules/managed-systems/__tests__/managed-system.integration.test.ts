@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -1324,5 +1324,342 @@ describe.skipIf(!runIntegration)('Managed Systems write path', () => {
         .json()
         .items.filter((item: { managed_system_id: string }) => item.managed_system_id === id),
     ).toEqual([]);
+  });
+
+  // ── optimistic concurrency and replay access (#4821) ───────────────
+  it('two sequential writers with the same expected_updated_at: first 200, second 409 conflict.stale_write with current_updated_at and one audit event', async () => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/managed-systems',
+      headers,
+      payload: { slug: 'it-stale-seq', name: 'Initial' },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id, updated_at: t0 } = created.json<{ id: string; updated_at: string }>();
+
+    const first = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers,
+      payload: { expected_updated_at: t0, name: 'Writer 1' },
+    });
+    expect(first.statusCode).toBe(200);
+    const t1 = first.json<{ updated_at: string }>().updated_at;
+    expect(Date.parse(t1)).toBeGreaterThan(Date.parse(t0));
+
+    const second = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers,
+      payload: { expected_updated_at: t0, name: 'Writer 2' },
+    });
+    expect(second.statusCode).toBe(409);
+    expect(second.json()).toMatchObject({
+      code: 'conflict.stale_write',
+      detail: { current_updated_at: t1 },
+    });
+
+    // Stale check runs before change validation (reserved external_key / no-op).
+    const staleInvalid = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers,
+      payload: { expected_updated_at: t0, external_key: 'platform' },
+    });
+    expect(staleInvalid.statusCode).toBe(409);
+    expect(staleInvalid.json()).toMatchObject({
+      code: 'conflict.stale_write',
+      detail: { current_updated_at: t1 },
+    });
+
+    const audit = await ops.pool.query(
+      `select count(*)::int as n from core.audit_log where event_type = 'managed_system_updated' and subject_id = $1`,
+      [id],
+    );
+    expect(audit.rows[0]?.n).toBe(1);
+  });
+
+  it('two concurrent writers with the same expected_updated_at: one 200, one 409 conflict.stale_write, one audit event', async () => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/managed-systems',
+      headers,
+      payload: { slug: 'it-stale-conc', name: 'Initial' },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id, updated_at: t0 } = created.json<{ id: string; updated_at: string }>();
+
+    const blocker = await dbHandle.pool.connect();
+    let reqA: PromiseLike<Awaited<ReturnType<typeof app.inject>>> | undefined;
+    let reqB: PromiseLike<Awaited<ReturnType<typeof app.inject>>> | undefined;
+    let resA: Awaited<ReturnType<typeof app.inject>>;
+    let resB: Awaited<ReturnType<typeof app.inject>>;
+    let released = false;
+    try {
+      await blocker.query('begin');
+      const pid = (await blocker.query<{ pid: number }>('select pg_backend_pid() as pid')).rows[0]?.pid;
+      if (!pid) throw new Error('Blocker PID missing');
+      await blocker.query('select 1 from core.managed_systems where id = $1 for update', [id]);
+
+      reqA = app
+        .inject({
+          method: 'PATCH',
+          url: `/managed-systems/${id}`,
+          headers,
+          payload: { expected_updated_at: t0, name: 'Concurrent A' },
+        })
+        .then((r) => r);
+      reqB = app
+        .inject({
+          method: 'PATCH',
+          url: `/managed-systems/${id}`,
+          headers,
+          payload: { expected_updated_at: t0, name: 'Concurrent B' },
+        })
+        .then((r) => r);
+
+      const deadline = Date.now() + 3000;
+      let waitingCount = 0;
+      while (Date.now() < deadline) {
+        const observed = await ops.pool.query<{ n: number }>(
+          `with recursive blocked(pid) as (
+             select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))
+             union
+             select a.pid from pg_stat_activity a join blocked b on b.pid = any(pg_blocking_pids(a.pid))
+           )
+           select count(*)::int as n from blocked`,
+          [pid],
+        );
+        waitingCount = observed.rows[0]?.n ?? 0;
+        if (waitingCount >= 2) break;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(waitingCount).toBe(2);
+
+      await blocker.query('rollback');
+      released = true;
+      [resA, resB] = await Promise.all([reqA, reqB]);
+    } finally {
+      if (!released) await blocker.query('rollback').catch(() => {});
+      blocker.release();
+      await Promise.allSettled([reqA, reqB].filter(Boolean));
+    }
+
+    const sorted = [resA, resB].sort((a, b) => a.statusCode - b.statusCode);
+    const winner = sorted[0];
+    const loser = sorted[1];
+    expect(winner?.statusCode).toBe(200);
+    expect(loser?.statusCode).toBe(409);
+    const winnerUpdatedAt = winner?.json<{ updated_at: string }>().updated_at;
+    expect(loser?.json()).toMatchObject({
+      code: 'conflict.stale_write',
+      detail: { current_updated_at: winnerUpdatedAt },
+    });
+
+    const audit = await ops.pool.query(
+      `select count(*)::int as n from core.audit_log where event_type = 'managed_system_updated' and subject_id = $1`,
+      [id],
+    );
+    expect(audit.rows[0]?.n).toBe(1);
+  });
+
+  it('fixed clock: row with microseconds accepts client millisecond updated_at, and two writes + archive inside one millisecond advance updated_at by at least 1 ms each', async () => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/managed-systems',
+      headers,
+      payload: { slug: 'it-ms-tick', name: 'Tick 0' },
+    });
+    expect(created.statusCode).toBe(201);
+    const id = created.json<{ id: string }>().id;
+
+    // Seed microsecond precision on the stored row (like defaultNow()).
+    await ops.pool.query(
+      `update core.managed_systems set updated_at = '2026-12-26T00:00:00.123789Z'::timestamptz where id = $1`,
+      [id],
+    );
+    const listed = await app.inject({
+      method: 'GET',
+      url: '/managed-systems?slug=it-ms-tick',
+      headers,
+    });
+    expect(listed.statusCode).toBe(200);
+    const clientT0 = listed.json<{ items: Array<{ updated_at: string }> }>().items[0]?.updated_at;
+    expect(clientT0).toBe('2026-12-26T00:00:00.123Z');
+
+    const fixedMs = Date.parse('2026-12-26T00:00:00.123Z');
+    vi.useFakeTimers({ now: fixedMs, toFake: ['Date'] });
+    try {
+      const first = await app.inject({
+        method: 'PATCH',
+        url: `/managed-systems/${id}`,
+        headers,
+        payload: { expected_updated_at: clientT0, name: 'Tick 1' },
+      });
+      expect(first.statusCode).toBe(200);
+      const t1 = first.json<{ updated_at: string }>().updated_at;
+      expect(Date.parse(t1)).toBeGreaterThanOrEqual(fixedMs + 1);
+
+      const second = await app.inject({
+        method: 'PATCH',
+        url: `/managed-systems/${id}`,
+        headers,
+        payload: { expected_updated_at: t1, name: 'Tick 2' },
+      });
+      expect(second.statusCode).toBe(200);
+      const t2 = second.json<{ updated_at: string }>().updated_at;
+      expect(Date.parse(t2)).toBeGreaterThanOrEqual(Date.parse(t1) + 1);
+      expect(t2).not.toBe(t1);
+
+      const archived = await app.inject({
+        method: 'POST',
+        url: `/managed-systems/${id}/archive`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+      });
+      expect(archived.statusCode).toBe(200);
+      const t3 = archived.json<{ updated_at: string }>().updated_at;
+      expect(Date.parse(t3)).toBeGreaterThanOrEqual(Date.parse(t2) + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omitted expected_updated_at, no-op updated_at preservation, and same-key replay after success', async () => {
+    const cookie = await loginAs(app, 'mock-admin-1');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' };
+    const created = await app.inject({
+      method: 'POST',
+      url: '/managed-systems',
+      headers,
+      payload: { slug: 'it-noop-replay', name: 'Base' },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id, updated_at: t0 } = created.json<{ id: string; updated_at: string }>();
+
+    // No-op keeps updated_at and writes no audit event.
+    const noop = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers,
+      payload: { expected_updated_at: t0, name: 'Base' },
+    });
+    expect(noop.statusCode).toBe(200);
+    expect(noop.json<{ updated_at: string }>().updated_at).toBe(t0);
+    const noopAudit = await ops.pool.query(
+      `select count(*)::int as n from core.audit_log where event_type = 'managed_system_updated' and subject_id = $1`,
+      [id],
+    );
+    expect(noopAudit.rows[0]?.n).toBe(0);
+
+    // Same key replay after a success returns the stored 200, not a 409 conflict.
+    const key = randomUUID();
+    const first = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers: { ...headers, 'idempotency-key': key },
+      payload: { expected_updated_at: t0, name: 'Updated Once' },
+    });
+    expect(first.statusCode).toBe(200);
+    const replay = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers: { ...headers, 'idempotency-key': key },
+      payload: { expected_updated_at: t0, name: 'Updated Once' },
+    });
+    expect(replay.statusCode).toBe(200);
+    expect(replay.json()).toEqual(first.json());
+
+    // Omitting expected_updated_at behaves as today even after prior updates.
+    const withoutField = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers,
+      payload: { name: 'Updated Without Field' },
+    });
+    expect(withoutField.statusCode).toBe(200);
+    expect(withoutField.json<{ name: string }>().name).toBe('Updated Without Field');
+
+    const audit = await ops.pool.query(
+      `select count(*)::int as n from core.audit_log where event_type = 'managed_system_updated' and subject_id = $1`,
+      [id],
+    );
+    expect(audit.rows[0]?.n).toBe(2);
+  });
+
+  it('replaying a stored create, update or archive answer after workspace.admin permission is gone is refused with 403', async () => {
+    const cookie = await loginAs(app, deniedAdminExternalId);
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'content-type': 'application/json' };
+    const createKey = randomUUID();
+    const updateKey = randomUUID();
+    const archiveKey = randomUUID();
+    const createPayload = { slug: 'it-replay-perm', name: 'Replay Perm' };
+
+    const created = await app.inject({
+      method: 'POST',
+      url: '/managed-systems',
+      headers: { ...headers, 'idempotency-key': createKey },
+      payload: createPayload,
+    });
+    expect(created.statusCode).toBe(201);
+    const { id, updated_at: t0 } = created.json<{ id: string; updated_at: string }>();
+
+    const updatePayload = { expected_updated_at: t0, name: 'Replay Perm 2' };
+    const updated = await app.inject({
+      method: 'PATCH',
+      url: `/managed-systems/${id}`,
+      headers: { ...headers, 'idempotency-key': updateKey },
+      payload: updatePayload,
+    });
+    expect(updated.statusCode).toBe(200);
+
+    const archived = await app.inject({
+      method: 'POST',
+      url: `/managed-systems/${id}/archive`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'idempotency-key': archiveKey },
+    });
+    expect(archived.statusCode).toBe(200);
+
+    // Explicitly deny workspace.admin for this actor, then replay all three keys.
+    const denyId = randomUUID();
+    await ops.pool.query(
+      `insert into permission.permission_denies (id, workspace_id, actor_id, capability, reason, created_by_actor_id)
+       values ($1, $2, $3, 'workspace.admin', 'replay denial', $3)`,
+      [denyId, WORKSPACE_ID, deniedAdminActorId],
+    );
+    try {
+      const replayCreate = await app.inject({
+        method: 'POST',
+        url: '/managed-systems',
+        headers: { ...headers, 'idempotency-key': createKey },
+        payload: createPayload,
+      });
+      expect(replayCreate.statusCode).toBe(403);
+      expect(replayCreate.json<{ code: string }>().code).toBe('permission.denied');
+
+      const replayUpdate = await app.inject({
+        method: 'PATCH',
+        url: `/managed-systems/${id}`,
+        headers: { ...headers, 'idempotency-key': updateKey },
+        payload: updatePayload,
+      });
+      expect(replayUpdate.statusCode).toBe(403);
+      expect(replayUpdate.json<{ code: string }>().code).toBe('permission.denied');
+
+      const replayArchive = await app.inject({
+        method: 'POST',
+        url: `/managed-systems/${id}/archive`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}`, 'idempotency-key': archiveKey },
+      });
+      expect(replayArchive.statusCode).toBe(403);
+      expect(replayArchive.json<{ code: string }>().code).toBe('permission.denied');
+    } finally {
+      await ops.pool.query('delete from permission.permission_denies where id = $1', [denyId]);
+    }
   });
 });

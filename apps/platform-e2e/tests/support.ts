@@ -12,11 +12,16 @@ export async function signInAs(page: Page, role: Role) {
   await page.addInitScript(r => localStorage.setItem('platform:role', JSON.stringify(r)), role);
 }
 
-/** Dev-tools scenario label (ko) → mock response scenario. */
+/**
+ * Dev-tools scenario label (ko) → mock response scenario. The popover is closed with its own button, not Escape: the switch rebuilds the
+ * screen, a query editor kept open can come back on top, and Escape closes only the topmost layer (#4835).
+ */
 export async function setScenario(page: Page, label: string) {
-  await page.getByRole('button', { name: '응답 시나리오' }).click();
+  const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+  await trigger.click();
   await page.getByRole('radio', { name: label }).click();
-  await page.keyboard.press('Escape');
+  await trigger.click();
+  await expect(trigger).toHaveAttribute('aria-expanded', 'false');
 }
 
 type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;
@@ -328,8 +333,11 @@ export async function expectSelectionFooterClear(page: Page, panel: Locator) {
   await expectFooterClear(panel);
 }
 
-/** The checks of `expectSelectionFooterClear` on a range that is already dragged. */
-export async function expectFooterClear(panel: Locator) {
+/**
+ * The checks of `expectSelectionFooterClear` on a range that is already dragged. `statistics`: where the panel's height puts them. In a low filled
+ * panel they stand behind the info button beside the title (contract §16), see `expectStatisticsInTip`.
+ */
+export async function expectFooterClear(panel: Locator, { statistics = 'footer' }: { statistics?: 'footer' | 'tip' } = {}) {
   const plot = panel.getByRole('img').first();
   const summary = panel.getByRole('region', { name: '선택 요약' });
   const range = summary.getByText(/^선택 구간: /);
@@ -337,8 +345,10 @@ export async function expectFooterClear(panel: Locator) {
   await expect(summary.getByRole('button', { name: '분석 구간으로 적용' })).toBeVisible();
   // Laid out is not enough: a pane or page scroller may clip the footer. The chart itself brings the row into view once.
   for (const button of await summary.getByRole('button').all()) await expect(button).toBeInViewport({ ratio: 1 });
-  const texts = [range, ...await summary.getByText(/: n=\d+/).all()];
-  expect(texts.length, 'the statistics show').toBeGreaterThan(1);
+  const counts = summary.getByText(/: n=\d+/);
+  if (statistics === 'tip') await expect(counts.filter({ visible: true }), 'the statistics left the footer').toHaveCount(0);
+  const texts = statistics === 'tip' ? [range] : [range, ...await counts.all()];
+  if (statistics === 'footer') expect(texts.length, 'the statistics show').toBeGreaterThan(1);
   const buttons = await summary.getByRole('button').all();
   const card = (await settledBox(summary))!;
   const drawn = (await settledBox(plot))!;
@@ -359,6 +369,18 @@ export async function expectFooterClear(panel: Locator) {
     expect(a.x + a.width, `${await text.innerText()} ends inside the footer`).toBeLessThanOrEqual(card.x + card.width);
   }
   expect(await summary.evaluate(element => element.scrollWidth - element.clientWidth), 'the footer does not scroll sideways').toBeLessThanOrEqual(0);
+}
+
+/** Contract §16: statistics that left the footer of a low panel are read behind the info button beside the title. Opening it may scroll the pane. */
+export async function expectStatisticsInTip(page: Page, panel: Locator, series: readonly string[]) {
+  await panel.getByRole('button', { name: '차트 설명', exact: true }).hover();
+  // The line itself, not the tip's text: hidden text counts as text, and a hidden line still has a place in the viewport.
+  const lines = page.getByRole('tooltip').locator('p');
+  for (const name of series) {
+    const line = lines.filter({ hasText: new RegExp(`${name}: n=\\d+ · avg [\\d.,]+ \\S+ · max [\\d.,]+ `) });
+    await expect(line).toBeVisible();
+    await expect(line).toBeInViewport({ ratio: 1 });
+  }
 }
 
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */

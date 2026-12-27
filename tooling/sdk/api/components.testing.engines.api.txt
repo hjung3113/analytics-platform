@@ -4,4 +4,5 @@ DockEngineProbe | type | type DockEngineProbe = { api: @ap/components/testing/en
 EngineEventHandler | type | type EngineEventHandler = (params: unknown) => void
 mockEchartsCanvas | function | function mockEchartsCanvas(): @ap/components/testing/engines#CanvasProbe & { handlers: Map<HTMLElement, Map<string, @ap/components/testing/engines#EngineEventHandler>>; }
 probeDockEngine | function | function probeDockEngine(): @ap/components/testing/engines#DockEngineProbe
+shareWorkspaceMock | function | function shareWorkspaceMock(): void
 # reachable types

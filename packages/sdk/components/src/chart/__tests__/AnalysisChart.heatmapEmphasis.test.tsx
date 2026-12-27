@@ -33,7 +33,7 @@ type SymbolPath = {
     ignore?: boolean;
     childrenRef: () => {
       type: string;
-      style: { text?: string; lineWidth: number; stroke?: string };
+      style: { text?: string; lineWidth?: number; fill?: string; stroke?: string };
       shape: { x: number; y: number; height: number };
       getBoundingRect: () => { x: number; y: number; width: number; height: number };
     }[];
@@ -137,7 +137,7 @@ it.each([{ rows: 1, columns: 1, form: 'above' }, { rows: 6, columns: 1, form: 'b
       expect(readScatterCells(chart)).toHaveLength(1);
       const path = chart.getModel().getSeriesByIndex(0)?.getData().getItemGraphicEl(0)?.childAt(0);
       const children = path?.getTextContent?.()?.childrenRef() ?? [];
-      const badge = children.find(el => el.type === 'rect' && el.style.stroke === readColorToken('chart-status-critical'));
+      const badge = children.find(el => el.type === 'rect' && el.style.fill === readColorToken('surface-card'));
       expect(badge).toBeDefined();
       const value = children.find(el => el.style.text === '84');
       if (form === 'none') {
@@ -145,11 +145,12 @@ it.each([{ rows: 1, columns: 1, form: 'above' }, { rows: 6, columns: 1, form: 'b
         return;
       }
       const box = value!.getBoundingRect();
+      const halfStroke = (badge!.style.lineWidth ?? 0) / 2;
       if (form === 'above') {
-        expect(badge!.shape.y - badge!.style.lineWidth / 2 - (box.y + box.height)).toBeGreaterThanOrEqual(1);
+        expect(badge!.shape.y - halfStroke - (box.y + box.height)).toBeGreaterThanOrEqual(1);
       } else {
         // A cell too low for two lines holds both on one (#4605).
-        expect(badge!.shape.x - badge!.style.lineWidth / 2 - (box.x + box.width)).toBeGreaterThanOrEqual(1);
+        expect(badge!.shape.x - halfStroke - (box.x + box.width)).toBeGreaterThanOrEqual(1);
         expect(Math.abs(badge!.shape.y + badge!.shape.height / 2 - (box.y + box.height / 2))).toBeLessThan(2);
       }
     });

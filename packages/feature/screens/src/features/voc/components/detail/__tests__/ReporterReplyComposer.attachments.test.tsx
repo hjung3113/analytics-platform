@@ -48,6 +48,9 @@ import { type VocDetailEnvelope, reporterReplyRequestSchema } from '@ap/feature-
 import { ReporterReplyComposer } from '../ReporterReplyComposer';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
+/** The mutation hook always hands the sent variables back; their content does not matter here. */
+const SENT_VARS = { vocId: 'sent-voc', ifMatch: '', body: {} } as never;
+
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 
 const BASE_VOC: VocDetailEnvelope = {
@@ -159,7 +162,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
       expect(screen.getByTestId('attachment-row').getAttribute('data-state')).toBe('uploaded');
     });
 
-    await user.click(screen.getByRole('button', { name: '답변 보내기' }));
+    await user.click(screen.getByRole('button', { name: '답글 보내기' }));
 
     await waitFor(() => {
       expect(mutateMock).toHaveBeenCalledTimes(1);
@@ -185,7 +188,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: ReporterReplySuccess) => void) | undefined;
     vi.mocked(useVocReporterReplyMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: ReporterReplySuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return {
         ...DEFAULT_MUTATION,
         mutate: mutateMock,
@@ -202,7 +205,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('attachment-row').getAttribute('data-state')).toBe('uploaded');
     });
-    await user.click(screen.getByRole('button', { name: '답변 보내기' }));
+    await user.click(screen.getByRole('button', { name: '답글 보내기' }));
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
 
     await act(async () => {
@@ -221,7 +224,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
     expect(screen.queryByTestId('attachment-row')).not.toBeInTheDocument();
 
     await user.click(screen.getByTestId('rich-editor-reporter-reply'));
-    await user.click(screen.getByRole('button', { name: '답변 보내기' }));
+    await user.click(screen.getByRole('button', { name: '답글 보내기' }));
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(2));
 
     const secondCall = mutateMock.mock.calls[1];
@@ -253,7 +256,7 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
       expect(screen.getByTestId('attachment-row').getAttribute('data-state')).toBe('error');
     });
 
-    await user.click(screen.getByRole('button', { name: '답변 보내기' }));
+    await user.click(screen.getByRole('button', { name: '답글 보내기' }));
 
     await waitFor(() => {
       expect(mutateMock).toHaveBeenCalled();
@@ -284,14 +287,14 @@ describe('<ReporterReplyComposer> attachments (PLAN-22 C7a)', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '답변 보내기' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: '답글 보내기' })).toBeDisabled();
     });
 
     await act(async () => {
       resolveUpload(ATTACHMENT);
     });
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: '답변 보내기' })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: '답글 보내기' })).not.toBeDisabled();
     });
   });
 });

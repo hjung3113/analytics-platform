@@ -8,7 +8,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -810,6 +810,27 @@ describe('/admin/permissions/grants screen', () => {
     expect(screen.getByRole('tab', { name: /^차단\s*,\s*1$/ })).toBeInTheDocument();
   });
 
+  test('stands the loading state, the rows, the empty and the failed list on the card (#4694)', async () => {
+    // A card has no role, so its own shadow marks it.
+    const card = (element: HTMLElement) => element.closest('.elevation-panel');
+    const api = installApi({ deferLists: true });
+    renderScreen();
+    const shared = card(await screen.findByText('활성 권한을 불러오는 중입니다.'));
+    expect(shared).not.toBeNull();
+    api.releaseLists();
+    expect(card(await screen.findByRole('button', { name: /Actor One/ }))).toBe(shared);
+    cleanup();
+
+    installApi({ initialGrants: [] });
+    renderScreen();
+    expect(card(await screen.findByText('표시할 항목이 없습니다.'))).not.toBeNull();
+    cleanup();
+
+    installApi({ listError: 'grants' });
+    renderScreen();
+    expect(card(await screen.findByText('활성 권한을 불러오지 못했습니다.'))).not.toBeNull();
+  });
+
   test('keeps the failed list count unknown', async () => {
     installApi({ listError: 'grants' });
     renderScreen();
@@ -1378,6 +1399,12 @@ describe('/admin/permissions/grants screen', () => {
     );
 
     await chooseSelectOption('대상자', /^Actor One/);
+    fireEvent.click(
+      within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole(
+        'button',
+        { name: '버리기' },
+      ),
+    );
     await waitFor(() =>
       expect(screen.getByTestId('direct-grant-recipient')).toHaveTextContent('Actor One'),
     );
@@ -1831,6 +1858,7 @@ describe('/admin/permissions/grants screen', () => {
     await selectDirectGrantTargetAndScopeWithUser(user);
     const link = within(dialog).getByRole('link', { name: /차단 해제/ });
     await user.click(link);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
 
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID }),
@@ -1907,6 +1935,7 @@ describe('/admin/permissions/grants screen', () => {
     await user.click(within(dialog).getByTestId('direct-grant-submit'));
     const link = await within(dialog).findByRole('link', { name: /차단 해제/ });
     await user.click(link);
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
 
     await waitFor(() =>
       expect(router.state.location.search).toEqual({ tab: 'denies', selected: DENY_ID }),
@@ -2060,6 +2089,7 @@ describe('/admin/permissions/grants screen', () => {
       target: { value: '첫 번째 초안입니다.' },
     });
     fireEvent.keyDown(firstDialog, { key: 'Escape' });
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 부여' })).toBeNull());
 
     const secondDialog = await openDirectGrantDialog();

@@ -28,10 +28,10 @@ const recordsOf = (values = VALUES, ids = Object.keys(KINDS)) => ids.flatMap(id 
   Object.entries(values).flatMap(([site, list]) => list.map((value, i) => record(site, id, i + 1, value)))));
 
 /** The file `measure.mjs` itself writes for these records. */
-async function results(records, { cpu = 6, profile = false, net = '10mbit', builds = {}, ledger = new OriginLedger() } = {}) {
+async function results(records, { cpu = 6, profile = false, net = '10mbit', builds = {}, browser = '161.0.8000.1', ledger = new OriginLedger() } = {}) {
   let written;
   await finish({
-    ledger, records, rounds: 3, repeat: 1, profileN: 0,
+    ledger, records, rounds: 3, repeat: 1, profileN: 0, browser,
     options: { profile, out: '/out', timeout: 60_000, net, serverMs: 0, cpu },
     sites: Object.keys(VALUES).map(name => ({ name, target: `http://${name}.test`, build: builds[name] ?? 'mock' })),
     mkdirFn: async () => {},
@@ -131,6 +131,9 @@ test('several files: each CPU speed apart, any other difference refused', async 
   assert.deepEqual(faults, []);
   assert.deepEqual(sections.map(section => section.cpu), [6, 1]);
   assert.match(run(slow, await results(recordsOf(), { cpu: 1, net: 'lan' })).faults[0], /r2\.json: run conditions differ from r1\.json/);
+  assert.match(run(slow, await results(recordsOf(), { cpu: 1, browser: '160.0.7900.2' })).faults[0], /r2\.json: run conditions differ from r1\.json/);
+  const { browser: _browser, ...unstated } = fast.conditions;
+  assert.match(run(slow, { ...fast, conditions: unstated }).faults[0], /r2\.json: run conditions differ from r1\.json/);
   assert.match(run(slow, slow).faults[0], /r2\.json: CPU 6× is already in r1\.json/);
 });
 

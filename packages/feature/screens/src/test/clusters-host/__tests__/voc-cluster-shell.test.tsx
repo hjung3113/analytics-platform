@@ -480,6 +480,7 @@ vi.mock('react-hook-form', () => ({
     handleSubmit: (fn: unknown) => fn,
     reset: vi.fn(),
     setValue: vi.fn(),
+    watch: (names: string[]) => names.map(() => ''),
     formState: { errors: {} },
   }),
 }));

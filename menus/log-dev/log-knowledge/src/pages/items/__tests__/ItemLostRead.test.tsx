@@ -131,9 +131,9 @@ it.each([['검증 상태 변경', '검증됨'], ['처리 상태 변경', '조사
   await waitFor(() => expect(screen.queryByText('관찰 내용')).toBeNull(), slow);
   expect(screen.queryByDisplayValue('직접 쓴 사유')).toBeNull();
   await readable();
-  fireEvent.click(await screen.findByRole('button', { name: trigger }, slow));
-  fireEvent.click(within(group()).getByRole('radio', { name: state }));
-  await waitFor(() => expect(text().value).toBe('직접 쓴 사유'));
+  expect((await screen.findByRole('button', { name: trigger }, slow)).getAttribute('aria-expanded')).toBe('true');
+  expect(within(group()).getByRole('radio', { name: state }).getAttribute('aria-checked')).toBe('true');
+  expect(text().value).toBe('직접 쓴 사유');
 });
 
 it('does not bring back a rationale the person left for another choice', async () => {

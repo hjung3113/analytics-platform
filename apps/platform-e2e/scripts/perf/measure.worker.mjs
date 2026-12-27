@@ -78,7 +78,7 @@ export function createHandlers(deps = {}) {
         if (options.profile) site.reactRegion = await fetchReactRegion(site);
         opened.push({ name: site.name, target: site.target, url: site.url });
       }
-      return { sites: opened };
+      return { browser: browser.version(), sites: opened };
     },
 
     async attempt({ attemptId, site: siteName, actionId, round, repeat }, { emitPhase }) {

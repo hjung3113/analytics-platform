@@ -1,10 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { type PgBoss, fromDrizzle } from 'pg-boss';
 
+import type { Db } from '../../db/client.js';
 import type { NotificationEventType, NotificationSubjectType } from './catalogue.js';
 
 /** Any drizzle transaction handle; only `execute` is needed to enqueue inside it. */
-export type NotificationTx = Parameters<typeof fromDrizzle>[0];
+export type NotificationTx = Pick<Db, 'execute'>;
 
 export const NOTIFICATION_DISPATCH_QUEUE = 'notifications.dispatch';
 

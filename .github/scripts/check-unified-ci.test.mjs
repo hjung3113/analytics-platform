@@ -829,3 +829,112 @@ test('workflow-level and job-level env blocks only use contexts GitHub offers th
   }
   assert.deepEqual(found, []);
 });
+
+const GIT_HTTP_LOW_SPEED = { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' };
+
+function readLocalAction(actionPath) {
+  for (const filename of ['action.yml', 'action.yaml']) {
+    const file = join(root, actionPath, filename);
+    if (existsSync(file)) return parse(readFileSync(file, 'utf8'));
+  }
+  return null;
+}
+
+function localActionKey(step) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (!uses.startsWith('./')) return '';
+  return uses.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+function stepChecksOut(step, readAction, seen) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (uses.startsWith('actions/checkout@')) return true;
+  const key = localActionKey(step);
+  if (!key || seen.has(key)) return false;
+  seen.add(key);
+  const action = readAction(key);
+  return (action?.runs?.steps ?? []).some((sub) => stepChecksOut(sub, readAction, seen));
+}
+
+function stepEnvOverrides(step, prefix, envKey, readAction, seen, out) {
+  if (Object.hasOwn(step?.env ?? {}, envKey)) out.push(`${prefix}.env must not override ${envKey}`);
+  const actionKey = localActionKey(step);
+  if (!actionKey || seen.has(actionKey)) return;
+  seen.add(actionKey);
+  const action = readAction(actionKey);
+  for (const [index, sub] of (action?.runs?.steps ?? []).entries()) {
+    stepEnvOverrides(sub, `${prefix} -> ${actionKey}.steps[${index}]`, envKey, readAction, seen, out);
+  }
+}
+
+function checkoutLowSpeedViolations(name, doc, { readAction = readLocalAction } = {}) {
+  const jobs = Object.entries(doc?.jobs ?? {});
+  const checksOut = jobs.some(([, job]) => (job?.steps ?? []).some((step) => stepChecksOut(step, readAction, new Set())));
+  if (!checksOut) return { checked: false, violations: [] };
+  const violations = [];
+  for (const [key, value] of Object.entries(GIT_HTTP_LOW_SPEED)) {
+    if (doc.env?.[key] !== value) violations.push(`${name}: workflow env.${key} must be '${value}'`);
+    for (const [id, job] of jobs) {
+      if (Object.hasOwn(job?.env ?? {}, key)) violations.push(`${name}: jobs.${id}.env must not override ${key}`);
+      for (const [index, step] of (job?.steps ?? []).entries()) {
+        stepEnvOverrides(step, `${name}: jobs.${id}.steps[${index}]`, key, readAction, new Set(), violations);
+      }
+    }
+  }
+  return { checked: true, violations };
+}
+
+// #4820: git ends a stalled HTTP fetch so actions/checkout@v7 can retry instead of hanging for the whole job timeout.
+test('every workflow that checks out code sets git HTTP low-speed timeouts without job or step overrides', () => {
+  const compositeActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7' }] } },
+  };
+  const readSynthetic = (key) => compositeActions[key] ?? null;
+  const syntheticCases = [
+    ['numeric fetch-depth 0', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } }] } } }],
+    ['quoted fetch-depth "0"', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': '0' } }] } } }],
+    ['expression fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': "${{ github.event_name == 'pull_request' && 0 || 1 }}" } }] } } }],
+    ['no fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7' }] } } }],
+    ['local composite checkout', { jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } } }],
+  ];
+  for (const [label, doc] of syntheticCases) {
+    const result = checkoutLowSpeedViolations(label, doc, { readAction: readSynthetic });
+    assert.equal(result.checked, true, `${label}: must be recognized as checking out code`);
+    assert.equal(result.violations.length, 2, `${label}: missing both env values must be reported`);
+    const ok = checkoutLowSpeedViolations(label, { ...doc, env: { ...GIT_HTTP_LOW_SPEED } }, { readAction: readSynthetic });
+    assert.deepEqual(ok.violations, [], `${label}: setting both workflow env values must pass`);
+  }
+  assert.deepEqual(
+    checkoutLowSpeedViolations('no-checkout', { jobs: { a: { steps: [{ run: 'echo hi' }] } } }, { readAction: readSynthetic }),
+    { checked: false, violations: [] },
+    'workflows without checkout are not required to set git HTTP low-speed timeouts',
+  );
+  const overrideResult = checkoutLowSpeedViolations('override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { env: { GIT_HTTP_LOW_SPEED_TIME: '99' }, steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_LIMIT: '0' } }] } },
+  });
+  assert.equal(overrideResult.violations.length, 2, 'job and step overrides must both be reported');
+  const compositeOverrideActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_TIME: '0' } }] } },
+  };
+  const compositeOverrideResult = checkoutLowSpeedViolations('composite-override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } },
+  }, { readAction: (key) => compositeOverrideActions[key] ?? null });
+  assert.equal(compositeOverrideResult.violations.length, 1, 'an internal step override inside a local composite must be reported');
+  assert.match(compositeOverrideResult.violations[0], /GIT_HTTP_LOW_SPEED_TIME/);
+
+  const dir = new URL('../workflows/', import.meta.url);
+  const checked = [];
+  const violations = [];
+  for (const file of readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const doc = parse(readFileSync(new URL(file, dir), 'utf8'));
+    const result = checkoutLowSpeedViolations(file, doc);
+    if (result.checked) checked.push(file);
+    violations.push(...result.violations);
+  }
+  assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
+  assert.deepEqual(violations, []);
+});

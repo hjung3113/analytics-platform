@@ -1,5 +1,5 @@
 import { VOC_VIEW_MENUS } from '@ap/feature-screens/global-screens/core';
-import { UUID_PATTERN } from './uuid';
+import { UUID_PATTERN, isUuid } from './uuid';
 
 export const VOC_ID = UUID_PATTERN;
 
@@ -14,7 +14,7 @@ export function vocTarget(to: string): { menuId: string; params: Record<string, 
   const search = new URLSearchParams(query);
   const keys = [...search.keys()].sort();
   const vocId = search.get('selected');
-  if (keys.length !== 2 || keys[0] !== 'selected' || keys[1] !== 'view' || search.get('view') !== 'my' || vocId === null || !VOC_ID.test(vocId)) return null;
+  if (keys.length !== 2 || keys[0] !== 'selected' || keys[1] !== 'view' || search.get('view') !== 'my' || vocId === null || !isUuid(vocId)) return null;
   return { menuId: 'voc-detail', params: { vocId } };
 }
 

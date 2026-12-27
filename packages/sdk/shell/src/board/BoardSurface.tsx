@@ -607,7 +607,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
         <div className="absolute inset-0">
           <BoardDock key={dockKey} sheet={sheet} update={update} paneProps={paneProps} onSelect={select} onClear={clearPane} onClosePane={closeEmptyPane}
             maximizedPaneId={dockMaximized} onMaximizedChange={maximizeDock} newPane={newPane?.dock === dockKey ? newPane : null} onNewPaneHandled={() => { setNewPane(null); }} heading={heading}
-            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} />
+            onAddInGroup={openGroupAdd} groupAddOff={!canGrow} covered={covered} />
         </div>
       </div> : <div ref={grid} onFocusCapture={event => { lastGridFocus.current = event.target; }}
         onBlurCapture={event => { if (event.relatedTarget) lastGridFocus.current = event.relatedTarget; }} data-board-grid data-columns={drawn} data-rows={rows} style={{ '--board-height': `${gridHeight}px` } as CSSProperties} className="relative h-(--board-height)">

@@ -6,7 +6,7 @@ import { formatExactPeriod } from '@ap/contracts';
 import { cn } from '@ap/ui';
 import type { PageFilterAppliedChip, QuerySummaryItem } from '@ap/components';
 import { CONDITION_CHIP } from './contextChip';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 
 /**
  * On a screen opened beside with a selected range, its period chip says so, with its hours, and can be cleared («옆에 열기», #4523). Every
@@ -16,7 +16,7 @@ export function useCarriedPeriodChip(): (item: QuerySummaryItem) => QuerySummary
   const carried = useCarriedPeriod();
   const { from, to } = useHostPlatformSelector(({ global }) => ({ from: global.from, to: global.to }), 'shallow');
   const { tx, lang } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   return useCallback(item => {
     if (item.key !== 'time' || !carried || from === null || to === null) return item;
     const full = formatExactPeriod(from, to, lang);

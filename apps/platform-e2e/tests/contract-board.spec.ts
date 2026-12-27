@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expectFooterClear, expectSelectionFooterClear, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expectFooterClear, expectSelectionFooterClear, expectStatisticsInTip, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -159,7 +159,8 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
   });
 
   // #4522: the plot is taller than a 2x2 pane, so the action row opens below what the reader sees; in the cycle-time screen the dock panel scrolls too.
-  for (const [menu, menuId, title] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세'], ['사이클타임 상세', 'cycle-time', '사이클타임 추세']] as const) {
+  // That dock panel is too low for the range statistics beside the plot, so they stand behind the info button (§16).
+  for (const [menu, menuId, title, inTip] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세', []], ['사이클타임 상세', 'cycle-time', '사이클타임 추세', ['P50', 'P95']]] as const) {
     test(`2x2 칸의 ${menu}에서 구간을 끌어 고르면 조작이 보이는 만큼 한 번 스크롤한다 (#4522)`, async ({ page }, testInfo) => {
       const sheet = boardSheet('short', '낮은 칸', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, menuId), null, null, null]);
       await signInWithBoard(page, 'engineer', boardOf(sheet));
@@ -169,7 +170,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       await nextFrames(page);
       expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(before);
       await page.mouse.up();
-      await expectFooterClear(panel);
+      await expectFooterClear(panel, { statistics: inTip.length > 0 ? 'tip' : 'footer' });
       expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(before);
       await evidence(page, testInfo, `board-2x2-${menuId}`);
       // Only the drag scrolls: the reader's own scroll afterwards stays where they put it.
@@ -177,6 +178,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       const chosen = await scrollOffsets(panel);
       await nextFrames(page);
       expect(await scrollOffsets(panel)).toEqual(chosen);
+      if (inTip.length > 0) await expectStatisticsInTip(page, panel, inTip);
     });
   }
 
@@ -2030,6 +2032,32 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(page.getByRole('main').locator('[data-outcome-banner]')).toHaveCount(0);
     await expect.poll(() => insideBody()).toBe(true);
     expect(await mainScrolls(page)).toBe(false);
+  });
+
+  test('겹친 두 팝업은 Esc 한 번에 맨 위 하나만 닫힌다 (#4835)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expandedBarsAtLoad(page);
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await collapseBars(page);
+    const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const query = page.getByRole('dialog', { name: '조회 조건', exact: true });
+    await trigger.click();
+    const choice = page.getByRole('radio', { name: '서버 오류 (error)' });
+    await choice.click();
+    // The switch rebuilds the screen, and the editor whose stored choice is open comes back above the scenario popover.
+    await expect(query).toBeVisible();
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(query).toHaveCount(0);
+    await nextFrames(page);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
   });
 
   test('마우스로 끈 패널 경계 크기는 저장되고 새로고침 뒤에도 남는다 (#754)', async ({ page }) => {

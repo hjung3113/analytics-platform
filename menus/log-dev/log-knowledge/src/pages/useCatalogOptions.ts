@@ -3,7 +3,7 @@ import { useI18n, useMenuFetch, useMenuQuery, usePlatform, type Lang, type Query
 import type { ApiResponse, ColumnFilter, PageResult, Text } from '@ap/contracts';
 import type { TableFilterField } from '@ap/components';
 import { modelsEndpoint, processesEndpoint, softwareVersionsEndpoint, vendorsEndpoint, type CatalogPageParams, type ModelRow, type ProcessRow, type VendorRow } from '../endpoints';
-import { isAnswered } from '@ap/contracts';
+import { isAnswered, isLostRead } from '@ap/contracts';
 import { catalogMessages, commonMessages } from '../messages';
 
 /** The lists the filter row chooses from: one read of up to 200 rows by name (the server's page-size cap), inactive ones included but disabled. */
@@ -84,9 +84,8 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
     };
     update(s => ({ ...s, loading: true, answer: null }));
     const fail = (answer: ApiResponse<unknown>) => {
-      const refused = answer.outcome === 'forbidden' || answer.outcome === 'too_large';
       update(s => ({ ...s, search: text, rows: [], total: 0, page: -1, loading: false, answer,
-        labelGeneration: refused ? {} : s.labelGeneration }));
+        labelGeneration: isLostRead(answer) ? {} : s.labelGeneration }));
     };
     try {
       const params: CatalogPageParams = { q: text.trim() === '' ? null : text.trim(), page, pageSize: PICKER_PAGE, sorting: [{ id: 'name', desc: false }], filters: [{ id: 'active', op: 'in', value: ['true'] }, ...(filtersRef.current ?? [])] };

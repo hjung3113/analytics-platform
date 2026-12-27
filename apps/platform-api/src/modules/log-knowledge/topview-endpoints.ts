@@ -1,6 +1,7 @@
 // The Hub reads of the model profile's Top View section (#1656): `logKnowledge.modelTopView` (the pointer that applies to a target SW
 // version, the Revision document through the eqv read service, and the model's links) and `logKnowledge.topViewRevisionOptions`
 // (the published Revisions a catalog manager may link). Read right `platform:view`; the Hub model ACL decides, never `eqv:view`.
+import { isUuid } from '../../lib/input/fields.js';
 import { holdsMenuPermission } from '../platform-port/permissions.js';
 import {
   markTypedHandler,
@@ -17,9 +18,6 @@ import { type Judge, declareRead } from './item-endpoints.js';
 import { canSeeModel } from './repositories/access-visibility.js';
 import { linkVersionToken, listModelLinks, softwareOfModel, visibleModelSoftware } from './repositories/topview-link.js';
 import { eqvReadService } from '../eqv/read-service.js';
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 
 const modelTopViewJudge: Judge = (params) => {
   if (!isUuid(params.modelId)) return { ok: false, message: 'modelId must be a uuid string' };

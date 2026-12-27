@@ -302,6 +302,16 @@ describe('FindingsScreen under a host seam', () => {
     });
   });
 
+  it('moves focus to the owner filter field when pressing 필터 초기화 (#4819)', async () => {
+    installEmptyListFetch('approved');
+    mount({ managedSystem: MS, q: '없는검색어' });
+    const reset = await within(await screen.findByTestId('list-state-message')).findByRole('button', { name: '필터 초기화' });
+    const ownerFilter = screen.getByRole('combobox', { name: '담당자 필터' });
+    reset.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(document.activeElement).toBe(ownerFilter);
+  });
+
   it('writes the assignment filter and drops it for 전체', async () => {
     mount({ managedSystem: MS, assignment: 'assigned' });
     await userEvent.click(await screen.findByRole('combobox', { name: '담당자 필터' }));

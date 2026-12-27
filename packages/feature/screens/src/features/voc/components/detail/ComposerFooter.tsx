@@ -108,7 +108,7 @@ export function ComposerFooter({
           className={cn(
             'inline-flex items-center justify-center h-7 px-3 rounded text-xs font-semibold',
             // Neon Lime / accent-primary — one of three allowed Lime targets (spec §6.8)
-            'bg-accent-primary text-white',
+            'bg-accent-primary text-text-on-accent',
             'hover:bg-accent-primary/90',
             'disabled:cursor-not-allowed disabled:opacity-40',
           )}

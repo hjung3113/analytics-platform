@@ -29,6 +29,16 @@ export function valueWithUnit(value: string, unit: string | undefined, gap = ' '
   return !bare || saysUnit(value, bare) ? value : `${value}${gap}${bare}`;
 }
 
+/** A formatted value without the declared unit that a menu's format appended at its end. */
+export function bareValue(value: string, unit: string | undefined): string {
+  const bare = bareUnit(unit);
+  if (!bare) return value;
+  const text = value.trimEnd();
+  const at = startOfEnding(text, bare);
+  if (at < 0 || (LATIN_LETTER.test(bare.charAt(0)) && LATIN_LETTER.test(text.charAt(at - 1)))) return value;
+  return text.slice(0, at).trimEnd() || value;
+}
+
 /** A column of a table: its header says the unit, a reading that names the column does not. */
 export type UnitColumn = { name: string; unit?: string };
 export const columnHeader = ({ name, unit }: UnitColumn) => withUnit(name, unit);

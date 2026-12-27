@@ -144,5 +144,5 @@ export { TransientOverlayScope } from './components/TransientOverlayScope';
 
 export { navRowVariants, NavCurrentMarker, navDrillAffordance } from './components/NavRow';
 
-export { FormSurfaceHost, FormSurfaceSubmit, useFormSurface, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
+export { FormSurfaceHost, FormSurfaceSubmit, requestFormExit, useFormSurface, type FormExitRef, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
 export { FORM_SURFACE_MESSAGES } from './forms/formSurfaceMessages';

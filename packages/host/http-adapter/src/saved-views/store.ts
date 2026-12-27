@@ -1,4 +1,5 @@
 import { randomUuidV4, type GroupMember, type Result, type SavedViewDraft, type SavedViewKey, type SavedViewStore } from '@ap/contracts';
+import type { Answer } from '../answers.js';
 import { commandGeneration, plainCall, TransportError, type CallContext } from '../calls/calls.js';
 import { isSavedViewCommand, responseGuards, withinCommandBounds, type SavedViewOp } from './guards.js';
 
@@ -41,8 +42,9 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
       ...(presentation && { headers: { 'X-AP-Person-Presentation': '1' } }),
       ...(canRetryLegacy ? { commandSchemaRejectionMessage: 'invalid saved view command' } : {}),
     });
-    if (!responseGuards[op](reply.value)) throw new TransportError('invalid_response', reply.correlationId);
-    return { value: reply.value, correlationId: reply.correlationId };
+    const answer: Answer = responseGuards[op];
+    if (!answer(reply.value)) throw new TransportError('invalid_response', reply.correlationId);
+    return { value: answer.pick(reply.value), correlationId: reply.correlationId };
   }
 
   /**

@@ -1,5 +1,5 @@
 import type { CustomSeriesOption } from 'echarts/charts';
-import { CHART_MARKS } from './chartMarks';
+import { barMaxWidthFor, CHART_MARKS } from './chartMarks';
 type RenderItem = Exclude<CustomSeriesOption['renderItem'], undefined | string>;
 
 type LabelStyle = { color: string; fontFamily: string; fontSize: number; fontWeight: number; backgroundColor: string; padding: readonly [number, number]; borderRadius: number };
@@ -32,7 +32,8 @@ export function rowSelectionLabel(
       const size = api.size?.([0, 1]);
       if (lastRow === null || !Array.isArray(size)) return;
       const pitch = Math.abs(size[1] ?? NaN);
-      const gap = pitch * Number.parseFloat(CHART_MARKS.barCategoryGap) / 100;
+      const barHeight = Math.min(barMaxWidthFor(true), pitch * (1 - Number.parseFloat(CHART_MARKS.barCategoryGap) / 100));
+      const gap = pitch - barHeight;
       if (!((fontSize - gap) / 2 <= MAX_BAR_REACH)) return;
       const y = (api.coord([0, lastRow])[1] ?? NaN) + pitch / 2;
       const bottom = grid.y + grid.height;

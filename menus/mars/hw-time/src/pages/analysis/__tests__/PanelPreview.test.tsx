@@ -42,6 +42,16 @@ it('starts on page one with the first table’s validated sort', async () => {
     .toMatchObject({ page: 0, sorting: [{ id: 'equipmentId', desc: false }] }));
 });
 
+it('names the Modules turned off by hand in a preview, without a recovery button', async () => {
+  await renderOverview('&moduleType=PM&module=~none', answer, { waitForData: false });
+  const dialog = within(await openPanelPicker(await screen.findByRole('button', { name: '패널 추가' })));
+  fireEvent.change(dialog.getByPlaceholderText('패널 검색'), { target: { value: '판정 비율 도넛' } });
+  const preview = within(dialog.getByRole('complementary'));
+  expect(await preview.findByText('계층에서 체크 해제함: PM1 · PM2')).toBeTruthy();
+  // The preview is hidden from assistive technology, so a role query would never find a button here.
+  expect(preview.queryByText(/^(다시 표시|모두 보이기)$/)).toBeNull();
+});
+
 it('isolates a same-key heatmap answer and refusal from a mounted daily line', async () => {
   let phase: 'line' | 'preview' | 'refusal' = 'line';
   const keyReads: MenuQuery[] = [];

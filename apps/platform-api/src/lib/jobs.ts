@@ -2,9 +2,9 @@
 //
 // `initBoss` constructs a pg-boss instance against the same Postgres reachable
 // via DATABASE_URL (platform_app role). pg-boss's own bootstrap migrations are
-// disabled — the `pgboss` schema, tables, and stored functions are installed
-// by Drizzle migration 0002 running as platform_migrate, so the running app never
-// needs DDL privileges (option (A) in the Slice 1 spec; FO ADR-0008 spirit).
+// disabled — the `pgboss` schema, tables, and stored functions are installed by
+// Drizzle migration 0002 and upgraded by 0183, both running as platform_migrate, so
+// the running app never needs DDL privileges (option (A) in the Slice 1 spec; FO ADR-0008 spirit).
 //
 // `shutdownBoss` resolves only after pg-boss has finished stopping. Callers
 // invoke this BEFORE closing the Fastify app and the Drizzle pool so in-flight
@@ -39,12 +39,17 @@ export async function initBoss(opts: InitBossOptions): Promise<Boss> {
     connectionString: opts.connectionString,
     schema: 'pgboss',
     // FO ADR-0008 + Slice 1 spec choice (A): the running platform_app role has no
-    // DDL on pgboss.*; the schema is owned by migration 0002. If pg-boss is
-    // upgraded to a new schema version, a follow-up Drizzle migration runs
-    // `getMigrationPlans('pgboss', N)` as platform_migrate. Boot must never
+    // DDL on pgboss.*; the schema is owned by migrations 0002 and 0183. A pg-boss
+    // release with a newer schema version needs a follow-up Drizzle migration
+    // (docs/04-database-and-migrations.md → pg-boss schema). Boot must never
     // try to migrate from the request-handling process.
     migrate: false,
     createSchema: false,
+    // Queue history creates and drops one partition per day, which platform_app may not do. Off is pg-boss's default;
+    // it is written down because migration 0183 leaves the partitions out and grants nothing on queue_stats.
+    persistQueueStats: false,
+    // Rebuilding a bloated index needs its owner. pg-boss still reports the bloat as a warning.
+    reindex: false,
     // Maintenance + cron scheduling stay on; they only need DML.
     supervise: !opts.jobsDisabled,
     schedule: !opts.jobsDisabled,

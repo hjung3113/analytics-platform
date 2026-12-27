@@ -1,10 +1,10 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { Inbox, TriangleAlert } from 'lucide-react';
 import { focusPageFallback, OUTCOME_OPEN_CONDITIONS, StateMessage, useFocusContextEditor, usePanelPreview } from '@ap/components';
 import { useI18n, useMessages, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { HW_TIME_PANEL_MESSAGES as P } from '../../messages';
-import { excludedChecks, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
+import { excludedChecks, recoveryPlan, type FilterExclusion, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { hierarchyChoice, type HierarchyInput } from './stepped';
 
 type PanelAction = { label: Text; run: () => void; focusFallback?: boolean };
@@ -49,34 +49,33 @@ export function PanelSelectionNotice({ next, alternateTrend, choose }: {
 }
 
 type Exclusions = readonly FilterExclusion[];
-const exclusionKey = (exclusions: Exclusions) => JSON.stringify(exclusions);
-const exclusionValues = (exclusions: Exclusions) => [...new Set(exclusions.flatMap(({ modules, motions }) => [...modules, ...motions]))].join(' · ');
 
 export function filterExclusion(filter: Pick<HwTimeFilter, 'selectionFor'>, typeId: string, module: string | null, motion: string | null): Exclusions | undefined {
   const exclusion = excludedChecks(typeId, { modules: module ? [module] : [], motions: motion ? [motion] : [] }, filter.selectionFor(typeId));
   if (exclusion) return [exclusion];
 }
 
-type Group = { id: string; exclusions: Exclusions };
 const FilterNotices = createContext<{
-  groups: ReadonlyMap<string, Group>;
-  shared: boolean;
   register: (id: string, exclusions: Exclusions) => () => void;
-  action: (exclusions: Exclusions) => PanelAction;
+  /** `line`: the id of the shared line that says the same and does the same. */
+  noticeOf: (exclusions: Exclusions) => { title: string; action: PanelAction; line?: string };
 } | null>(null);
 
 export function FilteredPanelNotice({ exclusions }: { exclusions: Exclusions }) {
-  const filterScope = useContext(FilterNotices);
-  const scope = usePanelPreview() ? null : filterScope;
+  const scope = useContext(FilterNotices);
+  const preview = usePanelPreview();
   const m = useMessages(P);
   const id = useId();
-  const key = exclusionKey(exclusions);
-  const register = scope?.register;
+  const key = JSON.stringify(exclusions);
+  const register = preview ? undefined : scope?.register;
   useLayoutEffect(() => register?.(id, JSON.parse(key) as Exclusions), [id, key, register]);
-  const group = scope?.groups.get(key);
-  const title = m('filteredValues', { values: exclusionValues(exclusions) });
-  if (scope?.shared && group) return <p aria-describedby={group.id} className="min-w-0 rounded-md bg-surface-sunken p-3 text-xs text-text-secondary break-keep wrap-anywhere">{title}</p>;
-  return <PanelNotice title={title} action={scope?.action(exclusions)} />;
+  // Outside the workspace the other checks are unknown, so the notice names what it was given.
+  const notice = scope?.noticeOf(exclusions);
+  const title = notice ? notice.title
+    : m('uncheckedValues', { values: [...new Set(exclusions.flatMap(({ modules, motions }) => [...modules, ...motions]))].join(' · ') });
+  const line = preview ? undefined : notice?.line;
+  if (line) return <p aria-describedby={line} className="min-w-0 rounded-md bg-surface-sunken p-3 text-xs text-text-secondary break-keep wrap-anywhere">{title}</p>;
+  return <PanelNotice title={title} action={preview ? undefined : notice?.action} />;
 }
 
 export function FilterNoticeScope({ filter, children }: { filter: HwTimeFilter; children: ReactNode }) {
@@ -90,29 +89,34 @@ export function FilterNoticeScope({ filter, children }: { filter: HwTimeFilter; 
       return next;
     });
   }, []);
-  const groups = useMemo(() => {
-    const result = new Map<string, Group>();
-    for (const [id, exclusions] of notices) {
-      const key = exclusionKey(exclusions);
-      if (!result.has(key)) result.set(key, { id: `${id}-filter-recovery`, exclusions });
-    }
-    return result;
-  }, [notices]);
-  const shared = notices.size > 1;
-  const sharedGroups = shared ? [...groups.values()] : [];
-  const action = (exclusions: Exclusions): PanelAction => ({
-    label: P.showInFilter, focusFallback: true, run: () => filter.restoreExcluded(exclusions),
-  });
-  return <FilterNotices value={{ groups, shared, register, action }}>
-    <div aria-live="polite" aria-atomic="true" className="sr-only">{sharedGroups.map(({ id, exclusions }) =>
-      <p key={id}>{m('filteredValues', { values: exclusionValues(exclusions) })}</p>)}</div>
-    {sharedGroups.map(({ id, exclusions }) =>
-      <section key={id} id={id} aria-label={m('filtered')} role="group"
+  const describe = (exclusions: Exclusions): { key: string; title: string; action: PanelAction } => {
+    const plan = recoveryPlan(exclusions, filter);
+    return {
+      key: plan.id,
+      title: plan.all ? m('uncheckedAll') : m('uncheckedValues', { values: plan.names.join(' · ') }),
+      action: { label: plan.all ? P.showAll : P.showAgain, focusFallback: true, run: plan.all ? filter.checkAll : () => filter.restoreExcluded(plan.restores) },
+    };
+  };
+  // One hidden panel keeps its own notice. From two on, panels that need the same checks share a line; the same words for other checks do not.
+  const lines = new Map<string, ReturnType<typeof describe> & { id: string }>();
+  if (notices.size > 1) for (const [id, exclusions] of notices) {
+    const notice = describe(exclusions);
+    if (!lines.has(notice.key)) lines.set(notice.key, { ...notice, id: `${id}-filter-recovery` });
+  }
+  const shared = [...lines.values()];
+  const noticeOf = (exclusions: Exclusions) => {
+    const { key, title, action } = describe(exclusions);
+    return { title, action, line: lines.get(key)?.id };
+  };
+  return <FilterNotices value={{ register, noticeOf }}>
+    <div aria-live="polite" aria-atomic="true" className="sr-only">{shared.map(({ id, title }) => <p key={id}>{title}</p>)}</div>
+    {shared.map(({ id, title, action }) =>
+      <section key={id} id={id} aria-label={m('hiddenByChecks')} role="group"
         className="flex flex-wrap items-center gap-2 rounded-md border border-border-control bg-accent-warn-soft px-3 py-1.5 text-xs text-text-warning-label break-keep">
         <TriangleAlert className="size-4 shrink-0" aria-hidden />
-        <span className="font-semibold">{m('filtered')}</span>
-        <p className="min-w-0 flex-1 wrap-anywhere">{m('filteredValues', { values: exclusionValues(exclusions) })}</p>
-        <NoticeAction action={action(exclusions)} />
+        <span className="font-semibold">{m('hiddenByChecks')}</span>
+        <p className="min-w-0 flex-1 wrap-anywhere">{title}</p>
+        <NoticeAction action={action} />
       </section>)}
     {children}
   </FilterNotices>;

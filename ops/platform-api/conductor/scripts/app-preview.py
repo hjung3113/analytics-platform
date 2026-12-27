@@ -28,17 +28,25 @@ The dev proxy target (`AP_BACKEND_ORIGIN`, read by the platform-web config) is:
     the start JSON (`fixtures`), not a failed start. The child's stdout and stderr are written to
     `$WAVE_STATE/preview-<label>-fixtures.log` and are not copied into that JSON.
 
-Each process starts in its own session, and `stop` kills the whole process group (npx → node children). Backends
-carry a `--fops-preview=<label>` argument, and vite configs are named `preview-<label>.vite.config.mts`. That lets
-`status` and `stop --all` find orphans left by an ended session through `ps`. The generated config is an `.mts` file:
-a `.ts` config outside the package is bundled as CJS and fails on ESM-only plugins. It imports the checkout's
-`apps/platform-web/vite.config.ts` — a factory config, so it is called with the real-mode vite env — and overrides
-only the dev server binding (port, `strictPort`, `allowedHosts`); the config's own proxy stands, and its target comes
-from `AP_BACKEND_ORIGIN`.
+Each process starts in its own session, and `stop` kills the whole process group (npx → node children). `stop --all`
+stops every preview that a state file of this `$WAVE_STATE` records, and nothing else. A recorded pid that now belongs to
+a process started at another time is not ours: it gets no signal, and `stop` names it in `left_alone`.
 
-State is kept in `$WAVE_STATE/preview-<label>.json`. Prints one JSON line. Before a handoff, `status` must be empty.
+Backends carry a `--fops-preview=<label>` argument, and vite configs are named `preview-<label>.vite.config.mts`. That
+lets `status` list, as `orphans`, the previews of the whole host that this `$WAVE_STATE` does not record. They can belong
+to another session, so no command here stops them. Stop one by hand: check what the process is and whose, then signal its
+group (`kill -- -<pid>`).
+
+The generated vite config is an `.mts` file: a `.ts` config outside the package is bundled as CJS and fails on ESM-only
+plugins. It imports the checkout's `apps/platform-web/vite.config.ts` — a factory config, so it is called with the
+real-mode vite env — and overrides only the dev server binding (port, `strictPort`, `allowedHosts`); the config's own
+proxy stands, and its target comes from `AP_BACKEND_ORIGIN`.
+
+State is kept in `$WAVE_STATE/preview-<label>.json`: `pids`, and in `started` the start time of each. Prints one JSON
+line. Before a handoff, `status` must list no preview of your session.
 """
 import argparse
+import calendar
 import json
 import os
 import re
@@ -51,19 +59,10 @@ import shutil
 import urllib.request
 from pathlib import Path
 
-def _node_bin():
-    """The Node bin directory: Homebrew's node@22 on the Mac host, else the directory of the `node` on PATH (the desktop host has no
-    Homebrew path, so the hard-coded one made the fixtures run fail with 'failed to start')."""
-    homebrew = Path('/opt/homebrew/opt/node@22/bin')
-    if (homebrew / 'node').exists():
-        return str(homebrew)
-    found = shutil.which('node')
-    return str(Path(found).parent) if found else str(homebrew)
-
-
-NODE22 = _node_bin()
 USER_BACKEND_PORT = 3011
 DEV_DB_PORT = '5434'
+# Linux derives a start time from the boot clock, so two readings of one process can differ a little.
+START_TIME_TOLERANCE_S = 2
 
 
 def feature_paths():
@@ -92,6 +91,44 @@ def state_dir():
     path = Path(raw)
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def node_version(bin_dir):
+    """What `<bin_dir>/node --version` prints (`v26.7.0`), or why that node cannot be used."""
+    node = Path(bin_dir) / 'node'
+    if not node.exists():
+        return 'no node'
+    try:
+        proc = subprocess.run([str(node), '--version'], capture_output=True, text=True, errors='replace', timeout=5)
+    except subprocess.TimeoutExpired:
+        return 'a node that does not answer --version'
+    except OSError as exc:
+        return f'a node that does not start ({exc.strerror})'
+    if proc.returncode != 0:
+        return f'a node that fails (exit code {proc.returncode})'
+    return proc.stdout.strip() or 'a node that prints no version'
+
+
+def node_bin_dir(checkout):
+    """The bin directory of the Node major the checkout's .nvmrc names: Homebrew's node@<major>, else the `node` on PATH.
+    Neither runs with it: fail, because a preview on another major is not the checkout under test."""
+    nvmrc = checkout / '.nvmrc'
+    text = nvmrc.read_text().strip() if nvmrc.is_file() else ''
+    wanted = re.fullmatch(r'v?([0-9]+)(\.[0-9]+\.[0-9]+)?', text)
+    if not wanted:
+        fail(f'{nvmrc} must hold a Node version such as 26 or 26.7.0; found {text!r}', 2)
+    major = wanted.group(1)
+    # Absolute: the preview's processes run in other directories than this one.
+    homebrew = Path(os.environ.get('HOMEBREW_PREFIX') or '/opt/homebrew').absolute() / 'opt' / f'node@{major}' / 'bin'
+    in_homebrew = node_version(homebrew)
+    if in_homebrew.startswith(f'v{major}.'):
+        return str(homebrew)
+    node = shutil.which('node')
+    path_bin = Path(node).absolute().parent if node else None
+    on_path = node_version(path_bin) if path_bin else 'no node'
+    if on_path.startswith(f'v{major}.'):
+        return str(path_bin)
+    fail(f'this checkout needs Node {major} (.nvmrc); found {in_homebrew} in {homebrew} and {on_path} on PATH', 2)
 
 
 def free_port():
@@ -145,6 +182,46 @@ def kill_group(pid):
         os.killpg(pid, signal.SIGKILL)
     except ProcessLookupError:
         pass
+
+
+def started_at(pid):
+    """When the process with this pid started (epoch seconds), or None when no process has it."""
+    out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(pid)], text=True, capture_output=True,
+                         env={**os.environ, 'LC_ALL': 'C', 'TZ': 'UTC'}).stdout.strip()
+    return calendar.timegm(time.strptime(out, '%a %b %d %H:%M:%S %Y')) if out else None
+
+
+def record(state_path, state, pid):
+    """Add a spawned process and its start time to the state file. The pid goes on record also when the time cannot be
+    read or Ctrl-C comes meanwhile: the process already runs in a session of its own."""
+    state['pids'].append(pid)
+    try:
+        started = started_at(pid)
+        if started is not None:
+            state.setdefault('started', {})[str(pid)] = started
+    finally:
+        state_path.write_text(json.dumps(state) + '\n')
+
+
+def is_ours(state, pid):
+    """False when the recorded pid now belongs to a process that started at another time. With no process on the pid, its
+    group can still hold our children (the launcher exited). A state file without start times is trusted."""
+    recorded = state.get('started', {}).get(str(pid))
+    if recorded is None:
+        return True
+    current = started_at(pid)
+    return current is None or abs(current - recorded) <= START_TIME_TOLERANCE_S
+
+
+def stop_recorded(state):
+    """Stop the recorded process groups; returns the pids left alone because they are not ours any more."""
+    left_alone = []
+    for pid in state.get('pids', []):
+        if is_ours(state, pid):
+            kill_group(pid)
+        else:
+            left_alone.append(pid)
+    return left_alone
 
 
 def read_env_file(path):
@@ -230,11 +307,10 @@ def run_preview_fixtures(port, env, log_path):
     log_path and are never returned.
     """
     script = Path(__file__).resolve().parent / 'preview-fixtures.mjs'
-    node = str(Path(NODE22) / 'node')
     log_path = Path(log_path)
     try:
         proc = subprocess.run(
-            [node, str(script), '--api', f'http://127.0.0.1:{port}'],
+            ['node', str(script), '--api', f'http://127.0.0.1:{port}'],
             capture_output=True, text=True, env=env, timeout=120,
         )
     except subprocess.TimeoutExpired as exc:
@@ -262,7 +338,8 @@ def db_port(url):
 
 
 def orphans():
-    """Preview processes visible in `ps` (by marker); the caller filters out the ones it tracks."""
+    """Preview processes of the whole host (by marker in `ps`), for `status` to list; the caller filters out the ones it
+    tracks. The marker does not say whose they are, so nothing may signal them."""
     out = subprocess.run(['ps', '-axo', 'pid=,pgid=,command='], text=True, capture_output=True).stdout
     found = []
     for line in out.splitlines():
@@ -291,7 +368,7 @@ def start(args):
     if args.seed and not args.backend:
         fail('--seed needs --backend', 2)
     env = dict(os.environ)
-    env['PATH'] = f'{NODE22}:{env.get("PATH", "")}'
+    env['PATH'] = f'{node_bin_dir(checkout)}:{env.get("PATH", "")}'
 
     state = {'name': label, 'checkout': str(checkout), 'pids': []}
     backend_port = USER_BACKEND_PORT
@@ -324,12 +401,10 @@ def start(args):
             fail(f'contract schemas build failed: {schemas.stderr.strip()[-300:]}')
         pid = spawn(['npx', 'tsx', 'src/index.ts', f'--fops-preview={label}'], backend, backend_env,
                     states / f'preview-{label}-backend.log')
-        state['pids'].append(pid)
         state.update(backend_port=backend_port, backend_env=str(env_file))
-        state_path.write_text(json.dumps(state) + '\n')
+        record(state_path, state, pid)
         if not wait_http(f'http://127.0.0.1:{backend_port}/health', 90):
-            for p in state['pids']:
-                kill_group(p)
+            stop_recorded(state)
             state_path.unlink(missing_ok=True)
             fail(f'backend did not become healthy; see {states / f"preview-{label}-backend.log"}')
         if args.seed:
@@ -355,12 +430,10 @@ def start(args):
     vite_env = {**env, 'AP_BACKEND_ORIGIN': f'http://127.0.0.1:{backend_port}'}
     pid = spawn(['npx', 'vite', '--config', str(config), '--mode', 'real'], frontend, vite_env,
                 states / f'preview-{label}-vite.log')
-    state['pids'].append(pid)
     state.update(frontend_port=frontend_port, url=f'http://{label}.localhost:{frontend_port}', vite_config=str(config))
-    state_path.write_text(json.dumps(state) + '\n')
+    record(state_path, state, pid)
     if not wait_http(f'http://localhost:{frontend_port}/', 90):
-        for p in state['pids']:
-            kill_group(p)
+        stop_recorded(state)
         state_path.unlink(missing_ok=True)
         fail(f'vite did not start; see {states / f"preview-{label}-vite.log"}')
     api = (f'checkout backend :{backend_port} on {state["backend_env"]}' if args.backend
@@ -372,34 +445,32 @@ def start(args):
 
 
 def stop_one(states, label):
+    """Stop one recorded preview; returns what it left alone, or None when no state file has this label."""
     state_path = states / f'preview-{label}.json'
-    if not state_path.exists():
-        return False
-    state = json.loads(state_path.read_text())
-    for pid in state.get('pids', []):
-        kill_group(pid)
+    try:
+        state = json.loads(state_path.read_text())
+    except FileNotFoundError:
+        return None
+    left_alone = stop_recorded(state)
     if state.get('vite_config'):
         Path(state['vite_config']).unlink(missing_ok=True)
-    state_path.unlink()
-    return True
+    state_path.unlink(missing_ok=True)
+    return [{'name': label, 'pid': pid} for pid in left_alone]
 
 
 def stop(args):
     states = state_dir()
     if args.all:
         stopped = [p.name[len('preview-'):-len('.json')] for p in sorted(states.glob('preview-*.json'))]
-        for label in stopped:
-            stop_one(states, label)
-        killed = []
-        for orphan in orphans():
-            kill_group(orphan['pid'])
-            killed.append(orphan)
-        emit({'ok': True, 'command': 'stop', 'stopped': stopped, 'orphans_killed': killed})
+        # Another `stop` may have taken a preview since the listing.
+        left_alone = [entry for label in stopped for entry in stop_one(states, label) or []]
+        emit({'ok': True, 'command': 'stop', 'stopped': stopped, 'left_alone': left_alone})
     if not args.name:
         fail('stop needs <label> or --all', 2)
-    if not stop_one(states, args.name):
+    left_alone = stop_one(states, args.name)
+    if left_alone is None:
         fail(f'no preview named {args.name}', 2)
-    emit({'ok': True, 'command': 'stop', 'name': args.name})
+    emit({'ok': True, 'command': 'stop', 'name': args.name, 'left_alone': left_alone})
 
 
 def status(_args):
@@ -408,8 +479,8 @@ def status(_args):
     tracked = set()
     for path in sorted(states.glob('preview-*.json')):
         state = json.loads(path.read_text())
-        state['alive'] = [pid for pid in state.get('pids', []) if alive(pid)]
-        tracked.update(state.get('pids', []))
+        state['alive'] = [pid for pid in state.get('pids', []) if is_ours(state, pid) and alive(pid)]
+        tracked.update(state['alive'])
         previews.append(state)
     untracked = [o for o in orphans() if o['pid'] not in tracked]
     emit({'ok': True, 'command': 'status', 'previews': previews, 'orphans': untracked})
@@ -427,7 +498,7 @@ def main():
     p_start.add_argument('--name', help='label and host prefix (default: checkout directory name)')
     p_stop = sub.add_parser('stop')
     p_stop.add_argument('name', nargs='?')
-    p_stop.add_argument('--all', action='store_true', help='stop every tracked preview and kill orphans')
+    p_stop.add_argument('--all', action='store_true', help='stop every preview recorded in $WAVE_STATE')
     sub.add_parser('status')
     args = parser.parse_args()
     {'start': start, 'stop': stop, 'status': status}[args.command](args)

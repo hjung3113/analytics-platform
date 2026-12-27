@@ -14,6 +14,7 @@ import { tokenDenial } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import { hasRequestScope, type ScopeGrant, type ScopeResolver } from './scope-resolver.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import type { DeclarationFailure } from './stale-declarations.js';
 import { judgeTimeDomain, wallClockMs, type SiteTimeDomains, type TimeDomainVerdict } from './time-domain.js';
 import type { ContextKey, EndpointOutcome, UntypedEndpointResult, MenuEndpointDeclaration } from './types.js';
 
@@ -69,12 +70,22 @@ export type QueryShape =
       reads?: RequestReads;
       timeDomains?: SiteTimeDomains;
     }
-  | { ok: false; message: string };
+  | ({ ok: false; message: string } & DeclarationFailure);
 
 /** Structured `outcome: 'error'` code for a menu endpoint intentionally not implemented on this server. */
 export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'endpoint_not_implemented';
 
 const fail = (message: string): QueryShape => ({ ok: false, message });
+
+/**
+ * Whether the body meets the shared request shape (#4459): `context` and `params` are plain objects and the Context holds only wire
+ * keys with values the wire schema accepts. Rules between fields and param values are not judged here.
+ */
+function meetsSharedQueryShape(context: unknown, params: unknown): boolean {
+  return isPlain(context) && isPlain(params)
+    && Object.keys(context).every((key) => Object.hasOwn(menuQueryContextSchema.shape, key))
+    && menuQueryContextSchema.safeParse(context).success;
+}
 
 /** Steps 1–2: request shape, then the endpoint's own params value check. DB-free. */
 export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): QueryShape {
@@ -86,10 +97,14 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   ) {
     return fail('Malformed menu query');
   }
+  /** A refusal that comes from this server's declaration; marked when the body meets the shared request shape (#4459). */
+  const failUndeclared = (message: string): QueryShape =>
+    ({ ok: false, message, ...(meetsSharedQueryShape(body.context, body.params) ? { undeclared: true as const } : {}) });
   const endpointId = typeof body.endpoint === 'string' ? body.endpoint : undefined;
   const declaration = endpointId !== undefined ? registry.endpoint(endpointId) : undefined;
   if (!declaration) {
-    return fail(endpointId !== undefined && registry.isUnimplementedEndpoint?.(endpointId) ? ENDPOINT_NOT_IMPLEMENTED_CODE : 'Unknown endpoint');
+    if (endpointId === undefined) return fail('Unknown endpoint');
+    return registry.isUnimplementedEndpoint?.(endpointId) ? fail(ENDPOINT_NOT_IMPLEMENTED_CODE) : failUndeclared('Unknown endpoint');
   }
   const { spec } = declaration;
 
@@ -98,11 +113,11 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   if (!isPlain(context)) return fail(`${spec.id}: context must be an object`);
   const applied = [...(spec.requiresScope ? ['scopeId'] : []), ...appliedContextFields(declaration)];
   for (const key of Object.keys(context)) {
-    if (!applied.includes(key)) return fail(`${spec.id} does not apply context ${key}`);
+    if (!applied.includes(key)) return failUndeclared(`${spec.id} does not apply context ${key}`);
   }
   for (const key of applied) {
     if (!Object.hasOwn(context, key) || context[key] === undefined) {
-      return fail(`${spec.id} needs context ${key}`);
+      return failUndeclared(`${spec.id} needs context ${key}`);
     }
   }
   const parsed = menuQueryContextSchema.safeParse(context);
@@ -131,7 +146,7 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   const missingFields = (key: ContextKey) => WIRE_FIELDS[key].some((field) => context[field] == null || context[field] === '');
   for (const key of spec.requiredContext ?? []) {
     if (missingFields(key)) {
-      return fail(`${spec.id}: required context ${key} is missing`);
+      return failUndeclared(`${spec.id}: required context ${key} is missing`);
     }
     if (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))) {
       return fail(`${spec.id}: required context time is not an increasing period`);
@@ -140,7 +155,8 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
 
   const alternatives = spec.requiredAnyContext;
   if (alternatives?.length && alternatives.every(key => missingFields(key) || (key === 'time' && !(wallClockMs(context.from) < wallClockMs(context.to))))) {
-    return fail(`${spec.id}: required context: one of ${alternatives.join(', ')} must be present`);
+    const message = `${spec.id}: required context: one of ${alternatives.join(', ')} must be present`;
+    return alternatives.every(missingFields) ? failUndeclared(message) : fail(message);
   }
 
   // Step 7 judges this period; a merging read never reaches the explicit-empty answer with a period it would refuse.
@@ -151,7 +167,7 @@ export function judgeQueryShape(body: unknown, registry: MenuDispatchRegistry): 
   if (!isPlain(params)) return fail(`${spec.id}: params must be an object`);
   // Absent optional params are allowed; required values are the declaration's own `validate`.
   for (const key of Object.keys(params)) {
-    if (!spec.paramKeys.includes(key)) return fail(`${spec.id} takes no param ${key}`);
+    if (!spec.paramKeys.includes(key)) return failUndeclared(`${spec.id} takes no param ${key}`);
   }
   const judged = declaration.validate(params);
   if (!judged.ok) return fail(judged.message);

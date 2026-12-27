@@ -1,16 +1,19 @@
 import { useId, useState } from 'react';
 import { useMenuAction, useMenuFetch, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
+import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { FORWARD, REOPEN, detailEndpoint, itemReopen, itemSetStatus, type Effect, type ItemRow, type Status } from '../endpoints';
 import { moveErrors } from '../model';
 import { useCopy } from '../messages';
 import { ItemStatus } from './parts';
+import { SaveFailureNotice, useKnownSaveFailure, useSaveFailure } from './save-failure';
 function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: () => void }) {
-  const c = useCopy(), uid = useId();
+  const c = useCopy(), uid = useId(), knownFailure = useKnownSaveFailure();
   const statusAction = useMenuAction(itemSetStatus), reopenAction = useMenuAction(itemReopen), latest = useMenuFetch(detailEndpoint);
   const { toast } = usePlatform();
   const [action, setAction] = useState(item.action ?? ''), [actionDate, setDate] = useState(item.actionDate ?? ''), [effect, setEffect] = useState<Effect | ''>(''), [note, setNote] = useState(''), [reason, setReason] = useState('');
-  const [base, setBase] = useState(item), [conflict, setConflict] = useState(false), [reviewing, setReviewing] = useState(false), [reviewed, setReviewed] = useState(false), [message, setMessage] = useState('');
+  const [base, setBase] = useState(item), [conflict, setConflict] = useState(false), [reviewing, setReviewing] = useState(false), [reviewed, setReviewed] = useState(false);
+  const { failure, attempt, fail, clear } = useSaveFailure();
+  const general = { title: c.failedTitle, body: c.failedBody }, unread = { title: c.moveTitle, body: c.failed };
   const [missing, setMissing] = useState<string[]>([]), [retry, setRetry] = useState<(() => void) | null>(null);
   const [saveComparison, setSaveComparison] = useState(!!compareLink);
   // Unsaved-edit guard (#1388): any field changed from what the dialog opened with.
@@ -24,27 +27,27 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
   const legal = move === 'reopen' ? !!REOPEN[base.status] : FORWARD[base.status].includes(move);
   function settle(r: Awaited<ReturnType<typeof statusAction.run>>) {
     if (r.outcome === 'ok') { toast(c.changed); onClose(); return; }
-    if (r.outcome === 'conflict') { setConflict(true); setMessage(c.conflict); return; }
-    setMessage(r.outcome === 'unknown' ? c.unknown : r.outcome === 'forbidden' ? c.denied : r.outcome === 'not_found' ? c.notFound : c.failed);
+    if (r.outcome === 'conflict') { setConflict(true); fail({ title: c.moveTitle, body: c.conflict }); return; }
+    fail(r.outcome === 'unknown' ? { title: c.unknownTitle, body: c.unknownBody } : { title: c.failedTitle, body: r.outcome === 'forbidden' ? c.denied : r.outcome === 'not_found' ? c.notFound : knownFailure(r) ?? c.failedBody });
     const retry = r.retry;
-    setRetry(retry ? () => () => { void retry().then(settle).catch(() => setMessage(c.failed)); } : null);
+    setRetry(retry ? () => () => { void retry().then(settle).catch(() => fail(general)); } : null);
   }
   function confirm() {
     setRetry(null);
     const errors = moveErrors(move, { action, actionDate, ...(effect ? { effect } : {}), reason }); setMissing(errors);
     if (errors.length || conflict || !legal) return;
-    setMessage('');
+    clear();
     const promise = move === 'reopen' ? reopenAction.run({ itemId: base.id, reason: reason.trim() }, { expectedVersion: base.version }) : statusAction.run({ itemId: base.id, status: move, ...(['in_progress', 'done'].includes(move) ? { action: action.trim() } : {}), ...(move === 'done' ? { actionDate } : {}), ...(move === 'verified' && effect ? { effect: { result: effect, note: note.trim() || null, ...(saveComparison && currentComparison ? { compareLink: currentComparison } : {}) } } : {}), ...(move === 'dropped' ? { reason: reason.trim() } : {}) }, { expectedVersion: base.version });
-    void promise.then(settle).catch(() => setMessage(c.failed));
+    void promise.then(settle).catch(() => fail(general));
   }
   const labels: Record<string, string> = { action: c.action, actionDate: c.actionDate, effect: c.effect, reason: c.reason };
   return <><Dialog open onOpenChange={open => { if (!open) requestClose(); }}><DialogContent closeLabel={c.cancel}><DialogHeader><DialogTitle>{c.moveTitle}</DialogTitle><DialogDescription>IM-{item.itemNo} · {move === 'reopen' ? c.reopen : c.statuses[move]}</DialogDescription></DialogHeader>
     <form className="space-y-4" noValidate onSubmit={e => { e.preventDefault(); if (!busy) confirm(); }}>
       <div className="flex flex-wrap items-center gap-2"><ItemStatus status={base.status} /><span>→ {move === 'reopen' ? c.statuses[REOPEN[base.status] ?? base.status] : c.statuses[move]}</span></div>
-      {message && <Callout tone="amber" title={conflict ? c.moveTitle : c.failed}><p role="alert">{message}</p>{conflict && <Button type="button" variant="secondary" disabled={busy} onClick={() => {
+      {failure && <SaveFailureNotice key={attempt} tone="amber" title={failure.title}><p>{failure.body}</p>{conflict && <Button type="button" variant="secondary" disabled={busy} onClick={() => {
         setReviewing(true);
-        void latest.fetch({ itemId: base.id }).then(r => { if (r.outcome === 'ok' && r.data) { setBase(r.data); setConflict(false); setReviewed(true); setMessage(''); } else setMessage(c.failed); }).catch(() => setMessage(c.failed)).finally(() => setReviewing(false));
-      }}>{c.reload}</Button>}{retry && <Button type="button" variant="secondary" disabled={busy} onClick={retry}>{c.retry}</Button>}</Callout>}
+        void latest.fetch({ itemId: base.id }).then(r => { if (r.outcome === 'ok' && r.data) { setBase(r.data); setConflict(false); setReviewed(true); clear(); } else fail(unread); }).catch(() => fail(unread)).finally(() => setReviewing(false));
+      }}>{c.reload}</Button>}{retry && <Button type="button" variant="secondary" disabled={busy} onClick={retry}>{c.retry}</Button>}</SaveFailureNotice>}
       {reviewed && <div role="status" className="space-y-2 rounded-md border border-border-subtle bg-surface-sunken p-3 text-sm text-text-secondary"><p>{c.recheck}</p><p>{base.problem}</p><p>{c.action}: {base.action ?? c.unset}</p><p>{c.actionDate}: {base.actionDate ?? c.unset}</p></div>}
       {!legal && <p role="alert">{c.failed}</p>}
       {missing.length > 0 && <p role="alert" className="text-sm text-text-danger-label">{c.inputError}{missing.map(k => labels[k]).join(' · ')}</p>}

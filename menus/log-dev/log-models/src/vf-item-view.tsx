@@ -6,6 +6,8 @@ export type VfItemViewProps = {
   selection: VfItemSelection | null;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
+  /** The view fills it while it is mounted: a typed reason asks before `next` replaces the held item, else `proceed` runs at once. */
+  leaveRef?: RefObject<((next: VfItemSelection, proceed: () => void) => void) | null>;
   onPreviewWithdraw?: (target: VfItemSelection, reason: VfBlock) => void;
 };
 export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;

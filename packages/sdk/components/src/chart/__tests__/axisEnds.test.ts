@@ -31,17 +31,17 @@ const band = (axis: 'x' | 'y', to: number): ChartReferenceMark => ({ type: 'band
 
 describe('the ends of an axis that holds fixed values (#4448)', () => {
   it.each([
-    [0, NOISY, 0, 4.34],
-    [-NOISY, NOISY, -4.34, 4.34],
-    [-3, 50, -3, 50],
-    [0, 4.3, 0, 4.3],
-    [0, 0.0012345, 0, 0.00124],
-    [0, 1234.2, 0, 1235],
-    [0, 123456, 0, 123456],
-    [1000.123, 1000.987, 1000.123, 1000.987],
+    [0, NOISY, 0, 5],
+    [-NOISY, NOISY, -6, 6],
+    [-3, 50, -10, 50],
+    [0, 4.3, 0, 5],
+    [0, 0.0012345, 0, 0.0015],
+    [0, 1234.2, 0, 1500],
+    [0, 123456, 0, 150000],
+    [1000.123, 1000.987, 1000, 1001],
     // A narrow range far from zero: the end never moves inwards.
-    [10000000000.006, 10000000002.004, 10000000000, 10000000002.01],
-  ])('moves %d and %d outwards to a short number', (low, high, min, max) => {
+    [10000000000.006, 10000000002.004, 10000000000, 10000000002.5],
+  ])('moves %d and %d outwards to an even step', (low, high, min, max) => {
     const ends = axisEnds(extent => extent.min, extent => extent.max);
     expect([ends.min({ min: low, max: high }), ends.max({ min: low, max: high })]).toEqual([min, max]);
   });
@@ -59,7 +59,7 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
       markLines: undefined, referenceMarks: [band(horizontal ? 'x' : 'y', 4)],
     });
     const drawn = texts(buildChartOption({ ...input, palette: resolveChartPalette(input.displayed) }));
-    expect(drawn).toContain('4.34');
+    expect(drawn).toContain('5');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
   });
 
@@ -69,19 +69,19 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
       categories: ['Q1', 'Q2'], displayed: [{ id: 'a', name: 'A', color: 'chart-blue', points: [['Q1', 1.2], ['Q2', 3]] }], bounds: new Map([['Q1', { lower: 1, upper: NOISY }]]),
     });
     const drawn = texts(buildChartOption(input));
-    expect(drawn).toContain('4.34');
+    expect(drawn).toContain('5');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
   });
 
   it('draws short labels in a box plot with a reference band', () => {
     const drawn = texts(boxPlotData({ kind: 'boxPlot', whisker: 'minMax', referenceMarks: [band('y', 4)], groups: [{ id: 'a', label: 'A', stats: { min: 1, q1: 2, median: 3, q3: 4, max: NOISY } }] }, 'ko', 's').option([]));
-    expect(drawn).toContain('4.34');
+    expect(drawn).toContain('5');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
   });
 
   it('draws short labels in a histogram with a computed reference band', () => {
     const drawn = texts(histogramData({ kind: 'histogram', xUnit: 's', xLabel: 'Duration', bins: [{ start: 0, end: 1, count: 3 }, { start: 1, end: 2, count: 4 }], referenceMarks: [band('y', NOISY)] }, 'ko').option([]));
-    expect(drawn).toContain('4.34');
+    expect(drawn).toContain('5');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
   });
 
@@ -105,12 +105,12 @@ describe('the ends of an axis that holds fixed values (#4448)', () => {
     // A band below the shared maximum leaves the top alone.
     expect([ends(4, NOISY)[1], ends(4, NOISY, 0)[1], ends(4, NOISY, -10)[1]]).toEqual([4.34, 4.34, 4.34]);
     // The rounded top does not make the lower end coarser.
-    expect(ends(4, 99.91, -0.0001)).toEqual([-0.1, 100]);
+    expect(ends(4, 99.91, -0.0001)).toEqual([-20, 100]);
   });
 
   it('draws short labels in Top N bars with a computed reference band', () => {
     const drawn = texts(topNData({ kind: 'topNBar', items: [{ id: 'a', label: 'A', value: 3, colorToken: 'chart-series-1' }], referenceMarks: [band('x', NOISY)] }, 'ko', 's').option([]));
-    expect(drawn).toContain('4.34');
+    expect(drawn).toContain('5');
     expect(drawn.filter(text => LONG.test(text))).toEqual([]);
   });
 });

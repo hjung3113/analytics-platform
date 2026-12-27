@@ -3,6 +3,7 @@
 // so a token of an unlinked row never matches a row created later at the same key), audited in the same transaction. The
 // Revision is read through the eqv read service (hash re-checked there); the Hub stores the pointer only.
 import type { Tx } from '../../db/tx.js';
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvReadService, eqvReadService, replayRevisionKey } from '../eqv/read-service.js';
@@ -15,11 +16,9 @@ import { LOG_KNOWLEDGE_MODELS_MENU_ID } from './catalog-menu.js';
 import { canSeeModel, viewerOf } from './repositories/access-visibility.js';
 import { deleteLink, insertLink, linkVersionToken, lockedLink, softwareOfModel, updateLink } from './repositories/topview-link.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Shape of a Revision hash; the eqv read service re-checks the stored hash, this only refuses a malformed input early.
 const REVISION_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const LAYOUT_ID = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
-const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID.test(v);
 const startSoftwareValid = (v: unknown) => v === null || isUuid(v);
 
 export interface TopViewActionDeps {

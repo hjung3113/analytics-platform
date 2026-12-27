@@ -103,7 +103,7 @@ export function useDockFloat(
       if (started) {
         event.preventDefault();
         const tab = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container [aria-selected="true"]');
-        programmaticFocus(() => tab?.focus({ preventScroll: true }));
+        programmaticFocus(() => tab?.focus({ preventScroll: true }), 'interaction');
       }
     };
     root.addEventListener('pointerdown', press, true);

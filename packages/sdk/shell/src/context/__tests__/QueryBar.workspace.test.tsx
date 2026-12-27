@@ -1052,3 +1052,74 @@ it('uses a draft filter bar’s applied chips when the extension has no summary'
   expect(chip).toHaveAccessibleName(/^집계 시간/);
   expect(screen.queryByRole('button', { name: /^집계 일/ })).toBeNull();
 });
+
+it('keeps focus on the query disclosure when apply switches the bar form while reading (#4819)', async () => {
+  function ReloadingPage() {
+    const [reading, setReading] = useState(false);
+    return <PlatformPage layout="fill" queryResult={done}>
+      <button type="button" onClick={() => setReading(true)}>start-read</button>
+      <button type="button" onClick={() => setReading(false)}>finish-read</button>
+      {reading ? <p>loading</p> : <Workspace />}
+    </PlatformPage>;
+  }
+  mount({ page: <ReloadingPage /> });
+  const user = userEvent.setup();
+  const handle = screen.getByRole('button', { name: '조회 조건 펼치기' });
+  handle.focus();
+  await user.keyboard('{Enter}');
+  const dialog = await screen.findByRole('dialog', { name: '조회 조건' });
+  fireEvent.change(within(dialog).getByLabelText('시작일'), { target: { value: '2026-09-24' } });
+  const applyButton = within(dialog).getByRole('button', { name: '적용' });
+  applyButton.focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull());
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+
+  // Simulate the page unmounting and remounting its workspace bar while reading (workspace true -> false -> true).
+  fireEvent.click(screen.getByRole('button', { name: 'start-read' }));
+  fireEvent.click(screen.getByRole('button', { name: 'finish-read' }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(screen.getByRole('button', { name: '조회 조건 펼치기' })).toHaveFocus();
+});
+
+it('does not steal focus moved elsewhere when the query bar switches form (#4819)', async () => {
+  function ReloadingPage() {
+    const [reading, setReading] = useState(false);
+    return <PlatformPage layout="fill" queryResult={done}>
+      <button type="button">outside</button>
+      <button type="button" onClick={() => setReading(true)}>start-read</button>
+      <button type="button" onClick={() => setReading(false)}>finish-read</button>
+      {reading ? <p>loading</p> : <Workspace />}
+    </PlatformPage>;
+  }
+  mount({ page: <ReloadingPage /> });
+  const outside = screen.getByRole('button', { name: 'outside' });
+  outside.focus();
+  fireEvent.click(screen.getByRole('button', { name: 'start-read' }));
+  fireEvent.click(screen.getByRole('button', { name: 'finish-read' }));
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+  expect(outside).toHaveFocus();
+});
+
+it('yields delayed close autofocus when focus moves elsewhere after the workspace popover closes (#4819)', () => {
+  vi.useFakeTimers();
+  try {
+    mount({ page: <PlatformPage layout="fill" queryResult={done}>
+      <button type="button">outside</button>
+      <Workspace />
+    </PlatformPage> });
+    const handle = screen.getByRole('button', { name: '조회 조건 펼치기' });
+    fireEvent.click(handle);
+    const dialog = screen.getByRole('dialog', { name: '조회 조건' });
+    fireEvent.change(within(dialog).getByLabelText('시작일'), { target: { value: '2026-09-24' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '적용' }));
+    expect(screen.queryByRole('dialog', { name: '조회 조건' })).toBeNull();
+    const outside = screen.getByRole('button', { name: 'outside' });
+    outside.focus();
+    expect(outside).toHaveFocus();
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(outside).toHaveFocus();
+  } finally {
+    vi.useRealTimers();
+  }
+});

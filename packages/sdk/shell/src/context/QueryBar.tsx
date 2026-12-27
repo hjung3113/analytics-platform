@@ -11,7 +11,7 @@ import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntr
 import { AnalysisSelectionChipZone, PlatformPageHeadInLine } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
 import { PeriodFields, type PeriodDates } from './PeriodFields';
-import { SHELL_MESSAGES } from '../messages';
+import { CONDITION_MESSAGES } from './text';
 import { ShareControl, ShareControlSession, ShareIssuingIcon } from './ShareControl';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
@@ -42,7 +42,7 @@ function isScopeChecking({ route, scope }: Pick<HostPlatform, 'route' | 'scope'>
 
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const pending = useHostPlatformSelector(isQueryApplying);
   const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
@@ -90,9 +90,26 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const compact = useCompactPageDensity();
   const inset = compact ? 'px-4' : 'px-3';
   const { lang, t } = useI18n();
-  const m = useMessages(SHELL_MESSAGES);
+  const m = useMessages(CONDITION_MESSAGES);
   const id = useId();
   const disclosure = useRef<HTMLButtonElement>(null);
+  const lostDisclosure = useRef<HTMLButtonElement | null>(null);
+  const setDisclosure = useCallback((node: HTMLButtonElement | null) => {
+    if (node) {
+      if (lostDisclosure.current === node) lostDisclosure.current = null;
+      disclosure.current = node;
+      return;
+    }
+    const previous = disclosure.current;
+    disclosure.current = null;
+    if (previous && document.activeElement === previous) lostDisclosure.current = previous;
+  }, []);
+  useLayoutEffect(() => {
+    const lost = lostDisclosure.current;
+    lostDisclosure.current = null;
+    if (!lost || lost.isConnected || document.activeElement !== document.body) return;
+    disclosure.current?.focus({ preventScroll: true });
+  });
   const [foldedLane, setFoldedLane] = useState<HTMLDivElement | null>(null);
   const [summaryProbe, setSummaryProbe] = useState<HTMLSpanElement | null>(null);
   const editor = useRef<HTMLDivElement>(null);
@@ -123,6 +140,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const focusPin = useRef(false);
   const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.
+  const activeBar = useRef(false);
+  useLayoutEffect(() => {
+    activeBar.current = true;
+    return () => { activeBar.current = false; };
+  }, []);
+  const shouldReturnCloseFocus = () => {
+    if (!activeBar.current || !collapsed.current) return false;
+    const active = document.activeElement;
+    return !active || active === document.body || active === document.documentElement || !active.isConnected;
+  };
   const [pagePinTarget, setPagePinTarget] = useState<HTMLDivElement | null>(null);
   const [popoverSurface, setPopoverSurface] = useState<HTMLDivElement | null>(null);
   const queryOpener = useRef<HTMLButtonElement | null>(null);
@@ -348,18 +375,24 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const resetDraft = () => { reset(); setInvalidDates(null); setEditError(null); };
   const draftStatus = changes > 0 ? <span className="text-xs text-text-secondary">{m('queryUnappliedChanges', { count: changes })}</span>
     : notApplied && <span className="text-xs text-text-secondary">{m('queryNotApplied')}</span>;
+  const applyingNow = applying || isApplying;
+  const applyBlockedByHint = extension?.applyHint !== undefined;
+  const applyDisabled = pendingDefault || (!applyBlockedByHint && (reasons.length > 0 || (!canApply && !applying)));
+  const applyAriaDisabled = applyBlockedByHint || (!applyDisabled && applyingNow);
   const applyAction = <>
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-      <span className={extension?.applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
-        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || hasIssues))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
-          aria-describedby={extension?.applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
-            if (extension?.applyHint !== undefined) return;
+      <span className={applyBlockedByHint ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
+        <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyAriaDisabled ? true : undefined}
+          // eslint-disable-next-line shadcn/no-restyle -- keeps the variant's own resting fill while busy: the button must stay a pointer target so a second press keeps focus (#4819)
+          className={!applyBlockedByHint && applyAriaDisabled ? 'aria-disabled:opacity-50 aria-disabled:hover:bg-accent-primary' : undefined}
+          aria-describedby={!applyBlockedByHint ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
+            if (applyBlockedByHint || applyingNow) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
             apply();
           }}>{t('apply')}</Button>
       </span>
-    </TooltipTrigger>{extension?.applyHint !== undefined && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
-    {extension?.applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
+    </TooltipTrigger>{applyBlockedByHint && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
+    {applyBlockedByHint && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
   </>;
   const switcher = cap.condition === 'apply' ? conditionPreset : null;
   const hasTargets = TARGET_KEYS.some(key => cap[key] === 'apply');
@@ -473,7 +506,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     {toolPortals}
     {diagnostics}
   </div>;
-  const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
+  const trigger = <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
     const appliedPreset = summaryPreset(conditionPreset, 'applied');
     const preset = appliedPreset?.presets.find(item => item.id === appliedPreset.id);
@@ -510,7 +543,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             query: chips, queryOpen: expanded, queryEditorId: editorId, chip: CONDITION_CHIP,
             onQueryChip: event => toggleFrom(event.currentTarget),
             queryHandle: <PopoverTrigger asChild>
-              <Button ref={disclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
+              <Button ref={setDisclosure} type="button" variant="secondary" size="toolbar" className="shrink-0"
                 aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={editorId}
                 title={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')}
                 onClick={event => { event.preventDefault(); toggleFrom(event.currentTarget); }}>
@@ -544,7 +577,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
             }}
             onCloseAutoFocus={event => {
               event.preventDefault();
-              if (collapsed.current && !interactedOutside.current) focusQueryHandle();
+              if (shouldReturnCloseFocus() && !interactedOutside.current) focusQueryHandle();
             }}>
             {popoverOpen && editorBody}
           </PopoverContent>
@@ -565,7 +598,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const carriedPeriod = board ? undefined : querySummaryItems(global, summaryOptions).map(carriedChip).find(item => item.onClear);
   return <><section role="region" aria-label={label?.region ?? m('queryConditionsTitle')} data-query-bar data-canvas-band data-query-bar-collapsed={sticky ? '' : undefined} className={cn('min-w-0 border-b border-border-chrome bg-surface-band', sticky && ['sticky z-20', shareStickyTop ?? 'top-[50px]'])}>
     <div className={board ? `flex h-12 min-w-0 items-center gap-2 overflow-x-auto ${inset}` : `flex min-h-12 min-w-0 items-center gap-2 ${expanded ? 'flex-wrap' : ''} ${inset}`}>
-      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
+      {board ? <Popover open={expanded} onOpenChange={toggle}><PopoverTrigger asChild>{trigger}</PopoverTrigger><PopoverContent align="start" side="bottom" className="max-h-[var(--radix-popover-content-available-height)] w-[min(64rem,var(--radix-popover-content-available-width))] overflow-y-auto" onOpenAutoFocus={event => { event.preventDefault(); focusEditor(focusOnOpen.current ?? 'first'); }} onCloseAutoFocus={event => { event.preventDefault(); if (shouldReturnCloseFocus()) disclosure.current?.focus(); }}>{content}</PopoverContent></Popover> : trigger}
       {carriedPeriod && <CarriedPeriodMark item={carriedPeriod} onCleared={() => disclosure.current?.focus({ preventScroll: true })} />}
       {!expanded && <div ref={setFoldedLane} className="relative flex min-w-0 flex-1 items-center">
         {board

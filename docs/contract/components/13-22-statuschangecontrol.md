@@ -2,6 +2,8 @@
 
 `@ap/components`의 `StatusChangeControl`은 현재 상태를 `StatusBadge`로 표시한다. 변경할 수 있을 때 `상태 변경` 버튼을 누르면 배지 아래에 단일 선택 폼이 열린다. 대상이 없거나 `disabled`이면 버튼을 숨긴다. 비활성 사유는 `disabled=true`이고 `disabledReason`을 전달했을 때만 표시한다. 선택 prop `defaultOpen`은 마운트할 때 한 번만 읽는 기본값이다. 그때 변경할 수 있으면 폼을 연 채 시작하고 첫 대상으로 포커스를 옮기며, 비활성이거나 대상이 없으면 닫힌 채 시작한다.
 
+선택 prop `defaultSelection={{ targetId, values }}`도 마운트할 때 한 번만 읽는다. 그때 변경할 수 있고 `targetId`가 선언한 대상이면 그 대상을 고르고 `values`를 채운 폼을 연 채 시작한다. 그렇지 않으면 prop이 없는 것으로 본다. 이 선택은 사용자가 고른 입력과 같게 다뤄 닫기 전 질문과 떠나기 확인을 적용하며, 자동으로 제출하지 않는다. `defaultSelection`만으로는 포커스를 옮기지 않고, `defaultOpen`을 함께 전달하면 고른 대상으로 포커스를 옮긴다. 권한 거부로 사라졌던 컨트롤에 사용자의 선택을 되돌려 줄 때 쓴다. 어떤 선택을 언제까지 보관할지는 메뉴가 정하며, 사용자가 취소했거나 이미 현재 상태가 된 선택은 전달하지 않는다.
+
 메뉴가 대상별 `id`, `label`, `tone`, `reason`, 추가 필드와 `onSubmit` 명령을 선언한다. 폼에는 선언한 대상만 표시되며 선택한 대상의 라벨이 제출 버튼에 쓰인다. 사유가 `required`이면 [의사결정 규칙](../../../packages/sdk/ui/docs/decision-rules.md#judgment)의 `DecisionReasonField`를 표시하고 공백만 입력한 제출을 막는다. `optional`이면 필수 표식 없이 한 줄 입력을 표시하고 값이 비어 있거나 공백뿐이면 제출 값에서 `reason`을 생략한다. `forbidden`이면 입력을 숨기고 제출 값에서 `reason`을 제외한다.
 
 메뉴는 `renderFields`의 `values`, `setValue`, `errors`, `disabled`로 추가 필드를 연결하고 `FormField` 등으로 오류를 입력에 연결한다. 대상이 바뀌거나 철회되면 초안과 오류를 비운다. `setValue`는 콜백을 받은 대상 선택이 유효하고 제출 중이 아닐 때만 적용된다. 같은 화면에서 다른 항목·세션·Scope로 이동할 때 메뉴는 React `key`를 바꿔 폼을 초기화한다. 제출 중에 대상이 철회되거나 컨트롤이 비활성화되면 초안과 오류는 그때 버리고 잠금은 응답까지 유지한다. 버려진 선택의 응답은 잠금만 풀며, `ok`는 폼을 닫는다.

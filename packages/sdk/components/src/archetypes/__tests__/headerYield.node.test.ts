@@ -129,3 +129,13 @@ describe('nextHeaderYield', () => {
     expect(settle(1317, openHeaderYield, never)).toEqual(openHeaderYield);
   });
 });
+
+it('tightens a head beside another screen only after every other stage, and holds the release width against the room it frees', () => {
+  const beside = { name: 'Provisional', parts: ['provisional', 'tight'] } as const;
+  let state = openHeaderYield;
+  for (let step = 0; step < 4; step++) state = nextHeaderYield(300, state, 30, undefined, beside, 60);
+  expect(state.yielded.stages?.map(fold => fold.stage)).toEqual(['title', 'provisional', 'tight']);
+  // The shorter title and the folded action leave 140 px more beside the chrome at the same width.
+  expect(nextHeaderYield(300, state, 0, undefined, beside, 200)).toEqual(state);
+  expect(nextHeaderYield(300 + 30 + YIELD_SLACK, state, 0, undefined, beside, 262).yielded.stages?.map(fold => fold.stage)).toEqual(['title', 'provisional']);
+});

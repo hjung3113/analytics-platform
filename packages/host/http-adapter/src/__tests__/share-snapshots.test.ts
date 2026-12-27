@@ -51,11 +51,16 @@ describe('HTTP share snapshot store', () => {
 
   it.each([
     ['HTTP refusal', () => json(unavailable, { status: 404 }), 'http_404'],
-    ['malformed response', () => json({ ...unavailable, detail: 'unexpected' }), 'invalid_response'],
+    ['malformed response', () => json({ ...unavailable, reason: 'unexpected' }), 'invalid_response'],
     ['unsafe href', () => json({ ok: true, value: { ...input, href: '//elsewhere.test?v=1', issuedAt, expiresAt } }), 'invalid_response'],
   ] as const)('rejects open on %s', async (_name, handler, message) => {
     const { snapshots } = await connect(handler);
     await expect(snapshots.open(id)).rejects.toMatchObject({ message });
+  });
+
+  it('drops a key the open refusal does not declare (#3246)', async () => {
+    const { snapshots } = await connect(() => json({ ...unavailable, detail: 'unexpected' }));
+    await expect(snapshots.open(id)).resolves.toStrictEqual(unavailable);
   });
 
   it.each([

@@ -22,6 +22,7 @@
 
 import { createHash } from 'node:crypto';
 
+import { isUuid } from '../../lib/input/fields.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
@@ -38,7 +39,7 @@ import { PASTE_MAX_BYTES, parsePastedText, pasteDelimiter, sanitizeImportFileNam
 import { modelHeaderFailure, recognizeModelHeaders } from './domain/import-headers.js';
 import { applySlots, parseSlots } from './import-admission.js';
 import { IMPORT_APPLY_BUDGET_MS, runApply } from './import-apply-service.js';
-import { UUID_PATTERN, importAuthorizer } from './import-actions.js';
+import { importAuthorizer } from './import-actions.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { insertJob, insertRows } from './repositories/import-repo.js';
 
@@ -55,7 +56,7 @@ const pasteShapeErrors = (input: Record<string, unknown>): FieldError[] => {
 
 const applyShapeErrors = (input: Record<string, unknown>): FieldError[] => {
   const errors: FieldError[] = [];
-  if (typeof input.jobId !== 'string' || !UUID_PATTERN.test(input.jobId)) errors.push({ path: ['jobId'], code: 'required' });
+  if (!isUuid(input.jobId)) errors.push({ path: ['jobId'], code: 'required' });
   const v = input.expectedPlanVersion;
   if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) errors.push({ path: ['expectedPlanVersion'], code: 'invalid' });
   return errors;

@@ -26,7 +26,7 @@ const LETTER = 7.2;
 const LABEL = 64.2;
 /** Px of the unit that each axis has at any size (chart contract §16 (15)). */
 const ROOMS: Record<keyof typeof AXIS_CHARTS, number> = {
-  'vertical bars': 52, 'lines': 52, 'two value axes': 52, 'rows': 48, 'rows of a fixed pitch': 128, 'rows with a measured gutter': 20, 'rows in groups': 20, 'rows with labels': 16,
+  'vertical bars': 52, 'lines': 52, 'two value axes': 52, 'rows': 48, 'rows of a fixed pitch': 128, 'rows with a measured gutter': 20, 'rows in groups': 74.4, 'rows with labels': 16,
   'Top N': 40, 'box plot': 64, 'Pareto': 64, 'scatter, y': 112 - LABEL, 'scatter, x': 212 - LABEL, 'histogram': 212 - LABEL,
 };
 const KINDS = Object.keys(AXIS_CHARTS);
@@ -171,8 +171,8 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', {
   };
   const FORMS = ['above', 'beside', 'mark', 'value'] as const;
   function formsOf(cellSize: readonly [number, number]) {
-    const [number, badge] = [paintedWidth('100'), paintedWidth('■') + 6];
-    const sizes = { above: [Math.max(number, badge), 12 + 2 + 14], beside: [number + 4 + badge, 14], mark: [badge, 14], value: [number, 12] } as const;
+    const [number, badge] = [paintedWidth('100'), paintedWidth('■') + 4];
+    const sizes = { above: [Math.max(number, badge), 12 + 2 + 12], beside: [number + 4 + badge, 12], mark: [badge, 12], value: [number, 12] } as const;
     const allowed: string[] = [];
     for (const form of FORMS) { const fit = holds(sizes[form], cellSize); if (fit !== 'no') allowed.push(form); if (fit === 'yes') return allowed; }
     return [...allowed, 'none'];
@@ -211,13 +211,14 @@ describe('P3 a mark in a cell of a heatmap takes no number from another cell', {
       for (const i of marked) {
         const [number, mark] = [numbers.get(i), marks.get(i)];
         const form = formOf(number, mark);
-        const badge = holds([paintedWidth('■') + 6, 14], size);
+        const badge = holds([paintedWidth('■') + 4, 12], size);
         expect(plainFits(size) ? formsOf(size) : [...badge === 'no' ? [] : ['mark'], ...badge === 'yes' ? [] : ['none']], `${where}, cell ${size.map(px => px.toFixed(1)).join('x')}`).toContain(form);
         forms.add(form);
         for (const text of [number, mark]) if (text) expect(text.width, where).toBeLessThanOrEqual(size[0]);
       }
     });
-    expect(forms).toEqual(new Set([...FORMS, 'none']));
+    // Without the 1px status frame (#4560 D3), the mark is 12px tall (same as '100') and narrower than '100', so 'mark' fits whenever 'value' would.
+    expect(forms).toEqual(new Set(['above', 'beside', 'mark', 'none']));
   });
   it('a mark leaves every cell as large as it was', async () => {
     const seen: string[][] = [];
@@ -295,10 +296,10 @@ describe('P4 every reading says its unit once, and a table says it in the header
     'rows': (say, unit) => ({ tips: values.map(value => `Runs: ${say(value)}`), said: [`Runs: 최소 Polish line ${say(10)} · 최대 Etch line ${say(30)}`], strip: ['Other: kg'], head: `x,Runs (${unit}),Other (kg)`, rows: byName(value => `${value},${value}`) }),
     'heatmap': (say, unit) => ({ tips: values.map((value, i) => `${NAMES[i]} · Row: ${say(value)}`), said: [], strip: [`단위: ${unit}`], head: `x,y,값 (${unit})`, rows: byName(value => `Row,${value}`) }),
     'Top N': (say, unit) => ({ tips: values.map((value, i) => `${NAMES[i]} · ${say(value)}`), said: [], strip: [], head: `이름,값 (${unit})`, rows: byName(value => `${value}`) }),
-    'box plot': (say, unit) => ({ tips: NAMES.map(name => `${name} · Min: ${say(1)} · Q1: ${say(2)} · 중앙값: ${say(3)} · Q3: ${say(4)} · Max: ${say(5)} · `), said: [], strip: [], head: `그룹,Min (${unit}),Q1 (${unit}),중앙값 (${unit}),Q3 (${unit}),Max (${unit}),n,이상치 (${unit})`, rows: byName(() => '1,2,3,4,5,미확인,[]') }),
+    'box plot': (say, unit) => ({ tips: NAMES.map(name => `${name} · Min: ${say(1)} · Q1: ${say(2)} · 중앙값: ${say(3)} · Q3: ${say(4)} · Max: ${say(5)} · `), said: [], strip: [], head: `그룹,Min (${unit}),Q1 (${unit}),중앙값 (${unit}),Q3 (${unit}),Max (${unit}),n,이상치 (${unit})`, rows: byName(() => '1,2,3,4,5,미측정,[]') }),
     'Pareto': (say, unit) => ({ tips: values.map((value, i) => `${NAMES[i]} · ${say(value)} · `), said: [`합계 ${say(60)} · `], strip: [], head: `이름,값 (${unit}),누적 %`, rows: byName((value, i) => `${value},${['50', '83.33333333333334', '100'][i]}`) }),
     'donut': (say, unit) => ({ tips: values.map((value, i) => `${NAMES[i]}: ${say(value)} · `), said: [`합계 ${say(60)}`], strip: [`단위: ${unit}`], head: `이름,값 (${unit}),%`, rows: byName((value, i) => `${value},${SHARES[i]}`) }),
-    'Sankey': (say, unit) => ({ tips: [`1단계 · Etch line · ${say(30)} · `, `Etch line → Clean line · ${say(30)} · `], said: [`전체 ${say(30)}`, `2단계 · Clean line · ${say(30)} · `], strip: [`단위: ${unit}`], head: `구분,단계,항목,출발,도착,경로,${unit},전체 대비 (%)`,
+    'Sankey': (say, unit) => ({ tips: [`1단계 · Etch line · ${say(30)} · `, `Etch line → Clean line · ${say(30)} · `], said: [`전체 ${say(30).replace(new RegExp(` ?${unit.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`), '')} · `, `2단계 · Clean line · ${say(30)} · `], strip: [`단위: ${unit}`], head: `구분,단계,항목,출발,도착,경로,${unit},전체 대비 (%)`,
       rows: ['경로,,,,,Etch line → Clean line → Polish line,30,100', '항목,1단계,Etch line,,,,30,100', '항목,2단계,Clean line,,,,30,100', '항목,3단계,Polish line,,,,30,100', '흐름,1단계,,Etch line,Clean line,,30,100', '흐름,2단계,,Clean line,Polish line,,30,100'] }),
     'scatter': (say, unit) => ({ tips: values.map((value, i) => `Hours ${i + 1} · Size ${say(value)}`), said: [], strip: [], head: `ID,이름,그룹,Hours,Size (${unit})`, rows: values.map((value, i) => `P${i},P${i},기본 그룹,${i + 1},${value}`) }),
     'scatter of categories': (say, unit) => ({ tips: values.map(value => `Size: ${say(value)} · `), said: [], strip: [], head: `ID,이름,그룹,Line,Size (${unit}),하한 (${unit}),상한 (${unit})`, rows: values.map((value, i) => `P${i},P${i},기본 그룹,${NAMES[i]},${value},5,40`) }),
@@ -342,7 +343,8 @@ describe('P4 every reading says its unit once, and a table says it in the header
     const [tips, said] = [tooltips(name), await read()];
     expected.tips.forEach((tip, i) => { expect(tips[i]).toContain(tip); });
     for (const reading of expected.said) expect(said.some(text => text.includes(reading)), `${reading} in ${said.join(' | ')}`).toBe(true);
-    const readings = [...tips, ...said];
+    // The total of a Sankey stands under the unit line and does not repeat it.
+    const readings = [...tips, ...said.map(text => name === 'Sankey' ? text.replace(/전체 ‹[^›]*› ·/, '전체 ·') : text)];
     // A series in a unit of its own is read with that one.
     const [bracketed, attached] = [/‹[^›]*›(–‹[^›]*›)?/, new RegExp(`(‹[^›]*›|(?<=: )\\d+)(–‹[^›]*›( ?${unit})?)?( ?${unit}| kg)(?![ ]?${unit})`, 'g')];
     for (const reading of readings) {

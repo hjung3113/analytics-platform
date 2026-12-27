@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import type { RowSelectionState, Updater } from '@tanstack/react-table';
 import type { ColumnFilter, PageSort } from '@ap/contracts';
 import type { useTableContextState } from './useTableContextState';
@@ -60,22 +60,56 @@ type Input<T> = {
   enabled: boolean;
   /** Clear the rendered selection on the first withheld commit. */
   withholding?: boolean;
-  /** `selectAllResults` opt-in. */
-  selectAllResults: boolean;
   rows: readonly T[];
   getRowId: (row: T) => string;
   /** Total of the shown result; only meaningful when `resultOk`. */
   total: number;
   resultOk: boolean;
-};
+} & (
+  | {
+    /** `selectAllResults` opt-in. */
+    selectAllResults: boolean;
+    isRowLocked?: never;
+  }
+  | {
+    /** `selectAllResults` opt-in. Cannot be enabled together with `isRowLocked`. */
+    selectAllResults: false;
+    /** Rows a range selection skips. The rows of a whole result are unknown here, so it cannot be combined with `selectAllResults: true`. */
+    isRowLocked?: (row: T) => boolean;
+  }
+);
+
+type SelectionState = ReturnType<typeof useTableContextState>['selection'];
+
+/**
+ * Leaves out selected ids the table knows it must not send on: locked rows and, with `dropMissing`, rows that no longer exist.
+ * They are gone from this render already; the effect then removes them from the state (or tells the page that owns it).
+ */
+export function useKnownSelection<T>(selection: SelectionState, { rows, getRowId, isRowLocked, dropMissing }: {
+  rows: readonly T[]; getRowId: (row: T) => string; isRowLocked: ((row: T) => boolean) | undefined; dropMissing: boolean;
+}): SelectionState {
+  const { ids, setIds } = selection;
+  const known = useMemo(() => {
+    const selected = Object.keys(ids).filter(id => ids[id]);
+    if (selected.length === 0 || (!isRowLocked && !dropMissing)) return ids;
+    const byId = new Map(rows.map(row => [getRowId(row), row]));
+    const kept = selected.filter(id => {
+      const row = byId.get(id);
+      return row === undefined ? !dropMissing : !isRowLocked?.(row);
+    });
+    return kept.length === selected.length ? ids : Object.fromEntries(kept.map(id => [id, true]));
+  }, [ids, rows, getRowId, isRowLocked, dropMissing]);
+  useLayoutEffect(() => { if (known !== ids) setIds(known); }, [known, ids, setIds]);
+  return known === ids ? selection : { ...selection, ids: known };
+}
 
 /**
  * Row selection state for the table (#556c): the id map today's tables use, plus the opt-in `all` mode where the state is the
  * exclusion set only (constant size, whatever the page count). TanStack gets a derived `RowSelectionState` of the shown page.
  */
 export function useTableSelection<T>(
-  { enabled, withholding, selectAllResults, rows, getRowId, total, resultOk }: Input<T>,
-  { ids, setIds, all: storedAll, setAll }: ReturnType<typeof useTableContextState>['selection'],
+  { enabled, withholding, selectAllResults, rows, getRowId, total, resultOk, isRowLocked }: Input<T>,
+  { ids, setIds, all: storedAll, setAll }: SelectionState,
 ) {
   const active = enabled && !withholding;
   const all = withholding ? null : storedAll;
@@ -109,21 +143,24 @@ export function useTableSelection<T>(
     const from = ordered.indexOf(fromId);
     const to = ordered.indexOf(toId);
     if (from < 0 || to < 0) return false;
-    const range = ordered.slice(Math.min(from, to), Math.max(from, to) + 1);
+    const range = rows.slice(Math.min(from, to), Math.max(from, to) + 1).filter(row => !isRowLocked?.(row)).map(getRowId);
     onRowSelectionChange(previous => {
       const next = { ...previous };
       for (const id of range) next[id] = selected;
       return next;
     });
     return true;
-  }, [active, getRowId, onRowSelectionChange, rows]);
+  }, [active, getRowId, isRowLocked, onRowSelectionChange, rows]);
 
   const clear = useCallback(() => { setIds({}); setAll(null); }, [setIds, setAll]);
   const selectedIds = useMemo(() => all || !active ? [] : Object.keys(ids).filter(k => ids[k]), [all, active, ids]);
   const pageFullySelected = rows.length > 0 && rows.every(row => !!rowSelection[getRowId(row)]);
   /** Gmail pattern: offered only for a fully selected page with more results behind it. */
-  const offerAll = active && selectAllResults && !all && resultOk && pageFullySelected && total > rows.length;
-  const selectAll = useCallback(() => setAll({ excluded: new Set(), total }), [total, setAll]);
+  const offerAll = active && selectAllResults && !isRowLocked && !all && resultOk && pageFullySelected && total > rows.length;
+  const selectAll = useCallback(() => {
+    if (isRowLocked) return;
+    setAll({ excluded: new Set(), total });
+  }, [isRowLocked, total, setAll]);
 
   const excludedIds = useMemo(() => all ? [...all.excluded] : [], [all]);
   const selection = useMemo<TableSelection | null>(() => all

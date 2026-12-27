@@ -43,6 +43,7 @@ export function legacyBaselineShape(option: unknown): unknown {
     for (const marks of [series.markLine, series.markArea]) if (marks) delete marks.fitText;
     if (series.type !== 'bar') continue;
     if (series.stack === 'total' && series.itemStyle) series.itemStyle.borderRadius = 0;
+    delete (series as { sdkMark?: unknown }).sdkMark;
     for (const [index, datum] of series.data.entries()) {
       if (!datum || typeof datum !== 'object') continue;
       type BarDatum = { value: number; label?: unknown; itemStyle?: { borderType?: unknown; borderRadius?: unknown }; emphasis?: { itemStyle?: { borderType?: unknown } } };

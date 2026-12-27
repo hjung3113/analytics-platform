@@ -1,12 +1,12 @@
 // Param judgments of the log lifecycle reads (#1444 c). Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
+import { isUuid } from '../../../lib/input/fields.js';
 import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { STAGES } from './stage-transitions.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
@@ -48,7 +48,7 @@ export function parseModelParams(params: Record<string, unknown>): ModelParse {
 
 function parseId(key: string, params: Record<string, unknown>): { ok: true; value: string } | Fail {
   const v = params[key];
-  return typeof v === 'string' && UUID.test(v) ? { ok: true, value: v.toLowerCase() } : fail(`${key} must be a uuid string`);
+  return isUuid(v) ? { ok: true, value: v.toLowerCase() } : fail(`${key} must be a uuid string`);
 }
 export const parseProjectParams = (p: Record<string, unknown>) => parseId('projectId', p);
 export const parseRoundsParams = (p: Record<string, unknown>) => parseId('projectId', p);

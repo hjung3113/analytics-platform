@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, Columns3, GripVertical, Pin, PinOff } from 'lucide-
 import { useI18n, useMessages, usePlatformSelector } from '@ap/kernel';
 import { Button, Checkbox, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, cn } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import type { PlatformColumn, PlatformDataTableProps } from './PlatformDataTable';
 import { ColumnGroupChooseView, ColumnGroupRename, ColumnGroupRowMenu, type useColumnGroupEditor } from './ColumnGroupEditor';
 import { columnGroupLabel, validGroupName, type StoredColumnGroups } from './columnGroups';
@@ -67,7 +68,8 @@ export function ColumnsPopover<T>({
   columnPrefsId, preferenceKey, open, onOpenChange, columnsIn, moreMenu, moreButton, columnsOutside,
 }: ColumnsPopoverProps<T>) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   const toast = usePlatformSelector(platform => platform.toast);
   const drag = useTableHandleDrag(preferenceKey);
   const state = useContext(ColumnsPopoverState);
@@ -223,7 +225,7 @@ export function ColumnsPopover<T>({
         <div className="ml-3 mt-2">{columnPrefList(unit.members, depth + 1)}</div>
       </li> : columnPrefRow(unit.column, index, siblings))}</ul>;
   }
-  const columnsButton = <Button variant="secondary" size="toolbar"><Columns3 className="size-3.5" aria-hidden />{m('tableColumns')}</Button>;
+  const columnsButton = <Button variant="secondary" size="toolbar"><Columns3 className="size-3.5" aria-hidden />{common('tableColumns')}</Button>;
   // With 「컬럼」 in `⋯`, the popover anchors to the `⋯` button and is rendered last, so `⋯` ends the row.
   return <Popover open={open} onOpenChange={next => { if (!next) groupEditor.cancel(); onOpenChange(next); }}>
     {columnsIn ? <PopoverAnchor asChild><span className="inline-flex">{moreMenu}</span></PopoverAnchor> : <PopoverTrigger asChild>{columnsButton}</PopoverTrigger>}

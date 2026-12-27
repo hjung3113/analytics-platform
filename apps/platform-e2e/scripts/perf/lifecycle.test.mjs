@@ -120,6 +120,7 @@ const runStubMeasure = async ({
 
 // --- F1: table of hangs at every lifecycle phase (process harness, through main) ---
 
+const STUB_BROWSER_VERSION = '161.0.0.0';
 const F1_CASES = [
   { phase: 'open', kind: 'open', expectMatch: /open|deadline/i },
   { phase: 'prep', kind: 'attempt', expectMatch: /prep/ },
@@ -151,6 +152,8 @@ describe('F1 hung lifecycle phases', { concurrency: 4 }, () => {
         assert.equal(res.exitCode, 1, `expected exit 1 for ${tc.phase}; startup error ${startupCause(res)}`);
         assert.ok(res.json, `results.json missing for ${tc.phase}`);
         assert.ok(res.md, `results.md missing for ${tc.phase}`);
+        // The version comes from the browser the worker launched; a run whose browser never opened states none.
+        assert.equal(res.json.conditions.browser, tc.kind === 'open' ? null : STUB_BROWSER_VERSION);
         assert.equal(res.json.origin.ok, false, `origin.ok must be false (gap) for ${tc.phase}`);
         assert.ok(res.json.origin.gaps.length >= 1, `expected ledger gap for ${tc.phase}`);
         for (const pid of res.standinPids) {

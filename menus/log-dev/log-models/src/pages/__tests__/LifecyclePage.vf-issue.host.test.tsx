@@ -257,7 +257,7 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemCreateIssue']);
   });
 
-  it('refreshes after the link refusal and withdraws a stale VF item', async () => {
+  it('refreshes after the link refusal and withdraws a stale VF item with its refused text', async () => {
     const uuid = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
     let denyReread = false;
     const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
@@ -290,7 +290,10 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-001')).toBeTruthy());
     act(() => button('VF-001').click());
-    await waitFor(() => expect(field('기존 항목 번호').value).toBe(uuid));
+    // The refused send was answered for certain, so its text counted as unsent and went with the item.
+    await waitFor(() => expect(button('사람 등록 항목으로 토론').getAttribute('aria-expanded')).toBe('false'));
+    act(() => button('사람 등록 항목으로 토론').click());
+    expect(field('기존 항목 번호').value).toBe('');
     expect(actions).toHaveLength(2);
   });
 

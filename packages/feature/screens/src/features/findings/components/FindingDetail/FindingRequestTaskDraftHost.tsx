@@ -7,6 +7,7 @@ import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import type { FindingDto } from '@ap/feature-shared';
+import type { FormExitRef } from '@ap/ui';
 import type * as React from 'react';
 import { useRequestTaskFromFinding } from '../../hooks/useRequestTaskFromFinding';
 
@@ -15,6 +16,8 @@ export interface FindingRequestTaskDraftHostProps {
   finding: FindingDto | undefined;
   open: boolean;
   onClose: () => void;
+  /** Holds the draft's exit request, for an owner that can replace the draft itself. */
+  leave?: FormExitRef | undefined;
 }
 
 function FindingRequestTaskDraftSubmission({
@@ -22,11 +25,13 @@ function FindingRequestTaskDraftSubmission({
   idempotencyKey,
   markConsumed,
   onClose,
+  leave,
 }: {
   finding: FindingDto;
   idempotencyKey: string;
   markConsumed: () => void;
   onClose: () => void;
+  leave: FormExitRef | undefined;
 }): React.ReactElement {
   const { canLink, notifyError, useNavigate } = useHostSeam();
   const navigate = useNavigate?.();
@@ -47,6 +52,7 @@ function FindingRequestTaskDraftSubmission({
       isSubmitting={mutation.isPending}
       source={{ type: 'finding', id: finding.id }}
       onClose={onClose}
+      leave={leave}
       onSubmit={(values) => {
         mutation.mutate(values, {
           onSuccess: (request) => {
@@ -79,6 +85,7 @@ export function FindingRequestTaskDraftHost({
   finding,
   open,
   onClose,
+  leave,
 }: FindingRequestTaskDraftHostProps): React.ReactElement | null {
   const { key, markConsumed } = useIdempotencyKey();
 
@@ -90,6 +97,7 @@ export function FindingRequestTaskDraftHost({
       idempotencyKey={key}
       markConsumed={markConsumed}
       onClose={onClose}
+      leave={leave}
     />
   );
 }

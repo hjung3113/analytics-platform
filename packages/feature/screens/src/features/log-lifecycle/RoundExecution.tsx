@@ -1,4 +1,4 @@
-import type { LifecycleApi, Page, ReadState, RequestDetail, RequestRow, RoundDetail } from './contracts';
+import type { Attempt, LifecycleApi, Page, ReadState, RequestDetail, RequestRow, RoundDetail } from './contracts';
 
 /** The server's decisive attempt is Round-wide, including results from an older request. */
 export function decisiveReference(round: RoundDetail): { requestId: string; attemptId: string; verdict: string | null } | null {
@@ -6,6 +6,10 @@ export function decisiveReference(round: RoundDetail): { requestId: string; atte
   if (!basis || typeof basis !== 'object' || !('decisiveAttemptId' in basis) || !('attempts' in basis) || !Array.isArray(basis.attempts)) return null;
   const attempt = basis.attempts.find((a: unknown) => a && typeof a === 'object' && 'attemptId' in a && a.attemptId === basis.decisiveAttemptId);
   return attempt && typeof attempt.requestId === 'string' && typeof attempt.attemptId === 'string' ? { requestId: attempt.requestId, attemptId: attempt.attemptId, verdict: typeof attempt.verdict === 'string' ? attempt.verdict : null } : null;
+}
+/** The attempt a request shows while none is chosen. */
+export function defaultAttempt(attempts: readonly Attempt[], reference: ReturnType<typeof decisiveReference>): Attempt | undefined {
+  return attempts.find(a => a.id === reference?.attemptId) ?? [...attempts].reverse().find(a => a.outcome === 'succeeded');
 }
 export type OwnedRequestRead = { requestId: string; read: ReadState<RequestDetail> };
 
@@ -27,7 +31,7 @@ export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selecte
     ? { requestId, read: request }
     : separateLatest && reference?.requestId === latestId ? { requestId: latestId, read: latestFallback } : undefined;
   const attempts = matchesRoundRequest(request.data, round, requestId) ? request.data.attempts : [];
-  const attempt = selectedAttempt ? attempts.find(a => a.id === selectedAttempt) : attempts.find(a => a.id === reference?.attemptId) ?? [...attempts].reverse().find(a => a.outcome === 'succeeded');
+  const attempt = selectedAttempt ? attempts.find(a => a.id === selectedAttempt) : defaultAttempt(attempts, reference);
   const latestAttempt = matchesRoundRequest(latestDetail.data, round, latestId) ? latestDetail.data.attempts.at(-1) : undefined;
   return { latest, latestDetail, latestAttempt, request, requestId, attempt, sharedBasis };
 }

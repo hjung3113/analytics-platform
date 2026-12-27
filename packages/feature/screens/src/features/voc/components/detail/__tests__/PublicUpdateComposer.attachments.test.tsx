@@ -54,6 +54,9 @@ import { type VocDetailEnvelope, publicUpdateRequestSchema } from '@ap/feature-s
 import { PublicUpdateComposer } from '../PublicUpdateComposer';
 import { makeQueryWrapper } from '../../../../../test/query-wrapper';
 
+/** The mutation hook always hands the sent variables back; their content does not matter here. */
+const SENT_VARS = { vocId: 'sent-voc', ifMatch: '', body: {} } as never;
+
 const REPORTER_ID = '00000000-0000-0000-0000-000000000001';
 const ADMIN_ID = '00000000-0000-0000-0000-000000000002';
 
@@ -231,7 +234,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: PublicUpdateSuccess) => void) | undefined;
     vi.mocked(useVocPublicUpdateMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: PublicUpdateSuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return {
         ...DEFAULT_MUTATION,
         mutate: mutateMock,
@@ -298,7 +301,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: PublicUpdateSuccess) => void) | undefined;
     vi.mocked(useVocPublicUpdateMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: PublicUpdateSuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return {
         ...DEFAULT_MUTATION,
         mutate: mutateMock,
@@ -377,7 +380,7 @@ describe('<PublicUpdateComposer> attachments (PLAN-22 C7a)', () => {
     const mutateMock = vi.fn();
     let capturedOnSuccess: ((data: PublicUpdateSuccess) => void) | undefined;
     vi.mocked(useVocPublicUpdateMutation).mockImplementation((args) => {
-      capturedOnSuccess = args?.onSuccess as ((data: PublicUpdateSuccess) => void) | undefined;
+      capturedOnSuccess = (data) => args?.onSuccess?.(data, SENT_VARS);
       return {
         ...DEFAULT_MUTATION,
         mutate: mutateMock,

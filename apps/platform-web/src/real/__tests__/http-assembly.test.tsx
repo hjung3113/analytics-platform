@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { startAppHost } from '@ap/app-host';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { useHostPlatform, useMainTab } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
@@ -20,6 +20,7 @@ import { fetchNavCounts } from '@/lib/api/nav';
 import { registerSessionDraft } from '@/lib/session-draft/registry';
 import { createRealAssembly, loginHref } from '../http-assembly';
 import { LOGIN_RETURN_KEY } from '../login-return';
+import { savedLoginHref } from './login-attempt';
 
 // Passthrough spy: the assembly's real source must hand the store's signal and session identity on to the transport.
 vi.mock('@ap/feature-bridge', async (original) => {
@@ -243,7 +244,7 @@ describe('session-loss retirement', () => {
         expect(screen.getByRole('alertdialog')).toBeVisible();
         expect(replace).not.toHaveBeenCalled();
       } else {
-        expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route));
+        expect(replace).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       }
       expect(container).toBeEmptyDOMElement();
       expect(beforeRetire).toHaveBeenCalledOnce();
@@ -331,7 +332,7 @@ describe('session-loss reporter ordering', () => {
       expect(atReturnWrite).toHaveReturnedWith('cached data');
       expect(readDraft).toHaveBeenCalledOnce();
       expect(readDraft).toHaveReturnedWith({ cached: 'cached data', returnSaved: true });
-      expect(atNavigation).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      expect(atNavigation).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       expect(atNavigation).toHaveReturnedWith({ mounted: false, cache: undefined });
     } finally {
       if (teardown) act(teardown);
@@ -391,20 +392,66 @@ describe('session loss while the current short address is still pending', () => 
       const replace = vi.fn();
       vi.stubGlobal('location', { ...window.location, replace });
       await act(async () => { seen[0]!.onSessionLost!(); });
-      const redirect = '/auth/login?return_to=' + encodeURIComponent(route);
-      expect(replace).toHaveBeenCalledExactlyOnceWith(redirect);
+      expect(replace).toHaveBeenCalledExactlyOnceWith(savedLoginHref(route));
       app.unmount();
       vi.unstubAllGlobals();
 
       window.history.replaceState(null, '', route);
       const freshLogin = await assemblyFor({ kind: 'login' }, { where: () => window.location }).create();
-      expect(freshLogin).toEqual({ redirect });
+      expect(freshLogin).toEqual({ redirect: '/auth/login?return_to=' + encodeURIComponent(route) });
       await create();
       expect(window.location.pathname + window.location.search).toBe(route);
     } finally {
       cleanup();
       vi.unstubAllGlobals();
       sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  // A short address without a query is written with one only when the window opens over it, so the login must carry the spelling the entry showed.
+  it.each<[string, { window: boolean; pasted?: string; same: boolean }]>([
+    ['the tab that was active, under the open window', { window: true, same: true }],
+    ['the tab that was active, without the window', { window: false, same: true }],
+    ['another tab, for a pasted link with other conditions', { window: true, pasted: '/mars/report?v=1&filter=ETCH', same: false }],
+  ])('returns over a short address without a query to %s', async (_name, { window: opened, pasted, same }) => {
+    const route = '/mars/report';
+    const session = testSession(['platform:view'], { user: { id: 'u1' } });
+    const adapter = testAdapter({ session: () => session });
+    const put = vi.fn<AddressStateStore['put']>(() => new Promise(() => {}));
+    const { create, seen } = assemblyFor({ ...ready, adapter, addressStates: { ...addressStates, put } }, { ...empty, where: () => window.location });
+    let platform!: ReturnType<typeof useHostPlatform>;
+    let tabs!: ReturnType<typeof useMainTab>;
+    const Probe = () => { platform = useHostPlatform(); tabs = useMainTab(); return null; };
+    const mount = async () => {
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      return render(<I18nProvider><PlatformProvider registry={registry} adapter={outcome.adapter} addressMode={outcome.addressMode} addressStates={outcome.addressStates} mainTabs><Probe /></PlatformProvider></I18nProvider>);
+    };
+    const here = () => window.location.pathname + window.location.search;
+    try {
+      window.history.replaceState(null, '', route);
+      const app = await mount();
+      act(() => { tabs.setSeveral(true); });
+      if (opened) act(() => { platform.setSettingsOpen(true); });
+      expect([here().startsWith(route + '?s='), platform.settingsOpen]).toEqual([opened, opened]);
+      const { tab } = tabs;
+
+      const replace = vi.fn<(href: string) => void>();
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => { seen[0]!.onSessionLost!(); });
+      const login = replace.mock.calls[0]![0];
+      app.unmount();
+      vi.unstubAllGlobals();
+
+      if (pasted) sessionStorage.removeItem(LOGIN_RETURN_KEY);
+      window.history.replaceState(null, '', pasted ?? new URL(login, window.location.origin).searchParams.get('return_to'));
+      await mount();
+      expect([tabs.tab === tab, platform.settingsOpen]).toEqual([same, opened && !pasted]);
+    } finally {
+      cleanup();
+      vi.unstubAllGlobals();
+      sessionStorage.clear();
       window.history.replaceState(null, '', '/');
     }
   });
@@ -460,11 +507,12 @@ describe('session loss while the current short address is still pending', () => 
       }
 
       expect(put.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
-      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route)));
+      const login = blocked ? '/auth/login?return_to=' + encodeURIComponent(route) : savedLoginHref(route);
+      await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(login));
       app.unmount();
       vi.unstubAllGlobals();
 
-      window.history.replaceState(null, '', route);
+      window.history.replaceState(null, '', new URL(login, window.location.origin).searchParams.get('return_to'));
       if (scenario === 'different actor') session = testSession(['platform:view'], { user: { id: 'admin' } });
       const returned = await create();
       expect(sessionStorage.getItem(LOGIN_RETURN_KEY)).toBeNull();

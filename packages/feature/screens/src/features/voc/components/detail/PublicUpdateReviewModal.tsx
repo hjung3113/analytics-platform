@@ -24,6 +24,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
+  useFormSurface,
 } from '@ap/ui';
 import { useEffect, useState } from 'react';
 
@@ -81,6 +82,19 @@ export function PublicUpdateReviewModal({
       onOpenChange(false);
     }
   };
+  const dirty =
+    open &&
+    (message.trim().length > 0 || dismissalReason.trim().length > 0 || status !== '');
+  const surface = useFormSurface({
+    values: { candidateId, status, message, dismissalReason },
+    dirty,
+    active: open,
+    modal: true,
+    leaves: 'address',
+    onSubmit: () => {},
+    onClose: close,
+    onRouteDiscard: close,
+  });
   const apply = () => {
     if (!candidateId || !status || !message.trim()) return;
     resolve.mutate(
@@ -98,6 +112,7 @@ export function PublicUpdateReviewModal({
       },
       {
         onSuccess: () => {
+          surface.markSaved();
           notifySuccess('담당자 답변 검토를 적용했습니다.');
           resetForm();
           onOpenChange(false);
@@ -112,6 +127,7 @@ export function PublicUpdateReviewModal({
       { action: 'dismiss', candidate_id: candidateId, dismissal_reason: dismissalReason.trim() },
       {
         onSuccess: () => {
+          surface.markSaved();
           notifySuccess('검토 후보를 해제했습니다.');
           resetForm();
           onOpenChange(false);
@@ -122,13 +138,17 @@ export function PublicUpdateReviewModal({
   };
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        if (!nextOpen) resetForm();
-        onOpenChange(nextOpen);
-      }}
-    >
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            if (!resolve.isPending) surface.requestExit();
+          } else {
+            onOpenChange(true);
+          }
+        }}
+      >
       <DialogContent data-testid="public-update-review-modal">
         <DialogHeader>
           <DialogTitle>담당자 답변 리뷰</DialogTitle>
@@ -234,11 +254,13 @@ export function PublicUpdateReviewModal({
           >
             {GLOSSARY.applyPublicUpdate}
           </Button>
-          <Button variant="secondary" onClick={close} disabled={resolve.isPending}>
+          <Button variant="secondary" onClick={() => { if (!resolve.isPending) surface.requestExit(); }} disabled={resolve.isPending}>
             {GLOSSARY.cancel}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

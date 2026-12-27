@@ -62,7 +62,7 @@ describe('«최근 본 화면»', () => {
     expect(screen.getByRole('navigation', { name: '드릴 경로' }).previousElementSibling).toBeNull();
   });
 
-  it('takes no room until there is another screen to go back to', () => {
+  it('takes no room at the summary until there is another screen to go back to', () => {
     mount();
     const button = () => screen.queryByRole('button', { name: '최근 본 화면' });
     expect(button()).toBeNull();
@@ -70,6 +70,41 @@ describe('«최근 본 화면»', () => {
     expect(button()).toBeNull();
     setPage({ type: 'PM' });
     expect(button()).not.toBeNull();
+  });
+
+  it('has its place beside a path from the first render, unavailable with a reason, and opens nothing', () => {
+    mount(undefined, '&type=PM');
+    const button = trigger();
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(button.hasAttribute('disabled')).toBe(false);
+    expect(button.title).toBe('돌아갈 화면 없음');
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe('돌아갈 화면 없음');
+    fireEvent.pointerDown(button, { button: 0, ctrlKey: false });
+    for (const key of ['Enter', ' ', 'ArrowDown']) fireEvent.keyDown(button, { key });
+    fireEvent.click(button);
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('turns available and unavailable in place, with the focus and the path kept', async () => {
+    mount(undefined, '&type=PM');
+    const path = screen.getByRole('navigation', { name: '드릴 경로' });
+    const button = trigger();
+    button.focus();
+    setPage({ type: 'TR' });
+    expect(trigger()).toBe(button);
+    expect([button.getAttribute('aria-disabled'), button.title, button.hasAttribute('aria-describedby')]).toEqual([null, '', false]);
+    expect((await open()).getAllByRole('menuitem')).toHaveLength(2);
+    // Another Scope empties the record, with the list open.
+    act(() => { platform.setGlobal({ scopeId: 'OTHER' }); platform.setPage({ type: 'TR' }); });
+    await waitFor(() => { expect(screen.queryByRole('menu')).toBeNull(); });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(trigger()).toBe(button);
+    expect(screen.getByRole('navigation', { name: '드릴 경로' })).toBe(path);
+    await waitFor(() => { expect(document.activeElement).toBe(button); });
+    setPage({ type: 'PM' });
+    expect(button.getAttribute('aria-disabled')).toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
   });
 
   it('stands left of the path, and at the summary too, without mounting the path again', () => {
@@ -103,17 +138,37 @@ describe('«최근 본 화면»', () => {
     expect(labelled).toContain('1');
   });
 
-  it('lists the shown screen first, each with its steps, selection and period', async () => {
+  it('lists the shown screen first, each with its steps and selection', async () => {
     mount();
     setPage({ type: 'PM' });
     setPage({ module: '1', basis: 'day' });
     setPage({ picked: ['x', 'y'] });
     setPage({ source: 'runs' });
     const list = await open();
-    const period = '2026-09-24 → 2026-09-25 (2일)';
-    expect(rows(list).map(([title]) => title)).toEqual(['PM › 1호 · 일별 › 원본 현재 화면', 'PM › 1호 · 일별 본 화면', 'PM 본 화면', '전체 본 화면']);
-    expect(rows(list)[1]?.[1]).toBe(`설비 2대 · ${period}`);
+    expect(rows(list).map(([title]) => title)).toEqual(['PM › 1호 · 일별 › 원본 현재 화면', 'PM › 1호 · 일별 ', 'PM ', '전체 '].map(title => title.trimEnd()));
+    expect(rows(list)[1]?.[1]).toBe('설비 2대');
     expect(list.getAllByRole('menuitem').map(item => item.getAttribute('aria-current'))).toEqual(['page', null, null, null]);
+  });
+
+  it('tells the period of a row only where it differs from the one on view', async () => {
+    mount();
+    setPage({ type: 'PM' });
+    setPage({ type: 'TR' });
+    act(() => { platform.setGlobal({ from: '2026-09-25T00:00:00' }); platform.setPage({ type: 'TR' }); });
+    const list = await open();
+    expect(rows(list)).toEqual([
+      ['TR 현재 화면', '설비 0대'],
+      ['전체', '설비 0대'],
+      ['PM', '설비 0대 · 2026-09-24 → 2026-09-25 (2일)', '이전 조회 조건에서 본 화면입니다.'],
+      ['전체', '설비 0대 · 2026-09-24 → 2026-09-25 (2일)', '이전 조회 조건에서 본 화면입니다.'],
+    ]);
+  });
+
+  it('compares the period a menu words itself in the same way', async () => {
+    mount(<Page recentScreens={({ page }) => ({ period: page.some(([, value]) => value === 'PM') ? '어제' : '오늘' })} />);
+    setPage({ type: 'PM' });
+    setPage({ type: 'TR' });
+    expect(rows(await open())).toEqual([['TR 현재 화면'], ['PM', '어제'], ['전체']]);
   });
 
   it('opens a row as one Back step', async () => {
@@ -143,7 +198,7 @@ describe('«최근 본 화면»', () => {
     setPage({ type: 'PM' });
     const list = await open();
     const row = list.getByRole('menuitem', { name: /^전체/ });
-    expect(rows(list)[1]).toEqual(['전체 본 화면', '2026-09-24 → 2026-09-25 (2일)', reason]);
+    expect(rows(list)[1]).toEqual(['전체', reason]);
     expect(row.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(row);
     expect([pairs().get('type'), screen.queryByRole('menu') !== null]).toEqual(['PM', true]);
@@ -167,7 +222,7 @@ describe('«최근 본 화면»', () => {
     setPage({ type: 'TR', module: null, basis: null });
     refused.add('day');
     const list = await open();
-    expect(rows(list)[1]).toEqual(['PM › 1호 · 일별 본 화면', '설비 0대 · 2026-09-24 → 2026-09-25 (2일)', '나누기 기준을 사용할 수 없습니다.']);
+    expect(rows(list)[1]).toEqual(['PM › 1호 · 일별', '설비 0대', '나누기 기준을 사용할 수 없습니다.']);
     const row = list.getByRole('menuitem', { name: /^PM/ });
     expect(row.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(row);
@@ -215,6 +270,24 @@ describe('«최근 본 화면»', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(target === 'step' ? within(root).getByRole('button', { name: '타입: PM' }) : target === 'title' ? within(root).getByRole('heading', { name: '메뉴' }) : root);
     });
+  });
+
+  it.each(['pane', 'side'] as const)('keeps its place beside a path only where the screens are recorded: %s', place => {
+    let tabs: ReturnType<typeof useMainTab>;
+    const body = <DrillPath recentScreens={describeRow} />;
+    const query = `?v=1&${PERIOD}&type=PM`;
+    function Host() {
+      tabs = useMainTab();
+      return <div data-testid="place">{place === 'pane'
+        ? <PaneScreenProvider paneId="p" screen={{ menuId: 'a', params: {}, query }} onChange={vi.fn()} onLeave={vi.fn()}>{body}</PaneScreenProvider>
+        : <SideScreenProvider onLeave={vi.fn()}>{body}</SideScreenProvider>}</div>;
+    }
+    window.history.replaceState(null, '', `/mars/a?v=1&${PERIOD}`);
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} mainTabs><Host /></PlatformProvider></I18nProvider>);
+    if (place === 'side') act(() => { tabs.setSide({ menuId: 'a', params: {}, query }); });
+    const root = within(screen.getByTestId('place'));
+    expect(root.getByRole('navigation', { name: '드릴 경로' })).toBeTruthy();
+    expect(root.queryAllByRole('button', { name: '최근 본 화면' }).map(button => button.getAttribute('aria-disabled'))).toEqual(place === 'side' ? ['true'] : []);
   });
 
   it('leaves the next closing of the list alone when a pick was written after its own list had closed', async () => {

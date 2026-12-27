@@ -38,7 +38,7 @@ import {
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
-  useImeEnterGuard,
+  useFormSurface,
   useValidatedSubmit,
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
@@ -91,7 +91,6 @@ export function CreateSurveyDialog({
   onClose: () => void;
   onCreated: (surveyId: string) => void;
 }) {
-  const ime = useImeEnterGuard();
   const [title, setTitle] = React.useState('');
   const [type, setType] = React.useState<SurveyType | ''>('');
   const [system, setSystem] = React.useState('');
@@ -350,6 +349,7 @@ export function CreateSurveyDialog({
         responses_identity_protected: values.identityProtected === 'true',
         ...(startingPoint ? { starting_point: startingPoint } : {}),
       });
+      surface.markSaved();
       reset();
       onCreated(created.id);
     } catch (error) {
@@ -384,10 +384,24 @@ export function CreateSurveyDialog({
   React.useEffect(() => {
     if (!open && !create.isPending && !submitting.current) reset();
   }, [open, create.isPending, reset]);
+  const surface = useFormSurface({
+    values: null,
+    // A title that a starting point filled in is not typed text.
+    dirty: (titleEdited && title.trim() !== '') || description.trim() !== '',
+    active: open && canManage,
+    modal: true,
+    onClose: close,
+    // The form below keeps its own submit: it hands over the values to check.
+    onSubmit: () => undefined,
+  });
+  const requestClose = () => {
+    if (!submitting.current && !create.isPending) surface.requestExit();
+  };
   return (
+    <>
     <Dialog
       open={(open && canManage) || create.isPending}
-      onOpenChange={(next) => !next && close()}
+      onOpenChange={(next) => !next && requestClose()}
     >
       <DialogContent
         className="max-h-[90vh] overflow-y-auto"
@@ -409,7 +423,7 @@ export function CreateSurveyDialog({
           <DialogTitle>설문 생성</DialogTitle>
           <DialogDescription>{COPY.intro}</DialogDescription>
         </DialogHeader>
-        <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+        <form {...surface.formProps}
           className="flex flex-col gap-4"
           onSubmit={handleSubmit({
             title,
@@ -857,7 +871,7 @@ export function CreateSurveyDialog({
             <Button
               type="button"
               variant="secondary"
-              onClick={close}
+              onClick={requestClose}
               disabled={create.isPending || submitting.current}
               data-testid="survey-create-cancel"
             >
@@ -875,5 +889,7 @@ export function CreateSurveyDialog({
         </form>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }
