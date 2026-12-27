@@ -44,7 +44,7 @@ export function useCustomGroupOptions({ scopeId, selectedGroupIds, canEditCondit
       const id = customGroupItemId(item);
       const state = customGroupReadState(item, scopeId);
       if (!('denied' in state)) result.set(id, { id, label: state.name, target: state.target });
-      else if (selectedGroupIds.includes(id)) result.set(id, blocked(id, state.denied));
+      else if (current.status !== 'error' && selectedGroupIds.includes(id)) result.set(id, blocked(id, state.denied));
     }
     for (const id of selectedGroupIds) if (!result.has(id)) {
       const reason = current.status === 'loading' ? 'loading' : current.status === 'error' ? 'unavailable' : savedViewStore ? 'not-found' : 'store-unavailable';

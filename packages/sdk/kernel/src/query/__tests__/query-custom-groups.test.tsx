@@ -982,3 +982,59 @@ it('tracks hasLoaded per owner: stays false on initial failure and remember, tur
   await waitFor(() => expect(groups?.status).toBe('ready'));
   expect(groups?.hasLoaded).toBe(true);
 });
+
+it('keeps error, retained groups and hasLoaded when a shared menu query fails, and re-reads current access on the next menu query', async () => {
+  window.history.replaceState(null, '', queryAddress({ customGroup: ['g1'] }, null));
+  const store = createFakeSavedViewStore([
+    testSavedView({ id: 'g1', kind: 'custom-group', name: 'Existing', savedScopeId: 'MEM', target: { fixed: ['E1'] } }),
+  ]);
+  const realList = store.list.bind(store);
+  let rejectSecond: ((reason?: unknown) => void) | null = null;
+  let releaseThird: (() => void) | null = null;
+  let listCall = 0;
+  const list = vi.spyOn(store, 'list').mockImplementation(async input => {
+    const call = ++listCall;
+    if (call === 2) {
+      return new Promise((_, reject) => { rejectSecond = reject; });
+    }
+    if (call === 3) {
+      await new Promise<void>(resolve => { releaseThird = resolve; });
+      return [{ id: 'g1', denied: true, reason: 'scope' }];
+    }
+    return realList(input);
+  });
+  const menuQuery = menuQuerySpy();
+  let groups: ReturnType<typeof useCustomGroupList> | undefined;
+  function Groups() { groups = useCustomGroupList('MEM', true); return null; }
+  render(tree({ session: () => session, menuQuery, listEquipmentFacts: async () => facts }, store, <><Groups /><QueryProbe /></>));
+
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  await waitFor(() => expect(state?.response?.outcome).toBe('ok'));
+  expect(groups?.hasLoaded).toBe(true);
+  expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual(['g1']);
+  expect(menuQuery).toHaveBeenCalledTimes(1);
+
+  menuQuery.mockClear();
+  act(() => state?.refetch());
+  await waitFor(() => expect(rejectSecond).not.toBeNull());
+  await act(async () => { rejectSecond!(new Error('server offline')); });
+
+  await waitFor(() => expect(state?.response?.outcome).toBe('error'));
+  expect(groups?.status).toBe('error');
+  expect(groups?.hasLoaded).toBe(true);
+  expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual(['g1']);
+  expect(menuQuery).not.toHaveBeenCalled();
+
+  act(() => state?.refetch());
+  await waitFor(() => expect(releaseThird).not.toBeNull());
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(groups?.status).toBe('error');
+  expect(groups?.hasLoaded).toBe(true);
+  expect(groups?.items.map(item => ('view' in item ? item.view.id : item.id))).toEqual(['g1']);
+
+  await act(async () => { releaseThird!(); });
+  await waitFor(() => expect(state?.response?.message).toBe('customGroup blocked: g1 (scope)'));
+  await waitFor(() => expect(groups?.status).toBe('ready'));
+  expect(menuQuery).not.toHaveBeenCalled();
+  expect(list).toHaveBeenCalledTimes(3);
+});

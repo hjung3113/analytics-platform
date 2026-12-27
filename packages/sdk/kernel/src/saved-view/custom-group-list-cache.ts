@@ -44,9 +44,6 @@ export async function readCustomGroupList(client: QueryClient, gen: string, stor
   if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
   const result = await readSharedQuery(client, customGroupListQueryOptions(client, gen, store, userId), signal);
   if (signal?.aborted) throw new DOMException('aborted', 'AbortError');
-  if (!result.ok) {
-    client.removeQueries({ queryKey: customGroupListQueryKey(gen, userId), exact: true });
-    throw result.error;
-  }
+  if (!result.ok) throw result.error;
   return result.items;
 }
