@@ -87,6 +87,8 @@ export function placeTimelineBars(
   const rowBuf = new Uint32Array(idLen);
   let outLen = 0;
   let unplaced = 0;
+  // The last bar put on each row, counted from 1: a second member of the bar on the same row adds nothing.
+  const lastBar = new Uint32Array(maxRow);
 
   for (let i = 0; i < n; i++) {
     const mStart = i < atLen ? (at[i] ?? 0) : idLen;
@@ -102,11 +104,8 @@ export function placeTimelineBars(
       const m = id[j] ?? 0;
       if (m >= rowOfLen) continue;
       const r = rowOf[m] ?? TIMELINE_NO_ROW;
-      // A bar has few members, so its own entries are searched instead of keeping a mark for every row.
-      if (r >= maxRow) continue;
-      let k = first;
-      while (k < outLen && rowBuf[k] !== r) k++;
-      if (k < outLen) continue;
+      if (r >= maxRow || lastBar[r] === i + 1) continue;
+      lastBar[r] = i + 1;
       barBuf[outLen] = i;
       rowBuf[outLen] = r;
       outLen++;
