@@ -284,7 +284,7 @@ export type PanelWorkspaceProps = {
   /**
    * Stays under the page's sticky head once no more than its own height of the primary panel's group is left below that head, in Stack only and never
    * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page. The menu owns what it draws and the state of it, which must live above the
-   * workspace: the content is mounted only while the strip shows. `label` names the region.
+   * workspace: the content is mounted only while the strip shows, and has no vertical scroll area of its own. `label` names the region.
    */
   primaryStrip?: { label: Text; height: number; render: () => ReactNode };
 };
