@@ -185,7 +185,7 @@ export const assertComposeRefused = (r, says) => {
 export const DEFAULT_PG = 'feedbackops-release-1060_release-postgres-data';
 export const DEFAULT_MINIO = 'feedbackops-release-1060_release-minio-data';
 export const CONFIG_SECRET = 'config-secret-0123456789';
-export const CONFIG_STUB = `# STUB_<LIVE|TARGET>_<PG|MINIO>_DEVICE: the \`device\` that the files give a data volume, as a YAML scalar.
+export const CONFIG_STUB = `# STUB_TARGET_<PG|MINIO>_DEVICE: the \`device\` that the files give a data volume, as a YAML scalar.
 volume_opts() { [ -z "\$1" ] || printf '    driver_opts:\\n      device: %s\\n      o: bind\\n      type: none\\n' "\$1"; }
 case "$*" in *no-init.override.yml*" config" | *" config postgres minio minio-bootstrap backend")
   # The target: the files take the values of the call as they are. STUB_TARGET_<PG|BUCKET|ACCOUNT> stands for one that does not,
@@ -257,12 +257,10 @@ networks:
 volumes:
   release-minio-data:
     name: \${STUB_LIVE_MINIO-${DEFAULT_MINIO}}
-\$(volume_opts "\${STUB_LIVE_MINIO_DEVICE:-}")
     labels:
       platform.release.owner: operator
   release-postgres-data:
     name: \${STUB_PG_SUFFIX:+\${RELEASE_POSTGRES_VOLUME:-}}\${STUB_PG_SUFFIX:-\${STUB_LIVE_PG-${DEFAULT_PG}}}
-\$(volume_opts "\${STUB_LIVE_PG_DEVICE:-}")
     labels:
       platform.release.owner: operator
 x-logging:
@@ -973,8 +971,6 @@ case "$*" in *"\${STUB_TERM_ON:-@@none@@}") kill -TERM "\$PPID" ;; esac
 case "$*" in *" -p "*" stop") if [ -n "\${STUB_HANG_CLEANUP_STOP:-}" ] && grep -q ' up -d' "${logFile}"; then ${HANG_UNTIL_CTRL_C}; fi ;; esac
 case "$*" in
   *" stop") [ -z "\${STUB_STOP_SIGNAL:-}" ] || kill -s "\$STUB_STOP_SIGNAL" "\$PPID"; exit "\${STUB_STOP_RC:-0}" ;;
-  # STUB_INSTALLED_DEVICE: "<volume> <device>" of a volume that this host has.
-  "volume inspect --format "*) [ "\${5:-}" = "\${STUB_INSTALLED_DEVICE%% *}" ] || exit 1; echo "\${STUB_INSTALLED_DEVICE#* }" ;;
   "volume inspect "*) exit 1 ;;
   "compose version --short") echo "\${STUB_COMPOSE_VERSION-2.29.1}"; exit 0 ;;
   "image inspect --format"*platform-release-backend*) echo "\${STUB_BACKEND_ID:-sha256:b}"; exit 0 ;;

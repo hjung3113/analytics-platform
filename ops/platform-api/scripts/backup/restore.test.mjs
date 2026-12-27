@@ -6,7 +6,6 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -26,6 +25,7 @@ import {
   SHELL_NOTE,
   assertComposeRefused,
   bash,
+  lib,
   makeBackup,
   readCalls,
   run,
@@ -764,19 +764,18 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       );
 
       // Compose is asked about this installation with the operator's own shell values, and once more with the names it
-      // reported, before the live stack stops. The third question, for the `device` of its volumes (#4914), has the operator's values again.
+      // reported, before the live stack stops.
       const configs = ok.calls.filter((c) => /(?<!no-init\.override\.yml .*) config$/.test(c));
       const config = `compose --env-file ${ok.envFile} -f ${ok.compose} -p platform-api config`;
-      assert.deepEqual(configs, [config, config, config]);
+      assert.deepEqual(configs, [config, config]);
       assert.ok(
         ok.calls.lastIndexOf(config) < ok.calls.findIndex((c) => c.endsWith(' stop')),
         ok.calls.join('\n'),
       );
       const { RELEASE_POSTGRES_VOLUME = 'unset', RELEASE_MINIO_VOLUME = 'unset' } = env;
-      const asked = `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\n`;
       assert.equal(
         ok.configEnv,
-        `${asked}pg=${pg} minio=${minio}\n${asked}`,
+        `pg=${RELEASE_POSTGRES_VOLUME} minio=${RELEASE_MINIO_VOLUME}\npg=${pg} minio=${minio}\n`,
       );
       for (const r of [failed, ok]) assert.ok(!(r.out + r.err).includes(CONFIG_SECRET), r.err);
     });
@@ -1003,80 +1002,58 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
     });
 
   const stopsOrStarts = (r) => r.calls.filter((c) => c.endsWith(' stop') || anyStart(c));
-  const folder = (...files) => {
-    const dir = tmp();
-    for (const file of files) writeFileSync(join(dir, file), '');
-    return dir;
-  };
-  const both = [
+  const everyWay = [
     [{}, {}],
     [confirm, live],
   ];
 
-  test('a volume whose driver_opts name the folder of the installation: refused before anything stops, a new name is no new folder (#4914)', () => {
-    const used = folder('PG_VERSION');
-    const link = join(tmp(), 'link');
-    symlinkSync(used, link);
-    const missing = join(tmp(), 'missing');
-    for (const [service, env] of [
-      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: used }],
-      ['minio', { STUB_LIVE_MINIO_DEVICE: used, STUB_TARGET_MINIO_DEVICE: used }],
-      ['minio', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_MINIO_DEVICE: used }],
-      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: `'${used}/'` }],
-      ['postgres', { STUB_LIVE_PG_DEVICE: used, STUB_TARGET_PG_DEVICE: link }],
-      // Only the installed volume says it: the operator changed the file since, or the override of the installation holds it.
-      [
-        'postgres',
-        { STUB_INSTALLED_DEVICE: `${DEFAULT_PG} ${used}`, STUB_TARGET_PG_DEVICE: used },
-      ],
-      [
-        'minio',
-        { STUB_INSTALLED_DEVICE: `${DEFAULT_MINIO} ${used}`, STUB_TARGET_MINIO_DEVICE: used },
-      ],
-      // Nothing on this host shows that these are empty.
-      ['postgres', { STUB_LIVE_PG_DEVICE: ':/export/pg', STUB_TARGET_PG_DEVICE: ':/export/pg' }],
-      ['postgres', { STUB_LIVE_PG_DEVICE: missing, STUB_TARGET_PG_DEVICE: missing }],
-    ])
-      for (const [more, opts] of both) {
-        const r = restoreRun({ ...more, ...env }, opts);
-        assert.equal(r.code, 1, JSON.stringify(env) + r.err);
-        assert.match(
-          r.err,
-          new RegExp(`REFUSING: the new ${service} volume .* Nothing was stopped or started`),
-        );
-        assert.deepEqual(stopsOrStarts(r), []);
+  for (const [service, volume, name, device, shown] of [
+    ['postgres', 'release-postgres-data', 'PG', '/srv/pg', '/srv/pg'],
+    ['minio', 'release-minio-data', 'MINIO', "'/srv/it''s: a '", "/srv/it's: a "],
+    ['postgres, a share', 'release-postgres-data', 'PG', ':/export/pg', ':/export/pg'],
+  ])
+    test(`a volume that the compose file fixes to one place (${service}): refused before anything stops, unless the operator says that the place is free (#4914)`, () => {
+      const pinned = { [`STUB_TARGET_${name}_DEVICE`]: device };
+      for (const [more, opts] of everyWay) {
+        for (const answer of [{}, { RESTORE_FIXED_DEVICE_OK: 'yes' }]) {
+          const r = restoreRun({ ...more, ...pinned, ...answer }, opts);
+          assert.equal(r.code, 1, r.err);
+          assert.ok(
+            r.err.includes('REFUSING: ') && r.err.includes(`${volume} -> ${shown}\n`),
+            r.err,
+          );
+          assert.match(r.err, /Nothing was stopped or started\..* RESTORE_FIXED_DEVICE_OK=1/);
+          assert.deepEqual(stopsOrStarts(r), []);
+        }
+        const ok = restoreRun({ ...more, ...pinned, RESTORE_FIXED_DEVICE_OK: '1' }, opts);
+        assert.equal(ok.code, 0, ok.err);
+        assert.ok(ok.err.includes(`${volume} -> ${shown}\n`), ok.err);
       }
-  });
+    });
 
-  test('a folder that cannot be listed counts as used (#4914)', { skip: process.getuid() === 0 }, () => {
-    const closed = folder('PG_VERSION');
-    chmodSync(closed, 0o000);
-    try {
-      const r = restoreRun({ STUB_LIVE_PG_DEVICE: closed, STUB_TARGET_PG_DEVICE: closed });
-      assert.equal(r.code, 1, r.err);
-      assert.match(r.err, /REFUSING: the new postgres volume .* Nothing was stopped or started/);
-    } finally {
-      chmodSync(closed, 0o700);
+  test('without a fixed place nothing is asked or said, with or without the flag (#4914)', () => {
+    for (const env of [{}, { RESTORE_FIXED_DEVICE_OK: '1' }]) {
+      const r = restoreRun(env);
+      assert.equal(r.code, 0, r.err);
+      assert.doesNotMatch(r.err, /RESTORE_FIXED_DEVICE_OK|release-(postgres|minio)-data ->/);
     }
   });
 
-  test('empty folders, as on a new server, and folders the installation does not use are accepted (#4914)', () => {
-    const [pg, minio] = [folder(), folder()];
-    for (const env of [
-      {
-        STUB_LIVE_PG_DEVICE: pg,
-        STUB_TARGET_PG_DEVICE: pg,
-        STUB_LIVE_MINIO_DEVICE: minio,
-        STUB_TARGET_MINIO_DEVICE: minio,
-      },
-      { STUB_LIVE_PG_DEVICE: folder('PG_VERSION'), STUB_TARGET_PG_DEVICE: pg },
-      { STUB_LIVE_PG_DEVICE: folder('PG_VERSION') },
-      { STUB_INSTALLED_DEVICE: `${DEFAULT_PG} ` },
-    ])
-      for (const [more, opts] of both) {
-        const r = restoreRun({ ...more, ...env }, opts);
-        assert.equal(r.code, 0, JSON.stringify(env) + r.err);
-      }
+  test('settings of the target volumes that cannot be read are refused, also with the flag (#4914)', () => {
+    const both =
+      'volumes:\\n  release-postgres-data:\\n    name: a\\n  release-minio-data:\\n    name: b\\n';
+    for (const [config, code] of [
+      [`printf '${both}'`, 0],
+      [`printf '${both}'; return 1`, 1],
+      ['return 0', 1],
+      ["printf 'volumes:\\n  release-postgres-data:\\n    name: a\\n'", 1],
+    ]) {
+      const r = lib(`bk_dc() { ${config}; }; bk_check_fixed_devices a b`, {
+        RESTORE_FIXED_DEVICE_OK: '1',
+      });
+      assert.equal(r.code, code, config + r.err);
+      if (code) assert.match(r.err, /REFUSING: could not read .* Nothing was stopped or started/);
+    }
   });
 
   test('a data path in quotes, with one / at its end or after an option with a value is accepted (#4914)', () => {

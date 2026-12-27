@@ -262,39 +262,30 @@ bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volum
   [ "$got" = "$1 $2 $3" ] \
     || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio on \`release-postgres-data\` and \`release-minio-data\`, without another writable mount or volumes_from, then run this again."
 }
-# A new volume name is no new place when the compose file gives the volume a fixed `device` in `driver_opts` (#4914).
-bk_data_devices() { # bk_data_devices [service...]: "<service> <device>" of each data volume that has one. Goes through the pipe like bk_data_names
-  bk_dc config "$@" 2>/dev/null | awk "$BK_AWK_SCALAR"'
+# A compose file can fix a data volume to one place (`device` in `driver_opts`: a folder, a share, a disk). A new volume name is then no
+# new place, and whether that place is in use cannot be seen from here for sure. So it is not guessed: the operator says it (#4914).
+bk_fixed_devices() { # bk_fixed_devices: "<volume> -> <device>" of each data volume of the target with one; 1 when the settings cannot be read
+  bk_dc config postgres minio minio-bootstrap backend 2>/dev/null | awk "$BK_AWK_SCALAR"'
     /^[^ ]/ { top = $1 }
     /^  [^ ]/ { volume = $1 }
     /^    [^ ]/ { part = $1 }
-    top == "volumes:" && part == "driver_opts:" && volume ~ /^release-(postgres|minio)-data:$/ && sub(/^      device: */, "") {
-      print (volume ~ /postgres/ ? "postgres " : "minio ") scalar($0)
-    }'
+    top != "volumes:" || volume !~ /^release-(postgres|minio)-data:$/ { next }
+    /^    name: / { read++ }
+    part == "driver_opts:" && sub(/^      device: */, "") { print substr(volume, 1, length(volume) - 1) " -> " scalar($0) }
+    END { exit read != 2 }'
 }
-bk_live_devices() { # bk_live_devices <postgres volume> <minio volume>: the devices of the installation, one a line, from its files and from its volumes
-  local name
-  bk_data_devices | sed 's/^[a-z]* //'
-  for name in "$1" "$2"; do
-    docker volume inspect --format '{{index .Options "device"}}' "$name" 2>/dev/null || : # a new server has none
-  done
-}
-bk_check_target_devices() { # bk_check_target_devices <postgres volume> <minio volume> <what bk_live_devices gave>: refuses a target on data of the installation
-  local devices service device used entries
-  devices="$(
+bk_check_fixed_devices() { # bk_check_fixed_devices <postgres volume> <minio volume>: refuses a fixed place, unless RESTORE_FIXED_DEVICE_OK=1
+  local fixed
+  fixed="$(
     export RELEASE_POSTGRES_VOLUME="$1" RELEASE_MINIO_VOLUME="$2"
-    bk_data_devices postgres minio minio-bootstrap backend
-  )"
-  while read -r service device; do
-    [ -n "$device" ] || continue
-    while IFS= read -r used; do
-      [ -n "$used" ] || continue
-      [ "${device%/}" = "${used%/}" ] || [ "$device" -ef "$used" ] || continue
-      # Only a folder that this host can list and that holds nothing is known to be free, as on a new server.
-      case "$device" in /*) if [ -d "$device" ] && entries="$(ls -A "$device" 2>/dev/null)" && [ -z "$entries" ]; then continue; fi ;; esac
-      bk_die "the new $service volume would be the place $device, which this installation uses too: the compose file fixes it as \`device\` in the \`driver_opts\` of the volume, so a new volume name does not separate them. It holds data, or this host cannot show that it is empty. Nothing was stopped or started. Give the target a copy of the compose file (--compose-file) whose \`device\` names an empty folder, then run this again."
-    done <<<"$3"
-  done <<<"$devices"
+    bk_fixed_devices
+  )" || bk_die "could not read from docker compose the settings of the volumes \`release-postgres-data\` and \`release-minio-data\` of the target. Nothing was stopped or started."
+  [ -n "$fixed" ] || return 0
+  [ "${RESTORE_FIXED_DEVICE_OK:-}" = 1 ] || bk_die "the compose file fixes the place of a data volume of the target with \`device\` in its \`driver_opts\`, so the new volume name does not separate it from data that is already there:
+$fixed
+Nothing was stopped or started. Look at each place: it must be empty, and neither this installation nor another one may use it. If so, set RESTORE_FIXED_DEVICE_OK=1 and run this again. If not, give the target a copy of the compose file (--compose-file) that names an empty place."
+  bk_log "RESTORE_FIXED_DEVICE_OK=1: the restore writes into the places that the compose file fixes, taken as empty:
+$fixed"
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"
