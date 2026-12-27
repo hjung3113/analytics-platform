@@ -28,6 +28,11 @@ const UPSTREAM_TIMEOUT_MS = 10_000;
 // The router reserves 2 s, leaving at most 8 s for the target. Allow time for cancellation too.
 const SLOW_STATEMENT_SECONDS = 15;
 const SLOW_TEST_TIMEOUT_MS = 12_000;
+// Target statement_timeout is at most ~8 s (UPSTREAM_TIMEOUT_MS minus the 2 s router reserve).
+// Require the cancelled backend pid to stop within 4 s of request start, leaving at least a ~4 s
+// margin before its own time budget could end it.
+const CANCEL_CLEANUP_CEILING_MS = 4_000;
+const CANCEL_POLL_MS = 2_500;
 const applicationName = `syn-sql-${process.pid}`;
 const externalId = uid('syn-sql');
 const endpoint = (id: string, maxRows = 20) => ({ id: `syn.${id}`, menuId: 'syn', paramKeys: [], permission: 'syn:view', requiresScope: true, context: { roomNames: 'apply' }, limits: { maxRows }, kinds: ['collection'], mergeTimeDomain: false });
@@ -43,18 +48,22 @@ interface BatchScenario {
   outside: OutsideStanding;
   coverage: boolean;
   expected: BatchExpected;
+  singleTarget?: boolean;
+  rowCount?: number;
 }
-// Budget-waiting deadline rows are minimized to one strict and one coverage case (`deadline` + `same`).
+// At most three rows wait out the target budget (`deadline` + `same`: single-target strict, two-target strict, coverage).
 // `deadline` + `earlier` fails on row 500 of the first FETCH before the second FETCH reaches `pg_sleep`.
-const batchTable: readonly (BatchScenario & { id: string })[] = ([
+const batchScenarios: readonly BatchScenario[] = [
   { end: 'complete', outside: 'same', coverage: false, expected: 'unavailable' },
   { end: 'complete', outside: 'same', coverage: true, expected: 'unavailable' },
   { end: 'error', outside: 'none', coverage: false, expected: 'unavailable' },
   { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok' },
+  { end: 'error', outside: 'none', coverage: true, expected: 'partial-ok', rowCount: 501 },
   { end: 'error', outside: 'same', coverage: false, expected: 'unavailable' },
   { end: 'error', outside: 'same', coverage: true, expected: 'partial-ok' },
   { end: 'error', outside: 'earlier', coverage: false, expected: 'unavailable' },
   { end: 'error', outside: 'earlier', coverage: true, expected: 'unavailable' },
+  { end: 'deadline', outside: 'same', coverage: false, expected: 'timeout', singleTarget: true },
   { end: 'deadline', outside: 'same', coverage: false, expected: 'timeout' },
   { end: 'deadline', outside: 'same', coverage: true, expected: 'partial-ok' },
   { end: 'deadline', outside: 'earlier', coverage: false, expected: 'unavailable' },
@@ -63,13 +72,18 @@ const batchTable: readonly (BatchScenario & { id: string })[] = ([
   { end: 'cancel', outside: 'none', coverage: true, expected: 'cancelled' },
   { end: 'cancel', outside: 'same', coverage: false, expected: 'cancelled' },
   { end: 'cancel', outside: 'same', coverage: true, expected: 'cancelled' },
-] as const).map((scenario) => ({
+];
+const batchTable: readonly (BatchScenario & { id: string })[] = batchScenarios.map((scenario) => ({
   ...scenario,
-  id: `batch-${scenario.end}-${scenario.outside}-${scenario.coverage ? 'coverage' : 'strict'}`,
+  id: `batch-${scenario.end}-${scenario.outside}-${[
+    scenario.rowCount ? `rows${scenario.rowCount}` : null,
+    scenario.singleTarget ? 'single' : null,
+    scenario.coverage ? 'coverage' : 'strict',
+  ].filter(Boolean).join('-')}`,
 }));
 
-function batchStatement(end: BatchEnd, outside: OutsideStanding): string {
-  const rowCount = outside === 'earlier' ? 501 : 4;
+function batchStatement(end: BatchEnd, outside: OutsideStanding, explicitRowCount?: number): string {
+  const rowCount = explicitRowCount ?? (outside === 'earlier' ? 501 : 4);
   const outsideAt = outside === 'earlier' ? 500 : outside === 'same' ? 2 : 0;
   // OFFSET 0 keeps ORDER BY seq below the outer projection so volatile expressions run in seq order.
   const endExpr = end === 'complete'
@@ -116,11 +130,13 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const filtered = `SELECT *, 9007199254740993::int8 AS precise, 1.234567890123456789::numeric AS decimal, '2026-11-01'::date AS day FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`;
     const unfiltered = `SELECT * FROM ${table} WHERE :site::text IS NOT NULL AND cardinality(:rooms::text[]) > 0 ORDER BY seq`;
     const healthy = call(`SELECT site, room, seq, value FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[]) ORDER BY seq`);
-    const batchOwners = Object.fromEntries(batchTable.map(({ id, end, outside, coverage }) => [`syn.${id}`, {
-      routes: [
-        { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
-        { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(batchStatement(end, outside)) },
-      ],
+    const batchOwners = Object.fromEntries(batchTable.map(({ id, end, outside, coverage, singleTarget, rowCount }) => [`syn.${id}`, {
+      routes: singleTarget
+        ? [{ sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: call(batchStatement(end, outside, rowCount)) }]
+        : [
+          { sites: ['SITE-A'], rooms: ['RA1'], targets: ['tgt-1'], call: healthy },
+          { sites: ['SITE-A'], rooms: ['RA2'], targets: ['tgt-2'], call: call(batchStatement(end, outside, rowCount)) },
+        ],
       scopeCheck: check(),
       ...(coverage ? { merge: { partial: 'coverage' } } : {}),
     }]));
@@ -182,7 +198,7 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   it('verify violation fails closed with no source row in body or logs', async () => {
     const hit = await query('verify'); expect(hit.statusCode).toBe(502); expect(hit.body + JSON.stringify(logs)).not.toContain('SITE-B'); expect(hit.body).not.toContain('9007199254740993');
   });
-  it.each(batchTable)('$id ($end / outside=$outside / coverage=$coverage -> $expected)', async ({ id, end, expected }) => {
+  it.each(batchTable)('$id ($end / outside=$outside / coverage=$coverage -> $expected)', async ({ id, end, outside, expected, singleTarget }) => {
     const assertNoLeak = (surface: string) => {
       expect(surface).not.toContain(outsideRoom);
       expect(surface).not.toContain('RA2');
@@ -195,15 +211,27 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
       if (!shape.ok) throw new Error(`unexpected shape rejection: ${shape.message}`);
       const actor = { actor_id: defined(actorId, 'missing actorId'), workspace_id: WORKSPACE_ID, role_level: 'user' as const };
       const holder = await migrate.pool.connect();
-      await holder.query('SELECT pg_advisory_lock($1::bigint)', [cancelLockKey]);
       try {
+        await holder.query('SELECT pg_advisory_lock($1::bigint)', [cancelLockKey]);
         const caller = new AbortController();
+        const startedAt = Date.now();
         const settled = runQuery(shape, actor, uid('syn-cancel'), caller.signal)
           .then((answer) => ({ ok: true as const, answer }), (error: unknown) => ({ ok: false as const, error }));
+        let waitingPid: number | undefined;
         await expect.poll(
-          async () => (await activity()).rows.some((row) => row.state === 'active' && row.xact_start !== null && row.wait_event_type === 'Lock' && row.wait_event === 'advisory'),
-          { timeout: 5_000 },
+          async () => {
+            const waiting = (await activity()).rows.find((row) =>
+              row.state === 'active'
+              && row.xact_start !== null
+              && row.wait_event_type === 'Lock'
+              && row.wait_event === 'advisory',
+            );
+            waitingPid = waiting?.pid;
+            return waitingPid !== undefined;
+          },
+          { timeout: 3_000 },
         ).toBe(true);
+        const pid = defined(waitingPid, 'missing waiting backend pid');
         caller.abort();
         const result = await settled;
         expect(result.ok).toBe(false);
@@ -211,17 +239,42 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
         expect(result.error).toBeInstanceOf(MenuUpstreamError);
         expect(result.error).toMatchObject({ kind: 'unavailable', httpStatus: 502, code: 'upstream.unavailable' });
         assertNoLeak(String(result.error));
-        // Prove cancellation ended the backend query and rolled back its transaction before releasing the lock.
+        // Prove cancellation ended the waiting backend pid and rolled back its transaction
+        // within CANCEL_CLEANUP_CEILING_MS (~4 s margin before the ~8 s target statement_timeout).
         await expect.poll(
-          async () => (await activity()).rows.filter((row) => row.state === 'active' || row.xact_start !== null),
-          { timeout: 5_000 },
-        ).toEqual([]);
+          async () => {
+            const rows = (await activity()).rows;
+            return {
+              waitingStillRunning: rows.some((row) => row.pid === pid && (row.state === 'active' || row.xact_start !== null)),
+              otherActive: rows.some((row) => row.state === 'active' || row.xact_start !== null),
+            };
+          },
+          { timeout: Math.min(CANCEL_POLL_MS, Math.max(1, CANCEL_CLEANUP_CEILING_MS - (Date.now() - startedAt))) },
+        ).toEqual({ waitingStillRunning: false, otherActive: false });
+        expect(Date.now() - startedAt).toBeLessThan(CANCEL_CLEANUP_CEILING_MS);
       } finally {
         await holder.query('SELECT pg_advisory_unlock($1::bigint)', [cancelLockKey]).catch(() => {});
         holder.release();
       }
     } else {
-      const hit = await query(id, 'SITE-A', ['RA1', 'RA2']);
+      const pending = query(id, 'SITE-A', singleTarget ? ['RA1'] : ['RA1', 'RA2']);
+      let hit: Awaited<typeof pending>;
+      try {
+        if (end === 'deadline' && outside === 'same') {
+          await expect.poll(
+            async () => (await activity()).rows.some((row) =>
+              row.state === 'active'
+              && row.xact_start !== null
+              && row.wait_event_type === 'Timeout'
+              && row.wait_event === 'PgSleep'
+              && /^FETCH FORWARD \d+ FROM ap_rows\b/.test(row.query ?? ''),
+            ),
+            { timeout: 5_000 },
+          ).toBe(true);
+        }
+      } finally {
+        hit = await pending;
+      }
       const body = hit.json();
       if (expected === 'partial-ok') {
         expect(hit.statusCode).toBe(200);
@@ -245,10 +298,14 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
       }
       assertNoLeak(hit.body);
     }
-    expect(logs).toEqual(expect.arrayContaining([
-      expect.objectContaining({ targetId: 'tgt-1' }),
-      expect.objectContaining({ targetId: 'tgt-2' }),
-    ]));
+    if (singleTarget) {
+      expect(logs).toEqual([expect.objectContaining({ targetId: 'tgt-1' })]);
+    } else {
+      expect(logs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ targetId: 'tgt-1' }),
+        expect.objectContaining({ targetId: 'tgt-2' }),
+      ]));
+    }
     assertNoLeak(JSON.stringify(logs));
   }, SLOW_TEST_TIMEOUT_MS);
   it('drop-rows removes other rooms and sites from response and logs', async () => {
