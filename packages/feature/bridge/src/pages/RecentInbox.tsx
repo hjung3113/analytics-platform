@@ -6,7 +6,6 @@ import { notificationHostLinks } from '../feature/operator-links';
 export default function RecentInbox() {
   return (
     <FeatureBridge
-      registerPageNotice={false}
       canLink={notificationHostLinks.canLink}
       Link={notificationHostLinks.Link}
       targetOf={notificationHostLinks.targetOf}

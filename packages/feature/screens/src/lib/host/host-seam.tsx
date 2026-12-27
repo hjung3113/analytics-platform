@@ -264,19 +264,16 @@ export function useHostNotice(): {
 }
 
 type Notify = NonNullable<HostSeam['notify']>;
-let mountedNotice: { notify: Notify } | null = null;
+let mountedNotice: Notify | null = null;
 
-export function registerMountedHostNotice(notify: Notify): () => void {
-  const owner = { notify };
-  mountedNotice = owner;
-  return () => {
-    if (mountedNotice === owner) mountedNotice = null;
-  };
+/** The bridge replaces this notice function when it configures the current session transport. */
+export function setMountedHostNotice(notify: Notify | null): void {
+  mountedNotice = notify;
 }
 
 /** For a late command failure whose user and sign-in have already been checked. */
 export function getMountedHostNotice(fallback: Notify): Notify {
-  return mountedNotice?.notify ?? fallback;
+  return mountedNotice ?? fallback;
 }
 
 export function useHostHere(): string {

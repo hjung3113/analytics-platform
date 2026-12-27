@@ -1,13 +1,13 @@
-import { useCallback, useMemo, type ComponentType, type ReactNode } from 'react';
+import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
-import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
+import { useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';
 import { StateMessage, useAccessRequestState } from '@ap/components';
-import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
+import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
 import { permissionRequestsHistoryPage, type TargetOf } from './links';
 import { usePrimaryActionTarget } from './primary-action-target';
 import { isReachable } from './reachable';
-import { featureQueryClient, useFeatureSession } from './session';
+import { featureQueryClient, notifyFeature, useFeatureSession } from './session';
 
 // `UnlinkedLink` lives in its own module so the link maps (`links.tsx`, `operator-links.ts`) never import this file back.
 import { UnlinkedLink } from './unlinked-link';
@@ -27,8 +27,6 @@ const noSearch: HostSearch = {};
 const useNoSearch = () => noSearch;
 const useNoTitle = (_title: string | null) => undefined;
 const useNoHere = () => '';
-
-const TONE = { success: 'info', info: 'info', warning: 'warning', error: 'danger' } as const satisfies Record<HostNotice['tone'], 'info' | 'warning' | 'danger'>;
 
 const usePermissionLinks: NonNullable<HostSeam['usePermissionLinks']> = () => {
   const { registry, resolveLink, location, route, accessibleSpaces } = usePlatform();
@@ -96,7 +94,7 @@ const useFollowHostHref: NonNullable<HostSeam['useFollowHostHref']> = () => {
 };
 
 /** `useNavigate`/`useSearch`/`useTitle`/`useHere` must be module-level hooks (stable identities): the seam is memoized on them, so an unrelated render never rebuilds it (with `targetOf`, a navigation does: see `hrefLinkTo`). */
-export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink, targetOf, useNavigate = useNoNavigate, useSearch = useNoSearch, useTitle = useNoTitle, useHere = useNoHere, registerPageNotice = true }: { children: ReactNode; canLink?: HostSeam['canLink']; targetOf?: TargetOf; Link?: ComponentType<HostLinkProps>; useNavigate?: () => HostNavigate; useSearch?: () => HostSearch; useTitle?: (title: string | null) => void; useHere?: () => string; registerPageNotice?: boolean }) {
+export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink, targetOf, useNavigate = useNoNavigate, useSearch = useNoSearch, useTitle = useNoTitle, useHere = useNoHere }: { children: ReactNode; canLink?: HostSeam['canLink']; targetOf?: TargetOf; Link?: ComponentType<HostLinkProps>; useNavigate?: () => HostNavigate; useSearch?: () => HostSearch; useTitle?: (title: string | null) => void; useHere?: () => string }) {
   const { lang } = useI18n();
   const time = useTimeNotation();
   const ko = lang === 'ko';
@@ -106,11 +104,6 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
   // refreshed after commit would hand it the previous one; so `absoluteHref` closes over them and the seam is rebuilt per navigation, but only when it has `absoluteHref` (`targetOf`).
   const hrefLinkTo = targetOf ? linkTo : null;
   const hrefAbsoluteUrl = targetOf ? absoluteUrl : null;
-
-  // One look on the platform: `variant` is ignored, the action is the kernel toast's single button.
-  // No duration uses the platform's undo window. Infinity uses the action default (stays until acted on or dismissed).
-  const notify = useCallback<NonNullable<HostSeam['notify']>>(({ tone, message, description, action, durationMs }) =>
-    String(toast(message, { tone: TONE[tone], detail: description, ...(action ? { action } : {}), ...(durationMs === undefined ? (action ? { durationMs: UNDO_WINDOW_MS } : {}) : Number.isFinite(durationMs) ? { durationMs } : {}) })), [toast]);
 
   const seam = useMemo<HostSeam>(() => ({
     // With `targetOf`, a path is linkable only when its menu is in this registry (`hostLinks` applies the same rule to `Link`).
@@ -137,13 +130,13 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     useNavigate,
     useSearch,
     useTitle,
-    notify,
+    notify: notice => notifyFeature(toast, notice),
     dismiss: id => dismissToast(Number(id)),
     useHere,
     // The head element `FeatureScreenPage` offers for a screen's one primary action (null outside it); a module-level hook, so the seam stays stable.
     usePrimaryActionTarget,
     useUnsavedGuard,
-  }), [canLink, targetOf, hrefLinkTo, hrefAbsoluteUrl, registry, Link, lang, time, toast, notify, dismissToast, useNavigate, useSearch, useTitle, useHere]);
+  }), [canLink, targetOf, hrefLinkTo, hrefAbsoluteUrl, registry, Link, lang, time, toast, dismissToast, useNavigate, useSearch, useTitle, useHere]);
 
   if (session.status === 'no-api') {
     return <StateMessage icon={<ServerOff className="size-4" aria-hidden />}
@@ -156,5 +149,5 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
       title={ko ? '세션이 만료되었습니다' : 'Your session has expired'}
       body={ko ? '로그인 화면으로 이동합니다.' : 'Redirecting to the sign-in page.'} />;
   }
-  return <FeatureScreenRoot client={featureQueryClient} host={seam} registerPageNotice={registerPageNotice} key={session.epoch}>{children}</FeatureScreenRoot>;
+  return <FeatureScreenRoot client={featureQueryClient} host={seam} key={session.epoch}>{children}</FeatureScreenRoot>;
 }

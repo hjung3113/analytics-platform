@@ -8,6 +8,7 @@ import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testMenu, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
 import { FeatureBridge, featureQueryClient, retireFeatureSession } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
+import { notificationsSlot } from '@ap/feature-bridge/notifications-slot';
 import { resetFeatureSessionForTests } from '@ap/feature-bridge/testing';
 
 const VOC = '11111111-1111-4111-8111-111111111111';
@@ -64,7 +65,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function mountTriage() {
+function mountTriage(withUnreadCount = false) {
   let actor = ACTOR;
   let session = testSession(['platform:view', 'console:access'], { user: { id: actor } });
   let postponed = false;
@@ -106,9 +107,11 @@ function mountTriage() {
   const tree = ({ old = true, current = false, scope = false } = {}) => (
     <I18nProvider><PlatformProvider registry={registry} adapter={adapter}>
       <Notices />
+      {withUnreadCount && <notificationsSlot.UnreadCount>{() => <p>Shell unread count</p>}</notificationsSlot.UnreadCount>}
       {old && <FeatureBridge key="old" useSearch={useSearch}><TriageScreen /></FeatureBridge>}
       {current && <FeatureBridge key="current"><p>Current host</p></FeatureBridge>}
       {scope && <FeatureScreenRoot key="scope" client={featureQueryClient} host={silentSeam}><p>Scope reader</p></FeatureScreenRoot>}
+      {!old && !current && <p>Non-feature page</p>}
     </PlatformProvider></I18nProvider>
   );
   const view = render(tree());
@@ -132,10 +135,17 @@ function mountTriage() {
         publish(ACTOR);
       });
     },
-    overlapHosts: () => {
+    leaveTriage: () => {
+      view.rerender(tree({ old: false }));
+      expect(screen.getByText('Non-feature page')).toBeTruthy();
+      expect(screen.getByText('Shell unread count')).toBeTruthy();
+    },
+    mountSecondHost: () => {
       view.rerender(tree({ current: true }));
       expect(screen.getByText('Current host')).toBeTruthy();
-      view.rerender(tree({ old: false, current: true, scope: true }));
+    },
+    leaveHost: (leave: 'older' | 'newer') => {
+      view.rerender(tree({ old: leave === 'newer', current: leave === 'older', scope: true }));
       expect(screen.getByText('Scope reader')).toBeTruthy();
     },
     acceptForward: () => act(async () => {
@@ -214,11 +224,33 @@ it('shows one refusal when rights have stayed the same', async () => {
   await waitFor(() => expect(screen.getAllByText(ROW.title).length).toBeGreaterThan(0));
 });
 
-it('keeps the current page notice when an older page leaves and a non-notifying root mounts', async () => {
+it.each(['older', 'newer'] as const)('shows one refusal when the %s feature host leaves and a silent root mounts', async leave => {
   const host = mountTriage();
   await postpone();
+  if (leave === 'newer') host.mountSecondHost();
   host.refreshRights();
-  host.overlapHosts();
+  if (leave === 'older') host.mountSecondHost();
+  host.leaveHost(leave);
   await host.refuse(0);
   expectOnlyNotice(FORWARD_REFUSAL);
+});
+
+it.each([
+  ['undo', 'navigate first'], ['undo', 'refresh first'],
+  ['forward', 'navigate first'], ['forward', 'refresh first'],
+] as const)('shows one %s refusal on a non-feature page when %s', async (command, order) => {
+  const host = mountTriage(true);
+  const unreadCount = screen.getByText('Shell unread count');
+  await postpone();
+  if (command === 'undo') {
+    await host.acceptForward();
+    undo();
+    expect(host.patches.map(patch => patch.version)).toEqual([AT, UPDATED]);
+  }
+  if (order === 'navigate first') host.leaveTriage();
+  host.refreshRights();
+  if (order === 'refresh first') host.leaveTriage();
+  expect(screen.getByText('Shell unread count')).toBe(unreadCount);
+  await host.refuse(command === 'undo' ? 1 : 0);
+  expectOnlyNotice(command === 'undo' ? UNDO_REFUSAL : FORWARD_REFUSAL);
 });

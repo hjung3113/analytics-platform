@@ -42,7 +42,7 @@ export default function VocCompose({ context, onSubmitted, onCancel, onDirtyChan
     return { title: `${context.items.find(item => item.id === 'error-menu')?.value ?? ''} ${copy.titleSuffix}`.trim(), body: copy.body, hint: copy.hint };
   });
   return <div className="h-full min-h-0">
-    <FeatureBridge registerPageNotice={false}>
+    <FeatureBridge>
       <VocComposeScreen contextBlock={{ items: context.items.map(({ label, value }) => ({ label, value })), href: context.href }} initialManagedSystemId={initialManagedSystem(context, managedSystemFor)} defaultStatus={defaultStatus}
         {...(report === null ? {} : { errorReport: { title: report.title, body: report.body, hint: report.hint, traceId: context.traceId } })}
         onSubmitted={submitted} onCancel={onCancel} onDirtyChange={onDirtyChange} />

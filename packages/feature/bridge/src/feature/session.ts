@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react';
-import { useHostPlatform, useHostPlatformSelector } from '@ap/kernel/host';
+import { UNDO_WINDOW_MS } from '@ap/kernel';
+import { useHostPlatform, useHostPlatformSelector, type HostPlatform } from '@ap/kernel/host';
 import type { PlatformAdapter } from '@ap/contracts';
-import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, snapshotSessionDrafts } from '@ap/feature-screens/global-screens/core';
+import { beginSessionDraftOwner, configureApiClient, createFeatureQueryClient, setMountedHostNotice, snapshotSessionDrafts, type HostNotice } from '@ap/feature-screens/global-screens/core';
 import { featureApi, type FeatureApi } from '../feature-api';
 
 /** One feature QueryClient for the whole app (ADR-0071 decision 5); cleared whenever the session generation changes. */
@@ -86,6 +87,7 @@ export function unauthorizedReporter(api: { onSessionLost: () => void }, identit
 /** Test-only: forget the module's session state so cases do not share one epoch. */
 export function resetFeatureSessionForTests(): void {
   lastReady = null; retiredEpoch = null; active = null;
+  setMountedHostNotice(null);
   for (const listener of [...retiredListeners]) listener();
 }
 
@@ -93,24 +95,32 @@ const sameGeneration = (a: Generation, b: Generation): boolean => a.adapter === 
 
 export type FeatureSession = { status: 'no-api' } | { status: 'pending' } | { status: 'retired' } | { status: 'ready'; epoch: number };
 
+const TONE = { success: 'info', info: 'info', warning: 'warning', error: 'danger' } as const;
+
+/** The platform uses its own undo window. Infinity uses the Kernel action default and stays until acted on or dismissed. */
+export function notifyFeature(toast: HostPlatform['toast'], { tone, message, description, action, durationMs }: HostNotice): string {
+  const duration = durationMs ?? (action ? UNDO_WINDOW_MS : undefined);
+  return String(toast(message, { tone: TONE[tone], detail: description, action, durationMs: Number.isFinite(duration) ? duration : undefined }));
+}
+
 /**
  * The one gate for everything that reads feature: the page, the bell popover and the unread badges (ADR-0071 decision 5). `ready` only for
  * the current (adapter, revision, user) generation, after the cache was cleared for it; `retired` once that session is over, for every
  * mounted instance at once. Without a feature API (mock preview) it is `no-api` and nothing is requested.
  */
 export function useFeatureSession(): FeatureSession {
-  const { adapter, revision, user, isCurrentGeneration } = useHostPlatform();
-  return useFeatureSessionGeneration({ adapter, revision, userId: user?.id ?? null, isCurrentGeneration });
+  const { adapter, revision, user, isCurrentGeneration, toast } = useHostPlatform();
+  return useFeatureSessionGeneration({ adapter, revision, userId: user?.id ?? null, isCurrentGeneration, toast });
 }
 
 export function useNotificationFeatureSession(): FeatureSession {
-  const identity = useHostPlatformSelector(({ adapter, revision, user, isCurrentGeneration }) => ({
-    adapter, revision, userId: user.id, isCurrentGeneration,
+  const inputs = useHostPlatformSelector(({ adapter, revision, user, isCurrentGeneration, toast }) => ({
+    adapter, revision, userId: user.id, isCurrentGeneration, toast,
   }), 'shallow');
-  return useFeatureSessionGeneration(identity);
+  return useFeatureSessionGeneration(inputs);
 }
 
-function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGeneration }: Generation & { isCurrentGeneration: () => boolean }): FeatureSession {
+function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGeneration, toast }: Generation & Pick<HostPlatform, 'isCurrentGeneration' | 'toast'>): FeatureSession {
   const api = featureApi();
   const [ready, setReady] = useState<Ready | null>(null);
   const retired = useSyncExternalStore(subscribeRetired, readRetired);
@@ -144,8 +154,9 @@ function useFeatureSessionGeneration({ adapter, revision, userId, isCurrentGener
       // Only the next ready generation supersedes, and then only reads are dropped: a late save still reaches its caller.
       isSuperseded: () => lastReady !== ready,
     });
+    setMountedHostNotice(notice => notifyFeature(toast, notice));
     setReady(ready);
-  }, [api, adapter, revision, userId, isCurrentGeneration]);
+  }, [api, adapter, revision, userId, isCurrentGeneration, toast]);
 
   if (api === null) return { status: 'no-api' };
   if (ready === null || !sameGeneration(ready, { adapter, revision, userId })) return { status: 'pending' };
