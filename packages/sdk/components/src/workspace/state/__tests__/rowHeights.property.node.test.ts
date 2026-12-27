@@ -58,8 +58,8 @@ const measured = (height: number) => ({ visible: height, fitBaseline: height, on
 const vp = (height: number | null) => height === null ? null : measured(height);
 const ctxOf = (d: Decl, vis: number | null): Ctx => ({ spec: specOf(d), viewport: vp(vis) });
 
-type Row = { panels: string[]; px: number | undefined; shared: boolean; min: number; pref: number | undefined };
-/** `justSplit`: a declared split joins its row after the row was sized, so that pass still saw a shared row. */
+type Row = { panels: string[]; px: number | undefined; apart: boolean; splitTrack: boolean; shared: boolean; min: number; pref: number | undefined };
+/** `justSplit`: the sizing pass includes a newly declared split in its shared row. */
 function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
   if (state.layout.mode !== 'stack') return [];
   const declared = justSplit ? [...members(d), 'x'] : members(d);
@@ -68,7 +68,8 @@ function rowsOf(state: WorkspaceState, d: Decl, justSplit = false): Row[] {
     const groups = n.type === 'branch' && n.dir === 'row' ? n.children : [n];
     const single = groups.every(child => child.type === 'group' && child.panels.length === 1);
     const panels = panelsOf(n);
-    return { panels, px, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
+    const splitTrack = groups.some(child => child.type === 'group' && child.panels.length === 1 && child.panels[0] === 'x');
+    return { panels, px, apart: single, splitTrack, shared: single && panels.every(id => declared.includes(id)) && panels.some(id => id !== 'x'), min: minimumFor(panels, d), pref: preferredFor(panels, d) };
   });
 }
 const layoutIds = (state: WorkspaceState): string[] => state.layout.mode === 'stack'
@@ -139,7 +140,8 @@ function read(input: unknown, d: Decl, vis: number | null): Session {
 }
 const openSession = (input: unknown, d: Decl, vis: number | null) => settle(read(input, d, vis), d, vis);
 function declareSession(s: Session, before: Decl, d: Decl, vis: number | null): Session {
-  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: specOf(before).rowMinimum }, ctxOf(d, vis));
+  const previous = specOf(before);
+  return reconcileWorkspaceDeclaration(s, { followsDefault: false, seen: s.state.layout, rowMinimum: previous.rowMinimum, rowPlacement: previous }, ctxOf(d, vis));
 }
 function dispatchSession(s: Session, commands: Command[], d: Decl, vis: number | null): Session {
   return { ...s, state: applyWorkspaceCommands(s.state, commands, ctxOf(d, vis)) };
@@ -379,8 +381,6 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
   const afterIds = new Set(layoutIds(after.state));
   const arrived = [...afterIds].filter(id => !beforeIds.has(id));
   const keptIds = new Set(keptRows.flatMap(row => row.panels));
-  // A catalog departure with no arrival in the same transition re-sizes every shared row (pinned rule, K7b R5-1).
-  const departure = current.k === 'declare' && before.state.layout.mode === 'stack' && [...beforeIds].some(id => !catalog(d).includes(id));
   const drawnBefore = vis === null ? before.state.layout : layoutForDisplay(before.state, ctxOf(d0, vis), vis);
   const projected = drawnBefore.mode === 'stack' ? drawnBefore.rows.map(({ px: value }) => value) : [];
   const hadRecord = (id: string) => before.state.panels?.[id]?.slot !== undefined || (before.state.memory?.departures ?? []).some(record => record.panelId === id);
@@ -427,10 +427,17 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     }
     const userResize = resized.includes(index);
     const memberArrivals = arrived.filter(id => r.panels.includes(id) && members(d).includes(id));
-    const marks = r.shared && memBefore !== undefined && before.state.layout.mode === 'stack' && (departure || memberArrivals.length > 0);
-    const mixed = departure && arrived.length > 0;
+    const own = (row: Row | undefined, declaration: Decl) => row?.panels.filter(id => members(declaration).includes(id)
+      || (id === 'x' && declaration.split && row.splitTrack && row.panels.includes('detail'))) ?? [];
+    const currentMembers = own(r, d);
+    const previousMembers = own(predecessor, d0);
+    const shared = r.apart && currentMembers.length === r.panels.length;
+    const changedMembers = previousMembers.length !== currentMembers.length || previousMembers.some(id => !currentMembers.includes(id));
+    const sibling = A.some(other => other !== r && other.apart && own(other, d).length === other.panels.length);
+    const marks = current.k === 'declare' && shared && memBefore !== undefined && before.state.layout.mode === 'stack'
+      && changedMembers && (!previousMembers.length || !sibling);
     const besideReturn = arrived.some(id => !members(d).includes(id) && hadRecord(id));
-    const uncertainMark = (!departure && memberArrivals.some(hadRecord)) || (marks && current.k !== 'declare') || (marks && (mixed || besideReturn));
+    const uncertainMark = memberArrivals.some(hadRecord) || (marks && besideReturn);
     const pendingPref = r.pref !== undefined && newPref(r.panels, seenBefore, d);
     const raiseTo = (base: number) => pendingPref ? Math.max(base, keep(r.pref!, r.min)) : base;
 
@@ -457,7 +464,7 @@ function checkStep(before: Session, after: Session, d0: Decl, d: Decl, vis: numb
     // S13: a member that arrives while a returning panel holds a place beside the declaration gets a new 360 row (reserved), not memory.
     const reservedBy = current.k === 'declare' ? arrived.find(id => !members(d).includes(id) && hadRecord(id)
       && A.some(other => other.panels.includes(id) && !other.panels.includes('main') && other.panels.some(member => members(d).includes(member)))) : undefined;
-    if (law('S13') && reservedBy !== undefined && r.shared && memberArrivals.length > 0 && !memberArrivals.some(hadRecord) && !departure) {
+    if (law('S13') && reservedBy !== undefined && r.shared && memberArrivals.length > 0 && !memberArrivals.some(hadRecord) && !previousMembers.length) {
       expect(r.px, `${label}: reserved arrival ${r.panels.join('+')}`).toBe(raiseTo(keep(NEW, r.min)));
     }
     // S12 (RECHECK7): a row an edit created is a new row: preferred height or 360, never memory or a donor's px.

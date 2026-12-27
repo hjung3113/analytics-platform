@@ -54,6 +54,105 @@ const hide = (panelId: PanelId): Command => ({ type: 'hide', panelId });
 const show = (panelId: PanelId): Command => ({ type: 'show', panelId });
 const rows = (result: Rows): Rows => ({ stored: result.stored, drawn: result.drawn });
 
+describe('#3647: declarations restore only the shared row whose members change', () => {
+  const pair = split('row', [1, 1], group('detail'), group('peer'));
+
+  it('restores 840 when a shared member leaves and an ordinary tab arrives', () => {
+    const result = run(false, { shown: { detail: true, peer: true }, record: record([[upper, 480], [pair, 400]], memory(840)), area: 900 },
+      [{ declare: { shown: { detail: true, extra: true } } }]);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', 840]], drawn: [480, 840] });
+  });
+
+  it('restores the shared height when the ordinary tab joins that same row', () => {
+    const base: Declared = { steps: false, shown: { detail: true, peer: true }, prefs: {}, minimum: 200, revision: 0 };
+    const start = ctxOf(base, 900);
+    const spec = { ...start.spec, primaryId: 'detail' };
+    const opening = openScope({ ...start, spec }, record([[upper, 480], [pair, 400]], memory(840)));
+    const next = ctxOf({ ...base, shown: { detail: true, extra: true } }, 900);
+    const { state } = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening },
+      { followsDefault: false, seen: opening.state.layout, rowMinimum: spec.rowMinimum, rowPlacement: spec },
+      { ...next, spec: { ...next.spec, primaryId: 'detail' } });
+    expect(rowsIn(state.layout).map(({ panels, px }) => [panels, px])).toEqual([
+      [['main', 'tab'], 480], [['detail', 'extra'], 840],
+    ]);
+  });
+
+  it('keeps the shared row at 400 when a panel leaves another row', () => {
+    const result = run(false, { shown: { detail: true, peer: true, low: true }, record: record([[upper, 480], [pair, 400], [group('low'), 360]], memory(840)), area: 900 },
+      [{ declare: { shown: { detail: true, peer: true } } }]);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', 400]], drawn: [480, 400] });
+  });
+
+  it('keeps 400 when a tab with a split hint leaves the shared row', () => {
+    const base: Declared = { steps: false, shown: { detail: true, extra: true }, prefs: {}, minimum: 200, revision: 0 };
+    const start = ctxOf(base, 900);
+    const spec = { ...start.spec, panelSplits: { extra: { before: 'detail', share: 500_000 } } };
+    const opening = openScope({ ...start, spec }, record([[upper, 480], [group('detail', 'extra'), 400]], memory(840)));
+    const next = ctxOf({ ...base, shown: { detail: true } }, 900);
+    const { state } = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening },
+      { followsDefault: false, seen: opening.state.layout, rowMinimum: spec.rowMinimum, rowPlacement: spec }, next);
+    expect(rowsIn(state.layout).map(({ panels, px }) => [panels, px])).toEqual([
+      [['main', 'tab'], 480], [['detail'], 400],
+    ]);
+  });
+
+  it('restores 840 when a declared split and an ordinary tab arrive together', () => {
+    const base: Declared = { steps: false, shown: { detail: true }, prefs: {}, minimum: 200, revision: 0 };
+    const opening = openScope(ctxOf(base, 900), record([[upper, 480], [group('detail'), 400]], memory(840)));
+    const ctx = ctxOf({ ...base, shown: { detail: true, peer: true, extra: true } }, 900);
+    const spec = { ...ctx.spec, sharedRows: [{ id: 'details', panels: ['detail'] }], panelSplits: { peer: { before: 'detail', share: 500_000 } } };
+    const { state } = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening },
+      { followsDefault: false, seen: opening.state.layout, rowMinimum: specOf(base).rowMinimum }, { ...ctx, spec });
+    expect(rowsIn(state.layout).map(({ panels, px }) => [panels, px])).toEqual([
+      [['main', 'tab', 'extra'], 480], [['peer', 'detail'], 840],
+    ]);
+  });
+});
+
+describe('a drag survives in the whole layout with steps', () => {
+  const detailAndExtra = split('row', [1, 1], split('column', [1, 1], group('detail'), group('extra')), group('peer'));
+
+  it('C23: a drag to the current minimum updates the whole row', () => {
+    const start: Start = { shown: { detail: true, extra: true }, minimum: 400, area: 900,
+      record: record([[upper, 480], [group('detail'), 400], [group('extra'), 250]], {
+        wholeLayout: record([[upper, 480], [detailAndExtra, 500]]).layout,
+      }) };
+    const result = run(true, start, [
+      { declare: { minimum: 300 } }, act({ type: 'resizeRow', index: 1, px: 300 }),
+      { declare: { shown: { peer: true, extra: true }, minimum: 200 } },
+      { declare: { shown: { detail: true, extra: true } } },
+    ]);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', 300], ['extra', 250]], drawn: [480, 300, 250] });
+  });
+
+  it('C26: splitting another row keeps the drag after a temporary minimum falls', () => {
+    const start: Start = { shown: { detail: true }, area: 900, record: record([[upper, 480], [group('detail'), 500]], {
+      wholeLayout: record([[upper, 480], [group('detail'), 500], [group('peer'), 360]]).layout,
+    }) };
+    const result = run(true, start, [
+      act({ type: 'resizeRow', index: 1, px: 300 }),
+      { declare: { minimum: 700 } }, { declare: { minimum: 200 } },
+      act({ type: 'split', panelId: 'tab', target: { panelId: 'main', position: 'right' } }),
+      { declare: { shown: { peer: true } } }, { declare: { shown: { detail: true } } },
+    ]);
+    expect(rows(result)).toEqual({ stored: [['main', 480], ['detail', 300]], drawn: [480, 300] });
+  });
+
+  it('C27: admitting a new below row on hide keeps the prior drag', () => {
+    const start: Start = { shown: { extra: true }, area: 353, record: record([[upper, 200], [detailAndExtra, 250]]) };
+    const events: Step[] = [
+      act({ type: 'engineEdit', edit: { kind: 'drop', panels: ['main', 'tab'], whole: true, target: { panelId: 'extra', position: 'center' } } }),
+      { declare: { shown: { detail: true, extra: true }, revision: 1 } },
+      act({ type: 'resizeRow', index: 0, px: 202 }),
+      { declare: { shown: { detail: true, extra: true, low: true }, revision: 2 } },
+    ];
+    expect(run(true, start, events).stored[0]).toEqual(['detail', 202]);
+    const result = run(true, start, [...events, act(hide('low'))]);
+    expect(rowsIn(result.state.layout).find(({ panels }) => panels.includes('detail'))?.px).toBe(202);
+    expect(result.drawn[0]).toBe(202);
+  });
+});
+
 describe.each([['without steps', false], ['with steps', true]] as const)('sequences of row heights, %s', (_, steps) => {
   const check = (start: Start, events: Step[], expected: Rows) => { expect(rows(run(steps, start, events))).toEqual(expected); };
 
@@ -96,14 +195,12 @@ describe.each([['without steps', false], ['with steps', true]] as const)('sequen
     const inFit = { version: 2, preset: 'base', layout: { mode: 'fit', root: split('column', [2, 3], upper, group('extra')) } };
     check({ shown: { extra: true }, record: inFit, area: null }, [act({ type: 'mode', mode: 'stack' }), { open: 'A', area: 900 }], { stored: [['main', 360], ['extra', 360]], drawn: [360, 360] });
   });
-  // The arriving member makes the row take the height the members share, which is that of the other row. #3647 owns that rule. With steps the
-  // whole layout holds the height of the row.
+  // The standing row keeps its height when the other row of the declaration supplied the remembered height.
   it('M: a member arriving in one of two rows of a shared declaration', () => {
     const pair = split('row', [1, 1], group('detail'), group('peer'));
-    const third = steps ? 840 : 300;
     check({ shown: { detail: true, peer: true }, record: record([[upper, 400], [pair, 840]], memory(840)), area: 900 },
       [act({ type: 'moveBelow', panelId: 'peer' }), act({ type: 'resizeRow', index: 2, px: 300 }), { declare: { shown: { detail: true, peer: true, third: true } } }],
-      { stored: [['main', 400], ['detail', third], ['peer', 300]], drawn: [400, third, 300] });
+      { stored: [['main', 400], ['detail', 840], ['peer', 300]], drawn: [400, 840, 300] });
   });
   it('A: a row without a preference gets the default height on any screen', () => {
     const events: Step[] = [{ declare: { shown: { low: true } } }];

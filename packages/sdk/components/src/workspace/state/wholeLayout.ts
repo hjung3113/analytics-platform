@@ -221,7 +221,7 @@ export const heldBy = (state: WorkspaceState): Held => ({ whole: wholeOf(state),
  * `whole` with the sizes and tab order of `view`, which has the same splits and groups. A row as tall as in `was` keeps its own height. A row that
  * was in the whole before the event (`held`), and whose rows on screen are all as they were, keeps its limit too.
  */
-function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec, held?: Held): Layout {
+function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent: Absence, spec: WorkspaceSpec, held?: Held, resized?: number): Layout {
   if (whole.mode === 'fit') {
     const root = view.mode === 'fit' ? fitNode(whole.root, view.root, absent) : whole.root;
     return root === whole.root ? whole : { mode: 'fit', root };
@@ -234,6 +234,7 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     if (!part) return row;
     // A row left with a column stands in `view` as the rows of that column.
     const split = part.type === 'branch' && part.dir === 'column' ? part : undefined;
+    const first = from;
     const own = viewRows.slice(from, from + (split?.children.length ?? 1));
     from += own.length;
     const parts = split?.sizes ?? [1];
@@ -241,7 +242,7 @@ function fitLayout(whole: Layout, view: Layout, was: Layout | undefined, absent:
     // The first height a row gets is its own, also when it was measured. As the rows of a column on screen it gets none.
     // A row that took in a panel nobody placed is as high as its parts on screen are together.
     const gained = held && split && panelOrder(row.node).some(id => !layoutRows(held.whole).some(({ node }) => locate(node, id)));
-    const unchanged = own.map(({ node, px }, at) => !gained && ((split || old) && wasRows.some(other => other.px === px && samePanels(other.node, node))
+    const unchanged = own.map(({ node, px }, at) => first + at !== resized && !gained && ((split || old) && wasRows.some(other => other.px === px && samePanels(other.node, node))
       || (old !== undefined && (px === itemAt(old, at).px || px === keepRowPx(itemAt(old, at).px ?? 0, node, spec)))));
     const kept = !unchanged.includes(false);
     // A row just made beside rows with a height has none yet. It counts as a new row, so the others keep theirs.
@@ -477,8 +478,17 @@ function widestPart(rest: Layout, ids: readonly string[], shown: Ids, after: boo
 }
 
 /** `rest` with `id` at the place it has in `seen`, which holds no other panel that `rest` lacks: in its tab group, or beside its neighbour. */
-function withPlaceOf(rest: Layout, seen: Layout, id: string): Layout {
+function withPlaceOf(rest: Layout, seen: Layout, id: string, separateRow: boolean): Layout {
   const unit: FreeGroup = { type: 'group', panels: [id], active: id };
+  if (separateRow && rest.mode === 'stack' && seen.mode === 'stack') {
+    const row = seen.rows.findIndex(({ node }) => samePanels(node, unit));
+    if (row >= 0) {
+      // A declared below panel arrived as its own row. Its neighbour may be only part of a row of the whole.
+      const above = seen.rows[row - 1];
+      const at = above ? locatePanel(rest, itemAt(panelOrder(above.node), 0))?.row ?? -1 : -1;
+      return insert(rest, unit, { rowAt: at + 1 }, half).layout;
+    }
+  }
   const root = seen.mode === 'fit' ? seen.root : fitFromStack(seen.rows);
   const { group = unit, path = [] } = locate(root, id) ?? {};
   const mates = group.panels.filter(other => other !== id);
@@ -497,17 +507,19 @@ function withPlaceOf(rest: Layout, seen: Layout, id: string): Layout {
 }
 
 /** `into` with the panels only `from` holds, each at the place it has there. */
-export function withPlacesOf(into: Layout, from: Layout): Layout {
+export function withPlacesOf(into: Layout, from: Layout, separateRow?: string): Layout {
   const there = new Set(layoutPanelOrder(into));
   const missing = layoutPanelOrder(from).filter(id => !there.has(id));
   return missing.reduce((rest, id, at) => {
     const seen = removePanels(from, new Set(missing.slice(at + 1))).layout;
-    return seen ? withPlaceOf(rest, seen, id) : rest;
+    return seen ? withPlaceOf(rest, seen, id, id === separateRow) : rest;
   }, into);
 }
 
+type RowEdit = { resized?: number; hidingBelow?: string };
+
 /** `whole` after its shown part became `view` from `was`, apart from the front tabs and the places a command gave. */
-export function carryView(whole: Layout, view: Layout, state: WorkspaceState, spec: WorkspaceSpec, was = view, held: Held = { whole, screen: was }): Layout {
+export function carryView(whole: Layout, view: Layout, state: WorkspaceState, spec: WorkspaceSpec, was = view, held: Held = { whole, screen: was }, edit: RowEdit = {}): Layout {
   const shown = new Set(layoutPanelOrder(view));
   const known = new Set(layoutPanelOrder(whole));
   const old = layoutPanelOrder(was);
@@ -517,8 +529,8 @@ export function carryView(whole: Layout, view: Layout, state: WorkspaceState, sp
   if (!unplaced && (old.length !== shown.size || old.some(id => !shown.has(id)))) return withFirstHeights(whole, view, absent);
   // When the screen became another arrangement altogether, the absent panels open where they stand in the old one, or else at their declared place.
   const fitting = (each: Layout) => sameSplits(project(each, shown, state, spec), view) ? each : undefined;
-  const next = fitting(unplaced ? withPlacesOf(whole, view) : whole) ?? fitting(withPlacesOf(view, whole));
-  return next ? fitLayout(next, view, was, absenceIn(next, shown, state, spec), spec, held) : view;
+  const next = fitting(unplaced ? withPlacesOf(whole, view, edit.hidingBelow) : whole) ?? fitting(withPlacesOf(view, whole));
+  return next ? fitLayout(next, view, was, absenceIn(next, shown, state, spec), spec, held, edit.resized) : view;
 }
 
 /** `state` with `whole`, which is stored only while it says more than the screen: other panels, another tab in front than the main result, or a height a minimum raised. */
@@ -537,7 +549,7 @@ export function withWhole(state: WorkspaceState, whole: Layout): WorkspaceState 
  * before the event, for one that changed the whole itself: only a row that is still the one of then can keep its limit.
  */
 export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: WorkspaceSpec,
-  placement?: Placement, settle = (state: WorkspaceState) => state, held = heldBy(before),
+  placement?: Placement, settle = (state: WorkspaceState) => state, held = heldBy(before), edit?: RowEdit,
 ): WorkspaceState {
   if (!spec.awayIds) return after;
   const whole = wholeOf(before);
@@ -554,13 +566,22 @@ export function carryWhole(before: WorkspaceState, after: WorkspaceState, spec: 
     next = placed.layout;
     const gone = absenceIn(next, shown, state, spec);
     const seen = without(next, gone);
-    if (sameSplits(seen, after.layout)) next = fitLayout(next, after.layout, undefined, gone, spec, held);
+    if (sameSplits(seen, after.layout)) {
+      // Only unchanged whole rows can use the old screen as evidence. A row that lost a track
+      // must be fitted to the new screen, even when one of its visible parts kept its height.
+      const was = before.layout.mode === 'stack' && next.mode === 'stack' ? {
+        ...before.layout,
+        rows: before.layout.rows.filter(({ node }) => layoutRows(whole).some(old =>
+          sharePanels(old.node, node) && layoutRows(next).some(row => samePanels(row.node, old.node)))),
+      } : undefined;
+      next = fitLayout(next, after.layout, was, gone, spec, held);
+    }
     else if (seen) {
       const layout = keepFronts(seen, after.layout);
       state = settle({ ...state, layout });
       if (state.layout !== layout) next = fitLayout(next, state.layout, layout, gone, spec, held);
     }
-  } else next = carryView(whole, after.layout, state, spec, before.layout, held);
+  } else next = carryView(whole, after.layout, state, spec, before.layout, held, edit);
   const fronted = carryFronts(next, whole, before.layout, state.layout, given ?? { ids: [] });
   return withWhole(withHeights(state, fronted, spec), fronted);
 }
