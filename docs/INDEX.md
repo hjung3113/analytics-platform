@@ -83,6 +83,7 @@
 | 16 | [design/analysis-board.md](design/analysis-board.md) |
 | 17 | [product/platform-requirements.md](product/platform-requirements.md) |
 | 18 | [design/user-analysis-menu-direction.md](design/user-analysis-menu-direction.md) |
+| 19 | [design/platform-functions-by-menu.md](design/platform-functions-by-menu.md) (Deferred) |
 
 ## 상태 표기
 
