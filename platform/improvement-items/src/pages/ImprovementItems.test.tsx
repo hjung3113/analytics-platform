@@ -995,7 +995,7 @@ describe('the failure notice of a save (#4784)', () => {
     expect(within(alert).getByText('Check the input or try again later.')).toBeTruthy();
   });
 
-  it('keeps the whole sentence where no title says the save failed: the reread after a conflict', async () => {
+  it('says the latest item could not be loaded when the reread after a conflict fails', async () => {
     // The page reads the item, and again after the conflict; the third read is the one the dialog asks for.
     const answers = [response(row), response(row)];
     mount({ detail: true, overrides: {
@@ -1006,7 +1006,7 @@ describe('the failure notice of a save (#4784)', () => {
     fireEvent.change(screen.getByLabelText('조치 · 필수'), { target: { value: 'repair' } });
     fireEvent.click(button('상태 변경 확인'));
     fireEvent.click(await screen.findByRole('button', { name: '최신 내용 확인' }));
-    expect(await within(screen.getByRole('dialog')).findByText('저장하지 못했습니다. 입력을 확인하거나 잠시 뒤 다시 시도하세요.')).toBeTruthy();
+    expect(await within(screen.getByRole('dialog')).findByText('다른 사람이 먼저 고쳤지만 최신 내용을 불러오지 못했습니다. 입력을 보관했습니다. 잠시 뒤 «최신 내용 확인»을 다시 누르세요.')).toBeTruthy();
   });
 
   it('moves focus from «분석 출처 제외» to the target key it opens, or to save when a target is there', async () => {

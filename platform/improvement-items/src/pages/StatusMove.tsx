@@ -16,7 +16,7 @@ export function MoveDialog({ item, move, compareLink, sourceRestricted = null, o
   const [action, setAction] = useState(item.action ?? ''), [actionDate, setDate] = useState(item.actionDate ?? ''), [effect, setEffect] = useState<Effect | ''>(''), [note, setNote] = useState(''), [reason, setReason] = useState('');
   const [base, setBase] = useState(item), [conflict, setConflict] = useState(false), [reviewing, setReviewing] = useState(false), [reviewed, setReviewed] = useState(false);
   const { failure, attempt, fail, clear } = useSaveFailure();
-  const unread = { title: c.moveTitle, body: c.failed };
+  const unread = { title: c.moveTitle, body: c.conflictUnread };
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<MoveFieldKey, string>>>({});
   const [focusTarget, setFocusTarget] = useState<{ id: string; token: number } | null>(null);
   const [saveComparison, setSaveComparison] = useState(!!compareLink);

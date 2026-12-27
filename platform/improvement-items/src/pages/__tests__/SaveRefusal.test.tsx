@@ -1072,6 +1072,33 @@ describe('failure notice colour is the same in both windows (#4889)', () => {
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '상태 변경 확인' }));
     expect(await toneOf(title)).toBe(tone);
   });
+  it.each(['error', 'thrown'] as const)('says that the latest item could not be read, not that a save failed, when the reload after a conflict ends in %s', async how => {
+    let reload = false;
+    const menuQuery = vi.fn(async (r: { endpoint: string }) => {
+      if (r.endpoint !== 'improvement.itemDetail') return ok({ rows: [], total: 0 });
+      if (!reload) return ok({ ...baseItem, status: 'open' });
+      if (how === 'thrown') throw new Error('synthetic');
+      return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'c' };
+    });
+    mountDetail({ ...baseItem, status: 'open' }, { menuQuery: menuQuery as unknown as PlatformAdapter['menuQuery'], menuAction: vi.fn(async () => answer('conflict')) });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    const dialog = await screen.findByRole('dialog');
+    const action = within(dialog).getByLabelText('조치 · 필수') as HTMLTextAreaElement;
+    fireEvent.change(action, { target: { value: 'my draft' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: '상태 변경 확인' }));
+    const again = await within(dialog).findByRole('button', { name: '최신 내용 확인' });
+    reload = true;
+    fireEvent.click(again);
+
+    await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toContain('최신 내용을 불러오지 못했습니다'));
+    const alert = within(dialog).getByRole('alert');
+    expect(alert.textContent).toContain('다른 사람이 먼저 고쳤');
+    expect(alert.textContent).not.toContain('저장하지 못했습니다');
+    expect(alert.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('amber');
+    expect(action.value).toBe('my draft');
+    expect((within(dialog).getByRole('button', { name: '최신 내용 확인' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(within(dialog).getByRole('button', { name: '상태 변경 확인' }).getAttribute('aria-disabled')).toBe('true');
+  });
   it('keeps a version conflict amber: nothing failed, the item changed first', async () => {
     mountDetail({ ...baseItem, status: 'open' }, { menuAction: vi.fn(async () => answer('conflict')) });
     fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
