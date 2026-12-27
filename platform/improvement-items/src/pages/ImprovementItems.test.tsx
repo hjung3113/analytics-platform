@@ -1106,14 +1106,18 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
   /** Stands in for the shell's question before a move that loses the draft. */
   function Leave() { const request = useLeaveRequest(); return request && <button type="button" onClick={request.confirm}>leave</button>; }
   /** Zero rows, then a create whose answer is lost and a drawer that is left. `commit` is the moment the server stores the item: the list answers `after` from then on. */
-  const loseTheAnswer = async (after: ApiResponse<unknown>, { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => void } = {}) => {
-    let stored = false;
-    const reads = vi.fn();
-    mount({ url: base + query, children: <><ImprovementItems /><Leave /></>, overrides: {
+  const loseTheAnswer = async (after: ApiResponse<unknown> | ((page: number, read: number) => ApiResponse<unknown> | Promise<ApiResponse<unknown>>), { query = '&view=all', commit = 'sent', leave = 'close', menuAction, beforeOpen }: { query?: string; commit?: 'sent' | 'later'; leave?: 'close' | 'back'; menuAction?: PlatformAdapter['menuAction']; beforeOpen?: () => void } = {}) => {
+    let stored = false, session = testSession(['platform:view', MANAGE_PERMISSION]);
+    const reads = vi.fn(), listeners = new Set<() => void>();
+    mount({ url: base + query, children: <main tabIndex={-1}><ImprovementItems /><Leave /></main>, overrides: {
+      session: () => session,
+      subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       menuQuery: async request => {
         if (request.endpoint !== 'improvement.items') return response({ supported: false, items: [], page: 0, hasMore: false });
-        reads();
-        return stored ? after : response({ rows: [], total: 0 });
+        const page = (request.params as { page: number }).page;
+        reads(page);
+        if (!stored) return response({ rows: [], total: 0 });
+        return typeof after === 'function' ? after(page, reads.mock.calls.length) : after;
       },
       menuAction: menuAction ?? (async () => { stored = commit === 'sent'; throw new Error('connection lost'); }),
     } });
@@ -1137,7 +1141,9 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
       fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
     }
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    return { reads, store: () => { stored = true; } };
+    /** Takes the create button away, as a folded header does too. */
+    const revoke = () => act(() => { session = testSession(['platform:view']); listeners.forEach(listener => listener()); });
+    return { reads, store: () => { stored = true; }, revoke };
   };
   const drawRows = () => vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
 
@@ -1169,18 +1175,66 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     expect(await screen.findByText(LEFT)).toBeTruthy();
   });
 
-  it('while the notice shows, going back to a page asks the server again, and every check is a new read', async () => {
-    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+  it('while the notice shows, going back to a page asks the server again, every check is a new read, and each answer is drawn', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000), height = drawRows();
     try {
-      const { reads } = await loseTheAnswer(response({ rows: Array.from({ length: 25 }, (_, i) => ({ ...row, id: `13280000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`, itemNo: 100 + i })), total: 30 }));
+      const { reads } = await loseTheAnswer((page, read) => response({ rows: Array.from({ length: page ? 5 : 25 }, (_, i) => ({ ...row, id: `13280000-0000-4000-8000-000000000${page}${String(i).padStart(2, '0')}`, itemNo: 100 + i, problem: `page ${page} read ${read} row ${i}` })), total: 30 }));
+      await screen.findByText(LEFT);
+      await screen.findByText('page 0 read 3 row 0');
+      const step = async (press: () => void, page: number) => {
+        const read = reads.mock.calls.length + 1;
+        press();
+        await screen.findByText(`page ${page} read ${read} row 0`);
+        expect(screen.queryByText(new RegExp(`read ${read - 1} `))).toBeNull();
+        expect(reads).toHaveBeenCalledTimes(read);
+        expect(reads).toHaveBeenLastCalledWith(page);
+      };
+      await step(() => fireEvent.click(screen.getByRole('button', { name: '다음' })), 1);
+      await step(() => fireEvent.click(screen.getByRole('button', { name: '이전' })), 0);
+      await step(lookUnderAll, 0);
+      await step(lookUnderAll, 0);
+    } finally { height.mockRestore(); now.mockRestore(); }
+  });
+
+  const closeNotice = () => {
+    const close = within(screen.getByText(LEFT).closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: '닫기' });
+    close.focus();
+    fireEvent.click(close);
+    expect(screen.queryByText(LEFT)).toBeNull();
+  };
+
+  it('closing the notice reads nothing, and a check on its way still lands', async () => {
+    const height = drawRows();
+    try {
+      let finish!: (value: ApiResponse<unknown>) => void;
+      const { reads } = await loseTheAnswer((_page, read) => read < 4 ? response({ rows: [], total: 0 }) : new Promise(resolve => { finish = resolve; }));
       await screen.findByText(LEFT);
       await waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
-      const step = async (press: () => void) => { const before = reads.mock.calls.length; press(); await waitFor(() => expect(reads.mock.calls.length).toBe(before + 1)); await screen.findByText(/^30건/); };
-      await step(() => fireEvent.click(screen.getByRole('button', { name: '다음' })));
-      await step(() => fireEvent.click(screen.getByRole('button', { name: '이전' })));
-      await step(lookUnderAll);
-      await step(lookUnderAll);
-    } finally { now.mockRestore(); }
+      lookUnderAll();
+      await waitFor(() => expect(reads).toHaveBeenCalledTimes(4));
+      closeNotice();
+      await act(async () => { finish(response({ rows: [row], total: 1 })); });
+      expect(await screen.findByText('test problem')).toBeTruthy();
+      expect(reads).toHaveBeenCalledTimes(4);
+    } finally { height.mockRestore(); }
+  });
+
+  it('without a create button to go to, closing the notice keeps the focus on the screen', async () => {
+    const { revoke } = await loseTheAnswer(response({ rows: [], total: 0 }));
+    await screen.findByText(LEFT);
+    revoke();
+    expect(screen.queryByRole('button', { name: '개선 아이템 남기기' })).toBeNull();
+    closeNotice();
+    expect(document.activeElement === screen.getByRole('main')).toBe(true);
+  });
+
+  it('a drawer that goes away together with the create button leaves the focus on the screen', async () => {
+    const { revoke } = await loseTheAnswer(response({ rows: [], total: 0 }));
+    fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
+    (await screen.findByLabelText('문제 · 필수')).focus();
+    revoke();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement === screen.getByRole('main')).toBe(true));
   });
 
   it('leaving the drawer keeps a Quest ID typed but not applied', async () => {
@@ -1194,10 +1248,7 @@ describe('the zero-row list follows its writes and keeps the focus (#4784)', () 
     await screen.findByText(LEFT);
     lookUnderAll();
     lookUnderAll();
-    const close = within(screen.getByText(LEFT).closest<HTMLElement>('[role="alert"]')!).getByRole('button', { name: '닫기' });
-    close.focus();
-    fireEvent.click(close);
-    expect(screen.queryByText(LEFT)).toBeNull();
+    closeNotice();
     expect(document.activeElement?.textContent).toBe('개선 아이템 남기기');
   });
 

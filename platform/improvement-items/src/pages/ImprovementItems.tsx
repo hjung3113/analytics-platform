@@ -3,7 +3,7 @@ import { useI18n, PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { encodeFilterParam, personFallbackLabel, type ColumnFilterSpec, type Pair } from '@ap/contracts';
-import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField, type TableUrlState } from '@ap/components';
+import { ManagementLayout, PageKeyWarning, PlatformDataTable, PlatformPage, TableUrlWarning, focusPageFallback, useTableUrlState, type PlatformColumn, type TableFilterField, type TableUrlState } from '@ap/components';
 import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { MANAGE_PERMISSION, SORT_IDS, filterSpecs, itemsEndpoint, type ItemRow, type Origin } from '../endpoints';
 import { filtersForView, formatTarget, type View } from '../model';
@@ -12,7 +12,7 @@ import { CreateDrawer } from './CreateDrawer';
 import { ItemStatus } from './parts';
 import { QuestReference } from './QuestReference';
 import { SaveFailureNotice } from './save-failure';
-function ItemTable({ q, view, check, onClear, onCreate }: { q: string; view: View; /** A new value reads the same page again. */ check: string; onClear: () => void; /** Absent without the create permission. */ onCreate: (() => void) | undefined }) {
+function ItemTable({ q, view, check, onClear, onCreate }: { q: string; view: View; /** A new value reads the same page again. */ check: number; onClear: () => void; /** Absent without the create permission. */ onCreate: (() => void) | undefined }) {
   const { tx } = useI18n();
   const c = useCopy(), { setPage, linkTo, registry, canOpen } = usePlatform();
   const origins = useMemo(() => registry.menus.filter(menu => canOpen(menu.id)).map(menu => ({ value: menu.id, label: tx(menu.label) })), [registry, canOpen, tx]);
@@ -120,7 +120,9 @@ export default function ImprovementItems() {
   const openCreate = () => setPage({ focus: 'new' });
   // The drawer is a controlled sheet with no Radix trigger, so every way out of it, the browser Back too, returns focus here (UX1).
   // An effect does it after the commit, so the unmounting sheet/dialog focus scopes cannot steal it back.
-  const createButton = useRef<HTMLButtonElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null), tabRow = useRef<HTMLDivElement>(null);
+  // A narrow header folds the button into its `⋯` and a lost permission removes it; then the focus stays on this screen.
+  const focusCreate = () => { if (createButton.current) createButton.current.focus(); else focusPageFallback(tabRow.current); };
   const closeCreate = () => setPage({ focus: null, origin: null, originPage: null });
   const source = pageParam('origin');
   let validSource = false;
@@ -130,14 +132,17 @@ export default function ImprovementItems() {
   const sourcePage: Pair[] | null = separatePage === null ? [] : parseOriginPage(separatePage);
   const origin: Origin | null = source && validSource && sourcePage ? snapshotOrigin(registry.menuById(source), global, sourcePage) : null;
   const drawerOpen = creating && canWrite && (!source || (validSource && sourcePage !== null));
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (wasOpen.current && !drawerOpen) createButton.current?.focus();
-    wasOpen.current = drawerOpen;
-  }, [drawerOpen]);
   // The server may store the item after every read this page made by itself. So once the drawer is gone the list says the save is not confirmed and lets the person read again (#4784).
   // A changed `refreshOn` set reads the page again and keeps no answers, so the server judges the permission on every read; a `cacheKey` would keep pages.
   const [unconfirmed, setUnconfirmed] = useState(false), [checks, setChecks] = useState(0);
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !drawerOpen) {
+      focusCreate();
+      if (unconfirmed) setChecks(n => n + 1);
+    }
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen, unconfirmed]);
   const saveUnconfirmed = unconfirmed && !drawerOpen;
   const lookUnderAll = () => { setChecks(n => n + 1); clear(); };
   return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={openCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
@@ -145,11 +150,11 @@ export default function ImprovementItems() {
     {!validView && <PageKeyWarning sentences={[c.unsupportedView]} onRecover={clear} />}
     {creating && source && (!validSource || !sourcePage) && <PageKeyWarning sentences={[c.invalidOrigin]} onRecover={() => setPage({ origin: null, originPage: null })} />}
     {drawerOpen && <CreateDrawer origin={origin} onClose={closeCreate} onUnconfirmed={setUnconfirmed} />}
-    {saveUnconfirmed && <div className="mb-2"><SaveFailureNotice tone="amber" title={c.leftUnconfirmed}><p>{c.leftUnconfirmedBody}</p><div className="mt-2 flex gap-2"><Button type="button" variant="secondary" size="sm" onClick={lookUnderAll}>{c.lookUnderAll}</Button><Button type="button" variant="ghost" size="sm" onClick={event => { if (event.currentTarget === document.activeElement) createButton.current?.focus(); setUnconfirmed(false); }}>{c.cancel}</Button></div></SaveFailureNotice></div>}
+    {saveUnconfirmed && <div className="mb-2"><SaveFailureNotice tone="amber" title={c.leftUnconfirmed}><p>{c.leftUnconfirmedBody}</p><div className="mt-2 flex gap-2"><Button type="button" variant="secondary" size="sm" onClick={lookUnderAll}>{c.lookUnderAll}</Button><Button type="button" variant="ghost" size="sm" onClick={event => { if (event.currentTarget === document.activeElement) focusCreate(); setUnconfirmed(false); }}>{c.cancel}</Button></div></SaveFailureNotice></div>}
     <Tabs value={validView ? view : 'all'} onValueChange={value => chooseView(value as View)}>
       {/* The «mine» preset explanation is static (the active conditions stay visible on the table's filter line), so it sits behind ⓘ at the tab row end (#2306). */}
-      <div className="flex items-center gap-1"><TabsList><TabsTrigger value="mine">{c.mine}</TabsTrigger><TabsTrigger value="all">{c.all}</TabsTrigger><TabsTrigger value="unlinked">{c.unlinked}</TabsTrigger></TabsList>{view === 'mine' && <InfoTip label={c.mineHintLabel}>{c.mineHint}</InfoTip>}</div>
-      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable check={`${checks}:${saveUnconfirmed}`} q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
+      <div ref={tabRow} className="flex items-center gap-1"><TabsList><TabsTrigger value="mine">{c.mine}</TabsTrigger><TabsTrigger value="all">{c.all}</TabsTrigger><TabsTrigger value="unlinked">{c.unlinked}</TabsTrigger></TabsList>{view === 'mine' && <InfoTip label={c.mineHintLabel}>{c.mineHint}</InfoTip>}</div>
+      <TabsContent value={validView ? view : 'all'}>{!needsPreset && <ManagementLayout table={<ItemTable check={checks} q={q} view={validView ? (view as View) : 'all'} onClear={clear} onCreate={canWrite ? openCreate : undefined} />} />}</TabsContent>
     </Tabs>
   </PlatformPage>;
 }
