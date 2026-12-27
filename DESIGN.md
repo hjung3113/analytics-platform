@@ -68,7 +68,7 @@ shell structure and behavior remain owned by the platform UI contract.
 | `accent-neutral` / `accent-neutral-soft` | 미평가·보조 상태의 dot 및 배경 |
 | `scrim-modal` / `scrim-palette` | 대화상자·서랍 / Command Palette 뒤를 덮는 면. 투명도까지 든 색이라 `/80` 같은 투명도를 붙이지 않는다 |
 | `border-control` | 입력·select·checkbox 등 식별에 필요한 interactive 경계 |
-| `surface-pane-floor` / `border-pane` | 한 탭에 화면을 둘 이상 놓을 때의 바닥 / 화면 카드의 테두리와 카드 사이 손잡이([규칙](packages/sdk/shell/DESIGN.md#shell-visual-rules)) |
+| `surface-pane-floor` / `border-pane` | 한 탭에 화면을 둘 이상 놓을 때의 바닥 / 화면 카드의 테두리([규칙](packages/sdk/shell/DESIGN.md#shell-visual-rules)) |
 | `surface-sunken` | 표 열 머리·검색 배경·progress track·recessed 보조 영역 |
 | `cat-purple` / `cat-teal` / `cat-amber` | 범주 tag·series 구분; 성공·실패 판정이나 CTA에 쓰지 않음 |
 
@@ -129,9 +129,9 @@ shell structure and behavior remain owned by the platform UI contract.
 | 공유 `text-text-warning-label` | card/warn-soft/canvas/sunken/hover/selected | 작은 경고 의미 글자 |
 | 공유 `text-text-danger-label` | card/danger-soft/canvas/sunken/hover/selected | 작은 오류 의미 글자 |
 | `text-secondary` (neutral label) | sunken/neutral-soft | 중립 배지·필수 미평가 설명 |
-| `border-control` | card/canvas/sunken/hover/selected/sidebar | interactive control 식별 경계로 모두 ≥3:1; text-muted와 독립된 중립 색 |
+| `border-control` | card/canvas/sunken/hover/selected/sidebar/pane-floor | interactive control 식별 경계로 모두 ≥3:1; text-muted와 독립된 중립 색 |
 | `border-subtle` | 구조 divider·card·행 구분 | 입력/checkbox의 유일한 식별 경계로 사용 금지 |
-| `border-pane` | 화면 카드의 테두리와 손잡이 | 바닥·카드와 3:1이 되지 않는다. 입력 경계나 상태 표시에 쓰지 않는다 |
+| `border-pane` | 화면 카드의 테두리 | 바닥·카드와 3:1이 되지 않는다. 입력 경계, 손잡이나 상태 표시에 쓰지 않는다 |
 | 공유 `focus-ring` / 플랫폼 `accent-primary` | sidebar/hover/selected | opaque focus/current 막대; 색 외 형태 단서 동반 |
 
 [#193/#194/#210 대비 측정](docs/design/design-system-history.md#allowed-foregroundsurface-pairs)
