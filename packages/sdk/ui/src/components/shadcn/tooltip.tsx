@@ -166,7 +166,7 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
           onPointerLeave: closePointer,
           onPointerDown: closePointer,
         })}>{trigger}</TooltipTrigger>
-      <TooltipContent portal onEscapeKeyDown={event => {
+      <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);
         setOpen(null);
       }}>{content}</TooltipContent>
@@ -178,7 +178,7 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
     {tooltip(<PopperPrimitive.Anchor asChild>{control}</PopperPrimitive.Anchor>)}
     {pointerOpen && visible && createPortal(
       // The control already has this name and reason, so assistive technology does not read them twice.
-      <PopperPrimitive.Content aria-hidden data-pointer-tooltip="" side="top" sideOffset={4} collisionPadding={8} className={cn(TOOLTIP_SURFACE, 'pointer-events-none')}>{content}</PopperPrimitive.Content>,
+      <PopperPrimitive.Content aria-hidden data-pointer-tooltip="" side="top" sideOffset={4} collisionPadding={8} className={cn(TOOLTIP_SURFACE, 'max-w-(--radix-popper-available-width) wrap-anywhere pointer-events-none')}>{content}</PopperPrimitive.Content>,
       document.body,
     )}
   </PopperPrimitive.Root>;

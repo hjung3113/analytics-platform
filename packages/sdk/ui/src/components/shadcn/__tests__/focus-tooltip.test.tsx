@@ -165,6 +165,14 @@ describe('hover="instant", shortcut and disabledReason (#4922)', () => {
     expect(hoverName()).toBeNull();
   });
 
+  it('wraps a long name inside the window, on focus and on pointer (#4748)', async () => {
+    render(<FocusTooltip label="긴 이름" hover="instant"><button type="button">열기</button></FocusTooltip>);
+    fireEvent.pointerEnter(screen.getByRole('button'), { pointerType: 'mouse' });
+    expect(document.querySelector('[data-pointer-tooltip]')).toHaveClass('max-w-(--radix-popper-available-width)', 'wrap-anywhere');
+    await userEvent.tab();
+    expect(document.querySelector('[data-pointer-tooltip]')).toBeNull();
+    expect(document.querySelector('[data-radix-popper-content-wrapper] > [data-state]')).toHaveClass('max-w-(--radix-tooltip-content-available-width)', 'wrap-anywhere');
+  });
   it('leaves the first Escape to the popover that has keyboard focus, and closes with it (#3753, #3800)', async () => {
     const user = userEvent.setup();
     render(<>
