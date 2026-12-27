@@ -389,8 +389,8 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
   }) as [Side, Side];
   /** By scope, the stored heights that differ between the two histories, each because it comes from the screen. */
   const free: Record<string, Differing[]> = {};
-  /** By scope, panels whose automatic row was frozen in one history only, so their `preferredSeen` differs by law 5 precedence. */
-  const frozenAuto: Record<string, Set<string>> = {};
+  /** By scope and panel, the exact `[mine, theirs]` preference pair answered when an automatic row froze in one history only (law 5). */
+  const frozenAuto: Record<string, Map<string, readonly [number | undefined, number | undefined]>> = {};
   /** The rows whose number this event worked out from the screen. */
   let spent: string[][] = [];
   /** The scopes where only one history follows the default arrangement, so that only the arrangement on screen is comparable. */
@@ -405,8 +405,18 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       if (isAutomatic(mine, d) !== isAutomatic(theirs, d)) {
         const unsized = sides.flatMap(({ s }) => isAutomatic(s, d) ? unsizedIn(s) : []);
         end('automatic rows frozen', unsized);
-        const set = frozenAuto[scope] ?? (frozenAuto[scope] = new Set());
-        for (const { panels } of unsized) for (const id of panels) set.add(id);
+        const map = frozenAuto[scope] ?? (frozenAuto[scope] = new Map());
+        for (const { panels } of unsized) for (const id of panels) {
+          const pair = [mine.state.preferredSeen?.[id], theirs.state.preferredSeen?.[id]] as const;
+          if (pair[0] !== pair[1]) map.set(id, pair);
+        }
+      }
+      const ignored = frozenAuto[scope];
+      if (ignored) {
+        for (const [id, [left, right]] of ignored) {
+          const [a, b] = [mine.state.preferredSeen?.[id], theirs.state.preferredSeen?.[id]];
+          if (a === b || a !== left || b !== right) ignored.delete(id);
+        }
       }
       // An opening reads what was saved, which can still differ where the two screens had become the same.
       const [saved, other] = [mine, theirs].map(({ records }) => JSON.parse(records[scope] ?? '{"layout":{"mode":"stack","rows":[]}}') as WorkspaceState) as [WorkspaceState, WorkspaceState];
@@ -418,7 +428,6 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
       const undone = !mine.state.hiddenLayout !== !theirs.state.hiddenLayout && from.some(({ holder }) => holder === 'undo');
       const unexplained = rows.filter(cell => !now.includes(cell) && !(undone && cell.holder === 'undo') && ![...from, ...now].some(source => comesFrom(cell, source, cell.holder === 'whole' && rowsOf(mine).filter(row => meets(row, cell)).length > 1)));
       expect(unexplained, `law 1, ${label}: stored on ${sides[0].area}, and on ${sides[1].area}`).toEqual([]);
-      const ignored = frozenAuto[scope];
       const filteredSeen = (prefs: WorkspaceState['preferredSeen']) => Object.fromEntries(Object.entries(prefs ?? {}).filter(([id]) => !ignored?.has(id)));
       const seen = ({ state }: Session) => ({ mode: state.layout.mode, rows: rowsOf({ ...mine, state }).map(({ panels }) => panels), ...(parted.has(scope) ? {} : { seen: filteredSeen(state.preferredSeen) }) });
       expect(seen(theirs), `law 1, ${label}: the arrangement and the recorded preferences`).toEqual(seen(mine));
@@ -569,6 +578,19 @@ function run(start: Start, d0: Declared, bases: [Area, Area], drawnEvents: reado
     compare(label, e.on === 'open');
   });
 }
+
+it('C13: resumes comparing preferredSeen once a later common declaration is answered after automatic-row freeze', () => {
+  const s0: Start = { rows: 'none', main: 300, lower: 300, memory: null, seen: {}, hidden: false };
+  const d0: Declared = { steps: false, shown: { third: true }, prefs: { third: 300 }, minimum: 200, revision: 0 };
+  // Side 0 opens measured (600), side 1 opens unmeasured (null): dragging freezes automatic rows in side 0 only, then both freeze and answer 900.
+  run(s0, d0, [600, null], [
+    { on: 'act', acts: [{ do: 'resize', row: 0, px: 280 }] },
+    { on: 'area', areas: [600, 400] },
+    { on: 'act', acts: [{ do: 'resize', row: 0, px: 290 }] },
+    { on: 'declare', shown: {}, prefs: { third: 900 }, revise: false },
+    { on: 'act', acts: [{ do: 'mode', mode: 'fit' }] },
+  ]);
+});
 
 describe.each([['without steps', false], ['with steps', true]])('row heights %s', (name, steps) => {
   it.each(seeds)('hold their laws in every history of the visible height (seed %i)', seed => {
