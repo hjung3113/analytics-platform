@@ -2260,6 +2260,70 @@ describe('VOC conversation refusal and detail withdrawal (#4845)', () => {
     },
   );
 
+  it('G2: pages re-read with the same content while detail is in flight are not reset', async () => {
+    const publicUpdate = entry(uid(130), 'public_update', '공개 안내 항목', '2026-07-22T03:00:00.000Z');
+    const reply = entry(uid(131), 'reporter_reply', '다시 읽은 답변 항목', '2026-07-22T02:00:00.000Z');
+    const olderReply = entry(uid(132), 'reporter_reply', '이전 페이지 항목', '2026-07-22T01:00:00.000Z');
+    detailAnswer = () =>
+      json({
+        ...detailEnvelope(VOC_1, '첫 번째 VOC', [publicUpdate, reply]),
+        conversation_page: { has_more: true },
+      });
+    conversationAnswer = (path) =>
+      path.includes('cursor=c2')
+        ? json({ items: [olderReply], page: { has_more: false } })
+        : json({ items: [publicUpdate, reply], page: { has_more: true, cursor: 'c2' } });
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await screen.findByText('다시 읽은 답변 항목');
+    fireEvent.click(await screen.findByRole('button', { name: '이전 항목 더보기' }));
+    await screen.findByText('이전 페이지 항목');
+
+    const detailGate = deferred<Response>();
+    detailAnswer = (_p, init) => abortableResponse(detailGate, init?.signal);
+    void client.refetchQueries({ queryKey: ['voc', VOC_1], exact: true });
+    await waitFor(() => expect(detailRequests).toBe(2));
+
+    // Both pages answer again with the same content, after the detail was asked
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, undefined], exact: true });
+    });
+    const convBefore = conversationRequests;
+    await act(async () => {
+      detailGate.resolve(json(detailEnvelope(VOC_1, '첫 번째 VOC (이전 시점)', [publicUpdate])));
+      await Promise.resolve();
+    });
+
+    await waitFor(() =>
+      expect(detailPane().getByRole('heading', { name: '첫 번째 VOC (이전 시점)' })).toBeInTheDocument(),
+    );
+    expect(screen.getByText('다시 읽은 답변 항목')).toBeInTheDocument();
+    expect(screen.getByText('이전 페이지 항목')).toBeInTheDocument();
+    expect(conversationRequests).toBe(convBefore);
+  });
+
+  it('G5: a block the reader opened stays open when the conversation is re-read with the same content', async () => {
+    const collapsedEntry = entryWithDoc(uid(133), 'internal_comment', detailsDoc('접힌 요약', '펼친 내용'));
+    detailAnswer = () => json(detailEnvelope(VOC_1, '첫 번째 VOC', [collapsedEntry]));
+    conversationAnswer = (path) =>
+      json({ items: path.includes('kind=internal_comment') ? [collapsedEntry] : [], page: { has_more: false } });
+
+    mount(<ListsAndOperatorDetail vocId={VOC_1} />);
+    await waitFor(() => expect(detailPane().getByRole('heading', { name: '첫 번째 VOC' })).toBeInTheDocument());
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '내부' }));
+    fireEvent.click(screen.getByRole('tab', { name: '내부' }));
+    const summary = await screen.findByText('접힌 요약');
+    await waitFor(() => expect(client.getQueryData(['voc-conversation', VOC_1, 'internal_comment'])).toBeDefined());
+    fireEvent.click(summary);
+    expect(summary.closest('details')?.open).toBe(true);
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['voc-conversation', VOC_1, 'internal_comment'], exact: true });
+    });
+    expect(summary.isConnected).toBe(true);
+    expect(summary.closest('details')?.open).toBe(true);
+  });
+
   it('G3: a next page loaded while detail is in flight still lets the older first page trigger reset on a narrower detail', async () => {
     const publicUpdate = entry(uid(114), 'public_update', '공개 안내 항목', '2026-07-22T03:00:00.000Z');
     const otherReply = entry(uid(115), 'reporter_reply', '축소될 답변 항목', '2026-07-22T02:00:00.000Z');

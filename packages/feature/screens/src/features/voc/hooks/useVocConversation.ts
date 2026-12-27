@@ -50,6 +50,9 @@ export function useVocConversation(
       lastPage.page.has_more ? lastPage.page.cursor : undefined,
     enabled: () => Boolean(vocId) && !isVocRecordDeciding(client, normalizedId),
     staleTime: 10_000,
+    // Each read gives its pages a new identity, also when the content is the same: `resetNarrowedVocConversations` tells by it which
+    // pages were read before the detail was asked.
+    structuralSharing: false,
   });
 
   return useMemo(
