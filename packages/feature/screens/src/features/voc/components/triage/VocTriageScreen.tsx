@@ -273,6 +273,9 @@ export function VocTriageScreen({
   const {
     liveQueue,
     postponedOverrides,
+    knownVersions,
+    getKnownVersion,
+    handleWriteVersion,
     selectedVoc,
     serverReviewPostponedAt,
     deepLinkTargetMissing,
@@ -308,6 +311,7 @@ export function VocTriageScreen({
   const [shown, setShown] = useState<{
     id: string;
     voc: VocListItem | null;
+    serverReviewPostponedAt: string | null;
     selectedId: string | null;
     context: string;
   } | null>(null);
@@ -338,15 +342,27 @@ export function VocTriageScreen({
     : keepsShownSummary || keepsSelectedSummary
       ? null
       : selectedVoc;
+  const nextShownServerReviewPostponedAt = waitingForDetail
+    ? shown.serverReviewPostponedAt
+    : keepsShownSummary || keepsSelectedSummary
+      ? null
+      : serverReviewPostponedAt;
   if (
     shownId !== (shown?.id ?? null) ||
     nextShownVoc !== (shown?.voc ?? null) ||
+    nextShownServerReviewPostponedAt !== (shown?.serverReviewPostponedAt ?? null) ||
     (shown !== null && (shown.selectedId !== selectedId || shown.context !== shownContext))
   ) {
     setShown(
       shownId === null
         ? null
-        : { id: shownId, voc: nextShownVoc, selectedId, context: shownContext },
+        : {
+            id: shownId,
+            voc: nextShownVoc,
+            serverReviewPostponedAt: nextShownServerReviewPostponedAt,
+            selectedId,
+            context: shownContext,
+          },
     );
   }
   const shownDetailQuery = useVocDetail(
@@ -674,13 +690,12 @@ export function VocTriageScreen({
                       voc={panelVoc}
                       {...(panelDrafts !== undefined ? { panelDrafts } : {})}
                       {...(postponedOverrides.has(panelVoc.id)
-                        ? { postponedOverride: postponedOverrides.get(panelVoc.id) ?? null }
+                        ? { postponedMark: postponedOverrides.get(panelVoc.id) }
                         : {})}
-                      serverReviewPostponedAt={
-                        panelVoc.id === selectedVoc?.id
-                          ? serverReviewPostponedAt
-                          : (panelVoc.review_postponed_at ?? null)
-                      }
+                      serverReviewPostponedAt={nextShownServerReviewPostponedAt}
+                      knownVersions={knownVersions}
+                      getKnownVersion={getKnownVersion}
+                      onWriteVersion={handleWriteVersion}
                       onAct={handleAct}
                       onConfirmSuccess={handleConfirmSuccess}
                       onUndoConfirm={handleUndoConfirm}

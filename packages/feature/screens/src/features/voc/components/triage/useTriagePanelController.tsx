@@ -2,7 +2,7 @@ import { fetchVocOwnerCandidates } from '../../../../lib/api/voc-owner-candidate
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
 import { type VocDetailResult, useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { useHostNotice } from '../../../../lib/host/host-seam';
-import { isOlderUpdatedAt } from '../../../../lib/updated-at';
+import { isAtOrAfterUpdatedAt, isOlderUpdatedAt } from '../../../../lib/updated-at';
 import type { FindingSeverity, VocDetailEnvelope, VocListItem } from '@ap/feature-shared';
 import type { PickerOption } from '../../../../ui/index';
 import { useQuery } from '@tanstack/react-query';
@@ -12,7 +12,11 @@ import {
   type TriagePanelDrafts,
   useTriagePanelState,
 } from '../../hooks/useTriagePanelState';
-import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
+import type {
+  PostponedMark,
+  TriageQueueOutcome,
+  WriteVersionSource,
+} from '../../hooks/useTriageQueue';
 import type { CallToken } from '../../hooks/useUndoableMutation';
 import type { TriageInput } from '../../lib/triage-types';
 import type { OwnerCandidate } from './OwnerPicker';
@@ -34,8 +38,11 @@ function isNewerDetailBase(
 export function useTriagePanelController({
   voc,
   panelDrafts,
-  postponedOverride,
-  serverReviewPostponedAt = null,
+  postponedMark,
+  serverReviewPostponedAt,
+  knownVersions,
+  getKnownVersion,
+  onWriteVersion,
   onAct,
   onOptimisticRemove,
   onOptimisticPostpone,
@@ -49,8 +56,15 @@ export function useTriagePanelController({
 }: {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
-  postponedOverride?: string | null | undefined;
+  postponedMark?: PostponedMark | undefined;
   serverReviewPostponedAt?: string | null;
+  knownVersions?: ReadonlyMap<string, string>;
+  getKnownVersion?: (vocId: string) => string | undefined;
+  onWriteVersion?: (
+    input: TriageInput,
+    updatedAt: string | undefined,
+    source: WriteVersionSource,
+  ) => void;
   onAct?: (
     kind: 'confirm' | 'finding' | 'skip',
     context?: {
@@ -69,18 +83,25 @@ export function useTriagePanelController({
   onMutationFailure?: (vocId: string) => void;
   onQueueOutcome?: (input: TriageInput, outcome: TriageQueueOutcome) => void;
   onOptimisticRollback?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
+  onOptimisticRestore?: (vocId: string, input?: TriageInput, markVersion?: string) => void;
 }) {
   const { notify, dismiss } = useHostNotice();
   const vocDetailQuery = useVocDetail(voc.id);
   const detail = vocDetailQuery.data;
   const useDetailAsBase = isNewerDetailBase(voc, detail);
   const base: VocListItem = useDetailAsBase ? detail : voc;
-  const baseServerReviewPostponedAt = useDetailAsBase
+  const resolvedServerReviewPostponedAt = useDetailAsBase
     ? detail.review_postponed_at
     : serverReviewPostponedAt;
-  const effectiveReviewPostponedAt =
-    postponedOverride !== undefined ? postponedOverride : base.review_postponed_at;
+  const markApplies =
+    postponedMark !== undefined &&
+    (postponedMark.version === undefined ||
+      !isAtOrAfterUpdatedAt(base.updated_at, postponedMark.version));
+  const effectiveReviewPostponedAt = markApplies
+    ? postponedMark.value
+    : resolvedServerReviewPostponedAt !== undefined
+      ? resolvedServerReviewPostponedAt
+      : base.review_postponed_at;
   const { panelState, baseline, dispatch, take, restore, discard, dirty } = useTriagePanelState(
     base,
     panelDrafts,
@@ -169,7 +190,10 @@ export function useTriagePanelController({
   const { panelLocked, isSubmitting, awaitingRefresh, isAwaitingRefresh, commit, undoLast } =
     useTriageCommand({
     voc: base,
-    serverReviewPostponedAt: baseServerReviewPostponedAt,
+    serverReviewPostponedAt: resolvedServerReviewPostponedAt ?? null,
+    ...(knownVersions !== undefined ? { knownVersions } : {}),
+    ...(getKnownVersion !== undefined ? { getKnownVersion } : {}),
+    ...(onWriteVersion !== undefined ? { onWriteVersion } : {}),
     onConfirmSuccess: handleConfirmSuccess,
     onProcessed,
     onOptimisticRestore,

@@ -1060,6 +1060,9 @@ describe('분류 flow — integration (C6.3)', () => {
         ).toBeInTheDocument();
       }
       clickAnySeverityChip();
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /분류 확정/i })).toBeEnabled(),
+      );
       await act(async () => fireEvent.click(screen.getByRole('button', { name: /분류 확정/i })));
       const forwardCount = serverTimestamp === null ? 2 : 1;
       await waitFor(() => expect(patches).toHaveLength(forwardCount));

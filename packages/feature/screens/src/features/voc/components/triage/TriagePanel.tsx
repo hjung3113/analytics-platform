@@ -46,7 +46,11 @@ import {
 } from '../../../../lib/copy/voc-views';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
-import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
+import type {
+  PostponedMark,
+  TriageQueueOutcome,
+  WriteVersionSource,
+} from '../../hooks/useTriageQueue';
 import type { TriageInput } from '../../lib/triage-types';
 import { VocHeaderActions } from '../detail/DetailHeader';
 import { ClusterSectionReadOnly } from './ClusterSectionReadOnly';
@@ -61,8 +65,15 @@ import { useTriagePanelController } from './useTriagePanelController';
 export interface TriagePanelProps {
   voc: VocListItem;
   panelDrafts?: TriagePanelDrafts;
-  postponedOverride?: string | null | undefined;
+  postponedMark?: PostponedMark | undefined;
   serverReviewPostponedAt?: string | null;
+  knownVersions?: ReadonlyMap<string, string>;
+  getKnownVersion?: (vocId: string) => string | undefined;
+  onWriteVersion?: (
+    input: TriageInput,
+    updatedAt: string | undefined,
+    source: WriteVersionSource,
+  ) => void;
   /**
    * Called when a triage action is triggered. For non-mutation side-effects.
    */
@@ -96,7 +107,7 @@ export interface TriagePanelProps {
   onMutationFailure?: (vocId: string) => void;
   onQueueOutcome?: (input: TriageInput, outcome: TriageQueueOutcome) => void;
   onOptimisticRollback?: (vocId: string, input?: TriageInput) => void;
-  onOptimisticRestore?: (vocId: string, input?: TriageInput) => void;
+  onOptimisticRestore?: (vocId: string, input?: TriageInput, markVersion?: string) => void;
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
@@ -115,8 +126,11 @@ function buildTriageSections() {
 export function TriagePanel({
   voc,
   panelDrafts,
-  postponedOverride,
-  serverReviewPostponedAt = null,
+  postponedMark,
+  serverReviewPostponedAt,
+  knownVersions,
+  getKnownVersion,
+  onWriteVersion,
   onAct,
   onOptimisticRemove,
   onOptimisticPostpone,
@@ -153,8 +167,11 @@ export function TriagePanel({
   } = useTriagePanelController({
     voc,
     ...(panelDrafts !== undefined ? { panelDrafts } : {}),
-    ...(postponedOverride !== undefined ? { postponedOverride } : {}),
-    serverReviewPostponedAt,
+    ...(postponedMark !== undefined ? { postponedMark } : {}),
+    ...(serverReviewPostponedAt !== undefined ? { serverReviewPostponedAt } : {}),
+    ...(knownVersions !== undefined ? { knownVersions } : {}),
+    ...(getKnownVersion !== undefined ? { getKnownVersion } : {}),
+    ...(onWriteVersion !== undefined ? { onWriteVersion } : {}),
     ...(onAct !== undefined ? { onAct } : {}),
     ...(onOptimisticRemove !== undefined ? { onOptimisticRemove } : {}),
     ...(onOptimisticPostpone !== undefined ? { onOptimisticPostpone } : {}),

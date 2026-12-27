@@ -170,20 +170,21 @@ describe('useTriageCommand with a summary response (#1187)', () => {
     expect(vocDetailEnvelopeSchema.safeParse(refetchedCacheValue).success).toBe(false);
   });
 
-  it('keeps the fresh detail cache without refetching after a full PATCH response', async () => {
+  it('refetches the active detail query (exact) after a full PATCH response', async () => {
     let detailReads = 0;
+    const updatedDetail = {
+      ...FULL_VOC,
+      triage_state: 'triaged' as const,
+      updated_at: '2026-05-01T00:01:00.000Z',
+    };
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       expect(String(input)).toBe(`/vocs/${VOC_ID}`);
       if (init?.method === 'PATCH') {
-        return jsonResponse({
-          ...FULL_VOC,
-          triage_state: 'triaged',
-          updated_at: '2026-05-01T00:01:00.000Z',
-        });
+        return jsonResponse(updatedDetail);
       }
       if (init?.method === 'GET') {
         detailReads += 1;
-        return jsonResponse(SUMMARY_VOC);
+        return jsonResponse(updatedDetail);
       }
       throw new Error(`Unexpected request method: ${String(init?.method)}`);
     }) as typeof globalThis.fetch;
@@ -192,6 +193,7 @@ describe('useTriageCommand with a summary response (#1187)', () => {
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
     queryClient.setQueryData(['voc', VOC_ID], FULL_VOC);
+    queryClient.setQueryData(['voc', VOC_ID, 'owner-candidates'], { actors: [] });
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <QueryClientProvider client={queryClient}>
         <SummaryCacheObserver />
@@ -204,9 +206,11 @@ describe('useTriageCommand with a summary response (#1187)', () => {
       result.current.commit(INPUT);
     });
     await waitFor(() => expect(result.current.isSubmitting).toBe(false));
+    await waitFor(() => expect(detailReads).toBe(1));
 
-    expect(detailReads).toBe(0);
-    expect(queryClient.getQueryState(['voc', VOC_ID])?.isInvalidated).toBe(false);
-    expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(FULL_VOC);
+    expect(queryClient.getQueryData(['voc', VOC_ID])).toEqual(updatedDetail);
+    expect(queryClient.getQueryState(['voc', VOC_ID, 'owner-candidates'])?.isInvalidated).toBe(
+      false,
+    );
   });
 });

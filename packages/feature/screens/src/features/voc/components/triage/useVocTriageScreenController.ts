@@ -1,6 +1,11 @@
 import type { FindingSeverity, VocListItem } from '@ap/feature-shared';
 import { useEffect, useRef, useState } from 'react';
-import { type TriageQueueOutcome, useTriageQueue } from '../../hooks/useTriageQueue';
+import {
+  type PostponedMark,
+  type TriageQueueOutcome,
+  type WriteVersionSource,
+  useTriageQueue,
+} from '../../hooks/useTriageQueue';
 import type { TriageInput } from '../../lib/triage-types';
 
 export interface VocTriageScreenControllerArgs {
@@ -14,7 +19,14 @@ export interface VocTriageScreenControllerArgs {
 
 export interface VocTriageScreenController {
   liveQueue: VocListItem[];
-  postponedOverrides: ReadonlyMap<string, string | null>;
+  postponedOverrides: ReadonlyMap<string, PostponedMark>;
+  knownVersions: ReadonlyMap<string, string>;
+  getKnownVersion: (vocId: string) => string | undefined;
+  handleWriteVersion: (
+    input: TriageInput,
+    updatedAt: string | undefined,
+    source: WriteVersionSource,
+  ) => void;
   selectedVoc: VocListItem | null;
   serverReviewPostponedAt: string | null;
   deepLinkTargetMissing: boolean;
@@ -37,7 +49,7 @@ export interface VocTriageScreenController {
   ) => void;
   handleOptimisticRemove: (vocId: string, input?: TriageInput) => void;
   handleOptimisticPostpone: (vocId: string, input?: TriageInput) => void;
-  handleOptimisticRestore: (vocId: string, input?: TriageInput) => void;
+  handleOptimisticRestore: (vocId: string, input?: TriageInput, markVersion?: string) => void;
   handleQueueOutcome: (input: TriageInput, outcome: TriageQueueOutcome) => void;
   handleOptimisticRollback: (vocId: string, input?: TriageInput) => void;
   closeCreateFinding: () => void;
@@ -54,6 +66,9 @@ export function useVocTriageScreenController({
   const {
     liveQueue,
     postponedOverrides,
+    knownVersions,
+    getKnownVersion,
+    recordWriteVersion,
     optimisticRemove,
     optimisticRestore,
     optimisticPostpone,
@@ -139,6 +154,9 @@ export function useVocTriageScreenController({
   return {
     liveQueue,
     postponedOverrides,
+    knownVersions,
+    getKnownVersion,
+    handleWriteVersion: recordWriteVersion,
     selectedVoc,
     serverReviewPostponedAt:
       items.find((voc) => voc.id === selectedVoc?.id)?.review_postponed_at ?? null,
@@ -152,9 +170,9 @@ export function useVocTriageScreenController({
     // Undo does not reselect or refocus the restored VOC (owner, 2026-10-10: cost > gain).
     // Restore closes the Finding creation dialog only when it targets this VOC (#1030).
     // To reinstate, see #957 (reselection) and #964 (focus correction after sonner's focus return).
-    handleOptimisticRestore: (vocId, input) => {
+    handleOptimisticRestore: (vocId, input, markVersion) => {
       setCreateFindingTarget((current) => (current?.vocId === vocId ? null : current));
-      optimisticRestore(vocId, undefined, input);
+      optimisticRestore(vocId, undefined, input, markVersion);
     },
     closeCreateFinding: () => setCreateFindingTarget(null),
   };

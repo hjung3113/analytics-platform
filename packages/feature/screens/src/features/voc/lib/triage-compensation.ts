@@ -28,9 +28,10 @@ export async function runTriageCompensation(args: {
   // useUndoableMutation types the output as TOutput | null, but an empty 200
   // body arrives as undefined at runtime — accept both (REV-3 Cluster Y).
   output: TriageOutput | null | undefined;
+  onCompensated?: (compensatedOutput: TriageOutput) => void;
   restore: (vocId: string) => void;
 }): Promise<TriageOutput> {
-  const { queryClient, snapshot, output, restore } = args;
+  const { queryClient, snapshot, output, onCompensated, restore } = args;
 
   // A summary forward response (writer lost voc.read, #1187) has no updated_at:
   // it takes the refetch path, whose summary detail has none either, so the
@@ -81,6 +82,7 @@ export async function runTriageCompensation(args: {
   const freshSnapshot: TriageSnapshot =
     freshUpdatedAt !== undefined ? { ...snapshot, ifMatch: freshUpdatedAt } : snapshot;
   const compensatedOutput = await executeCompensatingPatch(freshSnapshot);
+  onCompensated?.(compensatedOutput);
   // Re-insert into queue AFTER the compensating PATCH resolves — if the PATCH
   // throws, restore must not run (server still triaged/postponed).
   restore(snapshot.vocId);
