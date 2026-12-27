@@ -18,7 +18,8 @@ const NAME_PITCH = 16;
 const ROW_STEP = 1.15;
 /** A mark round a bar is at least this wide and high, so that it is seen on the lowest rows. */
 const LEAST_MARK = 6;
-const HATCH = 8;
+/** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
+const HATCH = 8 * Math.SQRT2;
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
@@ -85,7 +86,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
     ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(x, y, width, height);
-    ctx.strokeStyle = host.color('border-strong'); ctx.lineWidth = 1; ctx.beginPath();
+    ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1; ctx.beginPath();
     // From a fixed origin: neighbouring rows join, and the lines stand still while the edge of the gap moves.
     for (let at = Math.floor((x + y) / HATCH) * HATCH; at < x + width + y + height; at += HATCH) { ctx.moveTo(at - y, y); ctx.lineTo(at - y - height, y + height); }
     ctx.stroke(); ctx.restore();
@@ -119,6 +120,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
     const last = drawn, write = drawGround(ctx, frame, style);
+    drawNames(frame);
     drawBars(ctx, frame); write();
     drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
     return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
@@ -222,9 +224,6 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }, { mode: false, range: first.range, onSelect: () => {} });
   host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
   const start = shown.topRowId === null ? undefined : rowNumber(shown.topRowId); if (start !== undefined) scrollTo(start, 0);
-  const unnamed = () => { drawNamesNow(); };
-  function drawNamesNow() { drawNames({ view: host.view() as [number, number], gutter: NAME_GUTTER, width: 0, plotWidth: 0, height: plotHeight(state.height), scroll: scroll.scrollTop, ratio: 1 }); }
-  unnamed();
   const detach = view.attach({ apply, revealBar });
 
   /** The row to put at the top of other rows: the one that was there, else the next of the old ones that is still there. */
