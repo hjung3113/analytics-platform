@@ -167,3 +167,25 @@ describe('useOpenBeside().open with multiple side panes (#4523)', () => {
     expect(new URLSearchParams(tabs.sides[0]!.screen.query).get('from')).toBe(range.from);
   });
 });
+
+it('a close whose entry the browser dropped is no close, and Forward still asks about input typed after it', async () => {
+  const move = async (go: () => void) => { await act(async () => { const popped = new Promise(resolve => { window.addEventListener('popstate', resolve, { once: true }); }); go(); await popped; }); };
+  const view = mount();
+  act(() => { tabs.setSide(screen('m1')); });
+  const { id } = tabs.sides[0]!;
+  act(() => { tabs.closeSide(id); });
+  await move(() => { window.history.back(); });
+  expect(tabs.sides.map(one => one.id)).toEqual([id]);
+
+  const onWritten = vi.fn();
+  const push = vi.spyOn(window.history, 'pushState').mockImplementationOnce(() => {});
+  let written: boolean | undefined;
+  act(() => { written = tabs.closeSide(id, { onWritten }); });
+  push.mockRestore();
+  expect([written, onWritten.mock.calls.length, tabs.sides.length]).toEqual([false, 0, 1]);
+
+  view.rerender(tree(new Set([id])));
+  await move(() => { window.history.forward(); });
+  await act(async () => { await new Promise(resolve => { setTimeout(resolve, 20); }); });
+  expect([leave !== null, tabs.sides.length]).toEqual([true, 1]);
+});
