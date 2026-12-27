@@ -91,7 +91,8 @@ during the restore may delete the source directory (the restore then fails).
 The target gets fresh volumes `platform-restore_postgres` and `platform-restore_minio`. A different compose project name
 alone does not isolate data (the compose file pins volume names through `RELEASE_POSTGRES_VOLUME` / `RELEASE_MINIO_VOLUME`),
 so the script sets both for every target call and refuses before any start or write if either name equals a source or
-live volume or already exists. The live volumes are never touched.
+live volume or already exists. The live volumes are never touched, unless your own compose file fixes their place: then read
+[A volume with a fixed place](#fixed-place) first.
 
 **Images.** Before anything starts, the ids of `platform-release-backend:local`, `platform-release-migrate:local` and
 `platform-release-web:local` (or `BACKUP_BACKEND_IMAGE` / `BACKUP_MIGRATE_IMAGE` / `BACKUP_WEB_IMAGE`) must equal
@@ -435,7 +436,12 @@ For every restore it asks for the names of the target, before it stops anything:
 script gives them (the bucket of the backup), in the verification and in the start that follows it, and `release-postgres-data` and `release-minio-data` must hold the data path of `postgres` (`PGDATA`) and `minio` (the path of its `server` command) and be their only writable volume or bind mount, without `volumes_from` (read-only mounts and a `tmpfs` beside the data may stay); otherwise it refuses, because the target would run without the restored data. Write these paths plainly and from `/` on: one with `..`, `//` or a quote in it, or a relative data path of `minio`, is refused too.
 The script reads the data path of `minio` only from the words of its `command`. It does not see one that comes from the environment (`MINIO_VOLUMES`, `MINIO_ARGS`, `MINIO_ENDPOINTS`), a config file (`--config`, `MINIO_CONFIG`), a shell line or the image, nor a relative one after `--` or after an option that it does not know (`--compat objects`); and it takes the path after such an option for a data path (`--log-dir /var/log/minio`: write `--log-dir=/var/log/minio`). Keep the data path as a plain word after `server`, as the shipped file does.
 
-**A volume with a fixed place: `restore.sh` does not see it.** When your compose file, an `include` or a volume plugin fixes the place of one of the two volumes (`device` in `driver_opts`: a folder, a share, a disk), a new volume name does not give a new place: the restore would write into the data that is there, also into the data of the running installation. Look for `driver_opts` in these files before every restore. If there is one, give the target a copy of the files (`--compose-file`) without it, or with a place that is empty and that no installation uses, also not a stopped one. The switch-over uses the same copy, so keep it. The shipped compose file has no `driver_opts`.
+<a id="fixed-place"></a>**A volume with a fixed place: `restore.sh` does not see it.** When a compose file fixes the place of `release-postgres-data` or `release-minio-data` (`device` in `driver_opts`: a folder, a share, a disk; or options of a volume plugin), a new volume name does not give a new place: the restore would write into the data that is there, also into the data of the running installation. The shipped compose file has none. Before every restore with a file of your own, look at these two volumes in it and in every file it includes. If one has `driver_opts` or a `driver` other than `local`:
+
+- Do not use `--replace-live`. The command of its way back uses the same `--compose-file`, so it needs the old place, and the restore needs a new one.
+- Restore into a new project, with a copy of the files as `--compose-file` in which the two volumes have no `driver` and no `driver_opts`. Leave the files of the installation as they are.
+- If the restored data must be in a fixed place too, write that place into the copy without any variable, also not in an `include` path: the verification and the switch-over run with different values. The place must be empty, and no installation may use it, also not a stopped one.
+- Keep the copy: the switch-over and every later command of the restored project use it, and the commands of the old installation use the old files.
 
 **Any other value that you gave only in the shell (a password, a port) must be given again when you run a printed command in another shell.**
 
