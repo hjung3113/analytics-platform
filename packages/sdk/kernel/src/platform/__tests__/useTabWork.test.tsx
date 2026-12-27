@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, useState } from 'react';
+import { StrictMode, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -134,6 +134,29 @@ it('the screen beside the first one stays with the tab, and closing it asks and 
   await settle(() => { leave!.confirm(); });
   await settle(() => { tabs.setSide(beside('second')); });
   expect([shown.side!.made, reloadAsks()]).toEqual([null, false]);
+});
+
+it('the shell reads which screen of the shown tab has unsaved work, and follows it', async () => {
+  const seen: string[] = [];
+  function Lines() {
+    const { unsavedWork } = useMainTabOptional()!;
+    const main = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('main', 'made'));
+    const side = useSyncExternalStore(unsavedWork.subscribe, () => unsavedWork.read('side:side', 'made'));
+    useLayoutEffect(() => { seen.push([main && 'main', side && 'side'].filter(Boolean).join(' ') || 'none'); });
+    return null;
+  }
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs><Outlet at="main" /><Side /><Lines /></PlatformProvider></I18nProvider></StrictMode>);
+  await settle(() => {});
+  const now = async (move: () => void) => { await settle(move); return seen.at(-1); };
+  expect(seen.at(-1)).toBe('none');
+  expect(await now(() => { shown.main!.make('chart'); })).toBe('main');
+  await settle(() => { tabs.setSide(beside('second')); });
+  expect(await now(() => { shown.side!.make('side chart'); })).toBe('main side');
+  // Typing in a form is no work of the tab.
+  expect(await now(() => { shown.main!.make(null); shown.main!.type(true); })).toBe('side');
+  await settle(() => { shown.main!.type(false); });
+  expect(await now(() => { tabs.activate('b', '/mars/second', []); })).toBe('none');
+  expect(await now(() => { tabs.activate('a', '/mars/first', [beside('second')]); })).toBe('side');
 });
 
 it('a closed tab keeps it while it can be opened again; a reload asks for open tabs only', async () => {
@@ -571,4 +594,64 @@ it('two screens left at once ask once', async () => {
   expect([leave !== null, asks]).toEqual([true, 1]);
   await settle(() => { leave!.confirm(); });
   expect([leave, asks, reloadAsks()]).toEqual([null, 1, false]);
+});
+
+it('keeps work per side screen id across board, tab return with ids, and ending one id leaves the other (#4523)', async () => {
+  const owner = JSON.stringify([window.location.origin + '/', session.user.id]);
+  window.history.replaceState({
+    apIdx: 0, apSeg: 's',
+    apTab: { v: 1, owner, tab: 'a', side: [beside('second'), { ...beside('first'), id: 'b' }] },
+  }, '', '/mars/first?v=1');
+  const perId: Partial<Record<string, Shown>> = {};
+  function IdPage({ id }: { id: string }) {
+    const { navigate, route } = useHostPlatform();
+    const work = useTabWork<string | null>();
+    const [made, make] = useState(work?.left ?? null);
+    const [lifetime] = useState(() => ({}));
+    useLayoutEffect(() => { work?.keep(made, made !== null); });
+    useSavedViewSupport(SUPPORTS[route!.menu.id]!);
+    useSavedViewPanels({ value: made ? chart : null, unsaved: made ? 'costly' : null, lifetime, staysInTab: work !== null, onOpen: () => {} });
+    useSavedViews();
+    perId[id] = { made, tab: work !== null, make, type: () => {}, navigate };
+    return null;
+  }
+  function IdOutlet({ id }: { id: string }) {
+    const { route } = useHostPlatform();
+    const tab = useMainTabOptional()?.screenKey ?? '';
+    return route ? <IdPage key={`${tab} ${id} ${route.menu.id}`} id={id} /> : null;
+  }
+  function MultiSide() {
+    tabs = useMainTabOptional()!;
+    return <>
+      <SideScreenProvider side="side" onLeave={() => {}}><IdOutlet id="side" /></SideScreenProvider>
+      <SideScreenProvider side="b" onLeave={() => {}}><IdOutlet id="b" /></SideScreenProvider>
+    </>;
+  }
+  render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} savedViews={store} mainTabs>
+    <Leave /><Outlet at="main" /><MultiSide />
+  </PlatformProvider></I18nProvider>);
+  await settle(() => {});
+  await settle(() => { perId.side!.make('chart-side'); perId.b!.make('chart-b'); });
+
+  // Board and back keeps both.
+  await settle(() => { shown.main!.navigate('/board'); });
+  expect(leave).toBeNull();
+  await settle(() => { window.history.back(); });
+  expect([perId.side!.made, perId.b!.made]).toEqual(['chart-side', 'chart-b']);
+
+  // Tab switch and return with ids keeps both.
+  await show('b');
+  expect(leave).toBeNull();
+  await settle(() => { tabs.activate('a', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }, { id: 'b', screen: beside('first') }]); });
+  expect([perId.side!.made, perId.b!.made]).toEqual(['chart-side', 'chart-b']);
+
+  // Ending one id ('side') asks once and leaves the other ('b').
+  await settle(() => { tabs.setSide(null); });
+  expect(leave).not.toBeNull();
+  await settle(() => { leave!.confirm(); });
+  expect([leave, tabs.sides.map(s => s.id), perId.b!.made]).toEqual([null, ['b'], 'chart-b']);
+  // Returning to 'side' starts fresh while 'b' still has its work.
+  await settle(() => { tabs.activate('b', '/mars/first?v=1', []); });
+  await settle(() => { tabs.activate('a', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }, { id: 'b', screen: beside('first') }]); });
+  expect([perId.side!.made, perId.b!.made]).toEqual([null, 'chart-b']);
 });

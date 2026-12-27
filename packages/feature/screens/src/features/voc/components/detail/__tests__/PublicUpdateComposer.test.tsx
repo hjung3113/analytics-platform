@@ -22,8 +22,9 @@ const mutationMock = vi.hoisted(() => ({
 }));
 
 vi.mock('../../../hooks/useVocPublicUpdateMutation', () => ({
-  useVocPublicUpdateMutation: vi.fn((args: { onSuccess?: (data: PublicUpdateSuccess) => void }) => {
-    mutationMock.onSuccess = args.onSuccess;
+  useVocPublicUpdateMutation: vi.fn((args: { onSuccess?: (data: PublicUpdateSuccess, vars: { vocId: string }) => void }) => {
+    // The mutation hook always hands the sent variables back.
+    mutationMock.onSuccess = (data) => args.onSuccess?.(data, { vocId: data.voc.id });
     return {
       mutate: mutationMock.mutate,
       isPending: false,
@@ -645,6 +646,10 @@ describe('<PublicUpdateComposer>', () => {
       act(() => {
         mutationMock.onSuccess?.({
           ...PUBLIC_UPDATE_ENVELOPE,
+          public_update: {
+            ...PUBLIC_UPDATE_ENVELOPE.public_update,
+            reporter_facing_status_after: 'resolved',
+          },
           voc: answerVoc,
         });
       });

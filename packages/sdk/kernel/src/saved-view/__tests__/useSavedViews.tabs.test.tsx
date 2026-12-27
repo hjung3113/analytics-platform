@@ -1,10 +1,13 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ContextType } from 'react';
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type MenuViewPanels, type SavedViewEntry, type SavedViewSupport, type TableViewState } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, type UnsavedPanels } from '../../index';
 import { PaneScreenProvider, useHostPlatform, useMainTab, useSavedViews, useSavedViewTableState, useTabKey, type SavedViews } from '../../host';
+import { memory } from '../selection-storage';
+import { slotScreenKey } from '../table-slots';
+import { AppContext } from '../../platform/contexts';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
 
 // Two live tabs of one menu (ADR-0190): each has its own open view (#4725).
@@ -65,7 +68,8 @@ function SecondTable() {
   useSavedViewTableState('cells', { value: table, ready: true, apply: value => { secondKept = value; setTable(value); } });
   return null;
 }
-function Tabs() { tabs = useMainTab(); return null; }
+let slotStore: NonNullable<ContextType<typeof AppContext>>['internal']['savedViewSlots'];
+function Tabs() { tabs = useMainTab(); slotStore = useContext(AppContext)!.internal.savedViewSlots; return null; }
 /** The page can still be on its way while its tab is shown. */
 let outlet = true, redraw = () => {};
 /** The selector and the support stand above the outlet; a tab or a menu of its own is another screen in it. */
@@ -135,7 +139,7 @@ beforeEach(() => {
 /** The open versions the window keeps for a reload. The storage of a test lists its keys only by their place. */
 const keptVersions = () => Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at)!)
   .filter(key => key.includes('open-version')).map(key => [key, sessionStorage.getItem(key)]);
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); memory.clear(); window.history.replaceState(null, '', '/'); });
 
 describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
   const at = (q: string) => `/mars/${menuId}?v=1&q=${q}`;
@@ -575,6 +579,29 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       await reload(store);
       expect(screen()).toEqual(NONE);
       expect(sessionStorage.getItem(earlier)).toBe('chart');
+    });
+
+    // What a refused write keeps goes with the document, so it is written again while the tab still shows the view.
+    it.each([
+      ['every write', 'a renewed session'], ['every write', 'another Scope'], ['only the mark', 'a renewed session'], ['only the mark', 'another Scope'],
+    ])('stays with the tab that took it where the storage refused %s and takes it at %s', async (refused, later) => {
+      const setItem = sessionStorage.setItem.bind(sessionStorage), refusedKeys = new Set<string>();
+      const storage = vi.spyOn(sessionStorage, 'setItem').mockImplementation((key, value) => {
+        if (key.startsWith('platform:saved-view:main-selected') && key !== earlier && (refused === 'every write' || key.includes('claimed'))) { refusedKeys.add(key); throw new Error('Storage refused'); }
+        setItem(key, value);
+      });
+      const store = await first(earlier);
+      expect(screen()).toEqual(OPEN);
+      expect(refusedKeys.size).toBe(refused === 'every write' ? 2 : 1);
+      storage.mockRestore();
+      if (later === 'a renewed session') await renew();
+      else await move(() => { platform.setGlobal({ scopeId: 'MEM2' }); });
+      await open('b', at('1'));
+      memory.clear();
+      await reload(store);
+      expect(screen()).toEqual(NONE);
+      await show('a', at('1'));
+      expect(screen()).toEqual(OPEN);
     });
   });
 
@@ -2020,11 +2047,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
             lifetime: st.lifetime,
             unsaved,
             staysInTab: true,
-            awaitsView: () => {
-              const cur = stRef.current;
-              const u = cur.value !== null && JSON.stringify(cur.value) !== JSON.stringify(cur.stored);
-              return work?.left !== undefined && (u || (cur.viewId !== null && cur.heldBy !== null && cur.viewId !== cur.heldBy));
-            },
             current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
             onOpen: (outcome, viewId) => {
               if (outcome === 'unreadable') return;
@@ -2277,7 +2299,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
               value: st.value,
               lifetime: st.lifetime,
               staysInTab: true,
-              awaitsView: () => work?.left !== undefined,
               current: () => ({ viewId: ref.current.viewId, heldBy: ref.current.heldBy, unsaved: ref.current.value !== null && JSON.stringify(ref.current.value) !== JSON.stringify(ref.current.stored) ? 'costly' : null }),
               onOpen: (o, id) => { if (o !== 'unreadable') { const n: S = { value: o, lifetime: {}, viewId: id ?? null, heldBy: id ?? null, stored: o }; setSt(n); keep(n); } },
               onViewIdChange: (id, s) => {
@@ -2451,6 +2472,9 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
           expect(calls).toEqual([]);
           // Now return and verify a late overwrite while hidden notifies the host in ONE call with 'chart' (never a spurious null).
           await show('a', at('1'));
+          // On return the host's unsaved panels are kept and told which view stands behind them (no `stored`).
+          expect(calls).toEqual([{ viewId: 'chart', stored: undefined, created: undefined }]);
+          calls.length = 0;
           const origUpdate = store.update.bind(store);
           let releaseUpdate = () => {};
           const updateWaits = new Promise<void>(done => { releaseUpdate = done; });
@@ -2486,7 +2510,6 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
               lifetime: st.lifetime,
               unsaved,
               staysInTab: true,
-              awaitsView: () => work?.left !== undefined && (unsaved !== null || (stRef.current.viewId !== null && stRef.current.heldBy !== null && stRef.current.viewId !== stRef.current.heldBy)),
               current: () => ({ viewId: stRef.current.viewId, heldBy: stRef.current.heldBy, unsaved: stRef.current.value !== null && JSON.stringify(stRef.current.value) !== JSON.stringify(stRef.current.stored) ? 'costly' : null }),
               onOpen: (outcome, viewId) => {
                 if (outcome === 'unreadable') return;
@@ -2575,5 +2598,81 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
         });
       });
     });
+  });
+});
+
+describe('what a tab leaves in the window once it cannot be opened again (#4523)', () => {
+  const at = (q: string) => `/mars/plain?v=1&q=${q}`;
+  const OWN = 'platform:saved-view:main-selected:v2:', VERSION = 'platform:saved-view:open-version:v1:';
+  const keyOf = (tab: string, userId: string = session.user.id) => `${OWN}${JSON.stringify([userId, 'plain', tab])}`;
+  const kept = (tab: string) => [keyOf(tab), `${VERSION}${keyOf(tab)}`].map(key => sessionStorage.getItem(key) ?? memory.get(key) ?? null);
+  const hold = (open: string[], closed: string[] = []) => move(() => { tabs.holdTabs(open, closed); });
+  async function mount() {
+    draw(createFakeSavedViewStore([view('plain'), view('plain', 'second', '2')]), at('1'));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    act(() => { tabs.setSeveral(true); });
+    await pick('chart');
+    await open('b', at('2'));
+    await pick('second');
+  }
+
+  it('stays while the tab is open or can be opened again, and goes after that', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    expect([kept('a'), kept('b')]).toEqual([['chart', '1:chart'], ['second', '1:second']]);
+    await hold(['b'], ['a']);
+    expect(kept('a')).toEqual(['chart', '1:chart']);
+    await hold(['b']);
+    expect([kept('a'), kept('b')]).toEqual([[null, null], ['second', '1:second']]);
+  });
+
+  it('goes from what this runtime keeps where the storage refuses', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    sessionStorage.removeItem(keyOf('a'));
+    memory.set(keyOf('a'), 'chart');
+    vi.spyOn(sessionStorage, 'removeItem').mockImplementation(() => { throw new Error('refused'); });
+    await hold(['b']);
+    expect(memory.has(keyOf('a'))).toBe(false);
+  });
+
+  it('keeps the shown tab, which the list can name a step later', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    await hold(['a']);
+    expect(kept('b')).toEqual(['second', '1:second']);
+  });
+
+  it('leaves what is not of a tab this list had: another deployment, another person, a version before live tabs, a pane', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    const others = [keyOf('elsewhere'), `${VERSION}${keyOf('elsewhere')}`, keyOf('a', 'someone-else'), `${OWN}${JSON.stringify([session.user.id, 'plain'])}`, `${OWN}not json`, `platform:saved-view:pane-selected:${JSON.stringify([session.user.id, 'plain', 'a'])}`];
+    for (const key of others) sessionStorage.setItem(key, 'x');
+    await hold(['b']);
+    expect(others.map(key => sessionStorage.getItem(key))).toEqual(others.map(() => 'x'));
+    expect(kept('a')).toEqual([null, null]);
+  });
+
+  it('goes with the next change of the list when a late answer wrote it again', async () => {
+    await mount();
+    await hold(['a', 'b']);
+    await hold(['b']);
+    sessionStorage.setItem(`${VERSION}${keyOf('a')}`, '2:chart');
+    await hold(['b', 'c']);
+    expect(kept('a')).toEqual([null, null]);
+  });
+
+  it('takes the slots of its tables and panels with it, and those of a tab that can be opened again stay', async () => {
+    await mount();
+    await open('c', at('1'));
+    await hold(['a', 'b', 'c']);
+    // The tab the document opened on has an empty key.
+    const slots = () => ['', 'b'].map(tab => slotStore.screen(slotScreenKey('plain', null, tab)));
+    const [first, second] = slots();
+    await hold(['b', 'c'], ['a']);
+    expect(slots()[0]).toBe(first);
+    await hold(['c'], ['a']);
+    expect(slots()[0]).toBe(first);
+    expect(slots()[1]).not.toBe(second);
   });
 });

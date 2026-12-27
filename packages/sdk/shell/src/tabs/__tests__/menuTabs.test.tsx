@@ -228,6 +228,24 @@ describe('the tab strip (#4523)', () => {
     await waitFor(() => { expect(names()).toEqual(['메뉴 a', '메뉴 b', '*메뉴 c']); });
   });
 
+  it('goes on with the shown tab where another deployment left the window as one with a single tab, and keeps the saved view of a tab nobody closed', async () => {
+    await start('/mars/a?v=1');
+    const view = `platform:saved-view:main-selected:v2:${JSON.stringify([session.user.id, 'a', main.tab])}`;
+    const version = `platform:saved-view:open-version:v1:${view}`;
+    sessionStorage.setItem(view, 'morning'); sessionStorage.setItem(version, '3:morning');
+    await open('b');
+    cleanup(); resetLiveTabsForTests();
+    // What the other deployment writes for its own one tab. Both keep the window's tab under the same key.
+    expect(sessionStorage.getItem(`platform:tab-at:${session.user.id}`)).not.toBeNull();
+    sessionStorage.removeItem(`platform:tab-at:${session.user.id}`);
+    mount();
+    await waitFor(() => { expect(title()).toBe('메뉴 b'); });
+    await waitFor(() => { expect(stored()).toHaveLength(1); });
+    expect([sessionStorage.getItem(view), sessionStorage.getItem(version)]).toEqual(['morning', '3:morning']);
+    await go(() => { window.history.back(); });
+    expect([title(), sessionStorage.getItem(view), sessionStorage.getItem(version)]).toEqual(['메뉴 a', 'morning', '3:morning']);
+  });
+
   it('belongs to the person who opened the tabs', async () => {
     const { rerender } = await start('/mars/a?v=1');
     await open('b');

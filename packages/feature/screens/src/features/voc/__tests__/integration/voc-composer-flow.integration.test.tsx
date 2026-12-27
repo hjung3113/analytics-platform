@@ -320,7 +320,7 @@ describe('Composer flow — integration (C6.3)', () => {
       capturedUrl = typeof input === 'string' ? input : input.toString();
       capturedMethod = init?.method ?? 'GET';
       if (init?.body) capturedBody = JSON.parse(init.body as string);
-      return jsonResponse(publicUpdateEnvelope('pub-update-001', VOC_AFTER_PUBLIC_UPDATE), 201);
+      return jsonResponse(publicUpdateEnvelope('00000000-0000-4000-8000-000000000301', VOC_AFTER_PUBLIC_UPDATE), 201);
     }) as typeof globalThis.fetch;
 
     const Wrapper = makeQueryWrapper();
@@ -404,7 +404,7 @@ describe('Composer flow — integration (C6.3)', () => {
     const invalidateSpy = vi.spyOn(qc, 'invalidateQueries');
 
     globalThis.fetch = vi.fn(async () =>
-      jsonResponse(publicUpdateEnvelope('pub-update-002'), 201),
+      jsonResponse(publicUpdateEnvelope('00000000-0000-4000-8000-000000000302'), 201),
     ) as typeof globalThis.fetch;
 
     render(
@@ -432,7 +432,7 @@ describe('Composer flow — integration (C6.3)', () => {
     const requests: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') requests.push({ input, init });
-      return jsonResponse(publicUpdateEnvelope('pub-update-preview-001'), 201);
+      return jsonResponse(publicUpdateEnvelope('00000000-0000-4000-8000-000000000303'), 201);
     }) as typeof globalThis.fetch;
 
     const Wrapper = makeQueryWrapper();
@@ -607,7 +607,7 @@ describe('Composer flow — integration (C6.3)', () => {
       body_rich_content: { content: [{ content: [{ text: '프리뷰 연타 방지' }] }] },
     });
     await act(async () => {
-      resolvePost?.(jsonResponse(publicUpdateEnvelope('pub-update-preview-rapid-001'), 201));
+      resolvePost?.(jsonResponse(publicUpdateEnvelope('00000000-0000-4000-8000-000000000304'), 201));
     });
   });
 
@@ -617,7 +617,7 @@ describe('Composer flow — integration (C6.3)', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       capturedRequest = { input, init };
       if (init?.method === 'POST') capturedBody = JSON.parse(init.body as string);
-      return jsonResponse(publicUpdateEnvelope('pub-update-footer-001'), 201);
+      return jsonResponse(publicUpdateEnvelope('00000000-0000-4000-8000-000000000305'), 201);
     }) as typeof globalThis.fetch;
     const Wrapper = makeQueryWrapper();
     render(

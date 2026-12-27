@@ -617,6 +617,8 @@ function released(entry: PanelEntry): PanelEntry {
   const { inView, ...rest } = entry;
   return inView ? { ...rest, unsaved: entry.unsaved ?? 'costly' } : entry;
 }
+/** The panels once no view holds them. */
+export const unheld = (state: PanelState): PanelState => ({ ...state, entries: state.entries.map(released), closed: [] });
 function inGraph(stored: MenuViewPanels | null, id: string): InView | undefined {
   const place = stored?.instances.findIndex(instance => instance.id === id) ?? -1, panel = stored?.instances[place];
   return panel && { panel, place };

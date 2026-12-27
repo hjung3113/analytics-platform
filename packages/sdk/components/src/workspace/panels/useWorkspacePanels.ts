@@ -5,7 +5,7 @@ import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
-import { apply, settle, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { apply, settle, unheld, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
 import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
@@ -158,9 +158,6 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     owner: JSON.stringify([session.user.id, revision, global.scopeId]), depth, query: JSON.stringify(context), arriving, uses, ...(ownStatus && { status: ownStatus }), ...(away && { away }),
     page: Object.fromEntries(pageKeysOf(rules).map(key => [key, pageParams(key)])),
   };
-  // Whether a view has reached these panels. Another owner starts them again, so none has.
-  const reached = useRef(false);
-  useLayoutEffect(() => { reached.current = false; }, [base.owner]);
   const first = settle(rules, held.panels, base);
   const shown = project(rules, first, base).open;
   const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
@@ -273,13 +270,12 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const unsaved = unsavedOf(rules, panels, now, refusedEdit !== undefined);
   const latest = () => {
     const { state: { panels }, now: at, refused } = live.current ?? { state, now, refused: false };
-    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused) };
+    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused), unheld: unsavedOf(rules, unheld(panels), at, refused) };
   };
   // A refused edit is input the panels do not hold: it is lost with the screen, so it asks as a form does.
   useLayoutEffect(() => { keepWork(panels, now); });
   useSavedViewPanels({
     staysInTab: work !== null && refusedEdit === undefined,
-    awaitsView: () => !reached.current,
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
     value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
     unsaved,
@@ -288,13 +284,11 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
     saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : refusedEdit,
     onOpen: (outcome, viewId) => {
-      reached.current = true;
       if (live.current) live.current.now = { ...live.current.now, arriving: true };
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
       startOpening(() => {});
     },
     onViewIdChange: (viewId, stored, created) => {
-      if (stored === undefined || created) reached.current = true;
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
       return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
