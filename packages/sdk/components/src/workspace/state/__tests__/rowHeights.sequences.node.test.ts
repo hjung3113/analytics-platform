@@ -1074,4 +1074,29 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX11:
     expect(rows(afterLowMin)).toEqual({ stored: [['main', 302], ['third', 300]], drawn: [302, 300] });
     expect(rowsIn(afterLowMin.state.wholeLayout).map(({ px }) => px)).toEqual([302, 300, 420]);
   });
+
+  it('a waiting row takes its preset share when only a panel split into another row makes the preset fit', () => {
+    const d: Declared = { steps, shown: { third: true, peer: true }, prefs: { main: 302 }, minimum: 200, revision: 0 };
+    const specWith = (...own: Parameters<typeof split>[2][]): WorkspaceSpec => ({ ...specOf(d), sharedRows: [], presets: [{ id: 'base', layout: split('column', [1, 2, 1], upper, group('third'), ...own) }] });
+    const stored = record([[upper, 302], [group('third'), undefined], [group('peer'), 420]], { preferredSeen: { main: 302 } });
+    const opening = openScope({ spec: specWith(group('peer')), viewport: null }, stored);
+    expect(rowsIn(opening.state.layout).map(({ px }) => px)).toEqual([302, undefined, 420]);
+
+    const base = specWith(group('extra'));
+    const spec: WorkspaceSpec = { ...base, panelIds: [...base.panelIds, 'extra'], panelSplits: { extra: { before: 'peer', share: 500_000 } } };
+    const declared = reconcileWorkspaceDeclaration({ state: opening.state, opened: opening }, { followsDefault: false, seen: opening.state.layout, rowMinimum: base.rowMinimum }, { spec, viewport: null });
+    expect(rowsIn(declared.state.layout).map(({ panels, px }) => [panels, px])).toEqual([[['main', 'tab'], 302], [['third'], undefined], [['extra', 'peer'], 420]]);
+    const measured = settleWaitingRows(declared, { spec, viewport: { visible: 600, fitBaseline: 560, oneRow: 300 } });
+    expect(rowsIn(measured.state.layout).map(({ px }) => px)).toEqual([302, 540, 420]);
+  });
+
+  it.runIf(steps)('a height that only a past minimum gave does not come back after a tab choice and another step', () => {
+    const at = (minimum: number, detail: boolean): Step => ({ declare: { shown: { detail, low: true }, minimum } });
+    const start: Start = { shown: { detail: true, low: true }, minimum: 200, record: record([[upper, 400], [group('detail'), 300], [group('low'), 320]]), area: 900 };
+    const steady: Step[] = [act({ type: 'activate', panelId: 'tab' }), at(200, false), at(200, true)];
+    const minimumCame: Step[] = [at(200, false), at(200, true), at(700, true), at(200, true)];
+    const expected: Rows = { stored: [['main', 400], ['detail', 300], ['low', 320]], drawn: [400, 300, 320] };
+    expect(rows(run(true, start, steady))).toEqual(expected);
+    expect(rows(run(true, start, [...minimumCame, ...steady]))).toEqual(expected);
+  });
 });

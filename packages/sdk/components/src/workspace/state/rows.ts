@@ -295,21 +295,23 @@ const holdsLower = (layout: Layout, node: FreeNode, px: number): boolean => layo
 /**
  * Gives rows their heights and answers preferences. With `waiting`, unsized rows can still take their preset share;
  * new rows take a height immediately, even when they have no fit height.
+ * `arranged` has the same rows with the panels that are still to be split into them: the preset is compared with that one.
  * An `entry` still being staged takes its heights afterwards, and a `stored` state read without an area is answered at its opening (`opened`).
  */
 export function allocateStackRows(
   state: WorkspaceState,
   ctx: Ctx,
-  { entering, origin = 'live', waiting = false }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean) } = {},
+  { entering, origin = 'live', waiting = false, arranged = state.layout }: { entering?: readonly number[]; origin?: RowHeightOrigin; waiting?: boolean | ((row: StackRow) => boolean); arranged?: Layout } = {},
 ): WorkspaceState {
   const { layout } = state;
   if (layout.mode !== 'stack') return state;
   const { spec, viewport } = ctx;
   const fit = viewport?.fitBaseline ?? ctx.lastFit;
   const answers = viewport !== null || origin === 'live' || origin === 'opened';
-  const automatic = automaticRows(state, spec);
+  const final = arranged === layout ? state : { ...state, layout: arranged };
+  const automatic = automaticRows(final, spec);
   const waitsForShare = typeof waiting === 'function' ? waiting : () => waiting;
-  const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(state, spec) : undefined);
+  const weights = entering ?? (!automatic && layout.rows.some(row => row.px === undefined && waitsForShare(row)) ? presetEnteringWeights(final, spec) : undefined);
   const extent = Math.max(fit ?? 0, layout.rows.length * NEW_ROW_HEIGHT);
   const allocations = weights && fit !== undefined ? weights.map(weight => roundProduct(extent, weight, sumWeights(weights))) : [];
   const unmeasured = viewport === null && fit === undefined;

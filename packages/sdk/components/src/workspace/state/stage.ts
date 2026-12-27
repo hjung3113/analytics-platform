@@ -444,7 +444,7 @@ export function reconcileStage(
   const finalNode = (row: StackRow) => finalLayout.mode === 'stack' && layout.mode === 'stack'
     ? (finalLayout.rows[layout.rows.indexOf(row)]?.node ?? row.node) : row.node;
   const waits = (row: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, finalNode(row)));
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits, arranged: finalLayout });
   const unanswered = layout;
   layout = sized.layout;
   for (const [id, split] of splits) {
