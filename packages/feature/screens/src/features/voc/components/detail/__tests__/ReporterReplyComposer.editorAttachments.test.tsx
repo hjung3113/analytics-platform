@@ -166,7 +166,7 @@ describe('<ReporterReplyComposer> editor attachments (#745 FIX2)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('attachment-row').getAttribute('data-state')).toBe('uploaded');
     });
-    await user.click(screen.getByRole('button', { name: '답변 보내기' }));
+    await user.click(screen.getByRole('button', { name: '답글 보내기' }));
 
     await waitFor(() => expect(mutateMock).toHaveBeenCalledTimes(1));
     const firstCall = mutateMock.mock.calls[0];

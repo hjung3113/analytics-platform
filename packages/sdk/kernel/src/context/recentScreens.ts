@@ -2,12 +2,13 @@ import { use, useSyncExternalStore } from 'react';
 import { pageConditionKeys, RETURN_TO_KEY, type GlobalContext, type Pair, type Session } from '@ap/contracts';
 import { useI18n } from '../i18n';
 import { LentPanelPlatformContext } from '../platform/contexts';
+import type { Place } from '../platform/tab-stamp';
 import { useScreenMetadata } from '../platform/subscriptions';
 import { activeConditionPreset } from '../query/condition-preset';
 import { canonicalHistoryQuery } from '../query/query-history';
 import type { MenuEntry } from '../registry/registry';
 import { drillGap, drillLevelKeys } from './drillReset';
-import { drillValueLabel } from './drillValueLabel';
+import { drillValueLabel, drillViewLabel } from './drillValueLabel';
 import type { DrillTrailStep } from './drill';
 
 /** The most rows of «최근 본 화면», with the shown screen. */
@@ -55,18 +56,34 @@ export function createRecentScreens() {
 }
 export type RecentScreensStore = ReturnType<typeof createRecentScreens>;
 
-/** One record per place, kept while the place is not shown. `forget` empties one, and all of them without a key. */
+/** One record per place of a live tab, kept while it is not shown. `platform/tab-memory.ts` says when one ends. */
 export function createRecentPlaces() {
-  const places = new Map<string, RecentScreensStore>();
+  const byTab = new Map<string, Map<Place, RecentScreensStore>>();
   return {
-    of(key: string): RecentScreensStore {
-      const held = places.get(key) ?? createRecentScreens();
-      places.set(key, held);
+    of(place: Place, tab: string): RecentScreensStore {
+      let places = byTab.get(tab);
+      if (!places) { places = new Map(); byTab.set(tab, places); }
+      let held = places.get(place);
+      if (!held) { held = createRecentScreens(); places.set(place, held); }
       return held;
     },
-    forget(key?: string) {
-      if (key !== undefined) places.get(key)?.clear();
-      else for (const place of places.values()) place.clear();
+    /** Drops every side place of `tab` absent from `keep`, clearing each dropped store so a mounted reader sees an empty list. */
+    keepSides(tab: string, keep: ReadonlyMap<Place, unknown> | ReadonlySet<Place>) {
+      const places = byTab.get(tab);
+      if (!places) return;
+      for (const [place, store] of places) {
+        if (place === 'main' || keep.has(place)) continue;
+        store.clear();
+        places.delete(place);
+      }
+      if (places.size === 0) byTab.delete(tab);
+    },
+    /** Drops every place of `tab`, clearing each store so a mounted reader sees an empty list. */
+    close(tab: string) {
+      const places = byTab.get(tab);
+      if (!places) return;
+      for (const store of places.values()) store.clear();
+      byTab.delete(tab);
     },
   };
 }
@@ -103,8 +120,8 @@ export type ScreenRecent = {
   open: RecentScreens['open'];
 };
 
-/** `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. Neither opens. */
-export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; current: boolean; older: boolean; basisRejected: boolean };
+/** `view`: the name `drill.viewLabel` gives it. `older`: seen under other conditions than the applied ones. `basisRejected`: its basis may not be used now. An `older` or `basisRejected` row does not open. */
+export type RecentScreenRow = Pick<RecentScreen, 'id' | 'global' | 'page'> & { trail: DrillTrailStep[]; view?: string; current: boolean; older: boolean; basisRejected: boolean };
 export type RecentScreens = {
   /** The shown screen first, then the ones the person left by a drill, a path step or another view, newest first. */
   screens: RecentScreenRow[];
@@ -118,6 +135,12 @@ export function useHasRecentScreens(): boolean {
   const recent = useScreenMetadata(screen => (lent ? null : screen?.recent ?? null));
   const shown = recent?.shown?.id;
   return useSyncExternalStore((recent?.store ?? noStore).subscribe, () => recent != null && shown !== undefined && recent.store.read(recent.owner).some(({ id }) => id !== shown));
+}
+
+/** Whether the shown screen is one this place records, so that a list may fill here. Not in a board pane or a lent panel, nor for a menu without `drill` or a path with a gap. */
+export function useKeepsRecentScreens(): boolean {
+  const lent = use(LentPanelPlatformContext);
+  return useScreenMetadata(screen => !lent && screen?.recent?.shown != null) === true;
 }
 
 const noStore = { subscribe: () => () => {}, read: () => NONE };
@@ -136,6 +159,7 @@ export function useRecentScreens(): RecentScreens {
     screens: offeredScreens(shown, left).map((screen): RecentScreenRow => ({
       id: screen.id, global: screen.global, page: screen.page, current: screen === shown, older: screen.conditions !== shown.conditions,
       basisRejected: screen !== shown && recent.basisRejected(screen),
+      view: drillViewLabel(drill ?? undefined, screen.page, lang),
       trail: (drill?.levels ?? []).flatMap(level => {
         const [value, basis] = valuesOf(screen.page, drillLevelKeys(level)).map(([first]) => first);
         return value === undefined ? [] : [{ key: level.key, label: level.label, value, ...drillValueLabel(level, value, lang), ...(basis === undefined ? {} : { basis }) }];

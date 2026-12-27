@@ -34,7 +34,7 @@ const CSS_COLOR_KEYWORDS = new Set(`
 
 function parseRootDeclarations(css, sourceName) {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const roots = [...withoutComments.matchAll(/:root\s*\{([^}]*)\}/g)];
+  const roots = [...withoutComments.matchAll(/:root\s*(?:,\s*\[data-theme-scope\]\s*)?\{([^}]*)\}/g)];
   if (roots.length === 0) throw new Error(`${sourceName} has no :root declarations`);
 
   const properties = new Map();

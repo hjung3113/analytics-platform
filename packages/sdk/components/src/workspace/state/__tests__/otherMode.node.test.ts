@@ -44,11 +44,11 @@ it('15. switching modes without an edit keeps both layouts exactly, at viewports
         state = run(state, ctx, { type: 'mode', mode: 'fit' });
         expect(state.layout).toEqual(start.layout);
         expect(state.otherMode?.layout).toEqual(stack);
-        expect(stored(state)).toEqual(state);
+        expect(stored(state)).toEqual(JSON.parse(JSON.stringify(state)));
         state = run(state, ctx, { type: 'mode', mode: 'stack' });
         expect(state.layout).toEqual(stack);
         expect(state.otherMode?.layout).toEqual(start.layout);
-        expect(stored(state)).toEqual(state);
+        expect(stored(state)).toEqual(JSON.parse(JSON.stringify(state)));
       }
     }), { seed: 4493, numRuns: 200 });
 });

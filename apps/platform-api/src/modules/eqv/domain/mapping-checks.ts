@@ -17,10 +17,10 @@ import {
   type TypeDictionaryFile,
 } from '@eqv/core';
 
+import { isUuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 
 const ISSUES_MAX = 20;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // The platform equipment ID rule through `@eqv/core` (boundary rule 11: server runtime may not import @ap/contracts); `equipment-id-drift.test.ts` pins it to the contract.
 export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN } from '@eqv/core';
 
@@ -33,7 +33,6 @@ export type MappingScopeRef =
   | { level: 'equipment'; equipmentId: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
-export const isUuid = (v: unknown): v is string => typeof v === 'string' && UUID_PATTERN.test(v);
 export const isEquipmentId = (v: unknown): v is string => typeof v === 'string' && EQUIPMENT_ID_PATTERN.test(v);
 
 export type DictionaryScopeRef = Extract<MappingScopeRef, { level: TypeDictionaryLevel }>;

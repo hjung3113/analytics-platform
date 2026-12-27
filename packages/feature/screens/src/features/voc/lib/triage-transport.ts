@@ -45,13 +45,3 @@ export async function executeCompensatingPatch(snapshot: TriageSnapshot): Promis
   });
   return res.data;
 }
-
-export async function getVocUpdatedAt(
-  vocId: string,
-  signal?: AbortSignal,
-): Promise<{ updated_at?: unknown }> {
-  const res = await apiClient<{ updated_at?: unknown }>('GET', apiPath`/vocs/${vocId}`, {
-    ...(signal !== undefined && { signal }),
-  });
-  return res.data;
-}

@@ -6,7 +6,7 @@
 import { useCallback } from 'react';
 import { encodeFilterParams, filterParamLimit, formatInstant, instantEpochMs, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { FILTER_OP_LABELS } from './filterOps';
 import { pruneUnmet, type InstantEntry, type ResolvedFilterField } from './filterFields';
 import { instantToLocalField } from './zonedInstant';
@@ -79,14 +79,14 @@ export function useColumnFilters({ filters, change }: { filters: ColumnFilter[];
 /** Readable value of a filter as the user set it (a date range reads inclusive: the wire's exclusive `to` is shown as the day before). */
 export function describeFilter(filter: ColumnFilter, spec: ColumnFilterSpec | undefined, lang: Lang, entry?: InstantEntry): string {
   switch (filter.op) {
-    case 'contains': return formatText(COMPONENTS_MESSAGES.tableFilterContains, lang, { value: filter.value });
-    case 'equals': return formatText(COMPONENTS_MESSAGES.tableFilterEquals, lang, { value: filter.value });
+    case 'contains': return formatText(TABLE_MESSAGES.tableFilterContains, lang, { value: filter.value });
+    case 'equals': return formatText(TABLE_MESSAGES.tableFilterEquals, lang, { value: filter.value });
     case 'eq': return `= ${filter.value}`;
     case 'gte': return `≥ ${filter.value}`;
     case 'lte': return `≤ ${filter.value}`;
     // Operators beyond the first editor's two per kind (ADR-0105 vocabulary).
-    case 'startsWith': return formatText(COMPONENTS_MESSAGES.tableFilterStartsWith, lang, { value: filter.value });
-    case 'endsWith': return formatText(COMPONENTS_MESSAGES.tableFilterEndsWith, lang, { value: filter.value });
+    case 'startsWith': return formatText(TABLE_MESSAGES.tableFilterStartsWith, lang, { value: filter.value });
+    case 'endsWith': return formatText(TABLE_MESSAGES.tableFilterEndsWith, lang, { value: filter.value });
     case 'notContains': case 'notEquals': case 'neq': case 'gt': case 'lt': case 'before': case 'after':
       return `${FILTER_OP_LABELS[filter.op][lang]} ${String(filter.value)}`;
     case 'isEmpty': case 'isNotEmpty': return FILTER_OP_LABELS[filter.op][lang];
@@ -120,6 +120,6 @@ export function filterInfoRows(filters: readonly ColumnFilter[], fields: readonl
   return filters.map(f => {
     const field = fields.find(c => c.id === f.id);
     const label = field ? ('label' in field ? field.label : field.header) : f.id;
-    return [`${formatText(COMPONENTS_MESSAGES.tableFilterGenericLabel, lang)} · ${label}`, describeFilter(f, field?.filter, lang, field?.entry)];
+    return [`${formatText(TABLE_MESSAGES.tableFilterGenericLabel, lang)} · ${label}`, describeFilter(f, field?.filter, lang, field?.entry)];
   });
 }

@@ -432,6 +432,7 @@ describe('the list the cards come from', () => {
       const first = await card();
       type(first);
       fireEvent.click(within(first).getByRole('button', { name: '취소' }));
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '버리기' }));
       lose(lost); read();
       const back = await card();
       noForm();

@@ -804,21 +804,21 @@ describe('VF item decisions — review 4 (#3426 part b: generation action slot, 
       await waitFor(() => expect(drawer().getByText(/박검토가 먼저 ‘거절’로 결정했습니다\./)).toBeVisible());
       fireEvent.click(drawer().getByRole('button', { name: '내 결정으로 다시 기록' }));
     }
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
 
     // The decide right is withdrawn (read kept): the recheck is refused before the server looks up the receipt.
     rightLost = true;
     fireEvent.click(drawer().getByRole('button', { name: '같은 요청 다시 확인' }));
     await waitFor(() => expect(drawer().getByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeVisible());
     expect(drawer().getByText('처리 결과를 확인하지 못했습니다. 같은 요청으로 결과를 확인해 주세요.')).toBeVisible();
-    expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeDisabled();
+    expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toHaveAttribute('aria-disabled', 'true');
     expect(drawer().queryByRole('button', { name: '결정 기록' })).toBeNull();
     expect(drawer().queryByRole('button', { name: '내 결정으로 다시 기록' })).toBeNull();
 
     // The right returns in the same generation: only the same request may be rechecked; a new decision stays locked.
     rightLost = false;
     reopen('VF-002');
-    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).toBeEnabled());
+    await waitFor(() => expect(drawer().getByRole('button', { name: '같은 요청 다시 확인' })).not.toHaveAttribute('aria-disabled'));
     expect(drawer().queryByText('이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.')).toBeNull();
     fireEvent.click(drawer().getByRole('button', { name: '결정 바꾸기' }));
     fireEvent.click(drawer().getByRole('radio', { name: '확인' }));

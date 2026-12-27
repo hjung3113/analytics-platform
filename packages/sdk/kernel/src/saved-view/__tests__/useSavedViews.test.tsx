@@ -1548,13 +1548,15 @@ it('after a conflict the selection stays as 수정됨, and the second save sends
   expect(views.state.modified).toBe(true);
   expect(host.global.lineNames).toEqual(['L2']);
   let second: Awaited<ReturnType<SavedViews['saveToSelected']>> | undefined;
-  await act(async () => { second = await views.saveToSelected(); });
+  const over = views.startSave().overwrite();
+  expect(over.loss?.newerCopy?.version).toBe(5);
+  await act(async () => { second = await over.save({ confirmedVersion: 5 }); });
   expect(second?.ok).toBe(true);
   expect(update).toHaveBeenLastCalledWith('l1', expect.anything(), { expectedVersion: 5 });
   expect(store.rows.get('l1')).toMatchObject({ version: 6, context: { lineNames: ['L2'] } });
   expect(views.selected?.view.id).toBe('l1');
 });
-it.each([['conflict', true], ['forbidden', false], ['unavailable', false], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
+it.each([['conflict', true], ['forbidden', false], ['unavailable', true], ['invalid', false]] as const)('saveToSelected answered %s rereads the view list: %s', async (reason, rereads) => {
   const store = createFakeStore([L1]);
   mount(store, `/${query(['L1'])}`);
   await waitFor(() => expect(views.status).toBe('ready'));

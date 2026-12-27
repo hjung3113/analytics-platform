@@ -1,13 +1,13 @@
 import { useMemo, type ComponentType, type ReactNode } from 'react';
 import { ServerOff } from 'lucide-react';
-import { UNDO_WINDOW_MS, useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
+import { useI18n, usePlatform, useTimeNotation, useUnsavedGuard } from '@ap/kernel';
 import { useLinkEquipmentSelectionNotice } from '@ap/kernel/host';
 import { StateMessage, useAccessRequestState } from '@ap/components';
-import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostNotice, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
+import { FeatureScreenRoot, type HostLinkProps, type HostNavigate, type HostSearch, type HostSeam } from '@ap/feature-screens/global-screens/core';
 import { permissionRequestsHistoryPage, type TargetOf } from './links';
 import { usePrimaryActionTarget } from './primary-action-target';
 import { isReachable } from './reachable';
-import { featureQueryClient, useFeatureSession } from './session';
+import { featureQueryClient, notifyFeature, useFeatureSession } from './session';
 
 // `UnlinkedLink` lives in its own module so the link maps (`links.tsx`, `operator-links.ts`) never import this file back.
 import { UnlinkedLink } from './unlinked-link';
@@ -27,8 +27,6 @@ const noSearch: HostSearch = {};
 const useNoSearch = () => noSearch;
 const useNoTitle = (_title: string | null) => undefined;
 const useNoHere = () => '';
-
-const TONE = { success: 'info', info: 'info', warning: 'warning', error: 'danger' } as const satisfies Record<HostNotice['tone'], 'info' | 'warning' | 'danger'>;
 
 const usePermissionLinks: NonNullable<HostSeam['usePermissionLinks']> = () => {
   const { registry, resolveLink, location, route, accessibleSpaces } = usePlatform();
@@ -132,11 +130,7 @@ export function FeatureBridge({ children, canLink = noLink, Link = UnlinkedLink,
     useNavigate,
     useSearch,
     useTitle,
-    // One look on the platform: `variant` is ignored, the action is the kernel toast's single button.
-    // screen's two action lifetimes (D5, #886): no duration is screen's short undo window (standalone 4 s) — the platform keeps its 8 s undo window;
-    // `Infinity` is screen's "stay" — the kernel's action default, which stays until acted on or dismissed (06 Toast). A finite duration passes through.
-    notify: ({ tone, message, description, action, durationMs }) =>
-      String(toast(message, { tone: TONE[tone], detail: description, ...(action ? { action } : {}), ...(durationMs === undefined ? (action ? { durationMs: UNDO_WINDOW_MS } : {}) : Number.isFinite(durationMs) ? { durationMs } : {}) })),
+    notify: notice => notifyFeature(toast, notice),
     dismiss: id => dismissToast(Number(id)),
     useHere,
     // The head element `FeatureScreenPage` offers for a screen's one primary action (null outside it); a module-level hook, so the seam stays stable.

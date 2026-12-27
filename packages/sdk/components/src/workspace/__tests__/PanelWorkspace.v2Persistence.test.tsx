@@ -112,7 +112,6 @@ it('round-trips scoped and unscoped v2, consulting only v2 keys on the first sco
       rev: 0,
       opening: { scope: 'saved-view', opened: { state: base, hasStoredState: true }, at: 0 },
       state: base,
-      caps: null,
       edit: null,
       declaration: { identity: 'a', ids: ['a'] },
       removedSeq: null,

@@ -12,6 +12,11 @@ export function matchesJsonSchema(schema: JsonSchemaNode, value: unknown): boole
     if (typeof schema.maxLength === 'number' && [...value].length > schema.maxLength) return false;
     if (typeof schema.pattern === 'string' && !new RegExp(schema.pattern, 'u').test(value)) return false;
   }
+  if (schema.type === 'integer' || schema.type === 'number') {
+    if (typeof value !== 'number' || (schema.type === 'integer' && !Number.isInteger(value))) return false;
+    if (typeof schema.minimum === 'number' && value < schema.minimum) return false;
+    if (typeof schema.maximum === 'number' && value > schema.maximum) return false;
+  }
   if (schema.type === 'array') {
     if (!Array.isArray(value)) return false;
     if (typeof schema.minItems === 'number' && value.length < schema.minItems) return false;

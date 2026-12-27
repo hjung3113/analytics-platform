@@ -2,8 +2,8 @@ import { useLayoutEffect, type ReactNode } from 'react';
 import { useI18n, useUnsavedGuard } from '@ap/kernel';
 import { FormSurfaceHost, type FormSurfaceGuardProps } from '@ap/ui';
 
-function KernelGuard({ dirty, onRequest, onDiscard, attachRelease }: FormSurfaceGuardProps) {
-  const release = useUnsavedGuard(dirty, { leaves: 'address', kind: 'form', onRequest, onDiscard });
+function KernelGuard({ dirty, leaves = 'address', onRequest, onDiscard, attachRelease }: FormSurfaceGuardProps) {
+  const release = useUnsavedGuard(dirty, { leaves, kind: 'form', onRequest, onDiscard });
   useLayoutEffect(() => {
     attachRelease(release);
     return () => attachRelease(null);

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { cpSync } from 'node:fs';
-import { createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { expect, test, type Page } from '@playwright/test';
 
 let server: ChildProcess | undefined;
@@ -14,22 +14,18 @@ test.beforeAll(async () => {
   if (!kit) throw new Error('AP_SDK_KIT_DIR is required');
   const root = resolve(kit, 'round-trip');
   cpSync(resolve(import.meta.dirname, '../../../tooling/sdk/fixtures/out-of-repo-assembly/round-trip'), root, { recursive: true });
-  const port = await new Promise<number>((done, reject) => {
-    const socket = createServer();
-    socket.once('error', reject);
-    socket.listen(0, '127.0.0.1', () => {
-      const address = socket.address();
-      if (!address || typeof address === 'string') throw new Error('No fixture port');
-      socket.close((error) => error ? reject(error) : done(address.port));
-    });
-  });
-  origin = `http://127.0.0.1:${port}`;
-  server = spawn(resolve(kit, 'node_modules/.bin/vite'), [root, '--config', resolve(root, 'vite.config.ts'), '--host', '127.0.0.1', '--port', String(port), '--strictPort'], { cwd: kit, stdio: 'pipe' });
+  // The port is the one vite takes and prints. Without `--port` it goes on to the next when another socket has one; a port picked before it
+  // listens can be lost, and `--port 0` picks one that way too (#4788).
+  server = spawn(resolve(kit, 'node_modules/.bin/vite'), [root, '--config', resolve(root, 'vite.config.ts'), '--host', '127.0.0.1'], { cwd: kit, stdio: 'pipe' });
   let output = '';
-  server.stdout?.on('data', (chunk) => { output += chunk; });
+  let stdout = '';
+  server.stdout?.on('data', (chunk) => { output += chunk; stdout += chunk; });
   server.stderr?.on('data', (chunk) => { output += chunk; });
   await expect.poll(async () => {
     if (server?.exitCode !== null) throw new Error(`Fixture server exited: ${output}`);
+    const printed = /Local:\s+(http:\/\/127\.0\.0\.1:\d+)\//.exec(stripVTControlCharacters(stdout))?.[1];
+    if (!printed) return 0;
+    origin = printed;
     try { return (await fetch(origin)).status; } catch { return 0; }
   }, { timeout: 60_000 }).toBe(200);
 });

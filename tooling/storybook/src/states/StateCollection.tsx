@@ -11,7 +11,7 @@ type StateCardProps = {
   interaction?: string;
   reason?: string;
   tokens: readonly ThemeColorToken[];
-  marks?: readonly { name: string; value: number | string }[];
+  marks?: readonly { name: string; value: number | string | readonly number[] }[];
   sample?: (close: () => void) => ReactNode;
   launchLabel?: string;
 };
@@ -181,7 +181,7 @@ export function StateCard({
                 key={mark.name}
                 className="t-mono rounded border border-border-subtle bg-surface-sunken px-1.5 py-0.5 text-tiny text-text-secondary"
               >
-                {mark.name}={String(mark.value)}
+                {mark.name}={Array.isArray(mark.value) ? mark.value.join(', ') : String(mark.value)}
               </span>
             ))}
           </div>

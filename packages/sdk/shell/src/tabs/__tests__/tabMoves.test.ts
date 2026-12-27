@@ -45,7 +45,8 @@ const cardsOf = ({ tabs, shown }: { tabs: LiveTabs | null; shown: ShownTab }) =>
   .map(({ id, screens }) => (id !== shown.tab ? '' : shown.screens.length > 0 ? '*' : '~') + screens.map(({ menuId }) => menuId).join('+')).join('|');
 function focusOf({ tabs, focus }: ReturnType<typeof carryOut>): Focus {
   if (focus === null) return 'caller';
-  return typeof focus === 'string' ? focus : `card ${tabs!.board.sheets.findIndex(({ id }) => id === focus.card) + 1}`;
+  if (typeof focus === 'string') return focus;
+  return 'side' in focus ? 'side' : `card ${tabs!.board.sheets.findIndex(({ id }) => id === focus.card) + 1}`;
 }
 
 describe('where each action leads from each state (#4523)', () => {
@@ -111,6 +112,13 @@ describe('the record of a tab, the limit and a list that changed', () => {
     expect([copy.id, layoutOf(copy), shareOf(copy)]).toEqual(['copy', '1x2', 30]);
   });
 
+  it('focuses the matching side pane by id for pick and resume across multiple side screens', () => {
+    const wide = showTab(startTabs(null, { tab: 't1', screens: [screen('a'), screen('b'), screen('c')], sideIds: ['p1', 'p2'] }), { tab: 't1', screens: [screen('a'), screen('b'), screen('c')], sideIds: ['p1', 'p2'] });
+    const state: TabsState = { tabs: wide, shown: { tab: 't1', screens: [screen('a'), screen('b'), screen('c')], sideIds: ['p1', 'p2'] }, last: null };
+    expect(planMove(state, { do: 'pick', menuId: 'c' }, facts).focus).toEqual({ side: 'p2' });
+    expect(planMove(state, { do: 'resume', address: '/c' }, facts).focus).toEqual({ side: 'p2' });
+  });
+
   it('changes the list there is once a question is answered, not the one it was asked from', () => {
     const state = at(tabs('a', 'b', 'c'), 'c', screen('c'));
     const move = planMove(state, { do: 'show', id: 'a' }, facts);
@@ -172,7 +180,7 @@ describe('generated walks', () => {
           const there = best.id === shown.tab && shown.screens.length > 0;
           expect([write.do, answer.full], say).toEqual([!there ? 'show' : best.place === 0 && action.do === 'pick' ? 'here' : 'none', undefined]);
           if (write.do === 'show') expect(write.sheet.id, say).toBe(best.id);
-          if (best.place === 1) expect(end.focus, say).toBe('side');
+          if (best.place === 1) expect(end.focus, say).toEqual({ side: expect.any(String) });
           else if (best.id !== shown.tab) expect(end.focus, say).toBeNull();
           else if (!there) expect(end.focus, say).toEqual(end.tabs && end.tabs.board.sheets.length > 1 ? { card: best.id } : 'title');
         } else {
@@ -192,7 +200,12 @@ describe('generated walks', () => {
       if (closes) expect(end.tabs!.closed[0].sheet.id, say).toBe(action.id);
       expect(new Set(left).size, say).toBe(left.length);
       if (write.do === 'open' || write.do === 'here') expect(end.focus, say).toBeNull();
-      if (end.focus !== null && typeof end.focus === 'object') expect([left.length > 1, left.includes(end.focus.card), end.focus.card], say).toEqual([true, true, stopOf(end.tabs!.board.sheets, end.shown.tab)]);
+      // A closed hidden tab gives focus to the hidden one after it, else before it, so that one more Delete never closes the shown one (#4748). Any other card is the shown one's.
+      if (closes && action.id !== shown.tab) {
+        const at = sheets.findIndex(({ id }) => id === action.id);
+        const [before, after] = [sheets.slice(0, at), sheets.slice(at + 1)].map(side => side.map(({ id }) => id).filter(id => id !== shown.tab));
+        expect(end.focus, say).toEqual(left.length > 1 ? { card: after.at(0) ?? before.at(-1) } : 'title');
+      } else if (end.focus !== null && typeof end.focus === 'object' && 'card' in end.focus) expect([left.length > 1, left.includes(end.focus.card), end.focus.card], say).toEqual([true, true, stopOf(end.tabs!.board.sheets, end.shown.tab)]);
       if (['show', 'close', 'duplicate', 'reopen'].includes(action.do) && !answer.full) expect(end.focus, say).not.toBeNull();
       const { focus: _focus, ...then } = end;
       state = then;

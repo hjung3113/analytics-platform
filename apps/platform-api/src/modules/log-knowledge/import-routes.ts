@@ -1,3 +1,4 @@
+import { isUuid } from '../../lib/input/fields.js';
 import { viewerOf } from './repositories/access-visibility.js';
 // Also `POST …/imports/:jobId/apply` and `GET …/imports/:jobId/report.csv` (#1195 b, below the upload).
 // `POST /api/v1/log-knowledge/imports` — uploads a catalog import file and stages it (#1195 a, design v0.6 §6.2 ①).
@@ -32,7 +33,7 @@ import {
   platformActorOf,
 } from '../platform-port/transport.js';
 import { encodeRfc5987, asciiFallback } from '../attachments/rfc5987.js';
-import { UUID_PATTERN, importAuthorizer } from './import-actions.js';
+import { importAuthorizer } from './import-actions.js';
 import { IMPORT_APPLY_BUDGET_MS, type ApplyResult, type ImportApplyHooks, type Progress, runApply } from './import-apply-service.js';
 import { toCsvDocument } from './domain/csv-export.js';
 import { readReportRows } from './repositories/import-apply-repo.js';
@@ -217,7 +218,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       return sendError(reply, 'permission.denied', 'No permission knowledge.catalog.import');
     }
     const jobId = String((req.params as { jobId?: string }).jobId ?? '').toLowerCase();
-    if (!UUID_PATTERN.test(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
+    if (!isUuid(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
     const expected = (req.body as { expectedPlanVersion?: unknown } | null)?.expectedPlanVersion;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 1) {
       return refuse(reply, 400, 'invalid', 'expectedPlanVersion must be a positive integer');
@@ -260,7 +261,7 @@ export const importRoutes: FastifyPluginAsync<ImportRoutesOptions> = async (app,
       return sendError(reply, 'permission.denied', 'No permission knowledge.catalog.import');
     }
     const jobId = String((req.params as { jobId?: string }).jobId ?? '').toLowerCase();
-    if (!UUID_PATTERN.test(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
+    if (!isUuid(jobId)) return refuse(reply, 404, 'not_found', 'import job not found');
     const job = await getVisibleJob(opts.db, viewerOf(actor), jobId);
     if (!job) return refuse(reply, 404, 'not_found', 'import job not found');
     const rows = await readReportRows(opts.db, actor.workspace_id, job.id, job.validationGeneration);

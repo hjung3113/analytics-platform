@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expectFooterClear, expectSelectionFooterClear, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expectFooterClear, expectSelectionFooterClear, expectStatisticsInTip, expandPageHead, holdRangeDrag, expectWorkspacePreset, layoutMenuClosed, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, scrollOffsets, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -159,7 +159,8 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
   });
 
   // #4522: the plot is taller than a 2x2 pane, so the action row opens below what the reader sees; in the cycle-time screen the dock panel scrolls too.
-  for (const [menu, menuId, title] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세'], ['사이클타임 상세', 'cycle-time', '사이클타임 추세']] as const) {
+  // That dock panel is too low for the range statistics beside the plot, so they stand behind the info button (§16).
+  for (const [menu, menuId, title, inTip] of [['생산성 개요', 'productivity-overview', 'Job 처리량 추세', []], ['사이클타임 상세', 'cycle-time', '사이클타임 추세', ['P50', 'P95']]] as const) {
     test(`2x2 칸의 ${menu}에서 구간을 끌어 고르면 조작이 보이는 만큼 한 번 스크롤한다 (#4522)`, async ({ page }, testInfo) => {
       const sheet = boardSheet('short', '낮은 칸', '2x2', [boardScreen(`v=1&scopeId=MEM&${PERIOD}&roomNames=PHOTO`, menuId), null, null, null]);
       await signInWithBoard(page, 'engineer', boardOf(sheet));
@@ -169,7 +170,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       await nextFrames(page);
       expect(await scrollOffsets(panel), 'nothing moves while the drag is still going').toEqual(before);
       await page.mouse.up();
-      await expectFooterClear(panel);
+      await expectFooterClear(panel, { statistics: inTip.length > 0 ? 'tip' : 'footer' });
       expect(await scrollOffsets(panel), 'the pane scrolled').not.toEqual(before);
       await evidence(page, testInfo, `board-2x2-${menuId}`);
       // Only the drag scrolls: the reader's own scroll afterwards stays where they put it.
@@ -177,6 +178,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
       const chosen = await scrollOffsets(panel);
       await nextFrames(page);
       expect(await scrollOffsets(panel)).toEqual(chosen);
+      if (inTip.length > 0) await expectStatisticsInTip(page, panel, inTip);
     });
   }
 
@@ -2032,6 +2034,32 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     expect(await mainScrolls(page)).toBe(false);
   });
 
+  test('겹친 두 팝업은 Esc 한 번에 맨 위 하나만 닫힌다 (#4835)', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expandedBarsAtLoad(page);
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await collapseBars(page);
+    const trigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const query = page.getByRole('dialog', { name: '조회 조건', exact: true });
+    await trigger.click();
+    const choice = page.getByRole('radio', { name: '서버 오류 (error)' });
+    await choice.click();
+    // The switch rebuilds the screen, and the editor whose stored choice is open comes back above the scenario popover.
+    await expect(query).toBeVisible();
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(query).toHaveCount(0);
+    await nextFrames(page);
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(choice).toBeFocused();
+
+    await page.keyboard.press('Escape');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await expect(trigger).toBeFocused();
+  });
+
   test('마우스로 끈 패널 경계 크기는 저장되고 새로고침 뒤에도 남는다 (#754)', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(CYCLE);
@@ -2340,6 +2368,15 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
   const bound = (page: Page, index: number, name: 'aria-valuemin' | 'aria-valuemax') => rowSeparators(page).nth(index).getAttribute(name).then(Number);
   const stored = async (page: Page) => (await page.evaluate(pattern => Object.entries(localStorage).filter(([key]) => new RegExp(pattern).test(key)), STORE.source)) // O-1 owner decision
     .map(([key, value]) => storedPercent({ getItem: () => value }, key)!); // O-1 owner decision
+  /**
+   * The stored row heights inside each separator's range. A height the person did not drag is stored whole and drawn no higher than the
+   * visible area (06 §12.8, #3660), so the stored number can be higher than the drawn one.
+   */
+  const storedInRange = async (page: Page) => {
+    const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => [Number(item.getAttribute('aria-valuemin')), Number(item.getAttribute('aria-valuemax'))] as const));
+    const rows: number[] | undefined = (await stored(page))[0]?.rows;
+    return rows?.map((px, index) => Math.max(ranges[index]![0], Math.min(px, ranges[index]![1])));
+  };
   const cycleRequests = (page: Page) => page.evaluate(() => performance.getEntriesByName('platform:mock-menu-query')
     .filter(entry => /^analytics\.cycle\.(kpi|trend|dist|slow)$/.test(String((entry as PerformanceMark).detail?.endpoint))).length);
   const near = (actual: number, expected: number, tolerance = ROUNDING) => Math.abs(actual - expected) <= tolerance;
@@ -2613,7 +2650,8 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     await expect(group.getByRole('tab')).toHaveCount(2);
     const rows = await rowPx(page);
     // Let the 300 ms layout save flush first, so the snapshot holds the stack state rather than the value before it.
-    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack', rows }]);
+    await expect.poll(() => stored(page)).toMatchObject([{ mode: 'stack' }]);
+    await expect.poll(() => storedInRange(page)).toEqual(rows);
     const snapshot = JSON.stringify(await stored(page));
     await startMouseDrag(page, group.locator('.dv-void-container'));
     await expect(dropStrip(page)).toHaveCount(0);
@@ -2745,9 +2783,20 @@ test.describe('작업 영역 아래로 쌓기 (#686, 06 §12.8)', () => {
     // that still has a range, or on the first one when none does.
     const ranges = await rowSeparators(page).evaluateAll(items => items.map(item => Number(item.getAttribute('aria-valuemax')) - Number(item.getAttribute('aria-valuemin'))));
     const movable = Math.max(0, ranges.findIndex(range => range > 0));
+    // Nobody moved anything yet, so nothing is stored.
+    expect(await stored(page)).toEqual([]);
     await rowSeparators(page).nth(movable).focus();
     await page.keyboard.press(ranges[movable]! > 0 ? 'ArrowUp' : 'ArrowDown');
-    await expect.poll(async () => (await stored(page))[0]?.rows).toEqual(await rowPx(page));
+    // The moved row is stored as drawn; the others keep their exact declared height (preferredHeight + 40px strip: trend 460, summary/distribution 480, slow 460).
+    const declaredRows = [460, 480, 460];
+    await expect.poll(async () => (await stored(page))[0]?.rows?.[movable]).toBe((await rowPx(page))[movable]);
+    // This pane is too short for the heights the other rows ask for: they keep their exact declared height in storage while drawn lower.
+    const drawn = await rowPx(page);
+    const expectedStored = declaredRows.map((px, index) => (index === movable ? drawn[index]! : px));
+    expect((await stored(page))[0]?.rows).toEqual(expectedStored);
+    const lowered = expectedStored.map((px, index) => index !== movable && px > drawn[index]!);
+    expect(lowered).toEqual(drawn.map((_, index) => index !== movable));
+    expect(await storedInRange(page)).toEqual(await rowPx(page));
     expect(await boardTabLabels()).toEqual(labels);
     expect(await boardKey()).toBe(board);
     // The board's own boundaries keep their percent contract: same values, never a px range.
@@ -3301,7 +3350,7 @@ test.describe('분석 보드 창 (#893 893d)', () => {
     await page.getByRole('menuitem', { name: '왼쪽 위' }).click();
     const before = await box(windowFrame(page));
     // The window stops under the ordinary screen's page header and never covers it (UX-3).
-    const head = await box(page.locator('[data-page-sticky-header] > header'));
+    const head = await box(page.locator('[data-page-sticky-header] header'));
     expect(before.y).toBeGreaterThanOrEqual(Math.round(head.y + head.height));
     await expect(mainHeading(page)).toBeVisible();
     await page.getByRole('button', { name: '최대화', exact: true }).click();

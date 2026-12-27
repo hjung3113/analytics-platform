@@ -3,7 +3,7 @@ import { Button, RichEditor, richContentPlainText, useImeEnterGuard, useMovableH
 import { Bold, Code, Italic, Link, List, Loader2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { ACTIVITY_MESSAGES } from './messages';
 
 export interface RichCommentComposerProps {
   surface: 'comment';
@@ -46,7 +46,7 @@ function CommentToolbar({ editor, disabled, editorRegion, children }: {
   editorRegion: RefObject<HTMLDivElement | null>;
   children?: ReactNode;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTIVITY_MESSAGES);
   const [, refresh] = useReducer((n: number) => n + 1, 0);
   const [invalidLink, setInvalidLink] = useState(false);
   useEffect(() => {
@@ -92,7 +92,7 @@ function CommentToolbar({ editor, disabled, editorRegion, children }: {
   </>;
 }
 
-const FIELD_ERROR_MESSAGES: Record<string, keyof typeof COMPONENTS_MESSAGES> = {
+const FIELD_ERROR_MESSAGES: Record<string, keyof typeof ACTIVITY_MESSAGES> = {
   required: 'commentBlank', too_long: 'commentFieldTooLong', secret_detected: 'commentFieldSecret',
 };
 
@@ -101,7 +101,7 @@ const FIELD_ERROR_MESSAGES: Record<string, keyof typeof COMPONENTS_MESSAGES> = {
  * is unsupported formatting). Callers pass the result to `onSubmit`'s `{ error }` or show it beside the composer.
  */
 export function useCommentFieldErrorText(): (code: string) => string {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTIVITY_MESSAGES);
   // Own keys only: an inherited name such as `constructor` is an unknown code too.
   return useCallback((code: string) => m((Object.hasOwn(FIELD_ERROR_MESSAGES, code) ? FIELD_ERROR_MESSAGES[code] : undefined) ?? 'commentFieldInvalid'), [m]);
 }
@@ -116,7 +116,7 @@ export function RichCommentComposer({
   surface, label, placeholder, limit, submitLabel, onSubmit, initialDraft = null, onDraftChange,
   disabled = false, disabledReason, submitBlockedReason, toolbar, references, sendStatus, unconfirmed,
 }: RichCommentComposerProps) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(ACTIVITY_MESSAGES);
   const [draft, setDraft] = useState(initialDraft);
   const [draftVersion, nextDraftVersion] = useReducer((version: number) => version + 1, 0);
   const [submission, setSubmission] = useState<Submission>({ status: 'idle' });

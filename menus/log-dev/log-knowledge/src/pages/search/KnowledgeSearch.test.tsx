@@ -263,6 +263,10 @@ describe('confirmed knowledge search', () => {
     fireEvent.click(screen.getByRole('button', { name: '필터' }));
     expect(screen.getAllByRole('button', { name: '필터 초기화' })).toHaveLength(1);
   });
+  it('reads the interpreted direction on its accent tint in the label colour (#4648)', async () => {
+    mount();
+    expect((await screen.findByText(/방향으로 해석:/)).parentElement?.className).toMatch(/bg-accent-primary-soft .*text-accent-primary-label(?![\w-])/);
+  });
   it.each(['STEP_PROCESS before PROCESS_START', 'STEP_PROCESS→PROCESS_START', 'STEP_PROCESS →PROCESS_START', 'STEP_PROCESS→ PROCESS_START'])('removes direction and preserves plain terms after reload for %s', async q => {
     const view = mount(new URLSearchParams({ q }).toString());
     await screen.findByText(/방향으로 해석:/);

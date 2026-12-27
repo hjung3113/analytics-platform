@@ -7,7 +7,7 @@
       "type": "object",
       "propertyNames": {
         "type": "string",
-        "pattern": "^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$"
+        "pattern": "^(?:favorites|recents|lastScope|lang|motion|theme|columns:[A-Za-z0-9_.-]{1,100})$"
       },
       "additionalProperties": {
         "$ref": "#/$defs/__schema0"

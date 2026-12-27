@@ -585,6 +585,7 @@ describe('recent Sources in the create dialog (#2543b)', () => {
       else fireEvent.change(files, { target: { value: files.value + '\n' + typedFiles } });
       refused = true;
       fireEvent.click(choice);
+      fireEvent.click(screen.getByRole('button', { name: '버리기' }));
       await picker.findByText('이 Scope에 접근 권한이 없습니다');
       expect(owner.value).toBe(manual === 'sourceOwner' ? 'typed-owner' : '');
       expect(files.value).toBe(manual === 'files' ? typedFiles : '');
@@ -643,6 +644,7 @@ describe('recent Sources in the create dialog (#2543b)', () => {
       fireEvent.change(files, { target: { value: files.value + '\n' + manualLine } });
       changed = true;
       fireEvent.click(change === 'missing' ? choice : screen.getByText('Refresh detail'));
+      if (change === 'missing') fireEvent.click(screen.getByRole('button', { name: '버리기' }));
       await picker.findByText('선택한 Source를 불러오지 못했습니다. 직접 입력해 주세요.');
       expect(owner.value).toBe('');
       expect(files.value).toBe(manualLine);
@@ -707,6 +709,7 @@ describe('recent Sources in the create dialog (#2543b)', () => {
       await waitFor(() => expect((screen.getByLabelText('Source 소유자') as HTMLInputElement).value).toBe('source-owner'));
       fireEvent.change(within(dialog).getByLabelText('조사 이름'), { target: { value: '작성 중' } });
       fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+      fireEvent.click(screen.getByRole('button', { name: '버리기' }));
       await waitFor(() => expect(screen.queryByRole('dialog', { name: '조사 만들기' })).toBeNull());
       fireEvent.click(screen.getByRole('button', { name: '다시 열기' }));
       dialog = await screen.findByRole('dialog', { name: '조사 만들기' });

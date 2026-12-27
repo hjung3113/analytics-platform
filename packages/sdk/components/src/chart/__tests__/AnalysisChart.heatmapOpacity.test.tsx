@@ -88,10 +88,12 @@ type HeatmapRing = {
   };
 };
 
+/** The place of a row, which a ring writes next to its colour. */
+const placeOf = (row: number[] | { value: number[] }) => Array.isArray(row) ? row : row.value;
 const pitchFor = (side: number) => side + Math.min(8, side / 3);
 
 function drawRings(helpers: HeatmapRing[], width: number, height: number) {
-  return helpers.flatMap(({ id, z, data, renderItem }) => data.flatMap(row => {
+  return helpers.flatMap(({ id, z, data, renderItem }) => data.map(placeOf).flatMap(row => {
     const column = itemAt(row, 0);
     const centerX = (column + 1) * pitchFor(width);
     const ring = renderItem({}, {
@@ -992,7 +994,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           expect(item.label.formatter()).toBe('미측정');
           heatmapSizeByGrid.set(gridSpec!, [18, 40]);
           expect(item.label.formatter()).toBe('');
-          expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([[0, 0, 0]]);
+          expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([{ value: [0, 0, 0], stroke: readColorToken('chart-no-data-pattern') }]);
           const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
           expect(tooltip.formatter({ dataIndex: 0 })).toContain('미측정');
           heatmapSizeByGrid.set(gridSpec!, [42, 40]);
@@ -1071,7 +1073,7 @@ describe('owner-picked heatmap marks (#4131, #4132)', () => {
           expect(scatter.data).toHaveLength(2);
           fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
           expect(screen.getAllByRole('checkbox')).toHaveLength(2);
-          expect(screen.getByText(/4칸 비어 있음/)).toBeInTheDocument();
+          expect(screen.getByText(/4칸 데이터 없음/)).toBeInTheDocument();
           break;
         }
         case 'controlled-vs-local': {

@@ -5,6 +5,8 @@ export const SYSTEMS_MESSAGES = {
   // Systems
   systemsBusinessSystem: { ko: '업무 시스템', en: 'Business system' },
   systemsTrackedSystem: { ko: '추적 시스템', en: 'Tracked system' },
+  systemsVocCreate: { ko: 'VOC 등록', en: 'VOC creation' },
+  systemsNoSystemMatches: { ko: '조건에 맞는 시스템이 없습니다.', en: 'No system matches the conditions.' },
   systemsLink: { ko: '연결 상태', en: 'Link' },
   systemsPlatformDefault: { ko: '플랫폼 기본', en: 'Platform default' },
   systemsOutsideThePlatform: { ko: '플랫폼 밖', en: 'Outside the platform' },

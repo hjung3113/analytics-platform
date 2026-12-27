@@ -11,7 +11,7 @@
 # live volumes: --replace-live (only for the live/source project name, with RESTORE_CONFIRM=<project>) just stops the live
 # containers first, because the target uses the same project name; the live volumes stay as the rollback.
 #
-# Order (the target cluster is created WITHOUT init.sql; compose override needs docker compose >= 2.24):
+# Order (the target cluster is created WITHOUT init.sql; compose override needs docker compose >= 2.24.4):
 #   verify-backup -> empty postgres -> globals.sql (fail on error; only the bootstrap `postgres` role lines skipped)
 #   -> CREATE DATABASE platform OWNER platform_migrate -> CREATE EXTENSION vector, pg_trgm -> pg_restore --exit-on-error
 #   (owners and ACLs; the extension entries are skipped, it exists) -> CONNECT grants -> set-role-passwords (passwords
@@ -98,23 +98,24 @@ fi
 [ -f "$ENV_FILE" ] || bk_die "env file not found: $ENV_FILE (--env-file)" 2
 [ -f "$COMPOSE_FILE" ] || bk_die "compose file not found: $COMPOSE_FILE" 2
 command -v docker >/dev/null 2>&1 || bk_die 'docker is required' 2
+bk_require_compose
 
 # 3. Volume isolation (F1): unique new names, none of them a source volume, none existing.
 PG_VOL="${PROJECT}_postgres"
 MINIO_VOL="${PROJECT}_minio"
 [ "$PG_VOL" != "$MINIO_VOL" ] || bk_die 'target volume names are identical'
-# The live volume names as compose resolves them (shell over env file, quotes, comments, defaults), read before this script
-# exports its own values. The resolved config holds secrets: it only goes through this pipe, and its errors are not shown.
-src_volumes="$(bk_dc config 2>/dev/null | awk '
-  /^[^ ]/ { top = $1 }
-  top == "volumes:" && /^  [^ ]/ { key = $1 }
-  top == "volumes:" && /^    name:/ { gsub(/["\047]/, "", $2); name[key] = $2 }
-  END { print name["release-postgres-data:"] "|" name["release-minio-data:"] }')" || src_volumes=''
-src_pg="${src_volumes%%|*}"
-src_minio="${src_volumes#*|}"
-{ [ -n "$src_pg" ] && [ -n "$src_minio" ]; } || bk_die "could not read the volume names of the live stack from docker compose (>= 2.24 is required, and $COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`). Nothing was stopped or started. To see the cause: $(bk_dc_hint) config --quiet"
-LIVE_VOLUMES="RELEASE_POSTGRES_VOLUME=$(printf '%q' "$src_pg") RELEASE_MINIO_VOLUME=$(printf '%q' "$src_minio")"
-TARGET_VOLUMES="RELEASE_POSTGRES_VOLUME=$PG_VOL RELEASE_MINIO_VOLUME=$MINIO_VOL"
+# The live names, read before this script exports its own values and puts its own override in the place of the one it got.
+LIVE_OVERRIDE="${BK_COMPOSE_OVERRIDE:-}"
+src_names="$(bk_data_names)" || src_names='- - -'
+read -r src_pg src_minio src_bucket <<<"$src_names"
+{ [ "$src_pg" != - ] && [ "$src_minio" != - ]; } || bk_die "could not read the volume names and the attachment bucket of the live stack from docker compose ($COMPOSE_FILE must define the volumes \`release-postgres-data\` and \`release-minio-data\`, and STORAGE_S3_BUCKET of the backend). Nothing was stopped or started. To see the cause: $(bk_dc_hint "$LIVE_OVERRIDE") config --quiet"
+[ "$IS_LIVE" -eq 0 ] || bk_check_data_names "$src_names" # only --replace-live prints a command for the live stack
+LIVE_VALUES="$(bk_data_values "$src_pg" "$src_minio" "$src_bucket")"
+BK_HINT_VALUES="$(bk_data_values "$PG_VOL" "$MINIO_VOL" "$BUCKET")" # the target: the bucket the objects are restored into
+live_dc_hint() { # live_dc_hint <pin file or empty>: the command for the live stack
+  local BK_HINT_VALUES="$LIVE_VALUES"
+  bk_dc_hint "$LIVE_OVERRIDE" "$1"
+}
 for src in "$src_pg" "$src_minio" feedbackops-release-1060_release-postgres-data feedbackops-release-1060_release-minio-data; do
   [ "$src" != "$PG_VOL" ] && [ "$src" != "$MINIO_VOL" ] || bk_die "target volume '$src' is a source/live volume; choose another --project"
 done
@@ -123,10 +124,6 @@ for v in "$PG_VOL" "$MINIO_VOL"; do
     bk_die "volume '$v' already exists; restore needs fresh volumes (pick a new --project, or remove the old target yourself after checking it)"
   fi
 done
-cv="$(docker compose version --short 2>/dev/null || echo 0)"
-cv="${cv#v}"
-IFS=. read -r cv_major cv_minor _ <<<"$cv"
-{ [ "${cv_major:-0}" -gt 2 ] || { [ "${cv_major:-0}" -eq 2 ] && [ "${cv_minor:-0}" -ge 24 ]; }; } || bk_die "docker compose >= 2.24 is required (found '$cv')"
 
 # 3b. Image pair: the images started below must be the build this backup was taken with, or provably
 # schema-compatible (journal check below, always). Checked before anything starts; the checked image ids are pinned.
@@ -176,6 +173,7 @@ fail_hint() {
   # A signal does not end the cleanup, but it does end a hung child: a handler, unlike '', is not inherited.
   trap : INT TERM HUP
   trap - EXIT ERR
+  trap '' PIPE XFSZ # a message that cannot be written must not end the cleanup before the lock release
   set +e # every step below is tried, whatever happened to the one before
   if [ "$rc" -ne 0 ]; then
     if [ "$TARGET_STARTED" -eq 1 ]; then
@@ -198,11 +196,12 @@ fail_hint() {
       if [ -z "$PINS_UNREAD" ]; then bk_log "The pin file $PINS_FILE is unchanged (it still names the images from before this restore)."
       else bk_log "WARNING: the pin file $PINS_FILE could not be read after the failed mv. Before you use it, make sure it has the content of $PINS_UNREAD (the copy from before this restore)."; fi
     fi
+    { [ "$LIVE_STOP_TRIED" -eq 0 ] && [ "$TARGET_STARTED" -eq 0 ]; } || bk_shell_note
     if [ "$LIVE_STOP_TRIED" -eq 1 ]; then
       [ "$target_stopped" -eq 1 ] || bk_log 'Before you start the live stack, make sure the target is stopped (see the WARNING above).'
       [ "$HAS_PINS" -eq 1 ] || bk_log "$LOCAL_IMAGES_NOTE"
       bk_log "A stop of the live project '$PROJECT' was tried for --replace-live: some or all of its containers may be stopped; its volumes are unchanged. Start it again on them with:"
-      bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$live_pins") up -d --force-recreate"
+      bk_log "  $(live_dc_hint "$live_pins") up -d --force-recreate </dev/null"
     fi
     if [ "$TARGET_STARTED" -eq 1 ]; then
       bk_log "Target project '$PROJECT' keeps its half-built volumes for inspection: $PG_VOL, $MINIO_VOL."
@@ -264,12 +263,6 @@ YAML
 
 
 
-if [ "$IS_LIVE" -eq 1 ]; then
-  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
-  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
-  bk_dc stop >/dev/null
-fi
-
 # Free port for the verification backend: never the live one.
 free_port() {
   local p=13001
@@ -279,9 +272,20 @@ free_port() {
   done
   return 1
 }
+# A compose file can make another name out of a variable. The checks below would then pass on an empty bucket or volume. Asked
+# for both starts of the target, each with its own files and port: the switch-over, then the verification.
+BK_COMPOSE_OVERRIDE='' bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
+CHECK_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
+BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1 bk_check_target_names "$PG_VOL" "$MINIO_VOL" "$BUCKET"
+if [ "$IS_LIVE" -eq 1 ]; then
+  bk_log "--replace-live confirmed: stopping the running '$PROJECT' stack (volumes stay untouched)"
+  LIVE_STOP_TRIED=1 # before the stop: one that fails or is interrupted may have stopped some containers already
+  # With the operator's files and values: a service that only the override defines must stop too.
+  BK_COMPOSE_OVERRIDE="$LIVE_OVERRIDE" bk_dc stop >/dev/null
+fi
+export BACKEND_PORT="$CHECK_PORT" BACKEND_BIND=127.0.0.1
 export RELEASE_POSTGRES_VOLUME="$PG_VOL" RELEASE_MINIO_VOLUME="$MINIO_VOL"
-BACKEND_PORT="$(free_port)" || bk_die 'no free port for the verification backend'
-export BACKEND_PORT BACKEND_BIND=127.0.0.1
+export STORAGE_S3_BUCKET="$BUCKET" # the check must read the bucket the objects are restored into, not the one of this shell or env file
 bk_log "target project $PROJECT, volumes $PG_VOL and $MINIO_VOL, verification backend on 127.0.0.1:$BACKEND_PORT"
 
 # 4. Empty cluster.
@@ -297,7 +301,7 @@ nodb="$(bk_psql -d postgres -c "select count(*) from pg_database where datname n
 bk_log 'applying globals.sql'
 grep -vE '^(CREATE|ALTER) ROLE postgres( |;)' "$BACKUP_DIR/globals.sql" | bk_dc exec -T postgres psql -X -q -v ON_ERROR_STOP=1 -U postgres -d postgres -f - >/dev/null
 bk_psql -d postgres -c "CREATE DATABASE $DB OWNER platform_migrate" >/dev/null
-# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (backup.test.mjs pins this).
+# The listing below skips extension entries, so every extension of scripts/db/init.sql must exist first (restore.test.mjs pins this).
 for ext in vector pg_trgm; do bk_psql -d "$DB" -c "CREATE EXTENSION $ext" >/dev/null; done
 bk_log 'pg_restore (owners and ACLs, exit on first error)'
 bk_dc cp "$BACKUP_DIR/platform.dump" postgres:/tmp/platform.dump
@@ -412,10 +416,11 @@ trap '' PIPE XFSZ
 set +e # the restore is done: every step below is tried, whatever happened to the one before
 bk_log "RESTORE VERIFIED into project '$PROJECT' (volumes $PG_VOL, $MINIO_VOL). Stack is stopped."
 bk_log "WARNING: this restore brings back the state of $BACKUP_CREATED_AT. $ACTIVE_API_TOKENS API token(s) are active in it. Before switching traffic, re-apply every API token revocation, capability grant/deny change and role change made after $BACKUP_CREATED_AT (restore never revokes anything itself)."
+bk_shell_note
 bk_log "Switch traffic: stop the old stack's edge/backend, then start this one with the SAME env plus"
-bk_log "  $TARGET_VOLUMES (put both lines in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
+bk_log "  $BK_HINT_VALUES(put each of them on its own line in $ENV_FILE; values exported in the shell win over that file: change or unset them too),"
 bk_log "  and run (keep $PINS_FILE: it pins the verified images; use it on every start of this project; upgrade.sh keeps it current):"
-bk_log "  $TARGET_VOLUMES $(bk_dc_hint "$PINS_FILE") up -d --force-recreate"
+bk_log "  $(bk_dc_hint "$PINS_FILE") up -d --force-recreate </dev/null"
 [ "$HAS_PINS" -eq 0 ] || bk_log "The earlier pin file is kept: $PINS_PRE"
 if [ "$IS_LIVE" -eq 1 ]; then
   bk_log 'Way back to the old volumes: first stop this stack, then'
@@ -428,7 +433,7 @@ if [ "$IS_LIVE" -eq 1 ]; then
     bk_log "  move the pin file $PINS_FILE away. $LOCAL_IMAGES_NOTE"
   fi
   bk_log '  and start the old one:'
-  bk_log "  $LIVE_VOLUMES $(bk_dc_hint "$back_pins") up -d --force-recreate"
+  bk_log "  $(live_dc_hint "$back_pins") up -d --force-recreate </dev/null"
 fi
 # Exit 1 reports that this last line could not be written. It stands for the result above, whose lines are not checked one by
 # one. The cleanup and the lock release still run; the new pin file and the copy of the earlier one stay.
@@ -440,9 +445,4 @@ for f in "$PINS_NEW" "$TMP"; do
   rm -rf -- "${f:?}" || bk_log "WARNING: could not remove $f"
 done
 bk_lock_release
-# The release reports no error, so look at the lock itself; a directory that cannot be searched does not show it is gone.
-lock="$(bk_lock_path)"
-if [ -e "$lock" ] || [ ! -d "$(dirname "$lock")/." ]; then
-  bk_log "WARNING: the maintenance lock $lock may be left. It blocks the next backup, upgrade or restore of this project: only if you checked that none is running, remove it with: rm -rf $(printf '%q' "$lock")"
-fi
 exit "$result_rc"

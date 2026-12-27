@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VOC_CREATE_TARGETS_QUERY_KEY } from '../../../../lib/api/voc-create-targets';
 import { HostSeamProvider } from '../../../../lib/host/host-seam';
 import { SystemVocPermissions, type SystemPermissionRow } from '../VocPermissions';
+import { ListHost } from './listHost';
 
 const P = '00000000-0000-4000-8000-000000000001';
 const A = '00000000-0000-4000-8000-000000000002';
@@ -14,9 +15,9 @@ const U = '00000000-0000-4000-8000-000000000004';
 const V = '00000000-0000-4000-8000-000000000005';
 const G = '00000000-0000-4000-8000-000000000006';
 const rows: SystemPermissionRow[] = [
-  { key: P, id: P, name: '플랫폼', kind: 'platform', platform: true, archived: false, business: '—', link: '플랫폼 기본' },
-  { key: A, id: A, name: '생산 분석', kind: 'space', platform: false, archived: false, business: '생산', link: '연결됨' },
-  { key: B, id: B, name: '설비 점검', kind: 'manual', platform: false, archived: false, business: '—', link: '플랫폼 밖' },
+  { key: P, id: P, name: '플랫폼', kind: 'platform', platform: true, archived: false },
+  { key: A, id: A, name: '생산 분석', kind: 'space', platform: false, archived: false },
+  { key: B, id: B, name: '설비 점검', kind: 'manual', platform: false, archived: false },
 ];
 const grant = (id = G, actor_id = U, managed_system_id = A): PermissionGrantAdminItem => ({ id, actor_id, capability: 'voc.create', managed_system_id, granted_by_actor_id: V, granted_at: '2026-11-01T00:00:00Z', expires_at: null });
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -56,7 +57,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 function mount() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  render(<QueryClientProvider client={qc}><HostSeamProvider value={{ canLink: () => false, Link: ({ children }) => <span>{children}</span>, notifyError: () => {}, notifySuccess: () => {}, notify: () => 'notice', dismiss: () => {}, useHere: () => '/admin/managed-systems' }}><SystemVocPermissions rows={rows} fallback={<p>read only</p>} renderDetail={parts => <section role="dialog" aria-label={String(parts.title)}><button type="button" onClick={parts.requestClose}>닫기</button>{parts.body}</section>} /></HostSeamProvider></QueryClientProvider>);
+  render(<QueryClientProvider client={qc}><HostSeamProvider value={{ canLink: () => false, Link: ({ children }) => <span>{children}</span>, notifyError: () => {}, notifySuccess: () => {}, notify: () => 'notice', dismiss: () => {}, useHere: () => '/admin/managed-systems' }}><SystemVocPermissions rows={rows} fallback={<p>read only</p>} renderList={parts => <ListHost {...parts} />} renderDetail={parts => <section role="dialog" aria-label={String(parts.title)}><button type="button" onClick={parts.requestClose}>닫기</button>{parts.body}</section>} /></HostSeamProvider></QueryClientProvider>);
   return qc;
 }
 async function open(name = '생산 분석') { fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${name} VOC 등록 설정,`) })); return screen.getByRole('dialog'); }
@@ -80,18 +81,6 @@ describe('F1 · the real create-targets cache is invalidated', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: '저장' }));
     await within(dialog).findByRole('alert');
     expect(targetsInvalidated(qc)).toBe(true);
-  });
-  it('after a bulk apply and after its undo', async () => {
-    const qc = mount(); seedTargets(qc); await screen.findByText('지정 1명');
-    fireEvent.click(screen.getByRole('checkbox', { name: '생산 분석 선택' }));
-    fireEvent.click(screen.getByRole('button', { name: '모두로' }));
-    fireEvent.click(screen.getByRole('button', { name: '1개 시스템에 적용' }));
-    await screen.findByRole('button', { name: '일괄 변경 되돌리기' });
-    await waitFor(() => expect(targetsInvalidated(qc)).toBe(true));
-    seedTargets(qc); expect(targetsInvalidated(qc)).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '일괄 변경 되돌리기' }));
-    await waitFor(() => expect(modes[A]).toBe('restricted'));
-    await waitFor(() => expect(targetsInvalidated(qc)).toBe(true));
   });
 });
 
@@ -122,35 +111,6 @@ describe('F2 · modes are judged against the latest server state', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('등록 모드 저장 실패');
     expect(within(dialog).getByText('미저장 · 모두')).toBeInTheDocument();
     expect(screen.queryByText('VOC 등록 권한을 저장했습니다.')).not.toBeInTheDocument();
-  });
-  it('bulk skips a system whose latest server mode already equals the target', async () => {
-    mount(); await screen.findByText('지정 1명');
-    fireEvent.click(screen.getByRole('checkbox', { name: '생산 분석 선택' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '설비 점검 선택' }));
-    fireEvent.click(screen.getByRole('button', { name: '모두로' }));
-    modes[B] = 'open';
-    fireEvent.click(screen.getByRole('button', { name: '2개 시스템에 적용' }));
-    await waitFor(() => expect(modes[A]).toBe('open'));
-    await screen.findByRole('button', { name: '일괄 변경 되돌리기' });
-    expect(patches().map(w => w.path.split('/').at(-1))).toEqual([A]);
-    // Undo restores only what this bulk changed: B was never changed here.
-    fireEvent.click(screen.getByRole('button', { name: '일괄 변경 되돌리기' }));
-    await waitFor(() => expect(modes[A]).toBe('restricted'));
-    expect(modes[B]).toBe('open');
-  });
-  it('undo does not overwrite a system someone else changed after the bulk, and reports it', async () => {
-    mount(); await screen.findByText('지정 1명');
-    fireEvent.click(screen.getByRole('checkbox', { name: '생산 분석 선택' }));
-    fireEvent.click(screen.getByRole('checkbox', { name: '설비 점검 선택' }));
-    fireEvent.click(screen.getByRole('button', { name: '모두로' }));
-    fireEvent.click(screen.getByRole('button', { name: '2개 시스템에 적용' }));
-    await screen.findByRole('button', { name: '일괄 변경 되돌리기' });
-    await waitFor(() => expect(patches()).toHaveLength(2));
-    modes[A] = 'restricted'; // changed by someone else after the bulk
-    fireEvent.click(screen.getByRole('button', { name: '일괄 변경 되돌리기' }));
-    await waitFor(() => expect(modes[B]).toBe('restricted'));
-    expect(patches().filter(w => w.path.endsWith(A))).toHaveLength(1);
-    expect(await screen.findByText(/다른 관리자가 먼저 바꿔 되돌리지 않음/)).toHaveTextContent('생산 분석');
   });
 });
 

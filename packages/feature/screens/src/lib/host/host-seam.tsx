@@ -2,6 +2,7 @@ import {
   type ButtonHTMLAttributes,
   type ComponentType,
   type HTMLAttributes,
+  type MouseEvent,
   type ReactElement,
   type ReactNode,
   type RefObject,
@@ -16,7 +17,7 @@ import type { HostSearch } from './search';
 export type HostLinkProps = {
   to: string;
   className?: string;
-  onClick?: () => void;
+  onClick?: (event: MouseEvent<HTMLElement>) => void;
   children: ReactNode;
 } & Record<string, unknown>;
 
@@ -127,7 +128,7 @@ export type HostSeam = HostPermissionLinks & {
    */
   usePrimaryActionTarget?: () => HTMLElement | null;
   /** Registers a screen's unsaved value with the host navigation guard; no credential is passed. */
-  useUnsavedGuard?: (dirty: boolean, options?: { message?: string; onDiscard?: () => void }) => void;
+  useUnsavedGuard?: (dirty: boolean, options?: HostUnsavedGuardOptions) => void;
   /** An absolute URL for the feature path `to` (copy-link actions), or `null` when this host has no address to give. */
   absoluteHref?: (to: string) => string | null;
 } & (
@@ -147,7 +148,23 @@ export type HostSeam = HostPermissionLinks & {
     }
 );
 
-export type HostNavigate = (to: string, options?: { replace?: boolean }) => void;
+export type HostUnsavedGuardOptions = {
+  message?: string;
+  onDiscard?: () => void;
+  /** Page keys whose change also drops the value, besides leaving the page. Absent = the host's own rule. */
+  leaves?: { pageKeys: readonly string[] };
+};
+
+/**
+ * Navigates within the host. For any push or replace (including `{ replace: true; guard: true }`),
+ * a host that held or refused the move answers `false`; any other answer says nothing.
+ * `{ replace: true; guard: true }` holds a `replace` for unsaved text as a push is held
+ * (platform ADR-0115): only for closing a detail its row left.
+ */
+export interface HostNavigate {
+  (to: string, options: { replace: true; guard: true }): unknown;
+  (to: string, options?: { replace?: boolean }): void;
+}
 
 const useNoPermissionRequestReturn = () => null;
 
@@ -246,6 +263,19 @@ export function useHostNotice(): {
   return { notify, dismiss };
 }
 
+type Notify = NonNullable<HostSeam['notify']>;
+let mountedNotice: Notify | null = null;
+
+/** The bridge replaces this notice function when it configures the current session transport. */
+export function setMountedHostNotice(notify: Notify | null): void {
+  mountedNotice = notify;
+}
+
+/** For a late command failure whose user and sign-in have already been checked. */
+export function getMountedHostNotice(fallback: Notify): Notify {
+  return mountedNotice ?? fallback;
+}
+
 export function useHostHere(): string {
   const { useHere } = useHostSeam();
   if (useHere === undefined) throw new Error('HostSeamProvider is missing');
@@ -258,9 +288,9 @@ export function HostLink(props: HostLinkProps): ReactElement {
   return <Link {...props} />;
 }
 
-const useNoUnsavedGuard = (_dirty: boolean, _options?: { message?: string; onDiscard?: () => void }) => {};
+const useNoUnsavedGuard = (_dirty: boolean, _options?: HostUnsavedGuardOptions) => {};
 
-export function useHostUnsavedGuard(dirty: boolean, options?: { message?: string; onDiscard?: () => void }): void {
+export function useHostUnsavedGuard(dirty: boolean, options?: HostUnsavedGuardOptions): void {
   const { useUnsavedGuard = useNoUnsavedGuard } = useHostSeam();
   useUnsavedGuard(dirty, options);
 }

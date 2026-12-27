@@ -165,7 +165,7 @@ it.each(['full', 'standard'] as const)('shows a single min/max key when outlines
   view.update({ horizontal: { minMax: true } });
   const label = screen.getByText(key);
   expect(label).toBeVisible();
-  const [max, min] = label.parentElement!.querySelectorAll('path');
+  const [max, min] = label.parentElement!.querySelectorAll('line');
   expect(max).toHaveAttribute('stroke', readColorToken('chart-status-critical'));
   expect(max).not.toHaveAttribute('stroke-dasharray');
   expect(min).toHaveAttribute('stroke', readColorToken('chart-status-good'));

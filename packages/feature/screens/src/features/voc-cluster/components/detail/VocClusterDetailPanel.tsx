@@ -10,6 +10,7 @@ import {
   DetailPanelSectionNav,
   FieldList,
   FieldRow,
+  type FormExitRef,
   type PanelSection,
   PanelSectionTitle,
   SkeletonBlocks,
@@ -79,9 +80,12 @@ export type ClusterDetailParts = DetailParts & { state: 'loading' | 'error' | 'r
 export function useClusterDetailParts({
   clusterId,
   variant = 'embedded',
+  leave,
 }: {
   clusterId: string;
   variant?: 'embedded' | 'standalone';
+  /** Shared with the list, whose tabs can take this detail and its open Task request draft away. */
+  leave?: FormExitRef | undefined;
 }): ClusterDetailParts {
   // Parts are embedded by the platform drawer; the standalone panel owns its own insets.
   const embedded = variant === 'embedded';
@@ -344,6 +348,7 @@ export function useClusterDetailParts({
                   evidenceSummaryDefault={vocClusterEvidenceSummaryDefault(data)}
                   isSubmitting={requestTaskMutation.isPending}
                   source={{ type: 'voc_cluster', id: clusterId }}
+                  leave={leave}
                   onClose={closeRequestTaskDraft}
                   onSubmit={(values) => {
                     requestTaskMutation.mutate(values, {

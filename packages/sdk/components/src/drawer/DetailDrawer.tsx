@@ -10,6 +10,7 @@ import { buildShareLink, useHostPlatformSelectorOptional, useScreenPlace } from 
 import { Button, DetailPanelFullscreenContext, DetailPanelHeader, DetailPanelHeaderActions, DetailPanelReadingColumn, useDetailPanelEscape, Tabs, TabsContent, TabsList, TabsTrigger, TransientOverlayScope, useDetailPanelSlot, useSurfacePaused, cn } from '@ap/ui';
 import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { DRAWER_MESSAGES } from './messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
 import { DetailPartsContext, DrawerRegions, usePageHold, type DetailDrawerRegions } from './DetailRegions';
@@ -142,7 +143,8 @@ function useCloseOnPaneChange(onClose: () => void) {
 
 function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id: recordId, title, titleLines = 1, fullPageHref, copyPage, missing, subtitle, headerActions, context, footer, tabs = [], onClose, tab, onTabChange, onTabRecover, returnFocusRef, returnFocus, isInList, listFocusRef, onListLeave = onClose, opener: firstOpener }: DetailDrawerProps & { concealed: boolean; host: HTMLElement; superseded: MutableRefObject<boolean>; opener: MutableRefObject<HTMLElement | null | undefined> }) {
   const { lang, t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DRAWER_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   const onKeyDown = useDetailPanelEscape(onClose);
   const close = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -318,7 +320,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     : null, (a, b) => a === b || (a !== null && b !== null && (a.ok && b.ok ? a.href === b.href : !a.ok && !b.ok && a.reason === b.reason)));
   const copyError = shared && !shared.ok
     ? m(shared.reason === 'too-long' ? 'drawerShareTooLong' : 'drawerShareInvalid')
-    : m('copyLinkFailed');
+    : common('copyLinkFailed');
   const copyAction = shared && toast && <DetailPanelHeaderActions copyUrl={shared.ok ? shared.href : null}
     notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }}
     messages={{ copy: m('drawerCopyLink'), success: m('drawerLinkCopied'), error: copyError }} />;
@@ -357,7 +359,7 @@ function DetailContent({ concealed, identity, focusOnOpen, host, superseded, id:
     {/* One tab draws no tab row (06 §13, #886 UX-8); the content stays a focusable, named scroll region like a tabpanel. */}
     <Fragment key={parent === null ? identity : `${typeof identity}:${identity}`}>
     {tabs.length > 0 && (invalidTab && tab !== undefined
-      ? <div role="alert" hidden={concealed || undefined} inert={concealed || undefined} className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', COMPONENTS_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
+      ? <div role="alert" hidden={concealed || undefined} inert={concealed || undefined} className="grid gap-2 px-5 py-3"><p>{invalidValueSentence(lang, 'value', DRAWER_MESSAGES.drawerDetailTabField, tab)}</p><RecoverButton onRecover={onTabRecover ?? (() => onTabChange?.(itemAt(tabs, 0).id))} label={m('drawerClearTabValue')} /></div>
       : onlyTab !== undefined
       ? onlyTab.regions !== undefined ? <DrawerRegions regions={onlyTab.regions} concealed={concealed} /> : <div role="region" tabIndex={0} aria-labelledby={`${id}-t`} hidden={concealed || undefined} inert={concealed || undefined} className="min-h-0 flex-1 scrollbar-panel overflow-auto px-5 py-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring focus-visible:ring-offset-0"><DetailPanelReadingColumn>{onlyTab.content}</DetailPanelReadingColumn></div>
       : <Tabs value={tab} defaultValue={tab ? undefined : itemAt(tabs, 0).id} onValueChange={onTabChange} hidden={concealed || undefined} inert={concealed || undefined} className="flex min-h-0 flex-1 flex-col">

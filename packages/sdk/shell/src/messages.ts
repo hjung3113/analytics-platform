@@ -2,7 +2,7 @@ import type { Text } from '@ap/kernel';
 
 /**
  * Shell package message table (#2174): copy owned by `@ap/shell` (shared SDK words stay in the Kernel dictionary). Every page loads this file
- * at its start, so words only a late-loading part reads live beside that part: `context/text.ts`, `saved-view/text.ts`, `routing/moduleText.ts`.
+ * at its start, so words only a late-loading part reads live beside that part: `context/text.ts`, `saved-view/text.ts`, `routing/moduleText.ts`, `settings/text.ts`.
  */
 export const SHELL_MESSAGES = {
   // Context bar
@@ -40,19 +40,13 @@ export const SHELL_MESSAGES = {
   railVoc: { ko: 'VOC 등록', en: 'File a VOC' },
   railVocDraft: { ko: 'VOC 등록 (작성 중)', en: 'File a VOC (draft)' },
   railNav: { ko: '시스템 레일', en: 'System rail' },
+  tabLayouts: { ko: '탭 배치 저장 및 열기', en: 'Save and open tab layouts' },
+  tabLayoutsFailed: { ko: '탭 배치를 불러오지 못했습니다. 페이지를 새로고침한 뒤 다시 시도하세요.', en: 'Tab layouts could not be loaded. Reload the page and try again.' },
   railHelp: { ko: '도움말', en: 'Help' },
   railShortcuts: { ko: '단축키', en: 'Shortcuts' },
   shortcutMenuPalette: { ko: '메뉴 이동 팔레트', en: 'Menu palette' },
   shortcutToggleSidebar: { ko: '사이드바 접기/펼치기', en: 'Toggle sidebar' },
   shortcutCloseOverlay: { ko: '상세·팝오버 닫기', en: 'Close detail/popover' },
-  motionPreference: { ko: '움직임', en: 'Motion' },
-  motionFollow: { ko: '컴퓨터 설정 따르기', en: 'Follow computer setting' },
-  motionOn: { ko: '움직임 켜기', en: 'Turn on motion' },
-  motionReduce: { ko: '움직임 줄이기', en: 'Reduce motion' },
-  motionFollowShort: { ko: '컴퓨터 설정', en: 'Computer setting' },
-  motionOnShort: { ko: '켜기', en: 'On' },
-  motionReduceShort: { ko: '줄이기', en: 'Reduced' },
-  languageSwitchLabel: { ko: '한국어 → English', en: 'English → 한국어' },
 
   // Routing
   metricConfirmingTitle: { ko: '발행 버전 확인 중', en: 'Confirming the released version' },
@@ -80,6 +74,8 @@ export const SHELL_MESSAGES = {
   sideScreenClose: { ko: '옆 화면 닫기', en: 'Close side screen' },
   menuRowActions: { ko: '{menu} 메뉴 동작', en: 'Actions for {menu}' },
   openInNewTab: { ko: '새 탭으로 열기', en: 'Open in a new tab' },
+  paneMaximize: { ko: '최대화', en: 'Maximize' },
+  paneRestore: { ko: '원래 크기로', en: 'Restore size' },
   sideScreenResize: { ko: '두 화면 너비 조절', en: 'Resize the two screens' },
   sideScreenUnavailable: { ko: '열 수 없는 화면입니다', en: 'This screen cannot be opened' },
   sideScreenUnavailableBody: { ko: '메뉴가 없어졌거나 옆에 열 수 없는 메뉴입니다. 옆 화면을 닫으세요.', en: 'The menu was removed or cannot be opened beside another. Close the side screen.' },

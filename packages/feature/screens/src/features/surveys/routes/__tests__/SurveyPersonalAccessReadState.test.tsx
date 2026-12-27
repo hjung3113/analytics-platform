@@ -649,6 +649,8 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(requests[2]?.key).not.toBe(requests[1]?.key);
 
     await user.click(screen.getByRole('button', { name: '취소' }));
+    // The typed reason is asked about first (#4801).
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
     await user.click(screen.getByRole('button', { name: decision.open }));
     await user.type(screen.getByTestId('follow-up-decision-reason'), '재시도 사유  변경');
     await user.click(submit());
@@ -661,6 +663,10 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
       if (!resolved) throw new Error('Reopen fixture requires a resolved item');
       followUp = { ...holderFollowUp, items: [{ ...resolved, response_id: RESPONSE_A, response_number: 4 }] };
       await act(() => queryClient.invalidateQueries({ queryKey: surveyKeys.outcomeRead(S1_ID) }));
+      // A written reason stays visible with submit blocked when the action disappears (C15); discard it to open reopen.
+      await waitFor(() => expect(submit()).toBeDisabled());
+      await user.click(screen.getByRole('button', { name: '취소' }));
+      await user.click(await screen.findByRole('button', { name: '버리기' }));
       await user.click(await screen.findByRole('button', { name: '다시 열기…' }));
       await user.type(screen.getByTestId('follow-up-decision-reason'), '재시도 사유  변경');
       await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '다시 열기' }));
@@ -1494,6 +1500,8 @@ describe('Shared Outcome survey read — projection, deduplication, reconciliati
     expect(await screen.findByTestId('follow-up-mark-dialog')).toBeInTheDocument();
     expect(screen.getByTestId('follow-up-decision-reason')).toHaveValue('네트워크 오류 전 사유');
     await user.click(screen.getByRole('button', { name: '취소' }));
+    // The typed reason is asked about first (#4801).
+    await user.click(await screen.findByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
     // Reopen reason on response #7 survives network error and clears on disagreement.
@@ -2174,8 +2182,15 @@ it.each(directScopeCases)('$editor discards the pending editor on a direct $scop
     expect(draft.requests).toHaveLength(2);
     expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
     await finishReplacement();
-    await waitFor(() => expect(draft.editor()).toBeNull());
-    expect(draft.onSelect).toHaveBeenCalledExactlyOnceWith(null);
+    if (spec.operation === 'create-finding') {
+      await waitFor(() => expect(draft.editor()).toBeNull());
+      expect(draft.onSelect).toHaveBeenCalledExactlyOnceWith(null);
+    } else {
+      await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeInTheDocument());
+      expect(draft.editor()).toBe(replacement);
+      expect(draft.reason()).toHaveValue('새 사유');
+      expect(draft.submit()).toBeDisabled();
+    }
   } else {
     expect(draft.submit()).toBeEnabled();
     expect(draft.requests).toHaveLength(1);
@@ -2263,7 +2278,8 @@ describe('Pending Survey write presentation', () => {
     expect(draft.reads).toEqual(beforeSettlement);
 
     await draft.settle(spec.outcome);
-    const keepsEditor = spec.outcome !== 'success' && (!spec.latest || spec.latest === 'offers action');
+    const keepsEditor = spec.outcome !== 'success' && (!finding || !spec.latest || spec.latest === 'offers action');
+    const canRetry = keepsEditor && (!spec.latest || spec.latest === 'offers action');
     if (spec.outcome === 'success') {
       await draft.feedback('success');
       expect(draft.notify).toHaveBeenCalledTimes(1);
@@ -2275,14 +2291,15 @@ describe('Pending Survey write presentation', () => {
       expect(await feedback.findAllByText(copy, options)).toHaveLength(1);
       expect(draft.notify).not.toHaveBeenCalled();
       if (followUp && spec.selectionMode === 'controlled') {
-        expect(draft.onSelect.mock.calls).toEqual(spec.latest === 'omits response' ? [[null]] : []);
+        expect(draft.onSelect.mock.calls).toEqual(finding && spec.latest === 'omits response' ? [[null]] : []);
       }
     }
     if (keepsEditor) expect(draft.editor()).toBe(originalEditor);
     else expect(draft.editor()).toBeNull();
     if (followUp) {
-      const keepsDrawer = spec.outcome !== 'success' && spec.latest !== 'omits response'
-        && (spec.selectionMode === 'controlled' || spec.latest !== 'removes action');
+      const keepsDrawer = spec.outcome !== 'success' && (!finding || (
+        spec.latest !== 'omits response' && (spec.selectionMode === 'controlled' || spec.latest !== 'removes action')
+      ));
       expect(screen.queryByTestId('follow-up-detail-panel') !== null).toBe(keepsDrawer);
       if (spec.outcome === 'success' && spec.selectionMode === 'controlled') {
         expect(draft.notify).toHaveBeenCalledBefore(draft.onSelect);
@@ -2303,7 +2320,9 @@ describe('Pending Survey write presentation', () => {
       for (const name of [`미해소 ${openCount}`, `해소됨 ${resolvedCount}`, `후속 없음 ${noFollowUpCount}`]) {
         expect(await screen.findByText(name)).toBeInTheDocument();
       }
-      if (keepsEditor) expect(screen.getAllByText(/최신 평점/).length).toBeGreaterThan(0);
+      if (keepsEditor && spec.latest !== 'omits response') {
+        expect(screen.getAllByText(/최신 평점/).length).toBeGreaterThan(0);
+      }
     }
     if (spec.latest && !followUp) {
       expect(await screen.findByText('최신 집계')).toBeInTheDocument();
@@ -2320,7 +2339,7 @@ describe('Pending Survey write presentation', () => {
         followUp: beforeSettlement.followUp + (paired ? writeRefresh + 1 : 0),
       });
     }
-    if (keepsEditor) {
+    if (canRetry) {
       await waitFor(() => expect(draft.submit()).toBeEnabled());
       await draft.user.click(draft.submit());
       await waitFor(() => expect(draft.requests).toHaveLength(2));
@@ -2330,6 +2349,8 @@ describe('Pending Survey write presentation', () => {
         expect(draft.requests[1]?.body).toBe(draft.requests[0]?.body);
         expect(draft.requests[1]?.path).toBe(draft.requests[0]?.path);
       }
+    } else if (keepsEditor) {
+      expect(draft.submit()).toBeDisabled();
     }
   });
 
@@ -2363,7 +2384,14 @@ describe('Pending Survey write presentation', () => {
     expect(within(recovered).queryByRole('alert')).not.toBeInTheDocument();
     expect(draft.requests[1]?.key).not.toBe(draft.requests[0]?.key);
     await finishReplacement();
-    await waitFor(() => expect(draft.editor()).toBeNull());
+    if (spec.operation === 'create-finding') {
+      await waitFor(() => expect(draft.editor()).toBeNull());
+    } else {
+      await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeInTheDocument());
+      expect(draft.editor()).toBe(recovered);
+      expect(draft.reason()).toHaveValue('새 사유');
+      expect(draft.submit()).toBeDisabled();
+    }
   });
 });
 
@@ -2400,4 +2428,38 @@ it('withdraws a held Follow-up response when the cohort is no longer classifiabl
   await draft.settle('success');
   expect(draft.notify).not.toHaveBeenCalled();
   expect(draft.onSelect).not.toHaveBeenCalled();
+});
+
+it('hides excerpt, rating, and decision state when a follow-up row drops out of the list after a refused write', async () => {
+  const reopenSpec = editorCases.find((spec) => spec.editor === 'reopen');
+  if (!reopenSpec) throw new Error('Missing reopen fixture');
+  const draft = mountWriteCase(reopenSpec, 'Results 500', 'controlled');
+  const detail = await screen.findByTestId('follow-up-detail-panel');
+
+  // Before the row drops out, the excerpt, rating, and prior decision state are all visible.
+  expect(await within(detail).findByText('비밀 개인 발췌 B1', { exact: false })).toBeInTheDocument();
+  expect(within(detail).getByText(/만족도 1 \/ 5/)).toBeInTheDocument();
+  expect(within(detail).getByText('후속 없음')).toBeInTheDocument();
+  expect(within(detail).getByText(/기존 보류 사유/)).toBeInTheDocument();
+
+  await draft.open('보류 해제 사유');
+  await draft.user.click(draft.submit());
+  await waitFor(() => expect(draft.requests).toHaveLength(1));
+
+  draft.publish('omits response');
+  await draft.refresh();
+  await draft.settle('409');
+
+  // Afterwards, sensitive item details are gone; only the generic title, written reason, notice, and disabled submit remain.
+  const detailAfter = screen.getByTestId('follow-up-detail-panel');
+  expect(within(detailAfter).getByText('후속 검토')).toBeInTheDocument();
+  expect(within(detailAfter).queryByText('비밀 개인 발췌 B1', { exact: false })).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText(/만족도 1 \/ 5|최신 평점/)).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText('후속 없음')).not.toBeInTheDocument();
+  expect(within(detailAfter).queryByText(/기존 보류 사유/)).not.toBeInTheDocument();
+
+  const dialog = screen.getByRole('dialog');
+  expect(draft.reason()).toHaveValue('보류 해제 사유');
+  expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+  expect(draft.submit()).toBeDisabled();
 });

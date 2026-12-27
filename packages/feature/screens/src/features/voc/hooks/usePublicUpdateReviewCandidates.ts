@@ -8,19 +8,25 @@ import type {
 } from '@ap/feature-shared';
 import { resolvePublicUpdateReviewCandidateResponseSchema } from '@ap/feature-shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { normalizeVocId, vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
+import { isFinalAnswer, withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export function usePublicUpdateReviewCandidates(vocId: string, enabled: boolean) {
-  return useQuery<ListPublicUpdateReviewCandidatesResponse, ApiError>({
-    queryKey: ['voc-public-update-candidates', vocId],
-    queryFn: async () => {
+  const normalizedId = normalizeVocId(vocId);
+  return useQuery<ListPublicUpdateReviewCandidatesResponse>({
+    queryKey: ['voc-public-update-candidates', normalizedId],
+    queryFn: async ({ signal }) => {
       const response = await apiClient<ListPublicUpdateReviewCandidatesResponse>(
         'GET',
-        apiPath`/vocs/${vocId}/public-update-candidates`,
+        apiPath`/vocs/${normalizedId}/public-update-candidates`,
+        { signal },
       );
       return response.data;
     },
     enabled,
     staleTime: 15_000,
+    retry: (failureCount, error) => !isFinalAnswer(error) && failureCount < 1,
+    behavior: withdrawOnRefusal<ListPublicUpdateReviewCandidatesResponse>(),
   });
 }
 
@@ -43,8 +49,8 @@ export function useResolvePublicUpdateReviewCandidate(vocId: string) {
     },
     onSuccess: async () => {
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['voc-public-update-candidates', vocId] }),
-        queryClient.invalidateQueries({ queryKey: ['voc', vocId] }),
+        queryClient.invalidateQueries({ queryKey: ['voc-public-update-candidates', normalizeVocId(vocId)] }),
+        queryClient.invalidateQueries({ queryKey: vocDetailQueryKey(vocId) }),
       ]);
     },
   });

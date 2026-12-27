@@ -1,4 +1,4 @@
-import { apiPath } from '../../../../lib/api/path';
+import { apiPath, withRequestedId } from '../../../../lib/api/path';
 // Reads of the public VOC projection (`GET /vocs/public`, `GET /vocs/public/:id`, ADR-0110). Each response is parsed with
 // the shared strict schema; the server decides what the actor may see, so nothing is filtered here.
 
@@ -28,6 +28,11 @@ export async function fetchPublicVocPage(
 }
 
 export async function fetchPublicVoc(id: string, signal?: AbortSignal): Promise<PublicVocView> {
-  const res = await apiRequest('GET', apiPath`/vocs/public/${id}`, publicVocViewSchema, signal ? { signal } : {});
+  const res = await apiRequest(
+    'GET',
+    apiPath`/vocs/public/${id}`,
+    withRequestedId(publicVocViewSchema, id),
+    signal ? { signal } : {},
+  );
   return res.data;
 }

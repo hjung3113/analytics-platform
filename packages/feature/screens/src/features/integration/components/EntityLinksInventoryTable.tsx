@@ -1,4 +1,5 @@
-import { ListStateMessage } from '../../../components/ListStateMessage';
+import { useLayoutEffect, useRef } from 'react';
+import { ListStateMessage, type ListStateAction } from '../../../components/ListStateMessage';
 import { isPermissionDenied } from '../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
@@ -31,6 +32,7 @@ export interface EntityLinksInventoryTableProps {
   unfilteredItemsCount?: number;
   filterDescription?: string | undefined;
   onResetFilters?: (() => void) | undefined;
+  resetFocusTarget?: ListStateAction['focusTarget'];
   hasMore?: boolean;
   loadingMore?: boolean;
   loadMoreError?: Error | null;
@@ -48,11 +50,32 @@ export function EntityLinksInventoryTable({
   unfilteredItemsCount = 0,
   filterDescription,
   onResetFilters,
+  resetFocusTarget,
   hasMore,
   loadingMore,
   loadMoreError,
   onLoadMore,
 }: EntityLinksInventoryTableProps) {
+  const rowRefs = useRef(new Map<string, HTMLLIElement>());
+  const loadMoreFocusedRef = useRef(false);
+  const prevHasLoadMoreRef = useRef(false);
+  const prevIdsRef = useRef<Set<string>>(new Set());
+  const hasLoadMoreControl = loading !== true && error == null && hasMore === true && onLoadMore !== undefined;
+
+  useLayoutEffect(() => {
+    if (prevHasLoadMoreRef.current && !hasLoadMoreControl) {
+      if (loadMoreFocusedRef.current && document.activeElement === document.body) {
+        const firstAdded = items.find((item) => !prevIdsRef.current.has(item.id));
+        if (firstAdded !== undefined) {
+          rowRefs.current.get(firstAdded.id)?.focus();
+        }
+      }
+      loadMoreFocusedRef.current = false;
+    }
+    prevHasLoadMoreRef.current = hasLoadMoreControl;
+    prevIdsRef.current = new Set(items.map((item) => item.id));
+  }, [hasLoadMoreControl, items]);
+
   if (loading === true) {
     return <div className="p-6 text-sm text-text-muted">연결 관계를 불러오는 중…</div>;
   }
@@ -92,7 +115,21 @@ export function EntityLinksInventoryTable({
 
   const loadMoreControl = hasMore === true && onLoadMore !== undefined && (
     <div className="flex justify-center border-t border-border-subtle py-2">
-      <Button variant="ghost" size="sm" onClick={onLoadMore} disabled={loadingMore === true}>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-disabled={loadingMore === true ? 'true' : undefined}
+        className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+        onFocus={() => {
+          loadMoreFocusedRef.current = true;
+        }}
+        onBlur={() => {
+          loadMoreFocusedRef.current = false;
+        }}
+        onClick={() => {
+          if (loadingMore !== true) onLoadMore();
+        }}
+      >
         {loadingMore === true ? '불러오는 중…' : loadMoreError != null ? '다시 시도' : '더 보기'}
       </Button>
     </div>
@@ -108,7 +145,13 @@ export function EntityLinksInventoryTable({
             title="현재 조건에 맞는 연결 관계가 없습니다"
             body={filterDescription}
             {...(onResetFilters !== undefined
-              ? { action: { label: '필터 초기화', onClick: onResetFilters } }
+              ? {
+                  action: {
+                    label: '필터 초기화',
+                    onClick: onResetFilters,
+                    ...(resetFocusTarget !== undefined ? { focusTarget: resetFocusTarget } : {}),
+                  },
+                }
               : {})}
           />
         </div>
@@ -135,6 +178,11 @@ export function EntityLinksInventoryTable({
           return (
             <li
               key={link.id}
+              ref={(node) => {
+                if (node !== null) rowRefs.current.set(link.id, node);
+                else rowRefs.current.delete(link.id);
+              }}
+              tabIndex={-1}
               className={cn(
                 'grid min-h-row-default items-center gap-3 border-b border-border-subtle px-5 py-2.5 text-sm hover:bg-surface-row-hover',
                 link.visibility_state === 'hidden' && 'bg-surface-blocked/60',

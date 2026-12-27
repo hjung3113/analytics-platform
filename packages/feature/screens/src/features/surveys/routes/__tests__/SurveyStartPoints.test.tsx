@@ -678,6 +678,8 @@ it('keeps a selected starting point when the type cannot change, and clears it w
   expect(posts).toHaveLength(0);
   expect(created).not.toHaveBeenCalled();
   await user.click(screen.getByTestId('survey-create-cancel'));
+  // The typed title and description are asked about first (#4801).
+  await user.click(await screen.findByRole('button', { name: '버리기' }));
   await user.click(screen.getByRole('button', { name: '다시 열기' }));
   expect(screen.getByLabelText('제목')).toHaveValue('');
   expect(screen.getByRole('combobox', { name: '시작 방법' })).toHaveTextContent('빈 설문');

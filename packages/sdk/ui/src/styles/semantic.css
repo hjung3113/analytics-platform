@@ -6,7 +6,7 @@
  * shadcn/ui primitives expect --background, --foreground, --primary, etc.
  * Downstream components MUST use `rgb(var(--background) / <alpha-value>)` syntax.
  */
-:root {
+:root, [data-theme-scope] {
   /* --- shadcn/ui core var remaps (R G B triple references) --- */
   --background: var(--color-pitch-black);
   --foreground: var(--color-porcelain);

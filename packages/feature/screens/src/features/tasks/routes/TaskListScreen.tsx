@@ -20,9 +20,10 @@ import { formatCount } from '../../../lib/format/count';
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { placeholderDataForSearchOnly } from '../../../lib/query/placeholder-data-for-search';
+import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
-import { type ListTasksResponse, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
+import { type ListTasksResponse, type TaskDetailDto, type TaskStatus, taskStatusSchema } from '@ap/feature-shared';
 import { InternalTaskBadge, OutlineBadge, UnassignedBadge } from '../../../ui/index';
 import {
   ActiveFilterBar,
@@ -131,6 +132,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     },
     [search.q, write],
   );
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const { draft, setDraft, commit } = useCommittedSearchDraft({
     committed: filters.q ?? '',
     write: writeSearch,
@@ -250,6 +252,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
     queryFn: ({ signal }) => getTask(selectedId as string, signal),
     enabled: selectedId !== null,
     staleTime: 30_000,
+    behavior: withdrawOnRefusal<TaskDetailDto>(),
     retry: false,
   });
   const actorNamesById = React.useMemo(
@@ -299,6 +302,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
             toolbar: {
               actions: (
                 <SearchInput
+                  inputRef={searchInputRef}
                   placeholder={LIST_SEARCH_PLACEHOLDER}
                   value={draft}
                   onValueChange={setDraft}
@@ -436,7 +440,11 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
                   <ListStateMessage
                     variant="filtered"
                     title={LIST_SEARCH_EMPTY_LABEL}
-                    action={{ label: '검색 초기화', onClick: () => writeSearch('') }}
+                    action={{
+                      label: '검색 초기화',
+                      focusTarget: () => searchInputRef.current,
+                      onClick: () => writeSearch(''),
+                    }}
                   />
                 ) : activeFilters.length > 0 ? (
                   <ListStateMessage

@@ -549,7 +549,8 @@ describe('unsaved drawer input (#1519, ADR-0115)', () => {
   it('a keyboard move onto SW 버전 asks once; 계속 작성 returns focus to 정보 without asking again', async () => {
     mount(`&tab=model${activeOnly()}&focus=${modelRow.id}`);
     fireEvent.change(await screen.findByLabelText(/^이름/, {}, slow), { target: { value: 'Alpha 100 renamed' } });
-    act(() => drawerTab('SW 버전').focus());
+    act(() => drawerTab('정보').focus());
+    fireEvent.keyDown(drawerTab('정보'), { key: 'ArrowRight' });
     await screen.findByText(lost);
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     await waitFor(() => expect(document.activeElement).toBe(drawerTab('정보')));

@@ -179,6 +179,8 @@ const isRecord = (value: unknown): value is Record<string, unknown> => value !==
 
 /** The plugin context member the snapshot plugin uses (Vite/Rollup `emitFile`); declared here so contracts imports no Vite types. */
 export type SnapshotEmitContext = { emitFile(file: { type: 'asset'; fileName: string; source: string }): string };
+/** The members of a finished build's file the snapshot plugin reads (a Vite/Rollup output bundle entry). */
+export type SnapshotBundleFile = { readonly fileName: string; readonly source?: string | Uint8Array };
 
 export type MenuDeclarationSnapshotPluginOptions = {
   /** Module path of the Registry input (`createRegistry`/`startAppHost` declarations). */
@@ -194,42 +196,70 @@ export type MenuDeclarationSnapshotPluginOptions = {
 
 /**
  * Vite build plugin: writes `menu-declarations.snapshot.json` into the build output from the Registry input and the
- * declaration modules. Add it to the build that produces the deployable web for a real server; the file is never
- * written by hand (ADR-0156).
+ * declaration modules, and names the file's digest (`<meta name="ap-declarations">`) in every page Vite processes, not in
+ * files copied as is from `public/`. `@ap/http-adapter` sends the digest to the server. Add the plugin to the build that
+ * produces the deployable web for a real server; the file is never written by hand (ADR-0156). A plugin
+ * that wraps this one keeps all of its hooks (spread it).
+ *
+ * Vite puts the tag right after the page's `<head>` tag, which the page must write itself; the adapter reads the first tag
+ * of that name. The build fails when a page Vite processes does not hold this build's tag exactly once.
  */
 export function menuDeclarationSnapshotPlugin(options: MenuDeclarationSnapshotPluginOptions) {
+  // One snapshot per build, for the file and every page; whichever hook runs first starts it.
+  let current: Promise<MenuDeclarationSnapshot> | undefined;
+  const snapshot = () => (current ??= readSnapshot(options));
   return {
     name: 'ap-menu-declaration-snapshot',
     apply: 'build' as const,
+    /** A watch build keeps the plugin, and its declarations may have changed. */
+    buildStart() { current = undefined; },
     async generateBundle(this: SnapshotEmitContext) {
-      const registry = (await options.load(options.registry))[options.registryExport ?? 'declarations'];
-      if (!isRecord(registry) || !Array.isArray(registry.menus)) {
-        throw new MenuDeclarationSnapshotError([`${options.registry} has no Registry input export ${options.registryExport ?? 'declarations'}`]);
-      }
-      if (!Array.isArray(registry.groups) || !Array.isArray(registry.spaces)) {
-        throw new MenuDeclarationSnapshotError(['Registry input must declare groups and spaces']);
-      }
-      const groups = new Map(registry.groups.map((group) => [group.id, group.space]));
-      const spaces = new Set(registry.spaces.map((space) => space.id));
-      const menus = (registry.menus as readonly (Omit<SnapshotMenuInput, 'space'> & { group: string })[]).map((menu) => {
-        const space: unknown = groups.get(menu.group);
-        if (space === null) return { ...menu, space: '' };
-        if (typeof space !== 'string' || space === '' || !spaces.has(space)) {
-          throw new MenuDeclarationSnapshotError([`menu ${menu.id}: group ${menu.group} has no declared space`]);
-        }
-        return { ...menu, space };
+      this.emitFile({ type: 'asset', fileName: MENU_DECLARATION_SNAPSHOT_FILE, source: `${JSON.stringify(await snapshot(), null, 2)}\n` });
+    },
+    async transformIndexHtml() {
+      return [{ tag: 'meta', attrs: { name: 'ap-declarations', content: (await snapshot()).digest }, injectTo: 'head-prepend' as const }];
+    },
+    /** Checks the pages Vite processed, after every plugin that changes them. Counts the tag's text; reads no HTML structure. */
+    async writeBundle(_options: unknown, bundle: Readonly<Record<string, SnapshotBundleFile>>) {
+      const tag = `<meta name="ap-declarations" content="${(await snapshot()).digest}">`;
+      const problems = Object.values(bundle).filter((file) => file.fileName.endsWith('.html')).flatMap((file) => {
+        const count = asText(file.source).split(tag).length - 1;
+        return count === 1 ? [] : [`${file.fileName}: expected ${tag} once, found ${count}`];
       });
-      const modules = await Promise.all(options.declarationModules.map((path) => options.load(path)));
-      const snapshot = menuDeclarationSnapshot({
-        sdkVersion: options.sdkVersion,
-        menus,
-        permissions: Array.isArray(registry.permissions) ? (registry.permissions as readonly string[]) : [],
-        ...collectDeclarations(modules),
-      });
-      this.emitFile({ type: 'asset', fileName: MENU_DECLARATION_SNAPSHOT_FILE, source: `${JSON.stringify(snapshot, null, 2)}\n` });
+      if (problems.length > 0) throw new MenuDeclarationSnapshotError(problems);
     },
   };
 }
+
+async function readSnapshot(options: MenuDeclarationSnapshotPluginOptions): Promise<MenuDeclarationSnapshot> {
+  const registry = (await options.load(options.registry))[options.registryExport ?? 'declarations'];
+  if (!isRecord(registry) || !Array.isArray(registry.menus)) {
+    throw new MenuDeclarationSnapshotError([`${options.registry} has no Registry input export ${options.registryExport ?? 'declarations'}`]);
+  }
+  if (!Array.isArray(registry.groups) || !Array.isArray(registry.spaces)) {
+    throw new MenuDeclarationSnapshotError(['Registry input must declare groups and spaces']);
+  }
+  const groups = new Map(registry.groups.map((group) => [group.id, group.space]));
+  const spaces = new Set(registry.spaces.map((space) => space.id));
+  const menus = (registry.menus as readonly (Omit<SnapshotMenuInput, 'space'> & { group: string })[]).map((menu) => {
+    const space: unknown = groups.get(menu.group);
+    if (space === null) return { ...menu, space: '' };
+    if (typeof space !== 'string' || space === '' || !spaces.has(space)) {
+      throw new MenuDeclarationSnapshotError([`menu ${menu.id}: group ${menu.group} has no declared space`]);
+    }
+    return { ...menu, space };
+  });
+  const modules = await Promise.all(options.declarationModules.map((path) => options.load(path)));
+  return menuDeclarationSnapshot({
+    sdkVersion: options.sdkVersion,
+    menus,
+    permissions: Array.isArray(registry.permissions) ? (registry.permissions as readonly string[]) : [],
+    ...collectDeclarations(modules),
+  });
+}
+
+/** File content as text to search for ASCII; bytes map one to one, so other characters are not decoded. */
+const asText = (source: string | Uint8Array = '') => (typeof source === 'string' ? source : Array.from(source, (byte) => String.fromCharCode(byte)).join(''));
 
 function utf8(text: string): Uint8Array {
   const bytes: number[] = [];

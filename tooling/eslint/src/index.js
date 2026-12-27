@@ -547,8 +547,8 @@ export const ui = [
   BUILD_OUTPUT,
   layerConfig({ restriction: UI_RESTRICTION }),
   {
-    // Path-specific contracts bridge for DOM-free shared rules (motion vocabulary and person-label fallback) while keeping other primitives independent.
-    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts'],
+    // Path-specific contracts bridge for DOM-free shared rules (motion vocabulary, person-label fallback and the theme value) while keeping other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts', 'src/identity/personLabel.ts', 'src/theme/themePreference.ts', 'src/theme/checkTheme.ts', 'src/theme/__tests__/themePreference.test.ts', 'src/theme/__tests__/checkTheme.test.ts'],
     rules: {
       'no-restricted-imports': importRestrictions(UI_CONTRACTS_RESTRICTION),
       'ap/restricted-import-source': ['error', importSourceOptions(UI_CONTRACTS_RESTRICTION)],
@@ -598,9 +598,9 @@ export const components = [
   dockImportBoundary(['src/workspace/PanelWorkspace.tsx'], [
     { regex: '^\\./state/(?!commands$|read$|rows$|scope$|storage$|store$|types$)', allowTypeImports: true, message: 'Use the workspace reader, scope transition, commands, store or storage.' },
     { regex: '^\\./state/commands$', allowImportNames: ['applyCommand'], allowTypeImports: true, message: 'Use applyCommand.' },
-    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace', 'readWorkspace', 'restoreWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
-    { regex: '^\\./state/rows$', allowImportNames: ['layoutWithRowPx', 'layoutForDisplay', 'openingRowCaps', 'carryRowCaps'], allowTypeImports: true, message: 'Use the workspace row selector.' },
-    { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleOpeningRows'], allowTypeImports: true, message: 'Use the scope transition.' },
+    { regex: '^\\./state/read$', allowImportNames: ['normalizeWorkspace'], allowTypeImports: true, message: 'Use the workspace reader.' },
+    { regex: '^\\./state/rows$', allowImportNames: ['layoutForDisplay'], allowTypeImports: true, message: 'Use the workspace row selector.' },
+    { regex: '^\\./state/scope$', allowImportNames: ['applyWorkspaceCommands', 'openScope', 'reconcileWorkspaceDeclaration', 'settleWaitingRows'], allowTypeImports: true, message: 'Use the scope transition.' },
     { regex: '^\\./state/store$', allowImportNames: ['readWorkspaceRecord'], allowTypeImports: true, message: 'Use the workspace store.' },
     { regex: '^\\./state/types$', allowTypeImports: true, message: 'Workspace state types are type-only.' },
   ]),
@@ -801,6 +801,8 @@ export const featureBridgePreset = [
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/FeatureBridge.tsx']),
   // The session bridge checks host generation before its own layout effect can apply a session notice.
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/session.ts']),
+  // The seam's `useNavigate` passes on the host-only `guard`: closing a detail whose row left the list asks about unsaved text first (ADR-0115, #4801).
+  testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [HOST_ENTRY_SUBPATH], ['src/feature/links.tsx']),
   testEntryOverride(FEATURE_BRIDGE_PACKAGE_RESTRICTION, [TEST_ENTRY_SUBPATH, HOST_ENTRY_SUBPATH], ['src/feature/__tests__/session.test.tsx']),
   {
     files: ['src/pages/**/*.{ts,tsx}'],
@@ -836,8 +838,8 @@ export const app = [
   testEntryOverride(APP_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, FEATURE_BRIDGE_TESTING_SUBPATH]),
   appOverride(['src/menus.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'menu-home/launcher'] }),
   appOverride(['src/main.tsx'], APP_MAIN_RESTRICTION),
-  // The snapshot build script (ADR-0156) uses the contracts build entry. Its Node test mocks the SDK callback order.
-  appOverride(['scripts/menu-declaration-snapshot.ts', 'src/__tests__/assembly/menu-declaration-snapshot.test.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
+  // The snapshot build script (ADR-0156) uses the contracts build entry. One Node test mocks the SDK callback order, the other builds pages with it.
+  appOverride(['scripts/menu-declaration-snapshot.ts', 'scripts/__tests__/menu-declaration-snapshot.test.ts', 'src/__tests__/assembly/menu-declaration-snapshot.test.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
   testEntryOverride(APP_CONFORMANCE_RESTRICTION, [TEST_ENTRY_SUBPATH], APP_CONFORMANCE_FILES),
   appOverride([APP_PUBLISHED_METRICS_FILE], APP_PUBLISHED_METRICS_RESTRICTION),
   appOverride([APP_SAVED_VIEW_ASSEMBLY_FILE], { ...APP_PUBLISHED_METRICS_RESTRICTION, allowSubpaths: [...APP_PUBLISHED_METRICS_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES] }),

@@ -24,16 +24,20 @@ import {
   useScopedEmptyListPermission,
   type ScopedEmptyListPermission,
 } from '../../../../lib/cross-system/useListDenial';
+import { useOutsideRowClose } from '../../../../lib/host/useOutsideRowClose';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import {
   Button,
+  type FormExitRef,
   ListShell,
   ListToolbar,
   type ListToolbarTab,
   ObjectRow,
   SkeletonRows,
+  requestFormExit,
 } from '@ap/ui';
-import { useQuery } from '@tanstack/react-query';
+import type { VocClusterDto } from '@ap/feature-shared';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { useState } from 'react';
 import {
@@ -172,6 +176,7 @@ export function VocClusterListShell({
   managedSystemId,
   onSuggestionModeChange,
   renderDetail,
+  leave,
 }: {
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -183,8 +188,11 @@ export function VocClusterListShell({
    */
   primaryAction?: React.ReactNode;
   resetTabFor?: string | undefined;
-  /** `reconcile: true` = the shell dropped a selection that fell out of the visible list (not a user close). */
-  onCloseDetail: (opts?: { reconcile?: boolean }) => void;
+  /**
+   * `reconcile: true` = the shell dropped a selection that fell out of the visible list (not a user close).
+   * `guard: true` = ask first when the detail holds written text; a refused list and a Scope change close without it.
+   */
+  onCloseDetail: (opts?: { reconcile?: boolean; guard?: boolean }) => void;
   defaultToFirst?: boolean;
   /** Optional scope from the list route's `managedSystem` URL param (undefined = caller's scope union). */
   managedSystemId?: string | undefined;
@@ -194,7 +202,10 @@ export function VocClusterListShell({
     clusterId: string,
     options: { onClose: () => void },
   ) => React.ReactNode | undefined;
+  /** The exit request of the draft in that host's detail. */
+  leave?: FormExitRef | undefined;
 }): React.ReactElement {
+  const queryClient = useQueryClient();
   const listQuery = useVocClusterList(managedSystemId);
   const clusters = listQuery.data?.items ?? [];
   const { data: me } = useMeBridge();
@@ -261,18 +272,8 @@ export function VocClusterListShell({
     },
     [sessionContext],
   );
-  function changeTab(tab: ClusterTab) {
-    setSelectionPaused(false);
-    onSuggestionModeChange?.(tab === 'suggestions', { preserveSelection: false });
-    setActiveTab(tab);
-  }
-
   const matchesActiveTab = React.useCallback(
-    (cluster: { status: string; linked_findings?: unknown[] | undefined }) => {
-      if (activeTab === 'confirmed') return cluster.status === 'confirmed';
-      if (activeTab === 'no-finding') return (cluster.linked_findings ?? []).length === 0;
-      return true;
-    },
+    (cluster: TabSubject) => matchesTab(activeTab, cluster),
     [activeTab],
   );
   const visibleClusters = clusters.filter(matchesActiveTab);
@@ -284,16 +285,39 @@ export function VocClusterListShell({
   const selectedVisibleInList =
     selectedId !== null && visibleClusters.some((cluster) => cluster.id === selectedId);
 
+  function changeTab(tab: ClusterTab) {
+    const change = () => {
+      setSelectionPaused(false);
+      onSuggestionModeChange?.(tab === 'suggestions', { preserveSelection: false });
+      setActiveTab(tab);
+    };
+    // While the list is not read, the open detail's own read says what the cluster is.
+    const selected =
+      clusters.find((cluster) => cluster.id === selectedId) ??
+      selectedDetailQuery.data ??
+      queryClient.getQueryData<VocClusterDto>(['voc-cluster', selectedId]);
+    // The suggestions put their own panel in the place of the detail. A cluster that is not read may be hidden once it is.
+    const hidesDetail =
+      tab === 'suggestions' || (tab !== 'all' && (selected === undefined || !matchesTab(tab, selected)));
+    if (hidesDetail) requestFormExit(leave, change);
+    else change();
+  }
+
   React.useEffect(() => {
     if (!pauseClusterSelection && listUsable && defaultToFirst && selectedId === null && visibleClusters[0])
       onSelect(visibleClusters[0].id);
   }, [pauseClusterSelection, listUsable, defaultToFirst, onSelect, selectedId, visibleClusters]);
 
+  const closeOutsideRow = React.useCallback(
+    ({ guard }: { guard: boolean }) => onCloseDetail({ reconcile: true, ...(guard ? { guard } : {}) }),
+    [onCloseDetail],
+  );
+  const settleSelection = useOutsideRowClose({ selectedId, managedSystemId, close: closeOutsideRow });
   React.useEffect(() => {
     if (pauseClusterSelection || !listUsable || selectedId === null) return;
 
     if (selectedInList) {
-      if (!selectedVisibleInList) onCloseDetail({ reconcile: true });
+      settleSelection(selectedVisibleInList ? null : { system: false, filter: activeTab });
       return;
     }
 
@@ -301,12 +325,16 @@ export function VocClusterListShell({
     const outsideManagedSystem =
       managedSystemId !== undefined &&
       selectedDetailQuery.data.primary_managed_system_id !== managedSystemId;
-    if (outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.data))
-      onCloseDetail({ reconcile: true });
+    settleSelection(
+      outsideManagedSystem || !matchesActiveTab(selectedDetailQuery.data)
+        ? { system: outsideManagedSystem, filter: activeTab }
+        : null,
+    );
   }, [
+    activeTab,
     managedSystemId,
     matchesActiveTab,
-    onCloseDetail,
+    settleSelection,
     pauseClusterSelection,
     listUsable,
     selectedDetailQuery.data,
@@ -431,6 +459,13 @@ export function VocClusterListShell({
 }
 
 type ClusterTab = 'all' | 'confirmed' | 'no-finding' | 'suggestions';
+type TabSubject = { status: string; linked_findings?: unknown[] | undefined };
+
+function matchesTab(tab: ClusterTab, cluster: TabSubject): boolean {
+  if (tab === 'confirmed') return cluster.status === 'confirmed';
+  if (tab === 'no-finding') return (cluster.linked_findings ?? []).length === 0;
+  return true;
+}
 
 function dot() {
   return <span className="h-1 w-1 rounded-full bg-text-muted/60" aria-hidden="true" />;
@@ -510,8 +545,9 @@ function ClusterListBody({
       controlsId: 'cluster-list-panel',
       testId: 'cluster-tab-suggestions',
     });
+  const sectionRef = React.useRef<HTMLElement>(null);
   return (
-    <section className="flex min-h-full flex-col">
+    <section ref={sectionRef} className="flex min-h-full flex-col">
       <ListToolbar
         tabs={tabs}
         activeTab={activeTab}
@@ -555,6 +591,9 @@ function ClusterListBody({
             body={`선택한 조건: ${activeTab === 'confirmed' ? '확정' : 'Finding 없음'}`}
             action={{
               label: '필터 초기화',
+              focusTarget: () =>
+                sectionRef.current?.querySelector<HTMLElement>('#cluster-tab-all, [role="tab"]') ??
+                null,
               onClick: () => onTabChange('all'),
             }}
           />

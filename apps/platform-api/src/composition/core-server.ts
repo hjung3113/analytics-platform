@@ -2,6 +2,7 @@
 // inputs of `ServerContributions`. The shipped server (`../server.ts`) supplies them.
 
 import {
+  type MenuContributionDeps,
   ROUTE_MOUNT_POINTS,
   type ProductServiceDeps,
   type RequestTimeAttachments,
@@ -52,6 +53,7 @@ import { CORE_AUDIT_EVENTS, auditActionsOf, createAuditService } from '../module
 import { healthRoutes } from '../modules/core/health/routes.js';
 import { createIdempotencyService } from '../modules/core/idempotency/idempotency-service.js';
 import { type VocFollowUpReader, createEntityLinksService, entityLinksRoutes } from '../modules/entity-links/index.js';
+import { createDeclarationsMismatchRecord } from '../modules/menu-dispatch/stale-declarations.js';
 import { undeclaredMenuPermissionLines, undeclaredMenuPermissions } from '../modules/menu-dispatch/undeclared-menu-permissions.js';
 import {
   createManagedSystemService,
@@ -177,6 +179,18 @@ const absentVocFollowUpReader: VocFollowUpReader = {
 
 async function refuseVocFollowUp(): Promise<never> {
   throw new Error('VOC follow-up read without the VOC product');
+}
+
+/** Every menu contribution of one server, in registration order. The upgrade check (`cli/menu-declarations-check.ts`) judges this same list. */
+export function serverMenuContributions(
+  { menuContributions, menuDispatch }: Pick<CoreServerOptions, 'menuContributions' | 'menuDispatch'>,
+  deps: MenuContributionDeps,
+): readonly MenuDispatchContribution[] {
+  return [
+    homeNoticesContribution({ db: deps.db, checkService: deps.checkService }),
+    ...(menuContributions?.(deps) ?? []),
+    ...(menuDispatch ?? []),
+  ];
 }
 
 export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyInstance> {
@@ -555,22 +569,18 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   });
   // The business menu ports (#1106 menu-query, #1193 menu-action): one declaration registry that
   // modules contribute to. Registration problems throw here and stop the boot.
-  const menuRegistry = createMenuDispatchRegistry([
-    homeNoticesContribution({ db: dbHandle.db, checkService }),
-    ...(opts.menuContributions?.({
-      db: dbHandle.db,
-      pool: dbHandle.pool,
-      checkService,
-      notify,
-      ...(scopeResolver ? { scopeResolver } : {}),
-      entityLinks: entityLinksService,
-      tokenIsActive: apiTokenService.isActive,
-      attachments: requestTimeAttachments,
-      log: toJobLog(app.log),
-      onClose: (close) => app.addHook('onClose', close),
-    }) ?? []),
-    ...(opts.menuDispatch ?? []),
-  ], {
+  const menuRegistry = createMenuDispatchRegistry(serverMenuContributions(opts, {
+    db: dbHandle.db,
+    pool: dbHandle.pool,
+    checkService,
+    notify,
+    ...(scopeResolver ? { scopeResolver } : {}),
+    entityLinks: entityLinksService,
+    tokenIsActive: apiTokenService.isActive,
+    attachments: requestTimeAttachments,
+    log: toJobLog(app.log),
+    onClose: (close) => app.addHook('onClose', close),
+  }), {
     ...(scopeResolver ? { scopeResolver } : {}),
     ...(opts.timeDomainAssertions ? { timeDomainAssertions: opts.timeDomainAssertions } : {}),
   });
@@ -617,6 +627,9 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
   // one snapshot factory (platform-port/session-snapshot.ts) feeds both hashes.
   const buildMenuSession = createSessionState({ permissions: platformPermissions, checkService, ...scopeDeps, scopeWarning: () => app.log.warn('Scope resolution failed') });
   const menuSessionVersionOf = async (loaded: LoadedSession, reads?: RequestReads) => (await buildMenuSession(loaded, reads)).version;
+  // One record for both ports, so a digest pair is logged once.
+  const onDeclarationsMismatch = createDeclarationsMismatchRecord(({ web, server }) =>
+    app.log.warn({ web, server }, 'The web was built with menu declarations other than this server\'s'));
   await mountRoutePlugins('before-menu-dispatch');
   await app.register(menuQueryRoutes, {
     prefix: MENU_QUERY_PREFIX,
@@ -627,6 +640,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     requestReadsFor: actor => createRequestReads(checkService, actor, menuRegistry.permissions, scopeResolver),
+    onDeclarationsMismatch,
   });
   await app.register(menuActionRoutes, {
     prefix: MENU_ACTION_PREFIX,
@@ -636,6 +650,7 @@ export async function buildCoreServer(opts: CoreServerOptions): Promise<FastifyI
     registry: menuRegistry,
     sessionVersionOf: menuSessionVersionOf,
     tokenIsActive: apiTokenService.isActive,
+    onDeclarationsMismatch,
   });
   await mountRoutePlugins('after-menu-dispatch');
   await app.register(notificationRoutes, {

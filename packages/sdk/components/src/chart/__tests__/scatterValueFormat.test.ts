@@ -52,7 +52,7 @@ it.each(cases)('preserves raw coordinates, bound markers and numeric CSV and lea
   const existing = scatterData(spec, 'en', 's');
   const y = styled.headers.indexOf('Duration (s)');
   expect(styled.tableValues[0]?.[y - 1]).toBe(xText);
-  expect(styled.tableValues[1]?.[y]).toBe('Unknown');
+  expect(styled.tableValues[1]?.[y]).toBe('Not measured');
   expect(styled.rows.map(row => row.value)).toEqual([Y, null]);
   expect(styled.csvValues[0]?.slice(y - 1, y + 1)).toEqual([xCsv, Y]);
   expect(styled.csvValues).toEqual(existing.csvValues);

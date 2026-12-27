@@ -4,6 +4,7 @@ import { useQuery, type QueryClient, type QueryKey } from '@tanstack/react-query
 import { jsonHash } from '../json-hash';
 import type { QueryMissing } from './query-draft';
 import { bindQueryRecovery } from './recovery-evidence';
+import { reportStaleDeclarations, useReportedRead } from './stale-declarations';
 import { narrowedGlobal } from './condition-preset';
 import { IsolatedReadContext } from '../platform/contexts';
 import { LentPanelQueryContext } from './lent-panel-context';
@@ -76,10 +77,11 @@ export type PlatformQueryOptions = {
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
   const { pageInputs = null, enabled = true, identity = 'context', refreshEpoch = 0 } = options;
   const { global, route } = useHostPlatformSelector(({ global, route }) => ({ global, route }), 'shallow');
+  const read = useReportedRead(run);
   const instance = useId();
   const requestRoute = screenReadRoute(route);
   return useQueryLifecycle(['platform', instance, identity === 'session' ? null : serializeGlobal(global), pageInputs],
-    async signal => ({ response: await run(signal), requestRoute }), enabled, refreshEpoch, null, undefined, { screen: {} });
+    async signal => ({ response: await read(signal), requestRoute }), enabled, refreshEpoch, null, undefined, { screen: {} });
 }
 
 /** Chart lists keep independent axis/range results and refresh together for their session's storage target. */
@@ -360,7 +362,7 @@ function checkMenuResponse<P, T>(spec: EndpointSpec<P, T>, projected: MenuQueryC
 
 /** What the request gates read from the platform; a host port reads it at call time instead of from a hook. */
 function useMenuRequestInputs() {
-  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore }), 'shallow');
+  const fields = useHostPlatformSelector(({ adapter, global, route, scope, session, queryPolicy, savedViewStore, refreshEpochs, reportShellError }) => ({ adapter, global, route, scope, session, queryPolicy, savedViewStore, refreshEpochs, reportShellError }), 'shallow');
   const presetKey = fields.route?.menu.conditionPreset?.key;
   const preset = useHostPlatformSelector(platform => presetKey === undefined ? null : platform.pageParam(presetKey));
   return useMemo(() => ({
@@ -369,7 +371,7 @@ function useMenuRequestInputs() {
   }), [fields, presetKey, preset]);
 }
 
-export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore'> & { queryEngine: QueryEngine };
+export type MenuRequestInputs = Pick<ReturnType<typeof useHostPlatform>, 'adapter' | 'global' | 'page' | 'route' | 'scope' | 'session' | 'queryPolicy' | 'savedViewStore' | 'refreshEpochs' | 'reportShellError'> & { queryEngine: QueryEngine };
 
 /** The Context a menu request carries: `projectContext` over the global Context narrowed to the screen's applied Condition preset (06 §6.4). */
 export function projectMenuContext<P, T>(spec: EndpointSpec<P, T>, { global, page, route }: Pick<MenuRequestInputs, 'global' | 'page' | 'route'>, options?: { detached?: boolean; lent?: ContextType<typeof LentPanelQueryContext> }): MenuQueryContext {
@@ -448,6 +450,8 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
     const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
     const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
+    // A lent panel has no route of its own; its report goes out under the receiving screen.
+    reportStaleDeclarations(response, inputs, inputs.route !== null || !!lent);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
@@ -477,6 +481,20 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const screenReady = !ownScreen || (queryPolicy.ready && (optionSource || (!queryPolicy.idle && !queryPolicy.drillGap)));
   const missing = ownScreen && queryPolicy.idle ? queryPolicy.missing : null;
   return { projected, ready: endpointAllowed && scopeReady && !groupReadPending && periodReady && screenReady, missing, read, send, notReady };
+}
+
+// The gate and identity of a screen-bound menu read. `spec.id` and the projected Context name what is asked; the lent instance
+// keeps one lent panel's answer out of another. The validation ID, only where the answer depends on Scope grants (`requiresScope`
+// or a chosen custom group), drops answers from before a revalidation. Callers add params; the lifecycle adds the session.
+function useMenuReadIdentity<P, T>(spec: EndpointSpec<P, T>) {
+  const platform = useMenuRequestInputs();
+  const scopeValidationId = useScopeValidationId();
+  const queryEngine = useQueryEngine();
+  const lent = useContext(LentPanelQueryContext);
+  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const identity = [spec.id, projected, lent?.instanceId ?? null,
+    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
+  return { ready, missing, read, identity };
 }
 
 /** `useMenuQuery` result: `QueryState` with `resultParams` typed as the endpoint's `P` (the params the shown result was loaded with). */
@@ -509,14 +527,8 @@ export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>,
 export function useMenuQuery<P, T>(spec: EndpointSpec<P, T>, params: NoInfer<P>, third?: boolean | MenuQueryOptions | undefined, fourth?: MenuQueryOptions): MenuQueryState<P, T> {
   const options = typeof third === 'object' ? third : fourth;
   const enabled = (typeof third === 'boolean' ? third : true) && (options?.enabled ?? true);
-  const platform = useMenuRequestInputs();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
   // `resultParams` is the `params` object handed to the lifecycle below, so it is a `P`; the engine layer types it `unknown`.
-  const identity = [spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null] as const;
   const parts = ['menu', ...identity, params] as const;
   return useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, options?.keepPrevious ? identity : undefined, { params, requestReady: ready, screen: { endpointMenuId: spec.menuId } }) as MenuQueryState<P, T>;
 }
@@ -585,13 +597,8 @@ export function useEndpointWatchSnapshot(endpointIds: readonly string[]): string
  * the instance and generation, so no other observer or earlier generation can supply its answer. `requestReady` is the gate.
  */
 export function useIsolatedMenuRead<P, T>(spec: EndpointSpec<P, T>, params: P, generation: readonly [instance: string, step: number, watchRevision: number], enabled: boolean): QueryState<T> & { requestReady: boolean } {
-  const platform = useMenuRequestInputs();
-  const scopeValidationId = useScopeValidationId();
-  const queryEngine = useQueryEngine();
-  const lent = useContext(LentPanelQueryContext);
-  const { projected, ready, missing, read } = menuRequest(spec, { ...platform, queryEngine }, { lent });
-  const parts = ['menu-isolated', generation, spec.id, projected, lent?.instanceId ?? null,
-    spec.requiresScope || projected.condition?.[CUSTOM_GROUP_AXIS]?.length ? scopeValidationId : null, params] as const;
+  const { ready, missing, read, identity } = useMenuReadIdentity(spec);
+  const parts = ['menu-isolated', generation, ...identity, params] as const;
   const state = useQueryLifecycle<T>(parts, signal => read(params, signal), enabled && ready, 0, missing, undefined, { params, requestReady: ready });
   return { ...state, requestReady: ready };
 }

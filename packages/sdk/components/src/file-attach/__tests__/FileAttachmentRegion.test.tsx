@@ -256,6 +256,7 @@ it.each(['pending', 'settled'] as const)('can dismiss a retained dialog with a %
     await act(async () => result.resolve(reasonRejection));
   }
   fireEvent.click(close);
+  fireEvent.click(screen.getByRole('button', { name: '버리기' }));
   expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
   rerender(pageDeleteView(deleteFile, false));
   const reopened = await openDelete();
@@ -341,6 +342,7 @@ it.each(['cancel', 'success', 'terminal result', 'file replacement', 'file omiss
       expect(retained.getByRole('textbox', { name: /사유/ })).toHaveValue(deleteDraft);
       if (boundary === 'cancel') {
         fireEvent.click(retained.getByRole('button', { name: '취소' }));
+        fireEvent.click(screen.getByRole('button', { name: '버리기' }));
       } else {
         fireEvent.click(retained.getByRole('button', { name: '삭제' }));
         expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
@@ -946,5 +948,53 @@ describe('focus when the preview closes', () => {
     act(() => elsewhere.focus());
     await settleFocus();
     expect(elsewhere).toHaveFocus();
+  });
+});
+
+describe('an unsent delete reason (#4801)', () => {
+  const asking = () => screen.queryByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+  const reloadAsks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  const field = () => screen.getByRole('textbox', { name: /사유/ });
+  async function open(text = deleteDraft, deleteFile = vi.fn().mockResolvedValue(ok)) {
+    render(pageDeleteView(deleteFile, false));
+    const dialog = await openDelete();
+    if (text) fireEvent.change(field(), { target: { value: text } });
+    return { dialog, deleteFile };
+  }
+
+  it.each(['취소', '닫기'])('asks before «%s» closes the dialog', async way => {
+    const { dialog } = await open();
+    fireEvent.click(dialog.getByRole('button', { name: way }));
+    expect(asking()).toBeVisible();
+    fireEvent.click(within(asking()!).getByRole('button', { name: '계속 작성' }));
+    await waitFor(() => expect(asking()).toBeNull());
+    expect(field()).toHaveValue(deleteDraft);
+    fireEvent.click(dialog.getByRole('button', { name: way }));
+    fireEvent.click(within(asking()!).getByRole('button', { name: '버리기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull());
+    expect(reloadAsks()).toBe(false);
+    expect((await openDelete()).getByRole('textbox', { name: /사유/ })).toHaveValue('');
+  });
+
+  it('asks before the page goes away', async () => {
+    await open();
+    expect(reloadAsks()).toBe(true);
+  });
+
+  it.each(['취소', '닫기'])('asks nothing before «%s» when nothing was typed', async way => {
+    const { dialog } = await open('');
+    expect(reloadAsks()).toBe(false);
+    fireEvent.click(dialog.getByRole('button', { name: way }));
+    expect(asking()).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull();
+  });
+
+  it('asks nothing once the file is deleted', async () => {
+    const { dialog, deleteFile } = await open();
+    fireEvent.click(dialog.getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '파일 삭제' })).toBeNull());
+    expect(deleteFile).toHaveBeenCalledExactlyOnceWith(existing.id, deleteDraft);
+    expect(asking()).toBeNull();
+    expect(reloadAsks()).toBe(false);
   });
 });

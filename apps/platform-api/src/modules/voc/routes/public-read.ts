@@ -7,7 +7,7 @@ import type { FastifyPluginAsync } from 'fastify';
 import { publicVocListQuerySchema } from '@ap/feature-shared';
 
 import { HttpError, fieldsFromZodIssues, sendError } from '../../../lib/errors.js';
-import { UUID_REGEX } from '../../../lib/http-headers.js';
+import { isUuid } from '../../../lib/input/fields.js';
 import { requireSession } from '../../../middleware/require-session.js';
 import { requireWorkspace } from '../../../middleware/require-workspace.js';
 import type { VocRoutesOptions } from './index.js';
@@ -51,7 +51,7 @@ export const vocPublicReadRoutes: FastifyPluginAsync<VocRoutesOptions> = async (
       const sess = req.session;
       if (!sess) throw new HttpError('internal.unexpected', 'session missing after middleware');
       const { id: vocId } = req.params as { id: string };
-      if (!UUID_REGEX.test(vocId)) {
+      if (!isUuid(vocId)) {
         return sendError(reply, 'validation.failed', 'id must be a valid UUID', {
           fields: [{ path: ['id'], code: 'invalid' }],
         });

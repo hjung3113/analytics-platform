@@ -6,12 +6,14 @@ import { withHiddenState } from '../../context/hiddenState';
 import type { PlatformLocation } from '../../context/location';
 import { createPageNavigation } from '../../context/pageNavigation';
 import { createRegistry } from '../../registry/registry';
+import { createMyMenuPick } from '../../saved-view/my-menus';
 import { noContext, testSpace } from '../../testing';
 import * as entryMemos from '../entry-memos';
 import {
   planPop, planPopArrival, planRewrite, planWrite, prepareWrite, settlePop,
   type BrowserPop, type Plan, type Traversal, type WriteRequest,
 } from '../main-address-plan';
+import { applySideEdit, type SideScreen, type TabStamp } from '../tab-stamp';
 import { useMainAddress, type MainAddressEntry } from '../main-address';
 import { createNavigationGuard } from '../navigationGuard';
 import { createOriginProofs, originPosition, type OriginRecord } from '../return-origin';
@@ -59,7 +61,8 @@ const record: OriginRecord = {
 it.each<{ name: string; position: Pick<BrowserPop, 'idx' | 'seg'>; tracker: Traversal; result: string }>([
   { name: 'compensating index in the same segment', position: entry, tracker: { kind: 'guarded', compensating: idx }, result: 'compensated' },
   { name: 'compensating index in another segment', position: { idx, seg: 'foreign' }, tracker: { kind: 'guarded', compensating: idx }, result: 'fresh' },
-  { name: 'replaying index', position: browser, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'replayed' },
+  { name: 'replaying index in the same segment', position: browser, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'replayed' },
+  { name: 'replaying index in another segment', position: { idx: destinationIndex, seg: 'foreign' }, tracker: { kind: 'guarded', replaying: destinationIndex }, result: 'fresh' },
   { name: 'idle tracker', position: browser, tracker: { kind: 'idle' }, result: 'fresh' },
 ])('settles a pop with $name as $result', ({ position, tracker, result }) => {
   expect(settlePop(entry, position, tracker)).toBe(result);
@@ -119,7 +122,7 @@ it('plans a failed replay push as a traversal without restoring an origin or foc
   const request: WriteRequest = { next, how: 'push', options: { kind: 'failed-pop', restoreHidden: hidden, focus: 'page' } };
   const target = prepareWrite(entry, request, next, {
     addressStateMode: false, hiddenKeysFor: () => hiddenKeys, menuFor: () => undefined,
-  });
+  })!;
   const plan = planWrite(entry, request, {
     kind: 'admitted', target, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
     here: idx, hereSeg: seg, stamping: true, newSegment: null,
@@ -139,7 +142,7 @@ it('mints a fresh visitKey for a same-menu failed replay push even when continue
   const request: WriteRequest = { next, how: 'push', options: { kind: 'failed-pop' } };
   const target = prepareWrite(entry, request, next, {
     addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined,
-  });
+  })!;
   const plan = planWrite(entry, request, {
     kind: 'admitted', target, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
     here: idx, hereSeg: seg, stamping: true, newSegment: null,
@@ -158,7 +161,7 @@ it('preserves the fragment only for opted-in replacements and existing arrival r
     const request: WriteRequest = { next: destination, how, options };
     const target = prepareWrite(entry, request, destination, {
       addressStateMode: true, hiddenKeysFor: () => [], menuFor: () => undefined,
-    });
+    })!;
     const plan = planWrite(entry, request, {
       kind: 'admitted', target, browser: { url: start, state: { apIdx: idx, apSeg: seg } },
       here: idx, hereSeg: seg, stamping: true, newSegment: null,
@@ -176,7 +179,7 @@ it('knows a tab that was brought back until the person goes somewhere in it', ()
   const stamped = (tab: string) => ({ owner: 'user', tab, side: [] });
   const write = (from: MainAddressEntry, next: string, how: WriteRequest['how'], options: WriteRequest['options']) => {
     const request: WriteRequest = { next, how, options };
-    const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined });
+    const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined })!;
     const plan = planWrite(from, request, {
       kind: 'admitted', target, browser: { url: from.arrival.url, state: { apIdx: from.idx, apSeg: seg } },
       here: from.idx, hereSeg: seg, stamping: true, newSegment: null,
@@ -192,6 +195,39 @@ it('knows a tab that was brought back until the person goes somewhere in it', ()
   expect(write(back, start, 'push', { kind: 'navigate' }).arrival.resumed).toBeUndefined();
   // To arrive in a tab by a link is an address of the person's own.
   expect(write(first, destination, 'push', { kind: 'navigate', tab: stamped('b'), arrives: true }).arrival.resumed).toBeUndefined();
+});
+
+it('tracks a sidebar arrival pick on the accepted address and clears it on a new address, Back/Forward, or another tab', () => {
+  const stamped = (tab: string) => ({ owner: 'user', tab, side: [] });
+  const write = (from: MainAddressEntry, next: string, how: WriteRequest['how'], options: WriteRequest['options']) => {
+    const request: WriteRequest = { next, how, options };
+    const target = prepareWrite(from, request, next, { addressStateMode: false, hiddenKeysFor: () => [], menuFor: () => undefined });
+    if (target === null) throw new Error('Expected an admitted write');
+    const plan = planWrite(from, request, {
+      kind: 'admitted', target, browser: { url: from.arrival.url, state: { apIdx: from.idx, apSeg: seg } },
+      here: from.idx, hereSeg: seg, stamping: true, newSegment: null,
+    });
+    if (plan.kind !== 'ready') throw new Error('Expected a write plan');
+    return plan.nextEntry({ url: next, state: { apIdx: from.idx! + (how === 'push' ? 1 : 0), apSeg: seg } }, env).entry;
+  };
+  const first: MainAddressEntry = { ...entry, stamp: stamped('a') };
+  const picked = write(first, destination, 'push', {
+    kind: 'navigate',
+    myMenuPick: createMyMenuPick({ menuId: 'm', viewId: 'y', kind: 'arrival', generation: () => true, isCurrent: () => true }),
+  });
+  expect(picked.arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'redirect' }).arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'materialize' }).arrival.picked).toBe(true);
+  expect(write(picked, destination, 'replace', { kind: 'address-open' }).arrival.picked).toBe(true);
+  // A new address on the same menu ends the picked arrival.
+  expect(write(picked, `${destination}?filter=other`, 'push', { kind: 'navigate' }).arrival.picked).toBeUndefined();
+  expect(write(picked, `${destination}?filter=other`, 'replace', { kind: 'navigate' }).arrival.picked).toBeUndefined();
+  // Switching to another tab ends the picked arrival.
+  expect(write(picked, destination, 'push', { kind: 'navigate', tab: stamped('b') }).arrival.picked).toBeUndefined();
+  expect(write(picked, destination, 'push', { kind: 'navigate', tab: stamped('b'), arrives: true }).arrival.picked).toBeUndefined();
+  // Back/Forward ends the picked arrival.
+  const popped = planPopArrival(picked, { idx: 0, seg, stamp: stamped('a'), window: undefined, over: undefined }, { url: start, hidden: [], rewrite: false }, undefined, env);
+  expect(popped.entry.arrival.picked).toBeUndefined();
 });
 
 it('discards a rewrite from a stale arrival', () => {
@@ -270,7 +306,7 @@ it('retires only the replaced owner’s origins and skips its in-flight memo wri
   expect({
     old: memoAt(oldIndex), current: memoAt(newIndex), inFlight: memoAt(oldIndex + 2), segment: store.get().seg,
   }).toEqual({
-    old: { index: oldIndex, selectionUrl: next },
+    old: { index: oldIndex, selectionUrl: next, selectionBefore: { step: originPosition(seg, idx), url: start, hidden: [] } },
     current: { index: newIndex, record, url: next, owner: newOwner },
     inFlight: undefined,
     segment: seg,
@@ -290,4 +326,60 @@ it('skips custom location state reads for stale rewrites', () => {
   store.dispatch({ kind: 'rewrite-legacy', arrival });
 
   expect(readState).not.toHaveBeenCalled();
+});
+
+const sideA: SideScreen = { id: 'side', screen: { menuId: 'source', params: {}, query: '?v=1&a=1' } };
+const sideB: SideScreen = { id: 'b', screen: { menuId: 'detail', params: {}, query: '?v=1&b=1' } };
+const sideC: SideScreen = { id: 'c', screen: { menuId: 'source', params: {}, query: '?v=1&c=1' } };
+const threeSides: readonly SideScreen[] = [sideA, sideB, sideC];
+const stampThree: TabStamp = { owner: 'user', tab: 't1', side: threeSides };
+const sideEnv = { addressStateMode: false, hiddenKeysFor: () => [] as string[], menuFor: () => registry.menuById('source') };
+
+it('edits the 2nd of three side screens while keeping the 1st and 3rd', () => {
+  const edited = { menuId: 'detail', params: {}, query: '?v=1&b=2' };
+  const result = applySideEdit(threeSides, { do: 'edit', id: 'b', screen: edited });
+  expect(result).not.toBe('refused');
+  if (result === 'refused') throw new Error('Expected accepted edit');
+  expect(result).toEqual([sideA, { id: 'b', screen: edited }, sideC]);
+  expect(result[0]).toBe(sideA);
+  expect(result[2]).toBe(sideC);
+
+  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'edit', id: 'b', screen: edited } } };
+  const target = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
+  expect(target?.changes).toBe('side');
+  expect(target?.stamp?.side).toEqual([sideA, { id: 'b', screen: edited }, sideC]);
+});
+
+it('refuses an edit or close of an id that is gone, without cancelling a waiting focus request', () => {
+  expect(applySideEdit(threeSides, { do: 'edit', id: 'gone', screen: sideA.screen })).toBe('refused');
+  expect(applySideEdit(threeSides, { do: 'close', id: 'gone' })).toBe('refused');
+
+  const editReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'edit', id: 'gone', screen: sideA.screen } } };
+  const closeReq: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'close', id: 'gone' } } };
+  expect(prepareWrite({ ...entry, stamp: stampThree }, editReq, start, sideEnv)).toBeNull();
+  expect(prepareWrite({ ...entry, stamp: stampThree }, closeReq, start, sideEnv)).toBeNull();
+
+  const { store, binding } = mountAddress();
+  binding.guard.register(() => ({ leaves: 'address' }), 'side:side');
+  binding.pageNavigation.advance(destination, 'page');
+  let written = true;
+  act(() => { written = store.dispatch({ kind: 'write', request: closeReq }); });
+  expect(written).toBe(false);
+  expect(binding.guard.pending()).toBe(false);
+  expect(binding.pageNavigation.consume(detail)).toBe('page');
+});
+
+it('lands an open over a gone id at the end, gives a taken new id a free name, and keeps the same id across repeated prepareWrite calls', () => {
+  const fresh = { menuId: 'detail', params: {}, query: '?v=1&x=1' };
+  const overGone = applySideEdit(threeSides, { do: 'open', id: 'new-1', over: 'gone', screen: fresh });
+  expect(overGone).toEqual([...threeSides, { id: 'new-1', screen: fresh }]);
+
+  const takenId = applySideEdit(threeSides, { do: 'open', id: 'side', over: null, screen: fresh });
+  expect(takenId).toEqual([...threeSides, { id: 'side-2', screen: fresh }]);
+
+  const request: WriteRequest = { next: start, how: 'push', options: { kind: 'navigate', sideEdit: { do: 'open', id: 'new-once', over: 'gone', screen: fresh } } };
+  const firstRun = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
+  const secondRun = prepareWrite({ ...entry, stamp: stampThree }, request, start, sideEnv);
+  expect(firstRun?.stamp?.side.at(-1)?.id).toBe('new-once');
+  expect(secondRun?.stamp?.side.at(-1)?.id).toBe('new-once');
 });

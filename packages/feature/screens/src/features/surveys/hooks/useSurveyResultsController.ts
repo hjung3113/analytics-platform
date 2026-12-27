@@ -1,4 +1,5 @@
 import { classifyOutcomeRead, getResultsPersonalAccess, useSurveyOutcomeRead } from './useOutcomeFollowUp';
+import { useSurveyHostTitle } from './useSurveyHostTitle';
 import { useSurvey, useSurveyResults } from './useSurveys';
 import {
   type SurveyResultsReadContent,
@@ -8,8 +9,6 @@ import {
   useSurveyReadDenial,
 } from '../policy/resultsReadDenial';
 import { useSurveyReadGate } from '../routes/SurveyPermissionGate';
-import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
-import { useHostTitle } from '../../../lib/host/host-seam';
 import type { SurveyResultDto } from '@ap/feature-shared';
 
 export type SurveyResultsScreenContent =
@@ -19,15 +18,11 @@ export type SurveyResultsScreenContent =
 
 export function useSurveyResultsController(surveyId: string) {
   const survey = useSurvey(surveyId);
-  const gate = useSurveyReadGate(survey.data?.primary_managed_system_id);
+  const gate = useSurveyReadGate(survey.data?.primary_managed_system_id, survey);
   const isOutcome = survey.data?.type === 'outcome';
   const discoveryResults = useSurveyResults(surveyId, gate.canRead && Boolean(survey.data) && !isOutcome);
   const outcomeRead = useSurveyOutcomeRead(surveyId, gate.canRead && isOutcome);
-  useHostTitle(
-    survey.isSuccess && !survey.isFetching && gate.canRead
-      ? formatRecordDocumentTitle({ displayId: survey.data.display_id, title: survey.data.title })
-      : null,
-  );
+  useSurveyHostTitle(survey, gate.canRead);
 
   const denial = useSurveyReadDenial(surveyId, isOutcome ? outcomeRead : discoveryResults);
   const securityEpoch = surveyReadSecurityEpoch(denial);

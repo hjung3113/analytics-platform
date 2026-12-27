@@ -244,7 +244,7 @@ it.each([
 
 it('reset clears a remembered shared row, and a Stack reset records a preference not seen before', () => {
   expect(applyCommand({ ...initial, sharedRows: { row: { height: 500 } } }, { type: 'reset' }, ctx)).toStrictEqual(initial);
-  const stack: Ctx = { ...ctx, spec: { ...ctx.spec, initialMode: 'stack', preferredHeights: new Map([['a', 420]]) } };
+  const stack: Ctx = { ...ctx, spec: { ...ctx.spec, initialMode: 'stack', preferredHeights: new Map([['a', 420]]), rowPreferred: node => node.type === 'group' && node.panels.includes('a') ? 420 : undefined } };
   const { preferredSeen, ...unseen } = initializedWorkspace(stack);
   expect(preferredSeen).toEqual({ a: 420 });
   expect(applyCommand(unseen, { type: 'reset' }, stack).preferredSeen).toEqual({ a: 420 });

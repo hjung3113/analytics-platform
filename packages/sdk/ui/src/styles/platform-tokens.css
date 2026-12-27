@@ -1,7 +1,7 @@
 /* Platform extension values (ADR-0011). Shared tokens live in ./tokens.css and ./semantic.css (moved from FeedbackOps, ADR-0046).
  * Chart/category/icon values are platform-owned.
  */
-:root {
+:root, [data-theme-scope] {
   --border-control: var(--color-storm-cloud);
   --surface-sunken: var(--color-deep-slate);          /* #f8fafc */
 

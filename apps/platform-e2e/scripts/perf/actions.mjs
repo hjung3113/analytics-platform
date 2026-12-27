@@ -189,14 +189,15 @@ add({ id: 'shell.palette.open', area: 'shell', start: EQUIPMENT, input: click(pa
 // The palette lists every menu before typing: typing is done when a menu that does not match has left the list.
 add({ id: 'shell.palette.type', area: 'shell', start: EQUIPMENT, setup: click(paletteInput), input: async page => page.keyboard.type('서비스 토큰', { delay: 15 }), done: { gone: { role: 'option', name: '지표 카탈로그' } },
   effect: { expected: 'the typed words in the search box', shows: { css: 'input[aria-label="메뉴 검색"][value="서비스 토큰"]' } } });
-add({ id: 'shell.language.toEnglish', area: 'shell', start: EQUIPMENT, setup: userMenu, input: click(page => page.getByRole('menuitem', { name: /^언어/ })), done: { css: 'html[lang="en"]' }, anywhere: true });
-add({ id: 'shell.language.toKorean', area: 'shell', start: EQUIPMENT, setup: async page => { await userMenu(page); await page.getByRole('menuitem', { name: /^언어/ }).click(); await page.locator('html[lang="en"]').waitFor(); }, // the menu stays open after the switch
-  input: click(page => page.getByRole('menuitem', { name: /^Language/ })), done: { css: 'html[lang="ko"]' }, anywhere: true });
-// The mock assembly has no theme control (its user menu holds language and motion only), so the input is the root attribute
-// flip a theme switch makes. Density: the assembly has no density control at all (listed in `leftOut`).
+const settingsOpen = async page => { await userMenu(page); await page.getByRole('menuitem', { name: '개인 설정' }).click(); await page.getByRole('radiogroup', { name: '언어' }).waitFor(); };
+const languageChoice = name => page => page.getByRole('radiogroup', { name: /^(언어|Language)$/ }).getByRole('radio', { name });
+add({ id: 'shell.settings.toEnglish', area: 'shell', start: EQUIPMENT, setup: settingsOpen, input: click(languageChoice('English')), done: { css: 'html[lang="en"]' }, anywhere: true });
+add({ id: 'shell.settings.toKorean', area: 'shell', start: EQUIPMENT, setup: async page => { await settingsOpen(page); await languageChoice('English')(page).click(); await page.locator('html[lang="en"]').waitFor(); }, // the window stays open after the switch
+  input: click(languageChoice('한국어')), done: { css: 'html[lang="ko"]' }, anywhere: true });
+// The input is the root attribute flip a theme switch makes, not the settings window over the screen: only the repaint of the screen is timed. Density: the assembly has no density control at all (listed in `leftOut`).
 // `violet` is the one theme the stylesheets define beside the default.
 const accent = page => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--accent-primary-hover'));
-add({ id: 'shell.theme.toViolet', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, note: 'scripted attribute flip (the mock assembly has no theme control); fixed 800 ms window: a theme flip repaints without changing the DOM',
+add({ id: 'shell.theme.toViolet', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, note: 'scripted attribute flip (without the settings window); fixed 800 ms window: a theme flip repaints without changing the DOM',
   input: async page => { await page.evaluate(() => { window.__perfProbe.markInput('script'); document.documentElement.dataset.theme = 'violet'; }); },
   effect: { expected: 'another accent colour', changes: accent } });
 add({ id: 'shell.theme.toDefault', area: 'shell', kind: 'window', windowMs: 800, start: CYCLE, setup: async page => { await page.evaluate(() => { document.documentElement.dataset.theme = 'violet'; }); }, note: 'see shell.theme.toViolet',
@@ -522,7 +523,7 @@ export const actions = actionList;
 /** Requested actions that are not in the list, with the reason. */
 export const leftOut = [
   ['shell.density', 'the mock assembly has no density control (no density attribute, no menu item): nothing to time'],
-  ['shell.theme (as a control)', 'the mock user menu has language and motion only; the theme flip is timed as the scripted root-attribute change a switch would make (shell.theme.toViolet/toDefault, fixed window)'],
+  ['shell.theme (as a control)', 'the theme cards are in the settings window, which covers the screen; the theme flip is timed as the scripted root-attribute change a switch would make (shell.theme.toViolet/toDefault, fixed window)'],
   ['palette open, typing, choosing (as separate generic actions)', 'opening and typing are shell.palette.open/type; choosing is the input of every open.<route>.inapp action'],
   ['in-app opening of 20 hidden routes: voc-detail, survey-respond, survey-builder, survey-results, survey-follow-up, task-list, log-model-project, log-model-round, log-my-queue, log-recent-models, log-partner-reviews, log-rule, log-dataset, log-dataset-run, log-knowledge-model, log-knowledge-spec, log-knowledge-item, improvement-item, log-explorer-view, eqv-focus',
     'hidden from navigation and no screen of the mock links to them, so there is no in-app gesture to time; they are timed as first and repeat visits. equipment-detail, metric-detail and execution-detail have a screen link and are timed in-app'],
@@ -530,6 +531,7 @@ export const leftOut = [
   ['sharing a view with people (view.share.save)', 'in the mock assembly «현재 조건 공유» produces the link dialog (there is no one to share with): view.share and view.share.close are timed'],
   ['panel.resize, panel.tab.switch, analysis.chart.zoomWheel, analysis.mark.choose, table.scroll, view.open, shell.theme.toDark, shell.theme.toLight',
     'their inputs changed nothing, so their old times say nothing. panel.resize.release already covers the resize; the others are replaced under new ids (panel.tab.show, analysis.chart.zoomShiftWheel, analysis.mark.pick, table.scroll.rows, view.restore, shell.theme.toViolet/toDefault) so that no old time is compared with them'],
+  ['shell.language.toEnglish, shell.language.toKorean', 'the language row left the user menu (#4648); shell.settings.toEnglish/toKorean time the choice in the settings window, over the covered screen'],
   ['explorer.query', 'its Module «module-a» is not in the fixture, so it timed 0 rows; explorer.query.module applies «Module 1», which has rows'],
   ['analysis.clas.zoomReset, explorer.search',
     'analysis.clas.zoomReset.drawn starts from a zoom that is already drawn, the old one could still be drawing it; explorer.search never searched, so its unchanged input is now called explorer.search.draft'],

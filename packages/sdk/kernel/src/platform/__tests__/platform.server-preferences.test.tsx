@@ -56,6 +56,34 @@ beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('PlatformProvider with the server preference seam', () => {
+  it.each([
+    ['visibilitychange', 'focus'],
+    ['focus', 'visibilitychange'],
+  ] as const)('reads once when a tab return fires %s and %s together', async (first, second) => {
+    const f = fixture();
+    const read = vi.spyOn(f.adapter, 'readPreferences');
+    mount(f.adapter);
+    await waitFor(() => expect(screen.getByTestId('favs').textContent).toBe('a-fav'));
+    read.mockClear();
+    const events = {
+      visibilitychange: () => document.dispatchEvent(new Event('visibilitychange')),
+      focus: () => window.dispatchEvent(new Event('focus')),
+    };
+    f.accounts['user-a']!.values.favorites = ['other-tab'];
+    await act(async () => {
+      events[first]();
+      events[second]();
+    });
+    expect(screen.getByTestId('favs').textContent).toBe('other-tab');
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await new Promise(resolve => setTimeout(resolve, 0));
+    f.accounts['user-a']!.values.favorites = ['later-return'];
+    await act(async () => { events[second](); });
+    expect(screen.getByTestId('favs').textContent).toBe('later-return');
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it('shows nothing of the local browser until the server answers, then the account values', async () => {
     localStorage.setItem('platform:favorites:user-a', JSON.stringify(['local-only']));
     const f = fixture();

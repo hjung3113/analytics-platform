@@ -30,6 +30,12 @@ export const VOC_ALREADY_POSTPONED_LABEL = '이미 보류된 VOC입니다.';
 
 export const VOC_OWNER_FAILURE_PREFIX = '담당자를 배정할 수 없습니다.';
 
+/** The triage screen could not be opened, because a read that gates it failed before its first answer. */
+export const VOC_TRIAGE_GATE_ERROR_TITLES = {
+  session: '분류 화면을 불러오지 못했습니다',
+  permission: '분류 권한을 확인하지 못했습니다',
+} as const;
+
 export const VOC_TRIAGE_PAGING_COPY = {
   partial: (count: number) => `${count}건 표시 중 · 더 있습니다.`,
   more: '더 보기',

@@ -88,7 +88,7 @@ export function SystemSwitcher() {
       <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
         <button ref={triggerRef} type="button" aria-label={label} aria-haspopup="dialog" aria-expanded={open}
           className="grid size-10 place-items-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">
-          <span className="relative grid size-8 place-items-center rounded-md bg-accent-primary-soft text-accent-primary hover:bg-surface-row-hover">
+          <span className="relative grid size-8 place-items-center rounded-md bg-accent-primary-soft text-accent-primary-label hover:bg-surface-row-hover">
             <TriggerIcon className="size-4" aria-hidden /><ChevronDown className="absolute bottom-0.5 right-0.5 size-2.5" aria-hidden />
           </span>
         </button>
@@ -199,7 +199,7 @@ function SwitcherContent({ titleId, contentRef, currentSpaceId, close, go }: {
               {space.subtitle && <span className="block truncate text-caption text-text-muted">{tx(space.subtitle)}</span>}
               <span className="block truncate text-caption text-text-muted">{entry.resumed ? t('switcherResume', { menu: menuName }) : t('switcherStart', { menu: menuName })}</span>
             </span>
-            {current && <span className="flex items-center gap-0.5 t-badge text-accent-primary"><Check className="size-3" aria-hidden />{t('switcherCurrentBadge')}</span>}
+            {current && <span className="flex items-center gap-0.5 t-badge text-accent-primary-label"><Check className="size-3" aria-hidden />{t('switcherCurrentBadge')}</span>}
           </button>
         </li>;
       })}</ul>}</>;

@@ -15,6 +15,7 @@ import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { VOC_INBOX_COPY, managedSystemText } from '../../../../lib/copy/voc';
 import { shortId } from '../../../../lib/identity';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import { ReporterStatusBadge, SEVERITY_LABELS, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
 import type { VocListItem } from '@ap/feature-shared';
 import { type AvatarUser, RowSelectionBar, Skeleton, cn, personFallbackLabel } from '@ap/ui';
@@ -117,6 +118,8 @@ export function VocInboxRow({
   actorsPending,
   unassignedBadgeTone = 'danger',
 }: VocInboxRowProps): React.ReactElement {
+  const rowRef = React.useRef<HTMLDivElement>(null);
+  useFocusHandOver(rowRef);
   const columnId = useColumnId();
   const rowId = React.useId();
   const cell = (column: Column) => ({ role: 'cell', id: `${rowId}-${column}` });
@@ -135,6 +138,7 @@ export function VocInboxRow({
 
   return (
     <div
+      ref={rowRef}
       role="row"
       aria-labelledby={name}
       aria-selected={selected}

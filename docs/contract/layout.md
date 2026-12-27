@@ -10,6 +10,8 @@
 | § | 제목 | 파일 |
 | --- | --- | --- |
 | §7 | 7. Application Shell | [07-application-shell.md](layout/07-application-shell.md) |
+|  | 7. Application Shell — 옆 화면이 있을 때 | [07-side-screen.md](layout/07-side-screen.md) |
+|  | 7. Application Shell — 탭 배치 | [07-tab-layouts.md](layout/07-tab-layouts.md) |
 | §8 | 8. Shell Slots | [08-00-shell-slots.md](layout/08-00-shell-slots.md) |
 |  | 8. Shell Slots — 막힌 자리 신청 슬롯 `accessRequest` | [08-00-access-request-slot.md](layout/08-00-access-request-slot.md) |
 | §8 (1) | 이유 | [08-01-reason.md](layout/08-01-reason.md) |
@@ -29,6 +31,7 @@
 |  | 12.8 PanelWorkspace — 높이 방식: 모드 전환과 저장 | [12-08-height-mode-switch.md](layout/12-08-height-mode-switch.md) |
 |  | 12.8 PanelWorkspace — 작업 영역 선언 API | [12-08-declaration.md](layout/12-08-declaration.md) |
 |  | 12.8 PanelWorkspace — 패널 선언과 훅 | [12-08-panel-slots.md](layout/12-08-panel-slots.md) |
+|  | 12.8 PanelWorkspace — 유지한 설비의 확인 | [12-08-held-values.md](layout/12-08-held-values.md) |
 |  | 12.8 PanelWorkspace — 작업 영역 선언 예 | [12-08-declaration-examples.md](layout/12-08-declaration-examples.md) |
 | §12.9 | 12.9 입력 폼 배치 | [12-09-form-placement.md](layout/12-09-form-placement.md) |
 | §25 | 25. Responsive Strategy | [25-responsive-strategy.md](layout/25-responsive-strategy.md) |

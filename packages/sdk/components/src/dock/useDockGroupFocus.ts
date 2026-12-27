@@ -24,7 +24,7 @@ export function useDockGroupFocus(root: RefObject<HTMLElement | null>) {
       .filter(tab => tab.closest('[data-dock-layout]') === layout && !tab.closest('[hidden]'));
     const tab = tabs.find(tab => tab.dataset.tabPanelId === pending.id) ?? tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
     if (!tab) return;
-    programmaticFocus(() => tab.focus({ preventScroll: true }));
+    programmaticFocus(() => tab.focus({ preventScroll: true }), 'recovery');
     if (pending.menu && pending.id !== undefined && tab.dataset.tabPanelId === pending.id) menuAfterRebuild(layout, pending.id, tab);
   });
   return beforeRemove;

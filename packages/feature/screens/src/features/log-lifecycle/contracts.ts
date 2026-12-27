@@ -154,7 +154,8 @@ export type Action = { pending: boolean; run(input: Params, options?: { expected
 export type SharedLifecycleRead = 'vendors' | 'processes' | 'queueStatus' | 'opinionScale';
 export type LifecycleApi = {
   useSharedRead?<T>(name: SharedLifecycleRead, params: Params, enabled?: boolean): ReadState<T>;
-  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string): ReadState<T>; useAction(name: string): Action;
+  /** `refreshIds`: other endpoints whose invalidation also reads again, in place. */
+  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string, refreshIds?: readonly string[]): ReadState<T>; useAction(name: string): Action;
   /**
    * People's labels by id: the host's one rule (`@ap/kernel` `useActorLabels`: name, else «나», else «이름 확인 불가»). The host
    * gives it inside one lookup scope per screen, so callers ask per row without a request per row. Absent, the screens show «이름 확인 불가».
@@ -163,8 +164,12 @@ export type LifecycleApi = {
   /** Resolved names for fields whose fallback is the exact actor ID. */
   useActorNames?(ids: readonly string[]): ReadonlyMap<string, string>;
 };
+/**
+ * What the Round's 사람 등록 항목 reads follow besides themselves: a VF item's create or link belongs to another menu and
+ * invalidates only `vfReviewItems` (API doc «VF item discussion issue», Re-read).
+ */
+export const ISSUE_READ_FOLLOWS = ['logLifecycle.vfReviewItems'] as const;
 export type ProtectedLifecycleApi = LifecycleApi & {
-  useRead<T>(name: string, params: Params, enabled?: boolean, readKey?: string, refreshIds?: readonly string[]): ReadState<T>;
   useSharedRead<T>(name: SharedLifecycleRead, params: Params, enabled?: boolean): ReadState<T>;
 };
 export type Column<T> = { id: string; header: string; size?: number; align?: 'right'; cell: (row: T) => ReactNode; sortable: false; exportValue?: (row: T) => string | number | boolean | null };
@@ -220,11 +225,6 @@ export type VfItemDetailParts = {
   issueLabels: Record<string, string>;
   /** Opens the linked 사람 등록 항목 in one URL change; the host decides where focus returns when that detail closes. */
   onOpenIssue(issueId: string): void;
-  /**
-   * A create or link changed the item's 사람 등록 항목 (answered `ok` or `conflict`). The VF actions invalidate only
-   * `vfReviewItems`, so the host re-reads the issue lists it shows itself (API doc «VF item discussion issue», Re-read).
-   */
-  onIssueChanged(): void;
   returnFocusRef: RefObject<HTMLElement | null>;
   onClose(): void;
 };

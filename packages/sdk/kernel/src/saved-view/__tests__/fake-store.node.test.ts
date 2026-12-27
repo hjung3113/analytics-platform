@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type { ViewVisibility } from '@ap/contracts';
 import { createFakeSavedViewStore, testSavedView, testViewCapabilities } from '../fake-store';
 
@@ -174,4 +174,68 @@ it('trims the name on save like the server does', async () => {
   const store = createFakeSavedViewStore([]);
   const saved = await store.save(testSavedView({ id: 'draft', name: '  주간 가동률  ' }));
   expect(saved).toMatchObject({ ok: true, value: { view: { name: '주간 가동률' } } });
+});
+
+describe('save idempotencyKey and lost reply (#4803)', () => {
+  const keyA = '4b228058-628e-496c-9494-b4de99045780';
+  const baseDraft = { schemaVersion: 1 as const, kind: 'condition-set' as const, name: '  저장 테스트  ', context: { from: '2026-01-01', to: '2026-01-02' } };
+  const reorderedDraft = { context: { to: '2026-01-02', from: '2026-01-01' }, name: '저장 테스트', kind: 'condition-set' as const, schemaVersion: 1 as const };
+
+  it('replays a committed save whose answer was lost, ignores key order/spaces/UUID case, and keeps keyless saves distinct', async () => {
+    const store = createFakeSavedViewStore([]);
+    const keyless1 = await store.save(baseDraft);
+    const keyless2 = await store.save(baseDraft);
+    expect(keyless1.ok && keyless2.ok && keyless1.value.view.id !== keyless2.value.view.id).toBe(true);
+
+    store.loseSave = true;
+    expect(await store.save(baseDraft, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'unavailable' });
+    expect(store.rows.size).toBe(3);
+
+    store.loseSave = false;
+    const replayed = await store.save(reorderedDraft, { idempotencyKey: keyA.toUpperCase() });
+    expect(replayed).toMatchObject({ ok: true, value: { view: { name: '저장 테스트', version: 1 } } });
+    expect(store.rows.size).toBe(3);
+    expect(await store.save(baseDraft, { idempotencyKey: 'not-a-uuid' })).toEqual({ ok: false, reason: 'invalid', detail: 'invalid-idempotency-key' });
+  });
+
+  it('returns current state after update, not-found after delete or lost access, refuses key reuse, isolates actors, and deduplicates overlapping saves', async () => {
+    const root = createFakeSavedViewStore([]);
+    const u1 = root.forActor({ userId: 'u1' });
+    const u2 = root.forActor({ userId: 'u2' });
+
+    u1.failSave = true;
+    expect(await u1.save(baseDraft, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'unavailable' });
+    u1.failSave = false;
+
+    let release!: () => void;
+    u1.saveHold = new Promise<void>(resolve => { release = resolve; });
+    const pending = Promise.all([
+      u1.save(baseDraft, { idempotencyKey: keyA }),
+      u1.save(reorderedDraft, { idempotencyKey: keyA }),
+    ]);
+    release();
+    const [r1, r2] = await pending;
+    u1.saveHold = null;
+    expect(r1.ok && r2.ok).toBe(true);
+    if (!r1.ok || !r2.ok) throw new Error('expected ok');
+    expect(r2.value.view.id).toBe(r1.value.view.id);
+    expect(root.rows.size).toBe(1);
+
+    expect(await u1.save({ ...baseDraft, name: '다른 초안' }, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+    const otherActor = await u2.save(baseDraft, { idempotencyKey: keyA });
+    expect(otherActor.ok && otherActor.value.view.id !== r1.value.view.id && otherActor.value.view.ownerId === 'u2').toBe(true);
+
+    const updated = await u1.update(r1.value.view.id, { name: '수정됨' }, { expectedVersion: 1 });
+    expect(updated.ok).toBe(true);
+    expect(await u1.save(baseDraft, { idempotencyKey: keyA })).toMatchObject({ ok: true, value: { view: { id: r1.value.view.id, name: '수정됨', version: 2 } } });
+
+    u1.denied.add(r1.value.view.id);
+    expect(await u1.save(baseDraft, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+    u1.denied.delete(r1.value.view.id);
+
+    await u1.remove(r1.value.view.id);
+    expect(await u1.save(baseDraft, { idempotencyKey: keyA })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+    expect(root.rows.has(r1.value.view.id)).toBe(false);
+  });
 });

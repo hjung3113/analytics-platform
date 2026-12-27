@@ -1,6 +1,6 @@
 import { formatText, type Lang } from '@ap/kernel';
 import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { TopNBarSpec } from './AnalysisChart';
 import { chartDiagnostic, type ChartRow } from './chartRows';
 import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, sumCategoryValues } from './categoryTopN';
@@ -14,7 +14,7 @@ import { insideLabelStyle, OUTSIDE_VALUE_TEXT, segmentLabelStyle } from './chart
 import { referenceMarkOptions, referenceValues } from './referenceMarks';
 import { axisEnds } from './valueAxis';
 import { rankedUnitAxis, rowValueAxisName, valueWithUnit, withUnit } from './chartUnit';
-import { ticksForSplit, type FittedSplit } from './valueAxisTicks';
+import { DEFAULT_TICKS, stepAlignedEnds, ticksForSplit, type FittedSplit } from './valueAxisTicks';
 
 /** Top N grid margins, outside the `containLabel` axis labels. */
 const GRID = { top: 12, bottom: 12, left: 16, right: 24 } as const;
@@ -53,11 +53,11 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
   const valueLabel = (row: typeof rows[number]) => text(row.value);
   const tableValues = writtenOnce(() => rows.map(row => [row.groupLabel ?? row.label, valueLabel(row)]));
   const xReferences = referenceValues(spec.referenceMarks, 'x', { bandExtent: 'required' });
-  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, resolved), withUnit(formatText(COMPONENTS_MESSAGES.chartHeaderValue, resolved), unit)];
+  const headers = [formatText(CHART_MESSAGES.chartHeaderName, resolved), withUnit(formatText(CHART_MESSAGES.chartHeaderValue, resolved), unit)];
   const unitAxis = writtenOnce(() => rankedUnitAxis({ unit, left: GRID.left, names: rows.map(row => row.label), min: Math.min(0, ...xReferences) }));
   return {
     rows, total: rows.reduce((n, row) => n + row.value, 0), empty: !rows.length,
-    summary: formatText(COMPONENTS_MESSAGES.chartTopNSummary, resolved, { count: rows.length }),
+    summary: formatText(CHART_MESSAGES.chartTopNSummary, resolved, { count: rows.length }),
     headers,
     numericColumns: [1],
     get tableValues() { return tableValues(); },
@@ -76,6 +76,9 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
       };
       // The tick count fitted to the drawn plot width by `AnalysisChart` (#3467); unmeasured or wide, ECharts' defaults.
       const { axisLabel: fittedLabel, ...fittedTicks } = fittedSplit === undefined || fittedSplit === null ? {} : ticksForSplit(fittedSplit);
+      const narrowAxisEnds = xReferences.length && fittedSplit !== undefined && fittedSplit !== null && fittedSplit < DEFAULT_TICKS
+        ? stepAlignedEnds(Math.min(0, ...xReferences), Math.max(0, ...rows.map(r => r.value), ...xReferences), fittedSplit)
+        : undefined;
       return {
         grid: { ...GRID, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
@@ -83,10 +86,10 @@ export function topNData(spec: TopNBarSpec, lang: Lang | boolean, unit: string):
           return row && [row.groupLabel ?? row.label, valueWithUnit(valueLabel(row), unit)];
         }),
         xAxis: { type: 'value', min: 0, ...(unitName ? rowValueAxisName(unitName, unitAxis().startGap) : {}),
-          ...(xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences)) : {}),
+          ...(narrowAxisEnds ?? (xReferences.length ? axisEnds(() => Math.min(0, ...xReferences), extent => Math.max(extent.max, ...xReferences), { splitNumber: fittedSplit ?? undefined }) : {})),
           axisLine: { show: false }, axisLabel: { ...theme.axisLabel, ...fittedLabel }, splitLine: theme.splitLine, ...fittedTicks },
         yAxis: { type: 'category', inverse: true, data: rows.map(row => row.label), axisLine: { ...theme.axisLine, onZero: false }, axisLabel: { ...theme.axisLabel, fitNames: { room: ROW_LABEL_WIDTH } satisfies FitNames } },
-        series: [{ type: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),
+        series: [{ type: 'bar', sdkMark: 'bar', itemStyle: { borderRadius: barRadius(true, 1) }, ...referenceMarkOptions(theme, spec.referenceMarks),
           label: { show: true, position: 'insideRight', formatter: ({ data }: { data?: { labelText: string } }) => data?.labelText ?? '' },
           data: rows.map(row => ({
             value: row.value, labelText: valueLabel(row), label: valueText(row),

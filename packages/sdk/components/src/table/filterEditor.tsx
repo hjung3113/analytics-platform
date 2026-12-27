@@ -7,7 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import { betweenOrdered, calendarPeriod, FILTER_OPS_BY_KIND, instantEpochMs, type CalendarPeriodPreset, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, Checkbox, cn, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { OutcomeContent, OutcomeView } from '../StateView';
 import { addDays, inclusiveDay, type FilterLimit } from './columnFilters';
 import { FILTER_OP_LABELS } from './filterOps';
@@ -53,13 +53,13 @@ const sameLocal = (a: string, b: string): boolean => trimSeconds(a) === trimSeco
 const sameInstant = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && instantEpochMs(a) === instantEpochMs(b);
 
 const ZONE_ISSUES: Record<LocalFieldFailure, Text> = {
-  format: COMPONENTS_MESSAGES.tableFilterZoneFormat,
-  calendar: COMPONENTS_MESSAGES.tableFilterZoneCalendar,
-  gap: COMPONENTS_MESSAGES.tableFilterZoneGap,
-  fold: COMPONENTS_MESSAGES.tableFilterZoneFold,
-  zone: COMPONENTS_MESSAGES.tableFilterZoneUnknown,
+  format: TABLE_MESSAGES.tableFilterZoneFormat,
+  calendar: TABLE_MESSAGES.tableFilterZoneCalendar,
+  gap: TABLE_MESSAGES.tableFilterZoneGap,
+  fold: TABLE_MESSAGES.tableFilterZoneFold,
+  zone: TABLE_MESSAGES.tableFilterZoneUnknown,
 };
-const ORDER_ISSUE: Text = COMPONENTS_MESSAGES.tableFilterOrderIssue;
+const ORDER_ISSUE: Text = TABLE_MESSAGES.tableFilterOrderIssue;
 
 /** One instant bound: the ISO instant, `undefined` for an empty or unreadable text, and the reason when the text is refused. An untouched bound keeps its exact ISO value. */
 function fromLocalInput(text: string, kept: [string, string] | undefined, entry: InstantEntry | undefined): { value?: string; issue?: Text } {
@@ -135,9 +135,9 @@ function draftIssue(spec: ColumnFilterSpec, d: Draft, entry: InstantEntry | unde
 }
 
 const LIMIT_TEXT: Record<FilterLimit, Text> = {
-  'too-many-conditions': COMPONENTS_MESSAGES.tableFilterLimitConditions,
-  'too-many-values': COMPONENTS_MESSAGES.tableFilterLimitValues,
-  'too-long': COMPONENTS_MESSAGES.tableFilterLimitLong,
+  'too-many-conditions': TABLE_MESSAGES.tableFilterLimitConditions,
+  'too-many-values': TABLE_MESSAGES.tableFilterLimitValues,
+  'too-long': TABLE_MESSAGES.tableFilterLimitLong,
 };
 const PRESET_LABEL_KEY: Record<CalendarPeriodPreset, 'tableFilterPresetToday' | 'tableFilterPresetYesterday' | 'tableFilterPresetLast7Days' | 'tableFilterPresetLastWeek' | 'tableFilterPresetLastMonth'> = {
   today: 'tableFilterPresetToday',
@@ -169,7 +169,7 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   check?: (next: ColumnFilter) => Text | null;
 }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const { spec } = field;
   const [draft, setDraft] = useState<Draft>(() => initialDraft(spec, active, field.entry));
   const [openedAt] = useState(() => Date.now());

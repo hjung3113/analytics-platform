@@ -586,7 +586,7 @@ describe('<RequestAccessButton>', () => {
 
     await waitFor(() =>
       expect(screen.getByRole('alert')).toHaveTextContent(
-        '같은 요청 키로 다른 작업을 시도했습니다. 새로고침 후 다시 시도해 주세요.',
+        '이미 처리됐을 수 있습니다. 반영됐는지 먼저 확인해 주세요.',
       ),
     );
     expect(screen.queryByTestId('permission-request-conflict')).not.toBeInTheDocument();

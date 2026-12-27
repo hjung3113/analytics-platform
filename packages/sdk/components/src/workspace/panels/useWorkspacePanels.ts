@@ -1,17 +1,32 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useTransition } from 'react';
-import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type PanelInstance, type Text } from '@ap/contracts';
-import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels } from '@ap/kernel';
+import { PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCES_MAX, type AnalysisSelection, type MenuViewPanels, type Pair, type PanelInstance, type Text } from '@ap/contracts';
+import { formatText, parseAnalysisSelection, useI18n, usePlatform, useQueryContext, useSavedViewPanels, useTabWork } from '@ap/kernel';
+import { useConfirmedSelections } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from '../../messages';
 import type { AnalysisPanelDraft } from '../PanelAdd';
 import type { PanelWorkspaceProps } from '../PanelWorkspace';
 import { captureLayout, type LayoutHandover } from '../layoutHandover';
-import { apply, settle, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
-import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelSettings } from './projection';
+import { apply, settle, slotOf, unheld, unsavedOf, type Entries, type PanelEvent, type PanelNow, type PanelRefusal, type PanelRules, type PanelSlotRules, type PanelState, type RevealOptions } from './model';
+import { heldEquipmentLists, narrowedHolds } from './heldConfirmation';
+import { HELD_PANEL_MESSAGES } from './messages';
+import { project, settingsOf, type OpenPanel, type PanelOffer, type PanelSelection, type PanelProjection, type PanelSettings } from './projection';
 
 export type PanelStatus = 'ready' | 'pending' | 'denied';
-export interface WorkspacePanelsOptions<F> {
-  /** The step of the screen, for panels whose role or lifetime depends on it. */
-  depth?: number;
+/** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
+export type DepthOf = (pageParam: (key: string) => string | null) => number | undefined;
+export type WorkspacePanelsStepOptions =
+  | {
+    /** The step of the screen, for panels whose role or lifetime depends on it. */
+    depth?: number;
+    depthOf?: undefined;
+  }
+  | {
+    /** The step of the screen, for panels whose role or lifetime depends on it. */
+    depth: number | undefined;
+    /** The step of another page address of this screen, so tab memory knows whether moving there changes depth. */
+    depthOf: DepthOf;
+  };
+export type WorkspacePanelsOptions<F> = WorkspacePanelsStepOptions & {
   /** What a hold takes now, by input key. `null`: nothing to hold, so no hold is offered. */
   hold?: Readonly<Record<string, AnalysisSelection | null>>;
   /** Names the panels «새 패널» offers in the toolbar, by declared key. A panel without a title is not offered there. */
@@ -37,7 +52,7 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
   depth: number | undefined;
   /** The open panels, in the order they are drawn. */
   open: readonly OpenPanel[];
-  /** What a save would write, with the records no panel draws. `null`: nothing. */
+  /** What a save would write, with the records no panel draws and without the held equipment this session has not confirmed. `null`: nothing. */
   graph: MenuViewPanels | null;
   /** Why a panel, by declared key, or a made chart cannot be added now, and whether a hold in a slot or an edit would be refused. */
   refused: {
@@ -78,6 +93,10 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
   /** Brings a slot forward, after the panels already coming forward. */
   show(slot: string, options?: RevealOptions): void;
   follow(slot: string): void;
+  /** Asks again about the held equipment that could not be checked. */
+  retryConfirm(): void;
+  /** Leaves only the confirmed equipment in what the panel holds. Nothing happens when none of it is confirmed. */
+  keepConfirmed(slot: string): void;
   pin(slot: string, pinned: boolean): void;
   edit(instance: PanelInstance, options?: { connections?: boolean }): void;
   /** Spread into `workspace({ … })`. */
@@ -94,12 +113,20 @@ export interface WorkspacePanels<F, P extends PanelRules = PanelRules> {
   };
 }
 
+/** Unknown destination step: matches no declared role (`===` is false) and differs from every settled depth. */
+const OTHER_STEP = Number.NaN;
 const limitReason = (message: Text, max: number): Text => ({ ko: formatText(message, 'ko', { max }), en: formatText(message, 'en', { max }) });
 const LIMIT_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelsFull, PANEL_INSTANCES_MAX);
 const INPUTS_REASON = limitReason(COMPONENTS_MESSAGES.workspacePanelInputsFull, PANEL_INSTANCE_INPUTS_MAX);
 export const refusalReason = (refusal: PanelRefusal | null | undefined): Text | undefined => !refusal ? undefined
   : refusal === 'instances' ? LIMIT_REASON : refusal === 'inputs' ? INPUTS_REASON
     : refusal === 'cycle' ? COMPONENTS_MESSAGES.panelFilterCycle : refusal === 'notReady' ? COMPONENTS_MESSAGES.panelMissingSource : COMPONENTS_MESSAGES.panelConnectionInvalid;
+const heldReason = ({ problem, hidden, action }: NonNullable<PanelProjection['unconfirmed']>): Text => {
+  if (problem === 'checking') return HELD_PANEL_MESSAGES.workspacePanelSaveBlockedChecking;
+  if (hidden) return HELD_PANEL_MESSAGES.workspacePanelSaveBlockedHidden;
+  if (problem === 'unconfirmed') return action === 'keepConfirmed' ? HELD_PANEL_MESSAGES.workspacePanelSaveBlockedKeepable : HELD_PANEL_MESSAGES.workspacePanelSaveBlockedUnconfirmed;
+  return action === 'retry' ? HELD_PANEL_MESSAGES.workspacePanelSaveBlockedCheckFailed : HELD_PANEL_MESSAGES.workspacePanelSaveBlockedCheckRefused;
+};
 const noFacts = () => ({ facts: undefined, status: {} });
 
 interface Held {
@@ -111,6 +138,8 @@ interface Held {
   /** The slot whose closing returns focus once it is gone. */
   readonly focus: string | null;
 }
+/** The panels each graph a save can take was read from. A save can land after the screen it was read in was taken down with its tab. */
+const readFrom = new WeakMap<MenuViewPanels, Entries>();
 interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: boolean; alive: boolean; returning: boolean }
 
 /**
@@ -120,8 +149,8 @@ interface Live { state: Held & { panels: PanelState }; now: PanelNow; refused: b
 export function useWorkspacePanels<P extends PanelRules>(rules: PanelSlotRules<P>, options?: WorkspacePanelsOptions<undefined> & { useFacts?: undefined }): WorkspacePanels<undefined, P>;
 export function useWorkspacePanels<F, P extends PanelRules>(rules: PanelSlotRules<P>, options: WorkspacePanelsOptions<F> & { useFacts: NonNullable<WorkspacePanelsOptions<F>['useFacts']> }): WorkspacePanels<F, P>;
 export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePanelsOptions<unknown> = {}): WorkspacePanels<unknown> {
-  const { depth, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
-  const { session, revision, global, route, registry, pageParams, setPage, toast } = usePlatform();
+  const { depth, depthOf, hold, titles = {}, useFacts = noFacts, status: ownStatus, away, onClosed, focusReturn, saveBlocked } = options;
+  const { session, revision, global, route, registry, page, pageParams, setPage, toast } = usePlatform();
   const { tx } = useI18n();
   const context = useQueryContext();
   // An Open puts the panels in place before its address arrives. Both updates belong to one event, so this turns false no earlier.
@@ -129,7 +158,9 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const [draftReason, blockSave] = useState<Text>();
   // The one refused edit everything below reads: the menu's own, or the draft its settings drawer reports.
   const refusedEdit = saveBlocked ?? draftReason;
-  const [held, setHeld] = useState<Held>(() => ({ panels: null, at: '', turn: {}, focus: null }));
+  // The panels as the person left them with their tab (#4523). `settle` takes them for the same owner only, and closes what other conditions close.
+  const work = useTabWork<PanelState>();
+  const [held, setHeld] = useState<Held>(() => ({ panels: work?.left ?? null, at: '', turn: {}, focus: null }));
 
   const menuId = route?.menu.id;
   const uses = useMemo(() => Object.fromEntries((menuId === undefined ? [] : registry.panels(menuId)).map(({ id, queryInputs, displayInputs }) =>
@@ -144,18 +175,19 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
   const shown = project(rules, first, base).open;
   const item = (panel: string) => shown.find(open => open.panel === panel)?.item ?? null;
   const { facts, status } = useFacts(item);
-  const now: PanelNow = { ...base, status: { ...ownStatus, ...status }, ...(hold && { hold }) };
-  const panels = settle(rules, first, now);
+  const settled: PanelNow = { ...base, status: { ...ownStatus, ...status }, ...(hold && { hold }) };
+  const panels = settle(rules, first, settled);
+  const lists = useMemo(() => heldEquipmentLists(rules, panels.entries.map(({ instance }) => instance)), [rules, panels.entries]);
+  const { confirm, retry } = useConfirmedSelections(lists);
+  const now: PanelNow = { ...settled, confirm };
   const at = JSON.stringify([now.owner, now.depth, now.query, now.page]);
   const moved = held.at !== at;
   const state = panels === held.panels && !moved ? { ...held, panels }
     : { panels, at, turn: moved ? {} : held.turn, focus: held.panels?.owner === now.owner ? held.focus : null };
   if (panels !== held.panels || moved) setHeld(state);
-  const { open, graph, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
+  const { open, graph, stored, unconfirmed, offers, reveal, selection: selected, pins, away: awaySlots } = project(rules, panels, now);
 
-  /** The panels each graph a save can take was read from. */
-  const [readFrom] = useState(() => new WeakMap<MenuViewPanels, Entries>());
-  useLayoutEffect(() => { if (graph) readFrom.set(graph, panels.entries); });
+  useLayoutEffect(() => { if (stored) readFrom.set(stored, panels.entries); });
   const live = useRef<Live | null>(null);
   useLayoutEffect(() => { live.current = { state, now, refused: refusedEdit !== undefined, alive: true, returning: live.current?.returning ?? false }; });
   useLayoutEffect(() => () => { if (live.current) live.current.alive = false; }, []);
@@ -206,12 +238,42 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     });
     return opened;
   };
-  /** An answer of the saved view, not a gesture. */
-  const receive = (event: PanelEvent, change?: { focus: null }) => {
+  const currentPageKey = canonicalPage(page);
+  const pageKeyRef = useRef(currentPageKey);
+  useLayoutEffect(() => { pageKeyRef.current = currentPageKey; });
+  const keepWork = (kept: PanelState, at: PanelNow): boolean => {
+    if (!work) return false;
+    if (unsavedOf(rules, kept, at, false) !== 'costly') return work.keep(kept, false);
+    const settledState = kept.settled ? kept : { ...kept, settled: { query: at.query, depth: at.depth } };
+    const herePageKey = pageKeyRef.current;
+    const losesOn = (next: PanelNow) => {
+      const after = settle(rules, settledState, next);
+      const afterById = new Map(after.entries.map(entry => [entry.instance.id, entry] as const));
+      const dropped = settledState.entries.filter(before => {
+        const matched = afterById.get(before.instance.id);
+        return !matched || (matched.by !== 'user' && before.by !== 'address');
+      });
+      return dropped.length > 0 && unsavedOf(rules, { ...settledState, entries: dropped, closed: [] }, at, false) === 'costly';
+    };
+    return work.keep(kept, true, destination => {
+      if (destination === null) {
+        return losesOn({ ...at, query: `${at.query}\0other` }) || (at.depth !== undefined && losesOn({ ...at, depth: OTHER_STEP }));
+      }
+      const nextDepth = at.depth === undefined ? undefined
+        : depthOf ? depthOf(key => destination.page.find(([k]) => k === key)?.[1] ?? null)
+          : canonicalPage(destination.page) === herePageKey ? at.depth : OTHER_STEP;
+      return losesOn({ ...at, query: JSON.stringify(destination.global), depth: nextDepth });
+    });
+  };
+  /** An answer of the saved view, not a gesture. Whether panels that are shown, or that a tab keeps, took it. */
+  const receive = (event: PanelEvent, change?: { focus: null }): boolean => {
     const current = live.current;
-    if (!current) return;
+    if (!current) return false;
     const result = apply(rules, current.state.panels, current.now, event);
-    if ('state' in result) commit(current, result.state, change);
+    if (!('state' in result)) return false;
+    commit(current, result.state, change);
+    // Taken down with its tab: the panels the tab keeps change by the same rule (#4523).
+    return current.alive || keepWork(result.state, current.now);
   };
 
   const layoutScope = (viewId: string | null) => JSON.stringify([global.scopeId, viewId]);
@@ -221,17 +283,22 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     return () => { if (readLayout.current === read) readLayout.current = null; };
   }, []);
 
+  const unsaved = unsavedOf(rules, panels, now, refusedEdit !== undefined);
+  const latest = () => {
+    const { state: { panels }, now: at, refused } = live.current ?? { state, now, refused: false };
+    return { viewId: panels.viewId, heldBy: panels.heldBy, unsaved: unsavedOf(rules, panels, at, refused), unheld: unsavedOf(rules, unheld(panels), at, refused) };
+  };
+  // A refused edit is input the panels do not hold: it is lost with the screen, so it asks as a form does.
+  useLayoutEffect(() => { keepWork(panels, now); });
   useSavedViewPanels({
+    staysInTab: work !== null && refusedEdit === undefined,
     // A refused edit no graph can hold still differs from the opened view. It is never stored: its reason blocks the save.
-    value: refusedEdit ? unsavedDraft(graph ?? { version: 1, instances: [] }) : graph,
-    unsaved: unsavedOf(rules, panels, now, refusedEdit !== undefined),
-    current: () => {
-      const { state: { panels: latest }, now: at, refused } = live.current ?? { state, now, refused: false };
-      return { heldBy: latest.heldBy, unsaved: unsavedOf(rules, latest, at, refused) };
-    },
+    value: refusedEdit ? unsavedDraft(stored ?? { version: 1, instances: [] }) : stored,
+    unsaved,
+    current: latest,
     lifetime: panels.lifetime,
     // An address or a drill can list one panel more without a gesture. Nothing closes for it; the graph just cannot be saved yet.
-    saveBlocked: (graph?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : refusedEdit,
+    saveBlocked: (stored?.instances.length ?? 0) > PANEL_INSTANCES_MAX ? LIMIT_REASON : refusedEdit ?? (unconfirmed ? heldReason(unconfirmed) : undefined),
     onOpen: (outcome, viewId) => {
       if (live.current) live.current.now = { ...live.current.now, arriving: true };
       receive({ kind: 'open', outcome, viewId: viewId ?? null }, { focus: null });
@@ -240,7 +307,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     onViewIdChange: (viewId, stored, created) => {
       const before = (live.current?.state.panels ?? panels).viewId;
       const handover = created && rules.declaration.layoutPerView ? captureLayout(readLayout.current, layoutScope(before)) : undefined;
-      receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
+      return receive({ kind: 'bound', viewId, ...(stored !== undefined && { stored, taken: stored ? readFrom.get(stored) : undefined }), ...(handover && { handover }) });
     },
   });
 
@@ -313,6 +380,14 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
     retain: slot => { run({ kind: 'retain', slot }); },
     show: (slot, options) => { receive({ kind: 'show', slot, ...(options && { options }) }); },
     follow: slot => { run({ kind: 'follow', slot }); },
+    retryConfirm: retry,
+    keepConfirmed: slot => {
+      const current = live.current;
+      if (!current?.now.confirm) return;
+      const { entries } = current.state.panels, target = entries.find(({ instance }) => slotOf(rules, instance) === slot);
+      const left = target && narrowedHolds(rules, entries.map(({ instance }) => instance), target.instance, current.now.confirm);
+      if (left) run({ kind: 'narrow', slot, held: left });
+    },
     pin: (slot, pinned) => { run({ kind: pinned ? 'pin' : 'unpin', slot }); },
     edit: (instance, { connections } = {}) => { run({ kind: 'edit', instance, ...(connections && { connections }) }); },
     workspace: {
@@ -338,6 +413,7 @@ export function useWorkspacePanels(rules: PanelSlotRules, options: WorkspacePane
 }
 
 const unsavedDraft = (graph: MenuViewPanels): MenuViewPanels & { draft: true } => ({ ...graph, draft: true });
+const canonicalPage = (pairs: readonly Pair[]) => JSON.stringify([...pairs].sort(([a], [b]) => a.localeCompare(b)));
 
 /** The page keys a declaration names. */
 function pageKeysOf({ declaration, panels }: PanelSlotRules): string[] {

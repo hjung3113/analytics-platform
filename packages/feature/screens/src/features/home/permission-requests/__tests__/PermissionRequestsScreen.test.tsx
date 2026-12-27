@@ -471,9 +471,9 @@ describe('내 권한 요청', () => {
 
     request.focus();
     await user.keyboard('{ArrowRight}');
-    const history = tabs.getByRole('tab', { name: '내 권한 요청', selected: true });
+    const history = tabs.getByRole('tab', { name: /^내 권한 요청/, selected: true });
     expect(history).toHaveFocus();
-    const panel = screen.getByRole('tabpanel', { name: '내 권한 요청' });
+    const panel = screen.getByRole('tabpanel', { name: /^내 권한 요청/ });
     expect(panel.id).toBe(history.getAttribute('aria-controls'));
     expect(await within(panel).findByRole('button', { name: /^요청 철회/ })).toBeVisible();
     expect(screen.queryByRole('heading', { name: '내 권한 요청' })).not.toBeInTheDocument();
@@ -506,9 +506,10 @@ describe('내 권한 요청', () => {
       }),
     ];
     await mountHistory();
-    const items = await screen.findAllByRole('listitem');
+    await screen.findByRole('table');
+    const items = screen.getAllByRole('row').slice(1);
     expect(items).toHaveLength(4);
-    const [pending, approved, cancelled, moreInfo] = items as [
+    const [moreInfo, pending, approved, cancelled] = items as [
       HTMLElement,
       HTMLElement,
       HTMLElement,
@@ -517,7 +518,7 @@ describe('내 권한 요청', () => {
     expect(within(pending).getByText('검토 중')).toBeInTheDocument();
     expect(within(pending).getByText(/Alpha/)).toBeInTheDocument();
     expect(within(approved).getByText('승인됨')).toBeInTheDocument();
-    expect(within(approved).getByText(/^전체 ·/)).toBeInTheDocument();
+    expect(within(approved).getByRole('cell', { name: '전체' })).toBeInTheDocument();
     expect(within(cancelled).getByText('철회')).toBeInTheDocument();
     expect(within(cancelled).getByText(/Gamma/)).toBeInTheDocument();
     expect(within(moreInfo).getByText(/알 수 없는 시스템/)).toBeInTheDocument();
@@ -638,7 +639,7 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
   it('X2 a successful withdraw focuses the row', async () => {
     listRows = [row(ID_PENDING, 'pending')];
     const { seam, user } = await mountHistory();
-    const item = await screen.findByRole('listitem');
+    const item = (await screen.findByText('pending 사유')).closest('tr');
     await user.click(withdrawButton());
     listRows = [row(ID_PENDING, 'cancelled')];
     await user.click(screen.getByRole('button', { name: '철회' }));
@@ -749,8 +750,8 @@ describe('포커스·필수 입력·관리자 질문 (UX 검토)', () => {
     await mountHistory();
     const buttons = await screen.findAllByRole('button', { name: /^요청 철회/ });
     expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual([
-      '요청 철회: VOC 조회 · Alpha',
       expect.stringMatching(/^요청 철회: .+ · 전체$/),
+      '요청 철회: VOC 조회 · Alpha',
     ]);
   });
 });

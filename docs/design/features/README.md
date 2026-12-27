@@ -5,6 +5,7 @@ Frontend docs translate product intent into implementable UI contracts. Since #5
 Surface specs:
 
 - [`specs/voc.md`](../../../packages/feature/screens/docs/specs/voc.md): as-built VOC surface spec. API authority is [`api/voc.md`](../../architecture/platform-api/api/voc.md).
+- [`specs/surveys.md`](../../../packages/feature/screens/docs/specs/surveys.md): what the Survey builder, results and follow-up screens do when a read behind them fails or is refused.
 - [`specs/actors.md`](../../../packages/feature/screens/docs/specs/actors.md): the general `GET /actors` workspace identity list contract. Triage owner candidates follow [`api/voc.md`](../../architecture/platform-api/api/voc.md).
 
 Feature designs (implementation status is at the top of each document):

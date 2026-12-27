@@ -31,7 +31,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  useImeEnterGuard,
+  useFormSurface,
 } from '@ap/ui';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
@@ -79,7 +79,6 @@ export function CreateFindingModal({
   onClose,
   onCreated,
 }: CreateFindingModalProps): React.ReactElement {
-  const ime = useImeEnterGuard();
   const navigate = useHostNavigate();
   const here = useHostHere();
   const { canLink, hostCarriesReturn, notifyError, notifySuccess } = useHostSeam();
@@ -109,16 +108,22 @@ export function CreateFindingModal({
 
   const mutation = useCreateFindingFromVocMutation({ idempotencyKey });
 
+  const defaultValues = {
+    title: defaultTitle,
+    summary: '',
+    severity: defaultSeverity,
+    analytics_area_id: sourceAnalyticsAreaId ?? undefined,
+  };
   const form = useForm<CreateFindingRequest>({
     resolver: zodResolver(createFindingRequestSchema),
-    defaultValues: {
-      title: defaultTitle,
-      summary: '',
-      severity: defaultSeverity,
-      analytics_area_id: sourceAnalyticsAreaId ?? undefined,
-    },
+    defaultValues,
     mode: 'onBlur',
   });
+  // An owner may keep the closed form mounted while the VOC changes. The form opens with the VOC of now and holds it until it closes.
+  const fillFromVoc = React.useEffectEvent(() => form.reset(defaultValues));
+  React.useLayoutEffect(() => {
+    if (open) fillFromVoc();
+  }, [open]);
   const showTitleError = Boolean(
     editedFields.title === 'edited-blurred' || form.formState.isSubmitted,
   );
@@ -182,6 +187,7 @@ export function CreateFindingModal({
       {
         onSuccess: (finding) => {
           markConsumed();
+          surface.markSaved();
           form.reset();
           setEditedFields(INITIAL_TEXT_FIELD_INTERACTION);
           mutation.reset();
@@ -204,23 +210,27 @@ export function CreateFindingModal({
   }
 
   const isSubmitting = mutation.isPending;
+  const [title, summary] = form.watch(['title', 'summary']);
+  // Only text counts: a picked severity or area is chosen again in one click.
+  const surface = useFormSurface({
+    values: null,
+    dirty: title.trim() !== (form.formState.defaultValues?.title ?? '').trim() || summary.trim() !== '',
+    active: open,
+    modal: true,
+    onClose: closeAndReset,
+    onSubmit: () => form.handleSubmit(handleSubmit)(),
+  });
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(isOpen) => {
-        if (!isOpen) closeAndReset();
-      }}
-    >
+    <>
+    <Dialog open={open} onOpenChange={surface.onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
           <DialogTitle>Finding 생성</DialogTitle>
         </DialogHeader>
 
-        <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+        <form {...surface.formProps}
           id="create-finding-form"
-          onSubmit={form.handleSubmit(handleSubmit)}
-          noValidate
           className="flex flex-col gap-4"
         >
           {/* Title */}
@@ -349,7 +359,7 @@ export function CreateFindingModal({
         </form>
 
         <DialogFooter spacing="compact">
-          <Button type="button" variant="secondary" onClick={closeAndReset} disabled={isSubmitting}>
+          <Button type="button" variant="secondary" onClick={() => surface.requestExit()} disabled={isSubmitting}>
             취소
           </Button>
           <Button type="submit" form="create-finding-form" disabled={isSubmitting}>
@@ -358,5 +368,7 @@ export function CreateFindingModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

@@ -6,6 +6,7 @@
 import { KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES, KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY, KNOWLEDGE_ITEM_ACTIVITY_LIMITS } from '@ap/feature-shared';
 import { z } from 'zod';
 
+import { UUID_PATTERN, isUuid } from '../../lib/input/fields.js';
 import { markTypedHandler, type EndpointResult, type MenuEndpointDeclaration, type ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
@@ -23,7 +24,6 @@ import { MODEL_SORT_IDS, listExploreModels } from './repositories/catalog-read.j
 import { readItemActivity, type ItemActivityPosition } from './repositories/item-activity-read.js';
 import { ITEM_SORT_IDS, getItemDetail, getModelProfile, listItems } from './repositories/item-read.js';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REVISION_NO_MAX = 1_000_000;
 const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 const ITEM_DEFAULT_SORT = { id: 'updatedAt', desc: true } as const;
@@ -72,7 +72,7 @@ const itemsJudge: Judge = (params) =>
 
 const uuidParam = (params: Record<string, unknown>, key: string): string | null => {
   const value = params[key];
-  return typeof value === 'string' && UUID.test(value) ? value : null;
+  return isUuid(value) ? value : null;
 };
 
 const modelProfileJudge: Judge = (params) =>
@@ -94,7 +94,7 @@ export const ITEM_ACTIVITY_ID = 'logKnowledge.itemActivity';
 
 const ACTIVITY_PARAM_KEYS = ['itemId', 'categories', 'cursor', 'limit'] as const;
 const activityParams = z.object({
-  itemId: z.string().regex(UUID).transform((id) => id.toLowerCase()),
+  itemId: z.string().regex(UUID_PATTERN).transform((id) => id.toLowerCase()),
   categories: z.array(z.enum(KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES)).min(1)
     .refine((categories) => new Set(categories).size === categories.length)
     .transform((categories) => categories.sort()).optional(),

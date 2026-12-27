@@ -65,6 +65,7 @@ const cases: Case[] = [
   { op: 'list', run: (s) => s.list(key), body: { key: { menuId: 'home' } }, reply: [entry, { id: 'd', denied: true, reason: 'r' }] },
   { op: 'get', run: (s) => s.get('v1'), body: { id: 'v1' }, reply: null },
   { op: 'save', run: (s) => s.save(menuDraft as never), body: { draft: menuDraft }, reply: ok(entry) },
+  { op: 'save', run: (s) => s.save(menuDraft as never, { idempotencyKey: deleteKey }), body: { draft: menuDraft, idempotencyKey: deleteKey }, reply: ok(entry) },
   { op: 'update', run: (s) => s.update('v1', { name: 'n' }, v1), body: { id: 'v1', patch: { name: 'n' }, expectedVersion: 1 }, reply: ok(entry) },
   {
     op: 'remove', run: (s) => s.remove('v1', { idempotencyKey: deleteKey }), body: { id: 'v1', idempotencyKey: deleteKey }, reply: ok({ id: 'v1', version: 2 }),
@@ -178,11 +179,74 @@ describe('HTTP saved-view store (#1105)', () => {
     ['a version-checked delete', schemaRejection, 422, v1, { ok: false, reason: 'invalid', detail: 'malformed' }],
     ['an unrelated 422', { ...schemaRejection, message: 'malformed request' }, 422, {}, { ok: false, reason: 'invalid', detail: 'malformed' }],
     ['a 503 carrying the schema rejection body', schemaRejection, 503, {}, { ok: false, reason: 'unavailable' }],
-    ['a receipt with an extra field', ok({ id: 'v1', version: 2, extra: true }), 200, {}, { ok: false, reason: 'unavailable' }],
+    ['a receipt with an extra field, which it drops (#3246)', ok({ id: 'v1', version: 2, extra: true }), 200, {}, ok({ id: 'v1', version: 2 })],
   ] as const)('does not retry %s', async (_case, body, status, options, expected) => {
     const { store, sent } = await open(() => json(body, { status }));
     expect(await store.remove('v1', { idempotencyKey: deleteKey, ...options })).toEqual(expected);
     expect(sent()).toHaveLength(1);
+  });
+
+  const legacySave = { version: 1, op: 'save', draft: menuDraft };
+
+  it('sends a keyless save without adding an idempotencyKey and does not retry a 422', async () => {
+    const { store, sent } = await open(() => json(schemaRejection, { status: 422 }));
+    expect(await store.save(menuDraft as never)).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
+    expect(sent().map(call => call.body)).toEqual([legacySave]);
+  });
+
+  it('falls back once to a keyless save on a pre-write schema rejection', async () => {
+    const { store, sent } = await open(call =>
+      !('idempotencyKey' in (call.body as object))
+        ? json(ok(entry))
+        : json(schemaRejection, { status: 422 }),
+    );
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual(ok(entry));
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacySave, idempotencyKey: deleteKey }, legacySave,
+    ]);
+  });
+
+  it('stops after the single legacy save retry when the second reply is also 422', async () => {
+    const { store, sent } = await open(() => json(schemaRejection, { status: 422 }));
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual({ ok: false, reason: 'invalid', detail: 'malformed' });
+    expect(sent().map(call => call.body)).toEqual([
+      { ...legacySave, idempotencyKey: deleteKey }, legacySave,
+    ]);
+  });
+
+  it.each([
+    ['an unrelated 422', () => json({ ...schemaRejection, message: 'malformed request' }, { status: 422 }), { ok: false, reason: 'unavailable' }],
+    ['a 400 carrying the schema rejection body', () => json(schemaRejection, { status: 400 }), { ok: false, reason: 'unavailable' }],
+    ['a 503 carrying the schema rejection body', () => json(schemaRejection, { status: 503 }), { ok: false, reason: 'unavailable' }],
+    ['an unreadable 200 reply', () => new Response('{not json', { status: 200, headers: { 'Content-Type': 'application/json' } }), { ok: false, reason: 'unavailable' }],
+    ['a network failure', () => Promise.reject(new TypeError('offline')), { ok: false, reason: 'unavailable' }],
+  ] as const)('does not retry keyed save on %s', async (_case, reply, expected) => {
+    const { store, sent } = await open(() => reply());
+    expect(await store.save(menuDraft as never, { idempotencyKey: deleteKey })).toEqual(expected);
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('does not send the legacy save retry when the session changed in between', async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let boots = 0;
+    const s = server(async (c) => {
+      if (c.path === '/api/v1/platform/bootstrap') {
+        boots += 1;
+        return json(bootstrapBody(boots === 1 ? 'v1' : 'v2'));
+      }
+      if ((c.body as { op: string }).op === 'getDefaultId') return new Response('', { status: 401 });
+      await gate;
+      return json(schemaRejection, { status: 422 });
+    });
+    const r = await bootstrapHttpAdapter({ fetch: s.fetch });
+    if (r.kind !== 'ready') throw new Error('not ready');
+    const saved = r.store.save(menuDraft as never, { idempotencyKey: deleteKey });
+    await r.store.getDefaultId(key).catch(() => null);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    release();
+    expect(await saved).toEqual({ ok: false, reason: 'unavailable' });
+    expect(s.sent().filter((c) => c.path === PATH && (c.body as { op?: string })?.op === 'save')).toHaveLength(1);
   });
 
   it('does not send a My Menus request for another actor', async () => {
@@ -351,14 +415,21 @@ describe('HTTP saved-view store (#1105)', () => {
   });
 
   it.each<[string, Handler]>([
-    ['a strict-invalid nested reply', () => json([{ ...entry, view: { ...view, extra: 1 } }])],
-    ['a denied shape that leaks a name', () => json([{ id: 'd', denied: true, reason: 'r', name: 'secret' }])],
     ['an unknown approval enum', () => json([{ ...entry, view: { ...view, approval: 'maybe' } }])],
     ['a non-JSON reply', () => new Response('<html>', { status: 200 })],
   ])('a read with %s rejects a sanitized TransportError', async (_name, handler) => {
     const { store } = await open(handler);
     await expect(store.list(key)).rejects.toBeInstanceOf(TransportError);
     await expect(store.list(key)).rejects.toMatchObject({ message: 'invalid_response' });
+  });
+
+  // #3246: an answer key the client does not know is dropped, not refused.
+  it.each<[string, unknown, unknown]>([
+    ['an unknown key in a view', [{ ...entry, view: { ...view, extra: 1 } }], [entry]],
+    ['a denied row that leaks a name', [{ id: 'd', denied: true, reason: 'r', name: 'secret' }], [{ id: 'd', denied: true, reason: 'r' }]],
+  ])('a read drops %s', async (_name, reply, expected) => {
+    const { store } = await open(() => json(reply));
+    expect(await store.list(key)).toStrictEqual(expected);
   });
 
   it.each<[string, Handler, string]>([
@@ -503,13 +574,11 @@ describe('guards equal the wire schemas', () => {
     ['list', 'valid', [entry]],
     ['list', 'unreadable panels flag', [{ ...entry, view: { ...view, panelsUnreadable: true } }]],
     ['list', 'false panels flag', [{ ...entry, view: { ...view, panelsUnreadable: false } }]],
-    ['list', 'entry extra key', [{ ...entry, extra: 1 }]],
     ['list', 'capabilities missing', [{ view, capabilities: { canView: true } }]],
     ['list', 'bad visibility', [{ ...entry, view: { ...view, visibility: { kind: 'x' } } }]],
     ['list', 'forbidden nested layout key', [{ ...entry, view: { ...view, layout: { dockLeft: 1 } } }]],
     ['getDefaultId', 'number', 5],
     ['save', 'bad reason', { ok: false, reason: 'nope' }],
-    ['save', 'ok with value extra', { ok: true, value: { ...entry, more: 1 } }],
     ['listGroups', 'bad kind', [{ ...group, group: { ...group.group, kind: 'dept' } }]],
     ['save', 'version max safe integer', ok({ ...entry, view: { ...view, version: Number.MAX_SAFE_INTEGER } })],
     ['save', 'version beyond max safe integer', ok({ ...entry, view: { ...view, version: Number.MAX_SAFE_INTEGER + 1 } })],
@@ -525,10 +594,19 @@ describe('guards equal the wire schemas', () => {
     ['importLocal', 'imported with empty id', ok({ results: [{ legacyKey: 'k', status: 'imported', id: '' }], defaults: [] })],
     ['importLocal', 'valid', ok({ results: [{ legacyKey: 'k', status: 'rejected', reason: 'invalid' }], defaults: [] })],
     ['importLocal', 'imported without id', ok({ results: [{ legacyKey: 'k', status: 'imported' }], defaults: [] })],
-    ['importLocal', 'rejected with id', ok({ results: [{ legacyKey: 'k', status: 'rejected', reason: 'invalid', id: 'x' }], defaults: [] })],
   ];
   it.each(replies)('response %s: %s', (op, _name, value) => {
     expect(responseGuards[op](value)).toBe(savedViewResponseSchemas[op].safeParse(value).success);
+  });
+
+  // The one difference (#3246): the schema stays strict so a server's own tests fail on an undeclared key; the client drops it.
+  it.each<[keyof typeof responseGuards, string, unknown]>([
+    ['list', 'entry extra key', [{ ...entry, extra: 1 }]],
+    ['save', 'ok with value extra', { ok: true, value: { ...entry, more: 1 } }],
+    ['importLocal', 'rejected with id', ok({ results: [{ legacyKey: 'k', status: 'rejected', reason: 'invalid', id: 'x' }], defaults: [] })],
+  ])('response %s: %s passes the client only', (op, _name, value) => {
+    expect(savedViewResponseSchemas[op].safeParse(value).success).toBe(false);
+    expect(responseGuards[op](value)).toBe(true);
   });
 
   it.each<[string, unknown]>([

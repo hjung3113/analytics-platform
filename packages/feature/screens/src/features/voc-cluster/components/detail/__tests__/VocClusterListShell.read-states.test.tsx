@@ -159,6 +159,22 @@ describe('VocClusterListShell list states (#609)', () => {
     },
   );
 
+  it('moves focus to the 전체 tab when pressing 필터 초기화 (#4819)', async () => {
+    const user = userEvent.setup();
+    apiRequestMock.mockResolvedValue({
+      data: listVocClustersResponseSchema.parse({ items: [draftNoFinding] }),
+    });
+    renderClusterList();
+    await screen.findByText(draftNoFinding.title);
+    await user.click(screen.getByRole('tab', { name: /^확정/ }));
+    const reset = await screen.findByRole('button', { name: '필터 초기화' });
+    const allTab = screen.getByRole('tab', { name: /^전체/ });
+    reset.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText(draftNoFinding.title)).toBeInTheDocument();
+    expect(document.activeElement).toBe(allTab);
+  });
+
   it('keeps permission denials on the blocked panel path', async () => {
     const denied = new ApiError(403, {
       code: 'permission.denied',

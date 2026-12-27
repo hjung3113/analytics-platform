@@ -12,7 +12,7 @@ export const vocSearchSchema = z
     returnTo: returnToField,
     view: z.enum(['inbox', 'my', 'triage']).optional(),
     action: z.enum(['create']).optional(),
-    selected: z.string().uuid().optional(),
+    selected: z.string().uuid().toLowerCase().optional(),
     managedSystem: listVocsQuerySchema.shape.managed_system_id,
     // D-1.1: shared VOC list-query schema owns every supported tab value.
     tab: vocTabEnumSchema.optional(),

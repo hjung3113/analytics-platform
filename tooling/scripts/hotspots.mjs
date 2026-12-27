@@ -9,10 +9,12 @@
 //     hotspot never goes below tier `small`, and the review task lists the file's recent fix titles.
 //
 //   node tooling/scripts/hotspots.mjs --report [--reports <dir>]... [--since <date>]
-//     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no `## Invariants` rule of a
-//     folder guide covers (a rule covers its path and every file under it), and rules that no review report (`*REPORT*.md` under
-//     each <dir>, default `$AP_MAIN/.review` or `.review`, modified since <date>) cites. <date> defaults to the commit date of the
-//     second newest `v*` tag, so the list holds rules uncited for two releases; rules added after <date> are not judged yet.
+//     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no rule of a folder guide
+//     (`AGENTS.md`), folder `rules.md` or `.agents/rules/common.md` covers (a rule covers its path and every file under it),
+//     and rules that no review report (`*REPORT*.md` under each <dir>, default `$AP_MAIN/.review` or `.review`, modified since
+//     <date>) cites. <date> defaults to the commit date of the second newest `v*` tag, so the list holds rules uncited for two
+//     releases; rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
+//     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
 //     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
 //
 // Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
@@ -25,7 +27,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { guideRules, RULE_ID } from '../../.github/scripts/check-doc-code-paths.mjs';
+import { guideRules, matchesGlob, RULE_ID } from '../../.github/scripts/check-doc-code-paths.mjs';
 import { isSourceFile } from './quality-report.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -37,6 +39,8 @@ export const RECENT_TITLES = 5;
 const FIX_SUBJECT = /^(?:fix|revert)(?:\([^)]*\))?!?:|^Revert "/i;
 const RECORD = '\x1e';
 const RULE_CITATION = new RegExp(`\\b${RULE_ID.source}\\b`, 'g');
+const RULE_DECLARATION_LINE = new RegExp(`^\\+- \\*\\*(${RULE_ID.source})\\*\\* ·`);
+const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
 
 export function isFixSubject(subject) {
   return FIX_SUBJECT.test(subject);
@@ -100,10 +104,13 @@ export function render({ ref, until, days, minFixes, files }) {
   return `${head.slice(0, -1)},\n  "files": {\n${body}${body ? '\n' : ''}  }\n}\n`;
 }
 
-/** Hotspot files no rule covers: a rule covers its target and, for a folder target, every file under it. */
+/** Hotspot files no rule covers: a rule covers its targets and, for a folder target, every file under it (globs supported). */
 export function uncovered(files, rules) {
-  const targets = rules.map((rule) => rule.target.replace(/\/$/, ''));
-  return files.filter(([file]) => !targets.some((target) => file === target || file.startsWith(`${target}/`)));
+  const targets = rules.flatMap((rule) => (rule.targets ?? (rule.target ? [rule.target] : [])))
+    .map((target) => target.replace(/\/$/, ''))
+    .filter(Boolean);
+  return files.filter(([file]) => !targets.some((target) =>
+    target.includes('*') ? matchesGlob(target, file) : (file === target || file.startsWith(`${target}/`))));
 }
 
 /** Rules whose ID no report text names, skipping rules added after `since` (addedAt(rule) gives an ISO date or null). */
@@ -114,8 +121,36 @@ export function uncited(rules, reportTexts, { since, addedAt }) {
   return { rules: judged, tooNew: open.length - judged.length };
 }
 
-function git(args) {
-  return execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+function resolveRoot() {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  } catch {
+    return ROOT;
+  }
+}
+
+function git(args, root = ROOT) {
+  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+}
+
+/** First commit date (ISO) that brought each rule's declaration (`- **<ID>** ·`) into any guide path. */
+export function ruleAddedDates(root = ROOT) {
+  const out = git(['log', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
+  const added = new Map();
+  for (const block of out.split(RECORD)) {
+    if (!block) continue;
+    const nl = block.indexOf('\n');
+    const rawDate = (nl === -1 ? block : block.slice(0, nl)).trim();
+    if (!rawDate) continue;
+    const iso = new Date(rawDate).toISOString();
+    for (const line of block.slice(nl + 1).split('\n')) {
+      const match = RULE_DECLARATION_LINE.exec(line);
+      if (!match) continue;
+      const id = match[1];
+      if (!added.has(id) || iso < added.get(id)) added.set(id, iso);
+    }
+  }
+  return added;
 }
 
 export function parseArgs(argv) {
@@ -135,16 +170,16 @@ export function parseArgs(argv) {
   return options;
 }
 
-function write({ ref, days, out }) {
-  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`]).trim();
-  const until = git(['log', '-1', '--format=%cI', sha]).trim();
+function write({ ref, days, out }, root = resolveRoot()) {
+  const sha = git(['rev-parse', '--verify', `${ref}^{commit}`], root).trim();
+  const until = git(['log', '-1', '--format=%cI', sha], root).trim();
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
   // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
   // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
-  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`]);
-  const tracked = new Set(git(['ls-tree', '-r', '--name-only', sha]).split('\n').filter(Boolean));
+  const log = git(['-c', 'core.quotePath=false', 'log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
+  const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sha], root).split('\0').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
-  writeFileSync(path.resolve(ROOT, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
+  writeFileSync(path.resolve(root, out), render({ ref: sha, until: until.slice(0, 10), days, minFixes: MIN_FIXES, files }));
   console.log(`hotspots: ${files.length} file(s) with at least ${MIN_FIXES} fixes in the ${days} days to ${until.slice(0, 10)} -> ${out}`);
 }
 
@@ -164,24 +199,24 @@ export function reportFiles(dir) {
   return found;
 }
 
-function report({ out, reports, since }) {
-  const { files: hot } = JSON.parse(readFileSync(path.resolve(ROOT, out), 'utf8'));
-  const guides = git(['ls-files', '--', 'AGENTS.md', '*/AGENTS.md']).split('\n').filter(Boolean);
-  const rules = guideRules(guides.map((file) => ({ file, text: readFileSync(path.join(ROOT, file), 'utf8') })));
+function report({ out, reports, since }, root = resolveRoot()) {
+  const { files: hot } = JSON.parse(readFileSync(path.resolve(root, out), 'utf8'));
+  const guides = git(['ls-files', '-z', '--', ...GUIDE_PATHSPECS], root).split('\0').filter(Boolean);
+  const rules = guideRules(guides.map((file) => ({ file, text: readFileSync(path.join(root, file), 'utf8') })));
 
   const missing = uncovered(Object.entries(hot), rules);
   console.log(`## Hotspot files without a covering rule (${missing.length} of ${Object.keys(hot).length})\n`);
   for (const [file, entry] of missing) console.log(`- \`${file}\` · ${entry.fixes} fixes · last: ${entry.titles[0]}`);
 
-  const tags = git(['tag', '-l', 'v[0-9]*', '--sort=-creatordate']).split('\n').filter(Boolean);
-  const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]]).trim() : null;
+  const tags = git(['tag', '-l', 'v[0-9]*', '--sort=-creatordate'], root).split('\n').filter(Boolean);
+  const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]], root).trim() : null;
   if (!since && !tagged) throw new Error('no --since and fewer than two v* tags');
   const from = since ?? new Date(tagged).toISOString();
-  const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(ROOT, '.review')];
+  const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(root, '.review')];
   const start = Date.parse(from);
   const texts = dirs.flatMap(reportFiles).filter((file) => statSync(file).mtimeMs >= start).map((file) => readFileSync(file, 'utf8'));
-  const addedAt = (rule) => git(['log', '--format=%cI', '--reverse', `-S**${rule.id}**`, '--', rule.file]).split('\n')[0] || null;
-  const result = uncited(rules, texts, { since: from, addedAt: (rule) => { const at = addedAt(rule); return at && new Date(at).toISOString(); } });
+  const added = ruleAddedDates(root);
+  const result = uncited(rules, texts, { since: from, addedAt: (rule) => added.get(rule.id) ?? null });
   console.log(`\n## Rules no review report cited since ${from.slice(0, 10)} (${result.rules.length} of ${rules.length}; ${texts.length} report(s) in ${dirs.join(', ')}; ${result.tooNew} newer rule(s) not judged)\n`);
   for (const rule of result.rules) console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\``);
 }

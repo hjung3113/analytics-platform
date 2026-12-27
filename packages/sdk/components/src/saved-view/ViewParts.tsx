@@ -1,15 +1,15 @@
-import { useEffect, useId, useRef, useState, type RefObject, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject, type Ref } from 'react';
 import { canTransition, type DeniedSavedView, type SavedView, type SavedViewEntry, type SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, StatusBadge, Textarea } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { Button, StatusBadge, Textarea, useFormSurface, type FormExitRef } from '@ap/ui';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, contentLines, failureText, reasonText, visibilityText } from './text';
 import { APPROVAL_TONE, type ApprovalRequestInfo, type ViewActionOutcome, type ViewDecideHandler, type ViewDiagnosis, type ViewRevokeHandler } from './viewInfo';
 
 /** Why an entry is out of date or closed, and the way forward; independent of any apply control. */
 export function ReasonPanel({ id, diagnosis, onMigrate }: { id: string; diagnosis: ViewDiagnosis; onMigrate?: (id: string) => void }) {
   const { tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   return <div className="space-y-2 text-sm" data-reason-panel={id}>
     <ul className="list-disc pl-5">{diagnosis.reasons.map((reason, index) => <li key={index}>{reasonText(reason, tx)}</li>)}</ul>
     {diagnosis.status === 'stale' && (diagnosis.migration
@@ -37,7 +37,7 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
   meta?: string;
 }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const panelId = useId();
   const denied = entry.denied === true;
   const reason: ViewDiagnosis | undefined = denied ? { status: 'denied', reasons: [entry.reason] } : diagnosis;
@@ -69,8 +69,9 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
 }
 
 /** Detail of one entry. Approve / reject / revoke exist only while the store's capabilities and the state allow them. */
-export function ViewDetail({ entry, currentUserId, request, diagnosis, personName, groupName, describeView, formatTime, onOpenReview, onDecide, onRevoke, onMigrate, onClose, onDone }: {
+export function ViewDetail({ entry, leave, currentUserId, request, diagnosis, personName, groupName, describeView, formatTime, onOpenReview, onDecide, onRevoke, onMigrate, onClose, onDone }: {
   entry: SavedViewEntry;
+  leave: FormExitRef;
   currentUserId: string;
   request?: ApprovalRequestInfo;
   diagnosis?: ViewDiagnosis;
@@ -86,7 +87,7 @@ export function ViewDetail({ entry, currentUserId, request, diagnosis, personNam
   onDone: (kind: 'approve' | 'reject' | 'revoke', name: string) => void;
 }) {
   const { tx, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const { view, capabilities } = entry;
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -96,6 +97,12 @@ export function ViewDetail({ entry, currentUserId, request, diagnosis, personNam
     && (view.ownerId === currentUserId ? capabilities.canWithdraw : view.ownerId === request?.requestedBy && capabilities.canApprove);
   const canDecide = !(onOpenReview && view.kind === 'menu-view') && view.approval === 'pending' && capabilities.canApprove && canTransition(view.approval, 'approve') && onDecide !== undefined;
   const canRevoke = view.approval === 'approved' && capabilities.canRevoke && canTransition(view.approval, 'revoke') && onRevoke !== undefined;
+  const { requestExit, markSaved, confirmation } = useFormSurface({ values: null, dirty: canDecide && note.trim() !== '', modal: true, onClose, onSubmit: () => undefined });
+  useLayoutEffect(() => {
+    // The detail can outlive the exit (an update that fails under «낡음»), so the discarded text goes here.
+    leave.current = proceed => requestExit(() => { setNote(''); proceed(); });
+    return () => { leave.current = null; };
+  });
   const groupNames = view.visibility.kind === 'groups' ? Object.fromEntries(view.visibility.groupIds.map(id => [id, groupName(id)])) : {};
 
   const run = async (kind: 'approve' | 'reject' | 'revoke', call: () => Promise<ViewActionOutcome>) => {
@@ -104,7 +111,7 @@ export function ViewDetail({ entry, currentUserId, request, diagnosis, personNam
     setFailure(null);
     try {
       const outcome = await call();
-      if (outcome.ok) { setNote(''); onDone(kind, view.name); } else setFailure(failureText(outcome, tx));
+      if (outcome.ok) { markSaved(); setNote(''); onDone(kind, view.name); } else setFailure(failureText(outcome, tx));
     } catch {
       setFailure(failureText({ ok: false, reason: 'unavailable' }, tx));
     } finally { setBusy(false); }
@@ -151,6 +158,7 @@ export function ViewDetail({ entry, currentUserId, request, diagnosis, personNam
       {canRevoke && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => void run('revoke', () => onRevoke(view.id, view.version))}>{m('svPartRevoke')}</Button>}
     </div>}
     {failure && <p role="alert" className="text-sm text-text-danger-label">{failure}</p>}
+    {confirmation}
   </section>;
 }
 

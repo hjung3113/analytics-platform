@@ -1,5 +1,6 @@
 import { StatusBadgeFrame, cn } from '@ap/ui';
 import type * as React from 'react';
+import { REPORTER_STATUS_LABELS } from '../../lib/copy/reporter-status-labels';
 
 /**
  * Reporter-facing VOC status enum — mirrors `reporterFacingStatusEnumSchema`
@@ -22,23 +23,10 @@ export interface ReporterStatusBadgeProps {
    * That pill hangs its padding outside its place, so its dot stands under the other dots and the row keeps its height.
    */
   appearance?: 'pill' | 'list';
+  /** Replaces the Korean status word, for a caller that shows the same state in another language. */
+  label?: string;
   className?: string;
 }
-
-/**
- * Korean labels verbatim from `ReporterStatusLabels` in
- * `docs/design/history/feedbackops-prototype/data.js`.
- */
-const LABELS: Record<ReporterFacingStatusEnum, string> = {
-  received: '접수됨',
-  reviewing: '검토 중',
-  assigned: '담당자 배정됨',
-  progress: '처리 중',
-  prep: '해결 준비 중',
-  resolved: '해결됨',
-  reopened: '다시 처리 중',
-  closed: '종료됨',
-};
 
 const STATUS_CLASS: Record<ReporterFacingStatusEnum, { text: string; dot: string }> = {
   received: { text: 'text-status-reporter-received-label', dot: 'bg-status-reporter-received' },
@@ -69,7 +57,7 @@ function reporterStatusNeedsAttention(status: ReporterFacingStatusEnum): boolean
  *     before reading the label;
  *   - the label text uses the same token directly.
  */
-export function ReporterStatusBadge({ status, appearance = 'pill', className }: ReporterStatusBadgeProps) {
+export function ReporterStatusBadge({ status, appearance = 'pill', label = REPORTER_STATUS_LABELS[status], className }: ReporterStatusBadgeProps) {
   const token = `--status-reporter-${status}`;
   const statusClass = STATUS_CLASS[status];
 
@@ -80,7 +68,7 @@ export function ReporterStatusBadge({ status, appearance = 'pill', className }: 
   if (appearance === 'list' && !reporterStatusNeedsAttention(status)) {
     return (
       <StatusBadgeFrame appearance="plain" indicator={indicator} {...(className !== undefined ? { className } : {})}>
-        {LABELS[status]}
+        {label}
       </StatusBadgeFrame>
     );
   }
@@ -97,7 +85,7 @@ export function ReporterStatusBadge({ status, appearance = 'pill', className }: 
       token={token}
       indicator={indicator}
     >
-      {LABELS[status]}
+      {label}
     </StatusBadgeFrame>
   );
 }

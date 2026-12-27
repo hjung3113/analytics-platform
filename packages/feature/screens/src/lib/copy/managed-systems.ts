@@ -14,6 +14,7 @@ export const MANAGED_SYSTEM_COPY = {
   diagnosticsLoading: '설정 경고를 불러오는 중…',
   diagnosticsError: '설정 경고를 확인하지 못했습니다.',
   retry: '다시 시도',
+  staleWriteConflict: '다른 사용자가 먼저 변경했습니다.',
   workflows: { voc: 'VOC', finding: 'Finding', task_request: 'Task 요청', task: 'Task' },
   currentConfiguration: '현재 설정',
   creationFailure: (count: number) => `생성 시 기본 배정 실패 ${count}건`,

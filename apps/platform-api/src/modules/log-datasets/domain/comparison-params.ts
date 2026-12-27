@@ -1,13 +1,13 @@
 // Param judgments of the comparison reads (#1480 D-d): `logDataset.comparison` and `logDataset.rerunDiff`. Every refusal is a message for the
 // engine's params judgment (`error` outcome). The rule list's filters are the table filter model of ADR-0105.
 
+import { isUuid } from '../../../lib/input/fields.js';
 import type { CatalogFilterFieldSpec } from '../../../lib/list-params/catalog-filters.js';
 import { parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { CLASSIFICATIONS, DIFF_KINDS, EXPECTED_VALUES, OBSERVED_VALUES } from './comparison.js';
 import { REVIEW_LABELS } from '@ap/feature-shared/enums';
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
@@ -35,7 +35,7 @@ export interface ComparisonQuery {
 
 export function parseComparisonParams(params: Record<string, unknown>): { ok: true; value: ComparisonQuery } | Fail {
   const id = params.suiteRunId;
-  if (typeof id !== 'string' || !UUID.test(id)) return fail('suiteRunId must be a uuid string');
+  if (!isUuid(id)) return fail('suiteRunId must be a uuid string');
   const ordinal = params.ordinal ?? null;
   if (ordinal !== null && (typeof ordinal !== 'number' || !Number.isInteger(ordinal) || ordinal < 1 || ordinal > ITEM_ORDINAL_MAX)) {
     return fail(`ordinal must be an integer from 1 to ${ITEM_ORDINAL_MAX} or null`);
@@ -58,7 +58,7 @@ export function parseRerunDiffParams(params: Record<string, unknown>): { ok: tru
   const ids: string[] = [];
   for (const key of ['fromRunId', 'toRunId'] as const) {
     const v = params[key];
-    if (typeof v !== 'string' || !UUID.test(v)) return fail(`${key} must be a uuid string`);
+    if (!isUuid(v)) return fail(`${key} must be a uuid string`);
     ids.push(v.toLowerCase());
   }
   const [fromRunId, toRunId] = ids as [string, string];

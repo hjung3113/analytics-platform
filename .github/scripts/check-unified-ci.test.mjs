@@ -163,7 +163,6 @@ test('mock-dist readers precede real production build; folded feature coverage s
   }
   assert.match(staticJob, /fetch-depth: 0/);
   assert.match(staticJob, /FEATURE_LINT_BASE:.*pull_request.base.sha.*github.event.before/);
-  assert.match(staticJob, /gate.sh static-extra/);
   assert.match(workflow, /pnpm exec turbo run test \$SHARD_FILTER/);
   assert.match(workflow, /if:.*needs\.changes\.outputs\.code \|\| ''\) != 'false'/);
   assert.match(workflow, /image: mirror.gcr.io\/pgvector\/pgvector:pg16/);
@@ -788,6 +787,25 @@ test('typecheck runs in its own job, not in Platform static', () => {
   assert.match(aggregate, /"typecheck=\$TYPECHECK"/);
 });
 
+// #4917: the longest static step runs in the typecheck job. Once, and nothing may hide its failure; each of the two results shows when the other failed.
+test('static-extra runs once, after the typecheck in its job, and a failure of either is reported', () => {
+  const { jobs } = parse(workflow);
+  const callers = Object.entries(jobs).flatMap(([id, job]) => (job.steps ?? []).filter((step) => step.run?.includes('gate.sh static-extra')).map((step) => [id, step]));
+  assert.deepEqual(callers.map(([id]) => id), ['platform-typecheck']);
+  const [[, extra]] = callers;
+  const { steps } = jobs['platform-typecheck'];
+  assert.equal(extra.run, 'bash ops/platform-api/scripts/ci/gate.sh static-extra');
+  const typecheck = steps.find((step) => step.run === 'pnpm typecheck --concurrency=4');
+  assert.equal(typecheck.if, "${{ env.DOCS_ONLY != 'true' }}");
+  // Without `!cancelled()` a type error would skip it; without the install it could only fail for that reason.
+  assert.equal(extra.if, "${{ !cancelled() && steps.install.outcome == 'success' }}");
+  const install = steps.find((step) => step.id === 'install');
+  assert.deepEqual(steps.filter((step) => [install, typecheck, extra].includes(step)), [install, typecheck, extra]);
+  assert.equal(install.run, 'pnpm install --frozen-lockfile');
+  assert.equal(install.if, "${{ env.DOCS_ONLY != 'true' }}");
+  for (const owner of [jobs['platform-typecheck'], install, typecheck, extra]) assert.equal(owner['continue-on-error'], undefined);
+});
+
 test('SDK drift reports on PR; declared drift passes on main push and workflow_dispatch (#3489)', () => {
   const step = workflow.slice(workflow.indexOf('- name: SDK public API snapshots')).split('\n      # #430:')[0];
   assert.match(step, /if \[ "\$\{\{ github\.event_name == 'pull_request'/);
@@ -801,15 +819,70 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
   assert.doesNotMatch(step, /pnpm build|--update/);
 });
 
+// The test files a gate stage really runs: bash runs the stage with a `step` that only records its arguments, so comments, quotes
+// and continued lines are read as bash reads them. Then as node reads them: options end at the first file, and without --test
+// before it only that file runs; the others are its arguments. An option can also run fewer tests (--test-shard, a name pattern,
+// NODE_OPTIONS), so only the options below may stand before the files. Add one here after checking that it leaves every test in.
+const STAGE_NODE_OPTION = /^--test(?:-concurrency=\d+)?$/;
+function stageTestFiles(body, inherited = '') {
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `step() { [ -z "\${NODE_OPTIONS:-}" ] || { echo 'NODE_OPTIONS on a step' >&2; exit 1; }; printf '%s\\0' "$@"; printf '\\0'; }\n${body}`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: inherited },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  return run.stdout.split('\0\0').map((command) => command.split('\0')).filter(([name]) => name === 'node').flatMap(([, ...args]) => {
+    const first = args.findIndex((arg) => !arg.startsWith('-'));
+    const unknown = args.slice(0, first < 0 ? undefined : first).filter((arg) => !STAGE_NODE_OPTION.test(arg));
+    assert.deepEqual(unknown, [], 'node options this check does not know (write a value as --option=value)');
+    if (first < 0) return [];
+    return args.slice(0, first).includes('--test') ? args.slice(first) : [args[first]];
+  }).filter((path) => /\.test\.(?:mjs|ts)$/.test(path));
+}
+
+test('a test file that a stage names without running it does not count as listed', () => {
+  for (const [body, runs] of [
+    ['step node --test --test-concurrency="$(echo 4)" "$FEATURE_OPS/a.test.mjs" \\\n  "b.test.mjs"', ['ops/platform-api/a.test.mjs', 'b.test.mjs']],
+    [`step node --test 'a #1.test.mjs' b.test.mjs`, ['a #1.test.mjs', 'b.test.mjs']],
+    ['step node --test a.test.mjs # b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs;# a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node --test a.test.mjs # \\\n#  b.test.mjs', ['a.test.mjs']],
+    ['# step node a.test.mjs', []],
+    ['step node a.test.mjs b.test.mjs', ['a.test.mjs']],
+    ['step node a.test.mjs b.test.mjs --test', ['a.test.mjs']],
+  ]) assert.deepEqual(stageTestFiles(body), runs, body);
+  for (const body of [
+    'step node --test --test-shard=1/2 a.test.mjs b.test.mjs',
+    'step node --test --test-name-pattern=x a.test.mjs',
+    'step node --test-concurrency 1 --test a.test.mjs',
+    'NODE_OPTIONS=--test-shard=1/2 step node --test a.test.mjs b.test.mjs',
+  ]) assert.throws(() => stageTestFiles(body), /node options this check does not know|NODE_OPTIONS on a step/, body);
+});
+
 // New focused Node tests must enter static-extra even though these packages have no test script.
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  const stage = gate.split('stage_static_extra() {')[1].split('\n}')[0];
-  const listed = [...stage.matchAll(/step node (?:--test )?("[^"\n]+"|[^\s]+)/g)]
-    .map(([, path]) => path.replaceAll('"', '').replace('$FEATURE_OPS', 'ops/platform-api')).sort();
+  // A value that the CI step or the caller's shell hands down must not reach the tests either.
+  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0], '--test-shard=1/2').sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);
+});
+
+// static-extra drops NODE_OPTIONS for its tests; the lint that `gate.sh static` runs after it keeps the caller's memory setting.
+test('the lint after static-extra still gets the NODE_OPTIONS of the caller', () => {
+  const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
+  const body = (name) => gate.split(`${name}() {\n`)[1].split('\n}\n')[0];
+  const run = spawnSync('bash', ['-euo', 'pipefail', '-c', `node() { :; }; feature_ops() { :; }
+step() { "$@"; }
+env() { printf '%s' "\${NODE_OPTIONS-unset}"; }
+stage_static_extra() { ${body('stage_static_extra')}
+}
+stage_static() { ${body('stage_static')}
+}
+stage_static`], {
+    cwd: root, encoding: 'utf8', env: { ...process.env, FEATURE_OPS: 'ops/platform-api', FEATURE_REPO_ROOT: '.', NODE_OPTIONS: '--max-old-space-size=4096' },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, '--max-old-space-size=4096');
 });
 
 // GitHub rejects a whole workflow file (a push run with no jobs, "workflow file issue") when an `env` block uses a
@@ -828,4 +901,113 @@ test('workflow-level and job-level env blocks only use contexts GitHub offers th
     }
   }
   assert.deepEqual(found, []);
+});
+
+const GIT_HTTP_LOW_SPEED = { GIT_HTTP_LOW_SPEED_LIMIT: '1000', GIT_HTTP_LOW_SPEED_TIME: '30' };
+
+function readLocalAction(actionPath) {
+  for (const filename of ['action.yml', 'action.yaml']) {
+    const file = join(root, actionPath, filename);
+    if (existsSync(file)) return parse(readFileSync(file, 'utf8'));
+  }
+  return null;
+}
+
+function localActionKey(step) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (!uses.startsWith('./')) return '';
+  return uses.replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+function stepChecksOut(step, readAction, seen) {
+  const uses = typeof step?.uses === 'string' ? step.uses.trim() : '';
+  if (uses.startsWith('actions/checkout@')) return true;
+  const key = localActionKey(step);
+  if (!key || seen.has(key)) return false;
+  seen.add(key);
+  const action = readAction(key);
+  return (action?.runs?.steps ?? []).some((sub) => stepChecksOut(sub, readAction, seen));
+}
+
+function stepEnvOverrides(step, prefix, envKey, readAction, seen, out) {
+  if (Object.hasOwn(step?.env ?? {}, envKey)) out.push(`${prefix}.env must not override ${envKey}`);
+  const actionKey = localActionKey(step);
+  if (!actionKey || seen.has(actionKey)) return;
+  seen.add(actionKey);
+  const action = readAction(actionKey);
+  for (const [index, sub] of (action?.runs?.steps ?? []).entries()) {
+    stepEnvOverrides(sub, `${prefix} -> ${actionKey}.steps[${index}]`, envKey, readAction, seen, out);
+  }
+}
+
+function checkoutLowSpeedViolations(name, doc, { readAction = readLocalAction } = {}) {
+  const jobs = Object.entries(doc?.jobs ?? {});
+  const checksOut = jobs.some(([, job]) => (job?.steps ?? []).some((step) => stepChecksOut(step, readAction, new Set())));
+  if (!checksOut) return { checked: false, violations: [] };
+  const violations = [];
+  for (const [key, value] of Object.entries(GIT_HTTP_LOW_SPEED)) {
+    if (doc.env?.[key] !== value) violations.push(`${name}: workflow env.${key} must be '${value}'`);
+    for (const [id, job] of jobs) {
+      if (Object.hasOwn(job?.env ?? {}, key)) violations.push(`${name}: jobs.${id}.env must not override ${key}`);
+      for (const [index, step] of (job?.steps ?? []).entries()) {
+        stepEnvOverrides(step, `${name}: jobs.${id}.steps[${index}]`, key, readAction, new Set(), violations);
+      }
+    }
+  }
+  return { checked: true, violations };
+}
+
+// #4820: git ends a stalled HTTP fetch so actions/checkout@v7 can retry instead of hanging for the whole job timeout.
+test('every workflow that checks out code sets git HTTP low-speed timeouts without job or step overrides', () => {
+  const compositeActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7' }] } },
+  };
+  const readSynthetic = (key) => compositeActions[key] ?? null;
+  const syntheticCases = [
+    ['numeric fetch-depth 0', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': 0 } }] } } }],
+    ['quoted fetch-depth "0"', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': '0' } }] } } }],
+    ['expression fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7', with: { 'fetch-depth': "${{ github.event_name == 'pull_request' && 0 || 1 }}" } }] } } }],
+    ['no fetch-depth', { jobs: { a: { steps: [{ uses: 'actions/checkout@v7' }] } } }],
+    ['local composite checkout', { jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } } }],
+  ];
+  for (const [label, doc] of syntheticCases) {
+    const result = checkoutLowSpeedViolations(label, doc, { readAction: readSynthetic });
+    assert.equal(result.checked, true, `${label}: must be recognized as checking out code`);
+    assert.equal(result.violations.length, 2, `${label}: missing both env values must be reported`);
+    const ok = checkoutLowSpeedViolations(label, { ...doc, env: { ...GIT_HTTP_LOW_SPEED } }, { readAction: readSynthetic });
+    assert.deepEqual(ok.violations, [], `${label}: setting both workflow env values must pass`);
+  }
+  assert.deepEqual(
+    checkoutLowSpeedViolations('no-checkout', { jobs: { a: { steps: [{ run: 'echo hi' }] } } }, { readAction: readSynthetic }),
+    { checked: false, violations: [] },
+    'workflows without checkout are not required to set git HTTP low-speed timeouts',
+  );
+  const overrideResult = checkoutLowSpeedViolations('override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { env: { GIT_HTTP_LOW_SPEED_TIME: '99' }, steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_LIMIT: '0' } }] } },
+  });
+  assert.equal(overrideResult.violations.length, 2, 'job and step overrides must both be reported');
+  const compositeOverrideActions = {
+    '.github/actions/outer': { runs: { using: 'composite', steps: [{ uses: './.github/actions/inner' }] } },
+    '.github/actions/inner': { runs: { using: 'composite', steps: [{ uses: 'actions/checkout@v7', env: { GIT_HTTP_LOW_SPEED_TIME: '0' } }] } },
+  };
+  const compositeOverrideResult = checkoutLowSpeedViolations('composite-override', {
+    env: { ...GIT_HTTP_LOW_SPEED },
+    jobs: { a: { steps: [{ uses: './.github/actions/outer' }] } },
+  }, { readAction: (key) => compositeOverrideActions[key] ?? null });
+  assert.equal(compositeOverrideResult.violations.length, 1, 'an internal step override inside a local composite must be reported');
+  assert.match(compositeOverrideResult.violations[0], /GIT_HTTP_LOW_SPEED_TIME/);
+
+  const dir = new URL('../workflows/', import.meta.url);
+  const checked = [];
+  const violations = [];
+  for (const file of readdirSync(dir).filter((name) => /\.ya?ml$/.test(name)).sort()) {
+    const doc = parse(readFileSync(new URL(file, dir), 'utf8'));
+    const result = checkoutLowSpeedViolations(file, doc);
+    if (result.checked) checked.push(file);
+    violations.push(...result.violations);
+  }
+  assert.ok(checked.length > 0, 'at least one workflow that checks out code must be checked');
+  assert.deepEqual(violations, []);
 });

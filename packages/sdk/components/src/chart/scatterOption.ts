@@ -1,7 +1,8 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
-import { seriesColors as fills, unknownLabel, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { CHART_MESSAGES } from './messages';
+import { seriesColors as fills, brushOptions, legendColor, rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
+import { absentLabel } from './chartApplicability';
 import type { ScatterSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { chartPrecision, valueWriter } from './chartNumbers';
@@ -22,8 +23,8 @@ const shapes = ['circle', 'rect', 'triangle', 'diamond'] as const;
 
 export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindProjection {
   if (spec.xCategories || spec.points.some(point => point.status)) return scatterExtras(spec, lang, unit, plain => scatterData(plain, lang, unit));
-  const unknown = unknownLabel(lang);
-  const defaultLabel = formatText(COMPONENTS_MESSAGES.chartDefaultGroup, lang);
+  const unknown = absentLabel('null', lang);
+  const defaultLabel = formatText(CHART_MESSAGES.chartDefaultGroup, lang);
   // JSON tags keep an ungrouped point separate from every caller-supplied string ID.
   const groupKey = (id?: string) => JSON.stringify(id === undefined ? ['default'] : ['group', id]);
   const groupByKey = new Map<string, { label: string; color?: ThemeColorToken; plotted: ScatterSpec['points'] }>(
@@ -64,7 +65,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
     return [p.id, p.label ?? p.id, group.label, x, y];
   };
   const tableValues = writtenOnce(() => points.map((_, i) => rowTexts(i, 'cells')));
-  const columns: UnitColumn[] = [{ name: 'ID' }, { name: formatText(COMPONENTS_MESSAGES.chartHeaderName, lang) }, { name: formatText(COMPONENTS_MESSAGES.chartGroup, lang) },
+  const columns: UnitColumn[] = [{ name: 'ID' }, { name: formatText(CHART_MESSAGES.chartHeaderName, lang) }, { name: formatText(CHART_MESSAGES.chartGroup, lang) },
     { name: spec.xLabel, unit: spec.xUnit }, { name: spec.yLabel, unit }];
   const headers = columns.map(columnHeader);
   const plotted = groups.map(g => g.plotted);
@@ -80,7 +81,7 @@ export function scatterData(spec: ScatterSpec, lang: Lang, unit: string): KindPr
   const axisRange = (axis: 'x' | 'y') => ({ scale: true, min: (extent: { min: number; max: number }) => bounds(axis, extent).min, max: (extent: { min: number; max: number }) => bounds(axis, extent).max });
   return {
     rows, total: 0, empty: !plotted.some(g => g.length),
-    summary: formatText(COMPONENTS_MESSAGES.chartScatterSummary, lang, {
+    summary: formatText(CHART_MESSAGES.chartScatterSummary, lang, {
       total: points.length,
       unknown: points.filter(({ point }) => point.x === null || point.y === null).length,
       legend: legend.map(g => g.label).join(', '),

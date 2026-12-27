@@ -51,6 +51,48 @@ describe('SurveyStatusConfirmationDialog error copy (#561)', () => {
     );
   });
 
+  it('maps status invalid_transition via the shared helper and ignores non-validation envelopes', () => {
+    const { rerender } = render(
+      <SurveyStatusConfirmationDialog
+        open
+        target="open"
+        isPending={false}
+        error={
+          new ApiError(422, {
+            code: 'validation.failed',
+            message: 'invalid transition',
+            detail: { fields: [{ path: ['status'], code: 'invalid_transition' }] },
+          })
+        }
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '이 설문은 더 이상 시작할 수 없는 상태입니다.',
+    );
+
+    rerender(
+      <SurveyStatusConfirmationDialog
+        open
+        target="close"
+        isPending={false}
+        error={
+          new ApiError(409, {
+            code: 'conflict.stale_write',
+            message: 'not validation.failed',
+            detail: { fields: [{ path: ['status'], code: 'invalid_transition' }] },
+          })
+        }
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      '상태 변경에 실패했습니다. 다시 시도하세요.',
+    );
+  });
+
   it('discloses before launch that all workspace members receive the survey (#4037 7-03)', () => {
     renderDialog(null);
 

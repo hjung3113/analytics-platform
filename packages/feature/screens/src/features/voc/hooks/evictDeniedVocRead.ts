@@ -1,4 +1,4 @@
-import type { QueryClient } from '@tanstack/react-query';
+import type { Query, QueryClient } from '@tanstack/react-query';
 import { resetNavCounts } from '../../../lib/query/navCounts';
 import { dropAnswer } from '../../../lib/query/refused-read';
 
@@ -10,14 +10,13 @@ const DETAIL_PREFIXES = [
   ['voc-recommendations'],
 ] as const;
 
+// `readVocList` owns `['vocs', 'inbox', ...]` withdrawal and replacement; leave them untouched here.
+const isNonInboxList = (query: Query) => query.queryKey[1] !== 'inbox';
+
 export function evictDeniedVocRead(client: QueryClient, deniedListKeyHash: string): void {
-  const lists = { queryKey: ['vocs'] };
-  for (const query of client.getQueryCache().findAll(lists)) {
-    // The observer can retain the previous query for search placeholders after removal.
-    dropAnswer(query);
-  }
-  // Keep the active 403 and its observer in place so settlement cannot start another read.
-  client.removeQueries({ ...lists, predicate: (query) => query.queryHash !== deniedListKeyHash });
+  const lists = { queryKey: ['vocs'], predicate: isNonInboxList };
+  for (const query of client.getQueryCache().findAll(lists)) dropAnswer(query);
+  client.removeQueries({ queryKey: ['vocs'], predicate: (query) => isNonInboxList(query) && query.queryHash !== deniedListKeyHash });
   for (const queryKey of DETAIL_PREFIXES) client.removeQueries({ queryKey });
   resetNavCounts(client);
 }

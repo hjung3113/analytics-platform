@@ -58,6 +58,11 @@ describe('ReporterStatusBadge', () => {
     expect(/(^| )bg-/.test(badge.className)).toBe(status === 'reopened');
   });
 
+  it.each(['received', 'reopened'] as const)('in a list, %s shows the word its caller gives', (status) => {
+    const { container } = render(<ReporterStatusBadge status={status} appearance="list" label="Other word" />);
+    expect(container.firstElementChild?.textContent).toBe('Other word');
+  });
+
   it('hangs exactly its own padding outside a list column, so its dot stands under the other dots', () => {
     const { container } = render(<ReporterStatusBadge status="reopened" appearance="list" />);
     const classes = (container.firstElementChild as Element).className;

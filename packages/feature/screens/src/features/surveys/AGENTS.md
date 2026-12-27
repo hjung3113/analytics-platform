@@ -14,7 +14,7 @@
 - Keep builder and result views simple for MVP. Result summaries expose Create Finding and Request Task where permitted; Link Finding is deferred out of MVP scope (FO ADR-0037).
 - Permission-limited responses show approved summaries or request-access paths.
 - Preserve Survey context during linked object creation.
-- Selected-Finding load/ready/error orchestration stays in Survey; source reads and the Finding-owned Request Task draft host come from `useFindingDetail` and `FindingRequestTaskDraftHost`, imported by their own modules.
+- Selected-Finding load/ready/error orchestration stays in Survey; source reads and the Finding-owned Request Task draft host come from `useFindingDetail` and `FindingRequestTaskDraftHost` via `findings/public.ts`.
 
 - Without a host `leaveGuard`, the Survey builder declares a dirty draft to the host seam's `useUnsavedGuard`, so the platform bridge asks before a menu switch drops it (#2533); test-local adapters retain the old blocker assertions without a runtime route.
 

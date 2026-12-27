@@ -96,6 +96,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   const { param: selectedParam, managedSystem } = validateTasksSearch(useHostSearch());
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = React.useState<MilestoneTab>('all');
+  const searchInputRef = React.useRef<HTMLInputElement>(null);
   const [search, setSearch] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(selectedParam ?? null);
   // B2e — the create block is a state of the detail slot, not a route: while
@@ -385,6 +386,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                       aria-hidden="true"
                     />
                     <Input
+                      ref={searchInputRef}
                       aria-label={GLOSSARY.milestoneSearch}
                       inputSize="toolbar"
                       value={search}
@@ -479,6 +481,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                         body={`선택한 조건: ${filterDescription}`}
                         action={{
                           label: '필터 초기화',
+                          focusTarget: searchInputRef,
                           onClick: () => {
                             setActiveTab('all');
                             setSearch('');

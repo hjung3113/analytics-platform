@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { ConfigHistory, HistoryPoint } from '../endpoints';
-import { historyColors, pointsOnDays, resolveDay, timelineModel } from './trend-model';
+import { historyColors, pointsOnDays, REFERENCE, resolveDay, timelineModel, trendSwatches } from './trend-model';
 
 const to = '2026-11-16T04:00:00';
 const points = (...entries: [number, HistoryPoint['value']][]): HistoryPoint[] =>
@@ -19,6 +19,11 @@ it('colors only trajectories outside the majority and gives the reference a dist
   expect(colors.get('EQ04')).toBe('chart-remainder');
   expect(colors.get('EQ03')).toBe('chart-selection-outline');
   expect(historyColors(history).get('EQ03')).toBe('chart-series-1');
+});
+
+// #4648: the line keeps its colour under every accent (#4639), so its legend mark must not follow the accent.
+it('marks the reference in the legend with the colour of its line', () => {
+  expect(trendSwatches[REFERENCE]).toBe(`bg-${REFERENCE}`);
 });
 
 it('uses elapsed duration for the neutral string value and merges adjacent identical values', () => {

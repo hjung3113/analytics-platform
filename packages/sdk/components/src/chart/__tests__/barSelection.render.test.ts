@@ -306,8 +306,14 @@ it.each(marks.flatMap(mark => ['null', 'zero', 'inapplicable', 'filtered'].map(d
     }
     const drawn = draw(i);
     try {
-      expect(drawn.svg()).not.toContain(`>${printed(datum === 'zero' ? 0 : 61)}</text>`);
-      expect(drawn.svg()).not.toContain(`stroke="${paints.blue}"`);
+      // M1 (#4560): unstacked and startAlign-lane 0 bars draw a 2px baseline stub and are selectable like any bar; stacked 0 pieces stay unselectable.
+      const zeroStub = datum === 'zero' && (!mark.stacked || Boolean(i.startAlign));
+      if (zeroStub) {
+        expect(drawn.svg()).toContain(`stroke="${paints.blue}"`);
+      } else {
+        expect(drawn.svg()).not.toContain(`>${printed(datum === 'zero' ? 0 : 61)}</text>`);
+        expect(drawn.svg()).not.toContain(`stroke="${paints.blue}"`);
+      }
     } finally { drawn.chart.dispose(); }
   });
 
@@ -356,9 +362,11 @@ it.each([marks[3], marks[5]])('bar-paint/$name/signed-split/preserves-labels', m
     const span = mark.horizontal ? 'width' : 'height';
     const positive = drawn.datum('s2').layout;
     const negative = drawn.datum('s3').layout;
+    const posSign = Math.sign(positive[span]);
+    const negSign = Math.sign(negative[span]);
     expect(positive[axis]).toBeCloseTo(drawn.datum('s0').layout[axis] + drawn.datum('s0').layout[span]);
     expect(negative[axis]).toBeCloseTo(drawn.datum('s1').layout[axis] + drawn.datum('s1').layout[span]);
-    expect(Math.sign(positive[span])).toBe(-Math.sign(negative[span]));
+    expect(posSign).toBe(-negSign);
     expect(contains(boundsOf(positive), atPoint(visibleText(drawn, printed(61))))).toBe(true);
     expect(contains(boundsOf(negative), atPoint(visibleText(drawn, printed(-62))))).toBe(true);
   } finally { drawn.chart.dispose(); }

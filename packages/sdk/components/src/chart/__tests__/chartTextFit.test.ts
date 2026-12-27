@@ -127,8 +127,8 @@ describe('fitAxisNames', () => {
       // A row is 11px high here and its dot 3px, with half a line free on each side; a name under a column is as wide as its letters.
       const places = drawn.flatMap((text, i) => text ? [{ text, at: i * pitch, half: (text === '·' ? (axis === 'row' ? 3 + 11 : 3) : axis === 'row' ? 11 : [...text].length * 10) / 2 }] : []);
       places.slice(1).forEach((place, i) => { expect(place.at - places[i]!.at, `${pitch}px: ${places[i]!.text} ${place.text}`).toBeGreaterThanOrEqual(places[i]!.half + place.half); });
-      // Between two names a row dot needs half a line clear on each side: at 15px every other name is 30px from the next.
-      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(axis === 'column' || pitch === 15);
+      // M4 (#4560): column axes keep `·` placeholders; thinned row axes leave unnamed rows blank for the 4px axis tick.
+      expect(places.some(({ text }) => text === '·'), `${pitch}px`).toBe(axis === 'column');
     }
   });
   it('draws no dot wider than the gutter', () => {
@@ -141,7 +141,7 @@ describe('fitAxisNames', () => {
     ['dots alone in a strip lower than a line', { axis: 'column', width: 20, height: 5 }, ['·', '·', '·']],
     ['names in a strip of one line', { axis: 'column', width: 20, height: 11 }, ['Alo…', '·', 'X']],
     ['nothing on rows that are together lower than a dot', { axis: 'row', width: 90, height: 0.5 }, ['', '', '']],
-    ['a dot on rows that are together lower than a line', { axis: 'row', width: 90, height: 2 }, ['·', '', '']],
+    ['blank on rows that are together lower than a line (M4 tick replaces dot)', { axis: 'row', width: 90, height: 2 }, ['', '', '']],
   ] as const)('draws %s', (_, cell, drawn) => {
     setChartTextMeasurer(text => text === '·' ? 3 : [...text].length * 8);
     expect(fitAxisNames(['Along name', 'Another item', 'X'], cell, font)).toEqual(drawn);
@@ -149,7 +149,7 @@ describe('fitAxisNames', () => {
   it('thins rows under 16px and keeps every row of 16px', () => {
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 16 }, font)).toEqual(ten);
     expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 8 }, font)).toEqual(ten.map((name, i) => i % 2 ? '' : name));
-    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 15 }, font)).toEqual(ten.map((name, i) => i % 2 ? '·' : name));
+    expect(fitAxisNames(ten, { axis: 'row', width: 200, height: 15 }, font)).toEqual(ten.map((name, i) => i % 2 ? '' : name));
   });
   it('measures only the names that will show', () => {
     fitAxisNames(Array.from({ length: 10_000 }, (_, i) => `N${i}`), { axis: 'column', width: 0.05, height: 24 }, font);

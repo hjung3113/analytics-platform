@@ -11,7 +11,7 @@ Runtime of the feature bridge (ADR-0071, ADR-0081). A consumer-side package, not
 - Keep session singletons in this package only. No other package creates `featureQueryClient` or a session.
 - Put slot and page tests in the menu package that uses the slot, not here: they need the menu's manifest, registry and fixtures, and `packages/*` cannot import menus.
 - Keep one `managedSystem` read/write rule: `src/feature/list-scope.ts` (`useListScope`), shared by the sidebar picker and the page-owned `ListScope` (root export, lazy) that 내 Task draws in its filter area.
-- Keep one UUID check: `UUID_PATTERN`, `isUuid` (`src/feature/uuid.ts`, root export). `VOC_ID`, `SURVEY_ID` and route-table `detailPath.pattern` derive from it.
+- Keep one UUID check: `isUuid`, re-exported from `@ap/contracts` by `src/feature/uuid.ts` (root export). Code that only tests a value uses it. `UUID_PATTERN` (same file, root export) is the same rule for places that need a RegExp: `VOC_ID`, `SURVEY_ID` and route-table `detailPath.pattern` derive from it. `uuid.test.ts` proves both accept the same set.
 
 ## Sidebar slots (Kernel slot values; imported by app `main.tsx` only)
 

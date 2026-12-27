@@ -23,7 +23,7 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  useImeEnterGuard,
+  useFormSurface,
 } from '@ap/ui';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -40,7 +40,6 @@ export function CreateClusterModal({
   onClose: () => void;
   onCreated: (id: string, managedSystemId: string) => void;
 }): React.ReactElement {
-  const ime = useImeEnterGuard();
   const [title, setTitle] = useState('');
   const [summary, setSummary] = useState('');
   const [managedSystemId, setManagedSystemId] = useState('');
@@ -85,9 +84,9 @@ export function CreateClusterModal({
     onClose();
   }
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  function submit() {
     setError(null);
+    if (!title.trim()) return;
     if (selectedSystemId === '') {
       setManagedSystemError('시스템을 선택하세요.');
       managedSystemTriggerRef.current?.focus();
@@ -101,6 +100,7 @@ export function CreateClusterModal({
     };
     mutation.mutate(body, {
       onSuccess: (cluster) => {
+        surface.markSaved();
         closeAndReset();
         onCreated(cluster.id, cluster.primary_managed_system_id);
       },
@@ -115,22 +115,34 @@ export function CreateClusterModal({
     });
   }
 
+  const surface = useFormSurface({
+    values: { title, summary, selectedSystemId },
+    dirty: title.trim().length > 0 || summary.trim().length > 0 || selectedSystemId !== '',
+    active: open,
+    modal: true,
+    validate: () => (title.trim() ? {} : { title: 'required' }),
+    onSubmit: () => { submit(); },
+    onClose: closeAndReset,
+    onRouteDiscard: closeAndReset,
+  });
+
   return (
+    <>
     <Dialog
       open={open}
       onOpenChange={(isOpen) => {
-        if (!isOpen && !mutation.isPending) closeAndReset();
+        if (!isOpen && !mutation.isPending) surface.requestExit();
       }}
     >
       <DialogContent data-testid="create-cluster-modal">
         <DialogHeader>
           <DialogTitle>반복 VOC 생성</DialogTitle>
         </DialogHeader>
-        <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+        <form
+          {...surface.formProps}
           id="create-cluster-form"
           data-testid="create-cluster-form"
           className="flex flex-col gap-4"
-          onSubmit={handleSubmit}
         >
           {/* Title */}
           <div className="flex flex-col gap-1.5">
@@ -220,7 +232,7 @@ export function CreateClusterModal({
           <Button
             type="button"
             variant="secondary"
-            onClick={closeAndReset}
+            onClick={() => surface.requestExit()}
             disabled={mutation.isPending}
             data-testid="create-cluster-cancel"
           >
@@ -237,5 +249,7 @@ export function CreateClusterModal({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+    {surface.confirmation}
+    </>
   );
 }

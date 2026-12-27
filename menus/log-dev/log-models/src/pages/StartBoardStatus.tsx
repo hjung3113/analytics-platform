@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, evaluateSubject, proveRead, sharedText, STAGE_TEXT, STATE_TEXT, useSubject, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -271,7 +271,8 @@ function ReviewRead({ source, children }: {
   } else {
     read = { status: 'unavailable', notice: <ReadNotice response={list.response} retry={list.retry} /> };
   }
-  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
+  const leaveRef: NonNullable<VfItemViewProps['leaveRef']> = useRef(null);
+  const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry, leave: leaveRef });
   const { control: detailControl } = detail;
   const { send } = useSubject(evaluateSubject(REVIEW_STACK, ready && shown
     ? { kind: 'held', value: shown, gateClosed: false }
@@ -304,7 +305,7 @@ function ReviewRead({ source, children }: {
   return <ReviewItemLabelsContext.Provider value={itemLabels}>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !replaced && <ItemView selection={selected} onClose={close}
-      returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} />}
+      returnFocusRef={detail.returnFocusRef} leaveRef={leaveRef} onPreviewWithdraw={onPreviewWithdraw} />}
   </ReviewItemLabelsContext.Provider>;
 }
 

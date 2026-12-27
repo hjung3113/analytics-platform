@@ -3,6 +3,7 @@
 // `core.audit_log` only through the allowlisted projection (core/audit), never directly.
 
 import type { Db } from '../../db/client.js';
+import { isUuid } from '../../lib/input/fields.js';
 import {
   type AuditActionMap,
   type PlatformAuditAction,
@@ -12,7 +13,7 @@ import {
 } from '../core/audit/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { createPermissionAdminTargetLabelReader } from '../permissions/index.js';
-import { isUuid, parseAuditQuery } from './audit-query.js';
+import { parseAuditQuery } from './audit-query.js';
 import {
   ENTITY_AUDIT_PAGE_MAX,
   decodeEntityAuditCursor,

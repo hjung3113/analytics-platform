@@ -82,6 +82,7 @@
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@tailwindcss/node": "4.3.5",
+    "@tailwindcss/oxide": "4.3.5",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/jest-dom": "7.0.1",
     "@testing-library/react": "^16.3.3",

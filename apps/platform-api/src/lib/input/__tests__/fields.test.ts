@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { bounded, clearableText, isUuid, requiredText, uuid } from '../fields.js';
+import { UUID_PATTERN, bounded, clearableText, isUuid, requiredText, uuid } from '../fields.js';
 
 const messages = (r: { success: boolean; error?: { issues: { message: string }[] } }): string[] =>
   (r.error?.issues ?? []).map((i) => i.message);
@@ -12,6 +12,36 @@ describe('isUuid', () => {
     expect(isUuid('0f2c1c0e8a534c439d0b6a7f3a1d2e10')).toBe(false);
     expect(isUuid('0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e1g')).toBe(false);
     expect(isUuid('')).toBe(false);
+  });
+
+  it('judges the whole string: nothing before or after the uuid', () => {
+    const id = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
+    for (const value of [` ${id}`, `${id} `, `${id}\n`, `\n${id}`, `${id}0`, `${id}:1`, `x${id}`, `${id},${id}`]) {
+      expect(isUuid(value), JSON.stringify(value)).toBe(false);
+    }
+  });
+
+  it.each('0123456789abcdef'.split(''))('accepts version digit %s', (version) => {
+    expect(isUuid(`0f2c1c0e-8a53-${version}c43-9d0b-6a7f3a1d2e10`)).toBe(true);
+  });
+
+  it('refuses a value that is not a string, even one that prints as a uuid', () => {
+    const id = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
+    const values: unknown[] = [undefined, null, 5, true, {}, [], [id], { toString: () => id }, new String(id)];
+    for (const value of values) expect(isUuid(value)).toBe(false);
+  });
+
+  it('keeps no state between calls and spells both cases in the pattern source', () => {
+    const id = '0F2C1C0E-8A53-4C43-9D0B-6A7F3A1D2E10';
+    expect([isUuid(id), isUuid(id)]).toEqual([true, true]);
+    expect(new RegExp(UUID_PATTERN.source).test(id)).toBe(true);
+  });
+
+  it('narrows an unknown value and leaves a refused string usable', () => {
+    const read = (value: unknown): string | null => (isUuid(value) ? value.toLowerCase() : null);
+    const refusal = (value: string): string => (isUuid(value) ? '' : value.trim());
+    expect(read('0F2C1C0E-8A53-4C43-9D0B-6A7F3A1D2E10')).toBe('0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10');
+    expect(refusal(' nope ')).toBe('nope');
   });
 });
 

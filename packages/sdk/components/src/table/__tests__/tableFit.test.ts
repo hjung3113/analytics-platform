@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { availableRowHeight, ROW_AREA_FLOOR } from '../tableFit';
+import { availableRowHeight, heightWithoutRowShift, ROW_AREA_FLOOR } from '../tableFit';
 
 // Coordinates: scroll-content axis, scrolled to the top (see availableRowHeight).
 const base = { containerHeight: 900, stickyTop: 80, viewportTopInContent: 300, below: 120 };
@@ -27,5 +27,13 @@ describe('availableRowHeight (ADR-0037 R)', () => {
 
   it('floors fractional pixels', () => {
     expect(availableRowHeight({ ...base, containerHeight: 900.7 })).toBe(480);
+  });
+});
+
+describe('heightWithoutRowShift (#4694)', () => {
+  it('grows freely at the top and no further than the rows still below the scroll position', () => {
+    expect(heightWithoutRowShift(400, { scrollTop: 0, scrollHeight: 1000, frame: 1 })).toBe(400);
+    expect(heightWithoutRowShift(400, { scrollTop: 645, scrollHeight: 1000, frame: 1 })).toBe(356);
+    expect(heightWithoutRowShift(400, { scrollTop: 600, scrollHeight: 1000, frame: 1 })).toBe(400);
   });
 });

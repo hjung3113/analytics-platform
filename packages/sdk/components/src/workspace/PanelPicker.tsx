@@ -259,7 +259,7 @@ export function PanelPickerContent({ rows, categorized, label, inputLabel, pinni
   }} {...contentProps} {...(id === undefined ? undefined : { id })}
     className={cn('max-h-[var(--radix-popover-content-available-height)] max-w-[var(--radix-popover-content-available-width)] overflow-y-auto', live ? 'w-[58rem]' : 'w-[34rem]')}>
     <div ref={content} className="text-sm">
-      {inputLabel !== undefined && <p className="mb-3 w-fit max-w-full rounded-full bg-accent-primary-soft px-2 py-1 text-xs font-medium text-accent-primary wrap-anywhere">
+      {inputLabel !== undefined && <p className="mb-3 w-fit max-w-full rounded-full bg-accent-primary-soft px-2 py-1 text-xs font-medium text-accent-primary-label wrap-anywhere">
         {m('panelAddInput', { selection: inputLabel })}
       </p>}
       <GenerationSection generation={generation} held={held}><PanelChoices rows={actions} categorized={categorized} live={live}

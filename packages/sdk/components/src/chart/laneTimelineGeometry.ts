@@ -1,5 +1,5 @@
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { TimelineLane, TimelineSegment } from './LaneTimeline';
 import type { LaneItem, LaneModel } from './laneTimelineModel';
 import { itemAt, lastAt } from '../itemAt';
@@ -10,17 +10,17 @@ export { GUTTER, ROW_HEIGHT, HEADER_HEIGHT, laneDiagnostic, prepareLanes, visibl
 export type { LaneItem, LaneModel, LaneRect, LaneColumns, LaneIndex } from './laneTimelineModel';
 export { utcTick };
 /** The open/orphan boundary notes shared by the summary, the table and the CSV (#2792). */
-export function boundaryNotes(segment: TimelineSegment, lang: Lang): string[] {
+export function boundaryNotes(segment: Pick<TimelineSegment, 'startBoundary' | 'endBoundary'>, lang: Lang): string[] {
   return [
-    ...(segment.startBoundary === 'orphan' ? [formatText(COMPONENTS_MESSAGES.laneStartUnknown, lang)] : []),
-    ...(segment.endBoundary === 'open' ? [formatText(COMPONENTS_MESSAGES.laneEndUnknown, lang)] : []),
+    ...(segment.startBoundary === 'orphan' ? [formatText(CHART_MESSAGES.laneStartUnknown, lang)] : []),
+    ...(segment.endBoundary === 'open' ? [formatText(CHART_MESSAGES.laneEndUnknown, lang)] : []),
   ];
 }
 /** `depth` is the normalised depth from the model columns; omitted, the segment's own depth is used. */
 export function segmentSummary(segment: TimelineSegment, lang: Lang, depth: number = segment.depth ?? 0) {
   const parts = [
     `${utcTick(segment.start)} – ${utcTick(segment.end)}`,
-    formatText(COMPONENTS_MESSAGES.laneSegmentSummaryDepth, lang, { depth }),
+    formatText(CHART_MESSAGES.laneSegmentSummaryDepth, lang, { depth }),
     ...(segment.rank ? [segment.rank] : []),
     ...boundaryNotes(segment, lang),
   ];
@@ -71,13 +71,13 @@ export function niceTicks(view: [number, number], width: number, tickSpacing = D
 export function laneTickLabel(time: number, first: boolean) {
   return timeTickLabel(time, first ? undefined : time - 1, MINUTE);
 }
-function lowerBound(values: number[], value: number) {
+function lowerBound(values: readonly number[], value: number) {
   let lo = 0; let hi = values.length;
   while (lo < hi) { const mid = (lo + hi) >>> 1; if (itemAt(values, mid) < value) lo = mid + 1; else hi = mid; }
   return lo;
 }
 /** Input sorted once at the data boundary; each bin uses binary search on that cache. */
-export function densityBins(sorted: number[], view: [number, number], count: number): number[] {
+export function densityBins(sorted: readonly number[], view: [number, number], count: number): number[] {
   return Array.from({ length: count }, (_, i) => {
     const from = view[0] + (view[1] - view[0]) * i / count;
     const to = view[0] + (view[1] - view[0]) * (i + 1) / count;

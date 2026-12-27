@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
+import type { LayoutNode, Sheet } from '../board/boardModel';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 
@@ -17,13 +18,21 @@ export type MenuPick = { menuId: string; href: string; via: MainUsageVia; newTab
 export type PickOutcome = 'arrives' | 'stays' | 'refused';
 type OnPicked = (outcome: PickOutcome) => void;
 /** What the tab list does for the shell around it. */
-export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void };
+export type LiveTabsHandle = { pick: (pick: MenuPick) => PickOutcome; resize: (share: number) => void; arrange: (tree: LayoutNode) => void; openLayouts: () => void; focusLayouts: () => void };
+/** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
+export type PanePlace = { visible: boolean; lone: boolean };
+export type PanePlaces = Readonly<Record<string, PanePlace>>;
+/**
+ * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
+ * needed. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.
+ */
+export type Arranged = { tab: string | null; share: number; dock: { sheet: Sheet; places: PanePlaces } | null };
 export type MenuTabs = {
   /** `onPicked` is told at once, or when the code of the tab list has come. A later pick takes the place of one that still waits for it. */
   pick: (pick: MenuPick, onPicked?: OnPicked) => void;
   /** Menus picked by their name open a tab of their own until this is false again. */
   setNextInNewTab: (next: boolean) => void;
-  /** Where the rail draws «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
+  /** Where the rail draws «탭 배치» and «최근 닫은 탭» while there is no tab strip; null until it is drawn. */
   setRailHost: (host: HTMLElement | null) => void;
 };
 

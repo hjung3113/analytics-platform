@@ -12,7 +12,7 @@ describe('main-derived option (#580d, F9)', () => {
   it('keeps the callbacks: tooltip value with unit and the unknown label for null, and the bold active row label', () => {
     const o = built();
     expect(o.tooltip.valueFormatter(5)).toBe('5 s');
-    expect(o.tooltip.valueFormatter(null)).toBe('미확인');
+    expect(o.tooltip.valueFormatter(null)).toBe('미측정');
     // The axis writes its own keys, and R2 of them bold.
     expect(o.yAxis.data).toEqual(['R1', 'R2', 'R3', 'R4']);
     expect(o.yAxis.axisLabel.fitNames).toEqual({ reserved: true, all: true, bold: { row: 'R2' } });

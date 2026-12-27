@@ -1,5 +1,6 @@
 import { buildQuery, parseQuery, sameGlobal, type GlobalContext, type Pair } from '@ap/contracts';
 import { pathFor, type MenuEntry, type Registry } from '../registry/registry';
+import { enterPane } from '../links/detail-expansion';
 import type { PaneScreen } from '../platform/platform';
 
 type ResetRule = Pick<MenuEntry, 'contextResetKeys'>;
@@ -28,5 +29,5 @@ export function withPaneContext(menu: Pick<MenuEntry, 'pageKeys' | 'contextReset
 /** The virtual address of a pane, using the same query prefix as its screen provider. */
 export function paneHref(registry: Registry, screen: PaneScreen): string {
   const query = screen.query === '' || screen.query.startsWith('?') ? screen.query : `?${screen.query}`;
-  return pathFor(registry.menuById(screen.menuId), screen.params) + query;
+  return pathFor(registry.menuById(screen.menuId), screen.params) + enterPane(query);
 }

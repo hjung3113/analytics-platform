@@ -1,19 +1,20 @@
 import { formatText, type Lang } from '@ap/kernel';
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { rowKey, writtenOnce, type KindProjection } from './analysisChartShared';
 import { chartPrecision, percentOf, referenceText, roundingShows, shareNumber, sharePrecision, valueWriter } from './chartNumbers';
 import type { ParetoSpec } from './AnalysisChart';
 import { chartDiagnostic, unique, type ChartRow } from './chartRows';
 import { otherGroupLabel, otherLabel, rankCategories, readCategoryTopN, REMAINDER_COLOR, splitCategories, sumCategoryValues } from './categoryTopN';
 import { chartTheme, token } from './EChart';
-import { CHART_MARKS, lineSymbolShown, selectionRing } from './chartMarks';
+import { CHART_MARKS, COLUMN_MIN_WIDTH, lineSymbolShown, selectionRing } from './chartMarks';
 import { itemAt } from '../itemAt';
 import { kindItemTooltip } from './kindItemTooltip';
 import { referenceMarkOptions } from './referenceMarks';
 import { GRID_TOP } from './analysisChartGeometry';
 import { axisName, valueWithUnit, withUnit } from './chartUnit';
 import { valueAxisLabel } from './valueAxis';
+import { alignedAxisScale, DEFAULT_TICKS } from './valueAxisTicks';
 
 const GRID_LEFT = 24;
 /** The name is centred on the axis: from there it has the margin and the gap before the numbers on its left, and as much on its right. */
@@ -62,18 +63,18 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
   const tableValues = writtenOnce(() => rows.map((row, i) => rowTexts(row, i, 'cells')));
   // Both counts are source items, so «상위 n개» never exceeds the item count; a grouped chart also names its shown rows (#2720).
   const itemCount = grouped
-    ? formatText(COMPONENTS_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
-    : formatText(COMPONENTS_MESSAGES.chartParetoItems, lang, { count: items.length });
-  const valueHeader = formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
-  const cumulativeLabel = formatText(COMPONENTS_MESSAGES.chartCumulativePct, lang);
-  const headers = [formatText(COMPONENTS_MESSAGES.chartHeaderName, lang), withUnit(valueHeader, unit), cumulativeLabel];
+    ? formatText(CHART_MESSAGES.chartParetoItemsGrouped, lang, { count: items.length, shown: rows.length, other: label })
+    : formatText(CHART_MESSAGES.chartParetoItems, lang, { count: items.length });
+  const valueHeader = formatText(CHART_MESSAGES.chartHeaderValue, lang);
+  const cumulativeLabel = formatText(CHART_MESSAGES.chartCumulativePct, lang);
+  const headers = [formatText(CHART_MESSAGES.chartHeaderName, lang), withUnit(valueHeader, unit), cumulativeLabel];
   return {
     rows, total, empty: total === 0,
     // A menu format's digits are unknown here, so only the chart's own digits can be checked.
     tableRounds: !spec.valueFormat && !omits && roundingShows(values, total, precision, { madeBy: 'chart' }),
     summary: total
-      ? formatText(COMPONENTS_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: valueWithUnit(text(total), unit), reached, pct: targetText })
-      : formatText(COMPONENTS_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: valueWithUnit(text(total), unit) }),
+      ? formatText(CHART_MESSAGES.chartParetoSummaryWithTarget, lang, { items: itemCount, total: valueWithUnit(text(total), unit), reached, pct: targetText })
+      : formatText(CHART_MESSAGES.chartParetoSummary, lang, { items: itemCount, total: valueWithUnit(text(total), unit) }),
     headers,
     get tableValues() { return tableValues(); },
     csvHeaders: headers,
@@ -84,6 +85,13 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
     option: (active, _split, [unitName = ''] = []) => {
       const theme = chartTheme();
       const chosen = new Set(active);
+      let maxBar = 0;
+      let allInteger = values.length > 0;
+      for (const v of values) {
+        if (v > maxBar) maxBar = v;
+        if (allInteger && !Number.isInteger(v)) allInteger = false;
+      }
+      const leftScale = alignedAxisScale(0, maxBar, DEFAULT_TICKS, { integer: allInteger });
       return {
         grid: { top: unitName ? CHART_MARKS.barAxisNameTop : GRID_TOP, bottom: 24, left: GRID_LEFT, right: 48, containLabel: true },
         tooltip: kindItemTooltip<{ dataIndex: number }>(p => {
@@ -91,9 +99,12 @@ export function paretoData(spec: ParetoSpec, lang: Lang, unit: string): KindProj
           return row && rowTexts(row, p.dataIndex, 'reading');
         }),
         xAxis: { type: 'category', data: rows.map(row => row.label), axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, fitNames: {} } },
-        yAxis: [{ type: 'value', min: 0, ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine }, { type: 'value', min: 0, max: 100, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } }],
+        yAxis: [
+          { type: 'value', ...(leftScale ?? { min: 0 }), ...axisName(unitName), axisLine: { show: false }, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
+          { type: 'value', min: 0, max: 100, interval: 20, position: 'right', axisLine: { show: false }, axisLabel: valueAxisLabel({ ...theme.axisLabel, formatter: '{value}%' }), splitLine: { show: false } },
+        ],
         series: [
-          { type: 'bar', data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
+          { type: 'bar', sdkMark: 'bar', barMaxWidth: CHART_MARKS.columnMaxWidth, barMinWidth: COLUMN_MIN_WIDTH, data: rows.map(row => ({ value: row.value, itemStyle: { color: token(row.color), borderColor: token('chart-selection-outline'), borderWidth: selectionRing(chosen.has(row.key)) } })) },
           { type: 'line', yAxisIndex: 1, data: cumulative, showSymbol: lineSymbolShown(cumulative.length), lineStyle: { color: token('chart-series-2-stroke') }, itemStyle: { color: token('chart-series-2-stroke') },
             ...referenceMarkOptions(theme, [{ type: 'line', axis: 'y', value: target * 100, label: targetText, kind: 'target' }, ...(spec.referenceMarks ?? [])]) },
         ],

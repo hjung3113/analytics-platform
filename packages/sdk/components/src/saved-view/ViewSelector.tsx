@@ -1,15 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react';
 import { Check, ChevronDown, MoreHorizontal, Star } from 'lucide-react';
-import type { Result, SavedView, SavedViewListItem } from '@ap/contracts';
+import type { Result, SavedView, SavedViewEntry, SavedViewListItem } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
   Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
 } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
 import { SaveBlockNotice, type SaveBlock } from './SaveBlockNotice';
+import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { itemAt } from '../itemAt';
 
 /** A blocked save stays focusable (`aria-disabled`, not `disabled`), so the label takes the menu's `data-disabled` look (`opacity-50`) itself. */
@@ -24,6 +25,8 @@ export type ViewFilter = 'all' | 'mine' | 'official' | `group:${string}`;
 export type ViewSelectorProps = {
   views: readonly SavedViewListItem[];
   currentId: string | null;
+  /** Selected view entry when it is known outside `views` (e.g. opened by ID before the list holds it); `views` stays the source for browsing. */
+  current?: SavedViewEntry | null;
   /** The user's personal default for this list; a mark apart from the current check. */
   defaultId: string | null;
   state: ViewSelectorState;
@@ -33,9 +36,10 @@ export type ViewSelectorProps = {
   discardsPanels?: boolean;
   /**
    * Whether the screen has yet to take the current view again, as after a session renewal, asked at the pick (#4733). While it is true the row of the current view
-   * is a pick like any other, and no question offers to save into that view. Left out: picking the current view does nothing.
+   * is a pick like any other, and no question offers to save into that view. When `id` is passed, true only if that ID is the open view awaiting reopening (#4745).
+   * Left out: picking the current view does nothing.
    */
-  awaitsReopening?: () => boolean;
+  awaitsReopening?: (id?: string) => boolean;
   /** Temporarily disable choosing a view and restoring the saved copy. */
   selectionDisabled?: boolean;
   loading?: boolean;
@@ -77,7 +81,7 @@ export type ViewSelectorProps = {
    * request was made. `focusOriginAfterDialog`, when given, replaces it only when the discard dialog this request opened has just closed
    * (focus has fallen to the page body there, and reclaiming it is the request's own business); without it `focusOrigin` runs there too.
    */
-  selectionRequest?: { take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
+  selectionRequest?: { viewId?: string; take: () => string | null; focusOrigin?: () => void; focusOriginAfterDialog?: () => void; onSelect?: (id: string) => void };
   onToggleMyMenu?: (id: string) => void;
   onMakeDefault?: (id: string | null) => void;
   onDelete?: (id: string) => void;
@@ -121,6 +125,9 @@ export function ViewSelector(props: ViewSelectorProps) {
   const trigger = props.picker?.anchorRef ?? localTrigger;
   const interactedOutside = useRef(false);
   const search = useRef<HTMLInputElement>(null);
+  const watchRetry = useDetachFocusFallback(() => {
+    if (search.current?.isConnected) search.current.focus({ preventScroll: true });
+  });
   const list = useRef<HTMLUListElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const focusAfter = useRef<{ kind: 'more'; id: string } | { kind: 'back' } | null>(null);
@@ -128,7 +135,8 @@ export function ViewSelector(props: ViewSelectorProps) {
   const lastRow = useRef<{ id: string; index: number } | null>(null);
   const groupNames = Object.fromEntries(groups.map(g => [g.id, g.name]));
 
-  const current = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const listed = views.find((v): v is Extract<SavedViewListItem, { denied?: false }> => !v.denied && v.view.id === currentId);
+  const current = !error && props.current && props.current.view.id === currentId ? props.current : listed;
   const shown = views.filter(v => matches(v, query, filter, userId));
 
   useLayoutEffect(() => {
@@ -171,7 +179,10 @@ export function ViewSelector(props: ViewSelectorProps) {
     } else { (request?.onSelect ?? props.onSelect)(id); focus(); }
   };
   useLayoutEffect(() => {
-    if (selectionDisabled || loading || error) return;
+    if (selectionDisabled || loading) return;
+    // While the list failed only a request that names the open view goes on: reopening it reads by ID (#4745).
+    const requested = props.selectionRequest?.viewId;
+    if (error && !(requested !== undefined && props.awaitsReopening?.(requested))) return;
     const id = props.selectionRequest?.take();
     if (id != null) choose(id, props.selectionRequest);
   });
@@ -203,7 +214,7 @@ export function ViewSelector(props: ViewSelectorProps) {
   };
 
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const triggerLabel = current ? current.view.name : state === 'unsaved' || state === 'unapplied' ? m('svUnsavedCondition') : m('svNoView');
   const badge = state === 'modified' ? m('svModified') : state === 'unapplied' ? m('svUnapplied') : null;
 
@@ -285,7 +296,7 @@ export function ViewSelector(props: ViewSelectorProps) {
               {!loading && error && (
                 <div role="alert" className="flex items-center gap-2 text-xs text-text-secondary">
                   <span>{m('svError')}</span>
-                  {props.onRetry && <Button type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
+                  {props.onRetry && <Button ref={watchRetry} type="button" size="toolbar" variant="ghost" onClick={props.onRetry}>{t('retry')}</Button>}
                 </div>
               )}
               {!loading && !error && shown.length === 0 && <p role="status" className="text-xs text-text-secondary">{views.length === 0 ? m('svEmpty') : m('svNoResult')}</p>}
@@ -387,7 +398,7 @@ function RenameDialogBody({ entry, live, listError, onRetryList, onRename, onDon
   onRename: (id: string, name: string) => Promise<Result<unknown>>; onDone: () => void; onCloseFocus: () => void;
 }) {
   const { t, tx } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const fieldId = useId();
   const [name, setName] = useState(entry.view.name);
   const [touched, setTouched] = useState(false);
@@ -457,7 +468,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
   item: Extract<SavedViewListItem, { denied?: false }>; isDefault: boolean;
   onDetails: () => void; onToggleMyMenu?: (id: string) => void; onMakeDefault?: (id: string | null) => void; onDelete?: () => void; onRename?: () => void;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const canDelete = onDelete && item.capabilities.canEdit;
   return (
     <DropdownMenu>
@@ -478,7 +489,7 @@ function RowMenu({ item, isDefault, onDetails, onToggleMyMenu, onMakeDefault, on
 function DetailRows({ entry, lang, groupNames, ownerLabel, panels }: {
   entry: Extract<SavedViewListItem, { denied?: false }>; lang: 'ko' | 'en'; groupNames: Record<string, string>; ownerLabel?: (id: string) => string; panels: number;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(SAVED_VIEW_MESSAGES);
   const { view } = entry;
   // Custom groups are never listed here; the guard only narrows the union (ADR-0164).
   const content = summarizeContext('context' in view ? view.context : {}, lang);

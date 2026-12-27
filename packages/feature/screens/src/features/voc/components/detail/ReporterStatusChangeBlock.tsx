@@ -286,7 +286,7 @@ export function ReporterStatusChangeBlock({
             <span className="text-xs font-mono text-text-muted">{voc.display_id}</span>
             <ReporterStatusBadge status={nextStatus} />
             {isStaged && (
-              <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium text-accent-primary-label bg-accent-primary/18">
+              <span className="inline-flex items-center h-5 px-1.5 rounded-sm text-caption font-medium text-accent-primary-label bg-accent-primary/16">
                 업데이트
               </span>
             )}

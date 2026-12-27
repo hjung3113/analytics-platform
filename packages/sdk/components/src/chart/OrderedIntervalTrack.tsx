@@ -1,4 +1,6 @@
 import { CHART_MARKS } from './chartMarks';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
+import { token } from './EChart';
 import { useDockChartHead } from '../dock/DockChartHead';
 import {
   useCallback,
@@ -13,10 +15,10 @@ import {
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { Ban, BrushIcon, Inbox, Info, RotateCcw, ServerCrash, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, cn } from '@ap/ui';
-import { isThemeColorToken, readColorToken, useThemeRevision } from '@ap/ui/theme';
+import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { AnalysisSectionContext } from '../archetypes/AnalysisSectionContext';
 import { useRangeBrush } from './useRangeBrush';
 import { LoadingBlock, StateMessage } from '../StateView';
@@ -26,7 +28,9 @@ import { ChartExportMenu, ChartTableToggle } from './ChartInteractionToolbar';
 import { ImageActionStatus } from './ChartImageCopyButton';
 import { IntervalTable } from './canvasChartTable';
 import { useCanvasChartCsv } from './useCanvasChartCsv';
-import { OrderedIntervalPlot } from './OrderedIntervalPlot';
+import { OrderedIntervalPlot, type OrderedDenseModel } from './OrderedIntervalPlot';
+import { prepareDenseRowPieces, type DenseRowPieces } from './denseIntervalBins';
+import { densityBins } from './laneTimelineGeometry';
 import {
   clampOrderView,
   orderedTooltipPosition,
@@ -50,6 +54,8 @@ const MARKER_KIND_KEY = {
   partial: 'intervalPartialBoundary',
 } as const;
 
+const hasOpenEnd = (item: OrderedTrackItem) => item.kind !== 'point' && item.orderEnd === undefined;
+
 /** Consumer-declared order intervals. No pairing, timestamp sorting or domain interpretation. */
 export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
   return <OrderedIntervalTrackSource key={props.sourceKey} {...props} />;
@@ -58,7 +64,7 @@ export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
 function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const { t, lang } = useI18n();
   useThemeRevision(); // legend swatches read token colours while rendering (#2723)
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const section = useContext(AnalysisSectionContext);
   const domainValid = validOrderDomain(props.domain);
   const domainFrom = domainValid ? props.domain[0] : 0;
@@ -72,9 +78,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         : (value: number) => formatNumber(value, lang, { maximumFractionDigits: domain.every(Number.isInteger) ? 0 : 2 })),
     [props.formatTick, props.axis, props.formatTime, lang, domain],
   );
-  const [viewState, setView] = useState(() => clampOrderView(props.initialView ?? domain, domain));
+  const [initialView] = useState(() => clampOrderView(props.initialView ?? domain, domain));
+  const [viewState, setView] = useState(initialView);
   const view = useMemo(() => clampOrderView(viewState, domain), [viewState, domain]);
-  const [loaded, setLoaded] = useState<readonly OrderedTrackItem[] | null>(null);
+  const [loaded, setLoaded] = useState<{ items: readonly OrderedTrackItem[]; range: [number, number] } | null>(null);
   const [request, setRequest] = useState<OrderedTrackLoadState>('ready');
   const [round, setRound] = useState(0);
   // The request generation of the last successful response: CSV exports only the answer to the current request (#2792 C2).
@@ -82,6 +89,20 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [recovered, setRecovered] = useState<{ title?: string; body?: unknown } | null>(null);
   const [selection, setSelection] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [hasKeyboardFocus, setHasKeyboardFocus] = useState(false);
+  const lastInput = useRef<'keyboard' | 'pointer'>('keyboard');
+  useEffect(() => {
+    const onKey = () => { lastInput.current = 'keyboard'; };
+    const onPointer = () => { lastInput.current = 'pointer'; };
+    document.addEventListener('keydown', onKey, true);
+    document.addEventListener('pointerdown', onPointer, true);
+    document.addEventListener('mousedown', onPointer, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('pointerdown', onPointer, true);
+      document.removeEventListener('mousedown', onPointer, true);
+    };
+  }, []);
   const [laneReveal, setLaneReveal] = useState(0);
   const [gestureClears, setGestureClears] = useState(0);
   const brush = useRangeBrush();
@@ -89,7 +110,9 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const [textView, setTextView] = useState(false);
   const [page, setPage] = useState(0);
   const [timeLabels, setTimeLabels] = useState(false);
-  const [hover, setHover] = useState<{ item: OrderedTrackItem; x: number; y: number } | null>(null);
+  const [hover, setHover] = useState<{ item: OrderedTrackItem | null; text?: string; x: number; y: number } | null>(null);
+  /** Null until a dense row was on screen; from then on its key keeps its room, so that zooming does not move the plot. */
+  const [denseShown, setDenseShown] = useState<boolean | null>(null);
   const helpId = useId();
   const summaryId = useId();
   useDockChartHead(summaryId, { acceptsHead: false });
@@ -97,20 +120,78 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   const kind = props.state?.kind ?? 'ready';
   const restricted =
     !domainValid || kind === 'forbidden' || kind === 'unsupported' || kind === 'empty';
-  const sourceItems = props.onRangeRequest && loaded !== null ? loaded : props.items;
+  const sourceItems = props.onRangeRequest && loaded !== null ? loaded.items : props.items;
   const overCap = sourceItems.length > ORDERED_TRACK_RESPONSE_LIMIT;
   const data = useMemo(
     () => (overCap ? [] : validOrderedItems(sourceItems)),
     [sourceItems, overCap],
   );
+  const sortedData = useMemo(
+    () => [...data].sort((a, b) => a.orderStart - b.orderStart),
+    [data],
+  );
+  // Pre-flatten overlapping intervals per lane once per model, never per redraw (#4560).
+  const denseModel = useMemo<OrderedDenseModel>(() => {
+    const stateIndex = new Map<string, number>();
+    const stateTokens: ThemeColorToken[] = [];
+    const stateLabels: string[] = [];
+    for (const [key, state] of Object.entries(props.states)) {
+      stateIndex.set(key, stateTokens.length);
+      stateTokens.push(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data');
+      stateLabels.push(state.label);
+    }
+    // Register undeclared states in first-appearance input order (`data`), not start-sorted order.
+    for (const item of data) {
+      if (item.kind === 'point') continue;
+      if (!stateIndex.has(item.state)) {
+        stateIndex.set(item.state, stateTokens.length);
+        stateTokens.push('chart-no-data');
+        stateLabels.push(item.state);
+      }
+    }
+    const byLaneItems = new Map<string, OrderedTrackItem[]>();
+    for (const item of sortedData) {
+      if (item.kind === 'point') continue;
+      const list = byLaneItems.get(item.laneKey);
+      if (list) list.push(item);
+      else byLaneItems.set(item.laneKey, [item]);
+    }
+    const byLane = new Map<string, DenseRowPieces>();
+    for (const [laneKey, list] of byLaneItems) {
+      byLane.set(
+        laneKey,
+        prepareDenseRowPieces(
+          list.length,
+          (i) => itemAt(list, i).orderStart,
+          (i) => itemAt(list, i).orderEnd ?? domain[1],
+          (i) => stateIndex.get(itemAt(list, i).state) ?? 0,
+        ),
+      );
+    }
+    return { byLane, stateTokens, stateLabels };
+  }, [data, sortedData, props.states, domain]);
+  const laneKeys = useMemo(() => props.lanes.map((lane) => lane.laneKey), [props.lanes]);
+  const pointOrders = useMemo(() => {
+    const keys = new Set(laneKeys);
+    const orders: number[] = [];
+    for (const item of sortedData) {
+      if (item.kind === 'point' && keys.has(item.laneKey)) orders.push(item.orderStart);
+    }
+    return orders;
+  }, [sortedData, laneKeys]);
+  /** The special marks that some item of the data has. */
+  const keysInData = useMemo(() => ({
+    point: data.some((item) => item.kind === 'point'),
+    eventCount: (densityBins(pointOrders, domain, 1)[0] ?? 0) > 0,
+    openEnd: data.some(hasOpenEnd),
+    carryover: data.some((item) => item.carryover),
+  }), [data, pointOrders, domain]);
+  /** What the plot last drew; it reports each change, so nothing here guesses it from the data. */
+  const [stripVisible, setStripVisible] = useState(true);
+  const clearKeyboardFocus = useCallback(() => setHasKeyboardFocus(false), []);
   const visible = useMemo(
-    () =>
-      visibleOrderedItems(
-        data,
-        view,
-        props.lanes.map((lane) => lane.laneKey),
-      ).sort((a, b) => a.orderStart - b.orderStart),
-    [data, view, props.lanes],
+    () => visibleOrderedItems(sortedData, view, laneKeys),
+    [sortedData, view, laneKeys],
   );
   const focused = visible.find((item) => item.id === focusId) ?? visible[0];
   const selectedId = props.selectedId === undefined ? selection : props.selectedId;
@@ -152,15 +233,17 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     }
     const controller = new AbortController();
     const generation = requestGen.n;
+    const reqFrom = view[0];
+    const reqTo = view[1];
     setRequest('loading');
     reportLoad('loading');
     const load = async () => {
       try {
-        const result = await loader(view[0], view[1], controller.signal);
+        const result = await loader(reqFrom, reqTo, controller.signal);
         if (controller.signal.aborted) return;
         if (result.length > ORDERED_TRACK_RESPONSE_LIMIT)
           throw new Error('OrderedIntervalTrack response limit exceeded');
-        setLoaded(result);
+        setLoaded({ items: result, range: [reqFrom, reqTo] });
         setAnswered(generation);
         setRequest('ready');
         reportLoad('ready');
@@ -188,6 +271,15 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     element.style.left = `${left}px`;
     element.style.top = `${top}px`;
   }, [hover]);
+  const knownRange = useMemo<[number, number]>(() => {
+    if (!hasRangeLoader) return domain;
+    // The range the items came with: it does not move with a new domain.
+    const accepted = loaded !== null ? loaded.range : initialView;
+    return [Math.max(accepted[0], view[0]), Math.min(accepted[1], view[1])];
+  }, [hasRangeLoader, loaded, initialView, view, domain]);
+  const clearBinHover = useCallback(() => {
+    setHover((prev) => (prev?.text !== undefined ? null : prev));
+  }, []);
   const moveView = useCallback(
     (range: [number, number]) => {
       setView((previous) => {
@@ -215,7 +307,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
 
   const laneLabel = (item: OrderedTrackItem) => props.lanes.find((lane) => lane.laneKey === item.laneKey)?.label ?? '';
   function itemReasons(item: OrderedTrackItem, exclude: readonly string[]) {
-    const open = item.kind !== 'point' && item.orderEnd === undefined;
+    const open = hasOpenEnd(item);
     const reasons: string[] = [];
     if (item.kind === 'point') reasons.push(m('intervalPointEvent'));
     if (open) reasons.push(m('laneEndUnknown'));
@@ -272,6 +364,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   }
   function keyboard(event: KeyboardEvent<HTMLElement>) {
     if (event.target !== event.currentTarget || restricted) return;
+    setHasKeyboardFocus(true);
     if (event.key === 'Escape') {
       event.preventDefault();
       select(null);
@@ -383,6 +476,15 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       aria-describedby={`${helpId} ${summaryId}`}
       aria-busy={loading}
       tabIndex={0}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        let focusVisible = false;
+        try { focusVisible = event.currentTarget.matches(':focus-visible'); } catch { /* jsdom */ }
+        setHasKeyboardFocus(focusVisible || lastInput.current !== 'pointer');
+      }}
+      onBlur={(event) => {
+        if (event.target === event.currentTarget) setHasKeyboardFocus(false);
+      }}
       onKeyDown={keyboard}
       className="relative min-w-0 break-keep rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel"
     >
@@ -466,50 +568,33 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
         {help}
       </p>
       {!restricted && (
-        <div className="flex flex-wrap items-center gap-3 px-4 py-2 t-caption text-text-secondary">
+        <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
           {Object.entries(props.states).map(([key, state]) => (
-            <span key={key} className="inline-flex items-center gap-1">
-              <svg viewBox="0 0 8 8" className="size-2" aria-hidden="true">
-                <rect
-                  width="8"
-                  height="8"
-                  rx={CHART_MARKS.legendSwatchRadius}
-                  ref={(element) => {
-                    if (element)
-                      element.style.fill = readColorToken(
-                        isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data',
-                        element,
-                      );
-                  }}
-                />
-              </svg>
+            <span key={key} className={CHART_LEGEND_ITEM}>
+              <ChartLegendSample kind="rect" fill={token(isThemeColorToken(state.colorToken) ? state.colorToken : 'chart-no-data')} rx={CHART_MARKS.legendSwatchRadius} />
               {state.label}
             </span>
           ))}
-          <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 8 8" className="size-2 fill-chart-no-data stroke-text-secondary" strokeWidth="1" aria-hidden="true">
-              <path d="M4 1 7 4 4 7 1 4Z" />
-            </svg>
+          {keysInData.point && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="diamond" className="fill-chart-no-data stroke-text-secondary" />
             {m('intervalPointEvent')}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg viewBox="0 0 12 12" className="size-3" aria-hidden="true">
-              <path d="M0 1H9V11H0Z" className="fill-chart-no-data" />
-              <path d="M10 0V12" className="stroke-text-secondary" strokeDasharray="2 2" />
-            </svg>
+          </span>}
+          {!textView && !(loading && data.length === 0) && keysInData.eventCount && <span className={cn(CHART_LEGEND_ITEM, !stripVisible && 'invisible')} aria-hidden={!stripVisible || undefined}>
+            <ChartLegendSample kind="event-count" />
+            {m('chartEventCount')}
+          </span>}
+          {keysInData.openEnd && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="open-end" />
             {m('intervalEndUnknownIncomplete')}
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <svg
-              viewBox="0 0 8 8"
-              fill="none"
-              className="size-2 stroke-text-secondary"
-              aria-hidden="true"
-            >
-              <path d="m5 1-3 3 3 3" />
-            </svg>
+          </span>}
+          {keysInData.carryover && <span className={CHART_LEGEND_ITEM}>
+            <ChartLegendSample kind="carryover" />
             {m('intervalBoundaryCarryoverIncomplete')}
-          </span>
+          </span>}
+          {!textView && !(loading && data.length === 0) && denseShown !== null && <span className={cn(CHART_LEGEND_ITEM, !denseShown && 'invisible')} aria-hidden={!denseShown || undefined}>
+            <ChartLegendSample kind="dense-bin" fill={token(denseModel.stateTokens[0] ?? 'chart-series-1')} />
+            {m('chartDenseBinKey')}
+          </span>}
         </div>
       )}
       {notice && (
@@ -577,9 +662,19 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   {...props}
                   formatTick={displayOrder}
                   items={visible}
+                  pointOrders={pointOrders}
+                  domain={domain}
+                  knownRange={knownRange}
+                  denseModel={denseModel}
+                  lang={lang}
                   view={view}
                   selected={selectedId}
                   focused={focused?.id ?? null}
+                  showFocus={hasKeyboardFocus}
+                  onPointerInteract={clearKeyboardFocus}
+                  onDensityStripChange={setStripVisible}
+                  onDenseChange={(drawn) => setDenseShown((prev) => drawn || (prev === null ? null : false))}
+                  onDenseInvalidate={clearBinHover}
                   focusedLane={props.lanes.findIndex((lane) => lane.laneKey === focused?.laneKey)}
                   laneReveal={laneReveal}
                   gestureClears={gestureClears}
@@ -590,7 +685,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
                   onView={moveView}
                   onZoom={zoom}
                   onSelect={select}
-                  onHover={(item, x, y) => setHover(item ? { item, x, y } : null)}
+                  onHover={(item, x, y, text) => setHover(item || text ? { item, text, x, y } : null)}
                 />
               )}
             </div>
@@ -627,9 +722,9 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
       {!restricted && hover && (
         <BodyTooltipPortal
           domRef={tooltip}
-          className="pointer-events-none fixed z-50 max-w-xs break-keep rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg"
+          className="pointer-events-none fixed z-50 max-w-xs whitespace-pre-line break-keep rounded border border-border-subtle bg-surface-card px-3 py-2 text-xs text-text-primary shadow-lg"
         >
-          {itemText(hover.item)}
+          {hover.text ?? (hover.item ? itemText(hover.item) : null)}
         </BodyTooltipPortal>
       )}
     </section>

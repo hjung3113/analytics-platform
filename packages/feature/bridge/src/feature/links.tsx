@@ -1,5 +1,6 @@
 import { PlatformLink, usePlatform } from '@ap/kernel';
-import type { HostLinkProps } from '@ap/feature-screens/global-screens/core';
+import { useHostPlatform } from '@ap/kernel/host';
+import type { HostLinkProps, HostNavigate } from '@ap/feature-screens/global-screens/core';
 import { UnlinkedLink } from './unlinked-link';
 import { isReachable } from './reachable';
 
@@ -30,14 +31,14 @@ export function hostLinksCarrying(carry: CarryTarget | null, ...targets: TargetO
     return null;
   };
   const canLink = (to: string) => targetOf(to) !== null;
-  /** `to` is the complete feature path+query, rebuilt through `linkTo` from the mapped record only, so a key absent from `to` is cleared; an unmapped `to` moves nowhere (ADR-0071 decision 10). */
-  function useNavigate() {
-    const { linkTo, navigate, registry, route, pageParam } = usePlatform();
-    return (to: string, options?: { replace?: boolean }) => {
+  /** `to` is the complete feature path+query, rebuilt through `linkTo` from the mapped record only, so a key absent from `to` is cleared; an unmapped `to` moves nowhere (ADR-0071 decision 10). The answer is the Kernel's: `false` when the move was held or refused. `guard` is its host-only option (ADR-0115). */
+  function useNavigate(): HostNavigate {
+    const { linkTo, navigate, registry, route, pageParam } = useHostPlatform();
+    return (to: string, options?: { replace?: boolean; guard?: boolean }) => {
       const found = targetOf(to);
-      if (!isReachable(registry, found)) return;
+      if (!isReachable(registry, found)) return false;
       const target = carry === null ? found : carry(found, { menuId: route?.menu.id, params: route?.params ?? {}, pageParam });
-      navigate(linkTo(target.menuId, { params: target.params, page: target.page, returnTo: true }), { replace: options?.replace === true });
+      return navigate(linkTo(target.menuId, { params: target.params, page: target.page, returnTo: true }), { replace: options?.replace === true, ...(options?.guard === true && { guard: true }) });
     };
   }
   function Link({ to, children, ...rest }: HostLinkProps) {

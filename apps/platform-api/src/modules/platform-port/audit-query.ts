@@ -44,9 +44,6 @@ export interface ParsedAuditQuery {
   sort: { field: AuditSortField; desc: boolean };
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isUuid = (value: string): boolean => UUID.test(value);
-
 // Full ISO-8601 datetime with a REQUIRED zone (Z/z/±HH:MM/±HHMM), calendar-validated:
 // same grammar as `instantEpochMs` in the platform contracts.
 const ISO_INSTANT =

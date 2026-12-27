@@ -6,6 +6,7 @@
 // Gate: DATABASE_URL + WORKSPACE_ID. Without these the suite is skipped
 // with an informative message.
 
+import { vocDetailEnvelopeSchema, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -107,6 +108,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocDetailEnvelopeSchema.parse(body);
     expect(body.id).toBe(voc.id);
     expect(body.display_id).toBeDefined();
     expect(body.title).toBe('Full Envelope VOC');
@@ -652,6 +654,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocSummaryEnvelopeSchema.parse(body);
 
     // SUMMARY envelope: has id, display_id, primary_managed_system_id, reporter_facing_status, created_at, permission_decisions
     expect(body.id).toBe(voc.id);
@@ -873,6 +876,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<Record<string, unknown>>();
+    vocSummaryEnvelopeSchema.parse(body);
 
     // Must have
     expect(body.id).toBeDefined();
@@ -932,6 +936,7 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
 
       expect(res.statusCode).toBe(200);
       const body = res.json<{ permission_decisions: Record<string, unknown> }>();
+      vocSummaryEnvelopeSchema.parse(body);
       expect(body.permission_decisions._self).toMatchObject({
         state: 'request_access',
         requestable_permission: {
@@ -963,8 +968,120 @@ describe.skipIf(!runIntegration)('GET /vocs/:id (#15 C4)', () => {
     });
     expect(res.statusCode).toBe(200);
     const body = res.json<{ permission_decisions: Record<string, unknown> }>();
+    vocSummaryEnvelopeSchema.parse(body);
     const selfDecision = body.permission_decisions._self as Record<string, unknown>;
     expect(selfDecision.state).toBe('blocked_not_requestable');
     expect(selfDecision.reason).toBe('explicit_deny');
+  });
+
+  // ── #4888: review_postponed_at projection on GET /vocs/:id ────────────────
+
+  describe('review_postponed_at projection (#4888)', () => {
+    it('returns ISO timestamp and null for a reader with both voc.read and voc.triage', async () => {
+      const msId = await insertMsDirectly(
+        dbHandle,
+        WORKSPACE_ID,
+        `${uid(SLUG_PREFIX)}-4888-both`,
+        '4888 Both MS',
+      );
+      const { id: devId, externalId } = await insertDevActor(
+        dbHandle,
+        WORKSPACE_ID,
+        uid('4888-both'),
+      );
+      await grantCapability(dbHandle, WORKSPACE_ID, devId, 'voc.read', msId, adminActorId);
+      await grantCapability(dbHandle, WORKSPACE_ID, devId, 'voc.triage', msId, adminActorId);
+      const cookie = await loginAs(app, externalId);
+
+      const voc = await insertVoc(msId, '4888 Both VOC');
+      const unpostponedRes = await app.inject({
+        method: 'GET',
+        url: `/vocs/${voc.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+      });
+      expect(unpostponedRes.statusCode).toBe(200);
+      const unpostponedBody = unpostponedRes.json<Record<string, unknown>>();
+      vocDetailEnvelopeSchema.parse(unpostponedBody);
+      expect(unpostponedBody).toHaveProperty('review_postponed_at', null);
+
+      const postponedAt = '2026-11-20T00:03:00.000Z';
+      await dbHandle.pool.query(
+        'update voc.vocs set triage_state_review_postponed_at = $1 where id = $2',
+        [postponedAt, voc.id],
+      );
+      const postponedRes = await app.inject({
+        method: 'GET',
+        url: `/vocs/${voc.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` },
+      });
+      expect(postponedRes.statusCode).toBe(200);
+      const postponedBody = postponedRes.json<Record<string, unknown>>();
+      vocDetailEnvelopeSchema.parse(postponedBody);
+      expect(postponedBody).toHaveProperty('review_postponed_at', postponedAt);
+    });
+
+    it('omits review_postponed_at for reporter arm, read-only reader, triage-only reporter, and summary', async () => {
+      const msId = await insertMsDirectly(
+        dbHandle,
+        WORKSPACE_ID,
+        `${uid(SLUG_PREFIX)}-4888-omit`,
+        '4888 Omit MS',
+      );
+      const postponedAt = '2026-11-20T00:03:00.000Z';
+
+      const repOnly = await insertDevActor(dbHandle, WORKSPACE_ID, uid('4888-rep'));
+      const repCookie = await loginAs(app, repOnly.externalId);
+      const voc = await insertVocDirectly(
+        dbHandle,
+        WORKSPACE_ID,
+        msId,
+        repOnly.id,
+        '4888 Omit VOC',
+      );
+      await dbHandle.pool.query(
+        'update voc.vocs set triage_state_review_postponed_at = $1 where id = $2',
+        [postponedAt, voc.id],
+      );
+
+      // Reporter arm
+      const repRes = await app.inject({
+        method: 'GET',
+        url: `/vocs/${voc.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${repCookie}` },
+      });
+      expect(repRes.statusCode).toBe(200);
+      expect(repRes.json<Record<string, unknown>>()).not.toHaveProperty('review_postponed_at');
+
+      // Reader with voc.read without voc.triage
+      const readOnly = await insertDevActor(dbHandle, WORKSPACE_ID, uid('4888-read'));
+      await grantCapability(dbHandle, WORKSPACE_ID, readOnly.id, 'voc.read', msId, adminActorId);
+      const readCookie = await loginAs(app, readOnly.externalId);
+      const readRes = await app.inject({
+        method: 'GET',
+        url: `/vocs/${voc.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${readCookie}` },
+      });
+      expect(readRes.statusCode).toBe(200);
+      expect(readRes.json<Record<string, unknown>>()).not.toHaveProperty('review_postponed_at');
+
+      // Summary (triager without voc.read)
+      const triageOnly = await insertDevActor(dbHandle, WORKSPACE_ID, uid('4888-triage'));
+      await grantCapability(
+        dbHandle,
+        WORKSPACE_ID,
+        triageOnly.id,
+        'voc.triage',
+        msId,
+        adminActorId,
+      );
+      const triageCookie = await loginAs(app, triageOnly.externalId);
+      const summaryRes = await app.inject({
+        method: 'GET',
+        url: `/vocs/${voc.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${triageCookie}` },
+      });
+      expect(summaryRes.statusCode).toBe(200);
+      expect(summaryRes.json<Record<string, unknown>>()).not.toHaveProperty('review_postponed_at');
+    });
   });
 });

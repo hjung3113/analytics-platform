@@ -1,6 +1,6 @@
 import type { ApiResponse, CalendarPeriodPreset, ColumnFilter, ColumnFilterSpec, Text } from '@ap/contracts';
 import { formatText, topicParticle } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import type { PlatformColumn } from './PlatformDataTable';
 
 /**
@@ -85,8 +85,8 @@ export function requiresIssue(field: ResolvedFilterField, filters: readonly Colu
   if (need === null) return null;
   const params = { field: field.label, topicParticle: topicParticle(field.label), need, withParticle: withParticle(need) };
   return {
-    ko: formatText(COMPONENTS_MESSAGES.tableFilterRequiresIssue, 'ko', params),
-    en: formatText(COMPONENTS_MESSAGES.tableFilterRequiresIssue, 'en', params),
+    ko: formatText(TABLE_MESSAGES.tableFilterRequiresIssue, 'ko', params),
+    en: formatText(TABLE_MESSAGES.tableFilterRequiresIssue, 'en', params),
   };
 }
 

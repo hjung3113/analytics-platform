@@ -1,6 +1,6 @@
 import { formatText, type Lang, type TextParams } from '@ap/kernel';
-import { chartPrecision, shareNumber, sharePrecision, shareText, valueWriter } from './chartNumbers';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { addsUp, chartPrecision, roundingShows, shareNumber, sharePrecision, sharesRound, shareText, valueWriter } from './chartNumbers';
+import { CHART_MESSAGES } from './messages';
 import { bareUnit, valueWithUnit, withUnit } from './chartUnitText';
 import { SANKEY_STEP_CEILING, sankeyPaths, type SankeyGraph, type SankeyNode, type SankeyPart, type SankeyPathStop } from './sankeyModel';
 import { SANKEY_MESSAGES } from './sankeyMessages';
@@ -33,7 +33,8 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, dec
   const least = values.reduce((min, value) => value > 0 ? Math.min(min, value) : min, Infinity);
   const isWhole = (value: number) => value > 0 && graph.total - value < least / 2;
   const sharesAt = sharePrecision(values.filter(value => !isWhole(value)).map(shareOf));
-  const number = valueWriter(spec.valueFormat, chartPrecision([...values, graph.total]), lang);
+  const precision = chartPrecision([...values, graph.total]);
+  const number = valueWriter(spec.valueFormat, precision, lang);
   // As in every other chart, a space stands before the unit; only «%» attaches to the number.
   const amount = (value: number) => valueWithUnit(number(value), unit, unit.startsWith('%') ? '' : ' ');
   const share = (value: number) => shareText(shareOf(value), sharesAt, lang, isWhole(value));
@@ -117,7 +118,7 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, dec
   }
 
   /** The value column is named by its unit, which is the only place the tables and the CSV say it. */
-  const valueHeader = unit || formatText(COMPONENTS_MESSAGES.chartHeaderValue, lang);
+  const valueHeader = unit || formatText(CHART_MESSAGES.chartHeaderValue, lang);
   const shareHeader = withUnit(m('columnShare'), '%');
   /** The place column of the tables; none where columns are only layout. */
   const placeName = graph.arrangement === 'steps' ? m('columnStep') : graph.arrangement === 'ends' ? m('columnSide') : undefined;
@@ -152,8 +153,16 @@ export function sankeyText(graph: SankeyGraph, spec: SankeySpec, lang: Lang, dec
     };
   }
 
+  /** Whether the texts in some drawn column miss the whole by rounding, as a donut's do. A column that does not hold the whole cannot miss it. */
+  function rounds() {
+    const drawn = new Map<number, number[]>();
+    for (const { column: at, value } of graph.nodes) drawn.set(at, [...(drawn.get(at) ?? []), value]);
+    return [...drawn.values()].some(parts => addsUp(parts, graph.total) && (sharesRound(parts.map(shareOf), sharesAt)
+      || (!spec.valueFormat && roundingShows(parts, graph.total, precision, { madeBy: 'chart' }))));
+  }
+
   return {
-    m, number, amount, share, valueHeader, shareHeader, base, visits, name, item, part, column, describe, offer, rows, placeName,
+    m, number, amount, rounds, share, valueHeader, shareHeader, base, visits, name, item, part, column, describe, offer, rows, placeName,
     csvHeaders: [m('columnRow'), ...(placeName === undefined ? [] : [placeName]), m('columnItem'), m('leaving'), m('arriving'), m('columnPath'), valueHeader, shareHeader],
   };
 }

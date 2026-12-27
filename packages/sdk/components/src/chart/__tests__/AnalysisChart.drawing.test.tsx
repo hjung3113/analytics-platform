@@ -103,10 +103,10 @@ it('updates the unit a drawn Top N names on its value axis', async () => {
   expect((probe.options.at(-1) as { xAxis: { name: string } }).xAxis.name).toBe('s');
 });
 
-it('rounds donut slices without padding the slice angles or changing tiny values', async () => {
+it('draws donut slices with square corners without padding the slice angles or changing tiny values', async () => {
   await mountDrawing(chart({ kind: 'donut', slices: [{ id: 'a', label: 'A', value: 999 }, { id: 'b', label: 'B', value: 1 }] }));
   expect(probe.options.at(-1)).toMatchObject({
-    series: [{ type: 'pie', itemStyle: { borderRadius: 2 }, data: [{ value: 999 }, { value: 1 }] }],
+    series: [{ type: 'pie', itemStyle: { borderRadius: 0 }, data: [{ value: 999 }, { value: 1 }] }],
   });
   expect(probe.options.at(-1)).not.toMatchObject({ series: [{ padAngle: expect.any(Number) }] });
 });

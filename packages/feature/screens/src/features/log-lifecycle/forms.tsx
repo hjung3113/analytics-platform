@@ -1,5 +1,5 @@
 import { useState, type ReactNode, type RefObject } from 'react';
-import { Button, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { Button, FormField, Input, Textarea, useFormSurface, type ValidationErrors } from '@ap/ui';
 import { randomUuidV4 } from '../../lib/api/idempotency';
 import { type Model, type Params, type ScreenProps, type WriteResult } from './contracts';
 import { formatModelLabel, writeFailure, WriteError } from './presentation';
@@ -30,11 +30,11 @@ function validateLifecycle(name: string, fields: LifecycleFields, sampleIds: rea
 }
 
 /** Form lifetime is keyed by subject/action by the caller; failed and conflicting writes retain the draft. */
-export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, canDispatch, isCurrent, readNotice }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string | undefined; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; canDispatch?(): boolean; isCurrent?(): boolean; readNotice?: ReactNode }) {
+export function LifecycleForm({ api, ui, name, title, initial, version, model, returnFocusRef, onClose, onSuccess, suspended = false, canDispatch, isCurrent, readNotice, leaves }: Pick<ScreenProps, 'api' | 'ui'> & { name: string; title: string; initial: Params; version?: string | undefined; model?: Model; returnFocusRef?: RefObject<HTMLElement | null>; onClose(): void; onSuccess?(result: WriteResult): void; suspended?: boolean; canDispatch?(): boolean; isCurrent?(): boolean; readNotice?: ReactNode; /** `'path'` for a form that stays open while the page's own keys change. */ leaves?: 'path' }) {
   const { tx } = useHostText();
-  const ime = useImeEnterGuard();
   const action = api.useAction(name);
   const [values, setValues] = useState(initial);
+  const [opened] = useState(initial);
   const [edited, setEdited] = useState<ReadonlySet<string>>(() => new Set());
   const [files, setFiles] = useState(() => [{ id: randomUuidV4(), fileRef: '', sha256: '' }]);
   const [result, setResult] = useState<WriteResult | null>(null);
@@ -44,10 +44,17 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     ...Object.entries(values).map(([key, value]) => [key, String(value ?? '')]),
     ...files.flatMap(f => [[sampleKey('fileRef', f.id), f.fileRef], [sampleKey('sha256', f.id), f.sha256]]),
   ]);
-  const { errors, handleSubmit, clearError } = useValidatedSubmit<LifecycleFields>({
+  const surface = useFormSurface<LifecycleFields>({
+    values: fields,
+    dirty: Object.entries(values).some(([key, value]) => String(value ?? '').trim() !== String(opened[key] ?? '').trim())
+      || files.some(f => f.fileRef.trim() !== '' || f.sha256.trim() !== ''),
     validate: current => validateLifecycle(name, current, files.map(f => f.id)),
-    onValid: () => { void submit(); },
+    onSubmit: () => submit(),
+    onClose,
+    leaves,
+    modal: true,
   });
+  const { errors, clearError } = surface;
   const fieldError = (code: string | undefined) => {
     if (code === 'ownerRequired' || code === 'ownerSelectionRequired' || code === 'reasonRequired' || code === 'sourceOwnerRequired' || code === 'sampleLocationRequired' || code === 'sampleShaMalformed') return tx(formText[code]);
     return code;
@@ -62,7 +69,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
   function applyResult(next: WriteResult) {
     if (isCurrent?.() === false) return;
     setResult(next);
-    if (next.outcome === 'ok') { onSuccess?.(next); onClose(); }
+    if (next.outcome === 'ok') { surface.markSaved(); onSuccess?.(next); onClose(); }
   }
   async function submit() {
     if (locked || canDispatch?.() === false) return;
@@ -74,7 +81,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
       applyResult(next);
     } catch (cause) { const failure = writeFailure(cause); if (failure && isCurrent?.() !== false) setResult(failure); }
   }
-  const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={handleSubmit(fields)}>
+  const body = <><form {...surface.formProps} className="grid gap-4 break-keep">
     {name === 'projectUpdate' && <>
       <p className="text-sm">{formatModelLabel(model?.code, model?.name)}</p>
 
@@ -88,7 +95,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     {name === 'roundClose' ? <p className="text-sm">{tx(formText.roundCloseNote)}</p> : null}
     {readNotice}
     <WriteError result={result} retryDisabled={inactive} onRetry={() => { if (!inactive && canDispatch?.() !== false) void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure && isCurrent?.() !== false) setResult(failure); }); }} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={action.pending} onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
-  </form>;
-  return ui.drawer({ draft: true, title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) onClose(); } });
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={action.pending} onClick={() => surface.requestExit()}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
+  </form>{surface.confirmation}</>;
+  return ui.drawer({ draft: true, title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) surface.requestExit(); } });
 }

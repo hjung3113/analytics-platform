@@ -496,6 +496,158 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     expect((await audits(['saved_view_restored'])).filter(row => row.subject_id === id)).toEqual([]);
   });
 
+  describe('save idempotencyKey (#4803)', () => {
+    it('replays a committed save whose answer was lost, ignores key order/name spaces/UUID case, and stores only { id }', async () => {
+      const key = randomUUID();
+      const firstDraft = {
+        schemaVersion: 1,
+        kind: 'menu-view',
+        name: '  Lost reply save  ',
+        menuId: MENU,
+        menuSchemaVersion: 1,
+        context: { from: '2026-01-01T00:00:00', to: '2026-01-02T00:00:00' },
+        page: { b: ['2'], a: ['1'] },
+        chartOptions: { z: 1, a: 2 },
+        layout: { y: 2, x: 1 },
+        panels: null,
+      };
+      const reorderedDraft = {
+        panels: null,
+        layout: { x: 1, y: 2 },
+        chartOptions: { a: 2, z: 1 },
+        page: { a: ['1'], b: ['2'] },
+        context: { to: '2026-01-02T00:00:00', from: '2026-01-01T00:00:00' },
+        menuSchemaVersion: 1,
+        menuId: MENU,
+        name: 'Lost reply save',
+        kind: 'menu-view',
+        schemaVersion: 1,
+      };
+      // First request commits on the server; client discards the reply and retries.
+      const committed = await send(alice, URL, { version: 1, op: 'save', draft: firstDraft, idempotencyKey: key });
+      expect(committed.statusCode).toBe(200);
+      const replay = await call(alice, 'save', { draft: reorderedDraft, idempotencyKey: key.toUpperCase() });
+      expect(replay.ok).toBe(true);
+      const id = replay.value.view.id as string;
+      expect(replay.value.view).toMatchObject({ id, name: 'Lost reply save', version: 1 });
+      expect((await q('select id from platform.saved_views where owner_id = $1 and name = $2', [alice.id, 'Lost reply save'])).rows)
+        .toEqual([{ id }]);
+      expect((await q('select response_body from core.idempotency_keys where actor_id = $1 and key = $2', [alice.id, key.toLowerCase()])).rows)
+        .toEqual([{ response_body: { id } }]);
+    });
+
+    it('deduplicates two overlapping save requests with the same key into one row', async () => {
+      const key = randomUUID();
+      const draft = menuDraft(`overlap-${n++}`);
+      const [first, second] = await Promise.all([
+        call(alice, 'save', { draft, idempotencyKey: key }),
+        call(alice, 'save', { draft, idempotencyKey: key }),
+      ]);
+      expect(first.ok && second.ok).toBe(true);
+      expect(second.value.view.id).toBe(first.value.view.id);
+      expect((await q('select id from platform.saved_views where owner_id = $1 and name = $2', [alice.id, draft.name])).rows)
+        .toEqual([{ id: first.value.view.id }]);
+    });
+
+    it('refuses key reuse with another draft or with a remove key, isolates actors, and leaves no receipt on refusal', async () => {
+      const refusedKey = randomUUID();
+      expect(await call(alice, 'save', { draft: menuDraft('bad\u0000name'), idempotencyKey: refusedKey }))
+        .toEqual({ ok: false, reason: 'invalid', detail: 'unicode' });
+      expect((await q('select key from core.idempotency_keys where actor_id = $1 and key = $2', [alice.id, refusedKey])).rows)
+        .toEqual([]);
+
+      const draft = menuDraft(`reused-${n++}`);
+      const created = await call(alice, 'save', { draft, idempotencyKey: refusedKey });
+      expect(created.ok).toBe(true);
+      expect(await call(alice, 'save', { draft: menuDraft(`different-${n++}`), idempotencyKey: refusedKey }))
+        .toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+
+      const bobSave = await call(bob, 'save', { draft, idempotencyKey: refusedKey });
+      expect(bobSave.ok).toBe(true);
+      expect(bobSave.value.view.id).not.toBe(created.value.view.id);
+      expect(bobSave.value.view.ownerId).toBe(bob.id);
+
+      const removeKey = randomUUID();
+      const removed = await call(alice, 'remove', { id: created.value.view.id, idempotencyKey: removeKey });
+      expect(removed.ok).toBe(true);
+      expect(await call(alice, 'save', { draft: menuDraft(`after-remove-${n++}`), idempotencyKey: removeKey }))
+        .toEqual({ ok: false, reason: 'invalid', detail: 'idempotency-key-reused' });
+    });
+
+    it('replays current state after update and sharing, returns not-found after delete, and replays again after restore', async () => {
+      const key = randomUUID();
+      const draft = menuDraft(`lifecycle-${n++}`);
+      const first = await call(alice, 'save', { draft, idempotencyKey: key });
+      expect(first.ok).toBe(true);
+      const id = first.value.view.id as string;
+
+      const updated = await call(alice, 'update', { id, expectedVersion: 1, patch: { name: `${draft.name}-v2` } });
+      expect(updated.ok).toBe(true);
+      const shared = await call(alice, 'setVisibility', {
+        id, expectedVersion: updated.value.view.version, visibility: { kind: 'people', userIds: [bob.id] },
+      });
+      expect(shared.ok).toBe(true);
+      const replayAfterShare = await call(alice, 'save', { draft, idempotencyKey: key });
+      expect(replayAfterShare).toEqual(shared);
+
+      const deleted = await call(alice, 'remove', { id, expectedVersion: shared.value.view.version, idempotencyKey: randomUUID() });
+      expect(deleted.ok).toBe(true);
+      expect(await call(alice, 'save', { draft, idempotencyKey: key }))
+        .toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+      expect((await q('select id from platform.saved_views where id = $1', [id])).rows).toEqual([]);
+
+      const restored = await call(alice, 'restore', { id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() });
+      expect(restored.ok).toBe(true);
+      const replayAfterRestore = await call(alice, 'save', { draft, idempotencyKey: key });
+      expect(replayAfterRestore.ok).toBe(true);
+      expect(replayAfterRestore.value.view).toMatchObject({
+        id,
+        name: `${draft.name}-v2`,
+        version: restored.value.version,
+        visibility: { kind: 'people', userIds: [bob.id] },
+      });
+    });
+
+    it('replays a saved view whose panels payload exceeds 16 KiB because the receipt stores only { id }', async () => {
+      const key = randomUUID();
+      const largePanels = {
+        version: 1,
+        instances: [
+          {
+            id: 'p1',
+            source: { kind: 'declared', panel: 'trend' },
+            inputs: [],
+            outputs: [{ key: 'sel', dimension: 'equipment', shape: 'set' }],
+          },
+          {
+            id: 'p2',
+            source: { kind: 'declared', panel: 'detail' },
+            inputs: [
+              {
+                key: 'in1',
+                from: 'p1.sel',
+                mode: 'hold',
+                value: {
+                  shape: 'set',
+                  values: Array.from({ length: 1500 }, (_, i) => `eqp-${String(i).padStart(6, '0')}-padding`),
+                },
+              },
+            ],
+            outputs: [],
+          },
+        ],
+      };
+      expect(Buffer.byteLength(JSON.stringify(largePanels), 'utf8')).toBeGreaterThan(24 * 1024);
+      const draft = menuDraft(`large-panels-${n++}`, { panels: largePanels });
+      const first = await call(alice, 'save', { draft, idempotencyKey: key });
+      expect(first.ok).toBe(true);
+      const replay = await call(alice, 'save', { draft, idempotencyKey: key });
+      expect(replay).toEqual(first);
+      expect((await q('select response_body from core.idempotency_keys where actor_id = $1 and key = $2', [alice.id, key])).rows)
+        .toEqual([{ response_body: { id: first.value.view.id } }]);
+    });
+  });
+
   afterAll(async () => {
     if (actorIds.length > 0) {
       for (const table of ['saved_view_deletion_people', 'saved_view_deletion_group_shares', 'saved_view_deletion_defaults']) {

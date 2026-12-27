@@ -4,6 +4,7 @@ import { useHostPlatformSelectorOptional } from '@ap/kernel/host';
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
 import { Button, Popover, PopoverAnchor, PopoverContent } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { addsToSelection, useCtrlPrimaryPress } from '../selectionGesture';
 import type { PlatformColumn } from './PlatformDataTable';
 
@@ -24,18 +25,18 @@ function OutputBinding({ output, writer, children }: { output: Output; writer: C
   // The table's rows are a view of the dimension and cannot establish its available values.
   const { selection, select } = useOptionalAnalysisSelectionOutput(output, { subscribeHighlight: false });
   const toast = useHostPlatformSelectorOptional(platform => platform.toast);
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const common = useMessages(COMPONENTS_MESSAGES);
   const nextValues = selection?.shape === 'set' ? selection.values : emptyValues;
   const [values, setValues] = useState(nextValues);
   if (values.length !== nextValues.length || !values.every((value, index) => value === nextValues[index])) setValues(nextValues);
 
   // Keep event handlers current without broadcasting unrelated platform updates to this writer's cells.
   const actions = useRef<WriterActions>({
-    select, showLimit: () => toast?.(m('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })),
+    select, showLimit: () => toast?.(common('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })),
   });
   useLayoutEffect(() => {
-    actions.current = { select, showLimit: () => toast?.(m('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })) };
-  }, [select, toast, m]);
+    actions.current = { select, showLimit: () => toast?.(common('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })) };
+  }, [select, toast, common]);
   const value = useMemo<Writer>(() => ({
     values,
     select: next => actions.current.select(next),
@@ -72,7 +73,7 @@ export function AnalysisSelectionCell({ output, value, enabled, navigate, render
   render: (selected: boolean, handlers: AnalysisCellHandlers) => ReactElement;
 }) {
   const selection = use(useContext(Writers).get(writerKey(output)) ?? EmptyWriter);
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(TABLE_MESSAGES);
   const owner = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   const ctrlPress = useCtrlPrimaryPress();

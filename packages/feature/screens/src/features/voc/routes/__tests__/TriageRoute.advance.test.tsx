@@ -20,7 +20,7 @@ const rows: VocListItem[] = [1, 2, 3, 4].map((n) => ({
   title: `Queue item ${n}`,
   primary_managed_system_id: 'bbbbbbbb-0000-4000-8000-00000000000a',
   analytics_area_id: null,
-  reporter_id: 'reporter',
+  reporter_id: 'cccccccc-0000-4000-8000-00000000000c',
   owner_user_id: null,
   owner_team_id: null,
   severity: 'high',

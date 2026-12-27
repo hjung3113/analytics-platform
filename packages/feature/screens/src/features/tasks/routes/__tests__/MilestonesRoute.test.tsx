@@ -781,4 +781,26 @@ describe('MilestonesRoute list states (#609)', () => {
       }
     },
   );
+
+  it('moves focus to the search input when pressing 필터 초기화 (#4819)', async () => {
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    queryClient.setQueryData(['permission-check', 'finding.manage', IDS.msPowerBi], {
+      state: 'approved',
+      decision: { allow: true },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MilestonesRoute managedSystem={IDS.msPowerBi} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('MLS-1021');
+    const search = screen.getByRole('textbox', { name: '마일스톤 검색' });
+    await user.type(search, '없는마일스톤');
+    const reset = await screen.findByRole('button', { name: '필터 초기화' });
+    reset.focus();
+    await user.keyboard('{Enter}');
+    await screen.findByText('MLS-1021');
+    expect(document.activeElement).toBe(search);
+  });
 });

@@ -1,5 +1,5 @@
 import { formatText } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { TABLE_MESSAGES } from './messages';
 import { itemAt } from '../itemAt';
 
 /**
@@ -132,11 +132,11 @@ export function xlsxCell(value: string | number | null): string | number | null 
 export async function toXlsx(headers: ExportHeaders, rows: (string | number)[][], info: [string, string | number][], lang: 'ko' | 'en' = 'ko'): Promise<Blob> {
   const { default: writeXlsxFile } = await import('write-excel-file/browser');
   return writeXlsxFile([
-    { sheet: formatText(COMPONENTS_MESSAGES.tableSheetData, lang), data: [...headerRows(headers).map(row => row.map(cell => {
+    { sheet: formatText(TABLE_MESSAGES.tableSheetData, lang), data: [...headerRows(headers).map(row => row.map(cell => {
       if (cell === null) return null;
       return typeof cell === 'string' ? xlsxText(cell) : { ...cell, value: xlsxText(cell.value) };
     })), ...rows.map(row => row.map(xlsxCell))] },
-    { sheet: formatText(COMPONENTS_MESSAGES.tableSheetInfo, lang), data: info.map(([key, value]) => [key, xlsxCell(value)]) },
+    { sheet: formatText(TABLE_MESSAGES.tableSheetInfo, lang), data: info.map(([key, value]) => [key, xlsxCell(value)]) },
   ]).toBlob();
 }
 
