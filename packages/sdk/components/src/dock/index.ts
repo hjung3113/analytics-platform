@@ -1,5 +1,6 @@
 export { DockLayout } from './DockLayout';
-export type { DockDrop, DockLayoutProps, DockPanel, DockSeparatorInfo } from './dockTypes';
+export { preloadDockEngine } from './engineChunk';
+export type { DockDrop, DockLayoutProps, DockOutside, DockPanel, DockPlace, DockSeparatorInfo } from './dockTypes';
 export { isValidDockTree, normalizeDockTree, type DockNode, activatePanel, addPanel, groupOf, movePanel, panelOrder, removePanel, resizeBoundary, type DockDropPosition, type DockEdge } from './percent';
 export { dockLayoutMenu, type DockGroupInfo, type DockLayoutMenu } from './layoutMenu';
 export { WorkspaceCommandsHost, radioGroupsOf, useWorkspaceCommands, type WorkspaceCommand } from './WorkspaceCommandsHost';

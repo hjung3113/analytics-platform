@@ -752,7 +752,7 @@ it('a retry after a conflict asks again about what the newer version would lose 
 it('what startSave() returns and values edited in place on the screen change neither the write nor the base of a retry (#4592, #4745)', async () => {
   const screenPanels = instancesOf('shown');
   const screenTable = { groups: { basis: '[]', items: [{ id: 'u:a', label: 'A', members: ['a'] }] } };
-  function Table() { useSavedViewTableState('raw', { value: screenTable, apply: () => {} }); return null; }
+  function Table() { useSavedViewTableState('raw', { personal: screenTable }); return null; }
   const store = await mount({ store: createFakeSavedViewStore([row({ context: day })]), declared: timed, children: <><Platform /><Table /></> });
   await act(async () => { await views.select('saved'); });
   act(() => setPanels(screenPanels));

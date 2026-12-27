@@ -50,7 +50,7 @@ let panelsWait = false, arrivePanels = () => {};
 let secondKept: TableViewState = {};
 /** The person groups the columns of the table on the screen. */
 let regroup: (value: TableViewState) => void = () => {};
-const tableOpened = vi.fn();
+let shownTable: TableViewState = {};
 
 /** A screen that holds its panels itself, as `useWorkspacePanels` does, so they go with it. */
 function Page() {
@@ -58,14 +58,15 @@ function Page() {
   const [table, setTable] = useState(tableKept);
   const [ready] = useState(() => tableReady);
   useSavedViewPanels({ value: panels, onOpen: outcome => { if (outcome === 'unreadable') return; arrivePanels = () => make(outcome); if (!panelsWait) arrivePanels(); } });
-  useSavedViewTableState('rows', { value: table, ready, apply: value => { tableOpened(value); tableKept = value; setTable(value); } });
+  const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: ready });
+  shownTable = rowsTable.shown;
   shown = { panels, make };
-  regroup = value => { tableKept = value; setTable(value); };
+  regroup = value => { if (!rowsTable.edit(value)) { tableKept = value; setTable(value); } };
   return secondTable ? <SecondTable /> : null;
 }
 function SecondTable() {
-  const [table, setTable] = useState(secondKept);
-  useSavedViewTableState('cells', { value: table, ready: true, apply: value => { secondKept = value; setTable(value); } });
+  const [table] = useState(secondKept);
+  useSavedViewTableState('cells', { personal: table, personalReady: true });
   return null;
 }
 let slotStore: NonNullable<ContextType<typeof AppContext>>['internal']['savedViewSlots'];
@@ -134,7 +135,7 @@ beforeEach(() => {
   panelsWait = false;
   secondKept = {};
   outlet = true;
-  tableOpened.mockClear();
+  shownTable = {};
 });
 /** The open versions the window keeps for a reload. The storage of a test lists its keys only by their place. */
 const keptVersions = () => Array.from({ length: sessionStorage.length }, (_, at) => sessionStorage.key(at)!)
@@ -608,10 +609,10 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
   it('table values that still wait in one tab never reach the table of a new one', async () => {
     tableReady = false;
     await mount();
-    expect(tableOpened).not.toHaveBeenCalled();
+    expect(shownTable).toEqual(GROUPED);
     tableReady = true;
     await open('b', at('1'));
-    expect(tableOpened).not.toHaveBeenCalled();
+    expect(shownTable).toEqual({});
   });
 
   it('a tab that shows another menu in between keeps the view too', async () => {
@@ -1732,7 +1733,7 @@ describe.each(['plain', 'entry'])('two tabs of the menu «%s»', menuId => {
       });
 
       it.each([
-        ['the person\'s own setting in another tab', false, 'saved', { rows: { groups: { basis: 'b', items: [{ id: 'u:4', label: 'Other', members: ['m'] }] } } }, '9'],
+        ['the person\'s own setting in another tab', false, 'saved', { rows: MINE }, '9'],
         ['a colleague\'s groups in the same order', true, 'conflict', { rows: THEIR_GROUPS }, '8'],
       ] as const)('groups Y saved, X set in another tab, answer after tab return (%s)', async (_name, colleague, result, tables, q) => {
         const OTHER: TableViewState = { groups: { basis: 'b', items: [{ id: 'u:4', label: 'Other', members: ['m'] }] } };

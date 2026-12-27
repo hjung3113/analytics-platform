@@ -71,8 +71,9 @@ function Page() {
       else open();
     },
   });
-  useSavedViewTableState('rows', { value: table, ready: true, apply: value => { tableKept = value; setTable(value); } });
-  shown = { panels, make, regroup: value => { tableKept = value; setTable(value); } };
+  const rowsTable = useSavedViewTableState('rows', { personal: table, personalReady: true });
+  tableKept = rowsTable.shown;
+  shown = { panels, make, regroup: value => { if (!rowsTable.edit(value)) { tableKept = value; setTable(value); } } };
   return null;
 }
 function Frame() {

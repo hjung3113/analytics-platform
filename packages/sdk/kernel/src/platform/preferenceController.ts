@@ -34,6 +34,8 @@ export type PreferenceController = {
   /** Table keys (`columns:h1_<sha256>`) are derived asynchronously; `null` if hashing fails. */
   readonly tableKey: (rawKey: string) => Promise<string | null>;
   readonly setTable: (rawKey: string, value: JsonValue) => void;
+  /** Ordered edit of one table key; waits for the first read before applying so unread fields (such as stored column groups) are preserved. */
+  readonly updateTable?: (rawKey: string, apply: (current: JsonValue | undefined) => JsonValue) => void;
   readonly start: () => void;
   readonly stop: () => void;
   /** Retry the failed step (read, import or write). */
@@ -123,13 +125,14 @@ type SendResult = { status: 'ok'; snapshot: PreferencesSnapshot; stamp: number }
  * At most ONE controller of an adapter + account runs at a time (the host mounts one provider per adapter, and React stops the old controller before it starts
  * the next); two side by side are not supported. `drain` lets the running one apply the relative edits that waited for a save another generation sent.
  */
-type Lane = { seq: number; clock: number; applied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, { value: JsonValue; seq: number }>; queued: PreferenceUpdate[]; poke: (() => void) | null; drain: (() => void) | null };
+type RawTableEntry = { value: JsonValue; seq: number } | { apply: PreferenceUpdate['apply']; seq: number };
+type Lane = { seq: number; clock: number; applied: Map<string, number>; setApplied: Map<string, number>; parked: Batch; flying: Batch; active: ((batch: Batch) => void) | null; receive: ((values: Record<string, JsonValue>, stamp: number) => void) | null; reverted: ((given: Given) => void) | null; chain: Promise<unknown>; writes: number; rawTable: Map<string, RawTableEntry>; queued: PreferenceUpdate[]; poke: (() => void) | null; drain: (() => void) | null };
 const lanes = new WeakMap<PlatformAdapter, Map<string, Lane>>();
 function laneOf(adapter: PlatformAdapter, userId: string): Lane {
   let byUser = lanes.get(adapter);
   if (!byUser) { byUser = new Map(); lanes.set(adapter, byUser); }
   let lane = byUser.get(userId);
-  if (!lane) { lane = { seq: 0, clock: 0, applied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
+  if (!lane) { lane = { seq: 0, clock: 0, applied: new Map(), setApplied: new Map(), parked: new Map(), flying: new Map(), active: null, receive: null, reverted: null, chain: Promise.resolve(), writes: 0, rawTable: new Map(), queued: [], poke: null, drain: null }; byUser.set(userId, lane); }
   return lane;
 }
 const newer = (existing: Intent | undefined, incoming: Intent) => existing === undefined || existing.seq < incoming.seq;
@@ -424,7 +427,16 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
         const key = await ensureHash(rawKey);
         if (key === null || lane.rawTable.get(rawKey) !== entry) return;
         lane.rawTable.delete(rawKey);
-        write(key, { remove: false, value: entry.value, seq: entry.seq });
+        if ('apply' in entry) {
+          if ((lane.setApplied.get(key) ?? 0) > entry.seq) return;
+          updateKey(key, entry.apply);
+        } else {
+          if ((lane.applied.get(key) ?? 0) <= entry.seq) {
+            dropEdits(key);
+            lane.setApplied.set(key, entry.seq);
+          }
+          write(key, { remove: false, value: entry.value, seq: entry.seq });
+        }
       });
     }
   };
@@ -512,6 +524,11 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
     emit();
     poke();
   };
+  const updateKey = (key: string, apply: PreferenceUpdate['apply']) => {
+    takeHeld(key);
+    lane.queued.push({ key, apply });
+    notifyQueued();
+  };
 
   // The item tells the very value it handed over, so the same key changed elsewhere is not taken for it.
   const isTold = (key: string, value: JsonValue | undefined) => {
@@ -580,13 +597,9 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       held.set(key, { apply, timer });
       emit();
     },
-    update(key, apply) {
-      takeHeld(key);
-      lane.queued.push({ key, apply });
-      notifyQueued();
-    },
-    set: (key, value, options) => { dropEdits(key); write(key, { remove: false, value, seq: ++lane.seq, ...(options?.revertOnFailure && { revert: true }) }); },
-    remove: key => { dropEdits(key); write(key, { remove: true, seq: ++lane.seq }); },
+    update: updateKey,
+    set: (key, value, options) => { const seq = ++lane.seq; dropEdits(key); lane.setApplied.set(key, seq); write(key, { remove: false, value, seq, ...(options?.revertOnFailure && { revert: true }) }); },
+    remove: key => { const seq = ++lane.seq; dropEdits(key); lane.setApplied.set(key, seq); write(key, { remove: true, seq }); },
     tableKey: ensureHash,
     setTable(rawKey, value) {
       const seq = ++lane.seq;
@@ -601,7 +614,34 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
           return;
         }
         if (kept && kept.seq <= seq) lane.rawTable.delete(rawKey);
+        if ((lane.applied.get(key) ?? 0) <= seq) {
+          dropEdits(key);
+          lane.setApplied.set(key, seq);
+        }
         write(key, { remove: false, value, seq });
+      });
+    },
+    updateTable(rawKey, apply) {
+      const seq = ++lane.seq;
+      tableChain = tableChain.then(async () => {
+        const key = await ensureHash(rawKey);
+        const kept = lane.rawTable.get(rawKey);
+        if (key === null) {
+          if (!kept) lane.rawTable.set(rawKey, { apply, seq });
+          else if (kept.seq < seq) {
+            lane.rawTable.set(
+              rawKey,
+              'apply' in kept
+                ? { apply: current => apply(kept.apply(current)), seq }
+                : { value: apply(kept.value), seq },
+            );
+          }
+          if (!released) setHealth(status, 'write');
+          return;
+        }
+        if (kept && kept.seq <= seq) lane.rawTable.delete(rawKey);
+        if ((lane.setApplied.get(key) ?? 0) > seq) return;
+        updateKey(key, apply);
       });
     },
     start() {

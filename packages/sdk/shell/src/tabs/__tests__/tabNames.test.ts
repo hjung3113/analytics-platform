@@ -55,6 +55,20 @@ describe('the name of a tab', () => {
     expect(cards([tab('1', ['time', PUMP1]), tab('2', ['time', PUMP1.replace('PM', 'TR')])])).toEqual(['메뉴 time PM › Pump › 1호', '메뉴 time TR › Pump › 1호']);
   });
 
+  it('calls a tab of three screens and more by its first one and the number of the others, and names all of them in full', () => {
+    const others = (sheets: Sheet[], lang: 'ko' | 'en' = 'ko') => [...tabNames(registry, sheets, new Map(), { lang, tx: text => text[lang], unknown: '', canOpen: () => true }).values()]
+      .map(({ parts, others: more, copy, title }) => [parts.map(part => [part.title, part.place, part.period].filter(Boolean).join(' ')), more, copy, title]);
+    const three = tab('1', ['time', PUMP1], ['plain'], ['plain', '', LONGER]);
+    expect(others([three])).toEqual([[['메뉴 time 1호'], '외 2개', null, '메뉴 time 외 2개']]);
+    expect(others([three], 'en')[0][1]).toBe('+2');
+    expect(fulls([three])).toEqual([`메뉴 time · PM › Pump › 1호 · ${W} | 메뉴 plain · ${W} | 메뉴 plain · 2026-09-19 → 2026-09-27 (9일)`]);
+    expect(others([tab('1', ['time', PUMP1], ['plain'])])).toEqual([[['메뉴 time 1호', '메뉴 plain'], null, null, '메뉴 time | 메뉴 plain']]);
+    // What the card leaves out tells no two cards apart: they get a number.
+    expect(others([three, tab('2', ['time', PUMP1], ['time'], ['plain'])]).map(([, , copy]) => copy)).toEqual([null, '(2)']);
+    // The first screen's own period does.
+    expect(others([three, tab('2', ['time', PUMP1, LONGER], ['plain'], ['plain'])]).map(([first, , copy]) => [first, copy])).toEqual([[['메뉴 time 1호 09-19 → 09-25'], null], [['메뉴 time 1호 09-19 → 09-27'], null]]);
+  });
+
   it('is not told apart on its card from a closed tab, which only a list shows', () => {
     const closed = [tab('2', ['time', VENT1]), tab('3', ['time', PUMP1, LONGER])];
     expect(cards([tab('1', ['time', PUMP1])], { closed })).toEqual(['메뉴 time 1호']);

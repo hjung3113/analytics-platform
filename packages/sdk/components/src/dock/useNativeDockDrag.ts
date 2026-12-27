@@ -24,11 +24,14 @@ export function useNativeDockDrag({
   const preview = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const [tabDrag, setTabDrag] = useState(false);
+  const dragging = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const { start, cancel } = usePointerDrag<NonNullable<ReturnType<typeof locate>>, never>();
   const unshieldNative = useRef<(() => void) | undefined>(undefined);
   const stop = useCallback(() => {
     unshieldNative.current?.();
     unshieldNative.current = undefined;
+    clearTimeout(dragging.current);
+    containerRef.current?.removeAttribute('data-dock-dragging');
     drag.current = null;
     if (preview.current) preview.current.hidden = true;
     setTabDrag(false);
@@ -60,6 +63,9 @@ export function useNativeDockDrag({
     const panels = whole ? group.panels : [panelId];
     if (panels.includes(floating?.peekId ?? '')) return false;
     drag.current = { origin, frame, panels, whole };
+    // A browser gives a drag up when the page changes under the pointer while it starts.
+    clearTimeout(dragging.current);
+    dragging.current = setTimeout(() => { containerRef.current?.setAttribute('data-dock-dragging', ''); }, 0);
     if (!whole && rows?.dropBelowLabel) setTabDrag(true);
     return true;
   };

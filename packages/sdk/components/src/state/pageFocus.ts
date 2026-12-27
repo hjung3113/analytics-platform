@@ -34,8 +34,10 @@ export function detailFocusFallback(
   if (available(opener)) return opener;
   const main = document.getElementById('platform-main');
   if (place === 'side') {
-    // The shell draws one side screen at a time.
-    const card = document.querySelector<HTMLElement>('[data-side-screen][tabindex]');
+    // Kernel ends the pane id of a side screen with the id of its card, and leaves it out for the one called `side`.
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-side-screen][tabindex]'));
+    const card = cards.find(({ dataset }) => dataset.sideScreen && paneId?.endsWith(`:${dataset.sideScreen}`))
+      ?? cards.find(({ dataset }) => dataset.sideScreen === 'side') ?? cards[0] ?? null;
     if (available(card)) return card;
   }
   if (paneId === null || place === 'side') return available(main) ? main : null;
