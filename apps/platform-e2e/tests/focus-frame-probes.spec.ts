@@ -52,10 +52,12 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
     const connected = await page.evaluate(async () => {
       const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]:not([hidden])');
       const firstTab = document.querySelector('[aria-label="상세 패널"] [role="tab"]');
-      const node = panel?.firstElementChild as HTMLElement | null;
+      // A `display: contents` wrapper cannot take focus: use the first child that is drawn.
+      const node = [...(panel?.querySelectorAll<HTMLElement>('*') ?? [])].find(element => element.getClientRects().length > 0);
       if (!node || !firstTab) throw new Error('missing tabpanel child or first tab');
       node.tabIndex = -1;
       node.focus();
+      if (document.activeElement !== node) throw new Error('the tab content did not take focus');
       firstTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       await Promise.resolve();
       return node.isConnected;
@@ -71,10 +73,12 @@ test.describe('포커스 프레임 브라우저 계약 (#4819, 06 §26)', () => 
     const connected = await page.evaluate(async () => {
       const panel = document.querySelector('[aria-label="상세 패널"] [role="tabpanel"]:not([hidden])');
       const firstTab = document.querySelector('[aria-label="상세 패널"] [role="tab"]');
-      const node = panel?.firstElementChild as HTMLElement | null;
+      // A `display: contents` wrapper cannot take focus: use the first child that is drawn.
+      const node = [...(panel?.querySelectorAll<HTMLElement>('*') ?? [])].find(element => element.getClientRects().length > 0);
       if (!node || !firstTab) throw new Error('missing tabpanel child or first tab');
       node.tabIndex = -1;
       node.focus();
+      if (document.activeElement !== node) throw new Error('the tab content did not take focus');
       node.blur();
       firstTab.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
       await Promise.resolve();
