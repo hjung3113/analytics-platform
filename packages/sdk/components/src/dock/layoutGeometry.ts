@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { DockPanel } from './dockTypes';
 import { splitLimits } from './engine/draw';
 import { sumWeights } from './engine/shares';
-import { panelOrder, type FreeGroup, type FreeNode, type Layout } from './engine/tree';
+import type { FreeGroup, FreeNode, Layout } from './engine/tree';
 import { engineGroupLimits } from './engineModel';
 import type { DockFloatingPanel } from './schema';
 
@@ -17,7 +17,6 @@ export type DrawnSeparator = { box: Box<string>; path: number[]; index: number }
 export type DrawnBranch = {
   key: string;
   box: Box<string>;
-  line?: string;
   lengths: Record<string, string>;
   children: DrawnNode[];
   separators: DrawnSeparator[];
@@ -31,7 +30,6 @@ type Split = {
   key: string;
   path: number[];
   axis: Axis;
-  line?: string;
   children: NodeGeometry[];
   weights: number[];
   minimums: number[];
@@ -46,7 +44,6 @@ export function dockGeometry(layout: Layout, panels: ReadonlyMap<string, DockPan
     if (node.type === 'group') return { group: node, key: JSON.stringify([key, node.panels]) };
     return {
       key, path, axis: node.dir === 'row' ? 'width' : 'height',
-      line: node.dir === 'row' ? JSON.stringify([key, panelOrder(node).sort()]) : undefined,
       children: node.children.map((child, index) => compile(child, [...path, index], `${key}/${node.dir}/${index}`)),
       weights: node.sizes,
       minimums: splitLimits(node, constraints).map(limit => Math.ceil(limit.minimum)),
@@ -183,17 +180,9 @@ function project<T>(rows: RowGeometry[], whole: Box<T>, ops: Lengths<T>, handler
 
 export type DockScrollPosition = { left: number; top: number };
 
-export function sameLiveDockLine(before: string, after: string): boolean {
-  if (before === after) return true;
-  const [oldKey, oldPanels] = JSON.parse(before) as [string, string[]];
-  const [key, panels] = JSON.parse(after) as [string, string[]];
-  return oldKey === key && panels.some(id => oldPanels.includes(id));
-}
-
 export type MeasureDockOptions = {
   scrollbarHeight?: number;
   scrollbarWidth?: number;
-  scrollLeft?: ReadonlyMap<string, number>;
   lineScroll?: ReadonlyMap<string, DockScrollPosition>;
 };
 
@@ -207,12 +196,8 @@ export function measureDock(rows: RowGeometry[], { width, height }: Dimensions, 
     scroll: (split, box, minTotal) => {
       if (minTotal <= box.width) return null;
       const height = Math.max(0, box.height - scrollbarHeight);
-      const identity = split.line;
-      const positions = options?.lineScroll;
-      const position = identity !== undefined && positions
-        ? positions.get(identity) ?? [...positions].find(([old]) => sameLiveDockLine(old, identity))?.[1]
-        : undefined;
-      const left = position?.left ?? options?.scrollLeft?.get(split.key) ?? 0;
+      const position = options?.lineScroll?.get(split.key);
+      const left = position?.left ?? 0;
       const top = position?.top ?? 0;
       const overflow = scrollbarWidth > 0 || top > 0 ? contentExtent(split, 'height', height) - height : 0;
       const width = overflow > 0.5 ? Math.max(0, box.width - scrollbarWidth) : box.width;
@@ -265,7 +250,7 @@ export function drawDock(
     },
     open: (split, box) => {
       const parent = container;
-      const branch: DrawnBranch = { key: split.key, line: split.line, box, lengths: {}, children: [], separators: [] };
+      const branch: DrawnBranch = { key: split.key, box, lengths: {}, children: [], separators: [] };
       (parent?.children ?? roots).push(branch);
       container = branch;
       return { box: whole, close: () => { container = parent; } };

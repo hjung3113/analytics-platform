@@ -231,8 +231,10 @@ export function useDockMove(options: Options) {
     const initial = live.current;
     const root = initial.root.current;
     if (!initial.project || !root || !canStartPointerPress(event, root)) return false;
-    const id = movableDockTab(event.target, root)?.dataset.tabPanelId;
-    if (!id) return false;
+    const pressedTab = movableDockTab(event.target, root);
+    const id = pressedTab?.dataset.tabPanelId;
+    if (!pressedTab || !id) return false;
+    const tabBefore = boxOf(pressedTab);
     beforeMeasure?.(event);
     const setup = live.current;
     if (!setup.project || setup.root.current !== root) return false;
@@ -252,6 +254,7 @@ export function useDockMove(options: Options) {
     let liftedPanel: boolean;
     let pickupBox: MoveBox;
     let regrab: Map<HTMLElement, PaintBox> | undefined;
+    let lineScroll: Map<Element, { left: number; top: number }> | undefined;
     let sourceOffset = STILL;
     const down = pointerPoint(event);
     let animated = false;
@@ -530,8 +533,12 @@ export function useDockMove(options: Options) {
         liftedPanel = source.tabs.length === 1;
         const frame = regrab?.get(source.frame);
         if (liftedPanel && frame) sourceOffset = offsetFrom(frame, source.box);
+        const currentTab = visibleTab ?? boxOf(tab);
         pickupBox = liftedPanel ? { ...source.box, ...add(source.box, sourceOffset) }
-          : visibleTab ?? boxOf(tab);
+          : down.x >= tabBefore.x && down.x <= tabBefore.x + tabBefore.width && Math.abs(currentTab.x - tabBefore.x) > 1
+            ? { ...currentTab, x: tabBefore.x }
+            : currentTab;
+        lineScroll = new Map(ownedDockElements(root, '[data-dock-scrolls]').map(line => [line, { left: line.scrollLeft, top: line.scrollTop }]));
         const ruler = decoration(root, 'data-dock-landing');
         ruler.setAttribute('data-dock-caption-ruler', '');
         const labels = DOCK_MOVE_POSITIONS.map(side => {
@@ -551,8 +558,13 @@ export function useDockMove(options: Options) {
         const changed = () => cancel();
         const scrolled = (event: Event) => {
           // Revealing a focused tab can scroll its own strip without moving the dock.
-          // Scrolling a dock line moves its groups, so end the drag.
-          if (!(event.target instanceof Element) || !root.contains(event.target) || (event.target.hasAttribute('data-dock-scrolls') && event.target.closest('[data-dock-layout]') === root)) changed();
+          // Scrolling a dock line moves its groups, so end the drag — ignore a delayed clamp event already sampled at start.
+          const target = event.target;
+          if (!(target instanceof Element) || !root.contains(target)) { changed(); return; }
+          if (!target.hasAttribute('data-dock-scrolls') || target.closest('[data-dock-layout]') !== root) return;
+          const sampled = lineScroll?.get(target);
+          if (sampled && target.scrollLeft === sampled.left && target.scrollTop === sampled.top) return;
+          changed();
         };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           if (clearHeld.current !== clear) return;

@@ -9,7 +9,7 @@ test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
 
-async function openNarrowSideModuleStep(page: Page) {
+async function openNarrowSideModuleStep(page: Page, options?: { fit?: boolean }) {
   await page.setViewportSize({ width: 1440, height: 900 });
   await signInAs(page, 'engineer');
   await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25`);
@@ -18,6 +18,10 @@ async function openNarrowSideModuleStep(page: Page) {
 
   const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
   await expect(openBeside).toBeVisible();
+  if (options?.fit) {
+    await page.getByRole('button', { name: '배치', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '화면 맞춤' }).click();
+  }
   await openBeside.click();
   await page.getByRole('menuitem', { name: /HW Time/ }).click();
 
@@ -123,32 +127,109 @@ test.describe('HW Time narrow row horizontal scroll (#4753)', () => {
     expect(await scroller.evaluate(el => el.scrollLeft)).toBe(0);
   });
 
-  test('selects the smaller tab on release without moving the line under the pointer (#4753)', async ({ page }) => {
-    const { sideWorkspace } = await openNarrowSideModuleStep(page);
-    const line = sideWorkspace.locator('[data-dock-split][data-dock-scrolls]').first();
+  test('selects the smaller tab on press, survives the line clamp into a drag with aligned ghost and preview, and drops where previewed (#4753)', async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'engineer');
+    await page.goto(`${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trendRange=09-24/09-25`);
+    await page.addStyleTag({ content: '::-webkit-scrollbar { width: 12px; height: 12px; }' });
+
+    const openBeside = page.getByRole('button', { name: '옆에 열기', exact: true }).first();
+    await expect(openBeside).toBeVisible();
+    await page.getByRole('button', { name: '배치', exact: true }).click();
+    await page.getByRole('menuitemradio', { name: '화면 맞춤' }).click();
+    const mainWorkspace = page.locator('#platform-main').getByRole('region', { name: 'HW Time 분석 영역', exact: true });
+    await expect(mainWorkspace).toHaveAttribute('data-dock-pointer-move', '');
+
+    // Move «현재 단계» (wider minimum) into the rightmost group alongside «설비 목록» (smaller minimum) while wide.
+    const currentWide = mainWorkspace.getByRole('tab', { name: '현재 단계', exact: true });
+    const equipmentWide = mainWorkspace.getByRole('tab', { name: '설비 목록', exact: true });
+    const cBox = (await currentWide.boundingBox())!;
+    const eBox = (await equipmentWide.boundingBox())!;
+    await page.mouse.move(cBox.x + cBox.width / 2, cBox.y + cBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(eBox.x + eBox.width / 2, eBox.y + eBox.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect(mainWorkspace).not.toHaveAttribute('data-dock-gesturing', /.+/);
+
+    // Narrow the dock host to 306px while keeping Fit pointer-move active (above compactBelow on the workspace root).
+    await page.locator('#platform-main [data-workspace-dock]').evaluate((el: HTMLElement) => { el.style.width = '306px'; });
+    await expect.poll(async () => (await mainWorkspace.boundingBox())?.width ?? 0).toBeLessThanOrEqual(310);
+
+    const line = mainWorkspace.locator('[data-dock-split][data-dock-scrolls]').first();
+    await expect(line).toBeVisible();
     const current = line.getByRole('tab', { name: '현재 단계', exact: true });
-    const previous = line.getByRole('tab', { name: '앞 단계', exact: true });
-    await current.click();
+    const smaller = line.getByRole('tab', { name: '설비 목록', exact: true });
     await expect(current).toHaveAttribute('aria-selected', 'true');
-    const end = await line.evaluate(el => {
+    const startScroll = await line.evaluate(el => {
       el.scrollLeft = el.scrollWidth;
       return el.scrollLeft;
     });
-    expect(end).toBeGreaterThan(0);
-    await expect(previous).toBeVisible();
-    const tab = (await previous.boundingBox())!;
+    expect(startScroll).toBeGreaterThan(100);
+    await expect(smaller).toBeVisible();
+    const tabBefore = (await smaller.boundingBox())!;
+    const stripBox = (await smaller.locator('xpath=ancestor::*[@role="tablist"][1]').boundingBox())!;
     const view = (await line.boundingBox())!;
-    const x = (Math.max(tab.x, view.x) + Math.min(tab.x + tab.width, view.x + view.width)) / 2;
-    const y = tab.y + tab.height / 2;
-    const underPointer = () => previous.evaluate((el, point) => el.contains(document.elementFromPoint(point.x, point.y)), { x, y });
-    expect(await underPointer()).toBe(true);
-    await page.mouse.move(x, y);
+    const leftEdge = Math.max(tabBefore.x, stripBox.x, view.x);
+    const rightEdge = Math.min(tabBefore.x + tabBefore.width, stripBox.x + stripBox.width, view.x + view.width);
+    const pressX = (leftEdge + rightEdge) / 2;
+    const pressY = tabBefore.y + tabBefore.height / 2;
+    const hit = await smaller.evaluate((el, p) => {
+      const target = document.elementFromPoint(p.x, p.y);
+      return { ok: el.contains(target), tag: target?.tagName, cls: target?.className };
+    }, { x: pressX, y: pressY });
+    expect(hit).toMatchObject({ ok: true });
+
+    // Press the smaller tab at the right end: it selects at once and the line clamps (~140px).
+    await page.mouse.move(pressX, pressY);
     await page.mouse.down();
-    expect(await current.getAttribute('aria-selected')).toBe('true');
-    expect(await line.evaluate(el => el.scrollLeft)).toBe(end);
-    expect(await underPointer()).toBe(true);
+    await expect(smaller).toHaveAttribute('aria-selected', 'true');
+    const scrollAfterDown = await line.evaluate(el => el.scrollLeft);
+    const clampDelta = startScroll - scrollAfterDown;
+    expect(clampDelta).toBeGreaterThanOrEqual(80);
+
+    // Keep holding and drag into the visible center of the neighbor group (past the dock's outer edge band).
+    const neighborGroup = line.locator('[data-dock-group]:not([hidden])').nth(-2);
+    const neighborGroupBox = (await neighborGroup.boundingBox())!;
+    const visibleLeft = Math.max(neighborGroupBox.x + 28, view.x + 36);
+    const visibleRight = Math.min(neighborGroupBox.x + neighborGroupBox.width - 28, view.x + view.width - 36);
+    const dropX = (visibleLeft + visibleRight) / 2;
+    const dropY = neighborGroupBox.y + neighborGroupBox.height / 2;
+    await page.mouse.move(dropX, dropY, { steps: 14 });
+
+    // Wait a couple of frames so any delayed clamp scroll event has fired and the preview is painted.
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+    const ghost = mainWorkspace.locator('[data-dock-lifted-tab]');
+    const landing = mainWorkspace.locator('[data-dock-landing]');
+    await expect(mainWorkspace).toHaveAttribute('data-dock-gesturing', 'held');
+    await expect(ghost).toBeVisible();
+    await expect(landing).toBeVisible();
+
+    const ghostBox = (await ghost.boundingBox())!;
+    const landingBox = (await landing.boundingBox())!;
+    // Ghost tracks under the pointer despite the line clamp on pointerdown.
+    expect(ghostBox.x).toBeLessThanOrEqual(dropX + 2);
+    expect(ghostBox.x + ghostBox.width).toBeGreaterThanOrEqual(dropX - 2);
+    expect(ghostBox.y).toBeLessThanOrEqual(dropY + 2);
+    expect(ghostBox.y + ghostBox.height).toBeGreaterThanOrEqual(dropY - 2);
+
+    // Release and confirm the tab landed in the previewed group.
     await page.mouse.up();
-    await expect(previous).toHaveAttribute('aria-selected', 'true');
+    await expect(mainWorkspace).not.toHaveAttribute('data-dock-gesturing', /.+/);
+    const settledGroup = smaller.locator('xpath=ancestor::*[@data-dock-group][1]');
+    await expect(settledGroup.getByRole('tab', { name: '구간 분포', exact: true })).toBeVisible();
+    await expect(smaller).toHaveAttribute('aria-selected', 'true');
+    const scrollAfterDrop = await line.evaluate(el => el.scrollLeft);
+    const settledBox = (await settledGroup.boundingBox())!;
+    // Accounting for the post-drop reveal scroll, the settled group sits where the preview was.
+    const revealDelta = scrollAfterDown - scrollAfterDrop;
+    expect(Math.abs(landingBox.y - neighborGroupBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(landingBox.height - neighborGroupBox.height)).toBeLessThanOrEqual(2);
+    expect(Math.abs(settledBox.x - (landingBox.x + revealDelta))).toBeLessThanOrEqual(2);
+    expect(Math.abs(settledBox.y - landingBox.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(settledBox.width - landingBox.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(settledBox.height - landingBox.height)).toBeLessThanOrEqual(2);
   });
 
   test('shows a real scrollbar only when overflowing, drags to the last panel, aligns height without jitter, and reaches by wheel and keyboard (#4753)', async ({ page }, testInfo) => {

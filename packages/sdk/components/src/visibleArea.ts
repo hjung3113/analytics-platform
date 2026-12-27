@@ -1,6 +1,5 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { motionScroll } from '@ap/ui';
-import { hasPressedPointer } from './workspace/pointerOwner';
 
 /** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
 export function isScrollable(element: Element): boolean {
@@ -224,7 +223,6 @@ export function revealFocused(element: HTMLElement, options?: {
   const pageContainer = page ? scrollContainerOf(page) : null;
   const chrome = stickyChromeOf(page).some(row => row.contains(element)) ? 0 : stickyChromeHeight(page);
   for (let container = scrollContainerOf(element); ; container = scrollContainerOf(container)) {
-    if (container?.hasAttribute('data-dock-scrolls') && hasPressedPointer(container.closest('[data-dock-layout]'))) continue;
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
     const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
@@ -235,35 +233,26 @@ export function revealFocused(element: HTMLElement, options?: {
     if (!container) break;
   }
   revealHorizontally(element, getRect);
-  revealDockGroup(element);
 }
 
 /**
  * Reveals the dock group containing `element` inside its horizontally scrolling split (`[data-dock-scrolls]`), if any.
  * Shows the whole group when it fits in the view, or its left edge when wider than the view.
- * A programmatic recovery never moves a line whose group is already in view.
  */
-export function revealDockGroup(element: HTMLElement, options?: { recovery?: boolean }): void {
+export function revealDockGroup(element: HTMLElement): void {
   const group = element.closest<HTMLElement>('[data-dock-group]');
   const scroller = group?.closest<HTMLElement>('[data-dock-scrolls]');
   const root = element.closest<HTMLElement>('[data-dock-layout]');
   if (!group || !scroller || scroller.closest('[data-dock-layout]') !== root
-    || hasPressedPointer(root) || scroller.scrollWidth <= scroller.clientWidth) return;
+    || scroller.scrollWidth <= scroller.clientWidth) return;
   const viewLeft = scroller.getBoundingClientRect().left + scroller.clientLeft;
   const viewWidth = scroller.clientWidth;
   const viewRight = viewLeft + viewWidth;
   const rect = group.getBoundingClientRect();
   if (rect.width === 0 && rect.height === 0) return;
   const fits = rect.width <= viewWidth;
-  const inView = fits
-    ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1
-    : Math.abs(rect.left - viewLeft) <= 1;
-  if (inView) return;
-  if (options?.recovery && rect.right > viewLeft + 1 && rect.left < viewRight - 1) return;
-  let delta = 0;
-  if (!fits) delta = rect.left - viewLeft;
-  else if (rect.left < viewLeft) delta = rect.left - viewLeft;
-  else if (rect.right > viewRight) delta = rect.right - viewRight;
+  if (fits ? rect.left >= viewLeft - 1 && rect.right <= viewRight + 1 : Math.abs(rect.left - viewLeft) <= 1) return;
+  const delta = !fits || rect.left < viewLeft ? rect.left - viewLeft : rect.right - viewRight;
   if (delta !== 0) motionScroll(scroller, () => { scroller.scrollLeft += delta; });
 }
 

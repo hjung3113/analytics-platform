@@ -297,4 +297,26 @@ describe('fit workspace pointer move', () => {
     expect(root.querySelector(selector)).toBeNull();
     unmount();
   });
+
+  it('ignores a delayed scroll event whose line offset matches the position sampled at drag start, and cancels once it moves (#4753)', () => {
+    const line = document.createElement('div');
+    line.setAttribute('data-dock-scrolls', '');
+    line.scrollLeft = 94;
+    const { move, onDrop, unmount } = setup();
+    root.querySelector('[data-panel-workspace-renderer]')!.append(line);
+    move();
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // Delayed clamp scroll event arriving after drag start at the already-sampled offset keeps the drag alive.
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    expect(root.querySelector(selector)).not.toBeNull();
+
+    // A real scroll movement during the drag still cancels it.
+    line.scrollLeft = 60;
+    act(() => { line.dispatchEvent(new Event('scroll')); });
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(root.querySelector(selector)).toBeNull();
+    unmount();
+  });
 });

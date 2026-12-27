@@ -5,7 +5,7 @@ import { isRecoveryFocus, programmaticFocus } from './programmaticFocus';
 export function focusRevealing(element: HTMLElement, layout: HTMLElement | null | undefined, rowMode: boolean, placement?: RowPlacement): void {
   element.focus({ preventScroll: true });
   if (rowMode && layout) revealInScrollContainer(element, layout, placement);
-  revealDockGroup(element, { recovery: isRecoveryFocus() });
+  revealDockGroup(element);
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
@@ -135,11 +135,8 @@ export function focusRevealedTab(root: HTMLElement, panelId: string) {
   }, tab => {
     tab.focus({ preventScroll: true });
     const row = tab.closest<HTMLElement>('.dv-groupview');
-    if (row && root.isConnected) {
-      revealDockGroup(row);
-      if (root.dataset.workspaceMode === 'stack') {
-        disposeMotion = alignUnderChrome(row, root, () => root.isConnected && root.dataset.workspaceMode === 'stack');
-      }
+    if (row && root.isConnected && root.dataset.workspaceMode === 'stack') {
+      disposeMotion = alignUnderChrome(row, root, () => root.isConnected && root.dataset.workspaceMode === 'stack');
     }
   }, () => root.isConnected, stop);
   return {
