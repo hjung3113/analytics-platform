@@ -93,6 +93,7 @@ type Event =
   | 'closeMade'
   | 'pick'
   | 'myMenuArrival'
+  | 'myMenuArrivalNoX'
   | 'myMenuArrivalScopeFail'
   | 'myMenuArrivalDeletedX'
   | 'pickEnd'
@@ -127,6 +128,7 @@ const EVENTS: readonly Event[] = [
   'pick',
   'myMenuArrival',
   'myMenuArrival',
+  'myMenuArrivalNoX',
   'myMenuArrivalScopeFail',
   'myMenuArrivalScopeFail',
   'myMenuArrivalDeletedX',
@@ -149,6 +151,7 @@ const EVENTS: readonly Event[] = [
   'questionStay',
   'questionStay',
   'scopeEnd',
+  'scopeEnd',
   'scopeFail',
   'listEnd',
   'listEnd',
@@ -158,12 +161,14 @@ const EVENTS: readonly Event[] = [
   'pageMount',
 ];
 
+const LOADING_KO = '뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.';
+
 beforeEach(() => { window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
 
 describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
-  it('holds all three oracles across 120 seeded sequences with My Menu arrivals, questions, round trips, C8 orders, and recovery', async () => {
-    const SEEDS = 120;
+  it('holds all oracles across 150 seeded sequences with My Menu arrivals (with and without X), questions, round trips, C8 orders, and recovery', async () => {
+    const SEEDS = 150;
     const STEPS = 14;
     let sequencesWithRefusal = 0;
     let sequencesWithSave = 0;
@@ -175,6 +180,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
     let sequencesWithRoundTrip = 0;
     let sequencesWithC8Order = 0;
     let sequencesWithMyMenuArrival = 0;
+    let sequencesWithNoXArrival = 0;
     let sequencesWithSecondPick = 0;
     let sequencesWithQuestionOpen = 0;
     let sequencesWithQuestionLeave = 0;
@@ -217,6 +223,8 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       let activeArrivalPick: object | null = null;
       let pickChoseOwner: object | null = null;
       let arrivalPickActive = false;
+      let arrivalQuestionOpen = false;
+      let slotHasPanels = false;
       const savedFilterOf = (id: 'saved' | 'other') => (id === 'other' ? 'other' : null);
       const currentUrlFilter = () => new URLSearchParams(window.location.search).get('filter');
       const markArrival = () => {
@@ -226,6 +234,8 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         onOpenAfterClose = false;
         listSucceededEpoch = -1;
         userHasW = false;
+        slotHasPanels = false;
+        if (scriptedSelected === null) scriptedClear = true;
       };
 
       store.list = async key => {
@@ -237,11 +247,12 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         return rows;
       };
       store.get = async id => {
+        const owner = id === 'other' ? activeArrivalPick : null;
         if (id === 'other' && pickGate) await pickGate.promise;
         const result = await origGet(id);
-        if (id === 'other' && activeArrivalPick !== null && !userHasW) {
+        if (owner !== null && owner === activeArrivalPick && !userHasW) {
           personChoseView = true;
-          pickChoseOwner = activeArrivalPick;
+          pickChoseOwner = owner;
         }
         return result;
       };
@@ -298,11 +309,14 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         }));
         if (state.revision !== revision || state.scopeId !== scopeId) {
           userHasW = false;
+          slotHasPanels = false;
           setState({ value: null, made: false, revision, scopeId, lifetime: {}, heldBy: null });
         }
+        slotHasPanels = state.heldBy !== null || state.made;
         makeUserPanels = () => {
           shownSinceArrival = true;
           userHasW = true;
+          slotHasPanels = true;
           scriptedClear = false;
           closedByUser = false;
           onOpenAfterClose = false;
@@ -313,6 +327,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           closedByUser = true;
           onOpenAfterClose = false;
           userHasW = false;
+          slotHasPanels = false;
           setState(now => ({ ...now, made: false, value: null, heldBy: null }));
           return true;
         };
@@ -370,18 +385,21 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           makeUserPanels = null;
           closeUserPanels = null;
           userHasW = false;
+          slotHasPanels = false;
           return null;
         }
         if (!mounted) {
           makeUserPanels = null;
           closeUserPanels = null;
           userHasW = false;
+          slotHasPanels = false;
           return <ScreenContentLoading />;
         }
         if (host.scope.status !== 'valid') {
           makeUserPanels = null;
           closeUserPanels = null;
           userHasW = false;
+          slotHasPanels = false;
           return null;
         }
         return <PanelBody />;
@@ -410,6 +428,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       let sawSave = false;
       let sawRoundTrip = false;
       let sawMyMenuArrival = false;
+      let sawNoXArrival = false;
       let sawSecondPick = false;
       let sawQuestionOpen = false;
       let sawQuestionLeave = false;
@@ -423,7 +442,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       let c8Stage = 0;
       let sawC8Order = false;
 
-      const doMyMenuArrival = async ({ holdList = false, differingAddress = false, failScope = false, deleteX = false, freshRegistry = false }: { holdList?: boolean; differingAddress?: boolean; failScope?: boolean; deleteX?: boolean; freshRegistry?: boolean } = {}) => {
+      const doMyMenuArrival = async ({ holdList = false, differingAddress = false, failScope = false, deleteX = false, clearX = false, freshRegistry = false }: { holdList?: boolean; differingAddress?: boolean; failScope?: boolean; deleteX?: boolean; clearX?: boolean; freshRegistry?: boolean } = {}) => {
         const curScope = host.global.scopeId ?? SCOPES[scopeIdx]!;
         act(() => { setDirty(false); });
         await flush();
@@ -434,7 +453,11 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           rendered = mountApp();
           await flush();
         }
-        if (deleteX && scriptedSelected === 'saved') {
+        if (clearX) {
+          window.sessionStorage.clear();
+          scriptedSelected = null;
+          scriptedClear = true;
+        } else if (deleteX && scriptedSelected === 'saved') {
           store.rows.delete('saved');
         }
         if (!pickGate) pickGate = gateOf();
@@ -453,6 +476,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         const myPick = {};
         activeArrivalPick = myPick;
         arrivalPickActive = true;
+        arrivalQuestionOpen = false;
         sawScopeFailPickEnd = false;
         markArrival();
         const address = differingAddress ? `/?scopeId=${curScope}&filter=away` : `/?scopeId=${curScope}`;
@@ -474,6 +498,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
                 givenUpExpectedX = null;
               } else if (outcome.reason === 'held') {
                 // Discard question is open; Oracle 4 continues watching via `leave !== null`.
+                arrivalQuestionOpen = true;
               } else if (outcome.reason === 'cancelled') {
                 if (arrivalPickBeforeX !== null) {
                   givenUpExpectedX = arrivalPickBeforeX;
@@ -496,6 +521,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           await flush();
         }
         sawMyMenuArrival = true;
+        if (clearX) sawNoXArrival = true;
         c8Stage = 0;
       };
 
@@ -512,6 +538,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         }
         activeArrivalPick = null;
         arrivalPickActive = false;
+        arrivalQuestionOpen = false;
       };
 
       const doScopeBack = async (awayInB: boolean) => {
@@ -720,6 +747,10 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           if (!leave && scopeGate === null && host.scope.status === 'valid') {
             await doMyMenuArrival({ holdList: rand() < 0.5, differingAddress: rand() < 0.5 });
           }
+        } else if (ev === 'myMenuArrivalNoX') {
+          if (!leave && scopeGate === null && host.scope.status === 'valid') {
+            await doMyMenuArrival({ holdList: rand() < 0.5, differingAddress: rand() < 0.5, clearX: true });
+          }
         } else if (ev === 'myMenuArrivalScopeFail') {
           if (!leave && scopeGate === null && host.scope.status === 'valid') {
             await doMyMenuArrival({ failScope: true });
@@ -735,14 +766,25 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
               expect(host.scope.status, `Deleted-X arrival scope seed=${seed} step=${step}`).toBe(failScope ? 'error' : 'valid');
             }, { interval: 1, timeout: 1000 });
             await flush();
-            expect(
-              views.readSaveBlocks(),
-              `Deleted-X arrival readSaveBlocks seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
-            ).toEqual([]);
-            expect(
-              views.startSave().refused,
-              `Deleted-X arrival startSave().refused seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
-            ).toBeNull();
+            if (failScope) {
+              expect(
+                views.readSaveBlocks(),
+                `Deleted-X arrival readSaveBlocks seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
+              ).toEqual([]);
+              expect(
+                views.startSave().refused,
+                `Deleted-X arrival startSave().refused seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
+              ).toBeNull();
+            } else {
+              expect(
+                views.readSaveBlocks().map(b => (typeof b === 'string' ? b : b.ko)),
+                `Deleted-X arrival readSaveBlocks seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
+              ).toEqual([LOADING_KO]);
+              expect(
+                views.startSave().refused,
+                `Deleted-X arrival startSave().refused seed=${seed} step=${step} failScope=${failScope} trace=[${trace.join(',')}]`,
+              ).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+            }
             sawDeletedXArrival = true;
           }
         } else if (ev === 'pickEnd') {
@@ -775,6 +817,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             personChoseView = true;
             activeArrivalPick = null;
             arrivalPickActive = false;
+            arrivalQuestionOpen = false;
             act(() => { setDirty(false); leave?.confirm(); });
             await flush();
             personChoseView = false;
@@ -788,6 +831,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             sawQuestionStay = true;
             activeArrivalPick = null;
             arrivalPickActive = false;
+            arrivalQuestionOpen = false;
             act(() => { setDirty(false); leave?.cancel(); });
             if (arrivalPickBeforeX !== null) {
               givenUpExpectedX = arrivalPickBeforeX;
@@ -842,8 +886,24 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         await flush();
 
         if (leave) sawQuestionOpen = true;
+        else arrivalQuestionOpen = false;
         if (c8Stage === 3 && listGate === null && !listOffline && views.status === 'ready') {
           c8Stage = 4;
+        }
+
+        // Oracle 5 (section 14/15): while the pick is asking on a valid or pending Scope and the slot is empty, saving is refused with the loading reason.
+        const pickAskingOnEmpty = (arrivalPickActive || arrivalQuestionOpen) && !slotHasPanels
+          && host.route?.menu.id === 'home'
+          && (host.scope.status === 'valid' || host.scope.status === 'validating' || host.global.scopeId === null);
+        if (pickAskingOnEmpty) {
+          expect(
+            views.readSaveBlocks().map(b => (typeof b === 'string' ? b : b.ko)),
+            `Oracle 5 (pick asking readSaveBlocks) seed=${seed} step=${step} trace=[${trace.join(',')}]`,
+          ).toEqual([LOADING_KO]);
+          expect(
+            views.startSave().refused,
+            `Oracle 5 (pick asking startSave().refused) seed=${seed} step=${step} trace=[${trace.join(',')}]`,
+          ).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
         }
 
         // Oracle 2: no refusal without a cause. The harness knows what it answered, so the controller's own status is not asked.
@@ -863,8 +923,8 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
         }
 
         const beforeCount = savedDrafts.length;
-        // Probe saveAs on many steps (and always after closeMade); skipping some steps lets multi-step orders like makePanels -> listEnd -> closeMade finish before a save re-selects `saved`.
-        const runSave = ev === 'closeMade' || rand() < 0.35;
+        // Probe saveAs on many steps (and always after closeMade or myMenuArrivalNoX); skipping some steps lets multi-step orders like makePanels -> listEnd -> closeMade finish before a save re-selects `saved`.
+        const runSave = ev === 'closeMade' || ev === 'myMenuArrivalNoX' || rand() < 0.35;
         if (runSave) {
           const hadMadePanels = userHasW;
           let res!: Awaited<ReturnType<SavedViews['saveAs']>>;
@@ -875,6 +935,13 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           });
           failNextSave = false;
 
+          if (pickAskingOnEmpty) {
+            expect(
+              res,
+              `Oracle 5 (pick asking saveAs) seed=${seed} step=${step} trace=[${trace.join(',')}]`,
+            ).toMatchObject({ ok: false, reason: 'invalid', code: 'blocked' });
+          }
+
           if (settledAndPresent) {
             const isBlocked = !res.ok && res.reason === 'invalid' && 'code' in res && res.code === 'blocked';
             expect(
@@ -884,7 +951,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           }
 
           // Oracle 1: no lost panels of an open view. Permission for an empty save holds only while the latest scripted act on the slot was an emptying one.
-          const intentionalEmpty = !hadMadePanels && (scriptedClear || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch));
+          const intentionalEmpty = !hadMadePanels && !pickAskingOnEmpty && (scriptedClear || (shownSinceArrival && closedByUser && !onOpenAfterClose && listSucceededEpoch === arrivalEpoch));
           for (let i = beforeCount; i < savedDrafts.length; i += 1) {
             const draft = savedDrafts[i];
             if (draft?.kind === 'menu-view') {
@@ -905,6 +972,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
           if (!res.ok && savedDrafts.length === beforeCount) {
             sawRefusal = true;
           } else if (res.ok) {
+            const savedEmpty = res.value.view.kind === 'menu-view' && res.value.view.panels === null;
             sawSave = true;
             scriptedClear = false;
             arrivalPickBeforeX = null;
@@ -922,6 +990,8 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
             } else if (reselect.reason !== 'held' && reselect.reason !== 'cancelled') {
               scriptedSelected = null;
               scriptedClear = true;
+            } else if (savedEmpty) {
+              scriptedClear = true;
             }
             await flush();
             c8Stage = 0;
@@ -936,6 +1006,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       if (sawRoundTrip) sequencesWithRoundTrip += 1;
       if (sawC8Order) sequencesWithC8Order += 1;
       if (sawMyMenuArrival) sequencesWithMyMenuArrival += 1;
+      if (sawNoXArrival) sequencesWithNoXArrival += 1;
       if (sawSecondPick) sequencesWithSecondPick += 1;
       if (sawQuestionOpen) sequencesWithQuestionOpen += 1;
       if (sawQuestionLeave) sequencesWithQuestionLeave += 1;
@@ -1026,7 +1097,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
       SEEDS, STEPS, sequencesWithRefusal, sequencesWithSave, sequencesEndingWithSave,
       totalDispatches, failedStoreDispatches, scopeTwiceAfterRenewal, withoutScope,
       sequencesWithRoundTrip, sequencesWithC8Order, sequencesWithMyMenuArrival,
-      sequencesWithSecondPick, sequencesWithQuestionOpen, sequencesWithQuestionLeave,
+      sequencesWithNoXArrival, sequencesWithSecondPick, sequencesWithQuestionOpen, sequencesWithQuestionLeave,
       sequencesWithQuestionStay, sequencesWithWDuringRead, sequencesWithScopeFailPickRetry,
       sequencesWithScopeFailPickEndRetry, sequencesWithDeletedXArrival,
     };
@@ -1038,6 +1109,7 @@ describe('open-view panels missing random walk (#4745, #4868, #4880)', () => {
     expect(sequencesWithRoundTrip).toBeGreaterThan(10);
     expect(sequencesWithC8Order, JSON.stringify(counts)).toBeGreaterThanOrEqual(3);
     expect(sequencesWithMyMenuArrival).toBeGreaterThan(0);
+    expect(sequencesWithNoXArrival, JSON.stringify(counts)).toBeGreaterThan(0);
     expect(sequencesWithSecondPick, JSON.stringify(counts)).toBeGreaterThan(0);
     expect(sequencesWithQuestionOpen).toBeGreaterThan(0);
     expect(sequencesWithQuestionLeave, JSON.stringify(counts)).toBeGreaterThanOrEqual(5);

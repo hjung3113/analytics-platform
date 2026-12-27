@@ -290,6 +290,15 @@ function orderListAndRead(
   return read ? { kind: 'entry', entry: read.entry } : { kind: 'none' };
 }
 
+/** Whether an arrival pick is asking (not ended, or its own discard question is still open, #4880). */
+function isPickAsking(
+  sidebarPick: MyMenuPick | undefined,
+  ended: boolean,
+  selection: ReturnType<EntryRunner['get']>['selection'],
+): boolean {
+  return (sidebarPick !== undefined && !ended) || (selection.kind === 'held' && selection.work.fromPick === true);
+}
+
 /** Whether an arrival pick or a discard question holds off arrival judgement and reports loading on an empty slot (#4880). */
 function isAsking(
   sidebarPick: MyMenuPick | undefined,
@@ -837,12 +846,6 @@ function useSavedViewController(
     entryState: ReturnType<EntryRunner['get']>,
   ): 'no' | 'awaiting' | 'away' => {
     if (!at.listReading || at.paneId !== null || !panelSlots) return 'no';
-    if (at.selectedId === null) return 'no';
-    const listStatus = sync.screen === at.screen ? sync.status : at.status;
-    if (selectedViewGone(at.status === 'ready' ? 'ready' : 'unavailable', { id: at.selectedId, view: at.selected?.view ?? null }) && listStatus === 'ready') return 'no';
-    const record = at.readRecord(at.selectedId);
-    if (openViewPanelsOf(at.selectedId, at.selected, record) === 'without') return 'no';
-    if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return 'no';
     const hasSlot = panelSlots.has(PANELS_SLOT, PANELS_SLOT);
     const slot = panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT);
     if (hasSlot && (slot.heldBy !== null || panelSlots.unsaved(PANELS_SLOT) !== null)) return 'no';
@@ -852,6 +855,14 @@ function useSavedViewController(
       || (at.host.route?.menu.requiresScope === true && at.currentScope === null)
       || slot.vacated;
     if (!hasSlot && !away) return 'no';
+    const pickAsking = isPickAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection);
+    if (pickAsking && !isScopeFailed(at.host.scope)) return 'awaiting';
+    if (at.selectedId === null) return 'no';
+    const listStatus = sync.screen === at.screen ? sync.status : at.status;
+    if (selectedViewGone(at.status === 'ready' ? 'ready' : 'unavailable', { id: at.selectedId, view: at.selected?.view ?? null }) && listStatus === 'ready') return 'no';
+    const record = at.readRecord(at.selectedId);
+    if (openViewPanelsOf(at.selectedId, at.selected, record) === 'without') return 'no';
+    if (at.selected && at.support && !isOpenable(at.selected.view, at.support)) return 'no';
     const awaiting = judgementState.current.arrival !== at.arrival && !record?.takenBy.has(at.arrival);
     if (awaiting && !(isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && isScopeFailed(at.host.scope) && listStatus === 'ready')) {
       return 'awaiting';
@@ -993,6 +1004,7 @@ function useSavedViewController(
         work: {
           arrival: { generation: at, intent: mine, address: arrivalHref(result.next, current), revision: null },
           entry: ownsDecision ? { key: decision, intent: mine } : null,
+          fromPick: fromSidebar?.kind === 'arrival',
           write: () => {
             applySlots();
             if (ownsDecision) entry.send({ type: 'write', key: decision, intent: mine, outcome: 'view' });

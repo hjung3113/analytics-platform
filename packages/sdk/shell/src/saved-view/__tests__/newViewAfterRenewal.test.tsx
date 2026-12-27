@@ -1280,4 +1280,57 @@ describe('case 3 with shared workspace (useWorkspacePanels): handed out after re
     expect(made?.panels).toEqual(mine.panels);
     await net.release('list');
   }, TIMEOUT);
+
+  it('blocks «새 뷰로 저장» and the first step of sharing with loading reason on a My Menu arrival pick without X (#4880)', async () => {
+    const user = userEvent.setup();
+    const { store, net } = holdableStore([mine, other]);
+    store.groups = GROUPS;
+    const menus = createRegistry({
+      spaces: registry.spaces,
+      groups: registry.groups,
+      menus: [
+        menu('home', '/', { savedViews: undefined, savedViewSupport: baseSupport, query: { mode: 'apply', autoApplyDefault: true } }),
+        menu('other', '/other', { primary: false, savedViews: undefined, query: undefined, features: { export: false, savedView: false, annotate: false, compare: false } }),
+      ],
+    });
+    function TwoMenuHost() {
+      const host = useHostPlatform();
+      platform = host;
+      myMenus = useMyMenus();
+      return host.route?.menu.features.savedView === true ? <><Panels /><GlobalContextBar /></> : <p>다른 메뉴</p>;
+    }
+    const homeUrl = `/?scopeId=MEM&${period}`;
+    mountScreen(store, '/other', <TwoMenuHost />, menus, testAdapter({ session: () => session }));
+    await screen.findByText('다른 메뉴');
+
+    // Arrive on home via My Menus with NO X selected and Y's by-ID read held.
+    let releaseGet!: () => void;
+    store.getHold.set(mine.id, new Promise<void>(resolve => { releaseGet = resolve; }));
+    act(() => { myMenus.open?.('home', mine.id, homeUrl); });
+    await waitFor(() => expect(platform.scope.status).toBe('valid'));
+    await settle();
+
+    // «새 뷰로 저장» is disabled with the loading reason, and no save is sent.
+    expect(savedViews.selected).toBeNull();
+    const blockedItem = await openSaveMenu(user, '새 뷰로 저장');
+    expect(blockedItem).toHaveAttribute('aria-disabled', 'true');
+    expect(blockedItem).toHaveAccessibleDescription(LOADING_REASON);
+    expect(screen.getByText(LOADING_REASON)).toBeVisible();
+    await user.click(blockedItem);
+    expect(store.calls).toEqual([]);
+    await user.keyboard('{Escape}');
+
+    // Release Y's read: Y opens, then the save-and-share flow succeeds and stores Y's panels.
+    await act(async () => { releaseGet(); });
+    await shows('first');
+    await settle();
+    const picker = await startShare(user);
+    const shareSave = within(picker).getByRole('button', { name: '공유 대상 저장' });
+    expect(shareSave).not.toHaveAttribute('aria-disabled', 'true');
+    await user.click(shareSave);
+    await waitFor(() => expect(store.calls).toEqual(['save', 'setVisibility']));
+    const made = ([...store.rows.values()] as MenuView[]).find(v => v.name === '공유 뷰');
+    expect(made?.panels).toEqual(mine.panels);
+    await net.release('list');
+  }, TIMEOUT);
 });
