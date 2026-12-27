@@ -1,3 +1,4 @@
+import { useTriageOwnWrites } from '../useTriageOwnWrites';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
 import { noticeMessages, registerNoticeHost } from '../../../../test/notice-host';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -135,7 +136,10 @@ describe('useTriageCommand with a summary response (#1187)', () => {
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     let callToken: ReturnType<typeof result.current.commit>;
     act(() => {
@@ -198,7 +202,10 @@ describe('useTriageCommand with a summary response (#1187)', () => {
         {children}
       </QueryClientProvider>
     );
-    const { result } = renderHook(() => useTriageCommand({ voc: VOC_LIST_ITEM }), { wrapper });
+    const { result } = renderHook(
+      () => useTriageCommand({ ownWrites: useTriageOwnWrites(), voc: VOC_LIST_ITEM }),
+      { wrapper },
+    );
 
     await act(async () => {
       result.current.commit(INPUT);
