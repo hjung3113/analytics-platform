@@ -5,7 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
 import { cn, InfoTip, RowSelectionBar, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { LocalPanelOptions } from '../workspace/PanelOptions';
 import { QueryPanelContentContext } from '../workspace/panelContext';
 import { AbsentKey } from './AbsentKey';
@@ -104,17 +104,17 @@ const ORIGINAL_ORDER = 'original';
 const SORT_ID = 'sort';
 const INDEPENDENT = 'independent';
 const AXIS_OPTION = {
-  id: 'axis', kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesAxis, default: 'shared',
+  id: 'axis', kind: 'choice', label: CHART_MESSAGES.smallMultiplesAxis, default: 'shared',
   choices: [
-    { value: 'shared', label: COMPONENTS_MESSAGES.smallMultiplesShared },
-    { value: INDEPENDENT, label: COMPONENTS_MESSAGES.smallMultiplesIndependent },
+    { value: 'shared', label: CHART_MESSAGES.smallMultiplesShared },
+    { value: INDEPENDENT, label: CHART_MESSAGES.smallMultiplesIndependent },
   ],
 } as const satisfies DisplayOption;
 const DENSITY_OPTION = {
-  id: 'density', kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesDensity, default: 'regular',
+  id: 'density', kind: 'choice', label: CHART_MESSAGES.smallMultiplesDensity, default: 'regular',
   choices: [
-    { value: 'regular', label: COMPONENTS_MESSAGES.smallMultiplesRegular },
-    { value: 'compact', label: COMPONENTS_MESSAGES.smallMultiplesCompact },
+    { value: 'regular', label: CHART_MESSAGES.smallMultiplesRegular },
+    { value: 'compact', label: CHART_MESSAGES.smallMultiplesCompact },
   ],
 } as const satisfies DisplayOption;
 const tileHeight = { compact: 'h-18', regular: 'h-30' } as const;
@@ -151,7 +151,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   sortOptions, sortId, defaultSortId = ORIGINAL_ORDER, onSortChange, showAxisControl,
   analysisSelectionOutput, selectionDisabled, toolbarStart, actions, table }: SmallMultiplesGridProps) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const [localSortId, setLocalSortId] = useState(defaultSortId);
   const [independent, setIndependent] = useState(false);
   const [localDensity, setLocalDensity] = useState<Density>(DENSITY_OPTION.default);
@@ -262,9 +262,9 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
   }, [showTable, tiles, tableOptions, lang, formatY, unit, legend, precision, m]);
   const options: DisplayOption[] = [];
   if (sorts.size > 0) options.push({
-    id: SORT_ID, kind: 'choice', label: COMPONENTS_MESSAGES.smallMultiplesSort, default: ORIGINAL_ORDER,
+    id: SORT_ID, kind: 'choice', label: CHART_MESSAGES.smallMultiplesSort, default: ORIGINAL_ORDER,
     choices: [
-      { value: ORIGINAL_ORDER, label: COMPONENTS_MESSAGES.smallMultiplesOriginal },
+      { value: ORIGINAL_ORDER, label: CHART_MESSAGES.smallMultiplesOriginal },
       ...Array.from(sorts.values(), option => ({ value: option.id, label: option.label })),
     ],
   });

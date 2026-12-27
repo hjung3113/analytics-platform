@@ -3,7 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { formatMetricVersion, type Assessment } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import type { ChartChrome, ChartChromeOptions } from './chartChrome';
 import type { AnalysisChartFrameProps } from './AnalysisChartFrame';
 import { chartTrustText, sameTrustFooter, type ChartTrust } from '../state/trustFormat';
@@ -20,7 +20,7 @@ export function AnalysisChartPart({ enabled, body, bounded, floor, children }: {
 }
 
 export function ChartCardHeader({ title, subtitle, actions, reserveCorner }: { title: ReactNode; subtitle?: ReactNode; actions: ReactNode; reserveCorner: boolean }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   return <header className={cn('flex flex-wrap items-start justify-between gap-2 px-4 pt-3', reserveCorner && 'pr-12')}>
     <div className="min-w-0">
       {title}
@@ -49,7 +49,7 @@ export function chartDescriptionContent(description: ReactNode, hints: readonly 
 
 export function ChartHeading({ titleId, title, description, hints = [], descriptionId, metricVersion, compact = false, hideTitle = false }: { hideTitle?: boolean; titleId: string; title: ReactNode; description?: ReactNode; hints?: readonly (ReactNode | false | undefined)[]; descriptionId?: string; metricVersion?: string; compact?: boolean }) {
   const { t } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const [infoFocused, setInfoFocused] = useState(false);
   const info = chartDescriptionContent(compact || infoFocused ? description : undefined, hints);
   // The resolved chrome level decides whether the title is already carried by a workspace tab.
@@ -108,7 +108,7 @@ export function ChartOverflowPopover({ label, trigger, open, onOpenChange, child
 
 /** Internal standard-chrome layout. Full/minimal retain their original plot tree. */
 export function ChartLegendLayout({ enabled, row = true, keys: named = true, placement = 'top', legend, caption, fill, floor, fitted, round = false, fit, full, children }: { enabled: boolean; /** false = the legend has nothing to say, so it takes no place. The plot keeps its element, because keys come and go with the data. */ row?: boolean; /** false = no series keys (`legend={false}`): what is left (a hint, the caption) is plain text, not a focusable 범례 group. */ keys?: boolean; fill?: boolean; /** Frame only (#2869): the row is at least as tall as its contents, so a plot with its own floor is never clipped; the plot is size-contained and the side keys have no height of their own, so neither feeds that height. */ floor?: boolean; /** Fitted donut (#2933): the side keys take the row's height without adding to it, also where the row's height is not set. Keys above or below the ring give way down to one line, and the row keeps the ring (112px) and that line (24px, padding included), so no line under it is drawn over them (#4557). */ fitted?: boolean; /** Round chart (#4560 M3): with a side legend, ring and legend together are centred in the card. */ round?: boolean; placement?: ChartChromeOptions['legendPlacement']; /** What a low panel shows. */ fit?: PanelShown | null; /** The legend that «+N» opens: every key, with ids of its own and without the unit and the colour ramp, which stay in the row. */ full?: () => ReactNode; legend: ReactNode; caption?: ReactNode; children: ReactNode }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   if (!enabled) return <>{children}</>;
   const side = placement === 'side';
   const centerSide = side && round && row;

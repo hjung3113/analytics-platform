@@ -1,6 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { formatText, type Lang } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { boundaryPrecision, referenceText, textWriter, valueWriter } from './chartNumbers';
 import { HeatmapRamp } from './HeatmapRamp';
 import type { HeatmapRampScale } from './heatmapScale';
@@ -33,7 +33,7 @@ export function HeatmapRampLegend({ ramp, lang, menuFormat, pivot, inline }: {
   }, [cutTextKey, ownCutFormat]);
   const writePivot = useMemo(() => textWriter(menuFormat, value => referenceText(value, lang)), [menuFormat, lang]);
   const pivotLabel = pivot && ramp.steps.length > 1
-    ? pivot.label ?? formatText(COMPONENTS_MESSAGES.chartTarget, lang, { pivot: writePivot(pivot.value) })
+    ? pivot.label ?? formatText(CHART_MESSAGES.chartTarget, lang, { pivot: writePivot(pivot.value) })
     : undefined;
   return <HeatmapRamp scale={ramp} format={cutFormat} pivot={pivotLabel} inline={inline} />;
 }

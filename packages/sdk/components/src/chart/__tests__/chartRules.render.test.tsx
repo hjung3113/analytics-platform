@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { useI18n, useMessages } from '@ap/kernel';
 import { itemAt } from '../../itemAt';
-import { COMPONENTS_MESSAGES } from '../../messages';
+import { CHART_MESSAGES } from '../messages';
 import type { AnalysisChartProps } from '../AnalysisChart';
 import type { ChartSeries } from '../AnalysisChartFrame';
 import { FrameLegend } from '../FrameLegend';
@@ -443,7 +443,7 @@ describe('M2 one mark size (12/24/12) and 12px text across all legends', () => {
     const Periods = () => <FrameLegend legend chrome="full" side={false} compact={false} horizontal={false} unitParts={[]} unitReserved={false} ownUnitOf={() => ''}
       visibleIds={null} hidden={new Set()} toggleSeries={() => {}} allSeries={many} series={many} compareSeries={many.map(s => ({ ...s, id: `p${s.id}` }))} showPeriodGroups
       currentPeriodId="now" previousPeriodId="before" bounds={undefined} absent={[]} statusLegend={[]} plotCategoryValueMarks={undefined} showMinMax={false}
-      t={useI18n().t} m={useMessages(COMPONENTS_MESSAGES)} />;
+      t={useI18n().t} m={useMessages(CHART_MESSAGES)} />;
     await mount(<Periods />, SIZE);
     expect(legend()!.querySelectorAll('[role="group"]')).toHaveLength(2);
     for (const grid of legend()!.querySelectorAll('[data-period-legend-grid]')) expect(gapsOf(grid)).toEqual({ across: 12, down: 4 });
