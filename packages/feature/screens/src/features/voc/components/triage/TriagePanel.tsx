@@ -45,7 +45,7 @@ import {
   VOC_POSTPONE_INVALID_STATE_LABEL,
 } from '../../../../lib/copy/voc-views';
 import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
-import type { UseTriagePanelStateResult } from '../../hooks/useTriagePanelState';
+import type { TriagePanelDrafts } from '../../hooks/useTriagePanelState';
 import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
 import type { TriageInput } from '../../lib/triage-types';
 import { VocHeaderActions } from '../detail/DetailHeader';
@@ -60,7 +60,7 @@ import { useTriagePanelController } from './useTriagePanelController';
 
 export interface TriagePanelProps {
   voc: VocListItem;
-  panelStateControl?: UseTriagePanelStateResult;
+  panelDrafts?: TriagePanelDrafts;
   serverReviewPostponedAt?: string | null;
   /**
    * Called when a triage action is triggered. For non-mutation side-effects.
@@ -113,7 +113,7 @@ function buildTriageSections() {
 
 export function TriagePanel({
   voc,
-  panelStateControl,
+  panelDrafts,
   serverReviewPostponedAt = null,
   onAct,
   onOptimisticRemove,
@@ -147,7 +147,7 @@ export function TriagePanel({
     handleSkip,
   } = useTriagePanelController({
     voc,
-    ...(panelStateControl !== undefined ? { panelStateControl } : {}),
+    ...(panelDrafts !== undefined ? { panelDrafts } : {}),
     serverReviewPostponedAt,
     ...(onAct !== undefined ? { onAct } : {}),
     ...(onOptimisticRemove !== undefined ? { onOptimisticRemove } : {}),

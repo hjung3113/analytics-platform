@@ -153,7 +153,7 @@ describe('owner validation race after optimistic confirm (#1172)', () => {
       expect(noticeMessages('error')).toContain(
         '담당자를 배정할 수 없습니다. 배정에 필요한 권한이 없습니다.',
       );
-      expect(screen.getByRole('button', { name: '(미지정)' })).toHaveAttribute(
+      expect(screen.getByRole('button', { name: /배정 후보/ })).toHaveAttribute(
         'aria-pressed',
         'true',
       );
