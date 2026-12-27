@@ -1,5 +1,5 @@
 import { itemAt } from '../../itemAt';
-import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, TimelineRows } from './timelineTypes';
+import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, TimelineRows } from '../timelineTypes';
 
 /**
  * The bars of one chunk by row: `bar[from[row]..from[row + 1]]` in start order. `latest` is, for each entry, the latest end among that
@@ -7,7 +7,8 @@ import type { TimelineChunk, TimelineData, TimelinePaint, TimelinePlacement, Tim
  */
 type RowIndex = { from: Uint32Array; bar: Uint32Array; latest: Float64Array };
 type PlacedChunk = { chunk: TimelineChunk; placement: TimelinePlacement; index: RowIndex; /** Carried bars that another chunk draws. */ elsewhere: ReadonlySet<number> };
-export type TimelineLayout = { rows: TimelineRows['rows']; chunks: readonly PlacedChunk[]; /** Parts of the domain whose bars or rows have not arrived. */ loading: readonly (readonly [number, number])[] };
+type Span = readonly [number, number];
+export type TimelineLayout = { rows: TimelineRows['rows']; chunks: readonly PlacedChunk[]; /** Parts of the domain whose bars or rows have not arrived. */ loading: readonly Span[]; /** Those whose bars could not be read. */ failed: readonly Span[] };
 export type TimelineBar = { chunk: TimelineChunk; bar: number };
 
 // Kept by the placement and the chunk, so a chunk that arrives later leaves the indexes of the others alone.
@@ -41,12 +42,29 @@ function leavingIds(chunk: TimelineChunk) {
   return ids;
 }
 
+/** Parts the missing time into what could not be read and what is still loading. */
+function splitMissing(missing: readonly Span[], failed: TimelineData['failed'] = []): Pick<TimelineLayout, 'loading' | 'failed'> {
+  const lost = [...failed].sort((a, b) => a.from - b.from), waits: Span[] = [], gone: Span[] = [];
+  for (const [from, to] of missing) {
+    let at = from;
+    for (const part of lost) {
+      const start = Math.max(at, part.from), end = Math.min(to, part.to); if (end <= start) continue;
+      if (start > at) waits.push([at, start]);
+      const last = gone.at(-1);
+      if (last?.[1] === start) gone[gone.length - 1] = [last[0], end]; else gone.push([start, end]);
+      at = end;
+    }
+    if (at < to) waits.push([at, to]);
+  }
+  return { loading: waits, failed: gone };
+}
+
 /**
  * Pairs the chunks with their rows. A carried bar is drawn by the chunk it started in or, while that one is missing or has no rows yet,
  * by the first chunk that carries it.
  */
 export function layoutTimeline(data: TimelineData, rows: TimelineRows): TimelineLayout {
-  const chunks: PlacedChunk[] = [], loading: [number, number][] = [], drawn = new Set<string>();
+  const chunks: PlacedChunk[] = [], missing: Span[] = [], drawn = new Set<string>();
   let reached = data.domain[0];
   for (const chunk of data.chunks) {
     const placement = rows.placements.get(chunk.key);
@@ -55,11 +73,11 @@ export function layoutTimeline(data: TimelineData, rows: TimelineRows): Timeline
     for (let i = 0; i < chunk.carried; i++) { const id = chunk.barId(i); if (drawn.has(id)) elsewhere.add(i); else drawn.add(id); }
     for (const id of leavingIds(chunk)) drawn.add(id);
     chunks.push({ chunk, placement, index: rowIndex(chunk, placement, rows.rows.length), elsewhere });
-    if (chunk.from > reached) loading.push([reached, chunk.from]);
+    if (chunk.from > reached) missing.push([reached, chunk.from]);
     reached = Math.max(reached, chunk.to);
   }
-  if (reached < data.domain[1]) loading.push([reached, data.domain[1]]);
-  return { rows: rows.rows, chunks, loading };
+  if (reached < data.domain[1]) missing.push([reached, data.domain[1]]);
+  return { rows: rows.rows, chunks, ...splitMissing(missing, data.failed) };
 }
 
 /** Visits the bars of one row that touch `from`–`to`, in time order. A bar that several chunks hold comes once. */

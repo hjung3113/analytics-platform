@@ -1,7 +1,7 @@
 import { itemAt } from '../../itemAt';
 import { pieceGapTrim, timelineRowInset } from '../chartMarks';
 import { barsInRow, type TimelineLayout } from './timelineLayout';
-import type { TimelineChunk, TimelinePaint } from './timelineTypes';
+import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
 
 /** Rows go down to this height, and an overlapped bar gets a line of its own while the line is at least this high. */
 export const LEAST_LINE = 4;

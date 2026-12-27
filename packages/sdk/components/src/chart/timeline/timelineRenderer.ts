@@ -7,7 +7,7 @@ import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import { canvasFont, createTimelineHost, inPlot, plotHeight, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { barAt, barBox, drawStrip, type BarPlace, type StripFrame } from './timelineStrip';
-import type { TimelineData, TimelinePaint } from './timelineTypes';
+import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, LEAST_HAND_ROW, LEAST_ROW, MOST_ROW, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
 /** Room for a row name such as a pair of Modules with its motion. */
@@ -20,14 +20,15 @@ const ROW_STEP = 1.15;
 const LEAST_MARK = 6;
 /** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
 const HATCH = 8 * Math.SQRT2;
+const FAILED_DASH = [4, 3];
 
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
-  /** Row names as they fit the gutter. */
-  names: readonly string[];
+  /** The name of a row as it fits the gutter; another function when the names are fitted anew. */
+  nameOf: (row: number) => string;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined;
-  noData: string; loading: string;
+  noData: string; loading: string; failed: string;
   describe: (place: BarPlace) => string; formatTick: (time: number) => string | undefined; describeTimes: (from: number, to: number) => string;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
 };
@@ -86,6 +87,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function hatch(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number) {
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
     ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(x, y, width, height);
+    // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1; ctx.beginPath();
     // From a fixed origin: neighbouring rows join, and the lines stand still while the edge of the gap moves.
     for (let at = Math.floor((x + y) / HATCH) * HATCH; at < x + width + y + height; at += HATCH) { ctx.moveTo(at - y, y); ctx.lineTo(at - y - height, y + height); }
@@ -98,6 +100,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const box = span(from, to); if (!box) continue;
       ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.loading, from: box.left, to: box.right });
     }
+    for (const [from, to] of state.layout.failed) {
+      const box = span(from, to); if (!box) continue;
+      ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.failed, from: box.left, to: box.right });
+      // A dashed frame: loading has none and missing data has lines across, so the three differ without their colours.
+      // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
+      ctx.save(); ctx.strokeStyle = host.color('border-strong'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(box.left + 0.5, 0.5, Math.max(0, box.right - box.left - 1), height - 1); ctx.restore();
+    }
     for (const { from, to, rowIds } of state.data.gaps ?? []) {
       const box = span(from, to); if (!box) continue;
       if (!rowIds) { hatch(ctx, box.left, 0, box.right - box.left, height); words.push({ text: state.noData, from: box.left, to: box.right }); continue; }
@@ -109,9 +118,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       for (const { text, from, to } of words) {
         const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
         const at = (from + to - wide) / 2;
-        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20); ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
+        ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, 6, wide + 12, 20); 
+        // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
+        ctx.fillStyle = host.color('text-secondary'); ctx.fillText(text, at, 10);
       }
     };
+  }
+  /** The whole name is in the page for a screen reader; a shorter one is only painted. */
+  function writeName(label: HTMLDivElement, name: string, short: string) {
+    if (short === name) { label.textContent = name; return; }
+    const whole = document.createElement('span'), painted = document.createElement('span');
+    whole.className = 'sr-only'; whole.textContent = name;
+    painted.className = 'before:content-[attr(data-painted-text)]'; painted.setAttribute('aria-hidden', 'true'); painted.dataset.paintedText = short;
+    label.replaceChildren(whole, painted);
   }
   let rowNumbers: { rows: TimelineLayout['rows']; byId: Map<string, number> } | null = null;
   function rowNumber(id: string) {
@@ -120,24 +139,32 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame, style: CSSStyleDeclaration) {
     const last = drawn, write = drawGround(ctx, frame, style);
-    drawNames(frame);
+    drawNames(frame); drawGroups(ctx, frame);
     drawBars(ctx, frame); write();
     drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
     return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
   }
 
+  /** A line over the first row of each group, while the rows are high enough to spare it. */
+  function drawGroups(ctx: CanvasRenderingContext2D, { scroll: top, height, gutter, plotWidth }: TimelineFrame) {
+    const high = rowHeight(), { rows } = state.layout; if (high < LEAST_HAND_ROW) return;
+    // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
+    ctx.fillStyle = host.color('border-subtle');
+    for (let row = Math.max(1, Math.floor(top / high)); row < rows.length && row * high < top + height; row++) if (rows[row]?.group !== rows[row - 1]?.group) ctx.fillRect(gutter, Math.round(row * high - top), plotWidth, 1);
+  }
+
   // Names of the rows in sight, moved only when other rows come into it.
   const labels: HTMLDivElement[] = []; let named = '';
-  let nameList: readonly string[] | null = null;
+  let namedBy: TimelineState['nameOf'] | null = null;
   function drawNames({ scroll: top, height }: TimelineFrame) {
     const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), from = Math.floor(top / high / every) * every, to = Math.min(state.layout.rows.length, Math.ceil((top + height) / high));
-    const key = `${high}|${from}|${to}`; if (key === named && nameList === state.names) return;
-    named = key; nameList = state.names;
+    const key = `${high}|${from}|${to}`; if (key === named && namedBy === state.nameOf) return;
+    named = key; namedBy = state.nameOf;
     const count = Math.max(0, Math.ceil((to - from) / every)), size = Math.max(high, NAME_PITCH);
     while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); }
     for (const [i, label] of labels.entries()) {
       const row = from + i * every; label.hidden = i >= count; if (label.hidden) continue;
-      label.textContent = state.names[row] ?? ''; label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${Math.max(0, row * high + (high - size) / 2)}px`;
+      writeName(label, state.layout.rows[row]?.label ?? '', state.nameOf(row)); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${Math.max(0, row * high + (high - size) / 2)}px`;
     }
   }
 
@@ -174,8 +201,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const place = placeAt(x, y); if (place) return { text: state.describe(place), ofFrame: false };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
     const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = state.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
-    const waiting = state.layout.loading.find(([from, to]) => time >= from && time < to), gap = state.data.gaps?.find(({ from, to, rowIds }) => time >= from && time < to && (!rowIds || (row && rowIds.includes(row.id))));
-    return { text: waiting ? `${state.loading} · ${state.describeTimes(waiting[0], waiting[1])}` : gap ? `${state.noData} · ${state.describeTimes(gap.from, gap.to)}` : null, ofFrame: true };
+    const within = ([from, to]: readonly [number, number]) => time >= from && time < to;
+    const waiting = state.layout.loading.find(within), lost = state.layout.failed.find(within), gap = state.data.gaps?.find(({ from, to, rowIds }) => time >= from && time < to && (!rowIds || (row && rowIds.includes(row.id))));
+    return { text: waiting ? `${state.loading} · ${state.describeTimes(waiting[0], waiting[1])}` : lost ? `${state.failed} · ${state.describeTimes(lost[0], lost[1])}` : gap ? `${state.noData} · ${state.describeTimes(gap.from, gap.to)}` : null, ofFrame: true };
   }
 
   /** Puts a row, and a part of it, at the top. */
@@ -248,7 +276,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         host.schedule();
       }
       if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1]) host.setView([...host.view()]);
-      if (next.data.gaps !== last.data.gaps || next.names !== last.names) host.schedule();
+      if (next.data.gaps !== last.data.gaps || next.nameOf !== last.nameOf) host.schedule();
       if (next.height !== last.height) host.resize();
     }
     if (next.paint !== last.paint) { colors = null; host.schedule(); }

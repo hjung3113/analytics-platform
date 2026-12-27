@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { barAt, barBox, drawStrip, type StripFrame } from '../timelineStrip';
 import { layoutTimeline } from '../timelineLayout';
-import type { TimelineChunk, TimelinePaint } from '../timelineTypes';
+import type { TimelineChunk, TimelinePaint } from '../../timelineTypes';
 
 type Bar = [id: string, start: number, end: number, color?: number, row?: number];
 /** One chunk of 100 units drawn over 100 px, two rows. */
 function timeline(...bars: Bar[]) {
   const chunk: TimelineChunk = { key: 'k', from: 0, to: 100, carried: 0, start: Float64Array.from(bars, b => b[1]), end: Float64Array.from(bars, b => b[2]), barId: i => bars[i]![0] };
-  const layout = layoutTimeline({ revision: 'r', domain: [0, 100], chunks: [chunk] }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements: new Map([['k', { row: Uint16Array.from(bars, b => b[4] ?? 0) }]]) });
+  const layout = layoutTimeline({ revision: 'r', domain: [0, 100], chunks: [chunk] }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements: new Map([['k', { row: Uint32Array.from(bars, b => b[4] ?? 0) }]]) });
   const paint: TimelinePaint = { palette: [], colorOf: new Map([['k', Uint8Array.from(bars, b => b[3] ?? 0)]]) };
   return { layout, paint };
 }

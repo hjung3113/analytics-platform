@@ -5,10 +5,10 @@ import { useCallback, useContext, useEffect, useId, useImperativeHandle, useMemo
 import { BrushIcon, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import { Button, cn, InfoTip } from '@ap/ui';
 import { useI18n, useMessages } from '@ap/kernel';
-import { isThemeColorToken, useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
+import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { CHART_MESSAGES } from './messages';
 import { useSameValue } from './chartDrawing';
-import { CHART_MARKS, rowAxisFont } from './chartMarks';
+import { rowAxisFont } from './chartMarks';
 import { fitRowNames } from './chartTextFit';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { boundaryNotes, densityBins, GUTTER, prepareLanes, ROW_HEIGHT, segmentText, utcTick } from './laneTimelineGeometry';
@@ -32,7 +32,7 @@ import { PaintedText } from './FittedText';
 import { clearGutterName, showGutterName } from './gutterName';
 import { useShownInputs } from './usePanelShown';
 import { useRangeBrush, type RangeBrushOptions } from './useRangeBrush';
-import { token } from './EChart';
+import { StateSwatch } from './StateSwatch';
 import { chartToolVariant } from './chartChrome';
 
 export type { TimelineOverlay } from './laneTimelineTypes';
@@ -86,11 +86,6 @@ const LANE_NAME_ROOM = { width: GUTTER - 16, height: ROW_HEIGHT };
 /** Lane times are equipment wall-clock encoded as UTC epoch ms (ADR-0064): the CSV keeps the calendar digits and the ms, with no zone suffix (#2792 C3). */
 const wallClockCsv = (time: number) => new CsvVerbatim(new Date(time).toISOString().replace(/Z$/, ''));
 const noOverlays: TimelineOverlay[] = [];
-/** A swatch reads its token while it renders, so it renders again with the theme (#2723); the chart around it does not. */
-function StateSwatch({ kind, colorToken }: { kind: 'rect' | 'dense-bin'; colorToken: ThemeColorToken }) {
-  useThemeRevision();
-  return <ChartLegendSample kind={kind} fill={token(colorToken)} {...(kind === 'rect' && { rx: CHART_MARKS.legendSwatchRadius })} />;
-}
 /** A standalone wall-clock interval chart. Pan, zoom and scroll never enter React state. */
 export function LaneTimeline(props: LaneTimelineProps) {
   const { lang, t } = useI18n();
