@@ -7,7 +7,7 @@ import type { ThemeColorToken } from '@ap/ui/theme';
  */
 
 /** Sentinel row index meaning a bar is not placed on any row; every valid row index is below this value. */
-export const TIMELINE_NO_ROW = 65535;
+export const TIMELINE_NO_ROW = 4294967295;
 
 /**
  * One time-bounded chunk of bars in columnar typed arrays.
@@ -50,8 +50,8 @@ export type TimelineData = {
  * Every valid row number is below `TIMELINE_NO_ROW`.
  */
 export type TimelinePlacement =
-  | { row: Uint16Array }
-  | { bar: Uint32Array; row: Uint16Array };
+  | { row: Uint32Array }
+  | { bar: Uint32Array; row: Uint32Array };
 
 /** Layer 2 (rows): row definitions and per-chunk placements keyed by `TimelineChunk.key`. */
 export type TimelineRows = {

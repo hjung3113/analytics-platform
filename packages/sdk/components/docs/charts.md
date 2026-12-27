@@ -127,7 +127,7 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 - `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 누구의 막대인지는 번호 열과 구간의 시작을 보기 전에 정하므로, 첫 조각의 열이 아직 없어도 뒤 조각이 대신 세지 않는다. 같은 막대는 어느 조각에서나 id, 시작, 끝이 같아야 한다. 조각의 `[from, to)`는 비어 있지 않고 서로 겹치지 않아야 하며, 어기면 `RangeError`를 던진다. 빈 구간은 조각을 보기 전에 0으로 답한다. 이어지지 않은 막대에는 `barId`를 부르지 않는다.
 
 ```ts
-const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint16Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };
+const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint32Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };
 const { placement } = placeTimelineBars(columns, basis);
 const colors = paintTimelineBars(columns, Uint8Array.from([1, 2, 0]));
 const sums = sumTimelineRange(chunks, columnsByKey, basis, [from, to]);

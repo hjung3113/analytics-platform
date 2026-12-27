@@ -18,7 +18,7 @@ export type TimelineRowBasis = {
   /** Whether to place bars by their `kind` column (short form) or `members` list (list form). */
   by: 'kind' | 'member';
   /** Lookup table from kind or member number to row number or `TIMELINE_NO_ROW`. */
-  rowOf: Uint16Array;
+  rowOf: Uint32Array;
   /** Total number of rows; valid row numbers are `0 .. rowCount - 1` (and below `TIMELINE_NO_ROW`). */
   rowCount: number;
 };
@@ -56,7 +56,7 @@ export function placeTimelineBars(
 
   if (basis.by === 'kind') {
     const kind = columns.kind;
-    const row = new Uint16Array(n);
+    const row = new Uint32Array(n);
     let unplaced = 0;
     for (let i = 0; i < n; i++) {
       const k = kind[i] ?? 0;
@@ -74,7 +74,7 @@ export function placeTimelineBars(
   const members = columns.members;
   if (!members || maxRow === 0 || n === 0) {
     return {
-      placement: { bar: new Uint32Array(0), row: new Uint16Array(0) },
+      placement: { bar: new Uint32Array(0), row: new Uint32Array(0) },
       unplaced: n,
     };
   }
@@ -84,12 +84,9 @@ export function placeTimelineBars(
   const atLen = at.length;
   // Each member makes at most one entry.
   const barBuf = new Uint32Array(idLen);
-  const rowBuf = new Uint16Array(idLen);
+  const rowBuf = new Uint32Array(idLen);
   let outLen = 0;
   let unplaced = 0;
-
-  const seen = new Uint32Array(maxRow);
-  let stamp = 0;
 
   for (let i = 0; i < n; i++) {
     const mStart = i < atLen ? (at[i] ?? 0) : idLen;
@@ -100,26 +97,21 @@ export function placeTimelineBars(
       continue;
     }
 
-    stamp = (stamp + 1) >>> 0;
-    if (stamp === 0) {
-      seen.fill(0);
-      stamp = 1;
-    }
-
-    let placed = false;
+    const first = outLen;
     for (let j = mStart; j < mEnd; j++) {
       const m = id[j] ?? 0;
       if (m >= rowOfLen) continue;
       const r = rowOf[m] ?? TIMELINE_NO_ROW;
-      if (r >= maxRow || seen[r] === stamp) continue;
-      seen[r] = stamp;
-
+      // A bar has few members, so its own entries are searched instead of keeping a mark for every row.
+      if (r >= maxRow) continue;
+      let k = first;
+      while (k < outLen && rowBuf[k] !== r) k++;
+      if (k < outLen) continue;
       barBuf[outLen] = i;
       rowBuf[outLen] = r;
       outLen++;
-      placed = true;
     }
-    if (!placed) unplaced++;
+    if (outLen === first) unplaced++;
   }
 
   return {
@@ -221,6 +213,7 @@ export function sumTimelineRange(
   if (!(from < to)) return { range: [from, to], started, carriedIn, ms };
 
   const ordered = orderChunks(chunks);
+  if (maxRow === 0) return { range: [from, to], started, carriedIn, ms };
   const ownedByChunk = ownedCarried(ordered, to);
   const rowOf = basis.rowOf;
   const rowOfLen = rowOf.length;

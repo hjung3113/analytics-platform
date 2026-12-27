@@ -204,7 +204,7 @@ describe('sumTimelineRange property test (#4934)', () => {
 
         const basis: TimelineRowBasis = {
           by: s.by,
-          rowOf: Uint16Array.from(s.rowOf),
+          rowOf: Uint32Array.from(s.rowOf),
           rowCount: s.rowCount,
         };
         const columnsByKey = new Map<string, TimelineColumns>(kept.map(x => [x.chunk.key, x.columns]));
@@ -229,7 +229,7 @@ describe('sumTimelineRange property test (#4934)', () => {
 describe('sumTimelineRange named cases (#4934)', () => {
   const kindBasis: TimelineRowBasis = {
     by: 'kind',
-    rowOf: Uint16Array.from([0, 1]),
+    rowOf: Uint32Array.from([0, 1]),
     rowCount: 2,
   };
 
@@ -347,10 +347,12 @@ describe('sumTimelineRange named cases (#4934)', () => {
     expect(() => sumTimelineRange([a.chunk, b.chunk], new Map(), kindBasis, [0, 100])).toThrow(RangeError);
   });
 
-  it('asks no barId of a chunk without columns for bars that start after the range', () => {
+  it.each([100, 150])('asks no barId for a carried bar that starts at %i, not before the range end 100', start => {
     const barId = vi.fn();
-    const { chunk } = makeChunk('c1', 200, 300, [{ id: 'late', start: 100, end: 250, kind: 0, members: [0] }], 1, barId);
+    const { chunk } = makeChunk('c1', 200, 300, [{ id: 'late', start, end: 250, kind: 0, members: [0] }], 1, barId);
     sumTimelineRange([chunk], new Map(), kindBasis, [0, 100]);
+    // Nothing is counted without rows, so no owner is looked up either.
+    sumTimelineRange([chunk], new Map(), { ...kindBasis, rowCount: 0 }, [0, 300]);
     expect(barId).not.toHaveBeenCalled();
   });
 
@@ -409,7 +411,7 @@ describe('placeTimelineBars and paintTimelineBars (#4934)', () => {
     };
     const basis: TimelineRowBasis = {
       by: 'kind',
-      rowOf: Uint16Array.from([2, TIMELINE_NO_ROW, 0]),
+      rowOf: Uint32Array.from([2, TIMELINE_NO_ROW, 0]),
       rowCount: 3,
     };
     const { placement, unplaced } = placeTimelineBars(columns, basis);
@@ -433,7 +435,7 @@ describe('placeTimelineBars and paintTimelineBars (#4934)', () => {
     };
     const basis: TimelineRowBasis = {
       by: 'member',
-      rowOf: Uint16Array.from([1, TIMELINE_NO_ROW, 0, 1]),
+      rowOf: Uint32Array.from([1, TIMELINE_NO_ROW, 0, 1]),
       rowCount: 2,
     };
     const { placement, unplaced } = placeTimelineBars(columns, basis);
@@ -445,11 +447,25 @@ describe('placeTimelineBars and paintTimelineBars (#4934)', () => {
     expect(unplaced).toBe(2);
   });
 
+  it('places and sums on rows past 65,535', () => {
+    const rowCount = 70_000, last = rowCount - 1;
+    const basis: TimelineRowBasis = { by: 'member', rowOf: Uint32Array.from({ length: rowCount }, (_, i) => i), rowCount };
+    const { chunk, columns } = makeChunk('c0', 0, 100, [
+      { id: 'a', start: 0, end: 10, kind: 0, members: [65_535, last] },
+      { id: 'b', start: 5, end: 25, kind: 0, members: [last] },
+    ], 0);
+    const { placement, unplaced } = placeTimelineBars(columns, basis);
+    expect([...placement.row]).toEqual([65_535, last, last]);
+    expect(unplaced).toBe(0);
+    const sums = sumTimelineRange([chunk], new Map([['c0', columns]]), basis, [0, 100]);
+    expect([sums.ms[65_535], sums.ms[last], sums.started[last], sums.ms[last - 65_536]]).toEqual([10, 30, 2, 0]);
+  });
+
   it('treats missing members with by: member as all unplaced', () => {
     const columns: TimelineColumns = { kind: Uint16Array.from([0, 1, 2]) };
     const basis: TimelineRowBasis = {
       by: 'member',
-      rowOf: Uint16Array.from([0, 1]),
+      rowOf: Uint32Array.from([0, 1]),
       rowCount: 2,
     };
     const { placement, unplaced } = placeTimelineBars(columns, basis);
