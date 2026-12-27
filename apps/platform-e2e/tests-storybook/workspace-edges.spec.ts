@@ -174,7 +174,7 @@ for (const [item, name, accent] of [['왼쪽으로 접기', 'left', '-2px 0px'],
     const opened = await look('alarms');
     await evidence(page, testInfo, `edges-open-hovered-${name}`);
     expect(opened.background, name).not.toBe(hovered.background);
-    expect(opened.shadow).toContain(`${accent} 0px 0px inset`);
+    expect(opened.shadow).toContain(`) ${accent} 0px 0px inset`);
     await page.keyboard.press('Escape');
   });
 }
