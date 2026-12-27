@@ -16,6 +16,7 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //   - compensation restores the row only after the compensating PATCH
 //     resolves.
 
+import { captureApiSessionUser } from '../../../lib/api/client';
 import { withRequestedId } from '../../../lib/api/path';
 import { ApiError } from '../../../lib/api/types';
 import {
@@ -24,7 +25,7 @@ import {
   snapshotVocDetailForCommand,
 } from '../../../lib/cross-system/useVocDetail';
 import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
-import { useHostNotice } from '../../../lib/host/host-seam';
+import { getMountedHostNotice, useHostNotice } from '../../../lib/host/host-seam';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
 import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
@@ -69,6 +70,12 @@ export interface UseTriageCommandResult {
   commit: (input: TriageInput, onFailure?: () => void) => CallToken;
   undoLast: (token?: CallToken) => void;
 }
+
+type TriageCommandSnapshot = TriageSnapshot & {
+  input: TriageInput;
+  base: VocListItem;
+  isCommandUserActive: () => boolean;
+};
 
 function parseTriageSummary(vocId: string, output: TriageOutput): VocSummaryEnvelope | null {
   try {
@@ -177,14 +184,16 @@ export function useTriageCommand({
     mutate: undoableMutate,
     undoLast,
     state: mutationState,
-  } = useUndoableMutation<TriageInput, TriageOutput, TriageSnapshot & { input: TriageInput; base: VocListItem }>({
+  } = useUndoableMutation<TriageInput, TriageOutput, TriageCommandSnapshot>({
+    isCommandUserActive: (snapshot) => snapshot.isCommandUserActive(),
     // No AbortSignal. An abort cannot un-send a forward PATCH the server may
     // already have committed (#857). The refetch and the compensating PATCH
     // are likewise not tied to the forward call's lifetime.
-    mutationFn: async (input: TriageInput): Promise<TriageOutput> => {
+    mutationFn: async (input, { isCommandUserActive }) => {
       try {
         const detailSnapshot = snapshotVocDetailForCommand(queryClient, input.vocId);
         const output = await patchVocTriage(input);
+        if (!isCommandUserActive()) return output;
         const summaryApplied = settleAnswer('forward', input, output, detailSnapshot);
         onDraftDiscardRef.current?.(input);
         refreshInboxIfOwnerChanged(input, {
@@ -203,9 +212,11 @@ export function useTriageCommand({
         invalidateTriageLists();
         return output;
       } catch (err) {
-        failuresRef.current.get(input)?.();
-        ownWrites.end(input);
-        recoverStaleWrite(input.vocId, err);
+        if (isCommandUserActive()) {
+          failuresRef.current.get(input)?.();
+          ownWrites.end(input);
+          recoverStaleWrite(input.vocId, err);
+        }
         throw err;
       } finally {
         failuresRef.current.delete(input);
@@ -227,8 +238,11 @@ export function useTriageCommand({
       }),
       input,
       base: voc,
+      isCommandUserActive: captureApiSessionUser(),
     }),
     compensateFn: async (snapshot, output: TriageOutput | null) => {
+      const { isCommandUserActive } = snapshot;
+      if (!isCommandUserActive()) return;
       ownWrites.begin(snapshot.input, snapshot.base, true);
       try {
         let detailSnapshot: VocDetailCommandSnapshot | undefined;
@@ -236,10 +250,12 @@ export function useTriageCommand({
           queryClient,
           snapshot,
           output,
+          isCommandUserActive,
           beforePatch: () => {
             detailSnapshot = snapshotVocDetailForCommand(queryClient, snapshot.vocId);
           },
-          restore: (vocId: string) => {
+          restore: (vocId) => {
+            if (!isCommandUserActive()) return;
             refreshInboxIfOwnerChanged(snapshot.input, snapshot);
             onOptimisticRestoreRef.current?.(vocId);
             if (countedRef.current.delete(snapshot.input)) {
@@ -247,18 +263,15 @@ export function useTriageCommand({
             }
           },
         });
+        if (!isCommandUserActive()) return;
         const summaryApplied = settleAnswer('compensate', snapshot.input, compensated, detailSnapshot);
         void invalidateRecovery(queryClient);
         if (!summaryApplied) invalidateNavCounts(queryClient);
         invalidateTriageLists();
       } catch (err) {
-        ownWrites.end(snapshot.input);
-        if (!recoverStaleWrite(snapshot.input.vocId, err)) invalidateTriageLists();
-        // REV-4 case 1: the refetch-failure toast fires exactly once, here —
-        // BEFORE the rethrow; onCompensateError sees the __refetchFailure tag
-        // and skips so the user never sees the toast twice.
-        if (isRefetchFailure(err)) {
-          notify({ tone: 'error', message: REFETCH_FAILURE_TOAST });
+        if (isCommandUserActive()) {
+          ownWrites.end(snapshot.input);
+          if (!recoverStaleWrite(snapshot.input.vocId, err)) invalidateTriageLists();
         }
         throw err;
       }
@@ -275,16 +288,12 @@ export function useTriageCommand({
       onOptimisticRestoreRef.current?.(input.vocId);
       invalidateTriageLists();
     },
-    // REV-4: surface a toast when compensateFn rejects. Two paths land here:
-    //   a) Refetch failure — compensateFn already toasted and tagged the
-    //      error with __refetchFailure; skip toasting again here.
-    //   b) Compensating PATCH failure (e.g. 409) — toast the generic undo error.
-    onCompensateError: (err: unknown) => {
-      if (isRefetchFailure(err)) {
-        // Already toasted by the compensateFn catch block.
-        return;
-      }
-      notify({ tone: 'error', message: COMPENSATE_FAILURE_TOAST });
+    onCompensateError: (err, { isCommandUserActive }) => {
+      if (!isCommandUserActive()) return;
+      getMountedHostNotice(notify)({
+        tone: 'error',
+        message: isRefetchFailure(err) ? REFETCH_FAILURE_TOAST : COMPENSATE_FAILURE_TOAST,
+      });
     },
     // Error matrix (PLAN-21 §302-307): handle via onError so we get the actual error object.
     // REV-1 #5: use the original input.vocId (closure on the failing mutate call),
@@ -307,7 +316,7 @@ export function useTriageCommand({
       if (decision.lockPanel) {
         setPanelLocked(true);
       }
-      notify({
+      getMountedHostNotice(notify)({
         tone: decision.toast.level === 'warning' ? 'warning' : 'error',
         message: decision.toast.message,
       });
