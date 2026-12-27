@@ -37,7 +37,7 @@ function conditionRows(items: ScreenContext['items'], traceId: string | null | u
 function Row({ label, value }: { label: string; value: string }): React.ReactElement {
   return (
     // A stored label can be long too: it wraps instead of pushing the value out of the panel.
-    <FieldRow label={<span className="block max-w-40 wrap-anywhere">{label}</span>} inset="none" wide={value.length > WIDE_VALUE}>
+    <FieldRow label={<span className="block max-w-40 wrap-anywhere">{label}</span>} inset="none" wide={value.length > WIDE_VALUE} className="[&>dd]:user-text">
       {value === '' ? <span className="text-text-muted">{VOC_SCREEN_INFO_COPY.emptyValue}</span> : value}
     </FieldRow>
   );

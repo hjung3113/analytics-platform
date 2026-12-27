@@ -359,6 +359,53 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
     assertNoScreenContextInBody(internalList.body);
   });
 
+  it('answers about similar VOCs name a VOC with screen_context but carry none of it', async () => {
+    const candidate = (await postVoc({ screen_context: SAMPLE_SCREEN_CONTEXT })).json().id as string;
+    const source = (await postVoc({})).json().id as string;
+    const VERSION = 4694;
+    for (const id of [candidate, source]) {
+      await migrate.pool.query(
+        `insert into voc.voc_embeddings
+           (voc_id, workspace_id, embedding_version, provider, model, dimensions, embedding, source_hash)
+         values ($1, $2, $3, 'test', 'screen-ctx', 3, '[1,0,0]'::vector, $4)`,
+        [id, WORKSPACE_ID, VERSION, randomUUID()],
+      );
+    }
+    const identity = { provider: 'test', model: 'screen-ctx', dimensions: 3 };
+    const aiApp = await buildServer({
+      config: { ...loadConfig(), EMBEDDING_PROVIDER: 'fake', EMBEDDING_VERSION: VERSION, VOC_SIMILARITY_PREVIEW: 'enabled' },
+      dbHandle,
+      embeddingProvider: {
+        identity: () => identity,
+        embed: async () => ({ ...identity, embeddingVersion: VERSION, vectors: [[1, 0, 0]] }),
+      },
+    });
+    try {
+      await aiApp.ready();
+      const answers = {
+        sameSystem: await get(`/vocs/${source}`, adminCookie),
+        recommendations: await aiApp.inject({ method: 'GET', url: `/vocs/${source}/recommendations`, headers: hdr(adminCookie) }),
+        preview: await aiApp.inject({
+          method: 'POST',
+          url: '/vocs/similarity-preview',
+          headers: hdr(adminCookie, { 'idempotency-key': randomUUID() }),
+          payload: { primary_managed_system_id: managedSystemId, title: 'Draft', description_rich_content: doc('Draft') },
+        }),
+      };
+      expect(answers.sameSystem.json().similar.items.map((v: { id: string }) => v.id)).toContain(candidate);
+      expect(answers.sameSystem.json().screen_context).toBeNull();
+      for (const [name, res] of Object.entries(answers)) {
+        expect(res.statusCode, `${name}: ${res.body}`).toBe(200);
+        expect(res.body, name).toContain(candidate); // the answer really names the VOC
+        for (const secret of [SCREEN_SENTINEL, LABEL_SENTINEL, VALUE_SENTINEL, PATH_SENTINEL]) {
+          expect(res.body, name).not.toContain(secret);
+        }
+      }
+    } finally {
+      await aiApp.close();
+    }
+  });
+
   it('refuses screen_context on both PATCH routes and keeps it unchanged across description edits', async () => {
     const created = await postVoc({ screen_context: SAMPLE_SCREEN_CONTEXT });
     expect(created.statusCode, created.body).toBe(201);
