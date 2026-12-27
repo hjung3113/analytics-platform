@@ -32,8 +32,11 @@ export type MenuFacts = { startMenuId: string | undefined; rowOf: (menuId: strin
  * left, as one Back step or in the place of the entry (`replace`). `none`: the history stays.
  */
 export type TabWrite = { do: 'none' | 'here' | 'open' } | { do: 'show'; sheet: Sheet; replace?: boolean };
-/** `caller`: it stays with who asked. `side`: the screen beside the first one. `tab`: the card of the shown tab, or the page's title where no strip is drawn. */
-export type FocusAim = 'caller' | 'side' | 'tab';
+/**
+ * `caller`: it stays with who asked. `side`: the screen beside the first one. `tab`: the card of the shown tab, or the page's title where no strip is drawn.
+ * `cards`: the card of the first of these other tabs that is still there and still hidden, else as `tab`.
+ */
+export type FocusAim = 'caller' | 'side' | 'tab' | { cards: readonly string[] };
 export type TabMove = {
   write: TabWrite;
   /** The list once the write is accepted, from the one there is by then. */
@@ -177,7 +180,12 @@ export function planMove(state: TabsState, action: TabAction, facts: MenuFacts):
       const closed = closeTab(now, action.id);
       if (!closed) return stay('tab');
       const list = (held: LiveTabs | null) => (held && closeTab(held, action.id)?.tabs) ?? held;
-      return action.id === shown.tab ? showing(closed.next, { replace: true, list }) : { ...stay('tab'), list };
+      if (action.id === shown.tab) return showing(closed.next, { replace: true, list });
+      // Never the shown tab while another hidden one is left: one more Delete would close the screen the person is looking at (#4748).
+      const { sheets } = now.board;
+      const at = sheets.findIndex(({ id }) => id === action.id);
+      const cards = [...sheets.slice(at + 1), ...sheets.slice(0, at).reverse()].map(({ id }) => id).filter(id => id !== shown.tab);
+      return { ...stay({ cards }), list };
     }
   }
 }
@@ -197,6 +205,8 @@ export function landMove(move: TabMove, held: LiveTabs | null, tab: string, call
   if (move.focus === 'side') return { tabs, focus: 'side' };
   if (move.focus === 'caller' && !callerGone) return { tabs, focus: null };
   const sheets = tabs?.board.sheets ?? [];
-  const card = sheets.length > 1 ? stopOf(sheets, tab) : undefined;
+  const { focus } = move;
+  const aimed = (typeof focus === 'object' ? focus.cards.find(id => id !== tab && sheets.some(sheet => sheet.id === id)) : undefined) ?? stopOf(sheets, tab);
+  const card = sheets.length > 1 ? aimed : undefined;
   return { tabs, focus: card === undefined ? 'title' : { card } };
 }

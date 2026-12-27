@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Image as ImageIcon, Printer } from 'lucide-react';
 import { useI18n, useMessages, usePlatformOptional } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { copyChartImage, imageCopyText, imagePrintFailedText, printChartImage } from './chartImageCopy';
 
 /**
@@ -39,7 +39,7 @@ type ImageActionProps = {
 /** `이미지 복사`: drawn under a menu whose manifest enables `features.export` (same gate as Export), or, with no `PlatformProvider`, only when `standalone.exportAllowed` is true. Mount it only when the chart's `imageCopy` is true. */
 export function ChartImageCopyButton({ capture, fileName, standalone, onOutcome, disabledReason }: ImageActionProps & { fileName: string }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const { allowed, say: localSay, status } = useImageActionGate(standalone);
   const say = onOutcome ?? localSay;
   if (!allowed) return null;
@@ -56,7 +56,7 @@ export function ChartImageCopyButton({ capture, fileName, standalone, onOutcome,
 /** `인쇄`: the same image and the same gate as `ChartImageCopyButton`. `title` is read on click, so a ReactNode heading can pass its rendered text. */
 export function ChartImagePrintButton({ capture, title, standalone, onOutcome, disabledReason }: ImageActionProps & { title: () => string }) {
   const { lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
   const { allowed, say: localSay, status } = useImageActionGate(standalone);
   const say = onOutcome ?? localSay;
   if (!allowed) return null;

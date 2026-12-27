@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { DOCK_MESSAGES } from './messages';
 import { observe, observing } from '../observation';
 import { DockChartHeadProvider } from './DockChartHead';
 import { DockGroup } from './DockGroup';
@@ -65,7 +66,8 @@ export default function DockEngine(props: DockEngineProps) {
   const { panels, drawing, display, layout, addressLayout, layoutScope, visible, maximizedPanelId, minPanelSize, containerRef, instanceId,
     mergeChartHead, rows, floating, interactive, pointerMove, canDropAt, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, tabA11y,
     separatorLabel, outside } = props;
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DOCK_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const surface = useRef<HTMLDivElement>(null);
   const size = useRef<{ width: number; height: number } | null>(null);
   const slots = useRef(new Map<string, HTMLElement>());
@@ -222,7 +224,7 @@ export default function DockEngine(props: DockEngineProps) {
       <div ref={native.preview} data-dock-native-target hidden />
     </div>
     {movable && native.tabDrag && rows?.dropBelowLabel && <div ref={native.strip} data-dock-drop-below className="sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed border-border-strong bg-surface-card text-sm text-text-muted">{rows.dropBelowLabel}</div>}
-    {pointerMove && <p role="status" className="sr-only">{status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
+    {pointerMove && <p role="status" className="sr-only">{status?.kind === 'retry' ? shared('workspaceDropTargetChanged') : ''}</p>}
   </DockChartHeadProvider></DockSurface>;
 }
 

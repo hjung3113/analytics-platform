@@ -1,7 +1,7 @@
 import { usePanelPreview } from '../workspace/panelPreview';
 import type { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import type { COMPONENTS_MESSAGES } from '../messages';
+import type { CHART_MESSAGES } from './messages';
 import { AbsentKey } from './AbsentKey';
 import type { AbsentState } from './chartApplicability';
 import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
@@ -54,7 +54,7 @@ export function FrameLegend({
   plotCategoryValueMarks: { byCategory: ReadonlyMap<string, number>; label: string } | undefined;
   showMinMax: boolean;
   t: ReturnType<typeof useI18n>['t'];
-  m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+  m: ReturnType<typeof useMessages<keyof typeof CHART_MESSAGES>>;
 }) {
   const preview = usePanelPreview();
   const periodLegendColumnCount = Math.max(series.length, compareSeries?.length ?? 0);

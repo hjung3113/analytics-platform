@@ -23,6 +23,7 @@ import { DATE_SELECTION_DIMENSION, EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOp
 import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { StateMessage } from '../StateView';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, FILL_CARD_CLASS, FILL_CHART_MIN_HEIGHT, FILL_PLOT_BASE_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
@@ -485,7 +486,8 @@ function StandaloneFrame<P, T>(p: AnalysisChartFrameProps<P, T>) {
 
 function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> & { host: FrameHost; editor: AnnotationEditor }) {
   const { t, lang } = useI18n();
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(CHART_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const compactEmbedded = useEmbeddedChrome();
   const queryPanel = useContext(QueryPanelContentContext);
   const declaredPanel = useContext(DeclaredQueryPanelContext);
@@ -1585,7 +1587,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         {annotateRange}{extraSelectionActions}{pointSelectionActions?.()}{applyRange}
         {equipmentAction && <NextAnalysisActionButton action={equipmentAction} announceReason />}
         {nextSelectionCount > 0 && <span aria-live="polite" className="tabular text-text-secondary">{m('chartSetCount', { count: nextSelectionCount })}</span>}
-        {urlSet?.values.length === ANALYSIS_SELECTION_MAX_VALUES && <span role="status" className="text-text-secondary">{m('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })}</span>}
+        {urlSet?.values.length === ANALYSIS_SELECTION_MAX_VALUES && <span role="status" className="text-text-secondary">{shared('chartSetLimit', { limit: ANALYSIS_SELECTION_MAX_VALUES })}</span>}
         {clearSelection}
       </div>
       {confirmPeriod}

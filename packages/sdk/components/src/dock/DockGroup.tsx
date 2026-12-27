@@ -1,7 +1,7 @@
 import { ChevronDown, GripVertical } from 'lucide-react';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@ap/ui';
 import { useMessages } from '@ap/kernel';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { DOCK_MESSAGES } from './messages';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type PointerEvent } from 'react';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, useDockChartSlot } from './DockChartHead';
@@ -169,7 +169,7 @@ function TabOverflow({ group, title, activate, tabs }: {
   activate: (id: string) => void;
   tabs: React.RefObject<HTMLDivElement | null>;
 }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(DOCK_MESSAGES);
   const selected = useRef<string | undefined>(undefined);
   const label = m('dockMoreTabs');
   return <div data-dock-tab-overflow className="flex shrink-0 items-center">

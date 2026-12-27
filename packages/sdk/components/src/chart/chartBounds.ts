@@ -3,7 +3,7 @@ import type { CustomSeriesOption } from 'echarts/charts';
 import type { ChartSeries } from './AnalysisChartFrame';
 import { CHART_BAND_OPACITY, chartSegmentedBoundsTheme } from './EChart';
 import { toMs } from './analysisChartShared';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { CHART_MESSAGES } from './messages';
 import { chartDiagnostic } from './chartRows';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
@@ -40,9 +40,9 @@ export function normalizeBound(bound: Bound): Bound {
 }
 
 export const boundLabelsOf = (labels: ChartBoundLabels | undefined, lang: Lang): Required<ChartBoundLabels> => ({
-  upper: labels?.upper ?? formatText(COMPONENTS_MESSAGES.chartUpperBound, lang),
-  lower: labels?.lower ?? formatText(COMPONENTS_MESSAGES.chartLowerBound, lang),
-  band: labels?.band ?? formatText(COMPONENTS_MESSAGES.chartBoundRange, lang),
+  upper: labels?.upper ?? formatText(CHART_MESSAGES.chartUpperBound, lang),
+  lower: labels?.lower ?? formatText(CHART_MESSAGES.chartLowerBound, lang),
+  band: labels?.band ?? formatText(CHART_MESSAGES.chartBoundRange, lang),
 });
 
 function projectBoundDomain(i: BoundInput) {

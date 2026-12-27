@@ -3,7 +3,7 @@ import { useContext, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { STAT_CARD_MESSAGES } from './statCardMessages';
 import { useInQueryPanel, useInWorkspacePanel } from '../workspace/panelContext';
 import { WorkspaceQueryBarContext } from '../archetypes/WorkspaceQueryBar';
 import { useCompactPageDensity } from '../pageDensity';
@@ -71,7 +71,7 @@ function fitStatValue(piece: HTMLElement, minFontPx: number) {
 }
 
 function ComparisonRows({ comparison, children }: { comparison: StatCardComparison; children: ReactNode }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(STAT_CARD_MESSAGES);
   const { lang } = useI18n();
   const { current, previous, kind, good, noChangeBand = 0, formatValue, formatChange } = comparison;
   const band = Number.isFinite(noChangeBand) && noChangeBand > 0 ? noChangeBand : 0;

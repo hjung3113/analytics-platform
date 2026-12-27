@@ -4,7 +4,7 @@ import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label, SkeletonRows, StatusBadge, cn } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
-import { COMPONENTS_MESSAGES } from '../messages';
+import { FILTER_MESSAGES } from './messages';
 import { applyFacetedRuleGesture, buildFacetedSetIndex, canonicalizeFacetedRule, evaluateFacetedSet, facetCheckedState, facetUniverse, facetValues, outsideFixedIds, requiredRulePicks, rulePicks, sameFacetedRule, type FacetedRuleGesture, type FacetedSetFacet, type FacetedSetIndex, type FacetedSetItem, type FacetedSetValue } from './facetedSet';
 import { itemAt } from '../itemAt';
 
@@ -72,7 +72,7 @@ export function FacetedSetDialog(props: FacetedSetDialogProps) {
 
 function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, allowFixed = true, selectAllResults = false, applyMode = 'manual', initialFacet, resultColumns, valueLabel = identityLabel,
   itemKindLabel, formatCount = plainCount, status = 'ready', onRetry, note, errorDetail, save, saveSlot, settingsSlot }: FacetedSetDialogProps & { index: FacetedSetIndex }) {
-  const m = useMessages(COMPONENTS_MESSAGES);
+  const m = useMessages(FILTER_MESSAGES);
   const { t, lang } = useI18n();
   const direct = applyMode === 'direct';
   const id = useId();
