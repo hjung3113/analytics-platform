@@ -3,6 +3,7 @@ import type { Text } from '@ap/contracts';
 import { ACTION_OUTCOME_MESSAGES } from '../action-outcome/messages';
 import { ACTIVITY_MESSAGES } from '../activity/messages';
 import { CHART_MESSAGES } from '../chart/messages';
+import { NEXT_ANALYSIS_MESSAGES } from '../chart/nextAnalysisMessages';
 import { DOCK_MESSAGES } from '../dock/messages';
 import { DRAWER_MESSAGES } from '../drawer/messages';
 import { FILTER_MESSAGES } from '../filters/messages';
@@ -13,7 +14,7 @@ import { STATUS_CHANGE_MESSAGES } from '../status-change/messages';
 
 const TABLES: Record<string, Record<string, Text>> = {
   COMPONENTS_MESSAGES, ACTION_OUTCOME_MESSAGES, ACTIVITY_MESSAGES, CHART_MESSAGES, DOCK_MESSAGES, DRAWER_MESSAGES, FILTER_MESSAGES,
-  PEOPLE_MESSAGES, STAT_CARD_MESSAGES, STATUS_CHANGE_MESSAGES,
+  NEXT_ANALYSIS_MESSAGES, PEOPLE_MESSAGES, STAT_CARD_MESSAGES, STATUS_CHANGE_MESSAGES,
 };
 
 /** The words load with the code that reads them (#4900), so each table has to be whole on its own. */

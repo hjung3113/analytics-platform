@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import type { Result } from '@ap/contracts';
 import { UNDO_WINDOW_MS, useMessages } from '@ap/kernel';
 import { useHostPlatformOptional } from '@ap/kernel/host';
+import { COMPONENTS_MESSAGES } from '../messages';
 import { ACTION_OUTCOME_MESSAGES } from './messages';
 
 /** A success toast leaves after this long; the Kernel pauses it under the pointer or focus. */
@@ -60,6 +61,7 @@ export interface ActionOutcome {
 export function useActionOutcome(): ActionOutcome {
   const platform = useHostPlatformOptional();
   const m = useMessages(ACTION_OUTCOME_MESSAGES);
+  const shared = useMessages(COMPONENTS_MESSAGES);
   const report = useCallback(<T,>(result: Result<T>, spec: ActionOutcomeSpec<T>): void => {
     if (!result.ok) { spec.onError(result); return; }
     if (!platform) return;
@@ -77,14 +79,14 @@ export function useActionOutcome(): ActionOutcome {
             if (started || !isCurrentGeneration()) return;
             started = true;
             dismissToast(id);
-            const failed = (message: string) => toast(m('actionOutcomeUndoFailed', { message }), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
-            const unconfirmed = () => toast(m('actionOutcomeUndoUnknown'), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
+            const failed = (message: string) => toast(shared('actionOutcomeUndoFailed', { message }), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
+            const unconfirmed = () => toast(shared('actionOutcomeUndoUnknown'), { tone: 'danger', durationMs: ACTION_OUTCOME_DURATION_MS });
             // The async wrapper turns a synchronous throw into a rejection, so every way `run` can end meets in one place.
             (async () => undo.run())().then(
               outcome => {
                 if (!isCurrentGeneration()) return;
                 if (!outcome.ok) {
-                  failed(outcome.detail ?? m('actionOutcomeUndoRefused'));
+                  failed(outcome.detail ?? shared('actionOutcomeUndoRefused'));
                   return;
                 }
                 const { done } = undo;
@@ -101,6 +103,6 @@ export function useActionOutcome(): ActionOutcome {
       return;
     }
     toast(text, open ? { action: { label: open.label?.trim() ? open.label : m('actionOutcomeOpen'), onAction: () => { if (isCurrentGeneration()) open.run(); } }, durationMs: ACTION_OUTCOME_DURATION_MS } : { durationMs: ACTION_OUTCOME_DURATION_MS });
-  }, [platform, m]);
+  }, [platform, m, shared]);
   return { report };
 }

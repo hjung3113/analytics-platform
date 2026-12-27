@@ -4,7 +4,7 @@ import { DATE_SELECTION_DIMENSION, formatExactPeriod, periodFromDayRange, period
 import { useDrill, useI18n, useMessages, usePlatform, usePlatformOptional, type DrillNavigationOptions } from '@ap/kernel';
 import { useAnalysisSelectionChannelName, useOpenBeside } from '@ap/kernel/host';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, Popover, PopoverTrigger } from '@ap/ui';
-import { CHART_MESSAGES } from './messages';
+import { NEXT_ANALYSIS_MESSAGES } from './nextAnalysisMessages';
 import { analysisSelectionLabel } from '../filters/analysisSelectionLabel';
 import { AnalysisPanelAddContext, hasCategorizedPanels, type AnalysisPanelDestinations, type AnalysisPanelDraft, type PanelAddItem } from '../workspace/PanelAdd';
 import { PanelListRows } from '../workspace/PanelListRows';
@@ -58,7 +58,7 @@ function useBesideAction(range: Range | null, dayAxis: boolean): GroupAction | n
   const beside = useOpenBeside();
   const global = usePlatformOptional()?.global;
   const { tx, lang } = useI18n();
-  const m = useMessages(CHART_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   if (!beside?.menus.length || !range || !global) return null;
   const period = (dayAxis ? periodFromDayRange : periodFromTimeRange)(range, global);
   if (!period) return null;
@@ -77,7 +77,7 @@ export function OpenBesideMenu({ range, dayAxis }: { range: Range; dayAxis: bool
 
 function usePanelChoices() {
   const { tx } = useI18n();
-  const m = useMessages(CHART_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   return (workspace: AnalysisPanelDestinations, item: PanelAddItem & { placed: boolean }, draft: Omit<AnalysisPanelDraft, 'mode'>, reason?: string): Choice[] => {
     const add = (input: AnalysisPanelDraft): unknown => {
       const opened: unknown = workspace.onAdd(input);
@@ -107,7 +107,7 @@ export function useNextAnalysisItems({ output, selection, pointDrill, workspace 
   const { depth, levels, enter, invalid, trail } = useDrill();
   const basisMemory = useDrillBasisChoice(platform, trail);
   const { tx, t, lang } = useI18n();
-  const m = useMessages(CHART_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const menu = platform.route?.menu;
   const panels = menu ? platform.registry.panels(menu.id) : [];
@@ -262,7 +262,7 @@ function ActionMenu({ action, focusKey }: { action: GroupAction; focusKey?: stri
 /** A workspace can use the same choices and focus behavior with explicit inputs instead of a chart selection. */
 export function ToolbarAnalysisPanelAdd({ workspace }: { workspace: AnalysisPanelDestinations }) {
   const { tx } = useI18n();
-  const m = useMessages(CHART_MESSAGES);
+  const m = useMessages(NEXT_ANALYSIS_MESSAGES);
   const panelChoices = usePanelChoices();
   const focusKey = useId();
   const choices = workspace.items.flatMap(item => {

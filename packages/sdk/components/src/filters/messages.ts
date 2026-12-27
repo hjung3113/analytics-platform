@@ -3,7 +3,6 @@ import type { Text } from '@ap/contracts';
 /** Words only the filter widgets and the selection chips read. Apart from `COMPONENTS_MESSAGES`, so they load with those parts and not with every screen (#4900). */
 export const FILTER_MESSAGES = {
   analysisSelectionGroup: { ko: '분석 선택', en: 'Analysis selections' },
-  analysisSelectionMoreValues: { ko: '{first} 외 {count}', en: '{first} + {count}' },
   analysisSelectionUnavailable: { ko: '해당 없음', en: 'No match' },
   analysisSelectionFiltered: { ko: '필터됨 · {count} · 선택 적용', en: 'Filtered · {count} · Selection applied' },
   analysisSelectionNotApplied: { ko: '적용 안 됨', en: 'Not applied' },

@@ -286,4 +286,11 @@ export const COMPONENTS_MESSAGES = {
   workspacePanelHeldSource: { ko: '이 차트의 선택을 유지 중인 패널이 있습니다', en: 'A panel holds this chart’s selection' },
   workspacePanelFollow: { ko: '따라가기로 바꾸기', en: 'Switch to follow' },
   workspacePanelsUnreadable: { ko: '저장된 패널 구성을 읽을 수 없어 기본 패널로 열었습니다.', en: 'The saved panel configuration could not be read, so the default panels were opened.' },
+
+  // An undo's result (read by action-outcome and by the table's batch bar)
+  actionOutcomeUndoFailed: { ko: '{message} 변경은 그대로 남아 있습니다.', en: '{message} The change stays.' },
+  actionOutcomeUndoRefused: { ko: '되돌리지 못했습니다.', en: 'Could not undo.' },
+  actionOutcomeUndoUnknown: { ko: '되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.', en: 'Could not confirm whether the undo was applied. Refresh the screen to check.' },
+  // A selection's label (read by the filters and by the charts' «다음 분석»)
+  analysisSelectionMoreValues: { ko: '{first} 외 {count}', en: '{first} + {count}' },
 } satisfies Record<string, Text>;

@@ -98,6 +98,7 @@ describe('findStartOffenders (#4380)', () => {
     ['component words', 'C:\\repo\\packages\\sdk\\components\\src\\file-attach\\messages.ts'],
     // #4900: the words of the parts a screen loads with its own code.
     ['component words', '/repo/packages/sdk/components/src/chart/messages.ts'],
+    ['component words', '/repo/packages/sdk/components/src/chart/nextAnalysisMessages.ts'],
     ['component words', '/repo/packages/sdk/components/src/filters/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/drawer/messages.ts'],
     ['component words', '/repo/packages/sdk/components/src/activity/messages.ts'],
