@@ -605,6 +605,11 @@ function useSavedViewController(
   }, [isNewestOf, tabWork, store]);
 
   const sidebarPick = host.screenMode === 'main' && pick?.kind === 'arrival' && pick.menuId === menuId ? pick : undefined;
+  const sidebarPickEnded = useSyncExternalStore(
+    sidebarPick?.subscribe ?? NOOP_SUBSCRIBE,
+    sidebarPick?.ended ?? TRUE_SNAPSHOT,
+    TRUE_SNAPSHOT,
+  );
   const [tick, setTick] = useState(0);
   const readSeq = useRef(0);
   const listWaiters = useRef(new Set<() => void>());
@@ -700,7 +705,7 @@ function useSavedViewController(
     && (panelSlots?.captureSlot<MenuViewPanels | null>(PANELS_SLOT, PANELS_SLOT).value ?? null) !== null, [selectedMenuView, panelSlots]);
 
   // Latest values for async callbacks. `intent` numbers the user's latest restore/pick/save: a result that arrives after a newer one, a changed address or generation, or the screen's unmount is dropped.
-  const latest = { gen, screen, entryGen, arrival, enabled, paneId, currentScope, revision, status, support, readRecord, readOpenView, host, entryKey, materialize, explicitEntry, t, applied, selectedId, selected, find, listReading: enabled && readLists };
+  const latest = { gen, screen, entryGen, arrival, enabled, paneId, currentScope, revision, status, support, readRecord, readOpenView, host, entryKey, materialize, explicitEntry, t, applied, selectedId, selected, find, listReading: enabled && readLists, sidebarPick };
   const live = useRef(latest);
   const awaitsReopening = useCallback((onlyId?: string) => {
     const { selectedId: id, selected: shown, support: declared, readRecord: earlier, readOpenView: taken } = live.current;
@@ -835,21 +840,22 @@ function useSavedViewController(
     return away ? 'away' : 'no';
   }, [panelSlots]);
   const missingBlockOf = useCallback((
-    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host'>,
+    at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
     sync: typeof listSync.current,
-    content: ReturnType<EntryRunner['get']>['content'],
+    entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
-    if (panelsMissing(at, content) !== 'awaiting') return null;
+    if (panelsMissing(at, entryState.content) !== 'awaiting') return null;
+    if ((at.sidebarPick !== undefined && !at.sidebarPick.ended()) || entryState.selection.kind === 'held') return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
   }, [panelsMissing]);
   const readSaveBlocks = useCallback(() => {
     const base = readSlotSaveBlocks();
-    const missing = missingBlockOf(live.current, listSync.current, selectionRunner.get().content);
+    const missing = missingBlockOf(live.current, listSync.current, selectionRunner.get());
     return missing === null ? base : base.length === 0 ? [missing] : [...base, missing];
   }, [readSlotSaveBlocks, missingBlockOf, selectionRunner]);
   const slotSaveBlocks = readSlotSaveBlocks();
-  const missingBlock = missingBlockOf(latest, listSync.current, entrySnapshot.content);
+  const missingBlock = missingBlockOf(latest, listSync.current, entrySnapshot);
   const saveBlocked = useMemo(
     () => missingBlock === null ? slotSaveBlocks : slotSaveBlocks.length === 0 ? [missingBlock] : [...slotSaveBlocks, missingBlock],
     [slotSaveBlocks, missingBlock],
@@ -985,7 +991,13 @@ function useSavedViewController(
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
-    if (id != null) void apply(id, 'selected', sidebarPick).then(sidebarPick?.onOutcome);
+    if (id != null) {
+      const currentPick = sidebarPick;
+      void apply(id, 'selected', currentPick).then(outcome => {
+        currentPick?.end();
+        currentPick?.onOutcome?.(outcome);
+      });
+    }
   }, [enabled, blocked, host.scope.status, host.scope.scopeId, sidebarPick, apply]);
   useEffect(() => {
     if (!entry || !entryKey) return;
@@ -1016,7 +1028,8 @@ function useSavedViewController(
   const drillPath = useMemo(() => drillPathKeys(menu), [menu]);
   const comparisonSupport = enabled && !blocked ? support : undefined;
   const list = loaded?.status === 'ready' ? 'ready' : 'unavailable';
-  const sidebar = sidebarPick === undefined ? 'none' : 'arrival';
+  const asking = (sidebarPick !== undefined && !sidebarPickEnded) || selectionPhase.kind === 'held';
+  const sidebar = asking ? 'arrival' : 'none';
   const defaultOnEntry = explicitEntry ? null : defaultId;
   useEffect(() => {
     const prevJudgement = judgementState.current;
@@ -1039,7 +1052,7 @@ function useSavedViewController(
         : open?.takenBy.has(arrival) === true;
       const untaken = selected && comparisonSupport && sidebar === 'none' && !taken && isOpenable(selected.view, comparisonSupport)
         ? selected.view : null;
-      const view = judgement.delivery === 'restore' ? judgement.view : untaken;
+      const view = taken ? null : judgement.delivery === 'restore' ? judgement.view : untaken;
       if (view?.kind === 'condition-set') resume(view, currentScope);
       else if (view && reopens()) deliverSelection({ kind: 'restore', view, scopeId: currentScope });
     }
@@ -1411,3 +1424,4 @@ function useSavedViewController(
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;
+const TRUE_SNAPSHOT = () => true;
