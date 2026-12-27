@@ -215,7 +215,10 @@ bk_service_image() { # bk_service_image <service>: the answers of bk_service_con
 # Every printed `up` closes stdin: Compose 5.8.0 asks there whether to delete a volume whose definition changed.
 bk_data_up_cmd() { # bk_data_up_cmd [--force-recreate]: starts postgres and minio and applies their settings. Without the restore pin file, which names neither
   # The flag is for a way back to other volumes: before 2.32.0 compose does not see a changed volume `name:` as a change (restore.sh).
-  printf '%s up -d %s--no-deps --wait postgres minio </dev/null\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "${1:+$1 }"
+  # It takes a service whose volumes they use (`volumes_from`) along: with --no-deps they would come back on its present ones.
+  local how=--no-deps
+  [ -z "${1:-}" ] || how="$1 --always-recreate-deps"
+  printf '%s up -d %s --wait postgres minio </dev/null\n' "$(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}")" "$how"
 }
 bk_refuse_several_data() { # bk_refuse_several_data <service> <names>
   bk_die "there are several $1 containers ($2). Nothing was stopped or recreated. An interrupted \`up\` can leave two: find the one that is in use, remove the other (docker rm <name>, without -v), then run this again."
@@ -286,8 +289,10 @@ bk_menu_check() { # bk_menu_check <backend image id> <private directory for a te
   esac
   return 1
 }
-# Data volume identity check before anything is stopped (#4787). Compose builds a one-off candidate container per service
-# with --entrypoint sh, and we compare its real stat identity and /proc/self/mountinfo against the installed container.
+# Data volume identity (#4787). Before anything is stopped, Compose builds a one-off candidate container per service with
+# --entrypoint sh, and its real stat identity and /proc/self/mountinfo are compared with the installed container: an early
+# refusal. A later `up` can still attach something else (`volumes_from`), so the same comparison runs again on the real
+# containers after each start (bk_verify_data_mounts), against what this check recorded in <private-tmp-dir>.
 bk_mount_desc() {
   case "$1" in
     volume) [[ "$3" =~ ^[0-9a-f]{64}$ ]] && printf 'unnamed volume %s (%s)' "$3" "$2" || printf 'volume %s (%s)' "$3" "$2" ;;
@@ -297,7 +302,7 @@ bk_mount_desc() {
 }
 BK_VOLCHECK_CTR='' # the check container running now; TERM leaves a one-off container running even with --rm
 BK_VOLCHECK_N=0
-bk_volcheck_name() { BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-volcheck-$$-$BK_VOLCHECK_N"; }
+bk_volcheck_name() { BK_VOLCHECK_N=$((BK_VOLCHECK_N + 1)); BK_VOLCHECK_CTR="$PROJECT-volcheck-$$-$RANDOM$RANDOM-$BK_VOLCHECK_N"; } # random: a process id can come back, and cleanup removes by this name
 bk_volcheck_cleanup() { # bk_volcheck_cleanup [exit-code]: removes a check container that may still exist; never changes exit code
   local rc="${1:-0}" max=1 try=1 removed=0 out listed
   [ -n "$BK_VOLCHECK_CTR" ] || return 0
@@ -308,7 +313,8 @@ bk_volcheck_cleanup() { # bk_volcheck_cleanup [exit-code]: removes a check conta
     try=$((try + 1))
   done
   if [ "$removed" -eq 0 ]; then
-    if ! listed="$(docker ps -a -q --filter "name=^/${BK_VOLCHECK_CTR}$" 2>/dev/null)" || [ -n "$listed" ]; then
+    # After a signal docker may still finish creating it, so an empty list is no proof then.
+    if ! listed="$(docker ps -a -q --filter "name=^/${BK_VOLCHECK_CTR}$" 2>/dev/null)" || [ -n "$listed" ] || [ "$max" -gt 1 ]; then
       bk_log "WARNING: check container $BK_VOLCHECK_CTR may still exist (could not confirm removal); remove it with: docker rm -fv $BK_VOLCHECK_CTR"
     fi
   fi
@@ -321,6 +327,7 @@ for d in "$@"; do
   e=0
   if [ -d "$d" ]; then
     e=1
+    ls -A "$d" >/dev/null 2>&1 || e=0
     for x in "$d"/* "$d"/.[!.]* "$d"/..?*; do [ -e "$x" ] || [ -L "$x" ] && { e=0; break; }; done
   fi
   printf "S\t%s\t%s\t%s\t%s\n" "$d" "$id" "$b" "$e"
@@ -334,20 +341,33 @@ bk_path_touches() { # 0 when $1 is at, above or below $2
   case "$2" in "$1"/*) return 0 ;; esac
   return 1
 }
-bk_volcheck_report_created() { # <v_before> <v_after> <v_ok> <d> <t0> <birth> <empty>; birth 0: no folder that can be new
-  local vb="$1" va="$2" vok="$3" d="$4" t0="$5" birth="${6:-0}" empty="${7:-0}" new_vols='' nv
+bk_mount_root() { # bk_mount_root <d> <probe output>: what is mounted at <d>, as its path on the file system it comes from
+  BK_D="$1" awk '
+    function esc(s) { gsub(/\\/, "\\134", s); gsub(/ /, "\\040", s); gsub(/\t/, "\\011", s); return s }
+    $0 == "M" { m = 1; next }
+    m && $5 == esc(ENVIRON["BK_D"]) { r = $4 }
+    END { print (r == "" ? "nothing" : r) }
+  ' "$2"
+}
+bk_volcheck_report_created() { # <v_before> <v_after> <v_ok> <t0> [<d> <birth> <empty> <probe output>]; birth 0: no folder that can be new
+  local vb="$1" va="$2" vok="$3" t0="$4" d="${5:-}" birth="${6:-0}" empty="${7:-0}" root='' new_vols='' nv
   if [ "$vok" -eq 0 ]; then
     bk_log '   Could not tell whether this check created a new Docker volume (could not list project volumes).'
     return 0
   fi
+  [ -z "$d" ] || root="$(bk_mount_root "$d" "$8")"
   while IFS= read -r nv; do
     [ -n "$nv" ] || continue
     [[ "$nv" =~ ^[0-9a-f]{64}$ ]] && continue
     new_vols=1
-    bk_log "   This check created an empty volume $nv; remove it with: docker volume rm $nv"
+    # A command that deletes only for the volume that the check container itself had, and only while it is empty.
+    case "$empty$root" in
+      1*/"$nv"/_data) bk_log "   This check created an empty volume $nv; remove it with: docker volume rm $nv" ;;
+      *) bk_log "   Volume $nv appeared during this check, which may have created it. Look at what it holds and who uses it before you remove it." ;;
+    esac
   done < <(LC_ALL=C comm -13 "$vb" "$va")
   if [ -z "$new_vols" ] && [ -n "$d" ] && [[ "$birth" =~ ^[1-9][0-9]*$ ]] && [ "$birth" -ge "$t0" ] && [ "$empty" = 1 ]; then
-    bk_log "   The folder the settings name for $d was created empty by this check and can be removed with rmdir."
+    bk_log "   The folder the settings name for $d is empty and new; this check may have created it. Make sure that nothing else needs it before you remove it."
   fi
 }
 bk_volcheck_cmp() { # <d> <inst_out> <cand_out>: prints OK, INST_BAD, CAND_BAD, or <KIND>\t<path>\t<birth>\t<empty>
@@ -394,12 +414,45 @@ bk_volcheck_cmp() { # <d> <inst_out> <cand_out>: prints OK, INST_BAD, CAND_BAD, 
     }
   ' "$2" "$3"
 }
+bk_volcheck_no_writes() { # <service> <private-tmp-dir> <data mount>...: refuses settings with which Compose itself would write into a data volume while it starts the check container
+  local svc="$1" f="$2/volcheck-reset.yml" base none kind target d why='' seen=''
+  shift 2
+  why="could not check $svc: docker compose could not resolve the configuration. Nothing was stopped or recreated. See why with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
+  # Compose's own hash of the service, with and without a setting, says whether the setting is there; no value is read.
+  base="$(bk_dc config --hash "$svc" 2>/dev/null)" && [ -n "$base" ] || bk_die "$why"
+  printf 'services:\n  %s:\n    post_start: !reset []\n    configs: !reset []\n    secrets: !reset []\n' "$svc" >"$f" || bk_die "could not write $f. Nothing was stopped or recreated."
+  none="$(BK_COMPOSE_PINS="$f" bk_dc config --hash "$svc" 2>/dev/null)" && [ -n "$none" ] || bk_die "$why"
+  [ "$none" != "$base" ] || return 0
+  printf 'services:\n  %s:\n    post_start: !reset []\n' "$svc" >"$f" || bk_die "could not write $f. Nothing was stopped or recreated."
+  none="$(BK_COMPOSE_PINS="$f" bk_dc config --hash "$svc" 2>/dev/null)" && [ -n "$none" ] || bk_die "$why"
+  [ "$none" = "$base" ] || bk_die "$svc has a post_start hook. The check container would run it on the installed data, so the data volumes cannot be checked. Nothing was stopped or recreated. Take post_start of $svc out of the compose files for the upgrade, then run this again."
+  why="$svc has a config or secret inside a data volume, or at a path this check cannot read. Compose would write it into the installed data when the check starts, so the data volumes cannot be checked. Nothing was stopped or recreated. Give the configs and secrets of $svc a plain target path outside its data volumes for the upgrade, then run this again."
+  while IFS=$'\t' read -r kind target; do
+    [ "$kind" != end ] || break
+    seen=1
+    case "$target" in /*) ;; *) target="/$target"; [ "$kind" = configs ] || target="/run/secrets$target" ;; esac
+    case "$target" in *[\'\"\\]*|*..*|*//*|*/./*) bk_die "$why" ;; esac
+    for d in "$@"; do ! bk_path_touches "$target" "$d" || bk_die "$why"; done
+  done < <(bk_dc config "$svc" 2>/dev/null | awk -v svc="  $svc:" '
+    function out() { if (src != "") print kind "\t" (tgt != "" ? tgt : src); src = tgt = "" }
+    /^[^ ]/ { out(); top = $0; on = 0; kind = ""; next }
+    top != "services:" { next }
+    /^  [^ ]/ { out(); on = ($0 == svc); kind = ""; next }
+    !on { next }
+    /^    [^ -]/ { out(); kind = ($1 == "configs:" || $1 == "secrets:") ? substr($1, 1, 7) : ""; next }
+    kind == "" { next }
+    /^      - / { out(); src = "?\\"; sub(/^      - /, "        ") }
+    /^        source: / { src = substr($0, 17) }
+    /^        target: / { tgt = substr($0, 17) }
+    END { out(); print "end" }')
+  [ -n "$seen" ] || bk_die "$why"
+}
 bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless every data mount matches the installed one
   local tmp_dir="$1" svc rc no_started='' pg_id='' pg_name='' minio_id='' minio_name='' pg_never='' minio_never=''
   local cid cname def_dir st sa running img kind t src dst in_cv i emp probe_yml t0 vok res r_kind r_path r_birth r_emp why env_var
   local settings="${VOLUME_SETTINGS:-RELEASE_POSTGRES_VOLUME and RELEASE_MINIO_VOLUME, or the volumes of a compose file or an override}"
-  local inspect_fmt='{{.State.Status}}{{"\x1f"}}{{.State.StartedAt}}{{"\x1f"}}{{.State.Running}}{{"\x1f"}}{{.Image}}{{"\x1e"}}{{range .Mounts}}{{if and .RW (or (eq .Type "volume") (eq .Type "bind"))}}M{{"\x1f"}}{{.Type}}{{"\x1f"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{"\x1f"}}{{.Destination}}{{"\x1e"}}{{end}}{{end}}{{if .Config}}{{range $k, $_ := .Config.Volumes}}V{{"\x1f"}}{{$k}}{{"\x1e"}}{{end}}{{end}}'
-  local -a all_ds all_types all_srcs all_imgonly cvs ds types srcs
+  local inspect_fmt='{{.State.Status}}{{"\x1f"}}{{.State.StartedAt}}{{"\x1f"}}{{.State.Running}}{{"\x1f"}}{{.Image}}{{"\x1e"}}{{range .Mounts}}{{if and .RW (or (eq .Type "volume") (eq .Type "bind"))}}M{{"\x1f"}}{{.Type}}{{"\x1f"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{"\x1f"}}{{.Destination}}{{"\x1e"}}{{end}}{{if eq .Type "tmpfs"}}T{{"\x1f"}}{{.Destination}}{{"\x1e"}}{{end}}{{end}}{{range $k, $_ := .HostConfig.Tmpfs}}T{{"\x1f"}}{{$k}}{{"\x1e"}}{{end}}{{if .Config}}{{range $k, $_ := .Config.Volumes}}V{{"\x1f"}}{{$k}}{{"\x1e"}}{{end}}{{end}}'
+  local -a all_ds all_types all_srcs all_imgonly cvs ds types srcs tmpfs
 
   for svc in postgres minio; do
     rc=0; bk_service_container "$svc" 2>/dev/null || rc=$?
@@ -434,15 +487,16 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
   for svc in postgres minio; do
     cid="$minio_id"; cname="$minio_name"; def_dir=/data
     [ "$svc" = postgres ] && { cid="$pg_id"; cname="$pg_name"; def_dir=/var/lib/postgresql/data; }
-    all_ds=(); all_types=(); all_srcs=(); all_imgonly=(); cvs=()
+    all_ds=(); all_types=(); all_srcs=(); all_imgonly=(); cvs=(); tmpfs=()
     {
       IFS=$'\x1f' read -r -d $'\x1e' st sa running img || bk_die "could not check $svc: unexpected inspect output. Nothing was stopped or recreated."
       while IFS=$'\x1f' read -r -d $'\x1e' kind t src dst; do
         case "$kind" in
-          M) case "$dst" in *$'\n'*|*$'\r'*) bk_die "could not check $svc: a data mount destination contains a line break. Nothing was stopped or recreated. Fix the volume setting and run this again." ;; esac
+          M) case "$dst" in *$'\n'*|*$'\r'*|*$'\t'*) bk_die "could not check $svc: a data mount destination contains a line break or a tab. Nothing was stopped or recreated. Fix the volume setting and run this again." ;; esac
              [ "$dst" != / ] && dst="${dst%/}"
              all_types+=("$t"); all_srcs+=("$src"); all_ds+=("$dst") ;;
           V) [ "$t" != / ] && t="${t%/}"; cvs+=("$t") ;;
+          T) tmpfs+=("$t") ;;
         esac
       done
     } <"$tmp_dir/inspect-$svc"
@@ -460,8 +514,13 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
         || bk_die "could not check $svc: could not read the installed container's mounts. Nothing was stopped or recreated. Check that docker is reachable and the container is readable, then run this again."
     else
       [[ "$img" =~ ^sha256:[A-Za-z0-9]+$ ]] || bk_die "could not check $svc: could not read the image of the stopped container $cname. Nothing was stopped or recreated."
+      # --volumes-from leaves the tmpfs mounts out: those below a data mount are added, or they would look new (or gone unseen).
+      set --
+      for t in ${tmpfs[@]+"${tmpfs[@]}"}; do
+        for dst in "${all_ds[@]}"; do case "$t" in "$dst"/*) set -- "$@" --tmpfs "$t"; break ;; esac; done
+      done
       bk_volcheck_name
-      docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --memory 64m --user 0:0 --volumes-from "$cid" --entrypoint sh "$img" -c "$BK_VOLCHECK_SCRIPT" sh /proc/self/mountinfo "${all_ds[@]}" </dev/null >"$inst_out" 2>/dev/null \
+      docker run --rm --name "$BK_VOLCHECK_CTR" --pull never --network none --memory 64m --no-healthcheck --user 0:0 --volumes-from "$cid" "$@" --entrypoint sh "$img" -c "$BK_VOLCHECK_SCRIPT" sh /proc/self/mountinfo "${all_ds[@]}" </dev/null >"$inst_out" 2>/dev/null \
         || bk_die "could not check $svc: could not read the installed container's mounts. Nothing was stopped or recreated. Check that docker is reachable and the container is readable, then run this again."
       BK_VOLCHECK_CTR=''
     fi
@@ -475,8 +534,12 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
       ds+=("${all_ds[$i]}"); types+=("${all_types[$i]}"); srcs+=("${all_srcs[$i]}")
     done
     [ "${#ds[@]}" -gt 0 ] || bk_die "data volume check for $svc: installed container has no data mount (data may be in the container layer or tmpfs). Nothing was stopped or recreated. Move the data to a named volume through backup and restore."
+    # What each start of this run is compared with (bk_verify_data_mounts).
+    for i in "${!ds[@]}"; do printf '%s\t%s\n' "${ds[$i]}" "$(bk_mount_desc "${types[$i]}" "${ds[$i]}" "${srcs[$i]}")"; done >"$tmp_dir/rec-$svc" \
+      || bk_die "could not write $tmp_dir/rec-$svc. Nothing was stopped or recreated."
+    bk_volcheck_no_writes "$svc" "$tmp_dir" "${ds[@]}"
     probe_yml="$tmp_dir/volcheck-$svc.yml"
-    printf 'services:\n  %s:\n    networks: !reset {}\n' "$svc" >"$probe_yml" \
+    printf 'services:\n  %s:\n    networks: !reset {}\n    healthcheck: {disable: true}\n' "$svc" >"$probe_yml" \
       || bk_die "could not check $svc: could not write $probe_yml. Nothing was stopped or recreated."
     vok=1
     docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT" 2>/dev/null | LC_ALL=C sort >"$vb" || vok=0
@@ -490,7 +553,7 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
       bk_log "Data volume check for $svc: could not start the candidate check container."
       bk_log "   Check the compose configuration with: $(bk_dc_hint "${BK_COMPOSE_OVERRIDE:-}") config --quiet"
       bk_log "   If the $svc image is not on this host and cannot be pulled, load it first: docker load or docker pull."
-      bk_volcheck_report_created "$vb" "$va" "$vok" '' "$t0" 0 0
+      bk_volcheck_report_created "$vb" "$va" "$vok" "$t0"
       bk_die "could not check $svc: candidate probe failed. Nothing was stopped or recreated."
     fi
     for i in "${!ds[@]}"; do
@@ -498,9 +561,9 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
       [ "$res" = OK ] && continue
       IFS=$'\t' read -r r_kind r_path r_birth r_emp <<<"$res"
       case "$r_kind" in
-        INST_BAD) bk_die "could not check $svc (${ds[$i]}): unexpected answer from the installed container. Nothing was stopped or recreated." ;;
+        INST_BAD) bk_die "could not check $svc (${ds[$i]}): unexpected answer from the installed container. Nothing was stopped or recreated. Check that the container runs normally (docker logs $cname), then run this again." ;;
         CAND_BAD)
-          bk_volcheck_report_created "$vb" "$va" "$vok" '' "$t0" 0 0
+          bk_volcheck_report_created "$vb" "$va" "$vok" "$t0"
           bk_die "could not check $svc (${ds[$i]}): unexpected answer from the candidate check container. Nothing was stopped or recreated." ;;
         NOT_MOUNTED) why="not mounted at all at ${ds[$i]}" ;;
         READONLY) why="mounted read-only at ${ds[$i]}" ;;
@@ -516,13 +579,14 @@ bk_check_data_volumes() { # <private-tmp-dir>: refuses before any stop unless ev
         if [ "${ds[$i]}" = "$def_dir" ]; then
           env_var=RELEASE_MINIO_VOLUME; [ "$svc" = postgres ] && env_var=RELEASE_POSTGRES_VOLUME
           bk_log "   Name this volume: set $env_var=${srcs[$i]} and remove the unnamed entry from the override, then run this again."
+          bk_log "   That needs the volume entry of docker-compose.production.yml. When the override replaces the whole list (volumes: !override) or the compose file is your own, instead mount <key>:${ds[$i]} under $svc.volumes and add top-level volume <key>: with external: true and name: ${srcs[$i]}."
         else
           bk_log "   Name this volume: mount <key>:${ds[$i]} under $svc.volumes and add top-level volume <key>: with external: true and name: ${srcs[$i]}, then run this again."
         fi
       else
         bk_log "   Restore the volume settings ($settings) so $svc mounts the same data at ${ds[$i]}, then run this again."
       fi
-      bk_volcheck_report_created "$vb" "$va" "$vok" "${ds[$i]}" "$t0" "$r_birth" "$r_emp"
+      bk_volcheck_report_created "$vb" "$va" "$vok" "$t0" "${ds[$i]}" "$r_birth" "$r_emp" "$cand_out"
       bk_die "data mount check failed for $svc (${ds[$i]}): $why. Nothing was stopped or recreated."
     done
   done
@@ -715,4 +779,28 @@ bk_image_queue_version() { # bk_image_queue_version <backend image>: the job que
     -e 'import { readFileSync } from "node:fs"; console.log(JSON.parse(readFileSync("node_modules/pg-boss/package.json", "utf8")).pgboss.schema);')" || return 1
   [[ "$v" =~ ^[0-9]+$ ]] || return 1
   printf '%s\n' "$v"
+}
+bk_verify_data_mounts() { # <private-tmp-dir>: 0 when the real postgres and minio containers hold every data mount that bk_check_data_volumes recorded; else 1, with recorded and attached on stderr
+  local tmp_dir="$1" svc now d desc res kind path bad=0
+  local -a ds
+  for svc in postgres minio; do
+    now="$tmp_dir/now-$svc"; ds=()
+    while IFS=$'\t' read -r d desc; do ds+=("$d"); done <"$tmp_dir/rec-$svc"
+    if ! bk_service_container "$svc" 2>/dev/null \
+      || ! docker exec -u 0 "$SVC_ID" sh -c "$BK_VOLCHECK_SCRIPT" sh /proc/self/mountinfo ${ds[@]+"${ds[@]}"} </dev/null >"$now" 2>/dev/null; then
+      bk_log "Data volume check for $svc after its start: could not read the mounts of its container${SVC_NAMES:+ ($SVC_NAMES)}."
+      bad=1; continue
+    fi
+    while IFS=$'\t' read -r d desc; do
+      res="$(bk_volcheck_cmp "$d" "$tmp_dir/inst-$svc" "$now")"
+      [ "$res" != OK ] || continue
+      bad=1
+      IFS=$'\t' read -r kind path _ <<<"$res"
+      case "$path" in "$d"/*) ;; *) path="$d" ;; esac
+      bk_log "Data volume check for $svc after its start: $path is not what was attached before this run."
+      bk_log "   Recorded before the stop: $desc, mounted from $(bk_mount_root "$path" "$tmp_dir/inst-$svc")"
+      bk_log "   Attached now: mounted from $(bk_mount_root "$path" "$now")"
+    done <"$tmp_dir/rec-$svc"
+  done
+  [ "$bad" -eq 0 ]
 }

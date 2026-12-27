@@ -71,6 +71,7 @@ case "$1 $2" in
   compose\\ *)
     case "$*" in
       "compose version --short") echo 2.29.1 ;;
+      *" config --hash "*) echo "service fixture-hash" ;;
       *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh postgres -c "*) printf 'S\\t/var/lib/postgresql/data\\t10:1\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /pg /var/lib/postgresql/data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
       *"--progress quiet run --rm --name "*-volcheck-*" --entrypoint sh minio -c "*) printf 'S\\t/data\\t10:2\\t1000\\t0\\nM\\n21 1 8:1 / / rw - ext4 /dev/sda1 rw\\n22 21 8:2 /minio /data rw - ext4 /dev/sda2 rw\\nEND\\n' ;;
       *"select hash from drizzle"*) echo fixture-hash ;;

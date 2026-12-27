@@ -172,7 +172,7 @@ pin file is in place; the files next to the compose file do. If the output is co
    - Neither is there: an earlier pin file, if there was one, is still in place. If the installation had none before the run, move a
      pin file that is there now away and check the `:local` tags as described above.
 4. Start with the volume names the installation used before the run (the script changes neither `.env.production` nor the
-   shell), with both `-f` files if there is a pin file now, and with `up -d --force-recreate`. With a declaration bundle, select
+   shell), with both `-f` files if there is a pin file now, and with `up -d --force-recreate </dev/null`. With a declaration bundle, select
    the snapshot and bundle of the backend image that starts first ([Upgrade](#upgrade), «Declaration-backed release inputs»).
 
 A restore into a new project whose name already had a pin file also keeps that file as `.pre-<UTC timestamp>` and prints where
@@ -291,15 +291,19 @@ With a declaration bundle, an older web image needs the same match before the st
 `:local` backend image, as in **Declaration-backed release inputs** above.
 The nested backup still records the containers' images, so preloaded `:local` tags do not mislabel the data.
 
-**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides). Rule: upgrade only when the data that will be attached is the data attached now. Before stopping or starting anything and before the menu check (step 0), `upgrade.sh` checks every writable volume or bind data mount of `postgres` and `minio`:
+**Do not change the volume settings for an upgrade** (`RELEASE_POSTGRES_VOLUME`, `RELEASE_MINIO_VOLUME`, or the volumes in the compose files and overrides). Rule: upgrade only when the data that will be attached is the data attached now. Before stopping or starting anything and before the menu check (step 0), `upgrade.sh` checks every writable volume or bind data mount of `postgres` and `minio`. This is the early refusal. What counts in the end is the real containers: their mounts are compared with the ones recorded here after every start of the two services (steps 3 and 5 below).
 - `postgres` and `minio` must each have exactly one service container that was started before (status not `created`, `.State.StartedAt` set), with at least one writable volume or bind data mount. An unnamed (64-hex) volume declared only by the image's `.Config.Volumes` outside (not equal to, above, or below) the default data directory (`/var/lib/postgresql/data`, `/data`) is left out only while it is empty in the installed container (for example, Bitnami MinIO's `/bitnami/minio/data` and `/certs`); if it has content, it is checked like any other data mount.
 - For each service, `upgrade.sh` reads `stat -L -c %d:%i` and `/proc/self/mountinfo` for every data mount `D` on both sides:
   - Installed side: `docker exec -u 0` when the container is running, or a short-lived `docker run --volumes-from` container on the installed container's image when it is stopped.
   - Candidate side: one one-off container per service created by Compose (`compose run --rm -T --no-deps --user 0:0 --entrypoint sh`, `COMPOSE_REMOVE_ORPHANS=false`, stdin closed, `networks: !reset {}`). The service server never starts; if the configured service image is missing, Compose uses the service's pull policy before anything stops.
 - The check passes only when both sides return a complete answer and, for every data mount `D`, the candidate mounts `D` read-write with the same `stat -L -c %d:%i` identity and the exact same `/proc/self/mountinfo` entries (mount point, device, root, and `rw`/`ro`) at and below `D`. Everything else is refused before anything stops, including a copy of the data, a different subpath or mount root, a new mount or `tmpfs` below `D`, a removed nested mount, a read-only or missing mount at `D`, several containers, no data mount, no started container, or an incomplete/failed check.
 
+Refused before a check container starts, because Compose would write into the installed data while it starts one:
+- a `post_start` hook of `postgres` or `minio`;
+- a config or secret of theirs whose target is inside a data mount, or a target path the check cannot read (quotes, backslashes, `..`). A config or secret at a plain path outside the data mounts is fine.
+
 What the check may leave behind on a refusal:
-- Because Compose creates the candidate container, a named volume or short-form host folder that the settings name and that did not exist before may be created empty. The check never deletes anything itself; when it detects a newly created project volume, the refusal prints `docker volume rm <name>` (and for a newly created empty folder at `D`, suggests `rmdir`).
+- Because Compose creates the candidate container, a named volume or short-form host folder that the settings name and that did not exist before may be created empty. The check never deletes anything itself. It prints `docker volume rm <name>` only for a volume that was not there before, that its own check container had at `D` and that is empty. For any other new volume, and for a new empty folder at `D`, it only says that the check may have created it: look at what it holds and who uses it before you remove it.
 - An existing empty Docker volume that the settings point to receives the owner and mode of the image directory, and any files the image has at that path (Docker's standard volume copy-up); the candidate is still refused because it is not the installed volume.
 
 Unnamed volumes:
@@ -317,13 +321,18 @@ Unnamed volumes:
         external: true
         name: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     ```
+    Under `volumes: !override`, or in a compose file of your own, write the same two parts there: the override replaces the whole list, so it must name every mount the service needs.
 
 Limits of this check:
 - a host folder or symlink replaced while the container keeps running;
 - filesystems that report the same device and inode for two distinct folders (some FUSE filesystems or Docker Desktop host shares);
 - when the operator already started the whole stack on empty volumes before running `upgrade.sh`, the bootstrap jobs created a new database and bucket, and nothing distinguishes that from an existing installation;
-- volume settings changed after step 0 (between step 0 and step 3 `up -d`, which still checks the Postgres cluster identifier and the backed-up MinIO bucket);
-- a stopped container is read via `--volumes-from`, which does not include its `tmpfs` mounts (start the container first if it uses `tmpfs` below a data mount).
+- a MinIO `command` that names another folder than before: the check compares mounts, not which folder in the container the server reads. Do not change `command` for an upgrade;
+- a mutable image tag of `postgres` or `minio` that another process moves during the run: the check container and the later start may use different images. Changed mounts are found by the comparison after each start, another server version is not;
+- settings changed while the run is going on, or `volumes_from` of a service or container whose own volumes changed: step 0 can pass. The comparison after each start finds it, so the run stops there instead of before the backend stops;
+- an SELinux relabel (`:z`, `:Z`) in the settings is applied to the folder by the check container too.
+
+Not tried: bash 3.2, macOS with Docker Desktop, hosts with SELinux enforcing, NFS or FUSE storage, and `userns-remap`.
 
 Way out when refused:
 - *No started container (no container, or created and never started):* nothing proves which volume holds the data. Start the missing or never-started service(s) with the volume settings, compose file and override of the **installed** version (not changed ones) using the printed `RELEASE_POSTGRES_VOLUME=<volume used before> RELEASE_MINIO_VOLUME=<volume used before> docker compose -p <project> --env-file <env file of the installed version> -f <compose file of the installed version> [-f <its override>] up -d --force-recreate --no-deps --wait <services> </dev/null` command (use this run's files only if they are unchanged since the installation; with `external: true`, confirm the external volume exists before starting). Then **look at the data before running `upgrade.sh` again**: a start on a wrong volume makes that volume the installed one, and the check cannot tell. After `docker compose down`, an unnamed volume is not found again. (As an extra safeguard, step 1 also refuses before the first stop if Postgres has no migration journal or MinIO does not show the attachment bucket.)
@@ -331,7 +340,7 @@ Way out when refused:
 - *Unnamed volume:* name the installed 64-hex volume as printed in the refusal (and shown above), then run `upgrade.sh` again.
 - *No data mount:* data may live in the container layer or `tmpfs`; move the data to a named volume through backup and restore.
 - *Several containers:* find the container in use, remove the extra one (`docker rm <name>`, without `-v`), then run `upgrade.sh` again.
-- *Refused because the check could not run:* follow the printed reason (run the printed `config --quiet` command, load or pull a missing image with `docker load` or `docker pull`, check Docker reachability, or fix a line break in a data mount destination), then run `upgrade.sh` again.
+- *Refused because the check could not run:* follow the printed reason (run the printed `config --quiet` command, load or pull a missing image with `docker load` or `docker pull`, check Docker reachability, take a `post_start` hook or a config inside the data out for the upgrade, or mount the data at a path without a tab or line break), then run `upgrade.sh` again.
 
 To move data to another volume or folder, either do it as a separate step **before** the upgrade (change the volume setting, recreate `postgres` and `minio`, verify the data, then run `upgrade.sh`) or take a backup and [restore it into a new project](#restore-into-an-isolated-project).
 
@@ -358,9 +367,9 @@ To move data to another volume or folder, either do it as a separate step **befo
    ([why](#starting-a-restored-installation)). Use only the `docker start`, or go back as the script prints.
 
    After the verified backup it runs `up -d` for `postgres` and `minio`, so that changed images or settings of theirs take effect
-   before the migration. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
+   before the migration, and compares the mounts of the started containers with the ones recorded in step 0. When this part fails, the script stops here too: nothing is migrated and the backend stays stopped.
    In both cases below the command it prints recreates the two containers (`--force-recreate`): compose older than 2.32 leaves them on the
-   volumes they have when only a volume name changed. An exported volume variable wins over the env file only. The command holds the `-f` files of this
+   volumes they have when only a volume name changed. It recreates a service they take volumes from as well (`--always-recreate-deps`). An exported volume variable wins over the env file only. The command holds the `-f` files of this
    run: when the earlier volumes come from another compose file or override, name that one in the command.
    - *They did not become ready, or their start was interrupted:* the start above no longer holds. Correct the cause, make sure that the volume settings (`RELEASE_POSTGRES_VOLUME`
      and `RELEASE_MINIO_VOLUME`, or the volumes of a compose file or an override) name the volumes that were in use before this run, and start both with
@@ -368,7 +377,7 @@ To move data to another volume or folder, either do it as a separate step **befo
      correct the cause it names. Only when it has succeeded, run `upgrade.sh` again for the same version and project, with the env file, compose file and
      override used for that command (`--env-file`, `--compose-file`, `BK_COMPOSE_OVERRIDE`), or start the backend if it was running when the script started. If it was not, the other way is
      to go back as described [there](#the-backend-was-not-running-when-the-script-started).
-   - *Postgres runs another database, minio does not have the attachment bucket that was backed up, or one of them cannot be read:* start nothing and do not
+   - *Postgres or minio is not on the recorded data (the script prints what was recorded and what is attached now), postgres runs another database, minio does not have the attachment bucket that was backed up, or one of them cannot be read:* start nothing and do not
      run the script again as it is: the containers may be on other volumes now. The run did not change or remove the volumes that were in use before.
      If a volume setting was changed (the two variables, a compose file or an override), name the earlier volumes again, then start `postgres` and `minio`
      with the command it prints, which moves them back. Only when that command has succeeded, run `upgrade.sh` again for the same version and project, with the env file, compose file and
@@ -377,7 +386,13 @@ To move data to another volume or folder, either do it as a separate step **befo
 4. Moves the backend, migrate and web image ids read before the check onto the `:local` tags together and runs the `migrate` job. On a non-zero exit
    the backend **stays stopped** and the script prints the journal inspection command and, if the backend was running
    when the script started ([otherwise](#the-backend-was-not-running-when-the-script-started)), the `restore.sh` command for the matching backup and the image rollback tags (backend, migrate and web).
-5. `up -d --no-build`, then waits for `/health/ready` 200. The start does not build images, so a `pull_policy: build` in the
+5. Starts `postgres` and `minio` alone with `up -d --no-build` and compares their mounts with the ones recorded in step 0. Only when they are the same it
+   starts the rest with `up -d --no-build`, compares once more (that start can recreate the two), then waits for `/health/ready` 200. `UPGRADE OK` is printed only after the last comparison.
+   On a difference the run fails: before the rest is started the backend stays stopped; after it the script stops the backend and says so (what it wrote in between may be in the data that is attached now). The migration has
+   finished then, on the recorded data. The script prints what was recorded, what is attached now and the order of the way back: name the earlier volumes again, run
+   the command that recreates `postgres` and `minio`, and only when it has succeeded go on with the new release. No volume is removed.
+
+   The start does not build images, so a `pull_policy: build` in the
    compose files cannot replace the checked image. If `up -d` finished but readiness fails within 120 s, the script prints the rollback block and
    stops, but the stack stays **up**: backend and edge run on the new images
    (`restart: unless-stopped`) and may still become ready and take writes. The script does not identify the database again after this start.
@@ -394,7 +409,7 @@ steps 4 and 5 never use the old pins: the script writes a temporary pin file wit
 migrate and web images (the pin file's existence and the ids are read once, under the maintenance lock, before anything is stopped) and passes it to the `migrate` job and the final `up -d --no-build`. After
 `/health/ready` is 200 it replaces the restore pin file atomically with those ids and keeps the previous one as
 `docker-compose.restore-<project>.yml.pre-<UTC timestamp>` (printed). To roll the pins back, move it over the pin file together
-with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag), with two exceptions: when the database or the bucket is not confirmed in [step 3](#upgrade), the script prints the block of that step instead, and a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
+with the image rollback, but only when the pin file named the installed backend and edge images at the start of the run ([otherwise](#starting-a-restored-installation)). The rename is the commit point. On any failure before it the original pin file is left untouched; on a failure after it (a signal right around the rename still ends the run as a failure; once the success text begins, signals are ignored) the output says the pin file already names the new images and, under the same condition, prints `mv -f '<pre>' '<pin>'` for the rollback, to run together with the image rollback. Every failure after the backup prints the same rollback block once (restore command, pin-file state, image rollback tags when there was a backend container to tag), with two exceptions: when the data, the database or the bucket is not confirmed in [step 3 or 5](#upgrade), the script prints the block of that step instead, and a run that found the backend stopped prints [its own](#the-backend-was-not-running-when-the-script-started), without `mv -f`. Without a
 pin file nothing of this applies.
 
 No down migrations exist. The script never runs a fixture seed or `bootstrap`.

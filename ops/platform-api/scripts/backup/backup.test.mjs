@@ -505,7 +505,7 @@ ${MISSING_FILE_STUB}
 # STUB_GONE_FILE: this file cannot be read any more once the last \`up\` has read it.
 case "$*" in *" up -d --no-build") [ -z "\${STUB_GONE_FILE:-}" ] || rm -f "\$STUB_GONE_FILE" ;; esac
 # The \`up\` of step 3 has been called: from then on the STUB_..._AFTER answers hold.
-data_applied() { grep -q ' up -d --no-deps --wait postgres minio$' "${logFile}"; }
+data_applied() { grep -Eq ' up -d (--no-deps )?--wait postgres minio$' "${logFile}"; }
 # postgres and minio, each with its own state (STUB_POSTGRES, STUB_MINIO: running, exited, missing or unhealthy), which changes with the calls.
 data_state() { cat "${logFile}.\$1" 2>/dev/null && return; case "\$1" in postgres) echo "\${STUB_POSTGRES:-running}" ;; *) echo "\${STUB_MINIO:-running}" ;; esac; }
 data_runs() { case " \${STUB_NEVER_HEALTHY:-} " in *" \$1 "*) echo unhealthy ;; *) echo running ;; esac >"${logFile}.\$1"; }
@@ -586,7 +586,8 @@ if [ "$1" = ps ]; then
   esac
 fi
 case "$*" in
-*" up -d --no-deps --wait postgres minio")
+*" up -d --no-build --wait postgres minio") exit "\${STUB_DATA_LAST_RC:-0}" ;;
+*" up -d --no-deps --wait postgres minio" | *" up -d --wait postgres minio")
   # STUB_ENV_LINE_AFTER: the operator adds this line to the env file now.
   prev=''; for arg in "$@"; do [ "\$prev" != --env-file ] || [ -z "\${STUB_ENV_LINE_AFTER:-}" ] || echo "\$STUB_ENV_LINE_AFTER" >>"\$arg"; prev="\$arg"; done
   [ -z "\${STUB_DATA_SIGNAL:-}" ] || kill -s "\$STUB_DATA_SIGNAL" "\$PPID"; exit "\${STUB_DATA_RC:-0}" ;;
@@ -612,6 +613,7 @@ case "$*" in
         out += ["M", m.Type, m.Type === "volume" ? (m.Name || "") : (m.Source || ""), m.Destination || ""].join("\\x1f") + "\\x1e";
       }
     }
+    for (const k of (process.env.STUB_TMPFS || "").split(" ").filter(Boolean)) out += ["T", k].join("\\x1f") + "\\x1e";
     for (const k of Object.keys(cvs || {})) out += ["V", k].join("\\x1f") + "\\x1e";
     process.stdout.write(out);
   ' "\$st" "\$sa" "\$run" "\$img" "\${!m_var:-\$def_m}" "\${!cv_var:-}"
@@ -632,6 +634,13 @@ case "$*" in
 "exec -u 0 cid-"*" sh -c "* | "run --rm --name "*-volcheck-*" --volumes-from cid-"*)
   svc=minio; case "$*" in *cid-postgres*) svc=postgres ;; esac
   SVC="\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')"
+  # What the real container has after a start: STUB_<SVC>_AT_DATA from step 3 on, _AT_LAST from the data services of step 5 on, _AT_END after the last \`up\`.
+  for at in "END: up -d --no-build$" "LAST: up -d --no-build --wait postgres minio$" "DATA: up -d (--no-deps )?--wait postgres minio$"; do
+    at_var="STUB_\${SVC}_AT_\${at%%:*}"
+    [ -n "\${!at_var+x}" ] && grep -Eq "\${at#*:}" "${logFile}" || continue
+    [ "\${!at_var}" != unreadable ] || exit 1
+    printf '%s' "\${!at_var}"; exit 0
+  done
   if [ "\${STUB_VOLCHECK_SIGNAL:-}" = inst ]; then
     sig="\${STUB_VOLCHECK_SIGNAL_KIND:-TERM}"
     kill -s "\$sig" "\$PPID"
@@ -726,6 +735,14 @@ case "$*" in
   cat "\$last" >"${logFile}.check"
   [ -z "\${STUB_MENU_CHECK_ERR:-}" ] || printf '%s\\n' "\$STUB_MENU_CHECK_ERR" >&2
   exit "\${STUB_MENU_CHECK_RC:-0}" ;;
+*" config --hash postgres" | *" config --hash minio")
+  # STUB_<SVC>_SETS: which of post_start and configs the service has. The hash changes when the last file takes one away.
+  [ -z "\${STUB_HASH_RC:-}" ] || { echo "\$STUB_CONFIG_ERR" >&2; exit "\$STUB_HASH_RC"; }
+  prev=''; last=''; svc=''; for arg in "$@"; do [ "\$prev" != -f ] || last="\$arg"; prev="\$arg"; svc="\$arg"; done
+  sets_var="STUB_\$(printf '%s' "\$svc" | tr 'a-z' 'A-Z')_SETS"; hash=h
+  for set in \${!sets_var:-}; do grep -q "    \$set: !reset" "\$last" || hash="\$hash-\$set"; done
+  echo "\$svc \$hash"; exit 0 ;;
+*" config postgres" | *" config minio") printf '%s' "\${STUB_CONFIG_YAML:-}"; exit 0 ;;
 *" config --quiet") [ -z "\${STUB_CONFIG_ERR:-}" ] || echo "\$STUB_CONFIG_ERR" >&2; exit "\${STUB_CONFIG_RC:-0}" ;;
 *" config --images backend")
   # Like Compose: also the images of dependencies, and the last compose file that names the backend image decides it.
@@ -1026,10 +1043,12 @@ describe('upgrade.sh ordering (stub docker)', () => {
   const dcCmd = (envFile, rest) =>
     `docker compose -p platform-api --env-file ${envFile} -f ${COMPOSE} ${rest}`;
   const idx = (calls, re) => calls.findIndex((c) => re.test(c));
-  // Any way to start the backend: `docker start` of its container, `compose start backend`, or `up -d` that names backend (with or without --no-deps) or names nothing.
+  // Any way to start the backend: `docker start` of its container, `compose start backend`, or `up -d` that names backend (with or without --no-deps) or names nothing. Not the one of the data services.
   const startsBackend = (c) =>
     /(^| )start (backend|\S+[-_]backend[-_]1)$/.test(c) ||
-    (/ up -d/.test(c) && (/(^| )backend( |$)/.test(c) || !/--no-deps/.test(c)));
+    (/ up -d/.test(c) &&
+      !/ --wait postgres minio$/.test(c) &&
+      (/(^| )backend( |$)/.test(c) || !/--no-deps/.test(c)));
 
   test('success: stop -> dump -> migrate -> only then any start; backup verified and secret-free', () => {
     const r = go();
@@ -1421,7 +1440,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
           const site = withOverride ? { BK_COMPOSE_OVERRIDE: override } : {};
           const r = go({ ...CHANGED, ...env, ...start, ...site }, { composeFile });
           const files = `-f ${composeFile}${withOverride ? ` -f ${override}` : ''}`;
-          const dataUp = `docker compose -p platform-api --env-file ${r.envFile} ${files} up -d --force-recreate --no-deps --wait postgres minio`;
+          const dataUp = `docker compose -p platform-api --env-file ${r.envFile} ${files} up -d --force-recreate --always-recreate-deps --wait postgres minio`;
           check(r, { pins, pinFile, dataUp });
         }
     };
@@ -1607,7 +1626,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         assert.match(r.calls[asked[0]], / ls bk\/platform-attachments$/);
         assert.ok(asked[0] < idx(r.calls, / stop backend$/), r.log);
         assert.match(r.calls[asked[1]], / ls bk\/platform-attachments$/);
-        assert.ok(asked[1] > idx(r.calls, / up -d --no-deps --wait postgres minio$/), r.log);
+        assert.ok(asked[1] > idx(r.calls, / up -d --wait postgres minio$/), r.log);
         assert.ok(asked[1] < idx(r.calls, MIGRATE_RUN), r.log);
       });
 
@@ -1634,7 +1653,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
           );
           assert.equal(r.code, 1, r.err);
           assert.ok(!existsSync(composeFile));
-          const stop = r.err.match(/before starting a restore: (.*)$/m)?.[1];
+          // Without an answer after a finished start the mounts are not confirmed either: another message, the same command.
+          const stop = r.err.match(/(?:before starting a restore|Stop it): (.*)$/m)?.[1];
           assert.equal(stop, names ? `docker stop ${names}` : STOP_FIND);
           if (!names) return;
           const sh = (command) =>
@@ -1854,13 +1874,18 @@ describe('upgrade.sh ordering (stub docker)', () => {
         const epIdx = argv.indexOf('--entrypoint');
         assert.equal(argv[epIdx + 1], 'sh', argv.join(' '));
         const nameIdx = argv.indexOf('--name');
-        assert.match(argv[nameIdx + 1] ?? '', /^platform-api-volcheck-\d+-\d+$/);
+        assert.match(argv[nameIdx + 1] ?? '', /^platform-api-volcheck-\d+-\d+-\d+$/);
         const userIdx = argv.indexOf('--user');
         assert.equal(argv[userIdx + 1], '0:0', argv.join(' '));
         assert.ok(argv.includes(svc), argv.join(' '));
         const yml = r.probeFile(svc);
         assert.ok(yml, `no probe compose file for ${svc}`);
-        assert.match(yml, new RegExp(`^services:\\n  ${svc}:\\n    networks: !reset \\{\\}\\n$`));
+        assert.match(
+          yml,
+          new RegExp(
+            `^services:\\n  ${svc}:\\n    networks: !reset \\{\\}\\n    healthcheck: \\{disable: true\\}\\n$`,
+          ),
+        );
         assert.doesNotMatch(yml, /pull_policy/);
       }
       // No compose run or docker run starts a data service image's own command without --entrypoint.
@@ -1896,12 +1921,24 @@ describe('upgrade.sh ordering (stub docker)', () => {
           const named = r.calls
             .filter((c) => c.includes('--name platform-api-volcheck-'))
             .map((c) => /--name (\S+)/.exec(c)?.[1]);
-          assert.match(named.at(-1) ?? '', /^platform-api-volcheck-\d+-\d+$/);
+          assert.match(named.at(-1) ?? '', /^platform-api-volcheck-\d+-\d+-\d+$/);
           const removal = `rm -fv ${named.at(-1)}`;
           assert.deepEqual(
             r.calls.slice(-3).map((c) => c === removal),
             [false, true, true],
             r.log,
+          );
+          // The check runs with standard error closed off: what the exit prints must reach the caller all the same.
+          assert.match(r.err, /UPGRADE STOPPED \(exit 1(30|43)\)/);
+          const kept = go({
+            ...extraEnv,
+            STUB_VOLCHECK_SIGNAL: at,
+            STUB_VOLCHECK_SIGNAL_KIND: sig,
+            STUB_VOLCHECK_RM_RC: '1',
+          });
+          assert.match(
+            kept.err,
+            /remove it with: docker rm -fv platform-api-volcheck-\d+-\d+-\d+$/m,
           );
         });
 
@@ -1917,7 +1954,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
         .filter((c) => c.includes('--name platform-api-volcheck-'))
         .map((c) => /--name (\S+)/.exec(c)?.[1]);
       const ctr = named.at(-1) ?? '';
-      assert.match(ctr, /^platform-api-volcheck-\d+-\d+$/);
+      assert.match(ctr, /^platform-api-volcheck-\d+-\d+-\d+$/);
       assert.ok(r.err.includes(ctr), r.err);
       assert.ok(r.err.includes(`docker rm -fv ${ctr}`), r.err);
     });
@@ -1933,7 +1970,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       const r = go({ STUB_UP_STDIN_LOG: stdinLog }, { input: 'y\ny\ny\n' });
       assert.equal(r.code, 0, r.err);
       const upCalls = r.calls.filter((c) => /^compose .* up -d/.test(c));
-      assert.equal(upCalls.length, 2, r.log);
+      assert.equal(upCalls.length, 3, r.log);
       assert.ok(existsSync(stdinLog), 'STUB_UP_STDIN_LOG was not written');
       assert.deepEqual(
         readFileSync(stdinLog, 'utf8').trim().split('\n'),
@@ -2255,6 +2292,181 @@ describe('upgrade.sh ordering (stub docker)', () => {
       });
     }
 
+    // The real containers after each start, against what was recorded before the stop: `volumes_from` can attach other data
+    // than the check container had. AT_DATA: step 3; AT_LAST: the data services of step 5; AT_END: after the last `up`.
+    const AT = { minio: '/data', postgres: '/var/lib/postgresql/data' };
+    const attached = (svc, root) =>
+      probeOut([{ d: AT[svc], id: '10:999' }], [{ m: AT[svc], root }]);
+    const UP_DATA = / up -d --wait postgres minio$/;
+    const UP_LAST_DATA = / up -d --no-build --wait postgres minio$/;
+    const UP_LAST = / up -d --no-build$/;
+    const assertMoved = (r, svc) => {
+      assert.equal(r.code, 1, r.err);
+      assert.doesNotMatch(r.err, /UPGRADE OK/);
+      assert.match(
+        r.err,
+        new RegExp(`${svc} after its start: ${AT[svc]} is not what was attached`),
+      );
+      assert.match(
+        r.err,
+        new RegExp(`Recorded before the stop: volume platform-api_${svc} .*mounted from /vol/0`),
+      );
+      assert.match(r.err, /Attached now: mounted from \/old-copy/);
+      assert.doesNotMatch(r.log + r.err, /volume rm|rm -v/);
+      const at = [
+        'Do NOT start platform-api',
+        '   1. Name the volumes',
+        '   2. Recreate postgres and minio',
+        '   3. Only when that command has succeeded',
+        'restore the verified backup of this run',
+      ].map((text) => r.err.indexOf(text));
+      assert.ok(at[0] >= 0, r.err);
+      assert.deepEqual(
+        at,
+        at.toSorted((a, b) => a - b),
+        r.err,
+      );
+      assert.match(
+        printedStarts(r.err)[0],
+        / up -d --force-recreate --always-recreate-deps --wait postgres minio$/,
+      );
+    };
+    for (const svc of ['postgres', 'minio']) {
+      const SVC = svc.toUpperCase();
+      test(`${svc} on other data after the start of step 3 (volumes_from): stops before the migration`, () => {
+        const r = go({ [`STUB_${SVC}_AT_DATA`]: attached(svc, '/old-copy') });
+        assertMoved(r, svc);
+        assert.ok(idx(r.calls, UP_DATA) >= 0, r.log);
+        assert.equal(idx(r.calls, MIGRATE_RUN), -1, r.log);
+        assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+        assert.match(r.err, /did not change or remove the volumes that were in use before/);
+      });
+      test(`${svc} on other data after the data services of step 5: the backend is not started`, () => {
+        const r = go({ [`STUB_${SVC}_AT_LAST`]: attached(svc, '/old-copy') });
+        assertMoved(r, svc);
+        assert.ok(idx(r.calls, UP_LAST_DATA) > idx(r.calls, MIGRATE_RUN), r.log);
+        assert.equal(r.calls.findIndex(startsBackend), -1, r.log);
+        assert.match(r.err, /The migrate job of this run finished on the recorded data/);
+        assert.doesNotMatch(r.err, /serve again without upgrading|docker start /);
+        assert.match(printedStarts(r.err)[1], UP_LAST);
+      });
+      test(`${svc} on other data after the last up: the backend is stopped and the run fails`, () => {
+        const r = go({ [`STUB_${SVC}_AT_END`]: attached(svc, '/old-copy') });
+        assertMoved(r, svc);
+        assert.ok(idx(r.calls, /^stop cid-backend$/) > idx(r.calls, UP_LAST), r.log);
+        assert.equal(idx(r.calls, /health\/ready/), -1, r.log);
+        assert.match(r.err, /The backend was stopped\. What it wrote after this start/);
+      });
+      test(`${svc}: mounts that cannot be read after a start stop the run`, () => {
+        for (const at of ['DATA', 'LAST', 'END']) {
+          const r = go({ [`STUB_${SVC}_AT_${at}`]: 'unreadable' });
+          assert.equal(r.code, 1, r.err);
+          assert.match(r.err, new RegExp(`${svc} after its start: could not read the mounts`));
+          assert.doesNotMatch(r.err, /UPGRADE OK/);
+          assert.equal(idx(r.calls, MIGRATE_RUN) >= 0, at !== 'DATA', r.log);
+        }
+      });
+      test(`${svc}: a post_start hook, or a config inside the data, is refused before a check container starts`, () => {
+        const probes = (r) =>
+          r.calls.filter((c) => new RegExp(`-volcheck-.* sh ${svc} -c `).test(c));
+        const yaml = (target) =>
+          `services:\n  other:\n    configs:\n      - source: x\n        target: ${AT[svc]}/x\n  ${svc}:\n    configs:\n      - source: k\n${target ? `        target: ${target}\n` : ''}    image: i\n`;
+        const hook = go({ [`STUB_${SVC}_SETS`]: 'post_start' });
+        assertRefusedUntouched(hook);
+        assert.match(hook.err, new RegExp(`${svc} has a post_start hook`));
+        assert.deepEqual(probes(hook), []);
+        for (const target of [
+          `${AT[svc]}/app.conf`,
+          AT[svc],
+          `'${AT[svc]}/a: b'`,
+          `/x/..${AT[svc]}/y`,
+        ]) {
+          const r = go({ [`STUB_${SVC}_SETS`]: 'configs', STUB_CONFIG_YAML: yaml(target) });
+          assertRefusedUntouched(r);
+          assert.match(
+            r.err,
+            new RegExp(`${svc} has a config or secret inside a data volume`),
+            target,
+          );
+          assert.deepEqual(probes(r), [], target);
+        }
+        for (const text of ['', 'services:\n  other: {}\n'])
+          assertRefusedUntouched(go({ [`STUB_${SVC}_SETS`]: 'configs', STUB_CONFIG_YAML: text }));
+        for (const target of ['/etc/app.conf', '']) {
+          const r = go({ [`STUB_${SVC}_SETS`]: 'configs', STUB_CONFIG_YAML: yaml(target) });
+          assert.equal(r.code, 0, r.err);
+          assert.equal(probes(r).length, 1, r.log);
+        }
+      });
+      test(`${svc}: a stopped container is read with the tmpfs mounts it has below its data`, () => {
+        const r = go({
+          [`STUB_${SVC}`]: 'exited',
+          STUB_TMPFS: `${AT[svc]}/cache /run/other`,
+        });
+        assert.equal(r.code, 0, r.err);
+        const read = r.calls.find((c) => c.includes(`--volumes-from cid-${svc} `));
+        assert.ok(read.includes(` --tmpfs ${AT[svc]}/cache --entrypoint sh `), read);
+        assert.ok(read.includes(' --no-healthcheck '), read);
+      });
+    }
+    test('success: the mounts are compared after each start, and UPGRADE OK comes after the last comparison', () => {
+      const r = go();
+      assert.equal(r.code, 0, r.err);
+      const steps = r.calls
+        .map((c) =>
+          UP_DATA.test(c)
+            ? 'data'
+            : MIGRATE_RUN.test(c)
+              ? 'migrate'
+              : UP_LAST_DATA.test(c)
+                ? 'last data'
+                : UP_LAST.test(c)
+                  ? 'last'
+                  : /^exec -u 0 cid-(\w+)/.exec(c)?.[1],
+        )
+        .filter(Boolean);
+      const read = ['postgres', 'minio'];
+      assert.deepEqual(
+        steps,
+        [...read, 'data', ...read, 'migrate', 'last data', ...read, 'last', ...read],
+        r.log,
+      );
+      assert.match(r.err, /UPGRADE OK/);
+      assert.doesNotMatch(r.out + r.err + r.log, new RegExp(ENV_SECRET));
+    });
+    test(
+      'a directory that cannot be listed is not called empty',
+      { skip: process.getuid?.() === 0 },
+      () => {
+        const dir = join(tmp(), 'closed');
+        mkdirSync(dir);
+        chmodSync(dir, 0o000);
+        const r = run('bash', [
+          '-c',
+          '. "$1"; sh -c "$BK_VOLCHECK_SCRIPT" sh /dev/null "$2"',
+          'bash',
+          LIB,
+          dir,
+        ]);
+        chmodSync(dir, 0o700);
+        assert.equal(r.out.split('\n')[0].split('\t')[4], '0', r.out);
+      },
+    );
+    test('an installed answer that ends early is refused, also when an image volume was read as empty', () => {
+      const cut = probeOut([{ d: '/data' }, { d: '/certs', empty: 1 }], [{ m: '/data' }], {
+        end: false,
+      });
+      const r = go({
+        STUB_MINIO_MOUNTS_JSON: JSON.stringify([
+          volMount('/data', 'platform-api_minio'),
+          volMount('/certs', 'c'.repeat(64)),
+        ]),
+        STUB_MINIO_CONFIG_VOLUMES_JSON: '{"/certs":{}}',
+        STUB_MINIO_INST_OUT: cut,
+      });
+      assertRefusedUntouched(r);
+      assert.match(r.err, /could not check minio/);
+    });
     test('unnamed volume whole way: refuse, apply printed RELEASE_MINIO_VOLUME, pass, and step 3 up receives it', () => {
       const base = {
         STUB_MINIO_MOUNTS_JSON: JSON.stringify([volMount('/data', UNNAMED_MINIO)]),
@@ -2308,7 +2520,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
               empty: 1,
             },
           ],
-          [{ m: '/var/lib/postgresql/data', root: '/new' }],
+          [{ m: '/var/lib/postgresql/data', root: '/var/lib/docker/volumes/brand_new_vol/_data' }],
         ),
       });
       assertRefusedUntouched(created);
@@ -2316,6 +2528,24 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.doesNotMatch(created.err, /docker volume rm pre_existing_vol/);
       assert.doesNotMatch(created.err, new RegExp(`docker volume rm ${UNNAMED_MINIO}`));
       assert.doesNotMatch(created.err, /rmdir/);
+
+      // Not the volume the check container had at the data folder, or one that holds something: no command that deletes it.
+      for (const [label, root, empty] of [
+        ['another volume', '/new', 1],
+        ['not empty', '/var/lib/docker/volumes/brand_new_vol/_data', 0],
+      ]) {
+        const r = go({
+          STUB_VOLUMES_BEFORE: 'platform-api_postgres platform-api_minio',
+          STUB_VOLUMES_AFTER: 'platform-api_postgres platform-api_minio brand_new_vol',
+          STUB_POSTGRES_CAND_OUT: probeOut(
+            [{ d: '/var/lib/postgresql/data', id: '10:999', empty }],
+            [{ m: '/var/lib/postgresql/data', root }],
+          ),
+        });
+        assertRefusedUntouched(r);
+        assert.match(r.err, /Volume brand_new_vol appeared during this check/, label);
+        assert.doesNotMatch(r.err, /docker volume rm/, label);
+      }
 
       const unreadable = go({
         STUB_VOLUME_LS_AFTER_RC: '1',
@@ -2328,7 +2558,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       assert.match(unreadable.err, /could not tell/i);
     });
 
-    test('created by this check: new empty folder prints rmdir; old, non-empty, or birth 0 says nothing', () => {
+    test('created by this check: a new empty folder is named without a delete command; old, non-empty, or birth 0 says nothing', () => {
       const futureBirth = Math.floor(Date.now() / 1000) + 60;
       const newEmpty = go({
         STUB_POSTGRES_CAND_OUT: probeOut(
@@ -2337,7 +2567,8 @@ describe('upgrade.sh ordering (stub docker)', () => {
         ),
       });
       assertRefusedUntouched(newEmpty);
-      assert.match(newEmpty.err, /created.*by this check.*rmdir/i);
+      assert.match(newEmpty.err, /is empty and new; this check may have created it/);
+      assert.doesNotMatch(newEmpty.err, /rmdir|\brm /);
 
       const unnamed = `/var/lib/docker/volumes/${'e'.repeat(64)}/_data`;
       for (const [label, birth, empty, mount] of [
@@ -2354,7 +2585,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
           ),
         });
         assertRefusedUntouched(r);
-        assert.doesNotMatch(r.err, /rmdir/i, label);
+        assert.doesNotMatch(r.err, /this check may have created it|rmdir/, label);
       }
     });
 
@@ -2455,7 +2686,7 @@ describe('upgrade.sh ordering (stub docker)', () => {
       /pg_control_system/,
       / stop backend$/,
       /pg_dump /,
-      / up -d --no-deps --wait postgres minio$/,
+      / up -d --wait postgres minio$/,
       MIGRATE_RUN,
       / up -d --no-build$/,
     ].map((step) => idx(r.calls, step));
@@ -2558,11 +2789,14 @@ describe('upgrade.sh ordering (stub docker)', () => {
     assert.equal(r.code, 1, r.err);
     assert.match(r.err, /does not start platform-release-backend:local/);
     assertNothingTouched(r);
-    // The comparison file is given to that one call only.
+    // The comparison file is given to that one call only, and the file without the writing settings to the hash calls that name it.
     const files = (c) => c.filter((_, i) => c[i - 1] === '-f').length;
     const others = passes.argv.filter((c) => c.includes('--env-file') && !c.includes('--images'));
     for (const c of others) {
-      const pinned = c.includes('--quiet') || c.includes('--entrypoint');
+      const pinned =
+        c.includes('--quiet') ||
+        c.includes('--entrypoint') ||
+        (c.includes('--hash') && c.some((a) => a.endsWith('/volcheck-reset.yml')));
       assert.equal(files(c), pinned ? 2 : 1, c.join(' '));
     }
   });
@@ -3879,7 +4113,7 @@ describe('b10b F2 interruption does not release a lock while work may still run 
       'released after the container was confirmed stopped',
     );
     assert.equal(
-      calls(r).findIndex((c) => / up -d/.test(c) && !/--no-deps/.test(c)),
+      calls(r).findIndex((c) => / up -d/.test(c) && !/ --wait postgres minio$/.test(c)),
       -1,
       'the stack was not started after an interrupted migration',
     );
@@ -4856,7 +5090,9 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
     for (const pins of [true, false]) {
       const r = pinned('v2', { pins });
       assert.equal(r.code, 0, r.err);
-      const starts = r.calls.filter((c) => / up /.test(c) && !/--no-deps/.test(c));
+      const starts = r.calls.filter(
+        (c) => / up /.test(c) && !/--no-deps| --wait postgres minio$/.test(c),
+      );
       assert.equal(starts.length, 1, r.log);
       assert.match(starts[0], / up -d --no-build$/);
       assert.equal(withPins(starts[0]), pins, starts[0]);
@@ -4874,7 +5110,9 @@ describe('b10b FIX3 upgrade owns the restore pin file (stub docker)', () => {
       };
       const r = pinned('v2', { pins: false, extraEnv });
       assert.equal(r.code, 1, r.err);
-      const ran = r.calls.filter((c) => / up /.test(c) && !/--no-deps/.test(c));
+      const ran = r.calls.filter(
+        (c) => / up /.test(c) && !/--no-deps| --wait postgres minio$/.test(c),
+      );
       assert.equal(ran.length, 1, r.log);
       const [printed, ...more] = printedStarts(r.err);
       assert.deepEqual(more, []);
