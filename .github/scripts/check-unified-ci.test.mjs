@@ -801,13 +801,30 @@ test('SDK drift reports on PR; declared drift passes on main push and workflow_d
   assert.doesNotMatch(step, /pnpm build|--update/);
 });
 
+// The test files `step node …` runs, as bash reads the stage: a comment ends its line, also when a `\` follows in it.
+function stageTestFiles(stage) {
+  const commands = stage.replace(/(^|\s)#.*$/gm, '$1').replaceAll('\\\n', ' ');
+  return [...commands.matchAll(/^\s*step node (.+)$/gm)].flatMap(([, args]) => {
+    const words = args.trim().split(/\s+/).map((word) => word.replaceAll('"', ''));
+    const files = words.filter((word) => /\.test\.(?:mjs|ts)$/.test(word));
+    // Without --test, node runs the first file and hands it the others as arguments.
+    assert.ok(files.length < 2 || words.includes('--test'), `several test files need --test: ${args}`);
+    return files.map((file) => file.replace('$FEATURE_OPS', 'ops/platform-api'));
+  });
+}
+
+test('a test file that static-extra names without running it does not count as listed', () => {
+  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" \\\n    "b.test.mjs"\n'), ['a.test.mjs', 'b.test.mjs']);
+  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" # "b.test.mjs"\n'), ['a.test.mjs']);
+  assert.deepEqual(stageTestFiles('  step node --test "a.test.mjs" # \\\n    "b.test.mjs"\n'), ['a.test.mjs']);
+  assert.deepEqual(stageTestFiles('  # step node --test "a.test.mjs"\n'), []);
+  assert.throws(() => stageTestFiles('  step node "a.test.mjs" "b.test.mjs"\n'), /several test files need --test/);
+});
+
 // New focused Node tests must enter static-extra even though these packages have no test script.
 test('static-extra lists every tracked ops and real-server Node test exactly once', () => {
   const gate = readFileSync(new URL('../../ops/platform-api/scripts/ci/gate.sh', import.meta.url), 'utf8');
-  const stage = gate.split('stage_static_extra() {')[1].split('\n}')[0];
-  // One step can name several files, on continued lines.
-  const listed = [...stage.replaceAll('\\\n', ' ').matchAll(/step node ([^\n]+)/g)]
-    .flatMap(([, args]) => [...args.matchAll(/[^\s"]+\.test\.(?:mjs|ts)/g)].map(([path]) => path.replace('$FEATURE_OPS', 'ops/platform-api'))).sort();
+  const listed = stageTestFiles(gate.split('stage_static_extra() {')[1].split('\n}')[0]).sort();
   const tracked = execFileSync('git', ['ls-files', '--', ':(glob)ops/platform-api/**/*.test.mjs', ':(glob)apps/platform-e2e/tests-real/*.test.ts'], { cwd: root, encoding: 'utf8' }).trim().split('\n').filter(Boolean).sort();
   assert.ok(tracked.length > 0, 'tracked test discovery must be nonempty');
   assert.deepEqual(listed, tracked);

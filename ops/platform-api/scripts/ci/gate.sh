@@ -80,8 +80,8 @@ stage_static_extra() {
   step node "$FEATURE_OPS/scripts/db/cutover-0076.test.mjs"
   step node "$FEATURE_OPS/scripts/db/set-role-passwords.test.mjs"
   step node "$FEATURE_OPS/scripts/db/test-db-guard.test.mjs"
-  # One process a file, as many at a time as there are CPUs: in one file these tests run one after another (#4905).
-  step node --test --test-concurrency="$(getconf _NPROCESSORS_ONLN)" \
+  # One process a file, as many at a time as this process has CPUs: in one file these tests run one after another (#4905).
+  step node --test --test-concurrency="$(node -p 'os.availableParallelism()')" \
     "$FEATURE_OPS/scripts/backup/backup.test.mjs" \
     "$FEATURE_OPS/scripts/backup/maintenance-lock.test.mjs" \
     "$FEATURE_OPS/scripts/backup/restore.test.mjs" \
