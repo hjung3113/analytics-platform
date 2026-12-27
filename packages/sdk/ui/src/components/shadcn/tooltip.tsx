@@ -1,5 +1,7 @@
 import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
+import { createPortal } from 'react-dom';
+import * as PopperPrimitive from '@radix-ui/react-popper';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
@@ -29,6 +31,8 @@ export const TooltipTrigger = React.forwardRef<
 });
 TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
 
+const TOOLTIP_SURFACE = 'z-50 overflow-hidden rounded-md border border-border-subtle bg-surface-popover px-3 py-1.5 text-sm text-text-primary shadow-md';
+
 interface TooltipContentProps
   extends React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> {
   size?: 'default' | 'sm';
@@ -48,7 +52,7 @@ export const TooltipContent = React.forwardRef<
     sideOffset={sideOffset}
     collisionPadding={collisionPadding}
     className={cn(
-      'z-50 overflow-hidden rounded-md border border-border-subtle bg-surface-popover px-3 py-1.5 text-sm text-text-primary shadow-md',
+      TOOLTIP_SURFACE,
       TOOLTIP_CONTENT_MOTION,
       size === 'sm' && 'text-xs',
       className,
@@ -73,28 +77,80 @@ export interface FocusTooltipProps {
    * so assistive technology reads it once. Default: no description, as before.
    */
   describedBy?: string;
+  /**
+   * How the name shows on pointer hover. `title` (default): the native `title`, after the browser's delay. `instant`: the tooltip look at
+   * once, for a mouse or pen; the control then has no native `title`, and `label` is its accessible name unless it declares its own.
+   */
+  hover?: 'title' | 'instant';
+  /** Keys or gesture shown after the name, in the reader's OS notation (`shortcutLabel`). Declare `aria-keyshortcuts` on the control itself. */
+  shortcut?: string;
+  /**
+   * Why the control cannot act now, shown under the name and read as its description. The control stays focusable with `aria-disabled` and
+   * its click, Enter and Space do nothing. Do not also set `disabled`: a disabled button gets neither focus nor hover.
+   */
+  disabledReason?: string;
 }
 
 /**
- * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`) only, and closes on blur.
- * Hover uses the native `title`, not a Radix tooltip: a tooltip open by pointer would hold the document
- * Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
+ * A tooltip for an icon-only control that opens on keyboard focus (`:focus-visible`), and closes on blur.
+ * Hover uses the native `title` or, with `hover="instant"`, a plain floating name. Neither is a Radix tooltip: one open by pointer
+ * would hold the document Escape layer and take the first Escape from the popover that has keyboard focus (#3753, #3800).
  */
-export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, describedBy }: FocusTooltipProps) {
-  const [open, setOpen] = React.useState(false);
+export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, describedBy, hover = 'title', shortcut, disabledReason }: FocusTooltipProps) {
+  const [open, setOpen] = React.useState<'focus' | 'pointer' | null>(null);
   const visible = useOverlayVisible('tooltip');
+  const reasonId = React.useId();
+  const instant = hover === 'instant';
   React.useLayoutEffect(() => {
-    if (!visible) setOpen(false);
+    if (!visible) setOpen(null);
   }, [visible]);
-  return <TooltipProvider delayDuration={0}>
-    <Tooltip open={open} disableHoverableContent>
-      <TooltipTrigger asChild title={title} aria-describedby={describedBy}
-        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
-        onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
-      <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
+  const pointerOpen = open === 'pointer';
+  React.useEffect(() => {
+    if (!pointerOpen) return;
+    // Closes with Escape but never claims it: the popover underneath handles the same key.
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(null); };
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [pointerOpen]);
+  const closePointer = () => setOpen(current => (current === 'pointer' ? null : current));
+  const content = shortcut || disabledReason
+    ? <>
+      <span className="flex items-center gap-2">{label}{shortcut && <kbd className="rounded-xs border border-border-strong px-1 text-xs">{shortcut}</kbd>}</span>
+      {disabledReason && <span className="block text-xs text-text-secondary">{disabledReason}</span>}
+    </>
+    : label;
+  const tooltip = (trigger: React.ReactElement) => <TooltipProvider delayDuration={0}>
+    <Tooltip open={open === 'focus'} disableHoverableContent>
+      <TooltipTrigger asChild title={instant ? undefined : title}
+        aria-describedby={[describedBy, disabledReason ? reasonId : undefined].filter(Boolean).join(' ') || undefined}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible') ? 'focus' : null)}
+        onBlur={() => setOpen(current => (current === 'focus' ? null : current))}
+        {...(disabledReason && {
+          'aria-disabled': true,
+          // The look of a `disabled` button, which this one cannot be.
+          className: 'cursor-default opacity-50',
+          onClickCapture: (event: React.MouseEvent) => { event.preventDefault(); event.stopPropagation(); },
+        })}
+        {...(instant && {
+          'aria-label': label,
+          onPointerEnter: (event: React.PointerEvent) => { if (event.pointerType !== 'touch') setOpen(current => current ?? 'pointer'); },
+          onPointerLeave: closePointer,
+          onPointerDown: closePointer,
+        })}>{trigger}</TooltipTrigger>
+      <TooltipContent portal onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);
-        setOpen(false);
-      }}>{label}</TooltipContent>
+        setOpen(null);
+      }}>{content}</TooltipContent>
     </Tooltip>
+    {disabledReason && <span id={reasonId} className="sr-only">{disabledReason}</span>}
   </TooltipProvider>;
+  if (!instant) return tooltip(children);
+  return <PopperPrimitive.Root>
+    {tooltip(<PopperPrimitive.Anchor asChild>{children}</PopperPrimitive.Anchor>)}
+    {pointerOpen && visible && createPortal(
+      // The control already has this name and reason, so assistive technology does not read them twice.
+      <PopperPrimitive.Content aria-hidden data-pointer-tooltip="" side="top" sideOffset={4} collisionPadding={8} className={cn(TOOLTIP_SURFACE, 'pointer-events-none')}>{content}</PopperPrimitive.Content>,
+      document.body,
+    )}
+  </PopperPrimitive.Root>;
 }

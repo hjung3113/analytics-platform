@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { flushSync } from 'react-dom';
-import { afterEach, expect, it, vi } from 'vitest';
+import type * as React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FocusTooltip, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../tooltip';
+import { Popover, PopoverContent, PopoverTrigger } from '../popover';
+import { TransientOverlayScope } from '../../TransientOverlayScope';
 
 afterEach(() => {
   cleanup();
@@ -137,3 +140,92 @@ it('keeps a description the trigger names while closed and open, once (#3763)', 
   expect(button).toHaveAccessibleDescription('0000-ID');
 });
 
+describe('hover="instant", shortcut and disabledReason (#4922)', () => {
+  const hoverName = () => document.querySelector('[data-pointer-tooltip]');
+  // jsdom drops `pointerType`; React derives pointerenter from pointerover.
+  const enter = (target: Element, pointerType: 'mouse' | 'touch' = 'mouse') => {
+    const event = new MouseEvent('pointerover', { bubbles: true });
+    Object.defineProperty(event, 'pointerType', { value: pointerType });
+    fireEvent(target, event);
+  };
+  function mountInstant(props: Partial<React.ComponentProps<typeof FocusTooltip>> = {}, onClick = vi.fn()) {
+    render(<FocusTooltip label="시간 확대" hover="instant" {...props}><button type="button" onClick={onClick}><svg /></button></FocusTooltip>);
+    return { button: screen.getByRole('button', { name: '시간 확대' }), onClick };
+  }
+
+  it('names the control, drops the native title and shows the name on pointer enter without a delay', () => {
+    const { button } = mountInstant({ shortcut: 'Ctrl+휠' });
+    expect(button).not.toHaveAttribute('title');
+    expect(hoverName()).toBeNull();
+    enter(button);
+    expect(hoverName()).toHaveTextContent('시간 확대');
+    expect(hoverName()!.querySelector('kbd')).toHaveTextContent('Ctrl+휠');
+    fireEvent.pointerLeave(button, { pointerType: 'mouse' });
+    expect(hoverName()).toBeNull();
+  });
+
+  it('leaves the first Escape to the popover that has keyboard focus, and closes with it (#3753, #3800)', async () => {
+    const user = userEvent.setup();
+    render(<>
+      <Popover defaultOpen><PopoverTrigger>열기</PopoverTrigger><PopoverContent aria-label="편집기"><input aria-label="값" /></PopoverContent></Popover>
+      <FocusTooltip label="시간 확대" hover="instant"><button type="button"><svg /></button></FocusTooltip>
+    </>);
+    act(() => { screen.getByRole('textbox', { name: '값' }).focus(); });
+    enter(screen.getByRole('button', { name: '시간 확대', hidden: true }));
+    expect(hoverName()).not.toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(hoverName()).toBeNull();
+  });
+
+  it('does not open for touch, closes on press, and never shows beside the focus tooltip', () => {
+    const { button } = mountInstant();
+    enter(button, 'touch');
+    expect(hoverName()).toBeNull();
+    enter(button);
+    expect(hoverName()).not.toBeNull();
+    fireEvent.pointerDown(button, { pointerType: 'mouse' });
+    expect(hoverName()).toBeNull();
+    act(() => { button.focus(); });
+    enter(button);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('시간 확대');
+    expect(hoverName()).toBeNull();
+  });
+
+  it('closes the pointer name when its retained content is hidden', () => {
+    const ui = (active: boolean) => <TransientOverlayScope active={active} keepModals>
+      <FocusTooltip label="시간 확대" hover="instant"><button type="button"><svg /></button></FocusTooltip>
+    </TransientOverlayScope>;
+    const view = render(ui(true));
+    enter(screen.getByRole('button'));
+    expect(hoverName()).not.toBeNull();
+    view.rerender(ui(false));
+    expect(hoverName()).toBeNull();
+    view.rerender(ui(true));
+    expect(hoverName()).toBeNull();
+  });
+
+  it('keeps an unavailable control in the tab order, says why and holds its action', async () => {
+    const user = userEvent.setup();
+    const { button, onClick } = mountInstant({ disabledReason: '더 확대할 수 없음', describedBy: 'hint' });
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveClass('opacity-50');
+    expect(button).toHaveAccessibleDescription('더 확대할 수 없음');
+    expect(button.getAttribute('aria-describedby')).toMatch(/^hint /);
+    await user.tab();
+    expect(button).toHaveFocus();
+    expect(screen.getByRole('tooltip')).toHaveTextContent('더 확대할 수 없음');
+    await user.keyboard('{Enter}');
+    await user.click(button);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('acts when no reason is given', async () => {
+    const user = userEvent.setup();
+    const { button, onClick } = mountInstant();
+    expect(button).not.toHaveAttribute('aria-disabled');
+    await user.click(button);
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+});

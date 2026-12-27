@@ -1,4 +1,4 @@
-import { useImperativeHandle, useLayoutEffect, type ReactNode, type Ref, type RefObject } from 'react';
+import { useImperativeHandle, useLayoutEffect, useRef, type ReactNode, type Ref, type RefObject } from 'react';
 import { useVirtualizer, type VirtualItem } from '@tanstack/react-virtual';
 
 export type VirtualRowsHandle = { scrollToIndex: (index: number) => void };
@@ -22,7 +22,18 @@ export function VirtualRows({ count, getKey, scrollElement, rowHeight, handle, b
 }) {
   const virtual = useVirtualizer({ count, getScrollElement: () => scrollElement.current, estimateSize: () => rowHeight, overscan: 8, getItemKey: getKey });
   useLayoutEffect(() => { virtual.measure(); }, [rowHeight]); // eslint-disable-line react-hooks/exhaustive-deps -- `virtual` is stable; a size change re-measures the cached rows
-  useImperativeHandle(handle, () => ({ scrollToIndex: index => virtual.scrollToIndex(index, { align: 'center' }) }), [virtual]);
+  // In the commit that mounts the table the virtualizer has no scrollport yet (an ancestor's ref attaches after these effects) and drops
+  // the request, so it waits for the render that attaches one.
+  const waiting = useRef<number | null>(null);
+  useImperativeHandle(handle, () => ({ scrollToIndex: index => {
+    if (virtual.scrollElement) virtual.scrollToIndex(index, { align: 'center' });
+    else waiting.current = index;
+  } }), [virtual]);
+  useLayoutEffect(() => {
+    if (waiting.current === null || !virtual.scrollElement) return;
+    virtual.scrollToIndex(waiting.current, { align: 'center' });
+    waiting.current = null;
+  });
   const items = virtual.getVirtualItems();
   const keys = items.map(item => getKey(item.index));
   useLayoutEffect(() => { onLayout?.(); });
