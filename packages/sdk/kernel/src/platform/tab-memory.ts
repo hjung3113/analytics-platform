@@ -42,7 +42,7 @@ type Work = WorkPlace & {
   readonly onMessage?: (message: unknown) => boolean | void;
   readonly holder?: () => WorkHolder;
 };
-type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown; readonly mount: object; readonly drawn: boolean };
+type DisplayEntry = WorkPlace & { readonly key: string; readonly value: unknown };
 
 /** A screen by its menu and route params. Its page keys are its own: a drill is the same screen. */
 export const screenName = (menuId: string, params: Record<string, string>) => routeKey({ menuId, params, query: '' });
@@ -57,7 +57,7 @@ const displayKey = (at: WorkPlace, key: string) => JSON.stringify([at.tab, at.pl
  */
 export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'recheck'>) {
   let current: TabGeneration | null = null;
-  const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces>; display: Map<string, DisplayEntry> }>();
+  const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces>; display: Map<string, DisplayEntry>; displayOwners: Map<object, WorkPlace> }>();
   let works: readonly Work[] = [];
   let closed: ReadonlySet<string> = new Set();
   let shown: Extract<TabEntry, { kind: 'menu' }> | null = null;
@@ -146,10 +146,10 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       const isSessionCurrent = () => current?.session === generation.session;
       let payloads = seen.get(generation.session);
       if (!payloads) {
-        payloads = { drafts: createTabDrafts(), recents: createRecentPlaces(), display: new Map() };
+        payloads = { drafts: createTabDrafts(), recents: createRecentPlaces(), display: new Map(), displayOwners: new Map() };
         seen.set(generation.session, payloads);
       }
-      const { drafts, recents, display: displayMap } = payloads;
+      const { drafts, recents, display: displayMap, displayOwners } = payloads;
       return {
         /** Unapplied conditions. Lives for the `session`. */
         drafts,
@@ -158,24 +158,24 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         /** Presentation state an SDK piece leaves in its live tab (#4754). Lives for the `session`; never guards leaving and never shows in `unsaved`. */
         display: {
           read: (at: WorkPlace, key: string): unknown => (isSessionCurrent() ? displayMap.get(displayKey(at, key))?.value : undefined),
-          put(at: WorkPlace, mount: object, key: string, value: unknown, drawn: boolean): boolean {
+          enter(at: WorkPlace, mount: object) {
+            if (seen.get(generation.session) !== payloads) return;
+            displayOwners.set(mount, at);
+          },
+          put(at: WorkPlace, mount: object, key: string, value: unknown): boolean {
             if (!isSessionCurrent()) return false;
+            const owned = displayOwners.get(mount);
+            if (!owned || !samePlace(owned, at)) return false;
             // The address moved on before the screen was taken down: what it showed is retired.
-            if (drawn && shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return false;
+            if (shown?.tab === at.tab && !sameScreen(placeOf(shown, at.place), at)) return false;
             const id = displayKey(at, key);
-            const kept = displayMap.get(id);
-            if (!drawn && (kept?.mount !== mount || kept.drawn)) return false;
             if (value === undefined) displayMap.delete(id);
-            else displayMap.set(id, { ...at, mount, key, value, drawn });
+            else displayMap.set(id, { ...at, key, value });
             return true;
           },
           leave(at: WorkPlace, mount: object) {
-            if (!isSessionCurrent()) return;
-            for (const [id, item] of displayMap) {
-              if (samePlace(item, at) && item.mount === mount) {
-                displayMap.set(id, { ...item, drawn: false });
-              }
-            }
+            const owned = displayOwners.get(mount);
+            if (owned && samePlace(owned, at)) displayOwners.delete(mount);
           },
         },
         /** What a person made in a screen. Lives for the `renewal`. */
@@ -264,6 +264,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           for (const [id, item] of displayMap) {
             if (item.tab === entry.tab && !sameScreen(placeOf(entry, item.place), item)) displayMap.delete(id);
           }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab === entry.tab && !sameScreen(placeOf(entry, at.place), at)) displayOwners.delete(mount);
+          }
           sync();
         },
         /** Whether arriving at `entry` would end or hurt unsaved work the person does not see (open or recently closed). Drawn work asks for itself (and a Scope change on a shown screen does not). */
@@ -283,6 +286,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           for (const [id, item] of displayMap) {
             if (item.tab === tab) displayMap.delete(id);
           }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab === tab) displayOwners.delete(mount);
+          }
         },
         /** The person's tabs now. Work of a tab in neither list goes, unless it is drawn: the list can be a step behind the entry. */
         hold(tabs: { open: ReadonlySet<string>; closed: ReadonlySet<string> }) {
@@ -291,6 +297,9 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
           works = works.filter(({ tab, drawn }) => drawn || tabs.open.has(tab) || tabs.closed.has(tab));
           for (const [id, item] of displayMap) {
             if (item.tab !== shown?.tab && !tabs.open.has(item.tab) && !tabs.closed.has(item.tab)) displayMap.delete(id);
+          }
+          for (const [mount, at] of displayOwners) {
+            if (at.tab !== shown?.tab && !tabs.open.has(at.tab) && !tabs.closed.has(at.tab)) displayOwners.delete(mount);
           }
           sync();
         },

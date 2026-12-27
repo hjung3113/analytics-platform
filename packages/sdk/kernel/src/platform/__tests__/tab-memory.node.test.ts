@@ -408,11 +408,16 @@ describe('tab display state (#4754)', () => {
   it('isolates display state by tab, place (including two sides of the same menu), screen, Scope and workspace key', () => {
     const { memory } = setup();
     const m1 = {}, m2 = {}, ms1 = {}, ms2 = {}, mb = {};
-    memory.display.put(MAIN, m1, 'ws-1', { fronts: ['a'], chosen: ['a'] }, true);
-    memory.display.put(MAIN, m2, 'ws-2', { fronts: ['b'], chosen: ['b'] }, true);
-    memory.display.put(SIDE_SAME, ms1, 'ws-1', { fronts: ['side-1'], chosen: ['side-1'] }, true);
-    memory.display.put(SIDE_B_SAME, ms2, 'ws-1', { fronts: ['side-b'], chosen: ['side-b'] }, true);
-    memory.display.put(TAB_B, mb, 'ws-1', { fronts: ['tab-b'], chosen: ['tab-b'] }, true);
+    memory.display.enter(MAIN, m1);
+    memory.display.enter(MAIN, m2);
+    memory.display.enter(SIDE_SAME, ms1);
+    memory.display.enter(SIDE_B_SAME, ms2);
+    memory.display.enter(TAB_B, mb);
+    memory.display.put(MAIN, m1, 'ws-1', { fronts: ['a'], chosen: ['a'] });
+    memory.display.put(MAIN, m2, 'ws-2', { fronts: ['b'], chosen: ['b'] });
+    memory.display.put(SIDE_SAME, ms1, 'ws-1', { fronts: ['side-1'], chosen: ['side-1'] });
+    memory.display.put(SIDE_B_SAME, ms2, 'ws-1', { fronts: ['side-b'], chosen: ['side-b'] });
+    memory.display.put(TAB_B, mb, 'ws-1', { fronts: ['tab-b'], chosen: ['tab-b'] });
 
     expect(memory.display.read(MAIN, 'ws-1')).toEqual({ fronts: ['a'], chosen: ['a'] });
     expect(memory.display.read(MAIN, 'ws-2')).toEqual({ fronts: ['b'], chosen: ['b'] });
@@ -423,7 +428,7 @@ describe('tab display state (#4754)', () => {
     expect(memory.display.read(OTHER_SCOPE, 'ws-1')).toBeUndefined();
 
     // Clearing one key leaves the other keys and places intact.
-    memory.display.put(MAIN, m1, 'ws-1', undefined, true);
+    memory.display.put(MAIN, m1, 'ws-1', undefined);
     expect(memory.display.read(MAIN, 'ws-1')).toBeUndefined();
     expect(memory.display.read(MAIN, 'ws-2')).toEqual({ fronts: ['b'], chosen: ['b'] });
     expect(memory.display.read(SIDE_SAME, 'ws-1')).toEqual({ fronts: ['side-1'], chosen: ['side-1'] });
@@ -432,11 +437,14 @@ describe('tab display state (#4754)', () => {
   it('ends display state when the place shows another screen or Scope, when a side closes, or when the tab closes (not on board or tab switch)', () => {
     const { memory } = setup();
     const mMain = {}, mSide = {}, mSideB = {};
-    memory.display.put(MAIN, mMain, 'ws-1', 'main-front', true);
-    memory.display.put(SIDE_SAME, mSide, 'ws-1', 'side-front', true);
-    memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'side-b-front', true);
+    memory.display.enter(MAIN, mMain);
+    memory.display.enter(SIDE_SAME, mSide);
+    memory.display.enter(SIDE_B_SAME, mSideB);
+    memory.display.put(MAIN, mMain, 'ws-1', 'main-front');
+    memory.display.put(SIDE_SAME, mSide, 'ws-1', 'side-front');
+    memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'side-b-front');
 
-    // Switching to another tab or to the board keeps all places of tab `a`.
+    // Switching to another tab or to the board keeps all places of tab `a`, even after leave.
     memory.arrive(IN_B);
     memory.arrive({ kind: 'none', tab: 'a' });
     expect([
@@ -445,42 +453,53 @@ describe('tab display state (#4754)', () => {
       memory.display.read(SIDE_B_SAME, 'ws-1'),
     ]).toEqual(['main-front', 'side-front', 'side-b-front']);
 
-    // Returning with a different screen on `main` ends only `main`.
+    // Returning with a different screen on `main` ends only `main` and revokes its write permission.
     memory.arrive({ ...TWO_SAME_SIDES, main: entryPlace(SECOND) });
     expect([
       memory.display.read(MAIN, 'ws-1'),
       memory.display.read(SIDE_SAME, 'ws-1'),
       memory.display.read(SIDE_B_SAME, 'ws-1'),
     ]).toEqual([undefined, 'side-front', 'side-b-front']);
+    expect(memory.display.put(MAIN, mMain, 'ws-1', 'after-screen-change')).toBe(false);
 
-    // Changing Scope on `side:side` ends only `side:side`.
+    // Changing Scope on `side:side` ends only `side:side` and revokes its write permission.
     memory.arrive({ ...TWO_SAME_SIDES, sides: sideMap(['side:side', entryPlace(FIRST, 'MEM2')], ['side:b', entryPlace(FIRST)]) });
     expect([
       memory.display.read(SIDE_SAME, 'ws-1'),
       memory.display.read(SIDE_B_SAME, 'ws-1'),
     ]).toEqual([undefined, 'side-b-front']);
+    expect(memory.display.put(SIDE_SAME, mSide, 'ws-1', 'after-scope-change')).toBe(false);
 
-    // Closing the tab ends all display state of that tab (matching `recents`: reopening starts fresh).
+    // Closing the tab while the owner has not called `leave` yet immediately revokes its write permission (C4).
     memory.arrive(IN_B);
-    memory.display.leave(SIDE_B_SAME, mSideB);
     memory.close('a');
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
+    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-before-leave')).toBe(false);
+    expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
 
-    // C4: a late write from the closed tab's old owner is refused, also after the same tab id is reopened.
-    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-close', false)).toBe(false);
+    memory.display.leave(SIDE_B_SAME, mSideB);
+    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-leave')).toBe(false);
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
     memory.arrive(TWO_SAME_SIDES);
-    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-reopen', false)).toBe(false);
+    expect(memory.display.put(SIDE_B_SAME, mSideB, 'ws-1', 'late-after-reopen')).toBe(false);
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
     const mReopened = {};
-    expect(memory.display.put(SIDE_B_SAME, mReopened, 'ws-1', 'fresh', true)).toBe(true);
+    memory.display.enter(SIDE_B_SAME, mReopened);
+    expect(memory.display.put(SIDE_B_SAME, mReopened, 'ws-1', 'fresh')).toBe(true);
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBe('fresh');
+
+    // Dropping a hidden tab via `hold` ends both its values and its write permission.
+    memory.arrive(IN_B);
+    memory.hold({ open: new Set(['b']), closed: new Set() });
+    expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();
+    expect(memory.display.put(SIDE_B_SAME, mReopened, 'ws-1', 'after-hold-drop')).toBe(false);
   });
 
   it('lives for the session (survives renewal, ends on session change)', () => {
     const { store, memory } = setup();
     const mount = {};
-    memory.display.put(MAIN, mount, 'ws-1', 'kept', true);
+    memory.display.enter(MAIN, mount);
+    memory.display.put(MAIN, mount, 'ws-1', 'kept');
 
     const renewed: TabGeneration = { session: 's1', renewal: 's1:1' };
     const renewedMem = store.of(renewed);
@@ -493,14 +512,17 @@ describe('tab display state (#4754)', () => {
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
     store.enter(otherSession);
     expect(memory.display.read(MAIN, 'ws-1')).toBeUndefined();
-    memory.display.put(MAIN, mount, 'ws-1', 'late', true);
+    expect(memory.display.put(MAIN, mount, 'ws-1', 'late')).toBe(false);
     expect(otherMem.display.read(MAIN, 'ws-1')).toBeUndefined();
   });
 
   it('never triggers the navigation guard and never shows in unsaved', () => {
     const { memory, asks, navGuard } = setup();
-    memory.display.put(MAIN, {}, 'ws-1', 'kept', true);
-    memory.display.put(SIDE_SAME, {}, 'ws-1', 'kept-side', true);
+    const m1 = {}, m2 = {};
+    memory.display.enter(MAIN, m1);
+    memory.display.enter(SIDE_SAME, m2);
+    memory.display.put(MAIN, m1, 'ws-1', 'kept');
+    memory.display.put(SIDE_SAME, m2, 'ws-1', 'kept-side');
 
     expect(asks()).toBe(false);
     expect(navGuard()).toBe(false);

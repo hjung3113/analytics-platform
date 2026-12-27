@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useInsertionEffect, useMemo, useState } from 'react';
 import { useTabPlace } from './tabPlace';
 
 /** `left`: what this SDK piece left in its live tab on mount, undefined on a fresh start; `keep`: writes in a layout effect (`undefined` clears). */
@@ -17,25 +17,22 @@ export function useTabDisplay<T>(key: string): TabDisplay<T> | null {
     store,
     at,
     key,
-    owner: { drawn: false },
+    owner: {},
     left: store && at ? store.read(at, key) as T | undefined : undefined,
   }));
   const sameOwner = seen.store === store && seen.at === at && seen.key === key;
   const left = sameOwner ? seen.left : (store && at ? store.read(at, key) as T | undefined : undefined);
   if (!sameOwner) {
-    setSeen({ store, at, key, owner: { drawn: false }, left });
+    setSeen({ store, at, key, owner: {}, left });
   }
   const { owner } = seen;
-  useLayoutEffect(() => {
+  useInsertionEffect(() => {
     if (!store || !at) return;
-    owner.drawn = true;
-    return () => {
-      owner.drawn = false;
-      store.leave(at, owner);
-    };
+    store.enter(at, owner);
+    return () => { store.leave(at, owner); };
   }, [store, at, owner]);
   const keep = useCallback((value: T | undefined) => {
-    if (store && at) store.put(at, owner, key, value, owner.drawn);
+    if (store && at) store.put(at, owner, key, value);
   }, [store, at, key, owner]);
   return useMemo(() => (store && at ? { left, keep } : null), [store, at, left, keep]);
 }

@@ -34,13 +34,71 @@ export function survivingCompactChosen(chosen: readonly string[], state: Workspa
   return frontsOf(state).filter(id => chosenSet.has(id));
 }
 
+const assertNever = (value: never): never => {
+  throw new Error(`Unhandled command in nextCompactChosen: ${JSON.stringify(value)}`);
+};
+
 /** Updates `chosen` after applying `commands` to produce `next`. */
 export function nextCompactChosen(previous: readonly string[], commands: readonly Command[], next: WorkspaceState): readonly string[] {
   if (commands.some(command => command.type === 'reset')) return [];
   const kept = new Set(previous);
   for (const command of commands) {
-    if (command.type === 'activate' || command.type === 'show') kept.add(command.panelId);
-    else if (command.type === 'engineEdit' && command.edit.kind === 'activate') kept.add(command.edit.panelId);
+    switch (command.type) {
+      case 'activate':
+      case 'show':
+      case 'pinOpen':
+      case 'dock':
+      case 'popin':
+      case 'move':
+      case 'split':
+      case 'moveBelow':
+        kept.add(command.panelId);
+        break;
+      case 'engineEdit': {
+        const { edit } = command;
+        switch (edit.kind) {
+          case 'activate':
+            kept.add(edit.panelId);
+            break;
+          case 'drop':
+            for (const panelId of edit.panels) kept.add(panelId);
+            break;
+          case 'float':
+          case 'resize':
+          case 'resizeBoundary':
+          case 'resizeRow':
+          case 'structure':
+            break;
+          default:
+            assertNever(edit);
+        }
+        break;
+      }
+      case 'reset':
+      case 'preset':
+      case 'hide':
+      case 'collapse':
+      case 'delete':
+      case 'float':
+      case 'moveFloat':
+      case 'peek':
+      case 'dismiss':
+      case 'dockEdge':
+      case 'popout':
+      case 'maximize':
+      case 'restore':
+      case 'mode':
+      case 'resizeRow':
+      case 'resizeEdge':
+      case 'align':
+      case 'stage':
+      case 'measure':
+      case 'constraints':
+      case 'restoreRows':
+        break;
+      default:
+        assertNever(command);
+    }
   }
   return frontsOf(next).filter(id => kept.has(id));
 }

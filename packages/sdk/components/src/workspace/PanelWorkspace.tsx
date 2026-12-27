@@ -305,8 +305,8 @@ const panelRemove = (id: string, primaryId: string, panel: PanelWorkspacePanel |
 };
 
 /** `viewport` when it holds for the workspace as it is known now, or `null`: a render and a command alike wait for the next measurement then. */
-const validViewport = (viewport: Viewport | null, { narrow, visible }: { narrow: boolean; visible: number | null }): Viewport | null =>
-  !narrow && viewport !== null && viewport.visible === visible ? viewport : null;
+const validViewport = (viewport: Viewport | null, { canMeasure, visible }: { canMeasure: boolean; visible: number | null }): Viewport | null =>
+  canMeasure && viewport !== null && viewport.visible === visible ? viewport : null;
 
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
@@ -444,9 +444,11 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     tabDisplay?.left !== undefined && compactSpec !== undefined ? 'pending-narrow' : 'pending-wide');
   const narrow = widthMode === 'narrow' || widthMode === 'pending-narrow';
   const measured = widthMode === 'wide' || widthMode === 'narrow';
+  const widthReady = measured || compactSpec === undefined;
+  const canMeasureRows = widthReady && !narrow;
   // The next time the workspace is wide it measures again, also at the same visible height.
-  if (narrow && viewport !== null) setViewport(null);
-  const observed = validViewport(viewport, { narrow, visible });
+  if (!canMeasureRows && viewport !== null) setViewport(null);
+  const observed = validViewport(viewport, { canMeasure: canMeasureRows, visible });
   const ctx: Ctx = { spec, viewport: observed };
   const scopeKey = persistenceScope ?? null;
   const writable = keys !== null && !readOnly;
@@ -648,8 +650,8 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       setPeek(null);
     }
   }, []);
-  const live = useRef({ arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey });
-  useLayoutEffect(() => { live.current = { arrangement, narrow, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey }; });
+  const live = useRef({ arrangement, narrow, canMeasureRows, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey });
+  useLayoutEffect(() => { live.current = { arrangement, narrow, canMeasureRows, visible, derived, compactCtx, maxRow, stackActive, panels, primaryId, maximizedId, scopeKey }; });
   const handleRef = useWorkspacePreference({
     keys,
     storage,
@@ -675,12 +677,12 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     const padding = page ? parseFloat(getComputedStyle(page).paddingBottom) || 0 : 0;
     return Math.floor(area - offset - above - padding);
   }, []);
-  /** The area as it is now, or `null` when it cannot be known: the workspace is narrow or has no visible height yet. */
+  /** The area as it is now, or `null` when it cannot be known: the workspace is narrow, waiting for its first width, or has no visible height yet. */
   const readViewport = useCallback((): Viewport | null => {
-    const { narrow, visible, scopeKey: liveScope } = live.current;
-    if (visible === null) return null;
+    const { canMeasureRows, visible, scopeKey: liveScope } = live.current;
+    if (!canMeasureRows || narrowNow.current || visible === null) return null;
     const fitBaseline = (lastFit.current?.scope === liveScope ? lastFit.current.px : null) ?? Math.max(NEW_ROW_HEIGHT, visible - TOOLBAR_CHROME);
-    return validViewport({ visible, fitBaseline, oneRow: oneRowHeight() }, { narrow: narrow || narrowNow.current, visible });
+    return validViewport({ visible, fitBaseline, oneRow: oneRowHeight() }, { canMeasure: true, visible });
   }, [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
     const { arrangement, derived, compactCtx } = live.current;
@@ -807,7 +809,6 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       revealWatch.current = null;
     }
   });
-  const widthReady = measured || compactSpec === undefined;
   useEffect(() => {
     if (!widthReady || revealSeq === undefined || revealId === undefined || revealSeq === handledSeq.current) return;
     handledSeq.current = revealSeq;
@@ -842,7 +843,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
   // The automatic heights are a viewport projection. Only fixed or inherited heights enter storage.
   useLayoutEffect(() => {
     const element = root.current;
-    if (!element || narrowNow.current || visible === null) return;
+    if (!element || !canMeasureRows || narrowNow.current || visible === null) return;
     const measure = () => {
       const next = readViewport();
       if (next) setViewport(previous => previous?.visible === next.visible && previous.fitBaseline === next.fitBaseline && previous.oneRow === next.oneRow ? previous : next);
@@ -887,7 +888,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       element.removeEventListener(RESIZE_END, flushDeferred, true);
       window.removeEventListener('resize', schedule);
     };
-  }, [narrow, visible, readViewport]);
+  }, [canMeasureRows, visible, readViewport]);
 
   const isFloating = (id: string) => intentFor(id)?.place.at === 'float'
     && panels.some(panel => panel.id === id && panel.float !== false);

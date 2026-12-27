@@ -1,7 +1,7 @@
 // #4754 Part A: when a compact arrangement changes (`sameArrangement` is false), the new arrangement is placed
 // as declared and only the active tab of each former group carries over (rule 1-4).
 import { useLayoutEffect, useState } from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { groupId, spaceId, type Session } from '@ap/contracts';
@@ -11,6 +11,7 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activeTabs, groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
+import { seedWorkspacePreference } from './workspacePreferenceSeed';
 
 const text = (ko: string) => ({ ko, en: ko });
 const role = (id: string) => ({ title: text(id), render: () => <span>{id}</span> });
@@ -829,5 +830,185 @@ describe('PanelWorkspace compact reset and width-0 reveal (#4754 C5/C6)', () => 
     await screen.findByRole('tab', { name: 'overview' });
     await waitFor(() => { expect(handled).toBe(1); });
     await waitFor(() => { expect(activeTabs()).toEqual(['extra']); });
+  });
+});
+
+describe('PanelWorkspace compact front chosen commands and width-0 row settling (#4754 C10/C11)', () => {
+  it('C10: keeps priority for a tab brought back to the front via pinOpen («고정해서 펼치기»)', async () => {
+    await mountSteps({
+      twoGroups: withCompactLayout(['overview', 'notes', 'detail', 'extra'], branch('row',
+        [50, group('overview', 'notes')],
+        [50, group('detail', 'extra')],
+      ), { edges: ['left'] }),
+      oneGroup: withCompactLayout(['overview', 'notes', 'detail', 'extra'], group('overview', 'extra', 'detail', 'notes'), { edges: ['left'] }),
+    }, 'twoGroups');
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+
+    // Choose `extra`, collapse it to the left edge, peek it from the chip, then pin it open.
+    await userEvent.click(screen.getByRole('tab', { name: 'extra' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['overview', 'extra']); });
+    await userEvent.click(screen.getAllByRole('button', { name: 'extra 동작' })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: '왼쪽으로 접기' }));
+    await shows(['overview', 'notes'], ['detail']);
+
+    await userEvent.click(screen.getByRole('button', { name: 'extra' }));
+    await userEvent.click(await screen.findByRole('button', { name: '고정해서 펼치기' }));
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+    expect(activeTabs()).toEqual(['overview', 'extra']);
+
+    // Declare one group `[overview, extra, detail, notes]`: `extra` (pinned open by the user) beats `overview` (declared first).
+    await go('oneGroup');
+    await shows(['overview', 'extra', 'detail', 'notes']);
+    expect(activeTabs()).toEqual(['extra']);
+  });
+
+  it('C10: counts a moved tab that becomes front, and does not count a panel that only becomes front because the previous front moved away', async () => {
+    await mountSteps({
+      twoGroups: withCompactLayout(['overview', 'notes', 'detail', 'extra'], branch('row',
+        [50, group('overview', 'notes')],
+        [50, group('detail', 'extra')],
+      )),
+      oneGroup: withCompactLayout(['overview', 'notes', 'detail', 'extra'], group('extra', 'overview', 'detail', 'notes')),
+    }, 'twoGroups');
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+
+    // Move `detail` (currently active by declaration, never clicked) into `overview`'s group.
+    // `detail` becomes front by move; `extra` becomes front of group 2 only because `detail` moved away.
+    await userEvent.click(screen.getAllByRole('button', { name: 'detail 동작' })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'overview 묶음으로 옮기기' }));
+    await shows(['overview', 'notes', 'detail'], ['extra']);
+    expect(activeTabs()).toEqual(['detail', 'extra']);
+
+    // Merge into `[extra, overview, detail, notes]`: `detail` (moved to front) beats `extra` (exposed by move-away).
+    await go('oneGroup');
+    await shows(['extra', 'overview', 'detail', 'notes']);
+    expect(activeTabs()).toEqual(['detail']);
+  });
+
+  it('C10: does not count a panel that only becomes front because the front panel was hidden', async () => {
+    await mountSteps({
+      twoGroups: withCompactLayout(['overview', 'notes', 'detail', 'extra'], branch('row',
+        [50, group('overview', 'notes')],
+        [50, group('detail', 'extra')],
+      )),
+      oneGroup: withCompactLayout(['overview', 'notes', 'detail', 'extra'], group('extra', 'overview', 'notes', 'detail')),
+    }, 'twoGroups');
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+
+    // Choose `notes`, then hide `detail` so `extra` becomes front only because `detail` was hidden.
+    await userEvent.click(screen.getByRole('tab', { name: 'notes' }));
+    await waitFor(() => { expect(activeTabs()).toEqual(['notes', 'detail']); });
+    await userEvent.click(screen.getAllByRole('button', { name: 'detail 동작' })[0]!);
+    await userEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+    await shows(['overview', 'notes'], ['extra']);
+    expect(activeTabs()).toEqual(['notes', 'extra']);
+
+    // Merge into `[extra, overview, notes, detail]`: `notes` (user-chosen) beats `extra` (exposed by hide).
+    await go('oneGroup');
+    await shows(['extra', 'overview', 'notes', 'detail']);
+    expect(activeTabs()).toEqual(['notes']);
+  });
+
+  it('C11: does not measure or settle waiting stack rows at width 0 when a compact arrangement is declared and first width is 700', async () => {
+    observer.resize(0, 700);
+    vi.stubGlobal('innerHeight', 700);
+    const storage = memoryStorage();
+    const writes: string[] = [];
+    const trackedStorage = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => { writes.push(value); storage.setItem(key, value); },
+      removeItem: (key: string) => { storage.removeItem(key); },
+    };
+    const stackLayout = branch('column', [40, group('overview', 'notes')], [60, group('detail', 'extra')]);
+    const spec = {
+      panelIds: ['overview', 'notes', 'detail', 'extra'],
+      primaryId: 'overview',
+      initialPreset: 'base',
+      presets: [{ id: 'base', layout: stackLayout }],
+    };
+    seedWorkspacePreference(spec, { mode: 'stack' }, { key: 'c11-narrow', storage });
+
+    render(<I18nProvider>
+      <PanelWorkspace
+        persistKey="c11-narrow"
+        label={text('C11 Narrow')}
+        initialPreset="base"
+        panels={['overview', 'notes', 'detail', 'extra'].map(id => ({ id, ...role(id), ...(id === 'overview' && { primary: true }) }))}
+        presets={[{ id: 'base', label: text('Base'), layout: stackLayout }]}
+        compactLayout={branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')])}
+        persistence={{ key: 'c11-narrow', storage: trackedStorage }}
+      />
+    </I18nProvider>);
+    await screen.findByRole('tab', { name: 'overview' });
+
+    // Width 0 with positive visible height: nothing measured, no waiting rows settled or stored.
+    act(() => { observer.resize(0, 700); });
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+    expect(writes).toEqual([]);
+    expect(document.querySelectorAll('[data-dock-row-separator]')).toHaveLength(0);
+
+    // First positive width is 700 (narrow): still nothing measured or stored.
+    act(() => { observer.resize(700, 700); });
+    await shows(['overview', 'notes'], ['detail', 'extra']);
+    expect(writes).toEqual([]);
+    expect(document.querySelectorAll('[data-dock-row-separator]')).toHaveLength(0);
+  });
+
+  it('C11: settles waiting stack rows once when first positive width is 1200, matching a direct mount at 1200', async () => {
+    const stackLayout = branch('column', [40, group('overview', 'notes')], [60, group('detail', 'extra')]);
+    const spec = {
+      panelIds: ['overview', 'notes', 'detail', 'extra'],
+      primaryId: 'overview',
+      initialPreset: 'base',
+      presets: [{ id: 'base', layout: stackLayout }],
+    };
+    const rowHeights = () => [...document.querySelectorAll('[data-dock-row-separator]')].map(sash => Number(sash.getAttribute('aria-valuenow')));
+
+    // Baseline: mounted directly at 1200 x 700.
+    observer.resize(1200, 700);
+    vi.stubGlobal('innerHeight', 700);
+    const baseStorage = memoryStorage();
+    seedWorkspacePreference(spec, { mode: 'stack' }, { key: 'c11-base', storage: baseStorage });
+    const baseView = render(<I18nProvider>
+      <PanelWorkspace
+        persistKey="c11-base"
+        label={text('C11 Base')}
+        initialPreset="base"
+        panels={['overview', 'notes', 'detail', 'extra'].map(id => ({ id, ...role(id), ...(id === 'overview' && { primary: true }) }))}
+        presets={[{ id: 'base', label: text('Base'), layout: stackLayout }]}
+        compactLayout={branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')])}
+        persistence={{ key: 'c11-base', storage: baseStorage }}
+      />
+    </I18nProvider>);
+    await waitFor(() => expect(rowHeights()).toHaveLength(2));
+    const expectedHeights = rowHeights();
+    baseView.unmount();
+
+    // Test: mounted at width 0 with innerHeight 400 (must NOT settle), then innerHeight 700 + first positive width 1200.
+    observer.resize(0, 400);
+    vi.stubGlobal('innerHeight', 400);
+    const storage = memoryStorage();
+    seedWorkspacePreference(spec, { mode: 'stack' }, { key: 'c11-wide', storage });
+    render(<I18nProvider>
+      <PanelWorkspace
+        persistKey="c11-wide"
+        label={text('C11 Wide')}
+        initialPreset="base"
+        panels={['overview', 'notes', 'detail', 'extra'].map(id => ({ id, ...role(id), ...(id === 'overview' && { primary: true }) }))}
+        presets={[{ id: 'base', label: text('Base'), layout: stackLayout }]}
+        compactLayout={branch('row', [50, group('overview', 'notes')], [50, group('detail', 'extra')])}
+        persistence={{ key: 'c11-wide', storage }}
+      />
+    </I18nProvider>);
+    await screen.findByRole('tab', { name: 'overview' });
+    act(() => { observer.resize(0, 400); });
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+    expect(rowHeights()).toEqual([]);
+
+    // First positive width arrives at 1200 with innerHeight 700: settles once to the 1200 x 700 heights.
+    vi.stubGlobal('innerHeight', 700);
+    fireEvent(window, new Event('resize'));
+    act(() => { observer.resize(1200, 700); });
+    await waitFor(() => expect(rowHeights()).toEqual(expectedHeights));
   });
 });

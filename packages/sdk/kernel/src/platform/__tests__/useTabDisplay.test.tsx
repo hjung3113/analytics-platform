@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, useState } from 'react';
+import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -236,5 +236,118 @@ describe('useTabDisplay live tab isolation (#4754)', () => {
     act(() => { oldKeepFromFirst('late-after-screen-change'); });
     await settle(() => { host.navigate('/mars/first?v=1'); });
     expect(lastLeft).toBeUndefined();
+  });
+
+  it('C4: refuses a layout cleanup write from tab A after address moves to B and A is closed while still mounted, and reopened A starts fresh and can write', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let lastLeft: string | undefined;
+    let activeKeep: ((value: string | undefined) => void) | null = null;
+
+    function Reader() {
+      const keepRef = useRef<((value: string | undefined) => void) | null>(null);
+      // Registered before useTabDisplay so this cleanup runs before the hook's own cleanup on unmount.
+      useLayoutEffect(() => () => { keepRef.current?.('zombie-from-cleanup'); }, []);
+      const display = useTabDisplay<string>('ws');
+      lastLeft = display?.left;
+      keepRef.current = display?.keep ?? null;
+      useLayoutEffect(() => {
+        if (!display) return;
+        activeKeep = display.keep;
+        if (display.left === undefined) display.keep('initial-a');
+      }, [display]);
+      return null;
+    }
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (!route) return null;
+      return <Reader key={`${tabs.screenKey}:${route.menu.id}`} />;
+    }
+
+    render(<StrictMode><I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider></StrictMode>);
+    await settle(() => {});
+    expect(lastLeft).toBeUndefined();
+
+    // Address moves to B and A is closed while A is still mounted; A's unmount layout cleanup then writes.
+    await settle(() => {
+      tabs.activate('b', '/mars/second?v=1', []);
+      tabs.forget('a');
+    });
+
+    // Reopen tab A under the same id: must start fresh (not 'zombie-from-cleanup') and be able to write.
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(lastLeft).toBeUndefined();
+    act(() => { activeKeep?.('fresh-after-reopen'); });
+
+    // Switch away to B (hiding A, not closing) and return: the fresh write survives.
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect(lastLeft).toBe('fresh-after-reopen');
+  });
+
+  it('C9: accepts a child first layout effect write through the parent keep under StrictMode for two keys, and ignores layout cleanup writes on hide', async () => {
+    let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
+    let leftOne: string | undefined;
+    let leftTwo: string | undefined;
+    let hiding = false;
+    let firstWriteCount = 0;
+
+    function Child({
+      keepOne,
+      keepTwo,
+    }: {
+      keepOne: ((value: string | undefined) => void) | undefined;
+      keepTwo: ((value: string | undefined) => void) | undefined;
+    }) {
+      const wrote = useRef(false);
+      useLayoutEffect(() => {
+        if (!wrote.current) {
+          wrote.current = true;
+          firstWriteCount += 1;
+          keepOne?.('child-first-1');
+          keepTwo?.('child-first-2');
+        }
+        return () => {
+          if (hiding) keepOne?.('child-cleanup-on-hide');
+        };
+      }, [keepOne, keepTwo]);
+      return null;
+    }
+    function Parent() {
+      const one = useTabDisplay<string>('ws-1');
+      const two = useTabDisplay<string>('ws-2');
+      leftOne = one?.left;
+      leftTwo = two?.left;
+      useLayoutEffect(() => () => {
+        if (hiding) two?.keep('parent-cleanup-on-hide');
+      }, [two]);
+      return <Child keepOne={one?.keep} keepTwo={two?.keep} />;
+    }
+    function Screen() {
+      const { route } = useHostPlatform();
+      tabs = useMainTabOptional()!;
+      if (!route) return null;
+      return <Parent key={`${tabs.screenKey}:${route.menu.id}`} />;
+    }
+
+    render(<StrictMode><I18nProvider>
+      <PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry} mainTabs>
+        <Screen />
+      </PlatformProvider>
+    </I18nProvider></StrictMode>);
+    await settle(() => {});
+    expect(firstWriteCount).toBe(1);
+
+    // Switch to B (hiding A, not closing) and return to A: both keys written in the child's first layout effect are there,
+    // and neither the child's nor the parent's layout cleanup write overwrote them.
+    hiding = true;
+    await settle(() => { tabs.activate('b', '/mars/second?v=1', []); });
+    hiding = false;
+    await settle(() => { tabs.activate('a', '/mars/first?v=1', []); });
+    expect([leftOne, leftTwo]).toEqual(['child-first-1', 'child-first-2']);
   });
 });
