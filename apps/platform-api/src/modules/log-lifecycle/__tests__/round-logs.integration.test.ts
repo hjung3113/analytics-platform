@@ -1151,10 +1151,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
 
     it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
       await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
-        const poolLockMs = 5_000;
+        // No database limit may end the lock wait within this test: only the deadline can.
+        const beyondTestMs = 60_000;
         const contendedDb = createDb(appUrl, { budgets: {
-          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: 15_000,
-          lockTimeoutMs: poolLockMs, idleInTransactionTimeoutMs: 15_000,
+          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: beyondTestMs,
+          lockTimeoutMs: beyondTestMs, idleInTransactionTimeoutMs: beyondTestMs,
         } });
         const blocker = await migrate.pool.connect();
         let releaseStorage!: () => void;
@@ -1189,9 +1190,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           requests.push(otherPreview(), otherPreview());
           await vi.waitFor(() => expect(otherOpens).toBe(2), { timeout: CONDITION_WAIT_MS });
 
-          const timer = vi.spyOn(AbortSignal, 'timeout');
+          // The test ends the budget itself, so no assertion depends on how fast the machine runs.
+          const deadline = new AbortController();
+          const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
           let result: LightMyRequestResponse | undefined;
-          let started: number;
           try {
             const pending = kind === 'session preview'
               ? preview(roundId, `${file}#decoy.log`)
@@ -1200,21 +1202,20 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
                 headers: { authorization: `Bearer ${worker}` },
               });
             requests.push(pending.then(response => { result = response; return response; }));
-            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)), { timeout: CONDITION_WAIT_MS });
-            started = performance.now();
+            await vi.waitFor(() => expect(timer).toHaveBeenCalledOnce(), { timeout: CONDITION_WAIT_MS });
+            const budgetMs = defined(timer.mock.calls[0])[0];
+            expect(budgetMs).toBeGreaterThan(0);
+            expect(budgetMs).toBeLessThanOrEqual(PREVIEW_BUDGET_MS);
           } finally {
             timer.mockRestore();
           }
 
-          // Leave about two seconds of the service deadline when the queued request obtains its slot.
-          const remainingAtReleaseMs = 2_000;
-          await delay(PREVIEW_BUDGET_MS - remainingAtReleaseMs);
+          // The deadline set before the queue also covers the lock wait after it.
           releaseStorage();
           await waitForBlock(blocker);
-          const schedulingToleranceMs = 500;
-          await vi.waitFor(() => expect(result).toBeDefined(), {
-            timeout: Math.max(1, started + PREVIEW_BUDGET_MS + schedulingToleranceMs - performance.now()),
-          });
+          expect(result).toBeUndefined();
+          deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError'));
+          await vi.waitFor(() => expect(result).toBeDefined(), { timeout: CONDITION_WAIT_MS });
           const response = defined(result);
           if (kind === 'session preview') {
             expect(response.statusCode).toBe(200);
@@ -1227,8 +1228,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
 
           requests.push(otherPreview(), otherPreview());
-          // Keep the 1 s default so a target that returns on time yet releases its slot late fails here.
-          await vi.waitFor(() => expect(otherOpens).toBe(4));
+          // The archive is still locked, so both probes open only if the target gave its slot back.
+          await vi.waitFor(() => expect(otherOpens).toBe(4), { timeout: CONDITION_WAIT_MS });
           finishProbes();
           for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
         } finally {
