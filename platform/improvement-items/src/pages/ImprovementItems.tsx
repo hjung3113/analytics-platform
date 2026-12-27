@@ -32,7 +32,8 @@ function ItemTable({ q, view, onClear, onCreate }: { q: string; view: View; onCl
     tableState.urlState?.onChange(next, reason);
     clearToAll.current = false;
   } };
-  const search = <SearchInput aria-label={c.search} placeholder={c.search} value={draft.value} onValueChange={value => setDraft({ applied: q, value })} onCommit={() => setPage({ q: draft.value.trim() || null, page: null })} />;
+  const searchBox = useRef<HTMLInputElement>(null);
+  const search = <SearchInput inputRef={searchBox} aria-label={c.search} placeholder={c.search} value={draft.value} onValueChange={value => setDraft({ applied: q, value })} onCommit={() => setPage({ q: draft.value.trim() || null, page: null })} />;
   // The shared editor is enum-only, so the Quest ID filter gets the consumer's own ID entry (C1):
   // it writes the same server wire shape (`questId:<op>:<ids>`) into the shared filter key,
   // keeping the active condition's operator (an applied exclusion stays an exclusion).
@@ -85,10 +86,14 @@ function ItemTable({ q, view, onClear, onCreate }: { q: string; view: View; onCl
   // What the read applies, not the tab: a blank search word is no condition on the server either.
   const conditioned = q.trim() !== '' || (urlState?.filters ?? []).length > 0;
   const empty = conditioned
-    ? { emptyText: c.noMatch, emptyBody: c.noMatchBody, emptyAction: <Button variant="secondary" size="sm" onClick={onClear}>{c.clear}</Button> }
+    ? { emptyText: c.noMatch, emptyBody: c.noMatchBody, emptyAction: <Button variant="secondary" size="sm" onClick={event => {
+      // The button goes away with the conditions, so it hands on the focus it holds (#4784).
+      if (event.currentTarget === document.activeElement) searchBox.current?.focus();
+      onClear();
+    }}>{c.clear}</Button> }
     : { emptyText: c.noItems, ...(onCreate ? { emptyBody: c.noItemsBody, emptyAction: <Button variant="secondary" size="sm" onClick={onCreate}><Plus className="size-3.5" aria-hidden />{c.create}</Button> } : {}) };
   return <div className="improvement-items-table space-y-2">
-    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} loadPage={async (query, signal) => {
+    <PlatformDataTable<ItemRow> title={c.title} ariaLabel={c.title} columns={columns} getRowId={r => r.id} preferenceKey="improvement-items:v1" pageSize={25} filterKey={q} urlState={urlState} search={search} pageControls={questControls} filterFields={fields} refreshOn={[itemsEndpoint]} loadPage={async (query, signal) => {
       const response = await pages.fetch({ ...query, q: q || null }, signal);
       // The server answers zero rows with `ok`; the table draws its empty state only for `empty`.
       return response.outcome === 'ok' && response.data?.total === 0 ? { ...response, outcome: 'empty' } : response;

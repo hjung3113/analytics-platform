@@ -27,6 +27,8 @@ function mount({ detail = false, outcome = 'ok', loading = false, allowed = true
   render(<I18nProvider><PlatformProvider adapter={api} registry={registry}>{children ?? (detail ? <ImprovementDetail /> : <ImprovementItems />)}</PlatformProvider></I18nProvider>);
   return api;
 }
+/** What a screen reader reads after the name of an input. */
+const describedText = (input: HTMLElement) => (input.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent ?? '').join(' ');
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -319,7 +321,8 @@ describe('fix round (1328 d)', () => {
     fireEvent.click(await screen.findByRole('button', { name: '개선 아이템 남기기' }));
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(screen.getAllByRole('alert').some(a => a.textContent!.includes('문제를 입력하세요'))).toBe(true));
+    await screen.findByRole('alert');
+    expect(describedText(screen.getByLabelText('문제 · 필수'))).toContain('문제를 입력하세요');
     expect((screen.getByLabelText('문제 · 필수') as HTMLTextAreaElement).getAttribute('aria-invalid')).toBe('true');
     expect(document.activeElement).toBe(screen.getByLabelText('문제 · 필수'));
     expect(action).not.toHaveBeenCalled();
@@ -332,7 +335,8 @@ describe('fix round (1328 d)', () => {
     fireEvent.change(screen.getByLabelText('문제 · 필수'), { target: { value: 'recorded problem' } });
     fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ99' } });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    await waitFor(() => expect(screen.getAllByRole('alert').some(a => a.textContent!.includes('입력한 대상을 추가하세요'))).toBe(true));
+    await screen.findByRole('alert');
+    expect(describedText(screen.getByLabelText('외부 키'))).toContain('입력한 대상을 추가하세요');
     expect(document.activeElement).toBe(screen.getByLabelText('외부 키'));
     expect(action).not.toHaveBeenCalled();
   });
@@ -617,7 +621,7 @@ describe('review fixes (#1408 round 2)', () => {
     expect((screen.getByLabelText('문제 · 필수') as HTMLTextAreaElement).value).toBe('draft');
     expect(screen.getByRole('textbox', { name: '외부 키' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
-    expect(screen.getAllByRole('alert').some(node => node.textContent!.includes('입력한 대상을 추가하세요'))).toBe(true);
+    expect(describedText(screen.getByLabelText('외부 키'))).toContain('입력한 대상을 추가하세요');
   });
   it('keeps target removal before the result list when Quest has many long titles', async () => {
     mount({ search: async () => response({ supported: true, items: Array.from({ length: 10 }, (_, i) => ({ id: `Q-${i}`, title: '긴 과제 제목 '.repeat(50), status: 'Open' })), page: 0, hasMore: false }), children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
@@ -785,7 +789,8 @@ it('passes normalized assignee export values to the Improvement Items table with
 describe('stale menu declarations (#4459)', () => {
   const STALE = `declarations_stale: web sha256:${'a'.repeat(64)}, server sha256:${'b'.repeat(64)}`;
   const GUIDE = '화면과 서버의 버전이 다릅니다. 새로고침하세요. 문제가 계속되면 관리자에게 추적 번호를 전달하세요. 추적 번호: srv-9';
-  const FAILED = '저장하지 못했습니다. 입력을 확인하거나 잠시 뒤 다시 시도하세요.';
+  const TITLE = '저장하지 못했습니다', RETRY = '다시 시도';
+  const FAILED = '입력을 확인하거나 잠시 뒤 다시 시도하세요.';
   const refusal = (message?: string) => vi.fn(async (_request: { idempotencyKey: string }) => ({ outcome: 'error' as const, data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'srv-9', ...(message === undefined ? {} : { message }) }));
   const save = async (menuAction: ReturnType<typeof refusal>, screenName: 'create' | 'move') => {
     if (screenName === 'create') {
@@ -803,22 +808,22 @@ describe('stale menu declarations (#4459)', () => {
 
   it.each(['create', 'move'] as const)('%s: a refused save names the version difference, the next step and the trace number, and keeps its retry', async screenName => {
     const menuAction = refusal(STALE);
-    expect((await save(menuAction, screenName)).textContent).toBe(GUIDE);
+    expect((await save(menuAction, screenName)).textContent).toBe(TITLE + GUIDE + RETRY);
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
     expect(menuAction.mock.calls[1]![0].idempotencyKey).toBe(menuAction.mock.calls[0]![0].idempotencyKey);
-    expect((await screen.findByRole('alert')).textContent).toBe(GUIDE);
+    expect((await screen.findByRole('alert')).textContent).toBe(TITLE + GUIDE + RETRY);
   });
 
   it.each(['create', 'move'] as const)('%s: the trace number has its own line at the size of the cause, inside the alert', async screenName => {
     const alert = await save(refusal(STALE), screenName);
     const trace = within(alert).getByText('추적 번호: srv-9');
-    expect(trace.tagName).toBe('SPAN'); // phrasing content: the alert is a <p>
+    expect(trace.tagName).toBe('SPAN'); // phrasing content: the text of the alert is a <p>
     expect([...trace.classList]).toEqual(expect.arrayContaining(['block', 'text-xs']));
   });
 
   it.each([['create', undefined], ['create', 'handler_failed'], ['move', undefined], ['move', 'handler_failed']] as const)('%s: an error without a known cause (%s) keeps its text', async (screenName, message) => {
-    expect((await save(refusal(message), screenName)).textContent).toBe(FAILED);
+    expect((await save(refusal(message), screenName)).textContent).toBe(TITLE + FAILED + RETRY);
   });
 
   it('reports a stale answer to the metric name of an analysis source, whose label stays neutral', async () => {
@@ -932,5 +937,194 @@ describe('zero rows name their reason (#4784)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear conditions' }));
     await screen.findByText('No improvement items yet');
     expect(screen.getByText('Record a problem you found in analysis as an improvement item.')).toBeTruthy();
+  });
+});
+
+describe('the failure notice of a save (#4784)', () => {
+  type Answer = Awaited<ReturnType<PlatformAdapter['menuAction']>>;
+  const answer = (extra: Partial<Answer> = {}): Answer => ({ outcome: 'error', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'c', ...extra });
+  const tooLarge = answer({ outcome: 'invalid', fieldErrors: [{ path: ['origin', 'context'], code: 'too_long' }] });
+  const inLanguage = (lang: string) => { const storage = memoryStorage(); storage.setItem('platform:lang', lang); vi.stubGlobal('localStorage', storage); };
+  const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;
+  const openCreate = async (menuAction: PlatformAdapter['menuAction'], context: Record<string, unknown> = { selection: ['EQ1'] }) => {
+    mount({ overrides: { menuAction }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context }} onClose={() => {}} /> });
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'problem' } });
+  };
+  const press = (name: string) => { button(name).focus(); fireEvent.click(button(name)); };
+  /** Answers each save by hand, so a test sees the time between the press and the answer. */
+  const held = () => {
+    const answers: Array<(value: Answer) => void> = [];
+    return { menuAction: vi.fn(() => new Promise<Answer>(resolve => { answers.push(resolve); })), settle: (value: Answer) => act(async () => { answers.shift()!(value); }) };
+  };
+
+  it.each([
+    ['ko', 'create', '저장 여부를 확인하지 못했습니다', '목록을 확인한 뒤 다시 시도하세요.'],
+    ['en', 'create', 'Save outcome is unknown', 'Check the list before trying again.'],
+    ['ko', 'move', '저장 여부를 확인하지 못했습니다', '목록을 확인한 뒤 다시 시도하세요.'],
+    ['en', 'move', 'Save outcome is unknown', 'Check the list before trying again.'],
+  ])('%s %s: an unknown outcome never says the save failed', async (lang, screenName, title, body) => {
+    inLanguage(lang);
+    const en = lang === 'en', menuAction = async () => answer({ outcome: 'unknown' });
+    if (screenName === 'create') {
+      mount({ overrides: { menuAction }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
+      fireEvent.change(await screen.findByLabelText(en ? 'Problem · Required' : '문제 · 필수'), { target: { value: 'problem' } });
+      fireEvent.click(button(en ? 'Save' : '저장'));
+    } else {
+      mount({ detail: true, overrides: { menuAction } });
+      fireEvent.click(await screen.findByRole('button', { name: en ? 'In progress' : '조치 중' }));
+      fireEvent.change(screen.getByLabelText(en ? 'Action · Required' : '조치 · 필수'), { target: { value: 'repair' } });
+      fireEvent.click(button(en ? 'Confirm status change' : '상태 변경 확인'));
+    }
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText(title)).toBeTruthy();
+    expect(within(alert).getByText(body)).toBeTruthy();
+    expect(alert.textContent).not.toMatch(/저장하지 못했습니다|Could not save/);
+  });
+
+  it('says a general failure once in English', async () => {
+    inLanguage('en');
+    mount({ overrides: { menuAction: async () => answer() }, children: <CreateDrawer origin={{ menuId: 'improvement-items', context: { selection: ['EQ1'] } }} onClose={() => {}} /> });
+    fireEvent.change(await screen.findByLabelText('Problem · Required'), { target: { value: 'problem' } });
+    fireEvent.click(button('Save'));
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Could not save')).toBeTruthy();
+    expect(within(alert).getByText('Check the input or try again later.')).toBeTruthy();
+  });
+
+  it('keeps the whole sentence where no title says the save failed: the reread after a conflict', async () => {
+    // The page reads the item, and again after the conflict; the third read is the one the dialog asks for.
+    const answers = [response(row), response(row)];
+    mount({ detail: true, overrides: {
+      menuAction: async () => answer({ outcome: 'conflict', version: '2' }),
+      menuQuery: async request => request.endpoint === 'improvement.itemDetail' ? answers.shift() ?? response(null, 'error') : response({ rows: [], total: 0 }),
+    } });
+    fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+    fireEvent.change(screen.getByLabelText('조치 · 필수'), { target: { value: 'repair' } });
+    fireEvent.click(button('상태 변경 확인'));
+    fireEvent.click(await screen.findByRole('button', { name: '최신 내용 확인' }));
+    expect(await within(screen.getByRole('dialog')).findByText('저장하지 못했습니다. 입력을 확인하거나 잠시 뒤 다시 시도하세요.')).toBeTruthy();
+  });
+
+  it('moves focus from «분석 출처 제외» to the target key it opens, or to save when a target is there', async () => {
+    const oversized = { page: { q: '한'.repeat(3000) } };
+    await openCreate(vi.fn(), oversized);
+    press('분석 출처 제외');
+    expect(document.activeElement === screen.getByLabelText('외부 키')).toBe(true);
+    cleanup();
+    await openCreate(vi.fn(), { ...oversized, selection: ['EQ1'] });
+    press('분석 출처 제외');
+    expect(document.activeElement === button('저장')).toBe(true);
+  });
+
+  it.each([['the same failure', answer()], ['a refusal', answer({ outcome: 'forbidden' })], ['an oversized source', tooLarge]])('«다시 시도» hands focus to save, which keeps it through %s and sends nothing twice', async (_name, second) => {
+    const { menuAction, settle } = held();
+    await openCreate(menuAction);
+    press('저장');
+    await settle(answer());
+    press('다시 시도');
+    await waitFor(() => expect(menuAction).toHaveBeenCalledTimes(2));
+    const save = button('저장 중…');
+    expect(document.activeElement === save).toBe(true);
+    // A natively disabled button drops the focus it holds, so the pending one is only marked.
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(save);
+    await settle(second);
+    expect(document.activeElement === button('저장')).toBe(true);
+    expect(menuAction).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the focus a person moved while the retry was on its way', async () => {
+    const { menuAction, settle } = held();
+    await openCreate(menuAction);
+    press('저장');
+    await settle(answer());
+    press('다시 시도');
+    screen.getByLabelText('조치').focus();
+    await settle(answer());
+    expect(document.activeElement === screen.getByLabelText('조치')).toBe(true);
+  });
+
+  it.each(['create', 'move'])('%s: the same failure again is a new alert', async screenName => {
+    const menuAction = vi.fn(async () => answer());
+    if (screenName === 'create') { await openCreate(menuAction); fireEvent.click(button('저장')); } else {
+      mount({ detail: true, overrides: { menuAction } });
+      fireEvent.click(await screen.findByRole('button', { name: '조치 중' }));
+      fireEvent.change(screen.getByLabelText('조치 · 필수'), { target: { value: 'repair' } });
+      fireEvent.click(button('상태 변경 확인'));
+    }
+    const first = await screen.findByRole('alert');
+    fireEvent.click(button('다시 시도'));
+    await waitFor(() => expect(first.isConnected).toBe(false));
+    expect((await screen.findByRole('alert')).textContent).toBe(first.textContent);
+  });
+
+  it('a save the oversized source still blocks is a new alert', async () => {
+    await openCreate(vi.fn(), { page: { q: '한'.repeat(3000) } });
+    const first = screen.getByRole('alert');
+    fireEvent.click(button('저장'));
+    expect(first.isConnected).toBe(false);
+    expect(screen.getByRole('alert').textContent).toBe(first.textContent);
+  });
+
+  it('announces missing fields once per save and keeps each text linked to its input', async () => {
+    mount({ children: <CreateDrawer origin={null} onClose={() => {}} /> });
+    fireEvent.click(await screen.findByRole('button', { name: '저장' }));
+    const first = await screen.findByRole('alert');
+    expect(first.textContent).toBe('저장하지 못했습니다문제와 분석 출처 또는 대상을 확인하세요.');
+    expect(describedText(screen.getByLabelText('문제 · 필수'))).toContain('문제를 입력하세요.');
+    expect(describedText(screen.getByLabelText('외부 키'))).toContain('입력한 대상을 추가하세요.');
+    fireEvent.click(button('저장'));
+    expect(first.isConnected).toBe(false);
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+  });
+});
+
+describe('the zero-row list follows its writes and keeps the focus (#4784)', () => {
+  const NONE = '아직 남긴 개선 아이템이 없습니다';
+  const base = '/improvement-items?v=1&scopeId=MEM';
+
+  it.each(['&view=mine', '&view=all&q=word'])('«조건 지우기» hands focus to the search box (%s)', async query => {
+    mount({ url: base + query, overrides: { menuQuery: async () => response({ rows: [], total: 0 }) } });
+    const clear = await screen.findByRole('button', { name: '조건 지우기' });
+    clear.focus();
+    fireEvent.click(clear);
+    await screen.findByText(NONE);
+    expect(document.activeElement === screen.getByPlaceholderText('문제·조치 검색')).toBe(true);
+  });
+
+  /** Zero rows, then a create whose answer is lost; `after` is what the list reads from then on. */
+  const loseTheAnswer = async (after: ApiResponse<unknown>) => {
+    let sent = false;
+    mount({ url: `${base}&view=all`, overrides: {
+      menuQuery: async request => request.endpoint !== 'improvement.items' ? response({ supported: false, items: [], page: 0, hasMore: false }) : sent ? after : response({ rows: [], total: 0 }),
+      menuAction: async () => { sent = true; throw new Error('connection lost'); },
+    } });
+    await screen.findByText(NONE);
+    fireEvent.click(screen.getAllByRole('button', { name: '개선 아이템 남기기' })[0]!);
+    fireEvent.change(await screen.findByLabelText('문제 · 필수'), { target: { value: 'test problem' } });
+    fireEvent.change(screen.getByLabelText('외부 키'), { target: { value: 'EQ1' } });
+    fireEvent.change(screen.getByLabelText('표시 이름'), { target: { value: 'EQ1' } });
+    fireEvent.click(screen.getByRole('button', { name: '대상 추가' }));
+    fireEvent.click(screen.getByRole('button', { name: '저장' }));
+    await screen.findByText('저장 여부를 확인하지 못했습니다');
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: '버리고 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  };
+
+  it('shows the row a create with a lost answer left behind', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return this.getAttribute('role') === 'row' ? 32 : 420; });
+    try {
+      await loseTheAnswer(response({ rows: [row], total: 1 }));
+      expect(await screen.findByText('test problem')).toBeTruthy();
+      expect(screen.queryByText(NONE)).toBeNull();
+    } finally { height.mockRestore(); }
+  });
+
+  it('does not keep saying there is none when the read after a lost answer fails', async () => {
+    await loseTheAnswer(response(null, 'error'));
+    await waitFor(() => expect(document.querySelector('.improvement-items-table')!.textContent).toContain('데이터를 불러오지 못했습니다'));
+    expect(screen.queryByText(NONE)).toBeNull();
   });
 });
