@@ -107,7 +107,7 @@ describe('열린 요청 폼의 목록이 바뀔 때', () => {
     await reread(declaredCapabilitiesKey);
     await waitFor(() => expect(screen.queryByRole('radio', { name: /샘플 편집/ })).not.toBeInTheDocument());
     await user.click(send());
-    expect((await screen.findAllByText('기능을 선택하세요.')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText('권한을 선택하세요.')).length).toBeGreaterThan(0);
     expect(posts).toEqual([]);
     expect(reasonField()).toHaveValue('편집이 필요합니다');
   });

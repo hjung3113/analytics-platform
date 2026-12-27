@@ -1,6 +1,6 @@
 // #4873 — a declared capability granted per Site or process in the direct grant form. Synthetic names only (ADR-0151).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type HostSeam, HostSeamProvider } from '../../../../lib/host/host-seam';
@@ -38,7 +38,8 @@ async function openForm(candidates: object[], groups: object[] = [], sites: () =
     if (url.startsWith(CANDIDATES)) return sites();
     throw new Error(url);
   }));
-  render(<QueryClientProvider client={new QueryClient()}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><HostSeamProvider value={seam}><PermissionDirectGrantForm open selectionContext="test" managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></HostSeamProvider></QueryClientProvider>);
   const user = userEvent.setup();
   const pick = async (name: string, option: string | RegExp) => {
     fireEvent.keyDown(await screen.findByRole('combobox', { name }), { key: 'ArrowDown' });
@@ -46,7 +47,7 @@ async function openForm(candidates: object[], groups: object[] = [], sites: () =
   };
   await pick('대상자', /요청자/);
   await screen.findByRole('combobox', { name: '범위 종류' });
-  return { user, pick, urls };
+  return { user, pick, urls, client };
 }
 
 it('keeps the Site modes as they were when no declared right is granted per Site', async () => {
@@ -64,7 +65,8 @@ it.each([
 ])('grants the chosen declared right on a %s', async (_name, kind, target) => {
   const { user, pick, urls } = await openForm([workspace, read, candidate(EDIT, kinds)]);
   await pick('범위 종류', kind);
-  const list = await screen.findByRole('radiogroup', { name: '부여 권한 및 범위' });
+  const list = await screen.findByRole('radiogroup', { name: '권한' });
+  expect(screen.getByText('권한', { selector: 'label' })).toBeVisible();
   expect(within(list).getAllByRole('radio').filter(radio => radio.getAttribute('aria-checked') === 'true')).toHaveLength(1);
   await pick('Site', 'S1');
   await user.click(await within(list).findByRole('radio', { name: /샘플 편집/ }));
@@ -106,6 +108,21 @@ it.each([
   await waitFor(() => expect(footer).toHaveTextContent(`Site·공정 조회 · ${notice}`));
   expect(footer).not.toHaveTextContent('선택하세요');
   expect(screen.getByRole('button', { name: '권한 부여' })).toHaveAccessibleDescription(`Site·공정 조회 · ${notice}`);
+});
+
+it('says in the footer that nothing is left to select where a later read takes the chosen Site away', async () => {
+  let sites: object[] = [{ site: 'S1', label: 'S1', siteGranted: false, rooms: [{ room: 'R1', granted: false }] }];
+  const { pick, client } = await openForm([read], [], () => Response.json({ sites }));
+  await pick('범위 종류', 'Site·공정');
+  await pick('Site', 'S1');
+  await pick('공정', 'R1');
+  const footer = screen.getByTestId('direct-grant-selected');
+  expect(footer).toHaveTextContent('Site·공정 조회 · Site S1 · 공정 R1');
+  sites = [];
+  await act(async () => { await client.invalidateQueries(); });
+  const cause = 'Site·공정 조회 · 선택할 수 있는 Site가 없습니다';
+  await waitFor(() => expect(footer).toHaveTextContent(cause));
+  expect(screen.getByRole('button', { name: '권한 부여' })).toHaveAccessibleDescription(cause);
 });
 
 it('blocks the grant on a deny of the chosen right', async () => {

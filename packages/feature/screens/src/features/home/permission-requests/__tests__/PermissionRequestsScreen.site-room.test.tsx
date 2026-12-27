@@ -15,7 +15,7 @@ const EDIT = 'ext.sample.edit';
 const NOTE = 'ext.sample.note';
 const GROUP = '22222222-2222-4222-8222-222222222222';
 const SITE_KIND = 'Site 전체 (이후 추가되는 공정 포함)';
-const LIST = '요청할 기능 선택 목록';
+const LIST = '요청할 권한 선택 목록';
 const CANDIDATES = '/permission-requests/scope-candidates';
 const editRight = { id: EDIT, display_name: '샘플 편집', sensitive: false, requestable: true, grant_scope: 'site_room' };
 const noteRight = { id: NOTE, display_name: '샘플 메모', sensitive: false, requestable: true, grant_scope: 'workspace' };
@@ -101,6 +101,8 @@ describe('Site·공정 요청 — 배포가 선언한 권한', () => {
     const user = await mount();
     await choose(user, '요청 대상', 'Site·공정');
     const list = await screen.findByRole('radiogroup', { name: LIST });
+    // A right on data, not a feature.
+    expect([screen.queryByText('권한', { selector: 'label' }), screen.queryByText('기능', { selector: 'label' })].map(Boolean)).toEqual([true, false]);
     await user.type(screen.getByRole('searchbox', { name: '권한 이름·설명 검색' }), EDIT);
 
     const choice = within(list).getByRole('radio', { name: '샘플 편집 (ext.sample.edit)' });

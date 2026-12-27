@@ -370,7 +370,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const scopeState = scopeKind ? evaluateScopeTarget(scopeCandidates, { kind: scopeKind, site: scopeSite, room: scopeRoom }, 'request', { copy: scopeCopy }) : null;
   const scopeUnavailable = scopeState !== null && ['loading', 'error', 'no-sites', 'no-rooms'].includes(scopeState.kind);
   const validation = {
-    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0 || !capabilitiesOffered) ? COPY.capabilityMissing : '',
+    capability: (isScope ? !scopeCapabilityOffered : capabilities.length === 0 || !capabilitiesOffered) ? (isScope ? COPY.scopeCapabilityMissing : COPY.capabilityMissing) : '',
     system: !isScope && (systemMissing || noSystemsAvailable) ? COPY.managedSystemMissing : '',
     site: scopeState?.kind === 'missing-site' ? scopeState.notice : '',
     room: scopeState?.kind === 'missing-room' ? scopeState.notice : '',
@@ -540,7 +540,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
           capabilityError ? 'permission-request-capability-error' : undefined
         }
       >
-        <Label id="permission-request-capability-label">{COPY.capability}</Label>
+        <Label id="permission-request-capability-label">{isScope ? COPY.scopeCapability : COPY.capability}</Label>
         {Boolean(capabilityError) && (
           <p
             id="permission-request-capability-error"
@@ -578,7 +578,7 @@ function NewRequestForm({ permissionGroup, groupLink, initialCapability, initial
   const scopeCapabilityField = showScopeCapabilities ? capabilityFrame(
     <GroupedSelectionList mode="single" density="comfortable" required
       messages={SELECTION_COPY}
-      aria-label={COPY.listLabel} searchPlaceholder={COPY.search}
+      aria-label={COPY.scopeListLabel} searchPlaceholder={COPY.search}
       aria-invalid={Boolean(capabilityError)}
       aria-describedby={capabilityError ? 'permission-request-capability-error' : undefined}
       value={scopeCapability} onChange={onScopeCapabilityChange}

@@ -51,7 +51,7 @@ describe('declared capability selection rows', () => {
   });
 
   it('capitalizes Site in the scope read description', () => {
-    expect(permissionSelectionItem('scope.read').description).toBe('부여받은 Site·공정의 데이터를 읽습니다.');
+    expect(permissionSelectionItem('scope.read').description).toBe('권한을 부여받은 Site와 공정의 데이터를 조회합니다.');
   });
 
   it('groups declared rows after the platform categories', () => {

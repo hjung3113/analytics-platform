@@ -11,6 +11,7 @@ import {
 } from '@ap/feature-shared';
 import {
   Button,
+  Label,
   Checkbox,
   DatePicker,
   Dialog,
@@ -734,7 +735,7 @@ function DirectGrantFields({
   let missingScopeNotice: string | null = null;
   let selectedSummary = directGrant.noneSelected;
   if (scopeDraft && selectedCandidate) {
-    if (missingScope !== null && offeredScope !== null && (offeredScope.kind === 'loading' || offeredScope.kind === 'error' || offeredScope.kind === 'no-sites' || offeredScope.kind === 'no-rooms')) {
+    if (!scopeReady && offeredScope !== null && (offeredScope.kind === 'loading' || offeredScope.kind === 'error' || offeredScope.kind === 'no-sites' || offeredScope.kind === 'no-rooms')) {
       missingScopeNotice = offeredScope.notice;
     } else if (missingScope === 'site') {
       missingScopeNotice = scopeDraft.kind === 'site_room' ? scopeCopy.siteAndRoomMissing : scopeCopy.siteMissing;
@@ -945,26 +946,29 @@ function DirectGrantFields({
           />
         ) : null}
         {scopeDraft !== null && showScopeCapabilities ? (
-          <GroupedSelectionList mode="single" density="compact" hideDisabled required
-            messages={{ ...GROUPED_SELECTION_MESSAGES[lang], hiddenItems: directGrant.hiddenItems }}
-            aria-label={directGrant.optionLabel} searchPlaceholder={directGrant.searchCapabilities}
-            groups={groupPermissionItems(scopeCandidates.map(candidate => {
-              const { capability } = candidate;
-              const item = isDeclaredCapabilityId(capability) ? declaredSelectionItem(capability, declared, lang) : permissionSelectionItem(capability, lang);
-              return { ...item, capability, id: candidateKey(candidate) };
-            }), lang)}
-            value={selectedCandidate ? candidateKey(selectedCandidate) : null}
-            onChange={key => {
-              if (pending || key === selectedCandidateKeys[0]) return;
-              clearErrorAndUpdate(() => {
-                setSelectedCandidateKeys([key]);
-                setScopeSite('');
-                setScopeRoom('');
-                setGovernanceConfirmed(false);
-                setPolicyCitation('');
-                setPeerReviewerAbsence('');
-              });
-            }} />
+          <div className="flex flex-col gap-2">
+            <Label>{directGrant.permission}</Label>
+            <GroupedSelectionList mode="single" density="compact" hideDisabled required
+              messages={{ ...GROUPED_SELECTION_MESSAGES[lang], hiddenItems: directGrant.hiddenItems }}
+              aria-label={directGrant.permission} searchPlaceholder={directGrant.searchCapabilities}
+              groups={groupPermissionItems(scopeCandidates.map(candidate => {
+                const { capability } = candidate;
+                const item = isDeclaredCapabilityId(capability) ? declaredSelectionItem(capability, declared, lang) : permissionSelectionItem(capability, lang);
+                return { ...item, capability, id: candidateKey(candidate) };
+              }), lang)}
+              value={selectedCandidate ? candidateKey(selectedCandidate) : null}
+              onChange={key => {
+                if (pending || key === selectedCandidateKeys[0]) return;
+                clearErrorAndUpdate(() => {
+                  setSelectedCandidateKeys([key]);
+                  setScopeSite('');
+                  setScopeRoom('');
+                  setGovernanceConfirmed(false);
+                  setPolicyCitation('');
+                  setPeerReviewerAbsence('');
+                });
+              }} />
+          </div>
         ) : null}
         {scopeDraft !== null ? (!showScopeTarget ? null : (
           <PermissionScopeTargetFields
