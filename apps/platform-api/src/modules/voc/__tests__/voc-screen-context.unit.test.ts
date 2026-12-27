@@ -431,7 +431,7 @@ describe('VOC screen_context server unit contract (#4694)', () => {
     expect(a.sourceHash).toBe(c.sourceHash);
   });
 
-  describe('C1 — no-follow-up replay stores compact receipt and rechecks access', () => {
+  describe('C1 — no-follow-up replay stores the receipt without screen_context and rechecks access', () => {
     function makeInMemoryIdempotencyTx() {
       const store = new Map<
         string,
@@ -467,7 +467,7 @@ describe('VOC screen_context server unit contract (#4694)', () => {
       ['POST (record)', { reason: 'done' }],
       ['DELETE (withdraw)', null],
     ] as const)(
-      '%s stores a compact receipt and rebuilds detail under current read scope on replay',
+      '%s stores the previous release\'s response shape and rebuilds detail under current read scope on replay',
       async (_label, input) => {
         const { db, store } = makeInMemoryIdempotencyTx();
         const fullDetail = {
@@ -528,6 +528,8 @@ describe('VOC screen_context server unit contract (#4694)', () => {
         const stored = store.get('k');
         expect(stored?.requestHash).toBe('hash-nfu');
         assertNoScreenContextLeak(stored?.responseBody);
+        // A server of the previous release replays this body as it is.
+        expect(stored?.responseBody).toEqual({ id: VOC_ID, display_id: 'VOC-0042' });
 
         // Replay after voc.read revoked (voc.triage kept) rebuilds summary with no second write.
         const replay = await commands.noFollowUpCommand({

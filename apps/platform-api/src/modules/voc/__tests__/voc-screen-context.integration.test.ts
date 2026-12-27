@@ -11,6 +11,7 @@ import {
   VOC_SCREEN_CONTEXT_PATH_MAX_LENGTH,
   VOC_SCREEN_CONTEXT_VALUE_MAX_LENGTH,
   VOC_SCREEN_CONTEXT_VALUES_TOTAL_MAX_LENGTH,
+  vocNoFollowUpResponseSchema,
 } from '@ap/feature-shared';
 
 import { loadConfig } from '../../../config.js';
@@ -528,6 +529,13 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
       });
       expect(post1.statusCode, post1.body).toBe(200);
       expect(post1.json().screen_context).toEqual(SAMPLE_SCREEN_CONTEXT);
+      const { screen_context: _shown, ...previousShape } = post1.json();
+      const receipt = await migrate.pool.query(
+        'select response_body from core.idempotency_keys where actor_id = $1 and key = $2',
+        [revocable.id, postKey],
+      );
+      expect(receipt.rows).toEqual([{ response_body: previousShape }]);
+      expect(vocNoFollowUpResponseSchema.safeParse(previousShape).success).toBe(true);
 
       // Revoke voc.read while keeping voc.triage.
       await migrate.pool.query(
@@ -608,6 +616,10 @@ describe.skipIf(!runIntegration)('VOC screen_context (#4694)', () => {
       );
       expect(delAudits.rows[0]?.count).toBe('1');
     } finally {
+      await migrate.pool.query('delete from voc.no_follow_up_decisions where decided_by_actor_id = $1', [
+        revocable.id,
+      ]);
+      await migrate.pool.query('delete from core.idempotency_keys where actor_id = $1', [revocable.id]);
       await migrate.pool.query('delete from permission.permission_grants where actor_id = $1', [
         revocable.id,
       ]);

@@ -44,7 +44,11 @@ export function createVocNoFollowUpCommands(deps: VocServiceDeps) {
       requestHash: args.requestHash,
       status: 200,
       recoveryWorkspaceId: actor.workspace_id,
-      toStoredBody: () => ({ id: vocId }),
+      // A server of the previous release replays the receipt as it is, so it keeps that release's response shape.
+      toStoredBody: (body: Awaited<ReturnType<VocServiceDeps['vocReadService']['composeDetailEnvelope']>>) => {
+        const { screen_context: _omitted, ...receipt } = { screen_context: null, ...body };
+        return receipt;
+      },
       onReplay: async (tx) => {
         await lockAndAuthorizeNoFollowUp(tx, actor, vocId);
         return deps.vocReadService.composeDetailEnvelope({ tx, actor, vocId });
