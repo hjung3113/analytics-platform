@@ -42,9 +42,36 @@ vi.mock('sonner', () => ({
   toast: { error: vi.fn(), warning: vi.fn(), info: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock('../../../../../lib/api/client', () => ({
-  apiClient: vi.fn(),
-}));
+vi.mock('../../../../../lib/api/client', () => {
+  const apiClient = vi.fn();
+  const apiRequest = vi.fn(
+    async (
+      method: string,
+      path: string,
+      parser: ((data: unknown) => unknown) | { parse: (data: unknown) => unknown },
+      opts?: unknown,
+    ) => {
+      const res = (await apiClient(method, path, opts)) as { data: unknown; [k: string]: unknown };
+      const raw = res?.data;
+      const data =
+        raw && typeof raw === 'object' && 'voc' in raw
+          ? {
+              public_update: {
+                id: 'pu-mock',
+                reporter_facing_status_after: (raw as { voc: { reporter_facing_status?: string } }).voc
+                  .reporter_facing_status,
+              },
+              reporter_reply: { id: 'rr-mock' },
+              internal_comment: { id: 'ic-mock' },
+              ...(raw as Record<string, unknown>),
+            }
+          : raw;
+      const parse = typeof parser === 'function' ? parser : (input: unknown) => parser.parse(input);
+      return { ...res, data: parse(data) };
+    },
+  );
+  return { apiClient, apiRequest };
+});
 
 import * as attachmentsApi from '../../../../../lib/api/attachments';
 import { apiClient } from '../../../../../lib/api/client';

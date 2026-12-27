@@ -255,4 +255,15 @@ describe('errorMapper — English localization', () => {
     const unknown = mapUnknownError(new Error('boom'), { lang: 'en' });
     expect(HANGUL.test(unknown.message)).toBe(false);
   });
+
+  it('maps conflict.idempotency_key_reuse in English to check whether it was applied first', () => {
+    const mapped = errorMapper(
+      { code: 'conflict.idempotency_key_reuse', message: '' },
+      { lang: 'en' },
+    );
+    expect(mapped).toMatchObject({
+      tone: 'error',
+      message: 'This may already have been processed. Check whether it was applied first.',
+    });
+  });
 });

@@ -18,9 +18,10 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //
 // On 201: hook refreshes source/recovery queries; caller clears its draft.
 
-import { apiClient } from '../../../lib/api/client';
+import { apiRequest } from '../../../lib/api/client';
 import type { ApiError } from '../../../lib/api/types';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
+import { parseConversationReceipt } from './parseConversationReceipt';
 import type {
   ReporterFacingStatusEnum,
   VocDetailEnvelope,
@@ -46,6 +47,8 @@ export interface PublicUpdateVars {
   vocId: string;
   /** voc.updated_at for If-Match concurrency guard */
   ifMatch: string;
+  /** Draft-content idempotency key supplied by the composer (#4858). */
+  idempotencyKey?: string;
   body: PublicUpdateBody;
 }
 
@@ -84,12 +87,17 @@ export function useVocPublicUpdateMutation(
   const queryClient = useQueryClient();
 
   return useMutation<PublicUpdateSuccess, ApiError, PublicUpdateVars>({
-    mutationFn: async ({ vocId, ifMatch, body }) => {
-      const res = await apiClient<PublicUpdateSuccess>('POST', apiPath`/vocs/${vocId}/public-updates`, {
-        body,
-        ifMatch,
-        // Idempotency-Key is auto-minted by apiClient for POST/PATCH/DELETE
-      });
+    mutationFn: async ({ vocId, ifMatch, idempotencyKey, body }) => {
+      const res = await apiRequest(
+        'POST',
+        apiPath`/vocs/${vocId}/public-updates`,
+        parseConversationReceipt('public_update', vocId),
+        {
+          body,
+          ifMatch,
+          ...(idempotencyKey !== undefined ? { idempotencyKey } : {}),
+        },
+      );
       return res.data;
     },
     onSuccess: (data, variables) => {

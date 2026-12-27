@@ -42,10 +42,10 @@ import type { IdempotencyService } from '../core/idempotency/idempotency-service
 import type { NotificationNotifier } from '../notifications/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import {
-  checkTriageCapability,
+  assertReporterWriteAccess,
+  assertTriageWriteAccess,
   isTriggerActorMismatchError,
   lockVocForConversationCommand,
-  mapTriageDenyToHttpError,
   runConversationCommand,
   sanitizeOrThrow,
 } from './conversation/frame.js';
@@ -133,15 +133,7 @@ export function createConversationService(deps: {
     const row = await lockVocForConversationCommand(tx, actor.workspace_id, vocId);
 
     // 2. Permission re-check inside tx (admin bypass via role; developer needs MS grant).
-    const decision = await checkTriageCapability(
-      deps.checkService,
-      tx,
-      actor,
-      row.primaryManagedSystemId,
-    );
-    if (decision.allow !== true) {
-      throw mapTriageDenyToHttpError(decision.reason, actor.role_level, row.primaryManagedSystemId);
-    }
+    await assertTriageWriteAccess(deps.checkService, tx, actor, row.primaryManagedSystemId);
 
     const currentStatus = row.reporterFacingStatus;
     const nextStatus = input.next_reporter_facing_status;
@@ -326,11 +318,7 @@ export function createConversationService(deps: {
     const row = await lockVocForConversationCommand(tx, actor.workspace_id, vocId);
 
     // 2. Actor must be the reporter.
-    if (actor.actor_id !== row.reporterId) {
-      throw new HttpError('permission.denied', 'only the reporter may post a reporter reply', {
-        reason: 'not_reporter',
-      });
-    }
+    assertReporterWriteAccess(actor, row.reporterId);
 
     // 3. Sanitize body.
     // PLAN-22 C7b: the legacy slice-3 deferral guards (envelope-level
@@ -456,15 +444,7 @@ export function createConversationService(deps: {
     // 2. Permission: Admin OR scoped voc.triage. Reporter identity is NOT a
     //    deny condition (codex cycle-1 BLOCKER fix — a reporter who also holds
     //    voc.triage on the MS is allowed).
-    const decision = await checkTriageCapability(
-      deps.checkService,
-      tx,
-      actor,
-      row.primaryManagedSystemId,
-    );
-    if (decision.allow !== true) {
-      throw mapTriageDenyToHttpError(decision.reason, actor.role_level, row.primaryManagedSystemId);
-    }
+    await assertTriageWriteAccess(deps.checkService, tx, actor, row.primaryManagedSystemId);
 
     // 3. Sanitize body.
     const sanitizedBody = sanitizeOrThrow('internal-comment', input.body_rich_content);
@@ -576,6 +556,49 @@ export function createConversationService(deps: {
   // candidate-apply and public-update-review-candidates delegate to them
   // with the CALLER's tx.
 
+  function stripVocForReceipt<
+    TBody extends { voc: VocDetailEnvelope | VocSummaryEnvelope },
+  >(body: TBody): Omit<TBody, 'voc'> {
+    const { voc: _voc, ...receipt } = body;
+    return receipt;
+  }
+
+  // Re-checks locks and archive status (same `lockVocForConversationCommand` as
+  // the first run: archived VOC or archived parent Managed System → 409), then
+  // current write access, then rebuilds `voc` through `composeDetailEnvelope`
+  // under the caller's present read scope. Any `voc` stored by a previous
+  // version is ignored and never returned. Mere status changes do not refuse.
+  async function replayConversationCommand<
+    TBody extends { voc: VocDetailEnvelope | VocSummaryEnvelope },
+  >(args: {
+    tx: Tx;
+    actor: ConversationActor;
+    vocId: string;
+    mode: 'triage' | 'reporter';
+    stored: { status: number; body: Omit<TBody, 'voc'> & { voc?: unknown } };
+  }): Promise<TBody> {
+    const { tx, actor, vocId, mode, stored } = args;
+    const row = await lockVocForConversationCommand(tx, actor.workspace_id, vocId);
+
+    if (mode === 'triage') {
+      await assertTriageWriteAccess(deps.checkService, tx, actor, row.primaryManagedSystemId);
+    } else {
+      assertReporterWriteAccess(actor, row.reporterId);
+    }
+
+    const voc = await deps.vocReadService.composeDetailEnvelope({
+      tx,
+      actor: {
+        actor_id: actor.actor_id,
+        workspace_id: actor.workspace_id,
+        role_level: actor.role_level,
+      },
+      vocId,
+    });
+    const { voc: _ignoredVoc, ...receipt } = stored.body;
+    return { ...receipt, voc } as TBody;
+  }
+
   async function postPublicUpdateCommand(args: {
     actor: ConversationActor;
     vocId: string;
@@ -590,7 +613,11 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
       recoveryWorkspaceId: actor.workspace_id,
+      toStoredBody: (body: PublicUpdateEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'triage', stored }),
       work: (tx) => postPublicUpdate({ tx, actor, vocId, input }),
     });
   }
@@ -609,6 +636,11 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
+      recoveryWorkspaceId: actor.workspace_id,
+      toStoredBody: (body: ReporterReplyEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'reporter', stored }),
       work: (tx) => postReporterReply({ tx, actor, vocId, input }),
     });
   }
@@ -627,6 +659,11 @@ export function createConversationService(deps: {
       actorId: actor.actor_id,
       idempotencyKey,
       requestHash,
+      // Same lock order as cluster suggestion commands.
+      recoveryWorkspaceId: actor.workspace_id,
+      toStoredBody: (body: InternalCommentEnvelope) => stripVocForReceipt(body),
+      onReplay: (tx, stored) =>
+        replayConversationCommand({ tx, actor, vocId, mode: 'triage', stored }),
       work: (tx) => postInternalComment({ tx, actor, vocId, input }),
     });
   }
