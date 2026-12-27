@@ -182,13 +182,29 @@ BK_VOLUME_RE='(-|[A-Za-z0-9][A-Za-z0-9_.-]*)'
 BK_DATA_NAMES_RE="^$BK_VOLUME_RE $BK_VOLUME_RE [a-z0-9][a-z0-9.-]{1,61}[a-z0-9]\$"
 bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volume that no service uses. 1 when one cannot be read
   # With `target` the services that a restore starts are named, so one behind a profile is read too, the storage account must agree, and
-  # the data must go into the two volumes: each is the only writable volume or bind mount of its service, wherever that keeps its data.
+  # the data must go into the two volumes: each is the only writable volume or bind mount of its service, and the
+  # data path (PGDATA; the path of `minio server`; without one the default of the image) lies on it, not on another mount in between.
   local names account services=()
   [ "${1:-}" != target ] || services=(postgres minio minio-bootstrap backend)
   names="$(bk_dc config ${services[@]+"${services[@]}"} 2>/dev/null | awk -v target="${1:-}" '
-    function mount_end() { if ((type == "volume" || type == "bind") && ro != "true") { if (source == own[service]) held[service] = 1; else other[service] = 1 }; type = source = ro = "" }
+    function plain(s) { gsub(/["\047]/, "", s); if (s != "/") sub(/\/$/, "", s); return s }
+    function mount_end() {
+      if (type != "") {
+        n = ++mounts[service]; at[service, n] = target_path; mine[service, n] = (type == "volume" && source == own[service] && ro != "true")
+        if ((type == "volume" || type == "bind") && ro != "true" && !mine[service, n]) other[service] = 1
+      }
+      type = source = target_path = ro = ""
+    }
+    function on_own_volume(service, path,   i, dir, best, ok) { # the innermost mount that holds the path decides
+      for (i = 1; i <= mounts[service]; i++) {
+        dir = at[service, i]
+        if (dir != "/" && index(path "/", dir "/") != 1) continue
+        if (length(dir) > length(best)) { best = dir; ok = mine[service, i] } else if (dir == best) ok = ok && mine[service, i]
+      }
+      return ok
+    }
     function volume(key) { return key in name ? (name[key] == "" ? "?" : name[key]) : "-" }
-    BEGIN { own["postgres:"] = "release-postgres-data"; own["minio:"] = "release-minio-data" }
+    BEGIN { own["postgres:"] = "release-postgres-data"; own["minio:"] = "release-minio-data"; data["postgres:"] = "/var/lib/postgresql/data"; data["minio:"] = "/data" }
     /^ ? ? ? ?[^ ]/ { mount_end() }
     /^[^ ]/ { top = $1; service = ""; part = "" }
     top == "volumes:" && /^  [^ ]/ { key = $1; name[key] = "" }
@@ -197,13 +213,25 @@ bk_data_names() { # "<postgres volume> <minio volume> <bucket>"; `-` for a volum
     top == "services:" && /^    [^ ]/ { part = $1 }
     service == "backend:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { bucket = $2 }
     service == "minio-bootstrap:" && part == "environment:" && $1 == "STORAGE_S3_BUCKET:" { account = $2 }
+    service == "postgres:" && part == "environment:" && $1 == "PGDATA:" { data[service] = plain($2) }
+    service == "minio:" && part == "command:" && $1 == "-" { # a word after an option is its value, not the path
+      word = plain($2)
+      if (serving && word ~ /^\// && before !~ /^--[^=]*$/) { words[++count] = data[service] = word }
+      if (word == "server") serving = 1
+      before = word
+    }
+    service in own && part == "tmpfs:" && $1 == "-" { sub(/:.*/, "", $2); mount_end(); type = "tmpfs"; target_path = plain($2); mount_end() }
     service in own && part == "volumes_from:" { other[service] = 1 }
     service in own && part == "volumes:" && /^      - / { mount_end(); type = $3 }
-    service in own && part == "volumes:" && /^        source:/ { source = $2; gsub(/["\047]/, "", source) }
+    service in own && part == "volumes:" && /^        source:/ { source = plain($2) }
+    service in own && part == "volumes:" && /^        target:/ { target_path = plain($2) }
     service in own && part == "volumes:" && /^        read_only:/ { ro = $2 }
     END {
       mount_end()
-      if (target == "target") for (service in own) if (!held[service] || other[service]) exit 1
+      if (target == "target") {
+        for (service in own) if (other[service] || !on_own_volume(service, data[service])) exit 1
+        for (i = 1; i <= count; i++) if (!on_own_volume("minio:", words[i])) exit 1 # `server` can have several paths
+      }
       names = volume("release-postgres-data:") " " volume("release-minio-data:") " " bucket " " account; gsub(/["\047]/, "", names); print names
     }')" || return 1
   account="${names##* }" # the bucket that minio-bootstrap creates and gives the backend's storage account
@@ -219,7 +247,7 @@ bk_check_target_names() { # bk_check_target_names <postgres volume> <minio volum
     bk_data_names target
   )" || got=''
   [ "$got" = "$1 $2 $3" ] \
-    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and give postgres and minio no other writable mount than \`release-postgres-data\` and \`release-minio-data\`, then run this again."
+    || bk_die "with this compose file the target would not use the volumes $1 and $2 and the bucket $3 (for the backend and for minio-bootstrap), so it would run without the restored data. Nothing was stopped or started. Make the file use RELEASE_POSTGRES_VOLUME, RELEASE_MINIO_VOLUME and STORAGE_S3_BUCKET as they are, and keep the data of postgres and minio on \`release-postgres-data\` and \`release-minio-data\`, without another writable mount or volumes_from, then run this again."
 }
 bk_data_values() { # bk_data_values <postgres volume> <minio volume> <bucket>: the start of a printed command, with a blank at the end
   [ "$1" = - ] || printf 'RELEASE_POSTGRES_VOLUME=%q ' "$1"

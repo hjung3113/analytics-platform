@@ -881,7 +881,11 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
   });
 
   test('minio with the release volume at a path of its own is accepted, also with a read-only volume at /data (#4896)', () => {
-    const r = restoreRun({ STUB_TARGET_MINIO_PATH: '/objects', STUB_TARGET_ASIDE_PATH: '/data' });
+    const r = restoreRun({
+      STUB_TARGET_MINIO_PATH: '/objects',
+      STUB_TARGET_ASIDE_PATH: '/data',
+      STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /tmp',
+    });
     assert.equal(r.code, 0, r.err);
   });
 
@@ -915,6 +919,27 @@ describe('b10b restore: web image, verification isolation, --replace-live lock (
       'a second writable volume into minio',
       { STUB_TARGET_ASIDE: '/srv/site', STUB_TARGET_ASIDE_RO: 'false' },
     ],
+    [
+      'the data path of minio on no volume, with the release volume beside it',
+      { STUB_TARGET_MINIO_AT: '/reference' },
+    ],
+    [
+      'the data path of minio on a tmpfs, with the release volume above it',
+      {
+        STUB_TARGET_MINIO_PATH: '/data/objects',
+        STUB_TARGET_MINIO_AT: '/data',
+        STUB_TARGET_MINIO_LINES: '    tmpfs:\n      - /data/objects:size=1g',
+      },
+    ],
+    [
+      'the first of two data paths of minio on no volume',
+      {
+        STUB_TARGET_MINIO_LINES: '      - /data',
+        STUB_TARGET_MINIO_PATH: '/second',
+        STUB_TARGET_MINIO_AT: '/data',
+      },
+    ],
+    ['the data path of postgres on no volume', { STUB_TARGET_PGDATA: '/srv/pgdata' }],
     [
       'the volumes of another service into postgres',
       { STUB_TARGET_LINES: '    volumes_from:\n      - other' },
