@@ -335,7 +335,7 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
       })) };
     const sharedGroupId = input.share.startsWith('group:') ? input.share.slice('group:'.length) : null;
     if (input.share !== 'private' && !shareOptions.some(option => option.value === input.share)) throw new Error('Selected shared group is unavailable');
-    const fingerprint = JSON.stringify({ scopeId: g.scopeId, name: input.name, share: input.share, target });
+    const fingerprint = JSON.stringify({ scopeId: g.scopeId, name: input.name, target });
     let saved = pendingSave.current?.fingerprint === fingerprint ? pendingSave.current.entry : null;
     if (!saved) {
       const { result } = await firstSave.send(savedViewStore, { schemaVersion: 1, kind: 'custom-group', name: input.name, savedScopeId: g.scopeId, target });
@@ -343,18 +343,27 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
       saved = result.value;
       pendingSave.current = { fingerprint, entry: saved };
       groupSource.remember(saved);
-    } else if (sharedGroupId !== null) {
+    } else {
       const latest = await savedViewStore.get(saved.view.id);
-      if (!latest || ('denied' in latest && latest.denied) || latest.view.kind !== 'custom-group') throw new Error('Saved group is unavailable');
+      if (latest === null) {
+        pendingSave.current = null;
+        throw new Error('Saved group is unavailable');
+      }
+      if (('denied' in latest && latest.denied) || latest.view.kind !== 'custom-group') throw new Error('Saved group is unavailable');
       saved = latest;
     }
-    if (sharedGroupId !== null) {
-      const wanted = { kind: 'groups' as const, groupIds: [sharedGroupId] };
-      if (!(saved.view.visibility.kind === 'groups' && saved.view.visibility.groupIds.length === 1 && saved.view.visibility.groupIds[0] === sharedGroupId)) {
-        const shared = await savedViewStore.setVisibility(saved.view.id, wanted, { expectedVersion: saved.view.version });
-        if (!shared.ok) throw new Error(shared.reason);
-        saved = shared.value;
-      }
+    const wanted = sharedGroupId === null
+      ? { kind: 'private' as const }
+      : { kind: 'groups' as const, groupIds: [sharedGroupId] };
+    const matchesWanted = sharedGroupId === null
+      ? saved.view.visibility.kind === 'private'
+      : saved.view.visibility.kind === 'groups'
+        && saved.view.visibility.groupIds.length === 1
+        && saved.view.visibility.groupIds[0] === sharedGroupId;
+    if (!matchesWanted) {
+      const shared = await savedViewStore.setVisibility(saved.view.id, wanted, { expectedVersion: saved.view.version });
+      if (!shared.ok) throw new Error(shared.reason);
+      saved = shared.value;
     }
     pendingSave.current = null;
     groupSource.remember(saved);
