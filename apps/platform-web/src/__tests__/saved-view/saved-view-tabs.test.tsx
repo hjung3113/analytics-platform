@@ -120,6 +120,8 @@ beforeAll(async () => {
 }, 30_000);
 beforeEach(async () => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  // The screen has a width, as in a browser: a workspace brings a panel to the front only once it knows its own (#4754).
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1440, 900));
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   HTMLElement.prototype.scrollIntoView ??= vi.fn();
   HTMLElement.prototype.scrollTo ??= vi.fn() as never;
