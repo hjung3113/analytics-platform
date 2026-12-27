@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, renderHook } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId } from '@ap/contracts';
@@ -8,6 +8,7 @@ import { useHostPlatform, useMainTabOptional } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { House } from 'lucide-react';
 import { PlatformPage, PlatformPageOneLineHead } from '../PlatformPage';
+import { usePageHeadFocus } from '../usePageHeadFocus';
 import { WorkspaceQueryBarRow } from '../WorkspaceQueryBar';
 import { useReportQueryBarStatus } from '../../filters/QueryBarStatus';
 import { PanelWorkspace } from '../../workspace/PanelWorkspace';
@@ -390,6 +391,45 @@ describe('focus on a control of the head when the page moves it', () => {
       expect(screen.getByRole('button', { name: EXPAND })).toBeInTheDocument();
       expect(document.activeElement === document.body).toBe(true);
     } finally { vi.restoreAllMocks(); }
+  });
+
+  const inMenu = (name: string | RegExp) => async (page: Page) => { await page.press(MENU); await page.focus(name); };
+  it.each<[string, Partial<Shape>, (page: Page) => Promise<unknown>, string | RegExp, Partial<Shape>, string | RegExp]>([
+    ['the notes button in `⋯`, live line to head', { oneLine: true, notesOnly: true }, inMenu(NOTES), MENU, { summary: false }, EXPAND],
+    ['the conditions button in `⋯`, live line to head', { oneLine: true }, inMenu(CONDITIONS), MENU, { summary: false }, EXPAND],
+    ['the notes popover, live line to head', { notesOnly: true }, page => page.press(NOTES), NOTES, { summary: false }, EXPAND],
+    ['the popover of the folded bar, to line', { place: 'row', textOnly: true }, page => page.press(CONDITIONS), CONDITIONS, { place: 'line' }, CONDITIONS],
+    ['the popover of the folded bar, to head', { place: 'row', textOnly: true }, page => page.press(CONDITIONS), CONDITIONS, { place: 'head' }, EXPAND],
+  ])('forgets a layer closed with Escape before the move: %s', async (_, from, open, returned, to, control) => {
+    if (from.oneLine) narrowLine();
+    try {
+      const page = await mount(from, { mode: from.place === 'row' ? 'apply' : 'live' });
+      await open(page);
+      await page.escape();
+      expect(screen.getByRole('button', { name: returned })).toHaveFocus();
+      await act(async () => { (document.activeElement as HTMLElement).blur(); });
+      await page.set(to);
+      expect(screen.getByRole('button', { name: control })).toBeInTheDocument();
+      expect(document.activeElement === document.body).toBe(true);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('waits for a control that comes later than the move', async () => {
+    const button = () => document.body.appendChild(document.createElement('button'));
+    const titleMenu = { current: null };
+    const { result, rerender } = renderHook(({ place }: { place: 'head' | 'line' }) => usePageHeadFocus({ place, value: 'closed', editor: true, contentHost: null, titleMenu }), { initialProps: { place: 'head' } });
+    const from = button();
+    const detach = result.current.watch.head(from);
+    from.focus();
+    detach?.();
+    from.remove();
+    rerender({ place: 'line' });
+    await act(async () => {});
+    const to = button();
+    result.current.controls.lineTrigger.current = to;
+    rerender({ place: 'line' });
+    expect(to).toHaveFocus();
+    to.remove();
   });
 
   it('leaves focus outside the head alone, also after the person left a control of the head', async () => {

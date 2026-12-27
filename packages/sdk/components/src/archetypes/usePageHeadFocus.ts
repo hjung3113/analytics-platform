@@ -44,7 +44,11 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     const active = document.activeElement;
     if (!(active instanceof HTMLElement) || active === document.body || !owns(active)) return;
     const pin = active === controls.headPin.current || active === controls.linePin.current;
-    left.current = { active, from, kind: pin ? 'pin' : active === controls.lineMenu.current ? 'menu' : 'control' };
+    const note: Left = { active, from, kind: pin ? 'pin' : active === controls.lineMenu.current ? 'menu' : 'control' };
+    left.current = note;
+    // The commits of a move follow one another without a break. A layer that closed or a button that folded leaves the head where it is,
+    // and its own part of the page may be all that is drawn, so the note ends here and not at the next `settle`.
+    queueMicrotask(() => { if (left.current === note && placeNow.current === from) left.current = null; });
   }, [controls]);
 
   const settle = () => {
@@ -86,11 +90,7 @@ export function usePageHeadFocus({ place, value, editor, contentHost, titleMenu 
     const to = placeNow.current;
     return Boolean(left.current && to && to !== 'flow' && to !== left.current.from);
   }, []);
-  /** The line drew itself again and stays the head's place: a button that only folded is not on its way anywhere. */
-  const stayOnLine = useCallback(() => {
-    if (left.current?.from === 'line' && placeNow.current === 'line') left.current = null;
-  }, []);
-  return { controls, watch, isMoving, stayOnLine, settle };
+  return { controls, watch, isMoving, settle };
 }
 
 export type PageHeadFocus = ReturnType<typeof usePageHeadFocus>;

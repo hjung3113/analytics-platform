@@ -38,7 +38,7 @@ export const WorkspaceQueryBarContext = createContext<{
   setToolbarTarget: (target: HTMLDivElement | null) => void;
   legacyFolded?: boolean;
   /** Carries keyboard focus over a place change of the page head. */
-  focus?: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving' | 'stayOnLine'>;
+  focus?: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'>;
   live?: { pinnedTarget: HTMLDivElement | null };
   line?: ContextLinePage;
 } | null>(null);
@@ -184,7 +184,7 @@ function ContextLine(props: LineProps & {
   status: ReactNode;
   setParameterTarget: (node: HTMLDivElement | null) => void;
   setToolbarTarget: (node: HTMLDivElement | null) => void;
-  focus: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving' | 'stayOnLine'> | undefined;
+  focus: Pick<PageHeadFocus, 'controls' | 'watch' | 'isMoving'> | undefined;
 }) {
   const head = useContext(PageLineHeadContext);
   const oneLine = head !== null;
@@ -243,9 +243,6 @@ function ContextLine(props: LineProps & {
     content: [pageLabel, pageState, page.notes.length, firstQuery?.onClear ? firstQuery.value : ''].join('|'),
     keepsOwnFocus: active => Boolean(lane.current?.contains(active) || moreContent.current?.contains(active)),
   });
-  // The line can draw itself without the page, and only a page editor on it settles the head's focus.
-  const stayOnLine = props.focus?.stayOnLine;
-  useLayoutEffect(() => { stayOnLine?.(); });
   const pendingFocus = useRef<{ from: HTMLElement; kind: 'chip' | 'overflow'; index: number; expectedFit: number } | null>(null);
   // Where focus was when React detached the +n trigger, one live item of its list or a visible chip, and +n's place then (the lane's
   // last child): read while the node is still in the document (React detaches a ref before it removes the node, and the list after
