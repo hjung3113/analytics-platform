@@ -122,9 +122,9 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 
 조각 단위 시간선 데이터(`TimelineChunk`) 위에서 행 배치, 막대 색 번호, 반열린 구간 `[from, to)`의 행별 집계를 계산하는 순수 함수다(#4934). 메뉴가 종류나 구성원 번호 표를 만들어 넘기며, SDK는 도메인 이름을 모른다. 화면 부품 `Timeline`은 아직 없다.
 
-- `placeTimelineBars(columns, basis)`: `by: 'kind'`는 짧은 꼴 `{ row }`, `by: 'member'`는 막대 순서의 목록 꼴 `{ bar, row }`와 배치되지 않은 막대 수 `unplaced`를 돌려준다. 한 막대의 구성원 둘이 같은 행을 가리키면 한 번만 넣는다. 표 밖 번호, 없는 `members`, `TIMELINE_NO_ROW`는 행 없음이다.
+- `placeTimelineBars(columns, basis)`: `{ placement, unplaced }`를 돌려준다. `placement`는 `by: 'kind'`이면 짧은 꼴 `{ row }`, `by: 'member'`이면 막대 순서의 목록 꼴 `{ bar, row }`다. `unplaced`는 어느 행에도 없는 막대 수다. 한 막대의 구성원 둘이 같은 행을 가리키면 한 번만 넣는다. 표 밖 번호, 없는 `members`, `TIMELINE_NO_ROW`는 행 없음이다.
 - `paintTimelineBars(columns, colorOfKind)`: 막대 종류를 팔레트 색 번호(`Uint8Array`)로 바꾼다. 표 밖 종류는 `0`을 칠한다.
-- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 이어지지 않은 막대에는 `barId`를 부르지 않는다.
+- `sumTimelineRange(chunks, columnsByKey, basis, range)`: 행마다 `started`(`from <= start < to`), `carriedIn`(`start < from && end > from`), `ms`(구간에 잘라 겹친 시간 합)를 돌려준다. `from >= to`이면 모두 0이다. 앞 조각에서 이어진 막대(`index < carried`)는 시작 조각이 있으면 건너뛰고(시작 조각의 열이 없어도 같다), 없으면 시간 순서상 첫 조각에서만 `barId`로 한 번만 센다. 그 첫 조각의 열이 아직 없으면 뒤 조각이 대신 세지 않는다. 조각의 `[from, to)`는 서로 겹치지 않아야 하고, 겹치면 `RangeError`를 던진다. 이어지지 않은 막대에는 `barId`를 부르지 않는다.
 
 ```ts
 const basis: TimelineRowBasis = { by: 'kind', rowOf: Uint16Array.from([0, 1, TIMELINE_NO_ROW]), rowCount: 2 };

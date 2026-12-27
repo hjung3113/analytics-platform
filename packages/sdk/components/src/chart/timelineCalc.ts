@@ -167,7 +167,8 @@ function hasStartChunk(ordered: readonly TimelineChunk[], s: number): boolean {
 /**
  * Aggregates `started`, `carriedIn`, and clipped overlap `ms` per row over the half-open range `[from, to)`.
  * Counts each bar at most once per row across chunks regardless of chunk arrival order, without calling `barId`
- * for non-carried bars. Returns zeros when `from >= to`.
+ * for non-carried bars. A carried bar belongs to its start chunk when that is given, else to the first chunk that carries it,
+ * even while that chunk has no columns yet. Returns zeros when `from >= to`. Throws when two chunk windows overlap.
  */
 export function sumTimelineRange(
   chunks: readonly TimelineChunk[],
@@ -197,12 +198,20 @@ export function sumTimelineRange(
   for (let c = 0; c < ordered.length; c++) {
     const chunk = ordered[c];
     if (!chunk) continue;
-    const cols = columnsByKey.get(chunk.key);
-    if (!cols) continue;
-    if (!byKind && !cols.members) continue;
+    const previous = ordered[c - 1];
+    if (previous && chunk.from < previous.to) throw new RangeError(`sumTimelineRange: chunks '${previous.key}' and '${chunk.key}' overlap`);
 
     const start = chunk.start;
     const end = chunk.end;
+    const cols = columnsByKey.get(chunk.key);
+    if (!cols || (!byKind && !cols.members)) {
+      // This chunk adds nothing yet, but the bars it carries first stay its own: a later chunk must not count them meanwhile.
+      for (let i = 0; i < chunk.carried; i++) {
+        if (!hasStartChunk(ordered, start[i] ?? 0)) seenCarried.add(chunk.barId(i));
+      }
+      continue;
+    }
+
     const kind = cols.kind;
     const barCount = Math.min(start.length, end.length, kind.length);
     const carriedLimit = chunk.carried > 0 ? Math.min(chunk.carried, barCount) : 0;

@@ -37,7 +37,7 @@ export type TimelineData = {
   revision: string;
   /** Full query time span `[from, to]` in epoch ms. */
   domain: [number, number];
-  /** Loaded chunks in time order; earlier chunks may arrive later. */
+  /** Loaded chunks in time order; earlier chunks may arrive later. Their `[from, to)` windows do not overlap. */
   chunks: readonly TimelineChunk[];
   /** Missing-data intervals drawn as hatched regions, optionally scoped to specific `rowIds`. */
   gaps?: readonly { from: number; to: number; rowIds?: readonly string[] }[];

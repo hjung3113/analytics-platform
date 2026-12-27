@@ -307,6 +307,28 @@ describe('sumTimelineRange named cases (#4934)', () => {
     expect([...lateStart.ms]).toEqual([...inOrder.ms]);
   });
 
+  it('gives a carried bar to the first chunk that carries it, in either arrival order', () => {
+    const bar: FlatBar = { id: 'span-3', start: 50, end: 250, kind: 0, members: [0] };
+    const first = makeChunk('c1', 100, 200, [bar], 1);
+    const next = makeChunk('c2', 200, 300, [{ ...bar, kind: 1, members: [1] }], 1);
+    for (const by of ['kind', 'member'] as const) {
+      const basis: TimelineRowBasis = { ...kindBasis, by };
+      for (const pair of [[first, next], [next, first]]) {
+        const sums = (columns: typeof pair) => sumTimelineRange(pair.map(x => x.chunk), new Map(columns.map(x => [x.chunk.key, x.columns])), basis, [100, 240]);
+        expect([...sums(pair).carriedIn]).toEqual([1, 0]);
+        expect([...sums(pair).ms]).toEqual([140, 0]);
+        // The first chunk owns the bar before its columns are there, so the total does not move to another row and back.
+        expect([...sums([next]).carriedIn]).toEqual([0, 0]);
+        expect([...sums([next]).ms]).toEqual([0, 0]);
+      }
+    }
+  });
+
+  it('refuses chunks whose windows overlap', () => {
+    const a = makeChunk('a', 0, 100, [], 0), b = makeChunk('b', 90, 200, [], 0);
+    expect(() => sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [0, 200])).toThrow('overlap');
+  });
+
   it('handles zero-length bars at from and at to', () => {
     const bars: FlatBar[] = [
       { id: 'at-from', start: 100, end: 100, kind: 0, members: [0] },
