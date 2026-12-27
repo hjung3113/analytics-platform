@@ -16,16 +16,18 @@ import { invalidateRecovery } from '../../../lib/query/recovery';
 //   - compensation restores the row only after the compensating PATCH
 //     resolves.
 
+import { withRequestedId } from '../../../lib/api/path';
 import { ApiError } from '../../../lib/api/types';
 import {
   type VocDetailCommandSnapshot,
   applyVocDetailCommandAnswer,
   snapshotVocDetailForCommand,
 } from '../../../lib/cross-system/useVocDetail';
+import { vocDetailResultSchema } from '../../../lib/cross-system/vocDetailSchema';
 import { useHostNotice } from '../../../lib/host/host-seam';
 import { vocDetailQueryKey } from '../../../lib/cross-system/vocQueryKeys';
 import { invalidateNavCounts } from '../../../lib/query/navCounts';
-import type { VocListItem } from '@ap/feature-shared';
+import type { VocListItem, VocSummaryEnvelope } from '@ap/feature-shared';
 import { useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 import { runTriageCompensation } from '../lib/triage-compensation';
@@ -68,6 +70,15 @@ export interface UseTriageCommandResult {
   undoLast: (token?: CallToken) => void;
 }
 
+function parseTriageSummary(vocId: string, output: TriageOutput): VocSummaryEnvelope | null {
+  try {
+    const parsed = withRequestedId(vocDetailResultSchema, vocId)(output);
+    return 'title' in parsed ? null : parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function useTriageCommand({
   voc,
   ownWrites,
@@ -95,20 +106,25 @@ export function useTriageCommand({
     detailSnapshot?: VocDetailCommandSnapshot,
   ): boolean => {
     let summaryApplied = false;
+    let settledOutput = output;
     if (output != null && !isTriageFullOutput(output)) {
-      summaryApplied = applyVocDetailCommandAnswer(
-        queryClient,
-        input.vocId,
-        output,
-        detailSnapshot,
-      );
+      const validatedSummary = parseTriageSummary(input.vocId, output);
+      settledOutput = validatedSummary;
+      if (validatedSummary !== null) {
+        summaryApplied = applyVocDetailCommandAnswer(
+          queryClient,
+          input.vocId,
+          validatedSummary,
+          detailSnapshot,
+        );
+      }
       void queryClient.invalidateQueries({
         queryKey: vocDetailQueryKey(input.vocId),
         refetchType: 'active',
       });
     }
-    if (boundary === 'forward') ownWrites.answer(input, output);
-    else ownWrites.end(input, output);
+    if (boundary === 'forward') ownWrites.answer(input, settledOutput);
+    else ownWrites.end(input, settledOutput);
     return summaryApplied;
   };
   const recoverStaleWrite = (vocId: string, err: unknown): boolean => {

@@ -2001,7 +2001,7 @@ describe('triage screen follows its own saved record and holds a running command
     fireEvent.click(btn(/확정/));
     await waitFor(() => expect(patchCalls).toHaveLength(2));
     expect(patchCalls[1]?.ifMatch).toBe(AT_2);
-    expect(screen.queryByRole('option', { name: new RegExp(T0) })).toBeNull();
+    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
 
     // Activate surviving Undo A while B is still unanswered -> A sends v2 and saves v3.
     await act(async () => undoNoticeA?.action?.onAction());
@@ -2011,7 +2011,7 @@ describe('triage screen follows its own saved record and holds a running command
     await quiet();
 
     // Unanswered B still excludes the row from the queue.
-    expect(screen.queryByRole('option', { name: new RegExp(T0) })).toBeNull();
+    expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
 
     // Now B fails with 409 naming v3 -> row returns, hold ends, next Confirm sends v3.
     await act(async () =>
@@ -2412,6 +2412,180 @@ describe('triage screen follows its own saved record and holds a running command
       expect(patchCalls[3]?.id).toBe(VOC_2);
       expect(patchCalls[3]?.ifMatch).toBe(AT_2);
       expect(patchCalls[3]?.body.triage_state).toBe('untriaged');
+    },
+  );
+
+  it.each(['forward', 'settled undo', 'early undo'] as const)(
+    'C12 first read (%s). while the first detail read is pending, a summary answer removes the row, picks and actions and shows the summary view when recovery fails',
+    async (mode) => {
+      const firstDetail = deferred<Response>();
+      const forward = deferred<Response>();
+      const comp = deferred<Response>();
+      let detailReads = 0;
+      let failReads = false;
+      let detailFails = 0;
+      let listFails = 0;
+      let navCountReads = 0;
+      installTransport({
+        navCounts: () => {
+          navCountReads += 1;
+          return json({ counts: { 'voc.triage': 1 } });
+        },
+        triage: () => {
+          if (failReads) {
+            listFails += 1;
+            return json({ code: 'internal_error', message: 'boom' }, 500);
+          }
+          return list(v(AT_1));
+        },
+        detail: () => {
+          detailReads += 1;
+          if (detailReads === 1) return firstDetail.promise;
+          if (failReads) {
+            detailFails += 1;
+            return json({ code: 'internal_error', message: 'boom' }, 500);
+          }
+          return firstDetail.promise;
+        },
+        patch: (_id, b) => {
+          if (b.postpone_review === true) {
+            return mode === 'settled undo' ? ans(AT_2, 'untriaged') : forward.promise;
+          }
+          return comp.promise;
+        },
+      });
+      mountNav(HIGH);
+      await waitFor(() => expect(detailReads).toBe(1), fast);
+      await screen.findByRole('button', { name: /보류/ });
+      expect(row()).toBeInTheDocument();
+
+      fireEvent.click(btn(/보류/));
+      await waitFor(() => expect(patchCalls).toHaveLength(1), fast);
+
+      let countsBeforeSummary = navCountReads;
+      if (mode === 'forward') {
+        fireEvent.click(btn(/심각/));
+        expect(btn(/심각/)).toHaveAttribute('aria-pressed', 'true');
+        failReads = true;
+        countsBeforeSummary = navCountReads;
+        await act(async () => forward.resolve(json(summaryEnvelope(VOC_1))));
+      } else if (mode === 'settled undo') {
+        await quiet();
+        fireEvent.click(btn(/심각/));
+        expect(btn(/심각/)).toHaveAttribute('aria-pressed', 'true');
+        await undo();
+        await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+        failReads = true;
+        countsBeforeSummary = navCountReads;
+        await act(async () => comp.resolve(json(summaryEnvelope(VOC_1))));
+      } else {
+        fireEvent.click(btn(/심각/));
+        expect(btn(/심각/)).toHaveAttribute('aria-pressed', 'true');
+        await undo();
+        await act(async () => forward.resolve(ans(AT_2, 'untriaged')));
+        await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+        failReads = true;
+        countsBeforeSummary = navCountReads;
+        await act(async () => comp.resolve(json(summaryEnvelope(VOC_1))));
+      }
+
+      await waitFor(() => expect(detailFails).toBeGreaterThanOrEqual(2), fast);
+      await waitFor(() => expect(listFails).toBeGreaterThanOrEqual(1), fast);
+      await quiet();
+
+      const panel = await screen.findByTestId('triage-panel-column');
+      expect(within(panel).getByText(/권한 요청이 필요/)).toBeInTheDocument();
+      expect(within(panel).queryByRole('button', { name: /확정/ })).toBeNull();
+      expect(within(panel).queryByRole('button', { name: /보류/ })).toBeNull();
+      expect(within(panel).queryByRole('button', { name: /심각/ })).toBeNull();
+      expect(screen.queryByRole('button', { name: /VOC-101/ })).toBeNull();
+      expect(navCountReads - countsBeforeSummary).toBe(1);
+    },
+  );
+
+  it('C12 first read refused. a summary answer after the first detail read was refused is not applied', async () => {
+    const firstDetail = deferred<Response>();
+    const nextDetail = deferred<Response>();
+    const patch = deferred<Response>();
+    let detailReads = 0;
+    installTransport({
+      triage: () => list(v(AT_1)),
+      detail: () => {
+        detailReads += 1;
+        return detailReads === 1 ? firstDetail.promise : nextDetail.promise;
+      },
+      patch: () => patch.promise,
+    });
+    mountNav(HIGH);
+    await waitFor(() => expect(detailReads).toBe(1), fast);
+    await screen.findByRole('button', { name: /보류/ });
+
+    fireEvent.click(btn(/보류/));
+    await waitFor(() => expect(patchCalls).toHaveLength(1), fast);
+
+    await act(async () =>
+      firstDetail.resolve(json({ code: 'forbidden', message: 'forbidden' }, 403)),
+    );
+    await waitFor(() => expect(client.getQueryState(['voc', VOC_1])?.errorUpdateCount).toBe(1), fast);
+
+    await act(async () => patch.resolve(json(summaryEnvelope(VOC_1))));
+    await quiet();
+
+    expect(client.getQueryData(['voc', VOC_1])).toBeUndefined();
+    expect(screen.queryByText(/권한 요청이 필요/)).toBeNull();
+  });
+
+  it.each(['forward', 'compensate'] as const)(
+    'C16 (%s). a valid summary carrying another VOC id is not applied, does not retry or fail the write, and leaves the selected detail intact',
+    async (mode) => {
+      let failReads = false;
+      let detailFails = 0;
+      installTransport({
+        triage: () =>
+          failReads ? json({ code: 'internal_error', message: 'boom' }, 500) : list(v(AT_1)),
+        detail: () => {
+          if (failReads) {
+            detailFails += 1;
+            return json({ code: 'internal_error', message: 'boom' }, 500);
+          }
+          return json(detailEnvelope(VOC_1, T0, v(AT_1)));
+        },
+        patch: (_id, b) => {
+          if (b.postpone_review === true) {
+            if (mode === 'forward') {
+              failReads = true;
+              return json(summaryEnvelope(VOC_2));
+            }
+            return ans(AT_2, 'untriaged');
+          }
+          failReads = true;
+          return json(summaryEnvelope(VOC_2));
+        },
+      });
+      mountNav(HIGH);
+      await screen.findByText(`${T0} 본문`);
+      await quiet();
+
+      fireEvent.click(btn(/보류/));
+      await waitFor(() => expect(patchCalls).toHaveLength(1), fast);
+
+      if (mode === 'compensate') {
+        await quiet();
+        await undo();
+        await waitFor(() => expect(patchCalls).toHaveLength(2), fast);
+      }
+
+      await waitFor(() => expect(detailFails).toBeGreaterThanOrEqual(2), fast);
+      await quiet();
+
+      expect(patchCalls).toHaveLength(mode === 'forward' ? 1 : 2);
+      expect(notices.filter((n) => n.tone === 'error')).toEqual([]);
+      const cached = client.getQueryData<{ id: string; title?: string }>(['voc', VOC_1]);
+      expect(cached?.id).toBe(VOC_1);
+      expect(cached?.title).toBe(T0);
+      expect(screen.getByText(`${T0} 본문`)).toBeInTheDocument();
+      expect(screen.queryByText(/권한 요청이 필요/)).toBeNull();
+      expect(screen.queryByText(/VOC-102/)).toBeNull();
     },
   );
 });
