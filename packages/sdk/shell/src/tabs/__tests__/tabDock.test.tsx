@@ -249,6 +249,22 @@ describe('closing a side screen', () => {
     expect(document.activeElement).toBe(pane(''));
   });
 
+  it('a refused Delete does not move the focus when another way takes the pane later', async () => {
+    await openLayout(layout(['a', 'b', 'c', 'a'], row([30, 30, 40], group('p0'), group('p1'), column([50, 50], group('p2'), group('p3')))));
+    await click(closeOf('p2'));
+    await go(() => { window.history.back(); });
+    await ready(4);
+    type('p2', 'kept');
+    act(() => { tabOf('p2').focus(); });
+    await act(async () => { fireEvent.keyDown(tabOf('p2'), { key: 'Delete' }); });
+    await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /계속|머무|취소/ }));
+    type('p2', '');
+    act(() => { tabOf('p0').focus(); });
+    await go(() => { window.history.forward(); });
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p3']);
+    expect(document.activeElement).toBe(tabOf('p0'));
+  });
+
   it('Delete on a dock tab in the first screen group that leaves a plain pair focuses the first screen', async () => {
     await openLayout(layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p2'), group('p1'))));
     act(() => { tabOf('p2').focus(); });

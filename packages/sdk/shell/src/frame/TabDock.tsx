@@ -158,23 +158,24 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
   }, [first, hidden, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
-  /** The pane that Delete on its tab closes, once the person has agreed, and the ones `nearest` to it. */
-  const closing = useRef<{ id: string; nearest: readonly string[] } | null>(null);
-  // After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
+  /** The pane whose tab has the focus, and after it is gone until its place is given on. */
+  const held = useRef<string | null>(null);
+  const holds = (id: string | null) => id !== null && ids.includes(id);
+  const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
+  const drawn = useRef({ tree, first });
+  // However the pane of the focused tab went. After the dock's own recovery, which knows no place for a tab that is gone and takes the first group.
   useLayoutEffect(() => {
-    const gone = closing.current;
-    if (!gone || ids.includes(gone.id)) return;
-    closing.current = null;
+    const gone = held.current;
+    if (gone === null || holds(gone)) return;
+    held.current = null;
     if (document.activeElement !== document.body && !root.current?.contains(document.activeElement)) return;
-    const next = gone.nearest.find(id => ids.includes(id));
+    const next = nearestTo(drawn.current.tree, gone).find(holds);
     const tabs = [...root.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? []];
     const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);
     // The one its group shows. The closed tab can still be drawn, and selected.
-    const shown = tabs.find(one => one.getAttribute('aria-selected') === 'true' && one.dataset.tabPanelId !== gone.id && one.closest('[role="tablist"]') === tab?.closest('[role="tablist"]'));
+    const shown = tabs.find(one => one.getAttribute('aria-selected') === 'true' && one.dataset.tabPanelId !== gone && one.closest('[role="tablist"]') === tab?.closest('[role="tablist"]'));
     (shown ?? tab)?.focus({ preventScroll: true });
   });
-  const isShown = useCallback(() => shownTab.current === tab, [shownTab, tab]);
-  const drawn = useRef({ tree, first });
   useLayoutEffect(() => { drawn.current = { tree, first }; });
   // The dock can go while the tab stays, as when Delete leaves a plain pair: the focus on the tab of a pane then moves to the nearest pane that is left.
   useLayoutEffect(() => {
@@ -191,7 +192,11 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     };
   }, [isShown]);
 
-  return <div ref={root} data-pane-dock hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
+  return <div ref={root} data-pane-dock
+    // The dock's recovery focuses another tab in the commit that takes the pane away: the pane that is gone is kept for the effect above.
+    onFocusCapture={({ target }) => { if (held.current === null || holds(held.current)) held.current = target.closest<HTMLElement>('[role="tab"][data-tab-panel-id]')?.dataset.tabPanelId ?? null; }}
+    onBlurCapture={({ relatedTarget }) => { if (relatedTarget && !root.current?.contains(relatedTarget)) held.current = null; }}
+    hidden={hidden} inert={hidden} className={cn('absolute inset-2', hidden && 'hidden',
     // The floor shows between the groups, whose frames look like the cards.
     '[&_.ap-dock]:bg-transparent! [&_.dv-groupview]:rounded-lg! [&_.dv-groupview]:border-border-pane! [&_.dv-groupview]:shadow-none!',
     '[&_.dv-groupview:has([data-pane-working])]:border-accent-primary! [&_.dv-groupview:has([data-pane-working])]:ring-1 [&_.dv-groupview:has([data-pane-working])]:ring-accent-primary',
@@ -204,11 +209,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
       panels={ids.map((id): DockPanel => ({ id, title: fullOf(id), render: () => null }))} layout={toDockTree(tree)} label={text.panes} outside={outside}
       onLayoutChange={next => { arrange(fromDockTree(next)); }}
       onActivate={id => { arrange(activateInTree(tree, id)); onWork(id === first ? MAIN_PANE : id); }}
-      onPanelDelete={id => {
-        if (id === first) return;
-        closing.current = { id, nearest: nearestTo(tree, id) };
-        onClose(id);
-      }}
+      onPanelDelete={id => { if (id !== first) onClose(id); }}
       maximizedPanelId={maximized === null ? null : idOf(maximized)} onMaximizedChange={id => { setEnlarged(id === null || id !== first ? id : MAIN_PANE); }}
       renderTab={id => {
         const name = names.get(id);
