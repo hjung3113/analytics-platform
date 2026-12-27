@@ -327,6 +327,20 @@ describe('sumTimelineRange named cases (#4934)', () => {
   it('refuses chunks whose windows overlap', () => {
     const a = makeChunk('a', 0, 100, [], 0), b = makeChunk('b', 90, 200, [], 0);
     expect(() => sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [0, 200])).toThrow('overlap');
+    // An empty range is answered before the chunks are looked at.
+    expect([...sumTimelineRange([b.chunk, a.chunk], new Map(), kindBasis, [50, 50]).ms]).toEqual([0, 0]);
+  });
+
+  it('refuses a chunk whose window is empty', () => {
+    const a = makeChunk('a', 0, 100, [], 0), b = makeChunk('b', 50, 50, [], 0);
+    expect(() => sumTimelineRange([a.chunk, b.chunk], new Map(), kindBasis, [0, 100])).toThrow('empty window');
+  });
+
+  it('asks no barId of a chunk without columns for bars that start after the range', () => {
+    const barId = vi.fn();
+    const { chunk } = makeChunk('c1', 200, 300, [{ id: 'late', start: 150, end: 250, kind: 0, members: [0] }], 1, barId);
+    sumTimelineRange([chunk], new Map(), kindBasis, [0, 100]);
+    expect(barId).not.toHaveBeenCalled();
   });
 
   it('handles zero-length bars at from and at to', () => {
