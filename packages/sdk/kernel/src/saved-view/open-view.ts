@@ -20,8 +20,8 @@ export type OpenView = {
   /** The screens it was handed to, by their entry. A tab that comes back is another entry: until the view is handed to it, nothing is saved there. */
   readonly takenBy: WeakSet<object>;
   readonly scopeId: string | null;
-  /** The session's at the time. A renewal starts the panels again, so until the view hands them out anew nothing is saved over it (#4733). */
-  readonly revision: number;
+  /** The last revision that admitted this view for this screen. */
+  revision: number;
   view: OpenableView;
   /** The version an overwrite is sent at: the oldest one that anything on the screen is from. It is older than `view` where a tab came back with conditions of its own. */
   version: number;
@@ -47,6 +47,8 @@ export type RunningOverwrite = {
   readonly panels: unknown;
   /** The panel arrangement token when the save started, so a returning tab with the same kept panels continues this record (#4523). */
   readonly lifetime?: object;
+  /** Session revision in which the overwrite started. */
+  readonly revision: number;
   /** What it stored, once that is answered. */
   stored: Pick<OpenView, 'view' | 'version'> | null;
 };
@@ -92,8 +94,8 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
       open.ahead.set(sentAt, view);
       for (let next = open.ahead.get(open.version); next && keepsContent(open, next); next = open.ahead.get(open.version)) raise(open, next);
     },
-    run(open: OpenView, panels: unknown, lifetime?: object): RunningOverwrite {
-      open.running = { panels, ...(lifetime !== undefined && { lifetime }), stored: null };
+    run(open: OpenView, panels: unknown, revision: number, lifetime?: object): RunningOverwrite {
+      open.running = { panels, revision, ...(lifetime !== undefined && { lifetime }), stored: null };
       return open.running;
     },
     /** The running overwrite of the record has ended; `view` is what it stored, null where it stored nothing. */

@@ -49,7 +49,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     function document() {
       const openRecords = createOpenRecords();
       const slotStore = createViewSlotStore();
-      const generation = { session: 'session', renewal: String(revision) };
+      const generation = { user: userId, session: 'session', renewal: String(revision) };
       const controller = createTabMemory({ register: () => () => {}, recheck: () => {} });
       controller.enter(generation);
       return { controller, openRecords, slotStore, memory: controller.of(generation, { userId, openRecords, slots: slotStore }) };
@@ -95,7 +95,8 @@ it.each([false, true])('compares every place record after each seeded move (wind
       const key = JSON.stringify(at), mount = {}, note = `work-${serial++}`;
       const retained = held.get(key)?.records ?? { ...NONE };
       held.set(key, { at, records: retained });
-      memory.work.put(at, mount, note, false, true);
+      const facts = { made: null, graph: null, lifetime: {}, heldBy: null };
+      memory.work.put(at, mount, note, false, true, undefined, facts);
       memory.display.enter(at, mount);
       memory.display.put(at, mount, 'display', true);
       const recents = memory.recents.of(at.place, at.tab);
@@ -104,7 +105,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
       Object.assign(retained, { work: note, display: true, recents: true });
       unmount.push(() => { memory.work.leave(at, mount); memory.display.leave(at, mount); });
       const capture = memory.work.capture(at)!;
-      const apply = (answer: unknown) => memory.work.put(at, mount, String(answer), false, false);
+      const apply = (answer: unknown) => memory.work.put(at, mount, String(answer), false, false, undefined, facts);
       memory.work.attach(at, apply);
       late = () => { capture.send('saved'); };
       expectedLate = () => { if (retained.work === note && unmount.length === 0) retained.work = 'saved'; };
@@ -210,8 +211,9 @@ it.each([false, true])('compares every place record after each seeded move (wind
         case 7: if (before?.menu === main.menu && before.scope === null) putFirst(); break;
         case 8: if (before?.side) write({ ...before, side: { ...before.side } }); break;
         case 9: {
-          controller.enter({ session: 'session', renewal: String(++revision) });
-          memory = controller.of({ session: 'session', renewal: String(revision) }, { userId, openRecords, slots: slotStore });
+          const generation = { user: userId, session: 'session', renewal: String(++revision) };
+          controller.enter(generation);
+          memory = controller.of(generation, { userId, openRecords, slots: slotStore });
           for (const { records } of held.values()) records.work = undefined;
           late = undefined;
           expectedLate = undefined;

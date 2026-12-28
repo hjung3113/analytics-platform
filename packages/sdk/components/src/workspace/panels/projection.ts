@@ -284,7 +284,7 @@ export function project(rules: PanelSlotRules, state: PanelState, now: PanelNow)
       chart: (graph?.instances.length ?? 0) >= PANEL_INSTANCES_MAX ? 'instances' : null,
       panels: Object.fromEntries(rules.panels.filter(panel => panel.role !== true).map(panel => [panel.key, offer(panel)])),
     },
-    reveal: first ? { panelId: first.slot, seq: reveal.seq, ...(first.restoreHidden && { restoreHidden: true }), ...(first.focus && { focus: true }), ...(first.exitMaximize && { exitMaximize: true }) } : null,
+    reveal: first && first.waits === undefined ? { panelId: first.slot, seq: reveal.seq, ...(first.restoreHidden && { restoreHidden: true }), ...(first.focus && { focus: true }), ...(first.exitMaximize && { exitMaximize: true }) } : null,
     pins: { missing, write: declaration.pins !== undefined && missing.length ? { patch: { [declaration.pins]: without(pins, pin => missing.includes(pin)) }, replace: true } : null },
   };
 }

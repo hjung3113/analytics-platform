@@ -1,5 +1,6 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { programmaticFocus } from '@ap/components';
 import { DockLayout, preloadDockEngine, type DockOutside, type DockPanel } from '@ap/components/dock';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatformSelector } from '@ap/kernel/host';
@@ -60,7 +61,7 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
     return () => {
       if (element !== document.activeElement) return;
       queueMicrotask(() => {
-        if (document.activeElement === document.body) document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true });
+        if (document.activeElement === document.body) programmaticFocus(() => { document.getElementById(paneElementId(pane))?.querySelector<HTMLElement>('[data-pane-maximize]')?.focus({ preventScroll: true }); });
       });
     };
   }, [pane]);
@@ -132,14 +133,18 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     const card = document.getElementById(paneElementId(before));
     const { activeElement } = document;
     if (!card || (activeElement !== document.body && !card.contains(activeElement) && !activeElement?.closest('[data-pane-dock]'))) return;
-    ((canMaximize && card.querySelector<HTMLElement>('[data-pane-maximize]')) || card).focus({ preventScroll: true });
+    programmaticFocus(() => { ((canMaximize && card.querySelector<HTMLElement>('[data-pane-maximize]')) || card).focus({ preventScroll: true }); });
   }, [maximized, canMaximize]);
+  // The group that is to show `wanted`; none until the list has it.
+  const wantedGroup = wanted === null ? undefined : groupsOf(tree).find(({ panes }) => panes.includes(idOf(wanted)));
+  const inEnlarged = maximized !== null && wantedGroup?.panes.includes(idOf(maximized)) === true;
+  const wantedPlaced = wantedGroup !== undefined;
   useLayoutEffect(() => {
-    if (wanted === null) return;
-    setEnlarged(now => (now === wanted ? now : null));
+    if (wanted === null || !wantedPlaced) return;
+    if (!inEnlarged) setEnlarged(null);
     const fronted = sheet && withInFront(sheet, wanted);
     if (fronted) onArrange(sheet.id, fronted);
-  }, [wanted, sheet, onArrange]);
+  }, [wanted, wantedPlaced, inEnlarged, sheet, onArrange]);
 
   const outside = useMemo<DockOutside>(() => {
     const paneOf = (id: string) => (id === first ? MAIN_PANE : id);
@@ -176,7 +181,7 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
     const tab = tabs.find(({ dataset }) => dataset.tabPanelId === next);
     // The one its group shows. The closed tab can still be drawn, and selected.
     const shown = tabs.find(one => one.getAttribute('aria-selected') === 'true' && one.dataset.tabPanelId !== gone && one.closest('[role="tablist"]') === tab?.closest('[role="tablist"]'));
-    (shown ?? tab)?.focus({ preventScroll: true });
+    programmaticFocus(() => { (shown ?? tab)?.focus({ preventScroll: true }); });
   });
   useLayoutEffect(() => { drawn.current = { tree, first }; });
   // The dock can go while the tab stays, as when Delete leaves a plain pair: the focus on the tab of a pane then moves to the nearest pane that is left.
@@ -189,7 +194,8 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, wa
       const { tree, first } = drawn.current;
       if (panelId !== undefined) queueMicrotask(() => {
         if (!isShown() || document.activeElement !== document.body) return;
-        [panelId, ...nearestTo(tree, panelId)].map(id => document.getElementById(paneElementId(id === first ? MAIN_PANE : id))).find(card => card !== null)?.focus({ preventScroll: true });
+        const card = [panelId, ...nearestTo(tree, panelId)].map(id => document.getElementById(paneElementId(id === first ? MAIN_PANE : id))).find(card => card !== null);
+        programmaticFocus(() => { card?.focus({ preventScroll: true }); });
       });
     };
   }, [isShown]);

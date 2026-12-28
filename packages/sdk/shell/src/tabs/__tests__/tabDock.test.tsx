@@ -72,6 +72,21 @@ const arrange = async (tree: LayoutNode) => {
 };
 const groupsNow = () => [...document.querySelectorAll('[data-pane-dock] [role="tablist"]')].map(list => [...list.querySelectorAll<HTMLElement>('[data-tab-panel-id]')].map(tab => tab.dataset.tabPanelId));
 const select = async (id: string) => { await userEvent.click(tabOf(id)); await settle(); };
+/** Shows the menu of `p1` in another opening, one step further; `back` returns to the first one. */
+const again = async () => {
+  const entry = window.history.state;
+  const side = entry.apTab.side.map((one: { id: string }) => ({ ...one, id: one.id.replace('p1', 'again') }));
+  await act(async () => {
+    window.history.pushState({ ...entry, apIdx: entry.apIdx + 1, apTab: { ...entry.apTab, side } }, '');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  });
+  await settle();
+};
+const back = async () => {
+  await go(() => { window.history.back(); });
+  await settle();
+  expect(main.sides.map(({ id }) => id)).toEqual(['p1', 'p2']);
+};
 const isOff = (id: string) => [pane(id).hidden, pane(id).hasAttribute('inert')];
 
 describe('opening', () => {
@@ -318,6 +333,45 @@ describe('closing a side screen', () => {
   });
 });
 
+it.each<[string, Sheet, string, () => HTMLElement, string?]>([
+  ['its own tab goes to the screen that takes its place', THREE, 'again', () => pane('p1')],
+  ['the tab of another screen stays', THREE, 'p2', () => tabOf('p2')],
+  ['its own tab in a group with another goes to the screen that takes its place', layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2'))), 'again', () => pane('p1')],
+  ['its own tab, reached with the keyboard from another screen, goes to the screen that takes its place', THREE, 'again', () => pane('p1'), ''],
+  ['the tab of another screen, reached with the keyboard from it, stays', THREE, 'p2', () => tabOf('p2'), 'again'],
+])('Back to an earlier opening of the same menu: focus on %s', async (_, saved, from, to, workedIn) => {
+  await openLayout(saved);
+  await again();
+  if (workedIn === undefined) await select(from);
+  else act(() => { note(workedIn).focus(); });
+  act(() => { tabOf(from).focus(); });
+  await back();
+  expect(document.activeElement).toBe(to());
+});
+
+it.each<[string, string, () => HTMLElement, string]>([
+  ['the dock tab of the screen that goes away', 'again', () => tabOf('again'), 'p1'],
+  ['the screen that goes away', 'again', () => note('again'), 'p1'],
+  ['the tab of another screen', 'p2', () => tabOf('p2'), 'p2'],
+])('Back to an earlier opening of the same menu in a narrow window, with the focus on %s, shows the screen that has it', async (_, picked, from, front) => {
+  width = 500;
+  await openLayout(THREE);
+  await again();
+  await select(picked);
+  act(() => { from().focus(); });
+  await back();
+  expect(seen()).toEqual([front]);
+  expect(document.activeElement).toBe(front === 'p1' ? pane('p1') : tabOf(front));
+  // It has arrived: a tab picked later keeps the focus also when the window gets wide and every screen is shown.
+  if (front === 'p2') return;
+  await select('p2');
+  act(() => { tabOf('p2').focus(); });
+  width = 1200;
+  act(() => { for (const { target } of [...observers]) notifyResize(target, width, 700); });
+  await settle();
+  expect([seen(), document.activeElement]).toEqual([['', 'p1', 'p2'], tabOf('p2')]);
+});
+
 describe('the keyboard', () => {
   const where = () => { const now = document.activeElement as HTMLElement; return now.dataset.tabPanelId ? `tab ${now.dataset.tabPanelId}` : now.getAttribute('aria-label') ?? now.tagName; };
   const tabKey = (shiftKey = false) => { const left = fireEvent.keyDown(document.activeElement!, { key: 'Tab', shiftKey }); return left ? 'browser' : where(); };
@@ -384,6 +438,27 @@ describe('maximize', () => {
     await click(button('p2'));
     await click(closeOf('p2'));
     expect(seen()).toEqual(['', 'p1']);
+  });
+
+  const GROUPED = layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2')));
+  it('stays when Back brings a screen into the enlarged group', async () => {
+    await openLayout(GROUPED);
+    await again();
+    await click(button(''));
+    await select('again');
+    act(() => { note('again').focus(); });
+    expect(seen()).toEqual(['again']);
+    await back();
+    expect([seen(), document.activeElement]).toEqual([['p1'], pane('p1')]);
+  });
+
+  it.each([['b', ['p1'], 'of the enlarged group: stays'], ['c', ['', 'p2'], 'under the enlarged group: ends']])('for a screen picked from the menu, %s → %j, %s', async (menu, front) => {
+    await openLayout(GROUPED);
+    await click(button(''));
+    expect(seen()).toEqual(['']);
+    await search(menu);
+    const [picked] = front.slice(-1);
+    await waitFor(() => { expect([seen(), document.activeElement]).toEqual([front, pane(picked)]); });
   });
 
   it('is not offered in a narrow window, where the panes are one group', async () => {

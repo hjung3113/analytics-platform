@@ -83,6 +83,8 @@ type Overwrite = {
 type SaveStart = {
   /** Why starting a save is refused here: a save block (a slot's own block refuses every write; a renewal reopening block refuses new menu views while `overwrite()` answers `not-reopened` and a direct condition-set `saveAs` stays allowed), or a screen that is gone or whose panels are not ready. */
   refused: Extract<SaveResult, { ok: false }> | null;
+  /** Why a new menu view cannot be made from this start while condition sets stay allowed (e.g. tab memory holds panels while the page body is absent). */
+  menuViewBlocked?: Text;
   /** The view that was open; `overwrite` writes to it. */
   view: RestorableEntry | null;
   /** The applied Context the save stores. */
@@ -215,6 +217,8 @@ const LIST_UNREAD = { ok: false, reason: 'unavailable', code: 'list-unread' } as
 const NEWER_COPY = { ok: false, reason: 'conflict', code: 'newer-copy' } as const;
 const SAVE_UNKNOWN = { ok: false, reason: 'unavailable', code: 'save-unknown' } as const;
 const NO_SAVE_BLOCKS: SavedViews['saveBlocked'] = [];
+// Same unavailable-save wording as the saved-view form.
+const SAVE_UNAVAILABLE: Text = { ko: '지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.', en: 'Saving is unavailable now. Your input is kept; try again.' };
 const REOPENING_LOADING: Text = { ko: '뷰의 패널을 다시 불러오는 중입니다. 끝난 뒤 저장하세요.', en: 'The panels of this view are being loaded again. Save when that is done.' };
 const REOPENING_FAILED: Text = { ko: '뷰의 패널을 다시 불러오지 못했습니다. 뷰 목록에서 다시 시도하거나 뷰를 다시 여세요.', en: 'The panels of this view could not be loaded again. Try again in the view list or open the view again.' };
 const NO_START: SaveStart = { refused: OFF, view: null, context: {}, overwrite: () => ({ refused: OFF, waiting: null, loss: null, save: async () => OFF }), isSelected: () => false, overtaken: () => false, saveAs: async () => OFF };
@@ -524,7 +528,10 @@ function useSavedViewController(
     const keepingPanels = view.kind === 'menu-view' && panelSlots !== undefined && panelSlots.keepsSlot(PANELS_SLOT, PANELS_SLOT, handed, view.id);
     const sameRunningArrangement = running?.lifetime !== undefined && panelSlots?.lifetimeOf(PANELS_SLOT, PANELS_SLOT) === running.lifetime;
     const runningMatchesHanded = running?.panels === undefined || jsonEqual(running.panels, handed);
-    const canContinueKept = kept !== null && kept.revision === revision && kept.scopeId === scopeId && view.version >= kept.version
+    // After a renewal the current list must admit the view before its pending overwrite can
+    // continue on the same panel arrangement. That answer still owns this open record.
+    const sameRevisionOrRunning = kept?.revision === revision || (tab.id !== '' && sameRunningArrangement);
+    const canContinueKept = kept !== null && sameRevisionOrRunning && kept.scopeId === scopeId && view.version >= kept.version
       && (!running || sameRunningArrangement || runningMatchesHanded);
     const takeNewer = (target: OpenView, how: 'applied' | 'kept') => {
       if (target.running) return;
@@ -543,6 +550,7 @@ function useSavedViewController(
     let open: OpenView;
     if (canContinueKept) {
       open = kept;
+      open.revision = revision;
       open.takenBy.add(entryGen);
       open.takenBy.add(arrival);
     } else {
@@ -557,7 +565,32 @@ function useSavedViewController(
     if (view.kind === 'menu-view' && panelSlots && (keepingPanels || !samePanels(open, view))) return how => takeNewer(open, how);
     takeNewer(open, 'applied');
     return undefined;
-  }, [readRecord, takeContent, records, place, paneId, key, revision, sessionGen, entryGen, arrival, panelSlots, support, anchor]);
+  }, [readRecord, takeContent, records, place, paneId, key, revision, sessionGen, entryGen, arrival, panelSlots, support, anchor, tab.id]);
+  const tabWork = app?.internal.tabWork ?? null;
+  const workAt = useMemo(() => app?.internal.mainTabs && paneId === null && route && policy
+    ? { tab: tab.key, place: 'main' as const, screen: screenName(route.menu.id, route.params), scopeId: currentScope }
+    : null, [app?.internal.mainTabs, paneId, route, policy, tab.key, currentScope]);
+  const keptPanels = useCallback(() => workAt && !panelSlots?.has(PANELS_SLOT, PANELS_SLOT) ? tabWork?.facts(workAt) : undefined, [workAt, panelSlots, tabWork]);
+  const subscribeWork = app?.internal.tabMemory.unsaved.subscribe ?? NOOP_SUBSCRIBE;
+  const absent = useSyncExternalStore(subscribeWork, keptPanels, () => undefined) !== undefined;
+  const changePanelView = useCallback((stored?: null) => {
+    if (workAt && keptPanels()) tabWork?.capture(workAt)?.send({ viewId: null, stored });
+    else panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null, stored);
+  }, [panelSlots, workAt, keptPanels, tabWork]);
+  const panelsNow = useCallback(() => {
+    const kept = keptPanels();
+    if (kept) return {
+      value: kept.graph, lifetime: kept.lifetime, heldBy: kept.heldBy,
+      unsaved: kept.made ?? (kept.heldBy !== null && tabWork?.asksFor(kept.heldBy) ? kept.alone?.facts.made ?? null : null),
+    };
+    const slot = panelSlots?.captureSlot(PANELS_SLOT, PANELS_SLOT);
+    return { value: slot?.value, lifetime: slot?.lifetime, unsaved: panelSlots?.unsaved(PANELS_SLOT) ?? null, heldBy: slot?.heldBy ?? null };
+  }, [panelSlots, keptPanels, tabWork]);
+  const holderAsks = useSyncExternalStore(subscribeWork, () => {
+    if (!workAt) return false;
+    const id = panelsNow().heldBy;
+    return id !== null && tabWork?.asksFor(id) === true;
+  }, () => false);
   const deliverSelection = useCallback((delivery: SelectionDelivery) => {
     switch (delivery.kind) {
       case 'clear':
@@ -565,7 +598,7 @@ function useSavedViewController(
         const id = delivery.kind === 'clear' ? null : delivery.id;
         if (delivery.kind === 'clear') {
           settleHandover(entryGen);
-          panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null);
+          changePanelView();
         }
         panelSlots?.select(id);
         if (id === null) {
@@ -615,15 +648,13 @@ function useSavedViewController(
         break;
       }
     }
-  }, [key, panelSlots, viewOpened, keepSelection, takeContent, resume, readRecord, records, place, paneId, entryGen, arrival, settleHandover]);
+  }, [key, panelSlots, viewOpened, keepSelection, takeContent, resume, readRecord, records, place, paneId, entryGen, arrival, settleHandover, changePanelView]);
 
   /** The view that holds the panels on screen is gone, selected or not: nothing holds them any more (#4638). */
   const releasePanels = useCallback((isGone: (viewId: string) => boolean) => {
-    const holder = panelSlots?.heldBy(PANELS_SLOT, PANELS_SLOT) ?? null;
-    if (holder !== null && isGone(holder)) panelSlots?.changeViewId(PANELS_SLOT, PANELS_SLOT, null, null);
-  }, [panelSlots]);
-
-  const tabWork = app?.internal.tabWork ?? null;
+    const holder = panelsNow().heldBy;
+    if (holder !== null && isGone(holder)) changePanelView(null);
+  }, [panelsNow, changePanelView]);
   // The newest version of each view an answer of this store has told, selected or not.
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the store is a trigger only: versions of another store say nothing here
   const versions = useMemo(() => new Map<string, number>(), [store]);
@@ -634,9 +665,9 @@ function useSavedViewController(
     return true;
   }, [versions]);
   /** The same for an answer that has the view, so it also brings back one this window deleted. */
-  const isNewest = useCallback(({ id, version }: { id: string; version: number }) => {
+  const isNewest = useCallback(({ id, version }: { id: string; version: number }, askedAt?: number) => {
     if (!isNewestOf(id, version)) return false;
-    tabWork?.viewRead(store, id, version);
+    tabWork?.viewRead(store, id, version, askedAt);
     return true;
   }, [isNewestOf, tabWork, store]);
 
@@ -679,6 +710,12 @@ function useSavedViewController(
   const publishChange = useCallback(() => {
     if (isCurrentGeneration()) changes?.publish();
   }, [changes, isCurrentGeneration]);
+  const hasTabs = app?.internal.mainTabs === true;
+  // A same-user save receipt can ask current readers in a mainTabs host to refresh (#4746).
+  // The readers own list admission and selection; no entry from the receipt is published here.
+  const publishSaveChange = useCallback(() => {
+    if (isCurrentGeneration() || (hasTabs && !records.ended)) changes?.publish();
+  }, [changes, isCurrentGeneration, hasTabs, records]);
   const defaultRead = useRef<{ gen: object; tick: number; result: Promise<string | null> } | null>(null);
   const readDefault = useCallback(() => {
     if (!store) return Promise.resolve(null);
@@ -722,8 +759,8 @@ function useSavedViewController(
   const tablesDiffer = useMemo(() => slotRevision >= 0 && selectedMenuView !== undefined && slots?.differs('tables', selectedMenuView.tables) === true,
     [slots, slotRevision, selectedMenuView]);
   // The screen rates each panel by what a view holds of it. A panel closed and added again just as it was is a new one that no view holds, though the view keeps the same.
-  const unsavedPanels = enabled && (panelsDiffer || !comparesPanels) ? panelSlots?.unsaved(PANELS_SLOT) ?? null : null;
-  useLeaveGuard(unsavedPanels === 'costly', { staysInTab: panelSlots?.staysInTab(PANELS_SLOT) });
+  const unsavedPanels = enabled && (absent || holderAsks || panelsDiffer || !comparesPanels) ? panelsNow().unsaved : null;
+  useLeaveGuard(!absent && unsavedPanels === 'costly', { staysInTab: panelSlots?.staysInTab(PANELS_SLOT) });
   // Judged without the panels first; with a view selected, changed panels alone also modify it.
   const conditionState = useMemo(() => support === undefined ? OFF_STATE : viewState({ applied: selected ? comparableApplied(selected.view, captureApplied(applied, support)) : captureApplied(applied, support), saved: selected ? savedStateOf(selected.view, support, anchor, host.global.scopeId) : null, draftDirty: host.queryDraft.dirty, slotModified: tablesDiffer }), [support, applied, selected, anchor, host.global.scopeId, host.queryDraft.dirty, tablesDiffer]);
   const state = useMemo(() => panelsDiffer && !conditionState.modified && support !== undefined ? { ...conditionState, modified: true, unsaved: true } : conditionState, [conditionState, panelsDiffer, support]);
@@ -765,6 +802,7 @@ function useSavedViewController(
     }
     let cancelled = false;
     const seq = ++readSeq.current;
+    const askedAt = tabWork?.readStarted(store);
     setListSync(listSync.current.screen === screen
       ? { ...listSync.current, status: 'loading' }
       : { screen, status: 'loading', items: NO_ITEMS, seq, finished: null });
@@ -772,9 +810,15 @@ function useSavedViewController(
     sharedList.current = result;
     result.then(([menuViews, conditionSets, resolvedDefaultId]) => {
       if (cancelled) return;
-      for (const item of [...menuViews, ...conditionSets]) if (!item.denied) isNewest(item.view);
+      for (const item of [...menuViews, ...conditionSets]) if (!item.denied && item.capabilities.canView) isNewest(item.view, askedAt);
       const freshNow = freshRef.current?.screen === screen ? freshRef.current : null;
-      releasePanels(holder => !menuViews.some(item => entryOf(item)?.view.id === holder) && !(freshNow && freshNow.entry.view.id === holder && freshNow.seq > seq));
+      const notReadable = (id: string) =>
+        !menuViews.some(item => entryOf(item)?.view.id === id) && !(freshNow && freshNow.entry.view.id === id && freshNow.seq > seq);
+      const open = records.at(place);
+      if (open?.running && open.running.revision !== revision && open.view.kind === 'menu-view' && open.scopeId === currentScope && notReadable(open.view.id)) {
+        records.drop(place);
+      }
+      releasePanels(notReadable);
       const mv = menuViews.filter(item => item.denied || item.view.kind === 'menu-view');
       const cs = conditionSets.filter(item => item.denied || item.view.kind === 'condition-set');
       if (listSync.current.screen === screen) {
@@ -794,7 +838,7 @@ function useSavedViewController(
       setData({ gen, tick, seq, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
     });
     return () => { cancelled = true; sharedList.current = null; };
-  }, [enabled, readLists, screen, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest, wakeListWaiters, setListSync]);
+  }, [enabled, readLists, screen, store, userId, menuId, gen, tick, readDefault, listRevision, releasePanels, isNewest, wakeListWaiters, setListSync, records, place, currentScope, revision, tabWork]);
   useLayoutEffect(() => {
     live.current = latest;
     if (listSync.current.screen !== screen) {
@@ -827,14 +871,14 @@ function useSavedViewController(
   }, [deliverSelection]);
   /** Takes the panels and open table edits as they are now; the answer says whether something there became work since, by a change or because its view changed or went, and would be lost (#4638, #4826). */
   const watchPanels = useCallback(() => {
-    const read = () => JSON.stringify(panelSlots?.captureSlot(PANELS_SLOT, PANELS_SLOT).value);
-    const before = read(), clean = (panelSlots?.unsaved(PANELS_SLOT) ?? null) === null;
+    const at = panelsNow(), before = JSON.stringify(at.value);
     const openingAt = paneId === null
       ? records.openings.forScreen(place, { scopeId: live.current.currentScope, revision: live.current.sessionGen, viewId: live.current.selectedId })
       : null;
     const editsBefore = openingAt?.edits ?? null;
     return () => {
-      if ((panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null && (clean || read() !== before)) return true;
+      const panels = panelsNow();
+      if (panels.unsaved !== null && (at.unsaved === null || JSON.stringify(panels.value) !== before)) return true;
       if (paneId === null && openingAt !== null) {
         const now = records.openings.forScreen(place, { scopeId: live.current.currentScope, revision: live.current.sessionGen, viewId: live.current.selectedId });
         if (now !== null && openingKey(now) === openingKey(openingAt) && Object.entries(now.edits).some(([k, v]) => !editsBefore || !Object.hasOwn(editsBefore, k) || !jsonEqual(v, editsBefore[k]))) {
@@ -843,7 +887,7 @@ function useSavedViewController(
       }
       return false;
     };
-  }, [panelSlots, paneId, records, place]);
+  }, [panelsNow, paneId, records, place]);
   /**
    * The last renewal of this screen's session, and what was made on the panels it started again (#4733). The view hands its own out by itself only over
    * panels nobody made since, as a pick does, and that is judged once: afterwards only the user opens it. Another Scope or entry is not a renewal.
@@ -863,6 +907,7 @@ function useSavedViewController(
   /**
    * Whether the open view's panels are missing from this main screen while it reads lists (#4745, #4868):
    * - `'awaiting'`: the view has not reached this screen yet (also when the page is away).
+   * - `'kept'`: tab memory has the panels while the body is absent.
    * - `'away'`: the view has been judged or taken here, and the page body is away or the slot was vacated.
    * - `'no'`: panels are present, not expected, or the page is mounted with no panel slot.
    */
@@ -870,7 +915,8 @@ function useSavedViewController(
     at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
     sync: typeof listSync.current,
     entryState: ReturnType<EntryRunner['get']>,
-  ): 'no' | 'awaiting' | 'away' => {
+  ): 'no' | 'awaiting' | 'kept' | 'away' => {
+    if (keptPanels()) return 'kept';
     if (!at.listReading || at.paneId !== null || !panelSlots) return 'no';
     const hasSlot = panelSlots.has(PANELS_SLOT, PANELS_SLOT);
     const slot = panelSlots.captureSlot(PANELS_SLOT, PANELS_SLOT);
@@ -894,13 +940,14 @@ function useSavedViewController(
       return 'awaiting';
     }
     return away ? 'away' : 'no';
-  }, [panelSlots]);
+  }, [panelSlots, keptPanels]);
   const missingBlockOf = useCallback((
     at: Pick<typeof latest, 'listReading' | 'paneId' | 'screen' | 'arrival' | 'currentScope' | 'status' | 'selectedId' | 'selected' | 'support' | 'readRecord' | 'host' | 'sidebarPick'>,
     sync: typeof listSync.current,
     entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
-    if (panelsMissing(at, sync, entryState) !== 'awaiting') return null;
+    const missing = panelsMissing(at, sync, entryState);
+    if (missing !== 'awaiting') return null;
     if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && !isScopeFailed(at.host.scope)) return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
     return listStatus === 'unavailable' ? REOPENING_FAILED : REOPENING_LOADING;
@@ -961,12 +1008,14 @@ function useSavedViewController(
     };
     // Always asks the store: a restore is judged on the view's current capabilities, never on an earlier list answer or the cached copy.
     let found: SavedViewListItem | null, askedAt = ++readSeq.current;
+    let workRead = tabWork?.readStarted(store);
     try {
-      const older = (item: SavedViewListItem | null) => item !== null && !item.denied && !isNewest(item.view);
+      const older = (item: SavedViewListItem | null) => item !== null && !item.denied && item.capabilities.canView && !isNewest(item.view, workRead);
       found = await store.get(id);
       // Read before a write or a delete that has landed since: its panels are no longer the view's (#4638). One more read, and what is still older is not available now.
       if (older(found) && stillCurrent()) {
         askedAt = ++readSeq.current;
+        workRead = tabWork?.readStarted(store);
         found = await store.get(id);
         if (older(found)) found = null;
       }
@@ -990,7 +1039,7 @@ function useSavedViewController(
       return { ok: false, reason: source === 'selected' ? 'cancelled' : 'unavailable' };
     }
     // A default never replaces what the user has already made on the screen it arrives at.
-    if (source === 'default' && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null) { settle(); return { ok: false, reason: 'cancelled' }; }
+    if (source === 'default' && panelsNow().unsaved !== null) { settle(); return { ok: false, reason: 'cancelled' }; }
     const fail = (reason: Exclude<SelectOutcome, { ok: true }>['reason']): SelectOutcome => { clearSelection(); unchanged(); return { ok: false, reason }; };
     if (!found) return fail('unavailable');
     if (found.denied || !found.capabilities.canView) return fail('denied');
@@ -1051,7 +1100,7 @@ function useSavedViewController(
     confirmSelection();
     if (sameAddress) { if (fromSidebar && ownsDecision) settle(); else unchanged(); }
     return { ok: true, unsupported: result.unsupported, excludedByScope: result.excludedByScope };
-  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelSlots, watchPanels, isNewest, recordFresh, paneId, records, place, tab.id]);
+  }, [enabled, support, blocked, gen, entryGen, store, anchor, clearSelection, deliverSelection, guard, screenOwned, currentRevision, revision, sessionGen, entry, selectionRunner, panelsNow, watchPanels, isNewest, recordFresh, paneId, records, place, tab.id, tabWork]);
   useEffect(() => {
     if (!enabled || blocked || host.scope.status === 'validating' || (host.scope.scopeId !== null && host.scope.status !== 'valid')) return;
     const id = sidebarPick?.take();
@@ -1096,7 +1145,11 @@ function useSavedViewController(
   const asking = isAsking(sidebarPick, sidebarPickEnded, selectionPhase);
   const sidebar = asking ? 'arrival' : 'none';
   const defaultOnEntry = explicitEntry ? null : defaultId;
+  const knownRecord = readRecord(selectedId);
+  const olderListPending = selected !== null && knownRecord !== null && selected.view.version < knownRecord.version
+    && listSync.current.status === 'loading';
   useEffect(() => {
+    if (absent || olderListPending) return;
     const prevJudgement = judgementState.current;
     const judgement = judgeSelection({ id: selectedId, view: selected?.view ?? null, binding: selection }, applied, comparisonSupport, {
       state: prevJudgement, entry: entryGen, arrival, scope: currentScope, traversal, resumed, list, sidebar, picked, drillPath, anchor,
@@ -1143,7 +1196,7 @@ function useSavedViewController(
     if (judgement.kind !== 'wait' && judgement.delivery === 'consider-default' && defaultOnEntry !== null) {
       selectionRunner.send({ type: 'listed-default', id: defaultOnEntry }, { readView: (_key, id) => { void apply(id, 'default'); } });
     }
-  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.id, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key]);
+  }, [comparisonSupport, list, entryGen, arrival, retry, selectionRunner, selection, selected, selectedId, applied, anchor, apply, clearSelection, deliverSelection, keepSelection, resume, records, place, paneId, tab.id, opening, reopens, currentScope, revision, sessionGen, sidebar, picked, drillPath, traversal, resumed, defaultOnEntry, key, absent, olderListPending]);
 
   const select = useCallback<SavedViews['select']>((id, options) => {
     if (options?.via !== 'my-menus') return apply(id, 'selected');
@@ -1178,9 +1231,10 @@ function useSavedViewController(
     let refusal: Extract<SaveResult, { ok: false }> | null = null;
     if (highest === Infinity || resolved.kind === 'missing') refusal = OFF;
     else if (resolved.kind === 'denied' || (entry && !entry.capabilities.canEdit)) refusal = FORBIDDEN;
+    else if (workAt && tabWork?.asksFor(id) && !tabWork.isDeleted(id)) refusal = LIST_UNREAD;
     else if (entry && live.current.support && !isOpenable(entry.view, live.current.support)) refusal = STALE_SCHEMA;
     return { status: sameScreen ? sync.status : 'idle', entry, highest, refusal };
-  }, [versions]);
+  }, [versions, workAt, tabWork]);
   const startSave = useCallback((): SaveStart => {
     if (!enabled || !support) return NO_START;
     const { applied, selectedId: openId, selected: shown, readRecord: recordOf, host: { appliedUrl, scope, route: saveRoute } } = live.current;
@@ -1211,13 +1265,14 @@ function useSavedViewController(
     let refused: SaveStart['refused'] = null;
     if (slotBlocked || missingAtStart === 'awaiting') refused = SAVE_BLOCKED;
     else if (unready || missingAtStart === 'away' || left()) refused = OFF;
+    const menuViewBlocked = missingAtStart === 'kept' ? SAVE_UNAVAILABLE : undefined;
     // A slot's own block comes first for every write; `panelsMissing` applies to new menu views only, leaving overwrite to answer `not-reopened` (#4745).
     const overwriteRefused: SaveStart['refused'] = slotBlocked ? SAVE_BLOCKED : unready || left() ? OFF : null;
 
     const openedAt = opens.current;
     const changed = watchPanels();
     const firstSave = createFirstSave();
-    const holder = () => panelSlots?.heldBy(PANELS_SLOT, PANELS_SLOT) ?? null;
+    const holder = () => panelsNow().heldBy;
     /** Whether the menu view this start saved still holds the panels. Null until one is saved with a receipt. */
     let holds: (() => boolean) | null = null;
     let action = intent.current;
@@ -1332,24 +1387,26 @@ function useSavedViewController(
           ? (view.kind !== 'menu-view' ? null : unreadable(view) ? undefined : view.panels ?? null)
           : outgoing.graph;
         const work = workPlace && tabWork ? tabWork.capture(workPlace) : null;
-        const running = records.run(open, panelsForRecord, panelCapture?.lifetime);
+        const running = records.run(open, panelsForRecord, revision, panelCapture?.lifetime);
         const updatePatch = outgoing.source === 'none' ? patch : { ...patch, panels: outgoing.graph };
         let result: Result<SavedViewEntry>;
         try { result = await store.update(view.id, updatePatch, { expectedVersion: consent.version }); } catch { result = OFF; }
         // First of all, since what follows calls the host, which can throw.
-        records.finish(open, running, result.ok && result.value.view.kind !== 'custom-group' ? result.value.view : null);
-        if (paneId === null && openAtStart && result.ok && result.value.view.kind === 'menu-view' && !records.ended) {
-          records.openings.updateSource(place, openAtStart, result.value.view.tables, { version: result.value.view.version, sent: tables ?? {} });
+        const ownsReceipt = currentRevision?.() === revision || records.at(place) === open;
+        const savedView = result.ok && ownsReceipt && result.value.view.kind !== 'custom-group' ? result.value.view : null;
+        records.finish(open, running, savedView);
+        if (paneId === null && openAtStart && savedView?.kind === 'menu-view' && !records.ended) {
+          records.openings.updateSource(place, openAtStart, savedView.tables, { version: savedView.version, sent: tables ?? {} });
         }
         if (result.ok) {
           if (receipt && consent.handover !== null) settleHandover(entryGen, consent.handover);
-          publishChange();
+          publishSaveChange();
         }
         if (!result.ok && result.reason === 'conflict') {
           // Keep the version the store refused (never raises open.version); cleared when open.version changes (#4745).
           if (open.version <= consent.version) open.refusedVersion = Math.max(open.refusedVersion ?? 0, consent.version);
         }
-        if (result.ok && receipt && !records.ended && (work?.live() ?? true)) {
+        if (result.ok && receipt && !records.ended && ownsReceipt && (work?.live() ?? true)) {
           const shownNow = !left();
           const newestVersion = shownNow
             ? isNewest(result.value.view)
@@ -1378,7 +1435,7 @@ function useSavedViewController(
         }
         if (stale(at)) return result;
         if (result.ok) {
-          viewWritten(result.value, at, consent.version);
+          if (ownsReceipt) viewWritten(result.value, at, consent.version);
         // Both a conflict and a lost answer reread the list (06 §21.2, #4745): the selection and the applied conditions stay.
         } else if (result.reason === 'conflict' || result.reason === 'unavailable') refresh();
         return result;
@@ -1386,7 +1443,7 @@ function useSavedViewController(
       return { refused: null, waiting: null, loss, save };
     };
     return {
-      refused, ...given,
+      refused, ...(menuViewBlocked ? { menuViewBlocked } : {}), ...given,
       overwrite: () => evaluateOverwrite(true),
       isSelected: () => selected !== null && live.current.selectedId === selected.view.id,
       overtaken: () => changed() || (holds?.() === false && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null),
@@ -1395,7 +1452,7 @@ function useSavedViewController(
         const missingNow = input.kind === 'menu-view'
           ? (missingAtStart !== 'no' ? missingAtStart : left() ? 'no' : panelsMissing(live.current, listSync.current, selectionRunner.get()))
           : 'no';
-        if (missingNow === 'awaiting') return SAVE_BLOCKED;
+        if (missingNow === 'awaiting' || missingNow === 'kept') return SAVE_BLOCKED;
         const outgoing: OutgoingPanels = input.kind !== 'menu-view'
           ? { source: 'none' }
           : panels !== undefined && panelCapture
@@ -1425,7 +1482,7 @@ function useSavedViewController(
           if (repeated && result.reason === 'invalid' && result.detail === 'not-found' && !stale(at)) refresh();
           return result;
         }
-        publishChange();
+        publishSaveChange();
         const { view } = result.value;
         const shownNow = !stale(at);
         if (shownNow) {
@@ -1478,7 +1535,7 @@ function useSavedViewController(
         return result;
       },
     };
-  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.id, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
+  }, [enabled, support, screen, entryGen, anchor, store, selectionRunner, deliverSelection, viewWritten, knownView, isNewest, versions, recordFresh, refresh, publishSaveChange, slots, panelSlots, readSlotSaveBlocks, panelsMissing, watchPanels, panelsNow, currentRevision, revision, takeContent, awaitsReopening, records, place, sessionGen, paneId, tab.id, tab.key, tabWork, settleHandover, key, userId, menuId, takesEarlier]);
   const saveAs = useCallback<SavedViews['saveAs']>(async input => startSave().saveAs(input), [startSave]);
   const saveToSelected = useCallback<SavedViews['saveToSelected']>(async () => startSave().overwrite().save(), [startSave]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
@@ -1486,21 +1543,27 @@ function useSavedViewController(
     const at = gen;
     if (!enabled || stale(at)) return OFF;
     let result: Awaited<ReturnType<SavedViews['remove']>>;
-    try { result = await store.remove(id, opts); } catch { return OFF; }
+    const end = tabWork?.startDelete(store, id);
+    try { result = await store.remove(id, opts); } catch { result = OFF; }
+    const reread = end?.(result);
+    if (reread === null) return result;
+    if (reread) publishSaveChange();
     // Whatever was read before the delete is older than it. A restored view is newer than its receipt; without one nothing brings the view back (#4638).
     if (result.ok) {
       const { version } = result.value ?? { version: Infinity };
       // The panels a hidden tab keeps have lost their view too, also when this screen was left before the answer (#4854).
-      if (isNewestOf(id, version)) {
-        tabWork?.viewDeleted(store, id, version);
-        if (tabWork ? tabWork.isDeleted(id) : !records.ended) records.openings.endView(id);
-      }
+      const newest = isNewestOf(id, version);
+      if (newest && (tabWork ? tabWork.isDeleted(id) : !records.ended)) records.openings.endView(id);
       if (freshRef.current?.entry.view.id === id) freshRef.current = null;
       publishChange();
+      if (newest && !stale(at) && (tabWork?.isDeleted(id) ?? true)) {
+        if (live.current.selectedId === id) clearSelection();
+        releasePanels(holder => holder === id);
+        refresh();
+      }
     }
-    if (result.ok && !stale(at)) { if (live.current.selectedId === id) clearSelection(); releasePanels(holder => holder === id); refresh(); }
     return result;
-  }, [enabled, store, gen, clearSelection, releasePanels, refresh, publishChange, isNewestOf, tabWork, records]);
+  }, [enabled, store, gen, clearSelection, releasePanels, refresh, publishChange, publishSaveChange, isNewestOf, tabWork, records]);
   const restore = useCallback<SavedViews['restore']>(async (id, opts) => {
     if (!enabled || host.screenMode === 'pane' || !store.restore) return OFF;
     let result: Awaited<ReturnType<SavedViews['restore']>>;

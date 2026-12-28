@@ -9,7 +9,7 @@ import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
 import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
-import { SideScreenCard } from './SideScreenCard';
+import { SideScreenCard, type Following } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
 import { ShellBoundary } from './ShellBoundary';
 import { MAIN_PANE, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
@@ -206,21 +206,26 @@ function ShellLayout({ children }: { children: ReactNode }) {
   useLayoutEffect(() => { setWorking(now => document.activeElement?.closest<HTMLElement>('[data-side-screen]')?.dataset.sideScreen ?? now); }, [tab]);
   // The kernel counts the openings of a tab, and each card needs its own: the one that is new, or shows another address than before.
   const opened = mainTab?.sideOpenings ?? 0;
-  const [openings, setOpenings] = useState<{ counted: number; sides: typeof sides; of: ReadonlyMap<string, number>; quiet: ReadonlySet<string> }>({ counted: opened, sides, of: new Map(), quiet: new Set() });
+  const [openings, setOpenings] = useState<{ counted: number; sides: typeof sides; of: ReadonlyMap<string, number>; following: ReadonlyMap<string, Following> }>({ counted: opened, sides, of: new Map(), following: new Map() });
   if (openings.counted !== opened || openings.sides !== sides) {
     const before = (id: string) => openings.sides.find(one => one.id === id)?.screen;
     const next = openings.counted === opened ? undefined
       : sides.find(({ id, screen }) => JSON.stringify(before(id)) !== JSON.stringify(screen))?.id;
     const left = openings.sides.filter(({ id }) => !sides.some(one => one.id === id));
     // Back or Forward between two openings of one menu: its card is another one, and it takes the focus only from the card it follows.
-    const isQuiet = ({ id, screen }: typeof sides[number]) => {
-      if (id === next) return false;
-      if (before(id)) return openings.quiet.has(id) && before(id)?.menuId === screen.menuId;
+    const followingOf = ({ id, screen }: typeof sides[number]): Following | undefined => {
+      if (id === next) return undefined;
+      if (before(id)) return before(id)?.menuId === screen.menuId ? openings.following.get(id) : undefined;
       const same = left.filter(one => one.screen.menuId === screen.menuId);
-      return same.length > 0 && !same.some(one => one.id === working);
+      return same.length > 0 ? { left: same.map(one => one.id), working } : undefined;
     };
+    const following = new Map<string, Following>();
+    for (const one of sides) {
+      const how = followingOf(one);
+      if (how) following.set(one.id, how);
+    }
     // Only the shown sides: an opened side has an id of its own, and its card starts anew when it comes back.
-    setOpenings({ counted: opened, sides, of: new Map(sides.map(({ id }) => [id, (openings.of.get(id) ?? 0) + (id === next ? 1 : 0)])), quiet: new Set(sides.filter(isQuiet).map(({ id }) => id)) });
+    setOpenings({ counted: opened, sides, of: new Map(sides.map(({ id }) => [id, (openings.of.get(id) ?? 0) + (id === next ? 1 : 0)])), following });
   }
   // Null at an address without a menu, such as the board: a tab that comes back from there opens nothing either.
   const drawn = route !== null && platformScreen === null ? tab : null;
@@ -338,8 +343,8 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {split && halves.splitter && <PaneSplitter label={m('sideScreenResize')} controls="platform-main" grip={SPLIT_GRIP} {...halves.splitter} />}
         {mainTab && sides.map(({ id, screen }) => {
           const place = several ? panes.placeOf(id) : undefined;
-          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of.get(id) ?? 0} quiet={openings.quiet.has(id)} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
-            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
+          return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} drawnTab={drawnTab} openings={openings.of.get(id) ?? 0} following={openings.following.get(id)} hidden={!place?.visible} dockFailed={panes.dockFailed} working={working === id} corner={cornerOf(id)}
+            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onTakeOver={focusSide} onClose={closePane} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>
