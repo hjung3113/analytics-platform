@@ -502,6 +502,7 @@ describe('kept work lifetime table (#4523)', () => {
         break;
       case 'tab out of the closed list':
         await show('b');
+        act(() => { tabs.holdTabs(['b'], ['a']); });
         act(() => { tabs.holdTabs(['b'], []); });
         await settle(() => { tabs.activate('a', '/mars/first?v=1&scopeId=MEM', []); });
         break;
@@ -792,8 +793,8 @@ it('keeps the records of a board entry whose tab left both lists until another t
   await settle(() => { window.history.back(); });
   expect(shown.main!.made).toBe('chart-1');
   await settle(() => { shown.main!.navigate('/board'); });
+  // The list did not change, so nobody tells it again.
   await show('a');
-  await settle(() => { tabs.holdTabs(['a'], []); });
   expect(sessionStorage.getItem(key)).toBeNull();
 });
 

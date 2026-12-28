@@ -16,11 +16,11 @@ const SideScreenBody = screenPart(() => import('./SideScreenBody'));
 /**
  * The card of one side screen (ADR-0190), the one with the side id `id`. It keeps its place in the page whatever the arrangement is. Focus moves in at each of
  * its openings (`openings`), also of a new range in the same menu, and back to a screen that stays when the card leaves with focus inside. Switching to a tab
- * is no opening: `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
+ * is no opening, nor is a card that follows one of the same menu nobody worked in (`quiet`): `drawnTab` holds the tab of the commit before, until its effects have run. `hidden` keeps the screen, and what is being written in it,
  * mounted; one that was never in front in this tab is not mounted yet. `corner` is drawn at the end of the page's head.
  */
-export function SideScreenCard({ id, screen, tab, drawnTab, openings, hidden, working, corner, className, onWork, onClose }: {
-  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
+export function SideScreenCard({ id, screen, tab, drawnTab, openings, quiet, hidden, working, corner, className, onWork, onClose }: {
+  id: string; screen: PaneScreen; tab: string; drawnTab: RefObject<string | null>; openings: number; quiet: boolean; hidden: boolean; working: boolean; corner: ReactNode; className?: string;
   onWork: (id: string) => void; onClose: (id: string) => void;
 }) {
   const registry = useHostPlatformSelector(platform => platform.registry);
@@ -39,13 +39,13 @@ export function SideScreenCard({ id, screen, tab, drawnTab, openings, hidden, wo
     const card = root.current;
     const last = judged.current;
     // StrictMode runs this twice, and by the second time `drawnTab` is this tab.
-    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : drawnTab.current === tab;
+    const opens = last?.tab === tab && last.menuId === screen.menuId && last.openings === openings ? last.opens : !quiet && drawnTab.current === tab;
     judged.current = { tab, menuId: screen.menuId, openings, opens };
     owed.current = null;
     if (!opens || !card || card.contains(document.activeElement)) return;
     if (card.hidden) owed.current = document.activeElement;
     else card.focus({ preventScroll: true });
-  }, [screen.menuId, openings, tab, drawnTab]);
+  }, [screen.menuId, openings, quiet, tab, drawnTab]);
   useLayoutEffect(() => {
     if (hidden || !owed.current) return;
     const stayed = owed.current === document.activeElement;

@@ -158,7 +158,7 @@ export const MainScreenProvider = memo(function MainScreenProvider({ app, childr
       sideRecent: (key, place) => recents.of(place, key),
       forget: tab => { if (isCurrentGeneration()) tabMemory.close(tab, keyOf); },
       holdTabs: (open, closed) => {
-        if (isCurrentGeneration()) tabMemory.hold({ open: new Set(open), closed: new Set(closed), current: mainAddress.shownTab(tabOwner) }, keyOf);
+        if (isCurrentGeneration()) tabMemory.hold({ open: new Set(open), closed: new Set(closed) }, keyOf);
       },
       unsavedWork: tabMemory.unsaved,
       writeSide: (key, write, { replace, authority, opens, onWritten, ...options }) => {

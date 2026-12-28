@@ -52,7 +52,8 @@ export function useMainTabIdentity(paneId: string | null): { key: string; id: st
  * tab, it writes nothing. `sideOpenings` grows with each opening or replacement by `setSide` or `useOpenBeside`, so a host can bring
  * the person there; a `replace` write, an edit in the side screen and Back leave it.
  * `forget` says that a tab was closed: what the person saw in it is gone, also when it is opened again. `holdTabs` tells the tabs of the
- * list, open and closed: what the person made in a tab (`useTabWork`) stays while it is one of them, and a reload asks for the open ones.
+ * list, open and closed: what the person made in a tab (`useTabWork`) stays while it is one of them or the shown history entry is of it, and
+ * a reload asks for the open ones. A tab that was never told is not ended.
  * `unsavedWork.read(place, what)` says it of the first screen of the shown tab or the one beside it: `made`, whether it holds such work that a
  * reload would lose, or what the screen tells with `useTabNote`.
  * Read it through `useSyncExternalStore` with its `subscribe`: no other part of this value changes with it.

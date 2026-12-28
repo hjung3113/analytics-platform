@@ -111,9 +111,9 @@ export type MainTabs = {
   sideOpenings: () => number;
   /** The record of what was seen in the side screen of `id` in the tab of `screenKey`. */
   sideRecent: (screenKey: string, place: Place) => RecentScreensStore;
-  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it. */
+  /** `tab` was closed: what was seen in it and beside it is gone, also when it comes back. What the person made there stays while `holdTabs` names it or the shown entry is of it. */
   forget: (tab: string) => void;
-  /** The tabs the person has, and the closed ones they can open again. */
+  /** The tabs the person has, and the closed ones they can open again. A tab told once and then in neither is over as soon as the shown entry is of another one. */
   holdTabs: (open: readonly string[], closed: readonly string[]) => void;
   /** What a screen of the shown tab holds that its address does not. A store of its own, so only who reads it renders with it. */
   unsavedWork: TabMemory['unsaved'];

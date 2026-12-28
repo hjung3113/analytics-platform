@@ -488,7 +488,8 @@ describe('tab display state (#4754)', () => {
     expect(memory.display.put(SIDE_B_SAME, mReopened, 'ws-1', 'fresh')).toBe(true);
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBe('fresh');
 
-    // Dropping a hidden tab via `hold` ends both its values and its write permission.
+    // A listed tab that leaves both lists ends both its values and its write permission.
+    memory.hold({ open: new Set(['a', 'b']), closed: new Set() });
     memory.arrive(IN_B);
     memory.hold({ open: new Set(['b']), closed: new Set() });
     expect(memory.display.read(SIDE_B_SAME, 'ws-1')).toBeUndefined();

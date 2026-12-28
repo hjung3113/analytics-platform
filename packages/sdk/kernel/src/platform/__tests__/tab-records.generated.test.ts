@@ -6,8 +6,7 @@ import { mainSelectionKey, openVersionKey, writeSelected } from '../../saved-vie
 import { createViewSlotStore, slotScreenKey } from '../../saved-view/table-slots';
 import { createTabMemory, screenName, type Place, type TabEntry, type WorkPlace } from '../tab-memory';
 
-type Address = { tab: string; menu: string; scope: string | null; side?: { id: string; menu: string } };
-type Location = Address | null;
+type Address = { tab: string; menu: string; scope: string | null; side?: { id: string; menu: string }; board?: true };
 type Records = { work: string | undefined; display: boolean; recents: boolean; draft: boolean; history: boolean; selection: string | null; version: string | null; open: boolean; groups: boolean; slots: boolean };
 const NONE: Records = { work: undefined, display: false, recents: false, draft: false, history: false, selection: null, version: null, open: false, groups: false, slots: false };
 const session = testSession(['platform:view']);
@@ -32,9 +31,13 @@ it.each([false, true])('compares every place record after each seeded move (wind
     vi.stubGlobal('window', { sessionStorage: storage });
     const below = random(seed);
     const main: Address = { tab: 'a', menu: 'analysis', scope: null };
-    let shown: Location = main;
-    const history: Location[] = [];
+    let shown: Address = main;
+    const history: Address[] = [];
     const open = new Set(['a']), closed = new Set<string>();
+    /** The lists as they were told last, which can be older than the entry and than the lists themselves, and every tab told in this document. */
+    let told: { open: Set<string>; closed: Set<string> } | null = null;
+    const ever = new Set<string>();
+    let lagging = false;
     const transitions = new Map<string, number>();
     let previousEvent: string | undefined;
     const held = new Map<string, { at: WorkPlace; records: Records }>();
@@ -53,23 +56,33 @@ it.each([false, true])('compares every place record after each seeded move (wind
       return { controller, openRecords, slotStore, memory: controller.of(generation, { userId, openRecords, slots: slotStore }) };
     }
     let { controller, openRecords, slotStore, memory } = document();
-    const hold = () => {
-      if (!listed) return;
-      memory.hold({ open, closed });
+    /** The rule: told before, in neither list as told last, and not the tab of the shown entry. */
+    const endTabs = () => {
       for (const { at, records } of held.values()) {
-        if (at.tab !== shown?.tab && !open.has(at.tab) && !closed.has(at.tab)) Object.assign(records, NONE);
+        if (told && ever.has(at.tab) && at.tab !== shown.tab && !told.open.has(at.tab) && !told.closed.has(at.tab)) Object.assign(records, NONE);
       }
     };
-    function arrive(address: Location) {
+    const hold = () => {
+      if (!listed) return;
+      told = { open: new Set(open), closed: new Set(closed) };
+      for (const tab of [...open, ...closed]) ever.add(tab);
+      memory.hold(told);
+      endTabs();
+    };
+    /** The host tells its lists some time after they changed. */
+    const tell = () => { if (!lagging || below(2) === 0) hold(); };
+    function arrive(address: Address) {
       for (const release of unmount.splice(0)) release();
       shown = address;
       const places = new Map<Place, ReturnType<typeof tagged>>();
-      if (address?.side) places.set(`side:${address.side.id}`, tagged(address.side.menu, null));
-      const entry: TabEntry = address
-        ? { kind: 'menu', tab: address.tab, main: tagged(address.menu, address.scope), sides: places }
-        : { kind: 'none', tab: 'a' };
+      if (address.side) places.set(`side:${address.side.id}`, tagged(address.side.menu, null));
+      const entry: TabEntry = address.board
+        ? { kind: 'none', tab: address.tab }
+        : { kind: 'menu', tab: address.tab, main: tagged(address.menu, address.scope), sides: places };
       memory.arrive(entry);
-      if (!address) return;
+      endTabs();
+      // The board says nothing of the places of its tab, and does not list it.
+      if (address.board) return;
       for (const { at, records } of held.values()) {
         if (at.tab !== address.tab) continue;
         if (at.place !== 'main' && !places.has(at.place)) Object.assign(records, NONE);
@@ -78,9 +91,13 @@ it.each([false, true])('compares every place record after each seeded move (wind
           if (current.screen !== at.screen || current.scopeId !== at.scopeId) Object.assign(records, { work: undefined, display: false });
         }
       }
-      if (listed) { open.add(address.tab); closed.delete(address.tab); hold(); }
+      // As the Shell does: lists that stay as they are are not told again.
+      if (!listed || open.has(address.tab) && !closed.has(address.tab)) return;
+      open.add(address.tab);
+      closed.delete(address.tab);
+      tell();
     }
-    const write = (address: Location) => { history.push(address); arrive(address); };
+    const write = (address: Address) => { history.push(address); arrive(address); };
     function keep(at: WorkPlace, menuId: string) {
       const key = JSON.stringify(at), mount = {}, note = `work-${serial++}`;
       const retained = held.get(key)?.records ?? { ...NONE };
@@ -133,18 +150,18 @@ it.each([false, true])('compares every place record after each seeded move (wind
       check(event);
     }
     const putSide = (name = seed % 3 === 0 ? main.menu : 'compare') => {
-      if (!shown) return;
+      if (shown.board) return;
       write({ ...shown, side: { id: `p${serial++}`, menu: name } });
-      const { tab, side } = shown!;
+      const { tab, side } = shown;
       keep({ tab, place: `side:${side!.id}`, screen: screenName(name, {}), scopeId: null }, name);
     };
     const putFirst = () => {
-      if (!shown) return;
+      if (shown.board) return;
       const { tab, menu, scope } = shown;
       keep({ tab, place: 'main', screen: screenName(menu, {}), scopeId: scope }, menu);
     };
     const close = () => {
-      open.delete('a'); closed.add('a'); memory.close('a'); hold();
+      open.delete('a'); closed.add('a'); memory.close('a'); tell();
       for (const { at, records } of held.values()) if (at.tab === 'a') Object.assign(records, { display: false, recents: false, open: false, groups: false });
     };
     write(main);
@@ -154,7 +171,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     observe('open beside');
     putSide('replacement');
     observe('replace side');
-    write(null);
+    write({ ...main, board: true });
     observe('board');
     arrive(main);
     observe('jump');
@@ -173,15 +190,27 @@ it.each([false, true])('compares every place record after each seeded move (wind
       observe('evict');
       arrive(main);
       observe('jump');
+      putFirst();
+      write({ ...main, board: true });
+      observe('board');
+      write({ ...main, tab: 'b' });
+      observe('open tab');
+      close();
+      arrive({ ...main, board: true });
+      closed.delete('a'); hold();
+      observe('evict under its board');
+      arrive({ ...main, tab: 'b' });
+      observe('leave the board');
     }
+    lagging = true;
     for (let step = 0; step < 72; step++) {
-      const before = shown;
-      const act = below(15);
+      const at = shown, before = shown.board ? null : shown;
+      const act = below(16);
       switch (act) {
         case 0: if (listed) write({ ...main, tab: 'b' }); break;
         case 1: if (before?.side) write({ ...before, side: undefined }); break;
         case 2: putSide(); break;
-        case 3: write(null); break;
+        case 3: write({ ...at, board: true }); break;
         case 4: arrive(history[below(history.length)]!); break;
         case 5: if (before) write({ ...before, menu: 'home' }); break;
         case 6: if (before?.side) write({ ...before, scope: before.scope === null ? 'S' : null }); break;
@@ -197,20 +226,23 @@ it.each([false, true])('compares every place record after each seeded move (wind
         }
         case 10: {
           ({ controller, openRecords, slotStore, memory } = document());
+          told = null;
+          ever.clear();
           for (const { records } of held.values()) Object.assign(records, { ...NONE, selection: records.selection, version: records.version });
           late = undefined;
           expectedLate = undefined;
-          arrive(before);
+          arrive(at);
           break;
         }
         case 12: putSide('replacement'); break;
         case 13: if (listed && before?.tab === 'b' && open.has('a')) close(); break;
-        case 14: if (listed && before?.tab === 'b' && closed.delete('a')) hold(); break;
+        case 14: if (listed && (before?.tab === 'b' || at.board) && closed.delete('a')) tell(); break;
+        case 15: hold(); break;
         case 11: expectedLate?.(); late?.(); break;
       }
       check(`step ${step}, event ${act}`);
     }
     expect(transitions.get('board, jump')).toBeGreaterThan(0);
-    if (listed) expect(transitions.get('evict, jump')).toBeGreaterThan(0);
+    if (listed) for (const pair of ['evict, jump', 'evict under its board, leave the board']) expect(transitions.get(pair)).toBeGreaterThan(0);
   }
 });
