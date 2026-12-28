@@ -322,7 +322,7 @@ jobs:
         if: ${{ env.DOCS_ONLY != 'true' }}
         run: |
           # #3489: PR runs only report drift. Main push and workflow_dispatch compare strictly, but a snapshot passes when a pending
-          # packages/sdk/changes/<issue>.md fragment names its package; the baseline must match again once the release folds them.
+          # packages/sdk/changes/<issue>.md (or <issue>-<name>.md) fragment names its package; the baseline must match again once the release folds them.
           if [ "${{ github.event_name == 'pull_request' && 'true' || '' }}" = "true" ]; then
             pnpm sdk:api --report
           else
@@ -804,6 +804,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
       actions: read
     steps:
       - uses: actions/checkout@v7

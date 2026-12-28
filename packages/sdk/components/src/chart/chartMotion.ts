@@ -53,6 +53,7 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
   const painter = zr?.painter;
   const refresh = painter?.refresh;
   let sizing = false;
+  let settling = false;
   let deferred = false;
   let supported = true;
   if (typeof refresh === 'function') {
@@ -63,7 +64,7 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
         if (sizing) return;
         if (!canPaint()) { deferred = true; return; }
         deferred = false;
-        if (supported && prefersReducedMotion()) {
+        if (supported && (settling || prefersReducedMotion())) {
           try {
             completeAnimations(zr);
           } catch {
@@ -85,6 +86,16 @@ export function gatePaint(instance: ECharts, canPaint: () => boolean, afterPaint
         zr?.resize?.(box);
       } finally {
         sizing = false;
+      }
+    },
+    /** Runs `draw`, whose paints show the marks where they end and not on the way there. */
+    settled(draw: () => void) {
+      settling = true;
+      try {
+        draw();
+        zr?.flush?.();
+      } finally {
+        settling = false;
       }
     },
     resume() {

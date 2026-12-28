@@ -106,6 +106,7 @@ export { PanelRecipeBack, PanelRecipeFrame } from './panel-recipe/PanelRecipeBac
 export { changedPanelOptions, PANEL_OPTIONS_COLLAPSE_BELOW, PanelOptionChips, PanelOptions, usePanelOptions, type PanelOption, type PanelOptionChipsProps, type PanelOptionChoice, type PanelOptionsProps, type PanelOptionValues } from './workspace/PanelOptions';
 export { PanelAddMenu, usePinnedPanels, type AnalysisPanelAddition, type AnalysisPanelDraft, type PanelAddItem, type PanelAddMenuProps } from './workspace/PanelAdd';
 export { usePanelPreview } from './workspace/panelPreview';
+export { useRestingValue } from './workspace/useRestingValue';
 export { EmbeddedPane, useWorkspacePanelRemove, type WorkspacePanelRemove } from './workspace/panelContext';
 export { AnalysisLayout, type AnalysisLayoutProps, type AnalysisSection } from './archetypes/AnalysisLayout';
 export { DrillLayout, DrillPath, ReturnLink, type DrillLayoutProps, type DrillPathProps, type DrillRecentScreen, type DrillSibling, type DrillSiblings } from './archetypes/DrillLayout';

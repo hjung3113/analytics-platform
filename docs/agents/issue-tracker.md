@@ -6,5 +6,5 @@ Issues, decisions and PRDs live in GitHub issues at `hjung3113/analytics-platfor
 - **Triage labels** use their canonical names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`.
 - **`on-hold`** marks an issue waiting on an external condition; remove it when the condition clears.
 - **Close** through `Closes #n` in the PR body. Close a decision that has no PR with `gh issue close <n> --comment "<decision and rationale>"`.
-- **PR labels** `owner-ok:size` and `owner-ok:scope` follow [PROFILE §Size and path](../../.agents/conductor/PROFILE.md#size-and-path).
+- **PR labels** `owner-ok:size` and release-milestone scope approval follow [PROFILE §Size and path](../../.agents/conductor/PROFILE.md#size-and-path).
 - Pull requests are not a request surface. Issues and PRs share numbers: resolve an ambiguous one with `gh pr view`, then `gh issue view`.
