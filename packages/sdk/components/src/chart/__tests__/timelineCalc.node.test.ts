@@ -7,6 +7,7 @@ import {
   type TimelineColumns,
   type TimelineRowBasis,
 } from '../timelineCalc';
+import { barsInRow, layoutTimeline } from '../timeline/timelineLayout';
 import { TIMELINE_NO_ROW, type TimelineChunk } from '../timelineTypes';
 import { itemAt } from '../../itemAt';
 
@@ -260,6 +261,21 @@ describe('sumTimelineRange named cases (#4934)', () => {
     expect([...missingRes.started]).toEqual([0, 0]);
     expect([...missingRes.carriedIn]).toEqual([0, 0]);
     expect([...missingRes.ms]).toEqual([0, 0]);
+  });
+
+  it('counts the bars the timeline draws, when it is given the chunks that have rows', () => {
+    const parts = cutIntoChunks([{ id: 'long', start: 50, end: 250, kind: 0, members: [0] }], 3, 100);
+    const chunks = parts.map(part => part.chunk);
+    for (let ready = 0; ready < 2 ** parts.length; ready++) {
+      const columns = new Map(parts.filter((_, i) => ready & (1 << i)).map(part => [part.chunk.key, part.columns]));
+      const placements = new Map([...columns].map(([key, value]) => [key, placeTimelineBars(value, kindBasis).placement]));
+      const layout = layoutTimeline({ revision: 'r', domain: [0, 300], chunks }, { rows: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], placements });
+      const drawn: string[] = [];
+      barsInRow(layout, 0, 100, 300, (chunk, bar) => { drawn.push(chunk.barId(bar)); });
+      const sums = sumTimelineRange(chunks.filter(({ key }) => placements.has(key)), columns, kindBasis, [100, 300]);
+      expect(drawn, `ready ${ready.toString(2)}`).toEqual(ready ? ['long'] : []);
+      expect([sums.carriedIn[0], sums.ms[0]], `ready ${ready.toString(2)}`).toEqual(ready ? [1, 150] : [0, 0]);
+    }
   });
 
   it('counts a carried bar once across multiple chunks when its start chunk is absent, regardless of chunk order', () => {
