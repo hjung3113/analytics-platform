@@ -83,6 +83,8 @@ type Overwrite = {
 type SaveStart = {
   /** Why starting a save is refused here: a save block (a slot's own block refuses every write; a renewal reopening block refuses new menu views while `overwrite()` answers `not-reopened` and a direct condition-set `saveAs` stays allowed), or a screen that is gone or whose panels are not ready. */
   refused: Extract<SaveResult, { ok: false }> | null;
+  /** Why a new menu view cannot be made from this start while condition sets stay allowed (e.g. tab memory holds panels while the page body is absent). */
+  menuViewBlocked?: Text;
   /** The view that was open; `overwrite` writes to it. */
   view: RestorableEntry | null;
   /** The applied Context the save stores. */
@@ -945,7 +947,6 @@ function useSavedViewController(
     entryState: ReturnType<EntryRunner['get']>,
   ): Text | null => {
     const missing = panelsMissing(at, sync, entryState);
-    if (missing === 'kept') return SAVE_UNAVAILABLE;
     if (missing !== 'awaiting') return null;
     if (isAsking(at.sidebarPick, at.sidebarPick?.ended() ?? true, entryState.selection) && !isScopeFailed(at.host.scope)) return REOPENING_LOADING;
     const listStatus = sync.screen === at.screen ? sync.status : at.status;
@@ -1262,8 +1263,9 @@ function useSavedViewController(
     const slotBlocked = readSlotSaveBlocks().length > 0;
     const missingAtStart = panelsMissing(live.current, listSync.current, entryStateAtStart);
     let refused: SaveStart['refused'] = null;
-    if (slotBlocked || missingAtStart === 'awaiting' || missingAtStart === 'kept') refused = SAVE_BLOCKED;
+    if (slotBlocked || missingAtStart === 'awaiting') refused = SAVE_BLOCKED;
     else if (unready || missingAtStart === 'away' || left()) refused = OFF;
+    const menuViewBlocked = missingAtStart === 'kept' ? SAVE_UNAVAILABLE : undefined;
     // A slot's own block comes first for every write; `panelsMissing` applies to new menu views only, leaving overwrite to answer `not-reopened` (#4745).
     const overwriteRefused: SaveStart['refused'] = slotBlocked ? SAVE_BLOCKED : unready || left() ? OFF : null;
 
@@ -1440,7 +1442,7 @@ function useSavedViewController(
       return { refused: null, waiting: null, loss, save };
     };
     return {
-      refused, ...given,
+      refused, ...(menuViewBlocked ? { menuViewBlocked } : {}), ...given,
       overwrite: () => evaluateOverwrite(true),
       isSelected: () => selected !== null && live.current.selectedId === selected.view.id,
       overtaken: () => changed() || (holds?.() === false && (panelSlots?.unsaved(PANELS_SLOT) ?? null) !== null),

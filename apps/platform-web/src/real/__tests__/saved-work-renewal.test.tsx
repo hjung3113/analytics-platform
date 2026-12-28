@@ -441,16 +441,25 @@ it.each([false, true])('Save as New explains the absent workspace and saves its 
     await user.click(within(dialog).getByRole('button', { name: '저장' }));
   };
   const unavailable = await openNew();
-  expect.soft(unavailable).toHaveAccessibleDescription('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.');
   await user.click(unavailable);
-  const earlyDialog = screen.queryByRole('dialog', { name: '뷰 저장' });
-  if (earlyDialog) await writeMenuView(earlyDialog, 'Premature menu view');
-  expect.soft(env.rows.size).toBe(1);
-  expect.soft(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull();
-  if (!earlyDialog) {
-    expect(screen.getByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.')).toBeVisible();
-    await user.keyboard('{Escape}');
-  }
+  const earlyDialog = await screen.findByRole('dialog', { name: '뷰 저장' });
+  expect(within(earlyDialog).getByRole('radio', { name: /메뉴 뷰/ })).toBeChecked();
+  expect(within(earlyDialog).getByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.')).toBeVisible();
+  expect(within(earlyDialog).getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true');
+  expect(within(earlyDialog).getByRole('button', { name: '저장' })).toHaveAccessibleDescription('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.');
+  await writeMenuView(earlyDialog, 'Premature menu view');
+  expect(env.rows.size).toBe(1);
+  expect(screen.getByRole('dialog', { name: '뷰 저장' })).toBeVisible();
+
+  await user.click(within(earlyDialog).getByRole('radio', { name: /조건 세트/ }));
+  expect(within(earlyDialog).queryByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.')).toBeNull();
+  const nameInput = within(earlyDialog).getByRole('textbox', { name: '뷰 이름' });
+  await user.clear(nameInput);
+  await user.type(nameInput, 'Picker conditions');
+  await user.click(within(earlyDialog).getByRole('button', { name: '저장' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull());
+  expect(env.rows.get('conditions')?.view).toMatchObject({ kind: 'condition-set', name: 'Picker conditions' });
+  expect(env.rows.get('conditions')?.view).not.toHaveProperty('panels');
 
   await act(async () => {
     expect(await env.bar().saveAs({ kind: 'menu-view', name: 'Direct premature menu view' })).toMatchObject({ ok: false, code: 'blocked' });
@@ -459,8 +468,19 @@ it.each([false, true])('Save as New explains the absent workspace and saves its 
   expect(env.rows.get('conditions')?.view).toMatchObject({ kind: 'condition-set', name: 'Test conditions' });
   expect(env.rows.get('conditions')?.view).not.toHaveProperty('panels');
 
+  await user.click(await openNew());
+  const openAcrossReturn = await screen.findByRole('dialog', { name: '뷰 저장' });
   await gate();
   expect(await screen.findByText('test-chart')).toBeVisible();
+  expect(within(openAcrossReturn).getByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.')).toBeVisible();
+  expect(within(openAcrossReturn).getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true');
+  await writeMenuView(openAcrossReturn, 'Stale start menu view');
+  expect(env.rows.has('new')).toBe(false);
+  await user.click(within(openAcrossReturn).getByRole('button', { name: '취소' }));
+  const discardButton = screen.queryByRole('button', { name: '버리기' });
+  if (discardButton) await user.click(discardButton);
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 저장' })).toBeNull());
+
   await user.click(await openNew());
   await writeMenuView(await screen.findByRole('dialog', { name: '뷰 저장' }), 'Complete menu view');
   await waitFor(() => expect(env.rows.get('new')?.view).toMatchObject({
