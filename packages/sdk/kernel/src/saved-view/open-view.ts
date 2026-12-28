@@ -65,6 +65,10 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
     for (const sentAt of open.ahead.keys()) if (sentAt < open.version) open.ahead.delete(sentAt);
     if (byPlace.get(open.place) === open && !records.ended) keepOpenVersion(open.keptAt, view.id, view.version);
   };
+  const closeOpen = (open: OpenView) => {
+    if (open.running) open.closed = true;
+    else byPlace.delete(open.place);
+  };
   const records = {
     openings,
     all: (): readonly OpenView[] => [...byPlace.values()],
@@ -104,9 +108,14 @@ export function createOpenRecords(before: readonly OpenView[] = [], beforeOpenin
       if (open.closed && byPlace.get(open.place) === open) byPlace.delete(open.place);
     },
     drop(place: string) { byPlace.delete(place); },
+    closePlace(place: string) {
+      const open = byPlace.get(place);
+      if (open) closeOpen(open);
+      openings.drop(place);
+    },
     /** A live tab was closed: opened again, it starts as after a reload. */
     close(tab: string) {
-      for (const open of [...byPlace.values()]) if (open.tab === tab) { if (open.running) open.closed = true; else byPlace.delete(open.place); }
+      for (const open of [...byPlace.values()]) if (open.tab === tab) closeOpen(open);
       openings.close(tab);
     },
   };
