@@ -61,18 +61,11 @@ export function usePanes({ mainTab, arranged, covered, gaveUp }: {
   };
   const inFront = [MAIN_PANE, ...ids].filter(pane => placeOf(pane)?.visible);
 
-  const dockFailed = needsDock && snapshot.status === 'failed';
-
   // The one request for the focus is the kernel's (`focusRequest`): the pane may have no place yet, or stand behind another, and the dock brings it to the front.
-  // It is read here and given; nothing here ends it but the giving, and the code of the dock that does not come to a pane that only the dock can place.
+  // It is read here and given; nothing here ends it but the giving.
   const sideFocus = mainTab?.sideFocus;
   const request = mainTab?.focusRequest?.tab === tab ? mainTab.focusRequest : null;
   const requestVisible = request !== null && placeOf(request.pane)?.visible === true;
-  const waitsForDock = needsDock && !requestVisible ? request : null;
-  useLayoutEffect(() => {
-    if (!sideFocus || !waitsForDock) return;
-    return tabDockModule.subscribe(() => { if (tabDockModule.status().status === 'failed') sideFocus.end(waitsForDock); });
-  }, [sideFocus, waitsForDock]);
   // An effect, not a layout effect: a menu or a search that closes with the choice holds the focus until the clean-up of its effects, which runs before.
   // Each render tries again, as what held the focus back before may be gone.
   useEffect(() => {
@@ -93,6 +86,6 @@ export function usePanes({ mainTab, arranged, covered, gaveUp }: {
     cardOf: (pane: string) => part?.placedCard(placeOf(pane)?.lone), corner,
     loading: view === null && snapshot.status !== 'failed',
     /** This tab needs the dock, and its code did not load. */
-    dockFailed,
+    dockFailed: needsDock && snapshot.status === 'failed',
   };
 }

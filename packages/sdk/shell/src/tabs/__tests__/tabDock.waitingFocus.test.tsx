@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -9,6 +9,7 @@ let load: (panes?: number) => Promise<void>;
 let narrow: () => void;
 let fail: () => Promise<void>;
 let settleDownload: (ok: boolean) => void;
+const reloadApp = vi.fn();
 beforeEach(async () => {
   vi.resetModules();
   vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -18,6 +19,7 @@ beforeEach(async () => {
     if (!await held) throw new TypeError('Failed to fetch dynamically imported module: /assets/fixture-chunk.js');
     return vi.importActual('../../frame/TabDock');
   });
+  vi.doMock('../../frame/reload', () => ({ reloadApp }));
   shell = await import('./test-support');
   tidy = shell.setUpTabsApp();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -39,7 +41,7 @@ beforeEach(async () => {
     await screen.findByRole('button', { name: '다시 시도' });
   };
 });
-afterEach(() => { tidy(); vi.doUnmock('../../frame/TabDock'); vi.restoreAllMocks(); });
+afterEach(() => { tidy(); reloadApp.mockClear(); vi.doUnmock('../../frame/reload'); vi.doUnmock('../../frame/TabDock'); vi.restoreAllMocks(); });
 
 const beside = (id: string, menuId: string) => ({ id, menuId, params: {}, query: '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00' });
 /** One history step further, to these side screens. */
@@ -256,6 +258,46 @@ it('an approval review that closes by itself gives the first screen the focus, a
   expect(document.activeElement?.id).toBe('platform-main');
   await load();
   expect(focused()).toBe('옆 화면 메뉴 b');
+});
+
+it('L28: «다시 시도» ends the request, and the page that comes back with the dock does not give the screen the focus', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await shell.search('c');
+  await waitFor(() => { expect(shell.main.focusRequest?.pane).toBe('p2'); });
+  await fail();
+  expect(shell.main.focusRequest?.pane).toBe('p2');
+  await userEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  expect([shell.main.focusRequest, reloadApp.mock.calls.length]).toEqual([null, 1]);
+  cleanup();
+  vi.resetModules();
+  vi.doUnmock('../../frame/TabDock');
+  shell = await import('./test-support');
+  shell.mount();
+  await waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [role="tab"]')).toHaveLength(3); });
+  await shell.settle();
+  expect([shell.main.focusRequest, pane('p2').contains(document.activeElement)]).toEqual([null, false]);
+});
+
+it.each([false, true])('L27: the first screen of another tab, picked where it stands behind, takes the focus also as the dock fails (fails: %s)', async fails => {
+  const query = '?v=1&from=2026-09-25T00%3A00%3A00&to=2026-09-26T00%3A00%3A00';
+  const panes = ['a', 'b', 'c'].map((menuId, i) => ({ id: i ? `p${i}` : 'm', screen: { menuId, params: {}, query }, previous: null }));
+  const three = { id: 's1', name: '셋', panes, selectedPaneId: 'p1', tree: { type: 'branch', dir: 'row', sizes: [50, 50], children: [{ type: 'group', panes: ['m', 'p1'], active: 'p1' }, { type: 'group', panes: ['p2'], active: 'p2' }] } };
+  localStorage.setItem(`platform:board:v2:${shell.session.user.id}`, JSON.stringify({ v: 2, activeSheetId: 's1', sheets: [three] }));
+  await shell.start('/mars/d?v=1');
+  await shell.click(screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ }));
+  await waitFor(() => { expect(document.querySelector('[data-layout="s1"]')).toBeTruthy(); });
+  await shell.click(document.querySelector<HTMLElement>('[data-layout="s1"]')!);
+  await shell.settle();
+  const threeTab = shell.main.tab;
+  await shell.click(within(screen.getByRole('tablist', { name: /탭/ })).getAllByRole('tab')[0]!);
+  await shell.settle();
+  expect(shell.main.tab).not.toBe(threeTab);
+  await shell.search('a');
+  await shell.settle();
+  expect([shell.main.tab === threeTab, shell.main.focusRequest?.pane]).toEqual([true, '']);
+  if (fails) await fail(); else await load(3);
+  await waitFor(() => { expect(document.activeElement?.id).toBe('platform-main'); });
 });
 
 it.each<[string, () => Promise<void>, boolean]>([
