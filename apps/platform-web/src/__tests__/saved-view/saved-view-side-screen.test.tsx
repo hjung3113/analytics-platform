@@ -189,9 +189,11 @@ it('charts on both screens stay with their tab: another tab asks nothing, and co
   await makeChart('main');
   await makeChart('side');
   const made = [charts('main'), charts('side')];
+  // The tab list names each side by its place, as the Shell does: a side without its id is a new place.
+  const { sides } = tabs;
   await go(() => { tabs.activate('b', CONFIGURATION_ADDRESS, []); });
   expect([questions(), tabs.tab, tabs.side, charts('main'), charts('side'), reloadAsks()]).toEqual([[], 'b', null, [], [], true]);
-  await go(() => { tabs.activate('a', HW_ADDRESS, [HW]); });
+  await go(() => { tabs.activate('a', HW_ADDRESS, sides); });
   expect([questions(), charts('main'), charts('side'), reloadAsks()]).toEqual([[], ...made, true]);
   // Each is still what the person would lose by leaving it.
   await go(MOVES.close!);

@@ -8,12 +8,14 @@ Usage: bash tooling/scripts/release-close.sh <command>
 
 Run from the slice head or release-docs checkout as appropriate.
   hotspots [review-dir ...]
-    Regenerate hotspots.json, then report missing and unused rules. Without a
+    Regenerate hotspots.json, then report missing, unused and wrong rules. Without a
     directory it reads .review of the main checkout. Name that one too when you
     add another host's reports, copied with their mtimes (rsync -t or scp -p).
     Include hotspots.json in the release-docs PR: PR guard fails without it.
     Apply the guide keep-test to proposed rules and review unused rules before
-    pruning.
+    pruning. Before the tag, correct each rule a review called wrong
+    (reports of the last two minor releases), or write in
+    the release notes (`## 일부러 안 한 것`) why it is right.
   quality <output-file>
     Run on the slice head and attach the complete report to the quality review brief.
   records <release-day> [review-dir ...]

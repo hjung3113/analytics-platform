@@ -34,7 +34,7 @@ Platform Kernel이 소유해야 하는 UI 책임:
 조립이 `PlatformProvider serverPreferences`를 켜면(실서버 조립) Kernel이 사이드바 접힘을 뺀 이 값을 서버 포트로 읽고 쓰며 위 1회 이전을 실행한다(이전 후보·원본 보존·알려진 한계는 [ADR-0098 §6](../../adr/0098-adapter-preferences-people-notices-ports.md)).
 서버 모드의 최근 방문은 메뉴에 들어갈 때 바로 저장하고, 같은 메뉴 안의 주소 변경은 1초 뒤 한 번만 저장한다(화면은 바로 최신 목록을 읽는다).
 그 1초 안에 탭을 닫으면 메뉴 항목은 남고 마지막 주소 변경은 남지 않는다(`pagehide` 전송 없음 — 포트에 keepalive가 없다).
-**계약(Decided, [ADR-0098](../../adr/0098-adapter-preferences-people-notices-ports.md))**: 즐겨찾기·최근·마지막 Scope·언어·움직임·테마·표 열(`favorites`·`recents`·`lastScope`·`lang`·`motion`·`theme`·`columns:<preferenceKey>`)은 서버가 사용자별로 보존한다. 움직임 설정은 브라우저의 `platform:motion` 또는 계정의 `motion`에 `follow`·`on`·`reduce`로 저장한다. 계정 값이 아직 없으면 브라우저 값을 사용한다.
+**계약(Decided, [ADR-0098](../../adr/0098-adapter-preferences-people-notices-ports.md))**: 즐겨찾기·최근·마지막 Scope·언어·움직임·테마·차트 키·표 열(`favorites`·`recents`·`lastScope`·`lang`·`motion`·`theme`·`chartKeys`·`columns:<preferenceKey>`)은 서버가 사용자별로 보존한다. 움직임은 브라우저의 `platform:motion` 또는 계정의 `motion`에 `follow`·`on`·`reduce`로 저장하고, 계정 값이 없으면 브라우저 값을 쓴다.
 테마(#4639)는 브라우저의 `platform:theme` 또는 계정의 `theme`에 기본 제공 이름(`blue`·`violet`·`green`)이나 직접 만든 테마 객체(`version: 1`, `from`, `accent`·`name`·`chart`는 선택)로 저장한다. 값의 형태와 읽기 규칙은 `@ap/contracts`의 `parseThemePreference`가 정한다. 읽지 못하는 값은 기본 테마로 보이고, 사용자가 다시 고를 때까지 저장된 값을 바꾸지 않는다.
 첫 화면용 복사본 `platform:theme-last`에는 서버가 확인했거나 브라우저에서 고른 테마를 사용자 id와 함께 둔다. 저장 중인 테마는 쓰지 않고, id가 없으면 읽지 않으며, 계정으로 가져오지 않는다. 운영 빌드는 `apps/platform-web/scripts/last-theme.ts`의 스크립트로 세션 확인 전에 누구의 값이든 적용하고, 확인되면 다른 사용자의 테마를 걷어낸다.
 `revertOnFailure` 실패는 확인 값으로 되돌리고 나머지를 다시 보낸다. 없으면 두고 재시도한다. 컨트롤러는 어댑터·계정당 하나다. `useToldPreferenceFailures`로 맡은 실패와 그때의 `recents`는 빼고, 넘긴 실패는 결과별로 묶어 이름과 알린다.

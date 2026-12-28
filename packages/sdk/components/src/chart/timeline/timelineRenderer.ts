@@ -5,9 +5,10 @@ import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, 
 import type { AxisRange } from '../useRangeBrush';
 import { firstFocus, stepFocus, type FocusKey } from './timelineFocus';
 import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
+import type { GroupHeading } from './timelineFold';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
-import { bandsOf, barAt, barBox, drawStrip, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { bandsOf, barAt, barBox, drawStrip, enoughInView, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
 import { emptyTimeAt, placeNames, type Cover, type EmptyTime } from './timelineTimes';
 import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
@@ -30,11 +31,20 @@ const DOTS = { pitch: 16, step: 3, size: 2, shifts: [0, 8, 4, 12, 2, 10, 6, 14] 
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
 
+/** Two names this close, in px, do not touch: row heights are not whole numbers. */
+const SLACK = 0.01;
+/** Height of the fold button (`size-6`), centered inside taller heading rows. */
+const BUTTON_SIZE = 24;
+/** The chevrons of a table's group heading (lucide), drawn by hand as the headings are outside React. */
+const CHEVRON = { folded: 'm9 18 6-6-6-6', open: 'm6 9 6 6 6-6' };
+
 /** What the timeline reads from React; `update()` takes the same on every render. */
 export type TimelineState = {
   data: TimelineData; layout: TimelineLayout; paint: TimelinePaint;
   /** The name of a row as it fits the gutter; another function when the names are fitted anew. */
   nameOf: (row: number) => string;
+  /** The numbers of the rows that head a group, and what they say beside its name. */
+  headings: readonly number[]; headingTexts: (heading: GroupHeading) => { count: string; toggle: string }; onFold: (groupId: string) => void;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
   /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
   describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
@@ -51,10 +61,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** How far, in rows, the top of the view stands under the top of its row. */
   let topPart = 0;
   let focus: BarPlace | null = null;
+  /** The id of the row a key last put it on. Folding moves the place to the heading, and opening back to this row. */
+  let focusRowId = '';
   let said = '';
   function sayFocus() { const text = focus ? state.describe(focus) : ''; if (text !== said) { said = text; state.onFocus(text); } }
-  /** What the frame on screen was drawn from: hits and texts read this, not later values. */
-  let drawn: { layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame } | null = null;
+  /** What the frame on screen was drawn from: hits, texts, keyboard place and heading boxes read this, not later values. */
+  type DrawnHeading = { top: number; bottom: number; whole: string; short: string };
+  let drawn: {
+    layout: TimelineLayout; paint: TimelinePaint; strip: StripFrame;
+    describe: TimelineState['describe']; emptyTimes: TimelineState['emptyTimes']; emptyNames: TimelineState['emptyNames']; describeTimes: TimelineState['describeTimes'];
+    nameOf: TimelineState['nameOf']; allRows: boolean; headings: readonly DrawnHeading[]; focus: BarPlace | null;
+  } | null = null;
+  let drawnHeadings: DrawnHeading[] = [];
 
   function rowHeight() {
     if (shown.rowHeight !== 'all') return shown.rowHeight;
@@ -62,7 +80,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   const stripFrame = ({ view: time, plotWidth, height, scroll: top, ratio }: TimelineFrame): StripFrame => ({ view: time, width: plotWidth, height, scroll: top, rowHeight: rowHeight(), dpr: ratio });
 
-  // The bars as one line of pixels a row, on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
+  // The bars as pixel lines on a sheet that is stretched to the rows. An opaque sheet takes the browser less time, so only
   // the times with a mark under the bars are drawn from one that can be seen through.
   type Sheet = { canvas: HTMLCanvasElement; context: CanvasRenderingContext2D | null; image: ImageData | null };
   const newSheet = (alpha: boolean): Sheet => { const on = document.createElement('canvas'); return { canvas: on, context: on.getContext('2d', { alpha }), image: null }; };
@@ -185,7 +203,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     return { write, under };
   }
   /** The whole name is in the page for a screen reader; a shorter one is only painted. */
-  function writeName(label: HTMLDivElement, name: string, short: string) {
+  function writeName(label: HTMLElement, name: string, short: string) {
     if (short === name) { label.textContent = name; return; }
     const whole = document.createElement('span'), painted = document.createElement('span');
     whole.className = 'sr-only'; whole.textContent = name;
@@ -193,8 +211,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     label.replaceChildren(whole, painted);
   }
   let rowNumbers: { rows: TimelineLayout['rows']; byId: Map<string, number> } | null = null;
+  /** Where a row is shown: a folded one at the heading of its group. */
   function rowNumber(id: string) {
-    if (rowNumbers?.rows !== state.layout.rows) rowNumbers = { rows: state.layout.rows, byId: new Map(state.layout.rows.map((row, i) => [row.id, i])) };
+    const { rows } = state.layout;
+    if (rowNumbers?.rows !== rows) {
+      rowNumbers = { rows, byId: new Map(rows.map((row, i) => [row.id, i])) };
+      for (const at of state.headings) { const heading = rows[at]?.heading; if (heading?.folded) for (const row of heading.rows) rowNumbers.byId.set(row.id, at); }
+    }
     return rowNumbers.byId.get(id);
   }
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
@@ -212,8 +235,12 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     write();
     // After the texts: they make the browser work out the styles of the page there and then, also those of names written before them.
     drawNames(frame);
-    drawn = { layout: state.layout, paint: state.paint, strip: stripFrame(frame) };
-    return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight);
+    drawn = {
+      layout: state.layout, paint: state.paint, strip: stripFrame(frame),
+      describe: state.describe, emptyTimes: state.emptyTimes, emptyNames: state.emptyNames, describeTimes: state.describeTimes,
+      nameOf: state.nameOf, allRows: shown.rowHeight === 'all', headings: drawnHeadings, focus,
+    };
+    return last !== null && (last.layout !== drawn.layout || last.paint !== drawn.paint || last.strip.rowHeight !== drawn.strip.rowHeight || last.emptyTimes !== drawn.emptyTimes);
   }
 
   /** A line over the first row of each group, while the rows are high enough to spare it. */
@@ -226,20 +253,91 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     for (let row = Math.max(1, Math.floor(top / high)); row < rows.length && row * high < top + height; row++) if (rows[row]?.group !== rows[row - 1]?.group) ctx.fillRect(gutter, Math.round((row * high - top) * ratio) / ratio, plotWidth, thick);
   }
 
+  // The headings are kept apart from the names, each by its group: the button with the focus stays the button of its group.
+  type HeadingLabel = { label: HTMLDivElement; button: HTMLButtonElement; chevron: SVGPathElement; name: HTMLSpanElement; count: HTMLSpanElement; written: string };
+  const headingLabels = new Map<string, HeadingLabel>(), headingLayer = document.createElement('div');
+  function newHeading(groupId: string): HeadingLabel {
+    const label = document.createElement('div'), button = document.createElement('button'), name = document.createElement('span'), count = document.createElement('span');
+    label.className = 'absolute left-0 flex items-center gap-1 px-2 font-medium text-text-primary'; label.style.width = `${NAME_GUTTER}px`;
+    button.type = 'button'; button.className = 'pointer-events-auto -ml-1 inline-flex size-6 max-h-full shrink-0 items-center justify-center rounded-xs hover:bg-surface-row-hover';
+    button.addEventListener('click', () => { state.onFold(groupId); });
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), chevron = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    for (const [key, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true', class: 'size-3.5' })) icon.setAttribute(key, value);
+    icon.append(chevron); button.append(icon);
+    name.className = 'min-w-0 truncate'; count.className = 'shrink-0 font-normal text-text-secondary tabular';
+    label.append(button, name, count);
+    return { label, button, chevron, name, count, written: '' };
+  }
+  function dropHeadings(keep: (groupId: string) => boolean) {
+    for (const [groupId, { label }] of headingLabels) {
+      if (keep(groupId)) continue;
+      if (label.contains(document.activeElement)) root.focus({ preventScroll: true });
+      label.remove(); headingLabels.delete(groupId);
+    }
+  }
+  let headingPlaces: { headings: readonly number[]; high: number; places: { row: number; top: number }[] } | null = null;
+  /** Of headings too close for their names the first is kept. The last one moves up as far as its name takes, or nothing could open it. */
+  function placeHeadings(high: number, size: number) {
+    const { headings, layout: { rows } } = state;
+    if (headingPlaces?.headings === headings && headingPlaces.high === high) return headingPlaces.places;
+    const places: { row: number; top: number }[] = [], lowest = Math.max(0, rows.length * high - size); let free = 0;
+    for (const row of headings) { const top = Math.min(row * high, lowest); if (top >= free - SLACK) { places.push({ row, top }); free = top + size; } }
+    headingPlaces = { headings, high, places }; return places;
+  }
+  function drawHeadings(places: readonly { row: number; top: number }[], size: number) {
+    if (!places.length && !headingLabels.size) { drawnHeadings = []; return; }
+    const found = places.flatMap(({ row, top }) => {
+      const heading = state.layout.rows[row]?.heading;
+      return heading ? [{ row, top, heading, whole: state.layout.rows[row]?.label ?? '', short: state.nameOf(row) }] : [];
+    });
+    drawnHeadings = found.map(({ top, whole, short }) => ({ top, bottom: top + size, whole, short }));
+    const inSight = new Set(found.map(({ heading }) => heading.groupId));
+    dropHeadings(groupId => inSight.has(groupId));
+    if (!headingLayer.isConnected) spacer.prepend(headingLayer);
+    let next: HTMLElement | null = null;
+    // From the last to the first, so that Tab goes down the rows and a label already in its place is not moved.
+    for (const { top, heading, whole, short } of found.reverse()) {
+      let own = headingLabels.get(heading.groupId); if (!own) headingLabels.set(heading.groupId, own = newHeading(heading.groupId));
+      const { label, button, chevron, name, count } = own, texts = state.headingTexts(heading), mark = JSON.stringify([top, size, heading.folded, whole, short, texts]);
+      if (own.written !== mark) {
+        own.written = mark; writeName(name, whole, short); count.textContent = texts.count; button.setAttribute('aria-label', texts.toggle); button.setAttribute('aria-expanded', String(!heading.folded));
+        chevron.setAttribute('d', heading.folded ? CHEVRON.folded : CHEVRON.open); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${top}px`;
+      }
+      if (label.parentNode !== headingLayer || label.nextSibling !== next) { const focused = button === document.activeElement; headingLayer.insertBefore(label, next); if (focused) button.focus({ preventScroll: true }); }
+      next = label;
+    }
+  }
+
   // Names of the rows in sight, moved only when other rows come into it.
   const labels: HTMLDivElement[] = [], written: string[] = []; let named = '';
   let namedBy: TimelineState['nameOf'] | null = null;
+  /** Index range `[start, end)` of headings whose button box crosses `[top, top + height)`. */
+  function visibleHeadingRange(places: readonly { row: number; top: number }[], size: number, top: number, height: number): [number, number] {
+    const inset = Math.max(0, (size - BUTTON_SIZE) / 2);
+    let low = 0, high = places.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(places, mid).top + size - inset <= top) low = mid + 1; else high = mid; }
+    const start = low;
+    high = places.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(places, mid).top + inset < top + height) low = mid + 1; else high = mid; }
+    return [start, low];
+  }
   function drawNames({ scroll: top, height }: TimelineFrame) {
     const high = rowHeight(), every = Math.max(1, Math.ceil(NAME_PITCH / high)), size = Math.max(high, NAME_PITCH), from = Math.floor(top / high / every) * every;
     // A name on rows lower than itself starts at its row; the last ones have no room under them.
     const { length } = state.layout.rows, to = Math.min(length, Math.ceil((top + height) / high), size > high ? Math.floor(length - size / high) + 1 : length);
-    const key = `${high}|${from}|${to}`; if (key === named && namedBy === state.nameOf) return;
+    const grouped = state.headings.length > 0;
+    const allPlaces = grouped ? placeHeadings(high, size) : [];
+    const [hStart, hEnd] = grouped ? visibleHeadingRange(allPlaces, size, top, height) : [0, 0];
+    const key = `${high}|${from}|${to}${grouped ? `|${hStart}|${hEnd}` : ''}`; if (key === named && namedBy === state.nameOf) return;
     named = key; namedBy = state.nameOf;
+    drawHeadings(grouped ? allPlaces.slice(hStart, hEnd) : [], size);
+    const nearHeadings = grouped ? allPlaces.slice(Math.max(0, hStart - 1), Math.min(allPlaces.length, hEnd + 1)) : [];
     const count = Math.max(0, Math.ceil((to - from) / every));
     while (labels.length < count) { const label = document.createElement('div'); label.className = 'absolute left-0 truncate px-2 text-text-secondary'; label.style.width = `${NAME_GUTTER}px`; spacer.append(label); labels.push(label); written.push(''); }
     // A row keeps its label while it is in sight, so a scroll writes only the rows that came in.
     const used = new Set<number>();
     for (let row = from; row < to; row += every) {
+      if (grouped && (state.layout.rows[row]?.heading || nearHeadings.some(place => row * high + size > place.top + SLACK && place.top + size > row * high + SLACK))) continue;
       const at = row / every % labels.length, label = itemAt(labels, at), short = state.nameOf(row), name = state.layout.rows[row]?.label ?? '', mark = `${row}|${high}|${short}|${name}`; used.add(at);
       label.hidden = false; if (written[at] === mark) continue;
       written[at] = mark; writeName(label, name, short); label.style.height = label.style.lineHeight = `${size}px`; label.style.top = `${row * high}px`;
@@ -257,7 +355,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const { overlays, layout } = state; if (!overlays.length) return;
     if (marks?.overlays !== overlays || marks.layout !== layout) {
       const bars = findBars(layout, overlays.flatMap(overlay => overlay.kind === 'segments' ? overlay.segmentIds : []));
-      marks = { overlays, layout, resolved: resolveOverlays(overlays, layout.rows, id => bars.get(id)) };
+      // One that names a folded row marks the heading.
+      const shownOn = !state.headings.length ? overlays : overlays.map(overlay => overlay.kind === 'segments' || overlay.laneId === undefined ? overlay : { ...overlay, laneId: layout.rows[rowNumber(overlay.laneId) ?? -1]?.id ?? overlay.laneId });
+      marks = { overlays, layout, resolved: resolveOverlays(shownOn, layout.rows, id => bars.get(id)) };
     }
     drawOverlays(ctx, marks.resolved, { ...frame, row: { height: rowHeight(), inset: 0 }, boxes: bar => boxesOf(bar, frame), resolve: host.color, font: host.font() });
   }
@@ -277,11 +377,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
 
   function placeAt(x: number, y: number) { return drawn && x >= NAME_GUTTER ? barAt(drawn.layout, drawn.paint, drawn.strip, x - NAME_GUTTER, y) : null; }
   function hoverAt(x: number, y: number): TimelineHover {
-    const place = placeAt(x, y); if (place) return { text: state.describe(place), ofFrame: false };
+    const place = placeAt(x, y); if (place && drawn) return { text: drawn.describe(place), ofFrame: 'recheck' };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
-    const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = state.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
-    const empty = emptyTimeAt(state.emptyTimes, time, row?.id);
-    return { text: empty ? `${state.emptyNames[empty.kind]} · ${state.describeTimes(empty.from, empty.to)}` : null, ofFrame: true };
+    const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = drawn.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
+    const empty = emptyTimeAt(drawn.emptyTimes, time, row?.id);
+    return { text: empty ? `${drawn.emptyNames[empty.kind]} · ${drawn.describeTimes(empty.from, empty.to)}` : null, ofFrame: empty ? 'recheck' : false };
   }
 
   /** Puts a row, and a part of it, at the top. */
@@ -314,12 +414,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   function apply(next: Partial<TimelineViewState>) {
     if (next.rowHeight !== undefined) setRowHeight(next.rowHeight === 'all' ? 'all' : Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, next.rowHeight)), 0);
-    if (next.topRowId !== undefined) { const row = next.topRowId === null ? 0 : rowNumber(next.topRowId); if (row !== undefined) scrollTo(row, 0); shown = { ...shown, topRowId: next.topRowId }; }
+    if (next.topRowId !== undefined) { const row = next.topRowId === null ? 0 : rowNumber(next.topRowId); if (row !== undefined) { topPart = 0; scrollTo(row, 0); } shown = { ...shown, topRowId: next.topRowId }; }
     if (next.time === null) host.showAll(); else if (next.time) host.setView([next.time[0], next.time[1]]);
   }
+  /** Moves the time only for a bar with too little in view. */
   function revealPlace({ chunk, bar, row }: BarPlace) {
-    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view(), seen = start < to && end > from;
-    host.reveal(row * rowHeight(), rowHeight(), seen ? (from + to) / 2 : (start + end) / 2);
+    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
+    host.reveal(row * rowHeight(), rowHeight(), enoughInView(start, end, host.view()) ? null : (start + end) / 2);
   }
   function revealBar(id: string) {
     const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();
@@ -341,22 +442,45 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
-    press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
+    press: (x, y) => { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
   host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
   const start = shown.topRowId === null ? undefined : rowNumber(shown.topRowId); if (start !== undefined) scrollTo(start, 0);
   const detach = view.attach({ apply: (next, by) => { move(by, () => { apply(next); }); }, revealBar: (id, by) => move(by, () => revealBar(id)) });
 
-  /** The row to put at the top of other rows: the one that was there, else the next of the old ones that is still there. */
-  function sameTop(old: TimelineLayout['rows']): number | undefined {
-    if (shown.topRowId === null) return undefined;
-    const own = rowNumber(shown.topRowId); if (own !== undefined) return own;
-    for (let i = old.findIndex(row => row.id === shown.topRowId); i >= 0 && i < old.length; i++) { const row = rowNumber(itemAt(old, i).id); if (row !== undefined) { topPart = 0; return row; } }
+  /** Reads the row and its fractional offset from the real `scrollTop` under the old layout before resizing. */
+  function readTop(oldRows: TimelineLayout['rows'], oldHeight: number): { id: string | null; part: number } {
+    if (scroll.scrollTop === 0 && shown.topRowId === null) return { id: null, part: 0 };
+    if (scroll.isConnected && oldRows.length) {
+      const top = scroll.scrollTop / oldHeight, index = Math.floor(top), row = oldRows[index];
+      if (row) return { id: row.id, part: top - index };
+    }
+    return { id: shown.topRowId, part: topPart };
+  }
+  /** The row to put at the top of other rows: the one that was there or the heading it is folded into, else the next of the old ones that is still there. */
+  function sameTop(old: TimelineLayout['rows'], topId: string | null, part: number): number | undefined {
+    if (topId === null) { topPart = 0; return undefined; }
+    const own = rowNumber(topId); if (own !== undefined) { topPart = state.layout.rows[own]?.id === topId ? part : 0; return own; }
+    for (let i = old.findIndex(row => row.id === topId); i >= 0 && i < old.length; i++) {
+      // Of a heading that is gone with the groups, its rows are next.
+      for (const { id } of [itemAt(old, i), ...old[i]?.heading?.rows ?? []]) { const row = rowNumber(id); if (row !== undefined) { topPart = 0; return row; } }
+    }
+    topPart = 0;
     return undefined;
+  }
+  /** The keyboard's place on other rows: on the row it was put on or the heading of that, else on a row of the group whose heading it was on. */
+  function sameFocus(last: BarPlace, old: TimelineLayout['rows']): BarPlace | null {
+    const same = placesOf(state.layout, last.chunk.barId(last.bar)); if (!same?.rows.length) return null;
+    const row = [focusRowId, ...itemAt(old, last.row).heading?.rows.map(({ id }) => id) ?? []].map(rowNumber).find(at => at !== undefined && same.rows.includes(at)) ?? itemAt(same.rows, 0);
+    const { id, heading } = itemAt(state.layout.rows, row); if (!heading) focusRowId = id;
+    return { ...same, row };
   }
   function update(next: TimelineState) {
     const last = state;
+    const prevTop = next.data.revision === last.data.revision && next.layout !== last.layout && next.layout.rows !== last.layout.rows
+      ? readTop(last.layout.rows, rowHeight())
+      : null;
     // It would give the range of the old query to the new one.
     if (next.data.revision !== last.data.revision) host.letDragGo();
     state = next;
@@ -368,12 +492,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       view.keep(read());
     } else {
       if (next.layout !== last.layout) {
-        if (focus) {
-          const same = placesOf(next.layout, focus.chunk.barId(focus.bar)), row = rowNumber(itemAt(last.layout.rows, focus.row).id);
-          focus = same?.rows.length ? { ...same, row: row !== undefined && same.rows.includes(row) ? row : itemAt(same.rows, 0) } : null;
-        }
+        if (focus) focus = sameFocus(focus, last.layout.rows);
         host.resize();
-        if (next.layout.rows !== last.layout.rows) scrollTo(sameTop(last.layout.rows) ?? 0, topPart);
+        if (prevTop) scrollTo(sameTop(last.layout.rows, prevTop.id, prevTop.part) ?? 0, topPart);
         host.schedule();
       }
       if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan) host.setView([...host.view()]);
@@ -408,20 +529,53 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     leave: () => { view.keep(read()); },
     /** The keyboard's place after a key, brought into sight. */
     moveFocus(key: FocusKey) {
-      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), host.view());
-      if (focus) { revealPlace(focus); host.schedule(false); }
+      const prev = focus;
+      focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(scroll.scrollTop / rowHeight()), { view: host.view() });
+      if (focus) {
+        if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) focusRowId = itemAt(state.layout.rows, focus.row).id;
+        revealPlace(focus); host.schedule(false);
+      }
+      if (drawn?.layout === state.layout) drawn.focus = focus;
       sayFocus();
     },
     focus: () => focus,
-    clearFocus() { if (focus) { focus = null; host.schedule(false); sayFocus(); } },
+    clearFocus() { if (focus) { focus = null; if (drawn?.layout === state.layout) drawn.focus = null; host.schedule(false); sayFocus(); } },
     /** The bar under a place of the page, and the place of the page a bar is at. */
     barAtPoint(clientX: number, clientY: number) { const box = canvas.getBoundingClientRect(); return placeAt(clientX - box.left, clientY - box.top); },
     pointOf(place: BarPlace) {
-      const box = canvas.getBoundingClientRect(), bar = drawn && barBox(drawn.layout, drawn.strip, place);
-      return bar ? { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) } : null;
+      const frame = drawn; if (!frame) return null;
+      const id = place.chunk.barId(place.bar);
+      let places: readonly BarPlace[];
+      if (place === focus && frame.focus && frame.focus.chunk.barId(frame.focus.bar) === id) places = [frame.focus];
+      else if (frame.layout === state.layout) places = [place];
+      else {
+        const same = placesOf(frame.layout, id), asked = state.layout.rows[place.row], askedId = asked?.id;
+        const rank = (r: number) => frame.layout.rows[r]?.id === askedId ? 0 : asked?.heading?.rows.some(item => item.id === frame.layout.rows[r]?.id) ? 1 : askedId !== undefined && frame.layout.rows[r]?.heading?.rows.some(item => item.id === askedId) ? 2 : 3;
+        places = same ? [...same.rows].sort((a, b) => rank(a) - rank(b)).map(row => ({ chunk: same.chunk, bar: same.bar, row })) : [];
+      }
+      for (const on of places) {
+        const bar = barBox(frame.layout, frame.strip, on);
+        if (!bar) continue;
+        const left = Math.max(0, bar.x), right = Math.min(frame.strip.width, bar.x + bar.width);
+        const top = Math.max(0, bar.y), bottom = Math.min(frame.strip.height, bar.y + bar.height);
+        if (left >= right || top >= bottom) continue;
+        const box = canvas.getBoundingClientRect();
+        const x = right - left > 4 ? left + 4 : (left + right) / 2;
+        return { x: box.left + NAME_GUTTER + x, y: box.top + (top + bottom) / 2 };
+      }
+      return null;
     },
-    rowAt: (clientY: number) => Math.floor((clientY - canvas.getBoundingClientRect().top + scroll.scrollTop) / rowHeight()),
+    nameAt(clientY: number) {
+      if (!drawn) return null;
+      const y = clientY - canvas.getBoundingClientRect().top + scroll.scrollTop;
+      let low = 0, high = drawn.headings.length;
+      while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
+      const heading = drawn.headings[low];
+      if (heading && y >= heading.top && y < heading.bottom) return { name: heading.whole, drawn: drawn.allRows ? undefined : heading.short };
+      const row = Math.floor(y / drawn.strip.rowHeight), whole = drawn.layout.rows[row]?.label;
+      return whole === undefined ? null : { name: whole, drawn: drawn.allRows ? undefined : drawn.nameOf(row) };
+    },
     clearHover: host.clearHover, dragging: host.dragging, dropDrag: host.dropDrag,
-    destroy() { focus = null; sayFocus(); host.destroy(); detach(); for (const label of labels) label.remove(); },
+    destroy() { focus = null; drawnHeadings = []; sayFocus(); host.destroy(); detach(); dropHeadings(() => false); headingLayer.remove(); for (const label of labels) label.remove(); },
   };
 }

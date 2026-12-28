@@ -1,0 +1,65 @@
+import { StrictMode, type ComponentProps } from 'react';
+import { act, cleanup, render } from '@testing-library/react';
+import { programmaticFocus } from '@ap/components';
+import type { useMainTab } from '@ap/kernel/host';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useSideFocus } from '../useSideFocus';
+
+type MainTab = ReturnType<typeof useMainTab>;
+type Reader = Parameters<MainTab['sideFocus']['attach']>[0];
+const FOLLOWS = { tab: 't', pane: 'x~1', follows: true }, OPENED = { ...FOLLOWS, follows: false };
+let request: typeof FOLLOWS | null;
+const readers = new Set<Reader>();
+const end = vi.fn();
+const sideFocus = { get: () => request, end, attach: (reader: Reader) => { readers.add(reader); return () => { readers.delete(reader); }; } };
+function Host({ drawn = 't', drawnRequest = null }: { drawn?: string | null; drawnRequest?: typeof request }) {
+  useSideFocus({ mainTab: { sideFocus, focusRequest: drawnRequest } as unknown as MainTab, drawn, working: 'x~2' });
+  return null;
+}
+const mount = (props: ComponentProps<typeof Host> = {}) => render(<Host {...props} />, { wrapper: StrictMode });
+const read = (tab = 't') => [...readers].map(reader => reader.focusedPane(tab));
+const at = (selector: string) => document.querySelector<HTMLElement>(selector)!;
+
+let page: HTMLElement;
+beforeEach(() => {
+  end.mockClear();
+  request = null;
+  page = document.createElement('div');
+  page.innerHTML = '<a href="#here">link</a><main id="platform-main" tabindex="-1"><input></main><section data-side-screen="x~2" tabindex="-1"><input></section><section data-side-screen="y"><input></section>';
+  document.body.append(page);
+});
+afterEach(() => { cleanup(); page.remove(); });
+
+it('is the one reader of the page in StrictMode, and none once the shell is gone', () => {
+  const { unmount } = mount();
+  expect(readers.size).toBe(1);
+  unmount();
+  expect(readers.size).toBe(0);
+  act(() => { document.dispatchEvent(new Event('pointerdown')); });
+  expect(end).not.toHaveBeenCalled();
+});
+
+it.each<[string, string | null, string | null]>([
+  ['a side screen', '[data-side-screen="y"] input', 'y'], ['the first screen', '#platform-main input', ''], ['a link of the shell', 'a', null], ['nothing: the last worked pane', null, 'x~2'],
+])('tells the pane that has the focus: %s', (_name, focused, pane) => {
+  mount();
+  if (focused !== null) at(focused).focus();
+  expect(read()).toEqual([pane]);
+});
+
+it.each(['other', null])('tells no pane for a tab whose screens are not on the page (%s)', drawn => {
+  mount({ drawn });
+  at('[data-side-screen="y"] input').focus();
+  expect(read()).toEqual([null]);
+});
+
+it.each<[string, typeof request, typeof request, boolean, boolean]>([
+  ['one that follows, before its screens are drawn', FOLLOWS, null, false, true], ['the same once drawn', FOLLOWS, FOLLOWS, false, false],
+  ['an opening', OPENED, null, false, false], ['one that follows, by a move of the dock itself', FOLLOWS, null, true, false],
+])('a focus move ends %s only where it is the person’s', (_name, asked, drawnRequest, marked, ends) => {
+  mount({ drawnRequest });
+  request = asked;
+  const move = () => { at('a').focus(); };
+  if (marked) programmaticFocus(move); else move();
+  expect(end.mock.calls).toEqual(ends ? [[asked]] : []);
+});

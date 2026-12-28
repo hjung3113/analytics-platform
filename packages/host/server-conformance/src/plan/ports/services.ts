@@ -47,7 +47,8 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       const bad = snapshotProblem(first, 'patchPreferences');
       if (bad) return bad;
       const theme = { version: 1, from: 'violet', chart: { set: 'sample' } };
-      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce', theme } });
+      const chartKeys = { v: 1, set: 'letters', own: { 'view.back': 'Shift+KeyB', 'future.action': 'Alt+KeyQ', 'future.off': null } };
+      const merged = await adapter.patchPreferences({ remove: [b], set: { lang: 'ko', motion: 'reduce', theme, chartKeys } });
       const mergedBad = snapshotProblem(merged, 'patchPreferences (merge)');
       if (mergedBad) return mergedBad;
       const read = await adapter.readPreferences();
@@ -59,6 +60,7 @@ export function planServiceChecks(harness: ServerConformanceHarness): Conformanc
       if (values['lang'] !== 'ko') return 'set did not store the language preference';
       if (values['motion'] !== 'reduce') return 'readPreferences did not return the motion choice written by patchPreferences';
       if (!sameJson(values['theme'], theme)) return 'readPreferences did not return the theme written by patchPreferences, unread parts included';
+      if (!sameJson(values['chartKeys'], chartKeys)) return 'readPreferences did not return the chartKeys written by patchPreferences, unknown action ids included';
       const stored = await adapter.patchPreferences({ set: { [b]: null } });
       if (stored.outcome !== 'ok' || stored.data?.values[b] !== null) return 'null must be stored as null, not treated as remove';
       return null;

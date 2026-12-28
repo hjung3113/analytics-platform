@@ -93,7 +93,7 @@ function applyChange(current: readonly SideSlot[], change: SideChange): SideSlot
   if (change.over !== null) {
     const over = change.over;
     const at = current.findIndex(slot => slot.id === over);
-    if (at !== -1) return current.map((slot, i) => (i === at ? { id: over, side: change.side } : slot));
+    if (at !== -1) return current.map((slot, i) => (i === at ? { id: slot.side.menu === change.side.menu ? over : change.fallbackId, side: change.side } : slot));
   }
   const used = new Set(current.map(slot => slot.id));
   const id = change.fallbackId !== '' && !used.has(change.fallbackId) ? change.fallbackId : firstUnusedId(used);
