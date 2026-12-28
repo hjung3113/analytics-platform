@@ -5,7 +5,7 @@ import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, 
 import { densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, laneTickLabel, niceTicks, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, utcTick, type LaneModel } from './laneTimelineGeometry';
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import type { AxisRange } from './useRangeBrush';
-import { canvasFont, createTimelineHost, inPlot, timelineX, type TimelineBrush, type TimelineElements, type TimelineFrame, type TimelineHover } from './timeline/timelineHost';
+import { canvasFont, createTimelineHost, inPlot, plotHeight, timelineX, type TimelineBrush, type TimelineElements, type TimelineFrame, type TimelineHover } from './timeline/timelineHost';
 import { FLAG_NEUTRAL, laneMarkCorners, laneRowInset, laneWindow } from './laneTimelineModel';
 import { CHART_MARKS, DENSITY_STRIP_TOKEN, paintDensityStrip, strokeTimelineRect, timelineRowInset } from './chartMarks';
 import {
@@ -263,10 +263,13 @@ export function createLaneRenderer(input: RendererInput) {
   function reveal(index: number) {
     if (!Number.isInteger(index)) return;
     const item = model.flat[index]; if (!item) return;
-    host.reveal(item.laneIndex * ROW_HEIGHT, ROW_HEIGHT, item.segment.start + (item.segment.end - item.segment.start) / 2);
+    write(input.scroll, item.laneIndex * ROW_HEIGHT, plotHeight(props.height));
+    const [from, to] = host.view(), half = (to - from) / 2;
+    const middle = item.segment.start + (item.segment.end - item.segment.start) / 2;
+    host.setView([middle - half, middle + half]);
   }
   const host = createTimelineHost(input, {
-    gutter: GUTTER,
+    gutter: GUTTER, look: () => look(input.scroll),
     domain: () => model.domain, contentHeight: () => model.lanes.length * ROW_HEIGHT, boxHeight: () => props.height,
     ticks: (view, width) => niceTicks(view, width, props.tickSpacing).map((time, index) => ({ time, text: props.formatTick?.(time) ?? laneTickLabel(time, index === 0) })),
     restyle: () => { styleCache = null; },
@@ -304,4 +307,12 @@ export function createLaneRenderer(input: RendererInput) {
     revealById: (id: string) => { const item = model.byId.get(id); if (item) reveal(item.index); },
     dropDrag: host.dropDrag, destroy: host.destroy,
   };
+}
+
+/** Fixed-height lanes use the native scroll place for frames and gutter names. */
+export function look(scroll: HTMLElement | null) { return scroll?.scrollTop ?? 0; }
+
+function write(scroll: HTMLElement, top: number, height: number) {
+  const offset = look(scroll), next = top < offset ? top : Math.max(offset, top + ROW_HEIGHT - height);
+  if (next !== offset) scroll.scrollTop = next;
 }

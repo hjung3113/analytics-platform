@@ -48,6 +48,16 @@ it('leaves a plain wheel to the page and zooms with Ctrl', () => {
   expect(wheel({ deltaY: -400, ctrlKey: true }).defaultPrevented).toBe(true); expect(host.view()[1] - host.view()[0]).toBeLessThan(1000);
 });
 
+it('C44 closes a LaneTimeline tooltip on a wheel zoom at the full range', () => {
+  const onHover = vi.fn();
+  const { host, point, wheel } = timeline(null, { onHover, hoverAt: () => ({ text: 'Bar', ofFrame: false }) }); flush();
+  point('pointermove', 300);
+  expect(onHover).toHaveBeenLastCalledWith('Bar');
+  wheel({ ctrlKey: true, deltaY: 400 }); flush();
+  expect(host.view()).toEqual([0, 1000]);
+  expect(onHover).toHaveBeenLastCalledWith(null);
+});
+
 it('takes no press or zoom between other data and its first frame', () => {
   const { host, pressed, point, wheel, setDomain } = timeline(); flush();
   setDomain([5000, 9000]); host.restart();

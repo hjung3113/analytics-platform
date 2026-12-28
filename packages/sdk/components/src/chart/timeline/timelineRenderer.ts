@@ -59,9 +59,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   let shown: TimelineViewState = view.revision === null || view.revision === first.data.revision ? view.get() : view.initial;
   view.revision = first.data.revision;
   /** How far, in rows, the top of the view stands under the top of its row. */
-  let topPart = 0;
-  let kept: { id: string; place: 'unopened' | 'shown' | 'scrolled-away' } | null = null;
-  let boxOpen = false;
+  let { part: topPart, wanted } = view.place;
   let focus: BarPlace | null = null;
   /** The row chosen by a key. Its children remain candidates if the key chose a heading and that heading opens. */
   let keyedRow: TimelineLayout['rows'][number] | undefined;
@@ -208,7 +206,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   const rowNumbers = new WeakMap<TimelineLayout['rows'], Map<string, number>>();
   /** Where a row is shown: a folded one at the heading of its group. */
-  function rowNumber(id: string, { rows } = state.layout) {
+  function rowIndex(rows: TimelineLayout['rows']) {
     let byId = rowNumbers.get(rows);
     if (!byId) {
       byId = new Map();
@@ -218,8 +216,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       }
       rowNumbers.set(rows, byId);
     }
-    return byId.get(id);
+    return byId;
   }
+  const rowNumber = (id: string, { rows } = state.layout) => rowIndex(rows).get(id);
   function drawRows(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const last = drawn;
     const strip = past = drawStrip(state.layout, state.paint, stripFrame(frame), fine?.frame.dpr === frame.ratio ? fine : past), { width } = strip; fine = undefined;
@@ -393,69 +392,68 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const row = shown.topRowId === null ? undefined : rowNumber(shown.topRowId);
     return ((row ?? 0) + topPart) * rowHeight();
   }
-  function keptRange(high: number, height: number) {
-    const row = kept ? rowNumber(kept.id) : undefined;
-    if (row === undefined) return null;
-    const top = row * high, bottomAligned = (row + 1) * high - height;
-    return { top, low: Math.min(top, bottomAligned), high: Math.max(top, bottomAligned) };
+  /** A folded alias is a place for the top row, but it ends a request for a child. */
+  function wantedRow() {
+    const row = wanted === null ? undefined : rowNumber(wanted);
+    return row !== undefined && state.layout.rows[row]?.id === wanted ? row : undefined;
   }
-  function outsideKeep(offset: number, height = plotHeight(state.height)) {
-    const range = keptRange(rowHeight(), height);
-    return range && (offset < range.low - 1 || offset > range.high + 1);
+  function fitRow(offset: number, row: number, high: number, height: number, slack: number, alignTall = false) {
+    const top = row * high, aligned = (row + 1) * high - height;
+    const nearest = Math.min(Math.max(top, aligned), Math.max(Math.min(top, aligned), offset));
+    if (Math.abs(offset - nearest) <= slack) return offset;
+    return alignTall && high > height ? top : nearest;
   }
-  function forgetMissingRow() {
-    if (kept && state.layout.rows[rowNumber(kept.id) ?? -1]?.id !== kept.id) kept = null;
-  }
-  /** Resolve the place against the current rows and box, with one clamp for a kept row. */
-  function revealOffset(offset: number, alignTall = false) {
-    const range = keptRange(rowHeight(), plotHeight(state.height));
-    return !range ? offset : alignTall && range.top === range.low ? range.top : Math.min(range.high, Math.max(range.low, offset));
-  }
-  function writePlace(offset = placeOffset()) { scroll.scrollTop = Math.max(0, offset); }
-  function boxClosed() { if (kept?.place === 'scrolled-away') kept = null; boxOpen = false; }
-  /** Restore the place before a frame, gesture or read can see the browser's old offset. */
-  function prepareBox() {
-    if (!boxVisible()) { boxClosed(); return false; }
-    if (!boxOpen) {
-      boxOpen = true;
-      writePlace(revealOffset(placeOffset(), kept?.place === 'unopened'));
-      if (kept) kept.place = 'shown';
-      host.schedule();
+  /** Read the current picture once. A request survives only while its row is in sight. */
+  function look(restore = true) {
+    if (!host.openBox(restore)) return null;
+    const offset = scroll.scrollTop, high = rowHeight(), top = offset / high, index = Math.floor(top);
+    const id = state.layout.rows[index]?.id;
+    // A top-of-list request stays at the start until a frame draws a specific row there.
+    if (id !== undefined && (offset !== 0 || shown.topRowId !== null)) setTop(id, top - index);
+    if (wanted !== null) {
+      const row = wantedRow();
+      if (row === undefined || fitRow(offset, row, high, plotHeight(state.height), 1) !== offset) wanted = null;
     }
-    return true;
+    return offset;
+  }
+  /** Put back the top row, then make the least move needed for the request. */
+  function write(offset = placeOffset(), fit: 'top' | 'request' | 'height' = 'request') {
+    const row = fit === 'top' ? undefined : wantedRow();
+    if (row !== undefined) offset = fitRow(offset, row, rowHeight(), plotHeight(state.height), fit === 'request' ? 1 : 0, fit === 'request');
+    scroll.scrollTop = Math.max(0, offset);
   }
   /** Another row height; the row at `y` of the plot stays where it is. */
   function setRowHeight(next: number | 'all', y: number) {
+    host.closeTooltip();
     if (next === shown.rowHeight) return;
-    const readable = prepareBox();
-    const at = readable ? (scroll.scrollTop + y) / rowHeight() : 0;
-    if (kept?.place !== 'unopened') kept = null;
+    const offset = look(), at = ((offset ?? 0) + y) / rowHeight();
+    if (offset !== null) wanted = null;
     shown = { ...shown, rowHeight: next };
     host.resize();
-    if (readable) {
-      writePlace(at * rowHeight() - y);
-      noteTop(scroll.scrollTop);
-    }
+    if (offset !== null) { write(at * rowHeight() - y, 'top'); look(); }
     host.schedule();
   }
   function resizeRows(asked: number, y: number) {
     const now = rowHeight(), next = Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, asked));
     // «All rows» may stand lower than a hand can go: from there a step can only make them higher.
     if (asked < now ? next < now : next > now) setRowHeight(next, y);
+    else host.closeTooltip();
   }
   function holdRows() {
-    const { rowHeight: height } = shown;
-    const { id, part } = prepareBox() ? topAt(scroll.scrollTop) : { id: shown.topRowId, part: topPart };
+    look();
+    const { rowHeight: height, topRowId: id } = shown, part = topPart;
     return () => {
       setRowHeight(height, 0);
-      const readable = prepareBox();
+      const offset = look();
       setTop(id, part);
-      if (readable) writePlace();
+      if (offset !== null) write(undefined, 'top');
     };
   }
   /** What stands now, also before the next frame has drawn it. */
   function read(): TimelineViewState {
-    return { ...shown, time: host.view(), topRowId: prepareBox() ? topAt(scroll.scrollTop).id : shown.topRowId };
+    const offset = look();
+    const topRowId = shown.topRowId ?? (offset === null ? null : state.layout.rows[0]?.id ?? null);
+    return { ...shown, time: host.view(), topRowId };
   }
   /** One whole move of the view that no gesture makes: a button or a call. */
   function move<T>(by: MovedBy, run: () => T): T {
@@ -465,9 +463,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   function apply(next: Partial<TimelineViewState>) {
     if (next.rowHeight !== undefined) setRowHeight(next.rowHeight === 'all' ? 'all' : Math.min(MOST_ROW, Math.max(LEAST_HAND_ROW, next.rowHeight)), 0);
     if (next.topRowId !== undefined) {
-      const readable = prepareBox();
-      kept = null; setTop(next.topRowId, 0);
-      if (readable && (next.topRowId === null || rowNumber(next.topRowId) !== undefined)) writePlace();
+      const offset = look();
+      host.closeTooltip(); wanted = null; setTop(next.topRowId, 0);
+      if (offset !== null && (next.topRowId === null || rowNumber(next.topRowId) !== undefined)) write(undefined, 'top');
       host.schedule();
     }
     if (next.time === null) host.showAll(); else if (next.time) host.setView(next.time);
@@ -475,35 +473,18 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   /** Moves the time only for a bar with too little in view. */
   function revealPlace({ chunk, bar, row }: BarPlace) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view();
-    const readable = prepareBox();
-    kept = { id: itemAt(state.layout.rows, row).id, place: readable ? 'shown' : 'unopened' };
-    if (readable) {
-      writePlace(revealOffset(scroll.scrollTop, true));
-      noteTop(scroll.scrollTop);
-    }
+    const offset = look();
+    wanted = itemAt(state.layout.rows, row).id;
+    if (offset !== null) write(offset);
     const middle = (start + end) / 2, half = (to - from) / 2;
-    host.setView(enoughInView(start, end, [from, to]) ? undefined : [middle - half, middle + half]);
+    host.setView(enoughInView(start, end, [from, to]) ? [from, to] : [middle - half, middle + half]);
   }
   function revealBar(id: string) {
-    const bar = placesOf(state.layout, id), top = (prepareBox() ? scroll.scrollTop : placeOffset()) / rowHeight();
+    const bar = placesOf(state.layout, id), top = (look() ?? placeOffset()) / rowHeight();
     const row = bar?.rows.reduce<number | undefined>((best, next) => best === undefined || Math.abs(next - top) < Math.abs(best - top) ? next : best, undefined);
     if (!bar || row === undefined) return false;
     revealPlace({ ...bar, row }); return true;
   }
-  function onFrame() {
-    if (!drawn) return;
-    const { layout, frame } = drawn.strip;
-    // Rows can move the target without scrolling the top row. Only a changed offset can displace a drawn request.
-    if (kept) {
-      const expected = Math.min(placeOffset(), Math.max(0, layout.rows.length * frame.rowHeight - frame.height));
-      if (!outsideKeep(frame.scroll)) kept.place = 'shown';
-      else if (Math.abs(frame.scroll - expected) > 1) kept.place = 'scrolled-away';
-    }
-    const { id, part } = topAt(frame.scroll, layout.rows, frame.rowHeight);
-    setTop(id, part, frame.view);
-    view.report(shown);
-  }
-
   const host = createTimelineHost(elements, {
     gutter: NAME_GUTTER, ground: GROUND, gestureOf: (event, part) => { const asked = state.gestureOf?.(event, part); return asked === undefined ? analysisGesture(event, part) : asked; }, leastSpan: () => state.leastSpan,
     analysis: { onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows, onMoving: phase => { view.moving(phase, 'person', read()); } }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
@@ -511,22 +492,26 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
-    prepareFrame: prepareBox, onFrame, onHover: text => { state.onHover(text); },
+    look, box: { visible: boxVisible, restore: () => { write(); } },
+    onFrame: () => {
+      if (!drawn) return;
+      const { layout, frame } = drawn.strip;
+      shown = { ...shown, time: frame.view, topRowId: shown.topRowId ?? layout.rows[0]?.id ?? null };
+      view.report(shown);
+    },
+    onHover: text => { state.onHover(text); },
   }, { mode: false, range: first.range, onSelect: () => {} });
-  host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
-  const unopened = view.takeUnopenedRow(); if (unopened !== null) kept = { id: unopened, place: 'unopened' };
-  forgetMissingRow();
-  prepareBox();
+  rowIndex(state.layout.rows);
+  if (wantedRow() === undefined) wanted = null;
+  host.restart(shown.time ?? undefined);
+  // Restore before the first frame or a synchronous view request reads the box.
+  host.openBox(true);
   const detach = view.attach({ apply: (next, by) => { move(by, () => { apply(next); }); }, revealBar: (id, by) => move(by, () => revealBar(id)) });
 
-  function topAt(offset: number, rows = state.layout.rows, high = rowHeight()) {
-    const top = offset / high, index = Math.floor(top), row = rows[index];
-    return row ? { id: row.id, part: top - index } : { id: shown.topRowId, part: topPart };
+  function setTop(id: string | null, part: number) {
+    if (id !== shown.topRowId) shown = { ...shown, topRowId: id };
+    topPart = part;
   }
-  function setTop(id: string | null, part: number, time = shown.time) {
-    shown = { ...shown, topRowId: id, time }; topPart = part;
-  }
-  function noteTop(offset: number, time = shown.time) { const { id, part } = topAt(offset); setTop(id, part, time); }
   /** The row to put at the top of other rows: the one that was there or the heading it is folded into, else the next of the old ones that is still there. */
   function sameTop(old: TimelineLayout['rows'], topId: string | null, part: number) {
     if (topId === null) return;
@@ -541,9 +526,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     }
     setTop(topId, 0);
   }
-  function focusCopy(layout: TimelineLayout, copies: readonly number[]) {
-    if (!keyedRow) return;
-    return [keyedRow, ...keyedRow.heading?.rows ?? []].map(({ id }) => rowNumber(id, layout)).find(row => row !== undefined && copies.includes(row));
+  function copiesOn(layout: TimelineLayout, place: BarPlace) {
+    const copies = placesOf(layout, place.chunk.barId(place.bar));
+    if (!copies?.rows.length) return;
+    const asked = place === focus ? keyedRow : state.layout.rows[place.row];
+    let home = asked && rowNumber(asked.id, layout);
+    if (home === undefined || !copies.rows.includes(home)) {
+      home = copies.rows[0];
+      for (const child of asked?.heading?.rows ?? []) {
+        const row = rowNumber(child.id, layout);
+        if (row !== undefined && copies.rows.includes(row)) { home = row; break; }
+      }
+    }
+    return { copies, home: home ?? itemAt(copies.rows, 0) };
   }
   function update(next: TimelineState) {
     const last = state;
@@ -553,42 +548,32 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       host.letDragGo();
       // Another query: nothing of the old one stays to be hit, and the place starts again. That is no move of the view to go back over.
       state = next;
-      view.revision = next.data.revision; shown = view.initial; topPart = 0; focus = kept = null; colors = null; boxOpen = false;
+      view.revision = next.data.revision; shown = view.initial; topPart = 0; focus = wanted = null; colors = null;
+      rowIndex(state.layout.rows);
       host.restart(shown.time ? [shown.time[0], shown.time[1]] : undefined);
       view.keep(read());
     } else {
-      const geometryChanged = rowsChanged || heightChanged;
-      const readable = geometryChanged && boxVisible() && boxOpen;
-      if (geometryChanged && !readable) boxClosed();
-      if (rowsChanged && readable) {
-        const offset = scroll.scrollTop;
-        if (offset !== 0 || shown.topRowId !== null) noteTop(offset);
-      }
+      let offset = rowsChanged || heightChanged ? look(false) : null;
       // Row changes preserve the top at the old box height. The height change then judges that picture.
       state = heightChanged ? { ...next, height: last.height } : next;
       if (rowsChanged) {
+        rowIndex(state.layout.rows);
         sameTop(last.layout.rows, shown.topRowId, topPart);
-        forgetMissingRow();
+        if (wantedRow() === undefined) wanted = null;
         host.resize();
-        if (readable) writePlace();
+        if (offset !== null) { write(undefined, 'top'); offset = look(); }
       }
       if (next.layout !== last.layout) {
         if (focus) {
-          const same = placesOf(next.layout, focus.chunk.barId(focus.bar));
-          focus = same?.rows.length ? { ...same, row: focusCopy(next.layout, same.rows) ?? itemAt(same.rows, 0) } : null;
+          const same = copiesOn(next.layout, focus);
+          focus = same ? { ...same.copies, row: same.home } : null;
         }
         host.schedule();
       }
       if (heightChanged) {
-        const offset = readable ? scroll.scrollTop : 0;
-        if (readable && outsideKeep(offset)) kept = null;
         state = next; host.resize();
-        if (readable && kept) {
-          writePlace(revealOffset(offset));
-          noteTop(scroll.scrollTop);
-        }
-        // An opening can coincide with a resize to the same effective height.
-        if (!readable) host.schedule();
+        if (offset !== null) { write(undefined, 'height'); look(); }
+        else host.schedule();
       }
       if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1] || next.leastSpan !== last.leastSpan) host.setView();
       if (next.emptyTimes !== last.emptyTimes || next.nameOf !== last.nameOf) host.schedule();
@@ -619,15 +604,14 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     letGo: (key = heldKey) => { if (key === heldKey) { heldKey = null; host.stopMoving('key'); } },
     /** Notes the place while the page still has it: a scroll or a key just before may never get its frame. */
     leave: () => {
-      // A mount that leaves without drawing its hidden request hands the ID to the next mount.
-      const readable = boxVisible() && boxOpen;
-      view.keep({ ...shown, time: host.view(), topRowId: readable ? topAt(scroll.scrollTop).id : shown.topRowId });
-      view.keepUnopenedRow(kept?.place === 'unopened' ? kept.id : null);
+      const offset = look(false);
+      view.keep({ ...shown, time: host.view() });
+      view.place = offset === null ? { part: topPart, wanted } : { part: 0, wanted: null };
     },
     /** The keyboard's place after a key, brought into sight. */
     moveFocus(key: FocusKey) {
       const prev = focus;
-      const top = prepareBox() ? scroll.scrollTop : placeOffset();
+      const top = look() ?? placeOffset();
       focus = focus ? stepFocus(state.layout, focus, key) : firstFocus(state.layout, Math.floor(top / rowHeight()), { view: host.view() });
       if (focus) {
         if (!prev || prev.chunk !== focus.chunk || prev.bar !== focus.bar || prev.row !== focus.row) keyedRow = itemAt(state.layout.rows, focus.row);
@@ -643,19 +627,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
       const frame = drawn; if (!frame) return null;
       const id = place.chunk.barId(place.bar);
       const picture = frame.strip, { layout, frame: strip } = picture;
-      const same = placesOf(layout, id); if (!same) return null;
+      const at = copiesOn(layout, place); if (!at) return null;
+      const { copies, home } = at;
       const rect = canvas.getBoundingClientRect();
       const client = (x: number, y: number) => ({ x: rect.left + NAME_GUTTER + x, y: rect.top + y });
       let fallback: ReturnType<typeof client> | null = null;
-      const keyboard = place === focus, asked = keyboard ? keyedRow : state.layout.rows[place.row];
-      const askedRow = asked && rowNumber(asked.id, layout);
-      const requestedRow = keyboard && askedRow !== undefined && same.rows.includes(askedRow) ? askedRow : undefined;
-      const ordered = requestedRow === undefined ? same.rows : [requestedRow, ...same.rows.filter(row => row !== requestedRow)];
-      // Pixel search and the geometric default order are independent. A selected copy can move before the next draw.
-      const onlyDefault = keyboard ? requestedRow : layout === state.layout ? place.row : undefined;
-      let fallbackRank = Infinity;
-      for (const row of ordered) {
-        const on = { ...same, row };
+      function pixelOn(row: number) {
+        const on = { ...copies, row };
         const bar = barBox(layout, strip, on);
         let origin: { x: number; y: number } | undefined;
         if (bar) {
@@ -668,11 +646,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
             const shownY = preferred.y - rect.top;
             const hit = barAt(picture, preferred.x - rect.left - NAME_GUTTER, shownY);
             if (hit?.row === on.row && hit.chunk.barId(hit.bar) === id) return preferred;
-            if (onlyDefault === undefined || row === onlyDefault) {
-              const id = layout.rows[row]?.id;
-              const rank = id === asked?.id ? 0 : asked?.heading?.rows.some(child => child.id === id) ? 1 : row === askedRow ? 2 : 3;
-              if (rank < fallbackRank) { fallback = preferred; fallbackRank = rank; }
-            }
+            if (row === home) fallback = preferred;
             origin = { x, y: shownY };
           }
         }
@@ -685,13 +659,22 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
           };
         }
         const owned = nearestOwnedPoint(picture, on, origin.x, origin.y);
-        if (owned) return client(owned.x, owned.y);
+        return owned ? client(owned.x, owned.y) : null;
+      }
+      const keyboard = place === focus;
+      const first = keyboard ? pixelOn(home) : null;
+      if (first) return first;
+      for (const row of copies.rows) {
+        if (keyboard && row === home) continue;
+        const point = pixelOn(row);
+        if (point) return point;
       }
       return fallback;
     },
     nameAt(clientY: number) {
-      if (!drawn || !prepareBox()) return null;
-      const y = clientY - canvas.getBoundingClientRect().top + scroll.scrollTop;
+      if (!drawn) return null;
+      const offset = look(); if (offset === null) return null;
+      const y = clientY - canvas.getBoundingClientRect().top + offset;
       let low = 0, high = drawn.headings.length;
       while (low < high) { const mid = (low + high) >>> 1; if (itemAt(drawn.headings, mid).bottom <= y) low = mid + 1; else high = mid; }
       const heading = drawn.headings[low];

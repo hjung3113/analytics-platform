@@ -16,7 +16,7 @@ import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartS
 import { itemAt } from '../itemAt';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisChartFrameParts';
-import { createLaneRenderer, type RendererState } from './laneTimelineRenderer';
+import { createLaneRenderer, look as lookLaneScroll, type RendererState } from './laneTimelineRenderer';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, type ChartExportActionsPolicy } from './ChartImageCopyButton';
@@ -280,7 +280,7 @@ export function LaneTimeline(props: LaneTimelineProps) {
             onPointerLeave={() => clearGutterName(canvas.current)}
             onPointerMove={event => {
               const { left, top } = event.currentTarget.getBoundingClientRect();
-              const row = Math.floor((event.clientY - top + (scroll.current?.scrollTop ?? 0)) / ROW_HEIGHT);
+              const row = Math.floor((event.clientY - top + lookLaneScroll(scroll.current)) / ROW_HEIGHT);
               showGutterName(event.currentTarget, event.clientX - left < GUTTER ? labels[row] : undefined, laneNames[row]);
             }} /><canvas ref={overlay} aria-hidden className="pointer-events-none absolute left-0 top-0 block w-full" /></div>
           <div ref={spacer} className="pointer-events-none relative">

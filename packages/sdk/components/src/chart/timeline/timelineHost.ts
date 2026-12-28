@@ -71,8 +71,9 @@ export type TimelineScene = {
   press: (x: number, y: number) => void;
   /** A frame was drawn. */
   onFrame?: () => void;
-  /** Whether the scene has a box to draw into, after restoring its place if it just opened. */
-  prepareFrame?: () => boolean;
+  /** The offset supplied by the scene. `null` means there is no box to draw. */
+  look?: () => number | null;
+  box?: { visible: () => boolean; restore: () => void };
   onHover: (text: string | null) => void;
 };
 
@@ -136,6 +137,12 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function request() {
     if (!destroyed && raf === null) raf = requestAnimationFrame(frame);
   }
+  let boxOpen = false;
+  function openBox(restore: boolean) {
+    if (!scene.box?.visible()) boxOpen = false;
+    else if (!boxOpen && restore) { boxOpen = true; scene.box.restore(); schedule(); }
+    return boxOpen;
+  }
   /** Re-measures; a size, height or pixel ratio equal to the current one does nothing, so the ResizeObserver's initial callback adds no second draw. */
   function resize() {
     const nextWidth = Math.max(352, scroll.clientWidth || scroll.getBoundingClientRect().width || 600);
@@ -155,8 +162,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     resting = scene.coarse?.() ? setTimeout(sharpen, REST_MS) : null;
   }
   function sharpen() {
-    if (scene.prepareFrame?.() === false) { resting = null; return; }
-    if (scene.sharpen?.({ ...nextFrame(), ratio: sharp() }) === false) { resting = setTimeout(sharpen, 0); return; }
+    const offset = scene.look?.();
+    if (offset === null) { resting = null; return; }
+    if (scene.sharpen?.({ ...nextFrame(offset), ratio: sharp() }) === false) { resting = setTimeout(sharpen, 0); return; }
     resting = null; schedule();
   }
   const sharp = () => Math.max(1, window.devicePixelRatio || 1);
@@ -172,7 +180,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     if (ground) { ctx.fillStyle = color(ground); ctx.fillRect(0, 0, width, h); } else ctx.clearRect(0, 0, width, h);
     return ctx;
   }
-  const nextFrame = (): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: scroll.scrollTop, ratio: rowsRatio() });
+  const nextFrame = (offset = scene.look?.() ?? 0): TimelineFrame => ({ view: [view[0], view[1]], gutter, width, plotWidth: width - gutter, height, scroll: offset, ratio: rowsRatio() });
   function discardFrame() {
     drawn = null; scene.drawnNothing();
     if (lastHover !== null) dropHover();
@@ -180,15 +188,16 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function frame() {
     if (destroyed) return;
     // Any redraw requested while preparing the box is served by this frame.
-    const ready = scene.prepareFrame?.();
+    const offset = scene.box ? scene.look?.() : undefined;
     raf = null;
-    if (ready === false) {
+    if (offset === null) {
       discardFrame();
       axisDirty = dataDirty = overlayDirty = true;
       return;
     }
+    if (offset !== undefined && drawn && offset !== drawn.scroll) dataDirty = true;
     if (!dataDirty && !axisDirty && !overlayDirty) return;
-    const next = dataDirty || !drawn ? nextFrame() : drawn;
+    const next = dataDirty || !drawn ? nextFrame(offset) : drawn;
     if (!dataDirty) {
       if (axisDirty) drawAxis(next);
       if (overlayDirty) { overlayDirty = false; drawOverlay(next); }
@@ -258,6 +267,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; hoverPoint = null; }
   function dropHover() { clearHover(); scene.onHover(null); }
+  function closeTooltip() { if (lastHover !== null) dropHover(); }
   function placeTooltip(clientX: number, clientY: number) {
     // Fix the width before measuring: shrink-to-fit would collapse it against the right-edge clamp (UX #576 U1).
     tooltip.style.width = 'min(320px, calc(100vw - 16px))';
@@ -276,9 +286,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
     return clampView([from - missing, to + missing], whole());
   }
-  function setView(next: readonly [number, number] = view) {
-    const time = inBounds(next);
-    if (time[0] !== view[0] || time[1] !== view[1]) { view = time; tooltip.hidden = true; moved(); }
+  function setView(next?: readonly [number, number]) {
+    const time = inBounds(next ?? view), changed = time[0] !== view[0] || time[1] !== view[1];
+    if (next || changed) closeTooltip();
+    if (changed) { view = time; moved(); }
     schedule();
   }
   function zoom(factor: number, anchor = 0.5, from: readonly [number, number] = view) {
@@ -408,7 +419,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   /** The rows moved under the same time, so the axis stays as it is. */
   function scrollView() { tooltip.hidden = true; moved(); dataDirty = true; request(); }
   // A box can reopen at the same size. Let its scene restore its place even then.
-  function boxResized() { resize(); if (scene.prepareFrame) request(); }
+  function boxResized() { resize(); if (scene.box) request(); }
   const observer = new ResizeObserver(boxResized); observer.observe(scroll);
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
@@ -425,7 +436,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     color, font, schedule,
     /** The texts of the ticks are others: the rows stay as they are. */
     redrawAxis() { axisDirty = true; request(); },
-    resize, setView, zoom, clearHover, dropDrag, letDragGo, startMoving, stopMoving,
+    resize, openBox, setView, zoom, clearHover, closeTooltip, dropDrag, letDragGo, startMoving, stopMoving,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     /** Whether a drag is under way. */
@@ -437,15 +448,9 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       if (last?.mode !== brush?.mode || last?.range?.[0] !== brush?.range?.[0] || last?.range?.[1] !== brush?.range?.[1]) schedule(false);
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
-    restart(at = whole()) {
+    restart(at: readonly [number, number] = whole()) {
       letDragGo(); view = inBounds(at); discardFrame();
-      sizeKey = ''; resize();
-    },
-    /** Scrolls the least that shows a row of this height at this place, and centres the view on a time. */
-    reveal(top: number, rowHeight: number, center: number) {
-      if (top < scroll.scrollTop) scroll.scrollTop = top;
-      else if (top + rowHeight > scroll.scrollTop + height) scroll.scrollTop = top + rowHeight - height;
-      const span = view[1] - view[0]; setView([center - span / 2, center + span / 2]);
+      boxOpen = false; sizeKey = ''; resize();
     },
     destroy() {
       letDragGo(); destroyed = true; if (resting !== null) clearTimeout(resting); if (tooltipFrame !== null) cancelAnimationFrame(tooltipFrame); if (raf !== null) cancelAnimationFrame(raf); observer.disconnect(); theme.disconnect();

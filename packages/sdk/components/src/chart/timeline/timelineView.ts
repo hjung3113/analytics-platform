@@ -46,7 +46,7 @@ export class TimelineViewStore implements TimelineView {
   #listeners = { frame: new Set<Listener>(), settled: new Set<Listener>() };
   readonly #moves = new Set<(move: TimelineMove) => void>();
   #revision: string | null = null;
-  #unopenedRow: string | null = null;
+  #place: { part: number; wanted: string | null } = { part: 0, wanted: null };
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
@@ -58,13 +58,13 @@ export class TimelineViewStore implements TimelineView {
   set revision(next: string | null) {
     if (next === this.#revision) return;
     this.#revision = next;
-    this.#unopenedRow = null;
+    this.#place = { part: 0, wanted: null };
     if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; this.#reported = null; }
   }
   get(): TimelineViewState { return this.#state; }
   set(next: Partial<TimelineViewState>, { by = 'code' }: { by?: MovedBy } = {}): void {
     if (this.#target) { this.#target.apply(next, by); return; }
-    if (next.topRowId !== undefined) this.#unopenedRow = null;
+    if (next.topRowId !== undefined) this.#place = { part: 0, wanted: null };
     this.moving('start', by, this.#state); this.report({ ...this.#state, ...next }); this.moving('end', by, this.#state);
   }
   revealBar(barId: string, { by = 'code' }: { by?: MovedBy } = {}): boolean { return this.#target?.revealBar(barId, by) ?? false; }
@@ -74,13 +74,9 @@ export class TimelineViewStore implements TimelineView {
   }
   /** What stands now. A timeline that goes away before its next frame leaves it so; the listeners hear of it with that frame. */
   keep(state: TimelineViewState): void { this.#state = state; }
-  /** A row requested without a box belongs to the next mount until it can open. */
-  keepUnopenedRow(id: string | null): void { this.#unopenedRow = id; }
-  takeUnopenedRow(): string | null {
-    const id = this.#unopenedRow;
-    this.#unopenedRow = null;
-    return id;
-  }
+  /** The part of the top row, and any row request to resolve when a box returns. */
+  get place() { return this.#place; }
+  set place(next: { part: number; wanted: string | null }) { this.#place = next; }
   moving(phase: TimelineMove['phase'], by: MovedBy, state: TimelineViewState): void {
     if (phase === 'end') this.keep(state);
     for (const listener of [...this.#moves]) listener({ phase, by, state });

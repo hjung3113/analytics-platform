@@ -1456,6 +1456,115 @@ describe('kept Timeline row', () => {
     return { view, scroll, update, resize, hide, show, leave, remount, event, ask, top, unmount: result.unmount };
   }
 
+  it('C43 opens on the same picture across bounded scroll, change and remount orders', () => {
+    const ids = Array.from({ length: 18 }, (_, i) => `r${i}`);
+    // A picture is a top row and the part of that row above the box. Inserting below it
+    // does not change the picture's starting point. An opening with no intervening
+    // request or change must reproduce that point, regardless of event delivery.
+    for (const [caseNo, delivery] of (['early', 'late', 'none'] as const).entries()) {
+      const t = mount({ rows: keptRows(ids), height: 100 });
+      t.ask(); flush();
+      const start = 8 * 24 + 24 - 60;
+      const pause = 1 + caseNo * 4;
+      const reopen = (offset: number, remount = false) => {
+        for (let repeat = 0; repeat < 2; repeat++) {
+          t.hide(false); fireEvent(window, new Event('resize')); flush();
+          if (remount && repeat === 0) { t.leave(); t.remount(); flush(); }
+          t.show(false); fireEvent(window, new Event('resize')); flush();
+          expect.soft(t.scroll().scrollTop, `${delivery}, opening ${repeat} at ${offset}`).toBe(offset);
+        }
+      };
+      for (let step = 1; step <= 14; step++) {
+        t.scroll().scrollTop = start - step;
+        t.event(); flush();
+        if (step === pause) reopen(start - step);
+      }
+      t.ask(); flush();
+      const offset = 79 + caseNo;
+      t.scroll().scrollTop = offset;
+      if (delivery === 'early') t.event();
+      t.update({ rows: keptRows([...ids.slice(0, 8), 'added', ...ids.slice(8)]) });
+      flush();
+      if (delivery === 'late') { t.event(); flush(); }
+      reopen(offset, true);
+      t.unmount();
+    }
+  });
+
+  it.each([
+    { caseId: 'C41', covered: false, expected: { x: 190, y: 60 } },
+    { caseId: 'C42', covered: true, expected: null },
+  ])('$caseId uses the opened child as the keyboard menu home', ({ covered, expected }) => {
+    const onBarMenu = vi.fn();
+    const ids = covered ? ['outside', 'r1', 'r2', 'r3', 'r4', 'child', 'r6'] : ['outside', 'child'];
+    const child = ids.indexOf('child');
+    const rows: TimelineRows = {
+      rows: ids.map(id => ({ id, label: id, ...(id === 'child' ? { group: 'g' } : {}) })),
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0, ...(covered ? [1, 1] : [])), row: Uint32Array.of(0, child, ...(covered ? [0, child] : [])) }]]),
+    };
+    const overlap = { ...edgeChunk, start: Float64Array.of(0, 0), end: Float64Array.of(20 * S, 20 * S) };
+    const t = mount({
+      rows, onBarMenu, collapsedGroups: new Set(['g']), height: covered ? 64 : 240,
+      ...(covered ? { data: { ...edgeData, chunks: [overlap] }, paint: {
+        palette: [itemAt(paint.palette, 0), { ...itemAt(paint.palette, 1), emphasis: true }],
+        colorOf: new Map([['k', Uint8Array.of(0, 1)]]),
+      } } : {}),
+    });
+    if (covered) act(() => { t.view.set({ rowHeight: 6, time: edgeTime }); });
+    flush();
+    fireEvent.keyDown(region(), { key: 'ArrowRight' });
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });
+    t.update({ collapsedGroups: new Set() }); flush();
+    if (covered) { t.top('outside'); flush(); }
+    onBarMenu.mockClear(); fireEvent.contextMenu(region());
+    if (expected) expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', expected);
+    else expect(onBarMenu).not.toHaveBeenCalled();
+  });
+
+  it('C44 closes the tooltip when a full-range drag leaves time unchanged', () => {
+    const t = mount({ rows: keptRows(undefined, 'r0') });
+    const surface = canvas();
+    fireEvent.pointerMove(surface, { clientX: 196, clientY: 12, pointerId: 1 });
+    expect(screen.getByRole('tooltip').textContent).toMatch(/Rest$/);
+    fireEvent.pointerDown(surface, { clientX: 196, clientY: 12, pointerId: 1, button: 0, buttons: 1, shiftKey: true });
+    fireEvent.pointerMove(surface, { clientX: 341, clientY: 12, pointerId: 1, buttons: 1, shiftKey: true });
+    flush();
+    expect(t.view.get().time).toEqual(data.domain);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it.each([
+    { input: 'keyboard', folded: 36, opened: 60, reordered: 36 },
+    { input: 'chosen bar', folded: 12, opened: 12, reordered: 36 },
+  ])('uses drawn copies for $input menus before and after each frame', ({ input, folded, opened, reordered }) => {
+    const rows = (ids: string[]): TimelineRows => ({
+      rows: ids.map(id => ({ id, label: id, ...(id === 'child' ? { group: 'g' } : {}) })),
+      groups: [{ id: 'g', label: 'Group' }],
+      placements: new Map([['k', { bar: new Uint32Array(ids.length), row: Uint32Array.from(ids.keys()) }]]),
+    });
+    const onBarMenu = vi.fn(), t = mount({
+      rows: rows(['outside', 'child']), collapsedGroups: new Set(['g']), selectedBarId: 'a', onBarMenu,
+    });
+    if (input === 'keyboard') {
+      fireEvent.keyDown(region(), { key: 'ArrowRight' });
+      fireEvent.keyDown(region(), { key: 'ArrowDown' });
+      flush();
+    }
+    const menuAt = (y: number) => {
+      onBarMenu.mockClear(); fireEvent.contextMenu(region());
+      expect(onBarMenu).toHaveBeenCalledExactlyOnceWith('a', { x: 190, y });
+    };
+    menuAt(folded);
+    for (const { update, before, after } of [
+      { update: { collapsedGroups: new Set<string>() }, before: folded, after: opened },
+      { update: { rows: rows(['child', 'outside']) }, before: opened, after: reordered },
+      { update: { rows: rows(['outside']) }, before: reordered, after: 12 },
+    ]) {
+      t.update(update); menuAt(before); flush(); menuAt(after);
+    }
+  });
+
   it('P1 hidden frames do not read, write or report and retain the fractional drawn place', () => {
     const t = mount();
     t.scroll().scrollTop = 151; t.event(); flush();
@@ -1531,8 +1640,8 @@ describe('kept Timeline row', () => {
     t.hide(false);
     act(() => { expect(t.view.revealBar('missing')).toBe(false); });
     t.show(); flush();
-    expect(t.scroll().scrollTop).toBe(168);
-    expect(t.view.get().topRowId).toBe('r7');
+    expect(t.scroll().scrollTop).toBe(144);
+    expect(t.view.get().topRowId).toBe('r6');
   });
 
   it('P2/C25 ask, rows change, height change, show', () => {
@@ -1541,6 +1650,30 @@ describe('kept Timeline row', () => {
     t.update({ rows: keptRows(ids) }); t.resize(48);
     t.show(); flush();
     expect(t.scroll().scrollTop).toBe(192);
+  });
+
+  it('keeps the top after visible rows push the target out and later move back', () => {
+    const t = mount(); t.ask(); flush();
+    const ids = keptRows().rows.map(row => row.id);
+    t.update({ rows: keptRows([...ids.slice(0, 8), 'added', ...ids.slice(8)]) }); flush();
+    t.update({ rows: keptRows(ids) }); t.resize(48);
+    expect(t.scroll().scrollTop).toBe(144);
+  });
+
+  it('retains a visible request across a row height change made while hidden', () => {
+    const t = mount(); t.ask(); flush();
+    t.hide(); flush();
+    act(() => { t.view.set({ rowHeight: 36 }); });
+    t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(252);
+  });
+
+  it('does not move a taller row that already fills the box when asked for', () => {
+    const t = mount();
+    act(() => { t.view.set({ rowHeight: 48 }); }); t.resize(24);
+    t.scroll().scrollTop = 395; t.event(); flush();
+    t.ask(); flush(); t.hide(); flush(); t.show(); flush();
+    expect(t.scroll().scrollTop).toBe(395);
   });
 
   it('C25 resolves a hidden top request against opening height', () => {
@@ -1921,7 +2054,7 @@ describe('kept Timeline row', () => {
     let sourceIds = initial, folded = false, timeEnd = 424 * S;
     const shownIds = () => ['r0', 'group:g', ...sourceIds.slice(folded ? 4 : 1)];
     let ids = shownIds(), height = 72, rowHeight = 24, hidden = false, scroll = 0, revision = 0;
-    let anchor = { id: 'r0', part: 0 }, kept = false, pending = false, scrolledAway = false;
+    let anchor = { id: 'r0', part: 0 }, kept = false;
     const anchorOffset = () => (ids.indexOf(anchor.id) + anchor.part) * rowHeight;
     const picture = () => {
       const start = ids.indexOf('r8') * rowHeight;
@@ -1929,7 +2062,8 @@ describe('kept Timeline row', () => {
       return { start, visible };
     };
     const bring = (openingOrMove: boolean) => {
-      const { start } = picture();
+      const { start, visible } = picture();
+      if (openingOrMove && visible >= Math.min(rowHeight, height) - 1) return;
       if (rowHeight > height) {
         if (openingOrMove || scroll < start) scroll = start;
         else if (scroll + height > start + rowHeight) scroll = start + rowHeight - height;
@@ -1951,21 +2085,20 @@ describe('kept Timeline row', () => {
         case 'hide/show':
           hidden = !hidden;
           if (hidden) {
-            if (scrolledAway) kept = false;
             t.hide(false); fireEvent(window, new Event('resize'));
           } else {
-            scroll = anchorOffset(); if (kept) bring(pending);
-            pending = scrolledAway = false; t.show(delivery === 2);
+            scroll = anchorOffset(); if (kept) bring(true);
+            t.show(delivery === 2);
           }
           break;
         case 'ask':
           if (!ids.includes('r8')) break;
-          kept = true; pending = hidden; scrolledAway = false; if (!hidden) bring(true);
+          kept = true; if (!hidden) bring(true);
           t.ask();
           break;
         case 'top':
           anchor = { id: itemAt(['r4', 'r6', 'r9'], random(3)), part: 0 };
-          kept = pending = false;
+          kept = false;
           if (!hidden) scroll = anchorOffset();
           t.top(anchor.id);
           break;
@@ -1974,7 +2107,7 @@ describe('kept Timeline row', () => {
           sourceIds = shape === 0 ? initial : shape === 1 ? [...initial.slice(0, 8), 'added', ...initial.slice(8)] : initial.filter(id => id !== 'r8');
           ids = shownIds();
           if (!ids.includes(anchor.id)) anchor = { id: 'r9', part: 0 };
-          if (!ids.includes('r8')) kept = pending = false;
+          if (!ids.includes('r8')) kept = false;
           if (!hidden) scroll = anchorOffset();
           t.update({ rows: rowsFor(sourceIds) });
           break;
@@ -1988,7 +2121,7 @@ describe('kept Timeline row', () => {
         case 'height': resize(nextHeight); break;
         case 'row height': {
           const next = random(2) ? 24 : 48;
-          if (next !== rowHeight && (!hidden || !pending)) kept = pending = false;
+          if (next !== rowHeight && !hidden) kept = false;
           rowHeight = next;
           if (!hidden) scroll = anchorOffset();
           act(() => { t.view.set({ rowHeight }); });
@@ -2004,7 +2137,6 @@ describe('kept Timeline row', () => {
         case 'scroll':
           if (!hidden) {
             scroll = step === 1 ? 96 : 48 + random(155);
-            scrolledAway = kept && picture().visible < Math.min(rowHeight, height) - 1;
             t.scroll().scrollTop = scroll; t.event();
           }
           break;
@@ -2013,13 +2145,11 @@ describe('kept Timeline row', () => {
           act(() => { t.view.set({ time: timeEnd === 424 * S ? null : [0, timeEnd] }); });
           break;
         case 'remount':
-          anchor.part = 0;
-          kept = pending;
-          if (!hidden) scroll = anchorOffset();
+          if (!hidden) { anchor.part = 0; kept = false; scroll = anchorOffset(); }
           t.leave(); t.remount();
           break;
         case 'revision':
-          kept = pending = false; rowHeight = 24; scroll = 0;
+          kept = false; rowHeight = 24; scroll = 0;
           timeEnd = 424 * S;
           anchor = { id: 'r0', part: 0 };
           t.update({ data: { ...data, revision: `query-${++revision}` } });
@@ -2034,7 +2164,7 @@ describe('kept Timeline row', () => {
       if (!hidden) {
         const index = Math.floor(scroll / rowHeight);
         anchor = { id: itemAt(ids, index), part: scroll / rowHeight - index };
-        if (!kept || picture().visible >= Math.min(rowHeight, height) - 1) scrolledAway = false;
+        if (picture().visible < Math.min(rowHeight, height) - 1) kept = false;
         const target = ids.includes('r8') ? 'r8' : 'r9';
         const rowTop = ids.indexOf(target) * rowHeight - scroll;
         const inset = Math.round(rowHeight * CHART_MARKS.timelineRowGapRatio / 2);
