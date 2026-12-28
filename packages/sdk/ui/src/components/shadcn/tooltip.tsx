@@ -1,122 +1,70 @@
 import { useOverlayVisible, useTooltipDroppedClose, withScopedOverlay } from '../TransientOverlayScope';
 import * as React from 'react';
-import { Slot } from '@radix-ui/react-slot';
+import { Slot, Slottable } from '@radix-ui/react-slot';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { cn } from '../../utils/cn.js';
 import { TOOLTIP_CONTENT_MOTION } from '../../utils/motion.js';
 
+/**
+ * Radix closes every open tooltip on this document event and sends it when an open is requested, even with no content to show.
+ * Here only a notice marked `SHOWN`, sent when content appears, gets through. A string, so two copies of this module accept each other's.
+ */
+const OPEN_EVENT = 'tooltip.open';
+const SHOWN = 'shown';
+if (typeof window !== 'undefined') {
+  window.addEventListener(OPEN_EVENT, event => { if ((event as CustomEvent).detail !== SHOWN) event.stopPropagation(); }, true);
+}
+
 export const TooltipProvider = TooltipPrimitive.Provider;
-
-/** Stands in for the event when the gate itself calls a Radix handler. */
-const EVENT = { pointerType: 'mouse', defaultPrevented: false } as React.PointerEvent<HTMLButtonElement> & React.FocusEvent<HTMLButtonElement>;
-type TriggerProps = React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>;
-/** `hover` and `focus` hold the element a real interaction began on, until it ends, is dismissed or its scope changes. */
-type Gate = { contents: number; hover: Element | null; focus: Element | null; arrive: () => void };
-type GateContext = { gate: Gate; emptied: number; onEmpty: () => void };
-
-const TooltipGateContext = React.createContext<GateContext | null>(null);
 const ScopedTooltip: React.FC<TooltipPrimitive.TooltipProps> = withScopedOverlay(TooltipPrimitive.Root, 'tooltip');
-
-const release = (gate: Gate) => { gate.hover = null; gate.focus = null; };
-
-/** Radix hears a hover or focus only while content is mounted; content that arrives resumes the interaction still held. */
-export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = props => {
-  const visible = useOverlayVisible('tooltip');
-  const [gate] = React.useState<Gate>(() => ({ contents: 0, hover: null, focus: null, arrive: () => {} }));
-  const [emptied, setEmptied] = React.useState(0);
-  // Before the content's layout effect, so a revealed scope starts with nothing held.
-  React.useInsertionEffect(() => release(gate), [gate, visible]);
-  const value = React.useMemo(() => ({ gate, emptied, onEmpty: () => setEmptied(n => n + 1) }), [gate, emptied]);
+/** True from a request whose notice was stopped until the content sends it, the tooltip closes or the pointer leaves. */
+const NoticeOwed = React.createContext<{ current: boolean }>({ current: false });
+export const Tooltip: React.FC<TooltipPrimitive.TooltipProps> = ({ onOpenChange, ...props }) => {
+  const owed = React.useRef(false);
   return (
-    <TooltipGateContext.Provider value={value}>
-      <ScopedTooltip
-        {...props}
-        onOpenChange={open => {
-          if (!open && gate.contents > 0) release(gate);
-          props.onOpenChange?.(open);
-        }}
-      />
-    </TooltipGateContext.Provider>
+    <NoticeOwed.Provider value={owed}>
+      <ScopedTooltip {...props} onOpenChange={open => { owed.current = open; onOpenChange?.(open); }} />
+    </NoticeOwed.Provider>
   );
 };
-
-type OwnHandlers = Pick<TriggerProps, 'onPointerMove' | 'onPointerLeave' | 'onFocus' | 'onBlur'>;
-/** Sits under the Radix trigger, so the `on*` props here are Radix's own handlers and `own` holds the caller's. */
-const TriggerGate = React.forwardRef<HTMLButtonElement, TriggerProps & { own: OwnHandlers; context: GateContext }>((
-  { own, context: { gate, emptied }, asChild, onPointerEnter, onPointerMove, onPointerLeave, onFocus, onBlur, onClick, ...props }, ref,
-) => {
-  const flush = useTooltipDroppedClose();
-  React.useLayoutEffect(() => {
-    gate.arrive = () => {
-      if (gate.focus && gate.focus === gate.focus.ownerDocument.activeElement) onFocus?.(EVENT);
-      else if (gate.hover?.isConnected) {
-        onPointerLeave?.(EVENT); // Radix opens once per hover: end the last one first.
-        onPointerMove?.(EVENT);
-      }
-    };
-  });
-  React.useLayoutEffect(() => {
-    if (emptied === 0 || gate.contents > 0) return;
-    onBlur?.(EVENT);
-    flush?.();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per removal, with the handlers of that commit
-  }, [emptied]);
-  const Comp = asChild ? Slot : 'button';
+export const TooltipTrigger = React.forwardRef<
+  React.ElementRef<typeof TooltipPrimitive.Trigger>,
+  React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Trigger>
+>(({ onBlur, onPointerLeave, ...props }, ref) => {
+  const flushDroppedClose = useTooltipDroppedClose();
+  const owed = React.useContext(NoticeOwed);
+  const withFlush = <E extends React.SyntheticEvent>(handler?: (event: E) => void) =>
+    flushDroppedClose
+      ? (event: E) => {
+          handler?.(event);
+          if (!event.defaultPrevented) flushDroppedClose();
+        }
+      : handler;
   return (
-    <Comp
+    <TooltipPrimitive.Trigger
       ref={ref}
       {...props}
-      onPointerEnter={(event: React.PointerEvent<HTMLButtonElement>) => {
-        onPointerEnter?.(event);
-        if (!event.defaultPrevented && event.pointerType !== 'touch') gate.hover = event.currentTarget;
-      }}
-      onPointerMove={(event: React.PointerEvent<HTMLButtonElement>) => {
-        own.onPointerMove?.(event);
-        if (event.defaultPrevented) gate.hover = null;
-        else if (gate.contents > 0) onPointerMove?.(event);
-      }}
-      onPointerLeave={(event: React.PointerEvent<HTMLButtonElement>) => {
-        gate.hover = null;
-        own.onPointerLeave?.(event);
-        if (event.defaultPrevented) return;
-        onPointerLeave?.(event);
-        flush?.();
-      }}
-      onFocus={(event: React.FocusEvent<HTMLButtonElement>) => {
-        own.onFocus?.(event);
-        if (event.defaultPrevented) return;
-        gate.focus = event.target.matches(':focus-visible') ? event.target : null;
-        if (gate.contents > 0) onFocus?.(event);
-      }}
-      onBlur={(event: React.FocusEvent<HTMLButtonElement>) => {
-        gate.focus = null;
-        own.onBlur?.(event);
-        if (event.defaultPrevented) return;
-        onBlur?.(event);
-        flush?.();
-      }}
-      onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-        release(gate);
-        onClick?.(event);
-      }}
+      onBlur={withFlush(onBlur)}
+      onPointerLeave={withFlush(event => { owed.current = false; onPointerLeave?.(event); })}
     />
   );
 });
-TriggerGate.displayName = 'TriggerGate';
-
-export const TooltipTrigger = React.forwardRef<React.ElementRef<typeof TooltipPrimitive.Trigger>, TriggerProps>((
-  { onPointerMove, onPointerLeave, onFocus, onBlur, asChild = false, children, ...props }, ref,
-) => {
-  const context = React.useContext(TooltipGateContext);
-  const own = { onPointerMove, onPointerLeave, onFocus, onBlur };
-  if (!context) return <TooltipPrimitive.Trigger ref={ref} {...props} {...own} asChild={asChild}>{children}</TooltipPrimitive.Trigger>;
-  return (
-    <TooltipPrimitive.Trigger ref={ref} {...props} asChild>
-      <TriggerGate own={own} context={context} asChild={asChild}>{children}</TriggerGate>
-    </TooltipPrimitive.Trigger>
-  );
-});
 TooltipTrigger.displayName = TooltipPrimitive.Trigger.displayName;
+
+type ShownContentProps = React.ComponentPropsWithoutRef<'div'> & { asChild: boolean; 'data-state'?: string };
+/** The content element itself. Radix hands it `data-state`, and its own listener is added after this layout effect. */
+const ShownContent = React.forwardRef<HTMLDivElement, ShownContentProps>(({ asChild, ...props }, ref) => {
+  const owed = React.useContext(NoticeOwed);
+  const shown = props['data-state'] !== 'closed';
+  React.useLayoutEffect(() => {
+    if (!shown || !owed.current) return;
+    owed.current = false;
+    document.dispatchEvent(new CustomEvent(OPEN_EVENT, { detail: SHOWN }));
+  }, [shown, owed]);
+  const Comp = asChild ? Slot : 'div';
+  return <Comp ref={ref} {...props} />;
+});
+ShownContent.displayName = 'ShownContent';
 
 interface TooltipContentProps
   extends React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content> {
@@ -128,17 +76,8 @@ interface TooltipContentProps
 export const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   TooltipContentProps
->(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, ...props }, ref) => {
+>(({ className, size = 'default', sideOffset = 4, portal = false, collisionPadding = 8, asChild = false, children, ...props }, ref) => {
   const visible = useOverlayVisible('tooltip');
-  const context = React.useContext(TooltipGateContext);
-  const gate = context?.gate;
-  const onEmpty = context?.onEmpty;
-  React.useLayoutEffect(() => {
-    if (!visible || !gate) return;
-    if (gate.contents++ === 0) gate.arrive();
-    return () => { if (--gate.contents === 0) onEmpty?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `onEmpty` only bumps a counter
-  }, [gate, visible]);
   if (!visible) return null;
   const content = (
   <TooltipPrimitive.Content
@@ -152,7 +91,10 @@ export const TooltipContent = React.forwardRef<
       className,
     )}
     {...props}
-  />
+    asChild
+  >
+    <ShownContent asChild={asChild}><Slottable>{children}</Slottable></ShownContent>
+  </TooltipPrimitive.Content>
   );
   return portal ? <TooltipPrimitive.Portal>{content}</TooltipPrimitive.Portal> : content;
 });
@@ -187,14 +129,7 @@ export function FocusTooltip({ label, title = label, children, onEscapeKeyDown, 
   return <TooltipProvider delayDuration={0}>
     <Tooltip open={open} disableHoverableContent>
       <TooltipTrigger asChild title={title} aria-describedby={describedBy}
-        onPointerMove={event => event.preventDefault()}
-        onFocus={event => {
-          if (event.currentTarget.matches(':focus-visible')) setOpen(true);
-          else {
-            setOpen(false);
-            event.preventDefault();
-          }
-        }}
+        onFocus={event => setOpen(event.currentTarget.matches(':focus-visible'))}
         onBlur={() => setOpen(false)}>{children}</TooltipTrigger>
       <TooltipContent portal className="max-w-(--radix-tooltip-content-available-width) wrap-anywhere" onEscapeKeyDown={event => {
         onEscapeKeyDown?.(event);

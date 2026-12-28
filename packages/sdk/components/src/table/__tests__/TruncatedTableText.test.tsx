@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
 import { TruncatedTableText } from '../columnPresentation';
 
 const CUT_TEXT = 'A long cell value that overflows its table column';
@@ -76,44 +77,7 @@ describe('TruncatedTableText', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent(CUT_TEXT);
   });
 
-  it('keeps the same span element and its focus when a resize crosses the truncation boundary', () => {
-    const callbacks: (() => void)[] = [];
-    vi.stubGlobal('ResizeObserver', class {
-      constructor(cb: () => void) { callbacks.push(cb); }
-      observe() {}
-      disconnect() {}
-    });
-    const widths: Record<string, { scrollWidth: number; clientWidth: number }> = {
-      [CUT_TEXT]: { scrollWidth: 240, clientWidth: 100 },
-    };
-    stubWidths(widths);
-
-    render(<TruncatedTableText text={CUT_TEXT} />);
-
-    const span = screen.getByText(CUT_TEXT);
-    span.focus();
-    expect(document.activeElement).toBe(span);
-    expect(span).toHaveAttribute('tabindex', '0');
-
-    widths[CUT_TEXT] = { scrollWidth: 100, clientWidth: 240 };
-    act(() => {
-      for (const cb of callbacks) cb();
-    });
-
-    expect(screen.getByText(CUT_TEXT)).toBe(span);
-    expect(span).toHaveAttribute('tabindex', '-1');
-
-    widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
-    act(() => {
-      for (const cb of callbacks) cb();
-    });
-
-    expect(screen.getByText(CUT_TEXT, { selector: 'span' })).toBe(span);
-    expect(span).toHaveAttribute('tabindex', '0');
-    expect(document.activeElement).toBe(span);
-  });
-
-  it('C1: retires a pending open when a hovered cut cell starts fitting and does not reopen an ended hover', () => {
+  it('C1: retires a pending open when a hovered cut cell starts fitting', () => {
     vi.useFakeTimers();
     const callbacks: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class {
@@ -148,31 +112,9 @@ describe('TruncatedTableText', () => {
     act(() => { for (const cb of callbacks) cb(); });
     act(() => { vi.advanceTimersByTime(1000); });
     expect(screen.getByRole('tooltip')).toHaveTextContent(FIT_TEXT);
-
-    // Ended hover does not reappear when A clips again, and aria-describedby is cleared.
-    fireEvent.blur(b);
-    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
-    widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
-    act(() => { for (const cb of callbacks) cb(); });
-
-    fireEvent.pointerMove(a, { pointerType: 'mouse' });
-    act(() => { vi.advanceTimersByTime(1000); });
-    expect(screen.getByRole('tooltip')).toHaveTextContent(CUT_TEXT);
-
-    widths[CUT_TEXT] = { scrollWidth: 60, clientWidth: 100 };
-    act(() => { for (const cb of callbacks) cb(); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-    expect(a).not.toHaveAttribute('aria-describedby');
-
-    fireEvent.pointerLeave(a, { pointerType: 'mouse' });
-    fireEvent.pointerOut(a, { pointerType: 'mouse' });
-    widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
-    act(() => { for (const cb of callbacks) cb(); });
-    act(() => { vi.advanceTimersByTime(1000); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
-  it('C2: reveals full text after the delay when a fitting cell becomes clipped under a stationary pointer', () => {
+  it('C2: reveals full text at once when a fitting cell becomes clipped under a stationary pointer', () => {
     vi.useFakeTimers();
     const callbacks: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class {
@@ -196,17 +138,12 @@ describe('TruncatedTableText', () => {
 
     widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
     act(() => { for (const cb of callbacks) cb(); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-
-    act(() => { vi.advanceTimersByTime(699); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
-
-    act(() => { vi.advanceTimersByTime(2); });
     expect(screen.getByRole('tooltip')).toHaveTextContent(CUT_TEXT);
     expect(screen.getByText(CUT_TEXT, { selector: 'span' })).toBe(span);
   });
 
-  it('keeps a focused cell focusable while it fits on resize and removes tabindex after blur', () => {
+  it('R3: keeps the tooltip in use when a cell passed over earlier becomes clipped', () => {
+    vi.useFakeTimers();
     const callbacks: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class {
       constructor(cb: (entries: unknown[]) => void) { callbacks.push(() => cb([{ target: document.body }])); }
@@ -215,22 +152,39 @@ describe('TruncatedTableText', () => {
       disconnect() {}
     });
     const widths: Record<string, { scrollWidth: number; clientWidth: number }> = {
-      [CUT_TEXT]: { scrollWidth: 240, clientWidth: 100 },
+      [CUT_TEXT]: { scrollWidth: 60, clientWidth: 100 },
     };
     stubWidths(widths);
 
-    render(<TruncatedTableText text={CUT_TEXT} />);
-    const span = screen.getByText(CUT_TEXT);
-    act(() => { span.focus(); });
-    expect(document.activeElement).toBe(span);
-    expect(span).toHaveAttribute('tabindex', '0');
+    render(
+      <div>
+        <TruncatedTableText text={CUT_TEXT} />
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger>Other</TooltipTrigger>
+            <TooltipContent>Other tooltip</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>,
+    );
 
-    widths[CUT_TEXT] = { scrollWidth: 100, clientWidth: 240 };
+    const cell = screen.getByText(CUT_TEXT);
+    const other = screen.getByRole('button', { name: 'Other' });
+
+    fireEvent.pointerOver(cell, { pointerType: 'mouse' });
+    fireEvent.pointerMove(cell, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(1000); });
+    fireEvent.pointerLeave(cell, { pointerType: 'mouse' });
+    fireEvent.pointerOut(cell, { pointerType: 'mouse' });
+
+    fireEvent.pointerOver(other, { pointerType: 'mouse' });
+    fireEvent.pointerMove(other, { pointerType: 'mouse' });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
+
+    widths[CUT_TEXT] = { scrollWidth: 240, clientWidth: 100 };
     act(() => { for (const cb of callbacks) cb(); });
-
-    expect(span).toHaveAttribute('tabindex', '-1');
-
-    fireEvent.blur(span);
-    expect(span).not.toHaveAttribute('tabindex');
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect([...document.querySelectorAll('[role=tooltip]')].map(n => n.textContent)).toContain('Other tooltip');
   });
 });

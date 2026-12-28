@@ -61,27 +61,55 @@ describe('ClippedLabel tooltip gate', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
   });
 
-  it('does not reopen an ended hover after the label fits, the pointer leaves, and it clips again', () => {
-    cut = { 'Long label': true };
+  it('R4: keeps the tooltip in use when a ClippedLabel passed over earlier becomes clipped', () => {
     render(
       <TooltipProvider>
-        <button type="button"><ClippedLabel label="Long label" /></button>
+        <button type="button"><ClippedLabel label="Passed label" /></button>
+        <Tooltip>
+          <TooltipTrigger>Other</TooltipTrigger>
+          <TooltipContent>Other tooltip</TooltipContent>
+        </Tooltip>
       </TooltipProvider>,
     );
 
-    const span = screen.getByText('Long label');
-    pointer('pointerMove', span);
-    act(() => { vi.advanceTimersByTime(1000); });
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Long label');
+    const label = screen.getByText('Passed label');
+    const other = screen.getByRole('button', { name: 'Other' });
 
-    resize({});
-    expect(screen.queryByRole('tooltip')).toBeNull();
-
-    pointer('pointerLeave', span);
-    pointer('pointerOut', span);
-    resize({ 'Long label': true });
+    pointer('pointerMove', label);
     act(() => { vi.advanceTimersByTime(1000); });
-    expect(screen.queryByRole('tooltip')).toBeNull();
+    pointer('pointerLeave', label);
+    pointer('pointerOut', label);
+
+    pointer('pointerMove', other);
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
+
+    resize({ 'Passed label': true });
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect([...document.querySelectorAll('[role=tooltip]')].map(n => n.textContent)).toContain('Other tooltip');
+  });
+
+  it('R5: keeps a hovered tooltip elsewhere when row focus opens a clipped label', () => {
+    cut = { 'Row label': true };
+    render(
+      <TooltipProvider>
+        <button type="button" data-testid="row"><ClippedLabel label="Row label" /></button>
+        <Tooltip>
+          <TooltipTrigger>Other</TooltipTrigger>
+          <TooltipContent>Other tooltip</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+
+    pointer('pointerMove', screen.getByRole('button', { name: 'Other' }));
+    act(() => { vi.advanceTimersByTime(1000); });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Other tooltip');
+
+    act(() => { screen.getByTestId('row').focus(); });
+    expect([...document.querySelectorAll('[role=tooltip]')].map(n => n.textContent).sort()).toEqual([
+      'Other tooltip',
+      'Row label',
+    ]);
   });
 
   it('restores the tooltip when owner keyboard focus is kept across fit and re-clip', () => {

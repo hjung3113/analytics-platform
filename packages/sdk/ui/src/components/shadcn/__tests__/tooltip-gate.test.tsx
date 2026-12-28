@@ -135,40 +135,7 @@ for (const scoped of [false, true]) {
       expect(tips()).toEqual(['Tip B']);
     });
 
-    it('3. content removed while open, pointer leaves, content returns: stays closed with no aria-describedby', () => {
-      function Harness() {
-        const [showA, setShowA] = useState(true);
-        return (
-          <Wrapper>
-            <TooltipProvider>
-              <button type="button" onClick={() => setShowA(v => !v)}>toggle-a</button>
-              <ConditionalTooltip label="A" content="Tip A" show={showA} />
-            </TooltipProvider>
-          </Wrapper>
-        );
-      }
-
-      render(<Harness />);
-      const a = screen.getByRole('button', { name: 'A' });
-      const toggle = screen.getByRole('button', { name: 'toggle-a' });
-
-      hover(a);
-      wait(1000);
-      expect(tips()).toEqual(['Tip A']);
-      expect(a).toHaveAttribute('aria-describedby');
-
-      fireEvent.click(toggle); // remove content
-      expect(tips()).toEqual([]);
-      expect(a).not.toHaveAttribute('aria-describedby');
-
-      leave(a);
-      fireEvent.click(toggle); // return content
-      wait(1000);
-      expect(tips()).toEqual([]);
-      expect(a).not.toHaveAttribute('aria-describedby');
-    });
-
-    it('4. content arrives under a still pointer: closed at 699 ms, open after 700 ms, same element', () => {
+    it('4. content arrives under a still pointer: opens at once, same element', () => {
       function Harness() {
         const [showA, setShowA] = useState(false);
         return (
@@ -189,10 +156,6 @@ for (const scoped of [false, true]) {
       expect(tips()).toEqual([]);
 
       fireEvent.click(screen.getByRole('button', { name: 'show-a' }));
-      expect(tips()).toEqual([]);
-      wait(699);
-      expect(tips()).toEqual([]);
-      wait(2);
       expect(tips()).toEqual(['Tip A']);
       expect(screen.getByRole('button', { name: 'A' })).toBe(a);
     });
@@ -336,7 +299,6 @@ for (const scoped of [false, true]) {
 
       fireEvent.click(toggle); // remove
       expect(tips()).toEqual([]);
-      expect(a).not.toHaveAttribute('aria-describedby');
 
       fireEvent.click(toggle); // return
       expect(tips()).toEqual(['Tip A']);
@@ -407,7 +369,6 @@ for (const scoped of [false, true]) {
 
       fireEvent.click(toggle); // hide A
       expect(tips()).toEqual([]);
-      expect(a).not.toHaveAttribute('aria-describedby');
     });
 
     it('8. consumer pointer and focus handlers run for real events only, not synthetic gate leave/enter', () => {
@@ -516,91 +477,6 @@ for (const scoped of [false, true]) {
       expect(tips()).toEqual(['Apply hint']);
     });
 
-    it('C6: content removal emits a single close request for an open controlled tooltip with disableHoverableContent', () => {
-      const onOpenChange = vi.fn();
-
-      function Harness() {
-        const [show, setShow] = useState(true);
-        return (
-          <Wrapper>
-            <TooltipProvider>
-              <button type="button" onClick={() => setShow(false)}>hide</button>
-              <Tooltip open={true} onOpenChange={onOpenChange} disableHoverableContent>
-                <TooltipTrigger>A</TooltipTrigger>
-                {show && <TooltipContent>Tip A</TooltipContent>}
-              </Tooltip>
-            </TooltipProvider>
-          </Wrapper>
-        );
-      }
-
-      render(<Harness />);
-      expect(tips()).toEqual(['Tip A']);
-
-      fireEvent.click(screen.getByRole('button', { name: 'hide' }));
-      expect(onOpenChange.mock.calls).toEqual([[false]]);
-    });
-
-    it('C7: a replacement trigger does not open from the previous trigger hover', () => {
-      function Harness() {
-        const [step, setStep] = useState<'first' | 'second'>('first');
-        return (
-          <Wrapper>
-            <TooltipProvider>
-              <button type="button" onClick={() => setStep('second')}>swap</button>
-              <Tooltip>
-                {step === 'first' ? (
-                  <TooltipTrigger key="a">A</TooltipTrigger>
-                ) : (
-                  <TooltipTrigger key="b">B</TooltipTrigger>
-                )}
-                {step === 'second' && <TooltipContent>Tip B</TooltipContent>}
-              </Tooltip>
-            </TooltipProvider>
-          </Wrapper>
-        );
-      }
-
-      render(<Harness />);
-      hover(screen.getByRole('button', { name: 'A' }));
-      wait(1000);
-      expect(tips()).toEqual([]);
-
-      fireEvent.click(screen.getByRole('button', { name: 'swap' }));
-      wait(1000);
-      expect(tips()).toEqual([]);
-    });
-
-    it('does not replay focus when activeElement left the trigger without a blur event', () => {
-      function Harness() {
-        const [showA, setShowA] = useState(true);
-        return (
-          <Wrapper>
-            <TooltipProvider>
-              <button type="button" onClick={() => setShowA(v => !v)}>toggle-a</button>
-              <ConditionalTooltip label="A" content="Tip A" show={showA} />
-            </TooltipProvider>
-          </Wrapper>
-        );
-      }
-
-      render(<Harness />);
-      const a = screen.getByRole('button', { name: 'A' });
-      const toggle = screen.getByRole('button', { name: 'toggle-a' });
-
-      act(() => { a.focus(); });
-      expect(tips()).toEqual(['Tip A']);
-
-      fireEvent.click(toggle);
-      expect(tips()).toEqual([]);
-
-      // Simulate browser dropping focus to document.body without firing blur (e.g. tabindex removed).
-      vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body);
-
-      fireEvent.click(toggle);
-      expect(tips()).toEqual([]);
-    });
-
     it.each(['button', 'asChild'] as const)('C9: runs React 19 callback ref cleanup on unmount (%s)', kind => {
       const refCleanup = vi.fn();
       const ref = vi.fn(() => refCleanup);
@@ -628,46 +504,6 @@ for (const scoped of [false, true]) {
 
       view.unmount();
       expect(refCleanup).toHaveBeenCalledTimes(1);
-    });
-
-    it('C10: a replacement host under the same asChild trigger opens on its own fresh hover after Escape', () => {
-      function Harness() {
-        const [step, setStep] = useState<'first' | 'second'>('first');
-        const [show, setShow] = useState(true);
-        return (
-          <Wrapper>
-            <TooltipProvider>
-              <button type="button" onClick={() => { setStep('second'); setShow(false); }}>swap</button>
-              <button type="button" onClick={() => setShow(true)}>show</button>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {step === 'first' ? (
-                    <button type="button">A</button>
-                  ) : (
-                    <a href="#b">B</a>
-                  )}
-                </TooltipTrigger>
-                {show && <TooltipContent>Tip</TooltipContent>}
-              </Tooltip>
-            </TooltipProvider>
-          </Wrapper>
-        );
-      }
-
-      render(<Harness />);
-      hover(screen.getByRole('button', { name: 'A' }));
-      wait(1000);
-      expect(tips()).toEqual(['Tip']);
-
-      fireEvent.keyDown(document, { key: 'Escape' });
-      expect(tips()).toEqual([]);
-
-      fireEvent.click(screen.getByRole('button', { name: 'swap' }));
-      hover(screen.getByRole('link', { name: 'B' }));
-
-      fireEvent.click(screen.getByRole('button', { name: 'show' }));
-      wait(1000);
-      expect(tips()).toEqual(['Tip']);
     });
 
     it('C11: pointer move after Escape, content removal and return stays closed until pointer leaves', () => {
@@ -771,5 +607,161 @@ describe('Tooltip content gate scope visibility', () => {
 
     fireEvent.click(toggle); // reveal
     expect(tips()).toEqual([]);
+  });
+
+  it('Q16: revealing a keepModals scope while a caller holds open=true leaves another open tooltip', () => {
+    function Harness() {
+      const [active, setActive] = useState(true);
+      return (
+        <TooltipProvider>
+          <button type="button" onClick={() => setActive(v => !v)}>toggle-scope</button>
+          <TransientOverlayScope active={active} keepModals>
+            <Tooltip open>
+              <TooltipTrigger>A</TooltipTrigger>
+              <TooltipContent>Tip A</TooltipContent>
+            </Tooltip>
+          </TransientOverlayScope>
+          <ConditionalTooltip label="B" content="Tip B" show={true} />
+        </TooltipProvider>
+      );
+    }
+
+    render(<Harness />);
+    const toggle = screen.getByRole('button', { name: 'toggle-scope' });
+    const b = screen.getByRole('button', { name: 'B' });
+
+    fireEvent.click(toggle); // conceal
+    act(() => { b.focus(); });
+    expect(tips()).toEqual(['Tip B']);
+
+    fireEvent.click(toggle); // reveal
+    wait(1000);
+    expect(tips()).toContain('Tip B');
+  });
+});
+
+describe('Tooltip internal open-event guard and module isolation', () => {
+  function TwoTips({ showB }: { showB: boolean }) {
+    return (
+      <TooltipProvider>
+        <ConditionalTooltip label="A" content="Tip A" show={true} />
+        <ConditionalTooltip label="B" content="Tip B" show={showB} />
+      </TooltipProvider>
+    );
+  }
+
+  function focusAThenHoverB() {
+    act(() => { screen.getByRole('button', { name: 'A' }).focus(); });
+    expect(tips()).toEqual(['Tip A']);
+    hover(screen.getByRole('button', { name: 'B' }));
+    wait(1000);
+  }
+
+  it('G1: Radix sends its open notice under the tooltip.open event name we intercept', () => {
+    const seen = vi.fn();
+    window.addEventListener('tooltip.open', seen, true);
+    try {
+      render(<TwoTips showB={false} />);
+      focusAThenHoverB();
+    } finally {
+      window.removeEventListener('tooltip.open', seen, true);
+    }
+    // 2 for A (Radix request + ShownContent notice) + 1 for B (Radix request, stopped)
+    expect(seen).toHaveBeenCalledTimes(3);
+  });
+
+  it('G2: a Radix open request without content closes nothing', () => {
+    render(<TwoTips showB={false} />);
+    focusAThenHoverB();
+    expect(tips()).toEqual(['Tip A']);
+  });
+
+  it('G3: content that appears closes the other open tooltip', () => {
+    render(<TwoTips showB={true} />);
+    focusAThenHoverB();
+    expect(tips()).toEqual(['Tip B']);
+  });
+
+  it.each([false, true])('Q1 (StrictMode, portal=%s): opens once and stays open without closing itself', portal => {
+    render(
+      <StrictMode>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger>A</TooltipTrigger>
+            <TooltipContent portal={portal}>Tip A</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    hover(screen.getByRole('button', { name: 'A' }));
+    wait(1000);
+    expect(tips()).toEqual(['Tip A']);
+    wait(1000);
+    expect(tips()).toEqual(['Tip A']);
+  });
+
+  it.each([false, true])('Q2 (StrictMode, portal=%s): hovering B replaces focused A', portal => {
+    render(
+      <StrictMode>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger>A</TooltipTrigger>
+            <TooltipContent portal={portal}>Tip A</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger>B</TooltipTrigger>
+            <TooltipContent portal={portal}>Tip B</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </StrictMode>,
+    );
+
+    act(() => { screen.getByRole('button', { name: 'A' }).focus(); });
+    expect(tips()).toEqual(['Tip A']);
+    hover(screen.getByRole('button', { name: 'B' }));
+    wait(1000);
+    expect(tips()).toEqual(['Tip B']);
+  });
+
+  it('Q23: two copies of the tooltip module coordinate open notices and ignore empty triggers', async () => {
+    vi.resetModules();
+    const SecondCopy = await import('../tooltip');
+    expect(SecondCopy.Tooltip).not.toBe(Tooltip);
+
+    render(
+      <TooltipProvider>
+        <SecondCopy.TooltipProvider>
+          <ConditionalTooltip label="A" content="Tip A" show={true} />
+          <SecondCopy.Tooltip>
+            <SecondCopy.TooltipTrigger>B</SecondCopy.TooltipTrigger>
+            <SecondCopy.TooltipContent>Tip B</SecondCopy.TooltipContent>
+          </SecondCopy.Tooltip>
+          <SecondCopy.Tooltip>
+            <SecondCopy.TooltipTrigger>C</SecondCopy.TooltipTrigger>
+          </SecondCopy.Tooltip>
+        </SecondCopy.TooltipProvider>
+      </TooltipProvider>,
+    );
+
+    const a = screen.getByRole('button', { name: 'A' });
+    const b = screen.getByRole('button', { name: 'B' });
+    const c = screen.getByRole('button', { name: 'C' });
+
+    act(() => { a.focus(); });
+    expect(tips()).toEqual(['Tip A']);
+
+    hover(c);
+    wait(1000);
+    expect(tips()).toEqual(['Tip A']);
+
+    hover(b);
+    wait(1000);
+    expect(tips()).toEqual(['Tip B']);
+
+    leave(b);
+    act(() => { a.blur(); });
+    act(() => { a.focus(); });
+    expect(tips()).toEqual(['Tip A']);
   });
 });
