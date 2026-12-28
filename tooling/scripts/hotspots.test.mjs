@@ -244,6 +244,7 @@ test('wrongRuleIds reads the IDs of the «Wrong rules» line only, short lists a
   assert.deepEqual(ids('- **Wrong rules:** COM-02·04·05 (C6), CHT-17\n  and CHT-18\n\nCOM-09 holds'), ['COM-02', 'COM-04', 'COM-05', 'CHT-17', 'CHT-18']);
   assert.deepEqual(ids('Wrong rules:\n- TST-01: old path\n- TST-02\n\n## Details\nTST-03'), ['TST-01', 'TST-02']);
   assert.deepEqual(ids('**Wrong rules:**\n\n- TST-01: old path\n\nTST-03'), ['TST-01'], 'a list after an empty line');
+  assert.deepEqual(ids('Wrong rules:\n\n## Details\nTST-01 was checked'), [], 'an empty field does not reach into the next section');
   assert.deepEqual(ids('Wrong rules: none\n  (TST-02 was checked)'), []);
   assert.deepEqual(ids('Wrong rules: none\nRule proposal: TST-04'), []);
   assert.deepEqual(ids('Wrong rules: DCK-06 at 2863–2907 and 12'), ['DCK-06'], 'a line number is no rule');

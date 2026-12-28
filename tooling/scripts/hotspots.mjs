@@ -145,7 +145,10 @@ export function wrongRuleIds(text) {
   if (start < 0) return new Set();
   const value = lines[start].replace(WRONG_RULES_LINE, '').replaceAll('*', '').trim();
   if (/^(?:none|없음)/i.test(value)) return new Set();
-  if (!value) while (start + 1 < lines.length && !lines[start + 1].trim()) start++;
+  if (!value) {
+    const next = lines.findIndex((line, i) => i > start && line.trim());
+    if (next > 0 && /^\s*[-*+] /.test(lines[next])) start = next - 1;
+  }
   const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
   const block = lines.slice(start, length < 0 ? undefined : start + 1 + length).join('\n');
   return new Set([...block.matchAll(RULE_ID_LIST)].flatMap(([list]) => {

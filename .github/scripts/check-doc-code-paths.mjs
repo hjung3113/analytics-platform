@@ -38,7 +38,8 @@
 // Exit status: 0 = clean, 1 = at least one missing path, broken review rule, guide link or Claude-only document, 2 = usage / git error.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
@@ -357,6 +358,14 @@ export function rulesToRecheck(rules, baseLines, changed) {
   return rules.filter((rule) => baseLines.has(rule.text))
     .map((rule) => ({ ...rule, touched: changed.filter(names(rule)) }))
     .filter((rule) => rule.touched.length);
+}
+
+/** Rule-shaped lines of every guide in a commit, from one search, so a moved guide keeps its rules. The options pin the output against a
+ * user's `grep.*` settings. An incomplete search (status 1 = no match) gives no line: a missing notice, never a failed check. */
+export function ruleLinesAt(root, commit) {
+  const found = spawnSync('git', ['grep', '-h', '--no-color', '--no-line-number', '--no-column', '-E', '^[-*+] \\*\\*', commit, '--',
+    ':(glob)**/AGENTS.md', ':(glob)**/rules.md', COMMON_RULES_FILE], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return new Set(found.status === 0 && !found.stderr ? found.stdout.split(/\r?\n/) : []);
 }
 
 /** One workflow command is one line; the runner turns these escapes back. */
@@ -730,6 +739,24 @@ function selfTest() {
   expectAgain(again(['packages/sdk/src/__tests__/e.test.tsx', 'packages/sdk/src/f.test.ts', 'packages/sdk/xf.test.ts']), ['RCK-05 packages/sdk/src/__tests__/e.test.tsx packages/sdk/src/f.test.ts'],
     'a check command names a test from its package folder or by file name');
   expectAgain(again(['packages/sdk/b.ts'], was.map((line) => line.replace('new text', 'old text'))), [], 'a rule corrected in the same change is not listed');
+  const repo = mkdtempSync(path.join(tmpdir(), 'rule-lines-'));
+  const env = { ...process.env };
+  try {
+    const line = '- **RCK-01** · `packages/sdk/a.ts` · kept · check: `pnpm test`';
+    mkdirSync(path.join(repo, 'packages/sdk'), { recursive: true });
+    writeFileSync(path.join(repo, 'packages/sdk/AGENTS.md'), `# Guide\r\n\r\n## Invariants\r\n\r\n${line}\r\n`);
+    git(repo, ['init', '-q']);
+    git(repo, ['add', '-A']);
+    git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base']);
+    for (const [i, key] of ['grep.lineNumber', 'grep.column', 'grep.fullName'].entries()) Object.assign(process.env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: 'true' });
+    process.env.GIT_CONFIG_COUNT = '3';
+    assert(ruleLinesAt(repo, 'HEAD').has(line), 'the base rules do not depend on the grep settings of the user or on CRLF');
+    assert(ruleLinesAt(repo, 'missing').size === 0, 'a failed search gives no rule');
+  } finally {
+    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
+    Object.assign(process.env, env);
+    rmSync(repo, { recursive: true, force: true });
+  }
   assert(commandText('a%0A:\r\nb') === 'a%250A:%0D%0Ab', 'a notice stays one line');
   console.log('check-doc-code-paths self-test passed');
 }
@@ -771,10 +798,7 @@ function main() {
   const rules = ceilings.length ? ceilings : findRuleProblems(ruleDocs, exists, legacySizes);
   // Against the working tree, so a local run sees uncommitted work; --no-renames also gives the old path of a moved file.
   const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', base]).split('\0').filter(Boolean);
-  // One search of the base tree for all guides. Status 1 = no match.
-  const found = spawnSync('git', ['grep', '-h', '--no-color', '-E', '^[-*+] \\*\\*', base, '--', ':(glob)**/AGENTS.md', ':(glob)**/rules.md', COMMON_RULES_FILE],
-    { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const recheck = rulesToRecheck(guideRules(ruleDocs), new Set((found.stdout ?? '').split('\n')), changed);
+  const recheck = rulesToRecheck(guideRules(ruleDocs), ruleLinesAt(root, base), changed);
   if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly, recheck: recheck.map(({ id, file, line, touched }) => ({ id, file, line, touched })) }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
