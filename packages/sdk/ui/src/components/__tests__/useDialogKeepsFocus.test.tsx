@@ -39,6 +39,28 @@ describe.each(Object.entries(hosts))('%s', (_name, Host) => {
     await waitFor(() => { expect(content()).toHaveFocus(); });
   });
 
+  it('gives focus back to the control when it is enabled again', async () => {
+    const view = (pending: boolean) => <Host><button type="button" disabled={pending}>삭제</button></Host>;
+    const { rerender } = render(view(false));
+    screen.getByRole('button', { name: '삭제' }).focus();
+    rerender(view(true));
+    await waitFor(() => { expect(content()).toHaveFocus(); });
+    rerender(view(false));
+    await waitFor(() => { expect(screen.getByRole('button', { name: '삭제' })).toHaveFocus(); });
+  });
+
+  it('does not take focus back from the control the person moved to', async () => {
+    const view = (pending: boolean) => <Host><button type="button" disabled={pending}>삭제</button><button type="button">취소</button></Host>;
+    const { rerender } = render(view(false));
+    screen.getByRole('button', { name: '삭제' }).focus();
+    rerender(view(true));
+    await waitFor(() => { expect(content()).toHaveFocus(); });
+    screen.getByRole('button', { name: '취소' }).focus();
+    rerender(view(false));
+    await settle();
+    expect(screen.getByRole('button', { name: '취소' })).toHaveFocus();
+  });
+
   it('leaves focus on a control that stays enabled', async () => {
     const view = (pending: boolean) => <Host><button type="button" disabled={pending}>삭제</button><button type="button">취소</button></Host>;
     const { rerender } = render(view(false));
