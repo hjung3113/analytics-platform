@@ -1,0 +1,154 @@
+import { describe, expect, it } from 'vitest';
+import { actionOf, chartKeymap, conflictsOf, readChartKeys, type ChartKeys } from '../chartKeymap';
+
+describe('readChartKeys (section 5 table)', () => {
+  it.each([undefined, null, 'ctrl', 123, []])('absent or unreadable value (%o) gives default ctrl set', (raw) => {
+    expect(readChartKeys(raw)).toEqual({ v: 1, set: 'ctrl' });
+  });
+
+  it('preserves unknown action ids for write-back without using them in the keymap', () => {
+    const read = readChartKeys({
+      v: 1,
+      set: 'ctrl',
+      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.back': 'Shift+KeyB' },
+    });
+    expect(read).toEqual({
+      v: 1,
+      set: 'ctrl',
+      own: { 'future.action': 'Shift+KeyQ', 'future.off': null, 'view.back': 'Shift+KeyB' },
+    });
+    const map = chartKeymap(read);
+    expect(map.bindings.get('view.back')).toBe('Shift+KeyB');
+    expect(map.bindings.has('future.action' as never)).toBe(false);
+  });
+
+  it('drops unreadable or refused bindings per action so only those fall back to set defaults', () => {
+    const read = readChartKeys({
+      v: 1,
+      set: 'ctrl',
+      own: {
+        'time.zoom': 'Wheel', // refused: plain wheel
+        'rows.zoom': 'Mod+KeyK', // refused: wrong takes + platform
+        'view.back': 'Mod+KeyZ', // refused: platform
+        'view.all': 'KeyF', // valid
+        'time.pan': null, // valid: explicitly disabled
+        'time.zoomIn': 42, // unreadable
+      },
+    });
+    expect(read).toEqual({
+      v: 1,
+      set: 'ctrl',
+      own: { 'view.all': 'KeyF', 'time.pan': null },
+    });
+    const map = chartKeymap(read);
+    expect(map.bindings.get('time.zoom')).toBe('Mod+Wheel');
+    expect(map.bindings.get('rows.zoom')).toBe('Mod+Shift+Wheel');
+    expect(map.bindings.get('view.back')).toBe('Shift+KeyZ');
+    expect(map.bindings.get('view.all')).toBe('KeyF');
+    expect(map.bindings.get('time.pan')).toBeNull();
+  });
+
+  it.each([
+    { v: 2, set: 'letters', own: { 'view.back': 'Shift+KeyB' } },
+    { v: 0, set: 'letters' },
+    { set: 'letters' },
+    { v: 1, set: 'unknown' },
+    { v: 1, set: 'letters', own: ['not-a-record'] },
+  ])('a different v or bad shape (%o) gives defaults whole', (raw) => {
+    expect(readChartKeys(raw)).toEqual({ v: 1, set: 'ctrl' });
+  });
+});
+
+describe('chartKeymap and conflictsOf', () => {
+  it('lets a person own choice win over a set default and records the lost default', () => {
+    const keys: ChartKeys = { v: 1, set: 'ctrl', own: { 'both.zoom': 'Mod+Wheel' } };
+    const { bindings, lost } = chartKeymap(keys);
+    expect(bindings.get('both.zoom')).toBe('Mod+Wheel');
+    expect(bindings.get('time.zoom')).toBeNull();
+    expect(lost.get('time.zoom')).toBe('both.zoom');
+    expect(lost.size).toBe(1);
+  });
+
+  it('lets the earlier action in CHART_ACTIONS win between two own choices', () => {
+    const keys: ChartKeys = {
+      v: 1,
+      set: 'ctrl',
+      own: { 'both.zoom': 'Alt+Wheel', 'rows.zoom': 'Alt+Wheel' },
+    };
+    const { bindings, lost } = chartKeymap(keys);
+    expect(bindings.get('rows.zoom')).toBe('Alt+Wheel');
+    expect(bindings.get('both.zoom')).toBeNull();
+    expect(lost.get('both.zoom')).toBe('rows.zoom');
+  });
+
+  it('lists other actions currently holding a binding via conflictsOf', () => {
+    const keys: ChartKeys = { v: 1, set: 'ctrl' };
+    expect(conflictsOf(keys, 'both.zoom', 'Mod+Wheel')).toEqual(['time.zoom']);
+    expect(conflictsOf(keys, 'time.zoom', 'Mod+Wheel')).toEqual([]);
+    expect(conflictsOf(keys, 'both.zoom', 'Alt+Wheel')).toEqual([]);
+    expect(conflictsOf(keys, 'both.zoom', null)).toEqual([]);
+  });
+});
+
+describe('actionOf', () => {
+  const ctrlMap = chartKeymap({ v: 1, set: 'ctrl' });
+  const lettersMap = chartKeymap({ v: 1, set: 'letters' });
+
+  it('reads keys by physical code, not character (Korean IME or shifted Plus)', () => {
+    // KeyZ with Korean IME sends key='ㅋ', but code is still 'KeyZ'
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', key: 'ㅋ', shiftKey: true })).toBe('view.back');
+    // Equal with or without Shift, and NumpadAdd, all mean Plus
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '=', shiftKey: false })).toBe('time.zoomIn');
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', key: '+', shiftKey: true })).toBe('time.zoomIn');
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'NumpadAdd', key: '+', shiftKey: false })).toBe('time.zoomIn');
+    // Minus and NumpadSubtract both mean Minus
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Minus', key: '-', shiftKey: false })).toBe('time.zoomOut');
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'NumpadSubtract', key: '-', shiftKey: false })).toBe('time.zoomOut');
+    // Shift+ArrowUp / Shift+ArrowDown
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'ArrowUp', key: 'ArrowUp', shiftKey: true })).toBe('rows.taller');
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'ArrowDown', key: 'ArrowDown', shiftKey: true })).toBe('rows.shorter');
+  });
+
+  it('returns null for key events during IME composition', () => {
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', shiftKey: true, isComposing: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', keyCode: 229 })).toBeNull();
+  });
+
+  it('never matches when extra modifiers are held', () => {
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'KeyZ', shiftKey: true, altKey: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Equal', ctrlKey: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'key', code: 'Minus', shiftKey: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'drag', shiftKey: true, altKey: true })).toBeNull();
+    expect(actionOf(ctrlMap, { kind: 'wheel', ctrlKey: true, altKey: true })).toBeNull();
+  });
+
+  it('matches wheel and drag bindings in ctrl and letters sets including held letters', () => {
+    expect(actionOf(ctrlMap, { kind: 'wheel', ctrlKey: true })).toBe('time.zoom');
+    expect(actionOf(ctrlMap, { kind: 'wheel', metaKey: true })).toBe('time.zoom');
+    expect(actionOf(ctrlMap, { kind: 'wheel', ctrlKey: true, shiftKey: true })).toBe('rows.zoom');
+    expect(actionOf(ctrlMap, { kind: 'wheel', shiftKey: true })).toBe('time.pan');
+    expect(actionOf(ctrlMap, { kind: 'wheel' })).toBeNull();
+
+    expect(actionOf(lettersMap, { kind: 'wheel' }, 'KeyX')).toBe('time.zoom');
+    expect(actionOf(lettersMap, { kind: 'wheel' }, 'KeyY')).toBe('rows.zoom');
+    expect(actionOf(lettersMap, { kind: 'wheel' }, 'KeyZ')).toBe('both.zoom');
+    expect(actionOf(lettersMap, { kind: 'wheel', shiftKey: true }, null)).toBe('time.pan');
+
+    expect(actionOf(ctrlMap, { kind: 'drag' })).toBe('range.pick');
+    expect(actionOf(ctrlMap, { kind: 'drag', shiftKey: true })).toBe('view.drag');
+    expect(actionOf(ctrlMap, { kind: 'drag', button: 2 })).toBeNull();
+  });
+
+  it('keeps trackpad pinch (ctrlKey wheel alone) as time.zoom unless another action owns Mod+Wheel', () => {
+    // In letters set, time.zoom is KeyX+Wheel, nobody owns Mod+Wheel -> pinch stays time.zoom
+    expect(actionOf(lettersMap, { kind: 'wheel', ctrlKey: true })).toBe('time.zoom');
+    // metaKey alone is not a trackpad pinch
+    expect(actionOf(lettersMap, { kind: 'wheel', metaKey: true })).toBeNull();
+    // Even if time.zoom is explicitly disabled, pinch stays time.zoom when nobody owns Mod+Wheel
+    const disabledZoom = chartKeymap({ v: 1, set: 'ctrl', own: { 'time.zoom': null } });
+    expect(actionOf(disabledZoom, { kind: 'wheel', ctrlKey: true })).toBe('time.zoom');
+    // When another action claims Mod+Wheel, that action wins
+    const reassigned = chartKeymap({ v: 1, set: 'ctrl', own: { 'both.zoom': 'Mod+Wheel' } });
+    expect(actionOf(reassigned, { kind: 'wheel', ctrlKey: true })).toBe('both.zoom');
+  });
+});
