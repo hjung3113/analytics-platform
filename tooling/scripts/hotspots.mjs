@@ -43,6 +43,7 @@ const RECORD = '\x1e';
 const RULE_CITATION = new RegExp(`\\b${RULE_ID.source}\\b`, 'g');
 const RULE_DECLARATION_LINE = new RegExp(`^\\+- \\*\\*(${RULE_ID.source})\\*\\* ·`);
 const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
+const REASON_LENGTH = 200;
 const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
 const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
 
@@ -137,24 +138,28 @@ function git(args, root = ROOT) {
   return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
 }
 
-/** The rule IDs a report's `Wrong rules:` line names, with its continuation up to a blank line or the next `Label:` line. A list may follow
+/** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line or the next `Label:` line. A list may follow
  * an empty line, `none` ends it, and `COM-02·04` names two. A rule named only as a comparison counts too: the lead reads the report. */
-export function wrongRuleIds(text) {
+export function wrongRules(text) {
   const lines = text.split('\n');
   let start = lines.findIndex((line) => WRONG_RULES_LINE.test(line));
-  if (start < 0) return new Set();
+  if (start < 0) return new Map();
   const value = lines[start].replace(WRONG_RULES_LINE, '').replaceAll('*', '').trim();
-  if (/^(?:none|없음)/i.test(value)) return new Set();
+  if (/^(?:none|없음)/i.test(value)) return new Map();
   if (!value) {
     const next = lines.findIndex((line, i) => i > start && line.trim());
     if (next > 0 && /^\s*[-*+] /.test(lines[next])) start = next - 1;
   }
   const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
-  const block = lines.slice(start, length < 0 ? undefined : start + 1 + length).join('\n');
-  return new Set([...block.matchAll(RULE_ID_LIST)].flatMap(([list]) => {
-    const [first, ...rest] = list.split('·');
-    return [first, ...rest.map((number) => `${first.replace(/\d+$/, '')}${number}`)];
-  }));
+  const named = new Map();
+  for (const line of lines.slice(start, length < 0 ? undefined : start + 1 + length)) {
+    const reason = line.replace(WRONG_RULES_LINE, '').replace(/^[\s*+-]+/, '').trim();
+    for (const [list] of line.matchAll(RULE_ID_LIST)) {
+      const [first, ...rest] = list.split('·');
+      for (const id of [first, ...rest.map((number) => `${first.replace(/\d+$/, '')}${number}`)]) if (!named.has(id)) named.set(id, reason);
+    }
+  }
+  return named;
 }
 
 /** Dates (ISO) of each rule's declaration (`- **<ID>** ·`) in any guide path: `added` = first commit, `changed` = last commit that gave it another text.
@@ -254,11 +259,15 @@ function report({ out, reports, since }, root = resolveRoot()) {
   console.log(`\n## Rules no review report cited since ${from.slice(0, 10)} (${result.rules.length} of ${rules.length}; ${texts.length} report(s) in ${dirs.join(', ')}; ${result.tooNew} newer rule(s) not judged)\n`);
   for (const rule of result.rules) console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\``);
 
-  const wrong = cited.map((entry) => ({ ...entry, ids: wrongRuleIds(entry.text) }));
+  const wrong = cited.map((entry) => ({ ...entry, ids: wrongRules(entry.text) }));
   const open = rules.map((rule) => ({ rule, by: wrong.filter(({ at, ids }) => ids.has(rule.id) && at > Date.parse(dates.get(rule.id)?.changed ?? 0)) }))
     .filter(({ by }) => by.length);
   console.log(`\n## Rules a review called wrong and nobody changed since (${open.length})\n`);
-  for (const { rule, by } of open) console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\` · ${by.map(({ file }) => `\`${path.basename(file)}\``).join(', ')}`);
+  for (const { rule, by } of open) {
+    const last = by.reduce((a, b) => (b.at > a.at ? b : a));
+    const reason = last.ids.get(rule.id);
+    console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\` · ${by.map(({ file }) => `\`${path.basename(file)}\``).join(', ')} · ${reason.length > REASON_LENGTH ? `${reason.slice(0, REASON_LENGTH)}…` : reason}`);
+  }
 }
 
 function main() {

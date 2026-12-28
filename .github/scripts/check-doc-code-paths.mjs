@@ -32,14 +32,10 @@
 //   paths are compared by their bytes, so an unmerged record is neither a guide nor a sibling, and two names that decode to the same
 //   U+FFFD string stay distinct (a byte that is not UTF-8 prints as `<hex>`). Link blobs are read once per object ID.
 //
-// Rules to check again: when a change touches a file that a rule names and leaves the rule as it was, the rule is printed (in CI as one
-//   notice). It never fails: most rules still hold.
-//
 // Exit status: 0 = clean, 1 = at least one missing path, broken review rule, guide link or Claude-only document, 2 = usage / git error.
 
-import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
@@ -324,7 +320,7 @@ export function findRuleProblems(documents, exists, legacySizes = {}) {
   return problems;
 }
 
-/** Well-formed rules of folder guides, folder `rules.md` and `.agents/rules/common.md` as `{ file, line, id, text, target, targets, check, checks, tags }`; targets drop a `:line` suffix. Broken lines are findRuleProblems' to report. */
+/** Well-formed rules of folder guides, folder `rules.md` and `.agents/rules/common.md` as `{ file, line, id, target, targets, check, checks, tags }`; targets drop a `:line` suffix. Broken lines are findRuleProblems' to report. */
 export function guideRules(documents) {
   const rules = [];
   for (const { file, text } of documents) {
@@ -337,7 +333,6 @@ export function guideRules(documents) {
         file,
         line,
         id: parsed.id,
-        text: content,
         target: targets[0] ?? '',
         targets,
         check: parsed.checks[0] ?? '',
@@ -348,28 +343,6 @@ export function guideRules(documents) {
   }
   return rules;
 }
-
-/** Rules that name a changed file, as their path or in their check, while their own line stays as it was: `baseLines` holds the guide lines of
- * the base, wherever the guide was then. Only a file counts: a folder or glob rule would show up on nearly every change. A check command
- * names a test from its package folder or by file name alone, so there the end of the path is enough. */
-export function rulesToRecheck(rules, baseLines, changed) {
-  const names = (rule) => (file) => rule.targets.includes(file) || rule.checks.flatMap((check) => check.split(/\s+/)).some((word) =>
-    word.replace(/:\d+(?:[-:]\d+)*$/, '') === file || (/\.(?:test|spec)\.[cm]?[jt]sx?$/.test(word) && file.endsWith(`/${word}`)));
-  return rules.filter((rule) => baseLines.has(rule.text))
-    .map((rule) => ({ ...rule, touched: changed.filter(names(rule)) }))
-    .filter((rule) => rule.touched.length);
-}
-
-/** Rule-shaped lines of every guide in a commit, from one search, so a moved guide keeps its rules. The options pin the output against a
- * user's `grep.*` settings. An incomplete search (status 1 = no match) gives no line: a missing notice, never a failed check. */
-export function ruleLinesAt(root, commit) {
-  const found = spawnSync('git', ['grep', '-h', '--no-color', '--no-line-number', '--no-column', '-E', '^[-*+] \\*\\*', commit, '--',
-    ':(glob)**/AGENTS.md', ':(glob)**/rules.md', COMMON_RULES_FILE], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return new Set(found.status === 0 && !found.stderr ? found.stdout.split(/\r?\n/) : []);
-}
-
-/** One workflow command is one line; the runner turns these escapes back. */
-const commandText = (text) => text.replaceAll('%', '%25').replaceAll('\r', '%0D').replaceAll('\n', '%0A');
 
 export function git(root, args, input, encoding = 'utf8') {
   return execFileSync('git', args, { cwd: root, encoding, maxBuffer: 256 * 1024 * 1024, input });
@@ -724,40 +697,6 @@ function selfTest() {
   ], globExists);
   assert(c9Common.length === 4 && c9Common.every((p) => p.problem.startsWith('broken rule line')),
     `C9: common rule with path or check field must fail, got ${JSON.stringify(c9Common)}`);
-  const named = guideRules([{ file: 'packages/sdk/rules.md', text: [
-    '- **RCK-01** · `packages/sdk/a.ts` · kept · check: `packages/sdk/a.test.ts:12-20`',
-    '- **RCK-02** · `packages/sdk/b.ts` · new text · check: `pnpm --filter x test packages/sdk/c.test.ts`',
-    '- **RCK-03** · `packages/sdk` · folder rule · check: `pnpm test`',
-    '- **RCK-04** · `packages/sdk/a.ts` · new rule · check: `pnpm test`',
-    '- **RCK-05** · `packages/sdk/d.ts` · short names · check: `pnpm --filter x exec vitest run src/__tests__/e.test.tsx f.test.ts -t "a.ts"`',
-  ].join('\n') }]);
-  const was = named.filter(({ id }) => id !== 'RCK-04').map(({ text: line }) => line);
-  const again = (changed, baseLines = was) => rulesToRecheck(named, new Set(baseLines), changed).map(({ id, touched }) => `${id} ${touched.join(' ')}`);
-  const expectAgain = (actual, expected, message) => assert(JSON.stringify(actual) === JSON.stringify(expected), `${message}, got ${JSON.stringify(actual)}`);
-  expectAgain(again(['packages/sdk/a.ts', 'packages/sdk/other.ts']), ['RCK-01 packages/sdk/a.ts'], 'a changed file names its rule; a folder rule and a new rule stay out');
-  expectAgain(again(['packages/sdk/a.test.ts', 'packages/sdk/c.test.ts']), ['RCK-01 packages/sdk/a.test.ts', 'RCK-02 packages/sdk/c.test.ts'], 'a changed check counts, with a line suffix or inside a command');
-  expectAgain(again(['packages/sdk/src/__tests__/e.test.tsx', 'packages/sdk/src/f.test.ts', 'packages/sdk/xf.test.ts']), ['RCK-05 packages/sdk/src/__tests__/e.test.tsx packages/sdk/src/f.test.ts'],
-    'a check command names a test from its package folder or by file name');
-  expectAgain(again(['packages/sdk/b.ts'], was.map((line) => line.replace('new text', 'old text'))), [], 'a rule corrected in the same change is not listed');
-  const repo = mkdtempSync(path.join(tmpdir(), 'rule-lines-'));
-  const env = { ...process.env };
-  try {
-    const line = '- **RCK-01** · `packages/sdk/a.ts` · kept · check: `pnpm test`';
-    mkdirSync(path.join(repo, 'packages/sdk'), { recursive: true });
-    writeFileSync(path.join(repo, 'packages/sdk/AGENTS.md'), `# Guide\r\n\r\n## Invariants\r\n\r\n${line}\r\n`);
-    git(repo, ['init', '-q']);
-    git(repo, ['add', '-A']);
-    git(repo, ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'base']);
-    for (const [i, key] of ['grep.lineNumber', 'grep.column', 'grep.fullName'].entries()) Object.assign(process.env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: 'true' });
-    process.env.GIT_CONFIG_COUNT = '3';
-    assert(ruleLinesAt(repo, 'HEAD').has(line), 'the base rules do not depend on the grep settings of the user or on CRLF');
-    assert(ruleLinesAt(repo, 'missing').size === 0, 'a failed search gives no rule');
-  } finally {
-    for (const key of Object.keys(process.env)) if (!(key in env)) delete process.env[key];
-    Object.assign(process.env, env);
-    rmSync(repo, { recursive: true, force: true });
-  }
-  assert(commandText('a%0A:\r\nb') === 'a%250A:%0D%0Ab', 'a notice stays one line');
   console.log('check-doc-code-paths self-test passed');
 }
 
@@ -796,10 +735,7 @@ function main() {
   const baseAllowlist = readBase(ALLOWLIST_FILE);
   const ceilings = allowlistProblems(legacySizes, baseAllowlist === null ? null : JSON.parse(baseAllowlist), guides, readBase);
   const rules = ceilings.length ? ceilings : findRuleProblems(ruleDocs, exists, legacySizes);
-  // Against the working tree, so a local run sees uncommitted work; --no-renames also gives the old path of a moved file.
-  const changed = git(root, ['diff', '--name-only', '--no-renames', '-z', base]).split('\0').filter(Boolean);
-  const recheck = rulesToRecheck(guideRules(ruleDocs), ruleLinesAt(root, base), changed);
-  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly, recheck: recheck.map(({ id, file, line, touched }) => ({ id, file, line, touched })) }, null, 2));
+  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules, guideLinks, claudeOnly }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
     if (missing.length) console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
@@ -809,11 +745,6 @@ function main() {
     if (guideLinks.length) console.error(`\n${guideLinks.length} guide link problem(s). Add a \`CLAUDE.md\` symlink to \`AGENTS.md\` beside each guide (.agents/README.md).`);
     for (const file of claudeOnly) console.error(`${file}: only Claude loads this file. Move the rule to the folder guide or a docs/ file it points to (.agents/README.md).`);
     if (!missing.length && !rules.length && !guideLinks.length && !claudeOnly.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
-  }
-  if (recheck.length && !json) {
-    const lines = [`${recheck.length} rule(s) name a file this change touches. Check that each still holds, and correct it here if not:`,
-      ...recheck.map((rule) => `${rule.id} ${rule.file}:${rule.line} (${rule.touched.join(', ')})`)];
-    console.log(process.env.GITHUB_ACTIONS ? `::notice title=Folder guide rules::${commandText(lines.join('\n'))}` : `\n${lines.join('\n')}`);
   }
   process.exit(missing.length || rules.length || guideLinks.length || claudeOnly.length ? 1 : 0);
 }
