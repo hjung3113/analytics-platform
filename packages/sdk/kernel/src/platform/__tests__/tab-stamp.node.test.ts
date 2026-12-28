@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { isRecord } from '@ap/contracts';
 import { enterPane } from '../../links/detail-expansion';
+import { readPaneScreen } from '../../host';
 import type { PaneScreen } from '../PaneProviders';
-import { besideOf, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
+import { applySideEdit, besideOf, normalizeSides, readTabStamp, sameSide, sidesChange, withTabStamp, type SideScreen, type TabStamp } from '../tab-stamp';
 
 const s = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const first = s('first', '?v=1&q=a');
@@ -146,4 +147,40 @@ describe('compatibility baseline and frozen old reader/writer (section 3)', () =
     const afterTabReturn = oldStampFor(oldRead, { tab: { owner: 'owner-1', tab: 'tab-b', side: [first] } }, true);
     expect(readTabStamp({ apTab: { v: 1, ...afterTabReturn } })?.side).toEqual([{ id: 'side', screen: first }]);
   });
+});
+
+describe('an optional home in a history entry', () => {
+  it('round-trips through the stamp and the previous shape check accepts it', () => {
+    const home = { tab: 'origin-round-trip', side: 'plot' };
+    const stamp = { owner: 'owner-1', tab: 'host-round-trip', side: [{ id: 'side', screen: { ...first, home } }] };
+    const encoded = withTabStamp({}, stamp);
+    expect(readTabStamp(encoded)).toEqual(stamp);
+    expect(oldReadTabStamp(encoded)?.side[0]).toMatchObject({ home });
+    expect(sameSide(stamp.side, [{ id: 'side', screen: first }])).toBe(false);
+  });
+
+  it('drops a malformed home without dropping the pane', () => {
+    const encoded = { apTab: { v: 1, owner: 'owner-1', tab: 'host-malformed', side: [{ ...first, home: { tab: 'origin-malformed', side: 7 } }] } };
+    expect(readTabStamp(encoded)?.side).toEqual([{ id: 'side', screen: first }]);
+  });
+
+  it('keeps the home only for edits to the same route', () => {
+    const home = { tab: 'origin-edit', side: null };
+    const shown = [{ id: 'pane-edit', screen: { ...first, home } }];
+    const edited = { ...first, query: '?v=1&q=changed' };
+    expect(applySideEdit(shown, { do: 'edit', id: 'pane-edit', screen: edited })).toEqual([{ id: 'pane-edit', screen: { ...edited, home } }]);
+    expect(applySideEdit(shown, { do: 'edit', id: 'pane-edit', screen: second })).toEqual([{ id: 'pane-edit', screen: second }]);
+    expect(applySideEdit(shown, { do: 'open', over: 'pane-edit', id: 'replacement', screen: edited })).toEqual([{ id: 'pane-edit', screen: edited }]);
+  });
+});
+
+it('reuses a pane whose home fields were supplied in another order', () => {
+  const shown = [{ id: 'order-pane', screen: { ...first, home: { tab: 'order-source', side: null } } }];
+  expect(sameSide(shown, [{ id: 'order-pane', screen: { ...first, home: { side: null, tab: 'order-source' } } }])).toBe(true);
+});
+
+it('reads stored screens with the public unary callback and drops every home', () => {
+  const home = { tab: 'callback-source', side: null };
+  const screens = [{ ...first, home }, { ...second, home }];
+  expect(screens.map(readPaneScreen)).toEqual([first, second]);
 });

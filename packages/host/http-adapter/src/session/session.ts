@@ -54,6 +54,8 @@ export type SessionStore = {
   csrfToken(): string;
   /** Revision of the live session and its CSRF token, or null after confirmed loss. */
   generation(): number | null;
+  /** The sender still owns this document and no re-check is running or awaiting retry. */
+  confirmsActor(sender: string): boolean;
   subscribe(onChange: () => void): () => void;
   beginUpload(): () => void;
   /**
@@ -202,6 +204,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     defaultRangeTo: () => defaultRangeTo,
     csrfToken: () => csrfToken,
     generation: () => generation,
+    confirmsActor: sender => generation !== null && session.user.id === sender && inflight === null && failures === 0,
     beginUpload() {
       uploadsInFlight += 1;
       return () => { uploadsInFlight -= 1; };

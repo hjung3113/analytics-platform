@@ -19,8 +19,8 @@ function drawCards(ids: string[], inner: (id: string) => string = id => `<button
 }
 const before = () => { const button = document.createElement('button'); button.textContent = 'before'; document.body.prepend(button); };
 const hide = (...ids: string[]) => { for (const id of ids) document.getElementById(`card-${id}`)!.hidden = true; };
-const mount = async (layout: DockNode, options: { ids?: string[]; maximized?: string } = {}) => {
-  const dock = mountDock({ layout, ids: options.ids, maximized: options.maximized, props: { outside } });
+const mount = async (layout: DockNode, options: { ids?: string[]; maximized?: string; minimum?: { width: number; height: number } } = {}) => {
+  const dock = mountDock({ layout, ids: options.ids, maximized: options.maximized, props: { outside, minPanelSize: options.minimum } });
   await screen.findAllByRole('tab');
   // The content stands after the layout in the page.
   document.body.append(document.getElementById('cards')!);
@@ -58,6 +58,14 @@ it('says the places in the commit that first draws the layout, once the engine i
   drawCards(['a', 'b']);
   mountDock({ layout: row([50, 50], group(['a']), group(['b'])), ids: ['a', 'b'], props: { outside } });
   expect(places.map(({ panelId, visible }) => [panelId, visible])).toEqual([['a', true], ['b', true]]);
+});
+
+it('keeps a row too narrow for its panels in place, for a card would not follow its scroll', async () => {
+  drawCards(['a', 'b']);
+  await mount(row([50, 50], group(['a']), group(['b'])), { ids: ['a', 'b'], minimum: { width: 220, height: 150 } });
+  sizes.resize(306, 400);
+  expect(document.querySelectorAll('[data-dock-split]')).toHaveLength(1);
+  expect(document.querySelectorAll('[data-dock-scrolls]')).toHaveLength(0);
 });
 
 it('names the elements of the panels on both sides of a handle', async () => {

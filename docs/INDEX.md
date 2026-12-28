@@ -84,6 +84,8 @@
 | 17 | [product/platform-requirements.md](product/platform-requirements.md) |
 | 18 | [design/user-analysis-menu-direction.md](design/user-analysis-menu-direction.md) |
 | 19 | [design/platform-functions-by-menu.md](design/platform-functions-by-menu.md) (Deferred) |
+| 20 | [design/mcc-timeline-analysis.md](design/mcc-timeline-analysis.md) |
+| 21 | [design/conditional-highlight.md](design/conditional-highlight.md) |
 
 ## 상태 표기
 

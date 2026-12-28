@@ -1,7 +1,7 @@
 import type { PaneScreen } from '@ap/kernel/host';
 import { describe, expect, it } from 'vitest';
 import { layoutOf, renameSheet, setTree } from '../../board/boardModel';
-import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, onTabs, screensOf, showTab, startTabs, type LiveTabs } from '../liveTabs';
+import { closeTab, MAX_CLOSED, MAX_LIVE_TABS, onTabs, screensOf, sheetFromTab, showTab, startTabs, type LiveTabs } from '../liveTabs';
 
 const screen = (menuId: string, query = ''): PaneScreen => ({ menuId, params: {}, query });
 const carried: PaneScreen = { ...screen('trend', '?from=a&to=b'), carried: { menuId: 'htm', before: { from: 'x', to: 'y' } } };
@@ -99,4 +99,14 @@ describe('closing a tab', () => {
     const doc = names.reduce((left, id) => closeTab(left, id)!.tabs, tabs(...names, 'last'));
     expect(closedOf(doc)).toEqual(names.slice(2).reverse());
   });
+});
+
+it('leaves the home out of previous screens and the saved board sheet', () => {
+  const hosted = { ...carried, home: { tab: 'origin-copy', side: null } };
+  const tab = 'host-copy';
+  const doc = showTab(tabs(tab), { tab, screens: [screen(tab), hosted] });
+  const saved = sheetFromTab(tabOf(doc, tab), 'saved-copy', 'Layout');
+  expect(saved.panes[1]?.screen).toEqual(screen('trend', '?from=a&to=b'));
+  const replaced = tabOf(showTab(doc, { tab, screens: [screen(tab), screen('fresh')] }), tab);
+  expect(replaced.panes[1]?.previous).toEqual(carried);
 });

@@ -8,7 +8,7 @@ import { namesOf } from './lending';
 import { captureDepartures, comparePlacementTargets, departureLimit, matchesPlacement, placementTarget, restorePlacement } from './placement';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { presetNeighbour, presetOf, presetRoot, singleGroup } from './preset';
-import { allocateStackRows, applyRowMinimums, automaticRows, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, samePanels, sharedDeclaration, unsizeSharedRows } from './rows';
+import { allocateStackRows, applyRowMinimums, automaticRows, carryRows, layoutRows, NEW_ROW_HEIGHT, answerRow, presetEnteringWeights, restoreSharedRowHeights, samePanels, sharedDeclaration } from './rows';
 import { alreadyShown, carryRaised, carryWhole, heldBy, keepLimits, notLowered, project, wholeOf, withWhole, without } from './wholeLayout';
 import type { Ctx, PlacementMemory, RowHeightOrigin, SharedRow, WorkspaceSpec, WorkspaceState } from './types';
 
@@ -371,7 +371,7 @@ export function reconcileStage(
     awaiting.delete(id);
   }
   let fittedSharedArrival = false;
-  const arrivedShared = new Set<string>();
+  const reservedShared = new Set<string>();
   const placed = new Set(opened.whole ? layoutPanelOrder(opened.whole) : []);
   const sharedRows = spec.sharedRows ?? [];
   for (const declaration of sharedRows) {
@@ -385,7 +385,7 @@ export function reconcileStage(
       continue;
     }
     const { layout: arranged, reserved } = applySharedArrival(layout, declaration, newMembers, state, ctx, sharedRows, restored);
-    if (!reserved) for (const id of newMembers) arrivedShared.add(id);
+    if (reserved) for (const id of newMembers) reservedShared.add(id);
     fittedSharedArrival ||= arranged !== layout && arranged.mode === 'fit';
     layout = arranged;
     for (const id of newMembers) awaiting.delete(id);
@@ -422,27 +422,19 @@ export function reconcileStage(
   }
   // With steps, the screen of another step says nothing about the height of a row nobody placed.
   layout = carryRows(spec.awayIds ? opened.layout : state.layout, layout, spec);
-  let departed = false;
-  // With steps, the rows left have their heights from the whole layout.
-  if (!spec.awayIds && !ordinary.length && layout.mode === 'stack' && state.layout.mode === 'stack') {
-    const current = new Set([...layoutPanelOrder(layout), ...awaiting]);
-    departed = removal.before.some((id) => !current.has(id));
-  }
-  const divided = layout;
-  if (departed || arrivedShared.size) {
-    layout = unsizeSharedRows(layout, state, spec, ({ node }) => departed || panelOrder(node).some(id => arrivedShared.has(id)));
-  }
   // A raise counts from what the screen drew. The whole layout can hold the same height with a limit of another moment.
   if (spec.awayIds) layout = keepLimits(layout, state.layout, ctx);
   // A height is the answer of the row as it will be, so the split panels are in it first.
   for (const [id, split] of splits) {
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
-  const arranged = layout;
+  const divided = layout;
+  const { layout: arranged, heights } = restoreSharedRowHeights(layout, state, ctx, reservedShared, restored, spec.awayIds ? opened.whole : null, origin);
+  layout = arranged;
   const priorWaits = state.layout.mode === 'stack' ? state.layout.rows.filter(({ px }) => px === undefined) : [];
   const shares = !edited && priorWaits.length && !automaticRows({ ...state, layout }, spec) ? presetEnteringWeights({ ...state, layout }, spec) : undefined;
   const waits = ({ node }: StackRow) => shares !== undefined && priorWaits.some(old => samePanels(old.node, node));
-  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits });
+  const sized = allocateStackRows({ ...state, layout }, ctx, { origin, waiting: waits, arrivingTabs: new Set(ordinary), restoring: heights });
   layout = sized.layout;
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.

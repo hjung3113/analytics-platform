@@ -3,6 +3,7 @@ import { activate, flattenOf, insert, removePanels, resizeBranchBoundary, resize
 import { FULL, allot, sumWeights } from '../../dock/engine/shares';
 import { isColumn, locate, locatePanel, nodeAt, panelOrder, readingOrder, type Layout } from '../../dock/engine/tree';
 import { canMoveBelow, dockRoot } from '../../dock/workspaceGeometry';
+import { rememberedEdges, withDeclared } from './declared';
 import { discardHiddenLayout, keepUnchangedHiddenLayout, sameHiddenLayout, stillHidden } from './hiddenLayout';
 import { intentOf, layoutPanelOrder } from './layoutPanels';
 import { withoutNames } from './lending';
@@ -486,16 +487,20 @@ function applyStepCommand(state: WorkspaceState, command: Command, ctx: Ctx): Wo
   const anew = command.type === 'mode' || command.type === 'preset' || command.type === 'reset';
   const replaced = anew || command.type === 'delete';
   // The first command of the user takes in the panels nobody placed, where they stand.
-  const opened = state.wholeLayout && command.type !== 'mode' ? carryWhole(state, state, ctx.spec) : state;
+  const hidingBelow = command.type === 'hide' && ctx.spec.below?.includes(command.panelId) ? command.panelId : undefined;
+  const opened = state.wholeLayout && command.type !== 'mode'
+    ? carryWhole(state, state, ctx.spec, undefined, undefined, undefined, { hidingBelow }) : state;
   const seen = replaced ? opened : answerPreferences(opened, ctx);
   const next = recordUserEdit(seen, reduceCommand(seen, command, ctx), command);
   if (next === seen) return state;
   const placement = placementOf(command, seen);
   // A new arrangement gave every row its limit anew.
   const held = heldBy(anew ? next : state);
-  const carried = withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx), held), ctx.spec);
+  const resized = command.type === 'resizeRow' ? command.index
+    : command.type === 'engineEdit' && command.edit.kind === 'resizeRow' ? command.edit.index : undefined;
+  const carried = withOwnFronts(carryWhole(replaced ? next : seen, next, ctx.spec, placement, placed => normalizeWorkspace(placed, ctx), held, { resized }), ctx.spec);
   // Rows read from the whole again keep the limits of the screen. These commands give rows new numbers, so there only what they gave counts.
-  const gives = anew || command.type === 'resizeRow' || (command.type === 'engineEdit' && command.edit.kind === 'resizeRow');
+  const gives = anew || resized !== undefined;
   const edited = keepLimits(carried.layout, next.layout, ctx);
   // Panels that got a row of their own got its number too. A group moves with the height of its row.
   const stood = placement && !movesRow(command, seen) ? removePanels(seen.layout, new Set(placement.ids)).layout ?? seen.layout : seen.layout;
@@ -536,8 +541,9 @@ export function applyCommand(state: WorkspaceState, command: Command, { lastFit,
   const given: Ctx = { ...ctx, before: ctx.before ?? { layout: state.layout, rowMinimum, moved } };
   const next = editWorkspace(state, command, given);
   // These two build the arrangement from the declaration, also when it is the one in use.
-  if (command.type !== 'preset' && command.type !== 'reset') return next;
-  return keepSameState(state, next, ctx.viewport || lastFit === undefined ? undefined : editWorkspace(state, command, { ...given, lastFit }));
+  const kept = command.type !== 'preset' && command.type !== 'reset' ? next
+    : keepSameState(state, next, ctx.viewport || lastFit === undefined ? undefined : editWorkspace(state, command, { ...given, lastFit }));
+  return withDeclared(state, kept, command, ctx.spec);
 }
 
 function editWorkspace(state: WorkspaceState, command: Command, ctx: Ctx): WorkspaceState {
@@ -665,10 +671,7 @@ function reduceCommand(state: WorkspaceState, command: Command, ctx: Ctx): Works
     }
     case 'reset': {
       const { panels, memory: _memory, sharedRows: _sharedRows, otherMode: _otherMode, wholeLayout: _wholeLayout, ...base } = state;
-      const rememberedEdges = Object.entries(panels ?? {}).flatMap(([panelId, intent]) =>
-        intent.edge ? [[panelId, { place: { at: 'free' as const }, edge: intent.edge }] as const] : []);
-      return arrangePreset(rememberedEdges.length ? { ...base, panels: Object.fromEntries(rememberedEdges) } : base,
-        state.preset, state.layout.mode, ctx);
+      return arrangePreset({ ...base, ...rememberedEdges(panels) }, state.preset, state.layout.mode, ctx);
     }
     case 'peek': case 'dismiss': case 'dockEdge': {
       if (primary || !ctx.spec.panelIds.includes(command.panelId)) return state;

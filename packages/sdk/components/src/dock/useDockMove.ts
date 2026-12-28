@@ -1,11 +1,10 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { flushSync } from 'react-dom';
 import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import { canStartPointerPress } from '../workspace/pointerOwner';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
-import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
+import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, dockLineClip, groupAt, landingCaption, landingClip, movableDockTab, moveTarget, offsetFrom, ownedDockElements, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type MoveGeometry, type Point } from './dockMoveGeometry';
 
 const LIFT_OPACITY = 0.8;
 const LIFT_LAYER = 22;
@@ -24,7 +23,7 @@ type Effect = { animations: Animation[]; from: NeighborPose; to: NeighborPose; b
 type Surface = GroupBox & { frame: HTMLElement; active: string };
 export type DockMovePress = (event: PointerEvent, beforeMeasure?: (event: PointerEvent) => void) => boolean;
 type Placement = { group: FreeGroup; box: MoveBox };
-type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox };
+type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox; clip?: MoveBox };
 type PaintBox = MoveBox & { opacity: number };
 type Options = {
   root: RefObject<HTMLElement | null>;
@@ -49,17 +48,13 @@ const cropTo = (from: MoveBox, to: MoveBox): Crop => ({
   bottom: Math.max(0, from.height - to.height),
 });
 
-function owned(root: HTMLElement, selector: string) {
-  return [...root.querySelectorAll<HTMLElement>(selector)].filter(element => element.closest('[data-dock-layout]') === root);
-}
-
 function surfacesOf(root: HTMLElement): Surface[] {
-  return owned(root, '[data-dock-group]:not([data-dock-floating],[hidden])').flatMap(frame => {
+  return ownedDockElements(root, '[data-dock-group]:not([data-dock-floating],[hidden])').flatMap(frame => {
     const header = frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
     const active = header?.querySelector<HTMLElement>(`${TAB}[aria-selected="true"]`)?.dataset.tabPanelId;
     if (!header || !active) return [];
     return [{
-      frame, active, box: boxOf(frame), header: boxOf(header),
+      frame, active, box: boxOf(frame), header: boxOf(header), clip: dockLineClip(root, frame),
       tabs: [...header.querySelectorAll<HTMLElement>(TAB)].flatMap(tab => {
         const id = tab.dataset.tabPanelId;
         return id === undefined ? [] : [{ id, box: boxOf(tab) }];
@@ -230,15 +225,17 @@ export function useDockMove(options: Options) {
     const initial = live.current;
     const root = initial.root.current;
     if (!initial.project || !root || !canStartPointerPress(event, root)) return false;
-    const id = movableDockTab(event.target, root)?.dataset.tabPanelId;
-    if (!id) return false;
+    const pressedTab = movableDockTab(event.target, root);
+    const id = pressedTab?.dataset.tabPanelId;
+    if (!pressedTab || !id) return false;
+    const tabBefore = boxOf(pressedTab);
     beforeMeasure?.(event);
     const setup = live.current;
     if (!setup.project || setup.root.current !== root) return false;
     if (setup.gridGeneration !== initial.gridGeneration) return false;
     // Activation or peek dismissal can replace the pressed node before the gesture starts.
-    const tab = owned(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
-    const surface = owned(root, '[data-panel-workspace-renderer]')[0];
+    const tab = ownedDockElements(root, TAB).find(candidate => candidate.dataset.tabPanelId === id && movableDockTab(candidate, root));
+    const surface = ownedDockElements(root, '[data-panel-workspace-renderer]')[0];
     const win = tab?.ownerDocument.defaultView;
     if (!tab || !surface || !win) return false;
     const grid = surface;
@@ -251,6 +248,7 @@ export function useDockMove(options: Options) {
     let liftedPanel: boolean;
     let pickupBox: MoveBox;
     let regrab: Map<HTMLElement, PaintBox> | undefined;
+    let lineScroll: Map<Element, { left: number; top: number }> | undefined;
     let sourceOffset = STILL;
     const down = pointerPoint(event);
     let animated = false;
@@ -355,6 +353,7 @@ export function useDockMove(options: Options) {
         if (over) {
           area = decoration(root, 'data-dock-landing');
           position(area, over.landing, origin);
+          area.style.clipPath = landingClip(over.landing, over.clip);
           if (caption) area.append(caption.label);
         }
       }
@@ -459,7 +458,7 @@ export function useDockMove(options: Options) {
 
       function playGhost() {
         if (!pickup || !root) return [];
-        const target = owned(root, TAB).find(tab => tab.dataset.tabPanelId === id);
+        const target = ownedDockElements(root, TAB).find(tab => tab.dataset.tabPanelId === id);
         if (!target) { pickup.ghost.remove(); return []; }
         const to = boxOf(target);
         position(pickup.ghost, to, origin);
@@ -523,14 +522,18 @@ export function useDockMove(options: Options) {
         const nextSource = groups.find(group => group.tabs.some(tab => tab.id === id));
         if (!nextSource) return;
         source = nextSource;
-        geometry = { bounds: boxOf(grid), groups, floating: owned(root, '[data-dock-floating]').map(boxOf) };
+        geometry = { bounds: boxOf(grid), groups, floating: ownedDockElements(root, '[data-dock-floating]').map(boxOf) };
         origin = boxOf(root);
         surfaceBox = geometry.bounds;
         liftedPanel = source.tabs.length === 1;
         const frame = regrab?.get(source.frame);
         if (liftedPanel && frame) sourceOffset = offsetFrom(frame, source.box);
+        const currentTab = visibleTab ?? boxOf(tab);
         pickupBox = liftedPanel ? { ...source.box, ...add(source.box, sourceOffset) }
-          : visibleTab ?? boxOf(tab);
+          : down.x >= tabBefore.x && down.x <= tabBefore.x + tabBefore.width && Math.abs(currentTab.x - tabBefore.x) > 1
+            ? { ...currentTab, x: tabBefore.x }
+            : currentTab;
+        lineScroll = new Map(ownedDockElements(root, '[data-dock-scrolls]').map(line => [line, { left: line.scrollLeft, top: line.scrollTop }]));
         const ruler = decoration(root, 'data-dock-landing');
         ruler.setAttribute('data-dock-caption-ruler', '');
         const labels = DOCK_MOVE_POSITIONS.map(side => {
@@ -550,7 +553,13 @@ export function useDockMove(options: Options) {
         const changed = () => cancel();
         const scrolled = (event: Event) => {
           // Revealing a focused tab can scroll its own strip without moving the dock.
-          if (!(event.target instanceof Node) || !root.contains(event.target)) changed();
+          // Scrolling a dock line moves its groups, so end the drag — ignore a delayed clamp event already sampled at start.
+          const target = event.target;
+          if (!(target instanceof Element) || !root.contains(target)) { changed(); return; }
+          if (!target.hasAttribute('data-dock-scrolls') || target.closest('[data-dock-layout]') !== root) return;
+          const sampled = lineScroll?.get(target);
+          if (sampled && target.scrollLeft === sampled.left && target.scrollTop === sampled.top) return;
+          changed();
         };
         const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
           if (clearHeld.current !== clear) return;
@@ -598,7 +607,7 @@ export function useDockMove(options: Options) {
         const velocity = performance.now() - sampledAt > 80 ? STILL : speed;
         clear();
         // Commit before animating: the live chart observes the committed size at release.
-        flushSync(() => live.current.onDrop(preview.edit));
+        live.current.onDrop(preview.edit);
         if (boxes) transition(boxes, tabPickup, velocity, { afterDrop: true });
         return undefined;
       },

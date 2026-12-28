@@ -153,6 +153,125 @@ describe('theme', () => {
   });
 });
 
+describe('startup preference recovery with waiting edits', () => {
+  let account: NonNullable<ReturnType<typeof usePreferenceController>>;
+  function Preferences() { account = usePreferenceController()!; return null; }
+
+  const resizeColumn = async () => {
+    let key!: string;
+    await act(async () => {
+      key = await account.updateTable!('test-table', current => ({
+        ...(current && typeof current === 'object' && !Array.isArray(current) ? current : {}),
+        width: 180,
+      }))!;
+    });
+    return key;
+  };
+  const focus = () => settle(() => { window.dispatchEvent(new Event('focus')); });
+
+  async function failFirstRead() {
+    const f = server({ theme: own });
+    let answer!: () => void;
+    f.control.gate = new Promise(resolve => { answer = resolve; });
+    f.control.readFails = true;
+    render(app(f.adapter, { children: <Preferences /> }));
+    await loaded();
+    const key = await resizeColumn();
+    f.control.values[key] = { width: 100, hidden: ['other'] };
+    await settle(answer);
+    expect(account.state()).toMatchObject({ status: 'failed', failure: 'read' });
+    await focus();
+    return { f, key };
+  }
+
+  it('C10 keeps Theme gated with an explicit read retry, then saves the accent and table edit on the read values', async () => {
+    const { f, key } = await failFirstRead();
+    expect(account.state()).toMatchObject({ status: 'failed', failure: 'read' });
+    const theme = within(item('화면 테마'));
+    expect(theme.getByRole('button', { name: '다시 불러오기' })).toBeEnabled();
+    for (const radio of theme.getAllByRole('radio')) expect(radio).toBeDisabled();
+    expect(themes(f)).toEqual([]);
+
+    f.control.readFails = false;
+    await press('다시 불러오기', item('화면 테마'));
+    await choose('퍼플');
+    expect(f.control.values.theme).toEqual({ version: 1, from: 'violet', chart });
+    expect(f.control.values[key]).toEqual({ width: 180, hidden: ['other'] });
+  });
+
+  it('C10 keeps an unread Theme choice from overwriting stored chart colours', async () => {
+    const { f } = await failFirstRead();
+    f.control.readFails = false;
+    const card = within(item('화면 테마')).getByRole<HTMLButtonElement>('radio', { name: '퍼플' });
+    // On the broken path the enabled card queues an absolute theme and triggers a successful read.
+    if (!card.disabled) await choose('퍼플');
+    expect(f.control.values.theme).toEqual(own);
+    expect(card).toBeDisabled();
+  });
+
+  async function startImport() {
+    const f = server();
+    const calls: string[] = [];
+    let importedAt: string | null = null;
+    let rejectImport!: () => void;
+    const gate = new Promise<void>(resolve => { rejectImport = resolve; });
+    const response = { assessments: [], trust: null, correlationId: 'c' };
+    const snapshot = () => ({ ...response, outcome: 'ok' as const, data: { values: { ...f.control.values }, importedAt } });
+    f.adapter.readPreferences = async () => { calls.push('read'); return snapshot(); };
+    f.adapter.importPreferences = async () => {
+      calls.push('import');
+      await gate;
+      return { ...response, outcome: 'error', data: null };
+    };
+    const patch = f.adapter.patchPreferences;
+    f.adapter.patchPreferences = body => { calls.push('patch'); return patch(body); };
+    render(app(f.adapter, { children: <Preferences /> }));
+    await loaded();
+    expect(calls).toEqual(['read', 'import']);
+    return {
+      f, calls, rejectImport,
+      allowImport() {
+        f.adapter.importPreferences = async () => {
+          calls.push('import');
+          importedAt = '2026-11-01T00:00:00Z';
+          return snapshot();
+        };
+      },
+    };
+  }
+
+  it('C10 keeps the import failure reason on focus with a table edit waiting', async () => {
+    const { calls, rejectImport } = await startImport();
+    await resizeColumn();
+    await settle(rejectImport);
+    expect(account.state()).toMatchObject({ status: 'failed', failure: 'import' });
+    await focus();
+    expect(account.state()).toMatchObject({ status: 'failed', failure: 'import' });
+    expect(calls).toEqual(['read', 'import']);
+  });
+
+  it.each([
+    ['only an ordinary choice', false, ['read', 'import', 'import', 'patch', 'read']],
+    ['a table edit too', true, ['read', 'import', 'read', 'import', 'patch']],
+  ] as const)('C11 retries the failed import on reconnect with %s waiting', async (_, withTable, expected) => {
+    const { f, calls, rejectImport, allowImport } = await startImport();
+    await choose('움직임 줄이기');
+    const key = withTable ? await resizeColumn() : null;
+    await settle(rejectImport);
+    expect(account.state()).toMatchObject({ status: 'failed', failure: 'import' });
+    await focus();
+    expect(calls).toEqual(['read', 'import']);
+
+    if (key) f.control.values[key] = { width: 100, hidden: ['other'] };
+    allowImport();
+    await settle(() => { window.dispatchEvent(new Event('online')); });
+    expect(calls).toEqual(expected);
+    expect(f.control.values.motion).toBe('reduce');
+    if (key) expect(f.control.values[key]).toEqual({ width: 180, hidden: ['other'] });
+    expect(account.state()).toMatchObject({ status: 'ready', failure: null });
+  });
+});
+
 describe('own colour', () => {
   it.each([['블루'], ['퍼플'], ['그린']])('starts from the colour of %s and is accepted', async card => {
     const f = await open();

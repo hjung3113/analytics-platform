@@ -1,6 +1,7 @@
 import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
 import { isStackRowNode, locatePanel, panelOrder, type Layout } from '../../dock/engine/tree';
+import { isDeclaredRecord, type DeclaredRecord } from './declared';
 import { keepUnchangedHiddenLayout } from './hiddenLayout';
 import { migrate } from './migrate';
 import { presetOf, presetRoot } from './preset';
@@ -112,10 +113,16 @@ export function parseStoredWorkspace(input: unknown, ctx: Ctx): WorkspaceState |
   }, defaultPreset);
 }
 
+/** A record of another step can name a preset this one does not have. Stacked, a step then starts from its own stack preset. */
+const withPresetHere = (record: DeclaredRecord, { presets, stackPreset }: WorkspaceSpec) =>
+  stackPreset && record.layout.mode === 'stack' && !presets.some(({ id }) => id === record.preset) ? { ...record, preset: stackPreset } : record;
+
 export function restoreWorkspace(input: unknown, ctx: Ctx, origin: 'stored' | 'opened' = 'stored'): { state: WorkspaceState; hasStoredState: boolean } {
-  const saved = parseStoredWorkspace(input, ctx);
+  const declared = ctx.spec.awayIds && isDeclaredRecord(input) ? input : null;
+  const saved = parseStoredWorkspace(declared ? withPresetHere(declared, ctx.spec) : input, ctx);
   if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
-  return { state: normalizeWorkspace(saved, ctx, origin), hasStoredState: true };
+  const state = normalizeWorkspace(saved, ctx, origin);
+  return { state: declared ? { ...state, declared: declared.preset } : state, hasStoredState: true };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {

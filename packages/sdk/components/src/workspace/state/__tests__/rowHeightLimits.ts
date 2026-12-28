@@ -72,6 +72,36 @@ function recordsOf({ memory, panels }: WorkspaceState, on?: Layout | null): Map<
 }
 const isMember = (id: string) => (MEMBERS as readonly string[]).includes(id);
 
+const tracksOf = (node: FreeNode) => (node.type === 'branch' && node.dir === 'row' ? node.children : [node]).map(panelOrder);
+const declaredTrack = (panels: string[], d: Declared) => panels.some(id => isMember(id) && d.shown[id as PanelId]);
+
+export function isSharedRow(node: FreeNode, d: Declared): boolean {
+  return tracksOf(node).every(track => declaredTrack(track, d));
+}
+
+export function sharedTracksStayed(before: FreeNode, after: FreeNode, was: Declared, d: Declared): boolean {
+  const [old, next] = [tracksOf(before), tracksOf(after)];
+  const survived = (origin: string[][], target: string[][], declaration: Declared) => origin
+    .filter(track => declaredTrack(track, declaration)).every(track => {
+      const [match, ...others] = target.filter(other => meet({ panels: track }, { panels: other }));
+      return match !== undefined && !others.length && origin.every(other => other === track || !meet({ panels: other }, { panels: match }));
+    });
+  return survived(old, next, was) && survived(next, old, d);
+}
+
+/** An existing shared row has a fresh answer when its own tracks change and it has no other standing row sharing its memory. */
+export function rememberedAnswer(s: Session, after: Session, panels: readonly string[], was: Declared, d: Declared): number | undefined {
+  const height = s.state.sharedRows?.details?.height;
+  const current = rowsOf(after.state.layout);
+  const row = current.find(other => same(other, { panels: [...panels] }));
+  if (height === undefined || !row || !isSharedRow(row.node, d)) return undefined;
+  const old = rowsOf(s.state.layout).filter(other => meet(row, other));
+  if (!old.length || old.some(other => sharedTracksStayed(other.node, row.node, was, d))) return undefined;
+  const stands = old.some(other => tracksOf(other.node).some(track => declaredTrack(track, was) && track.some(id => panels.includes(id))));
+  const sibling = current.some(other => other !== row && isSharedRow(other.node, d));
+  return stands && sibling ? undefined : height;
+}
+
 /** «Opening, reopening, scope change: every stored number is an answer again», also a stored record. */
 export function anewAt(s: Session, area: Area, left: History['left'] = new Map([...recordsOf(s.state)].map(([id, px]) => [id, given(px, area)]))): History {
   const open = (layout: Layout | undefined) => rowsOf(layout).map((row): Row => ({ ...row, ...(row.px === undefined ? {} : given(row.px, area)) }));
@@ -276,7 +306,7 @@ export function follow(history: History, s0: Session, s: Session, area: Area, d:
     // «Kept, moved, neighbour leaves, tab changes: unchanged», or a part of the divided row.
     const kept = part ?? (near.length === 1 && near[0]?.px === px && (own === moved || divided(near).length < 2) ? near[0] : undefined);
     // «A shared row whose own members changed takes its remembered height» (#3647): an answer, also when a part has the same number.
-    const remembered = !d.steps && s.state.sharedRows?.details?.height === px && [...wasShown].some(id => !declaredIds(d).includes(id)) && panels.every(isMember);
+    const remembered = !command && !d.steps && rememberedAnswer(s0, s, panels, was, d) !== undefined;
     if (kept && (alone || !remembered)) return { px, limit: kept.limit };
     // «Step and back, hide and show: unchanged»: the row of the whole layout or of the undo record.
     const records = [...parts, ...divided(d.steps ? oldWhole : command ? undo?.rows ?? [] : []), ...rearranged].filter(other => meet(other, row));
