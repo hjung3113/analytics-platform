@@ -14,7 +14,7 @@ const step = (id: string, panels: string[], layout: FreeNode, over: Partial<Ctx[
   spec: { panelIds: panels, awayIds: new Set(ids.filter(each => !panels.includes(each))), primaryId: 'main', initialPreset: id, presets: [{ id, layout: layout as never }], ...over },
 });
 const one = step('one', ['main', 'tree'], row([20, 80], group('tree'), group('main')));
-const two = step('two', ids, column([60, 40], row([50, 50], group('tree', 'other'), group('main')), group('other')));
+const two = step('two', ids, column([60, 40], row([50, 50], group('tree'), group('main')), group('other')));
 const stored = (state: WorkspaceState) => JSON.parse(serializePreference(state)) as WorkspaceState;
 const reset = (state: WorkspaceState, ctx: Ctx) => applyCommand(state, { type: 'reset' }, ctx);
 const fresh = (ctx: Ctx, mode: Layout['mode']) => draw(initializedWorkspace(ctx, { mode }).layout);
