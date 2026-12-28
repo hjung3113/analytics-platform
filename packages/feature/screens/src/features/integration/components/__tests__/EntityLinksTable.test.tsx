@@ -130,6 +130,29 @@ describe('entity links table (#4765)', () => {
     }
   });
 
+  it('keeps the whole name shown for the keyboard while the pointer rests on a cell that fits', async () => {
+    const box = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+      .mockImplementation(function (this: HTMLElement) { return this.textContent === '김운영' ? 200 : 0; });
+    try {
+      renderTable();
+      const cut = screen.getByText('김운영');
+      act(() => cut.focus());
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('김운영');
+      const fits = screen.getByText('Power BI');
+      fireEvent.pointerMove(fits, { pointerType: 'mouse' });
+      await act(() => new Promise((resolve) => { setTimeout(resolve, 900); }));
+      expect(screen.getByRole('tooltip')).toHaveTextContent('김운영');
+      expect(fits).not.toHaveAttribute('aria-describedby');
+      fireEvent.pointerLeave(fits);
+      act(() => cut.blur());
+      await waitFor(() => expect(screen.queryByRole('tooltip')).not.toBeInTheDocument());
+      fireEvent.pointerMove(cut, { pointerType: 'mouse' });
+      expect(await screen.findByRole('tooltip')).toHaveTextContent('김운영');
+    } finally {
+      box.mockRestore();
+    }
+  });
+
   it('adds no Tab stop for a system and a creator that fit', () => {
     renderTable();
     for (const text of ['Power BI', '김운영']) expect(screen.getByText(text)).not.toHaveAttribute('tabindex');

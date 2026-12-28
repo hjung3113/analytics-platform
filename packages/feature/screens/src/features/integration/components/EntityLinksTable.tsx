@@ -146,7 +146,8 @@ function CutText({ text, className }: { text: string; className?: string | undef
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
+        {/* A trigger with nothing to show would still close the tooltip that is open on another cell. */}
+        <TooltipTrigger asChild onPointerMove={cut ? undefined : (event) => event.preventDefault()}>
           {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the keyboard way to the text that is cut */}
           <span ref={ref} tabIndex={cut ? 0 : undefined} className={cn('@4xl/list-table:block @4xl/list-table:truncate', className)}>
             {text}
@@ -220,7 +221,7 @@ function LinkEnd({ type, id, summary }: {
 
 /** A placeholder bar; the box around it gives the width. */
 function SkeletonBar({ width }: { width: string }) {
-  return <span className={cn('inline-block max-w-full align-middle', width)}><Skeleton className="h-3 w-full" shape="rounded" /></span>;
+  return <div className={cn('inline-block max-w-full align-middle', width)}><Skeleton className="h-3 w-full" shape="rounded" /></div>;
 }
 
 const LOWER_LINE_SKELETONS = [['system', 'w-16'], ['creator', 'w-20'], ['updated', 'w-24'], ['id', 'w-14']] as const;
