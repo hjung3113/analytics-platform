@@ -541,4 +541,50 @@ describe('column winners compare real cover before widened cover (#4983)', () =>
       }
     }
   });
+
+  it('matches full per-column comparison on seeded random lanes with fractional edges and overlapping spans (#4983 C1)', () => {
+    // Mixes long spans with fractional left/right edges, out-of-order starts, short widened pieces, and full-cover ties.
+    // If the interior full-cover shortcut included a partly covered edge column, a later overlapping span would steal it.
+    for (const seed of [101, 202, 303, 404]) {
+      const random = rng(seed * 31);
+      const lanes: TimelineLane[] = Array.from({ length: 3 }, (_, l) => ({
+        id: `fl${l}`,
+        label: `FL${l}`,
+        segments: Array.from({ length: 420 }, (_, i) => {
+          const kind = random();
+          // 1 time unit = 1 px on view [0, 288] so fractional starts/ends land predictably inside pixel columns.
+          const start = kind < 0.08 ? -20 : kind < 0.16 ? 286.8 + random() * 1.2 : random() * 280;
+          const len = kind < 0.08 ? 330 : kind < 0.35 ? 2 + random() * 40 : kind < 0.6 ? 0.2 + random() * 1.3 : kind < 0.75 ? 0 : 8 + random() * 90;
+          return {
+            id: `c1-${seed}-${l}-${i}`,
+            start,
+            end: start + len,
+            depth: Math.floor(random() * 4),
+            colorToken: COLORS[Math.floor(random() * COLORS.length)],
+          };
+        }),
+      }));
+      const view: [number, number] = [0, 288];
+      const f = frame(lanes, view);
+      const { rects } = oldRects(lanes, view);
+      const lod = rasterContext(WIDTH, allRows);
+      const lodLanes = new Set<number>();
+      paintFrame(lod.ctx, f.style, { view, width: WIDTH, height: HEIGHT, scroll: 0 }, f.buf, PLOT, undefined, lodLanes);
+      expectSamePixels(winnerRaster(rects, allRows, view), lod);
+      const winners = oldWinners(rects, WIDTH + 2, view, WIDTH);
+      const topWinner = new Map<string, OldRect>();
+      for (const w of winners) {
+        const key = `${w.lane}|${w.column}`;
+        const prev = topWinner.get(key);
+        if (!prev || (w.rect.segment.depth ?? 0) > (prev.segment.depth ?? 0)) topWinner.set(key, w.rect);
+      }
+      for (let l = 0; l < lanes.length; l++) {
+        expect(lodLanes.has(l)).toBe(true);
+        const y = l * ROW_HEIGHT + 12;
+        for (let c = GUTTER; c < WIDTH; c++) {
+          expect(hitTest(f.model, view, WIDTH, HEIGHT, 0, c + 0.5, y, undefined, lodLanes)?.segment.id).toBe(topWinner.get(`${l}|${c}`)?.segment.id);
+        }
+      }
+    }
+  });
 });

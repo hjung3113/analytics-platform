@@ -1,5 +1,5 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { cacheLaneWindowEdges, columnOverlap, fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneMarkCorners, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
+import { cacheLaneWindowEdges, fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneMarkCorners, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
 import { CHART_MARKS, fillTimelineRect, strokeTimelineRect } from './chartMarks';
 import { outlineStyle } from './laneTimelineGeometry';
 import { itemAt } from '../itemAt';
@@ -171,6 +171,26 @@ function groupByDepth(depthCol: ArrayLike<number>, offsets: number[], stats?: Lo
   return out.sort((a, b) => itemAt(depthCol, a) - itemAt(depthCol, b) || a - b);
 }
 
+/** Updates partial-coverage columns `[from, to)` using the full `(realCover, drawnCover, offset)` comparison (bit-identical to `columnOverlap`). */
+function updatePartial(realCover: Float64Array, cover: Float64Array, off: Int32Array, from: number, to: number, x: number, endX: number, x0: number, x1: number, o: number) {
+  for (let c = from; c < to; c++) {
+    const rRight = endX < c + 1 ? endX : c + 1;
+    const rLeft = x > c ? x : c;
+    const real = rRight > rLeft ? rRight - rLeft : 0;
+    const bestReal = realCover[c];
+    if (bestReal === undefined || real < bestReal) continue;
+    const cRight = x1 < c + 1 ? x1 : c + 1;
+    const cLeft = x0 > c ? x0 : c;
+    const covered = cRight > cLeft ? cRight - cLeft : 0;
+    const bestCover = cover[c];
+    const bestOff = off[c];
+    if (bestCover === undefined || bestOff === undefined) continue;
+    if (real > bestReal || covered > bestCover || (covered === bestCover && o > bestOff)) {
+      realCover[c] = real; cover[c] = covered; off[c] = o;
+    }
+  }
+}
+
 /** One LOD lane: winner per pixel column and depth (largest real coverage, then drawn coverage, then highest input index), equal neighbours merged into runs. */
 function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { view: [number, number]; width: number; scroll: number }, plot: number, columns: number, passes: Map<number, Pass>, sc: Scratch, stats?: LodStats) {
   const cols = itemAt(style.model.cols, lane); const { view, width, scroll } = frame;
@@ -178,6 +198,7 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
   const { start, end, depth: depthCol, color: colorCol, flags, rank: rankCol } = cols;
   const rowInset = style.model.rowInset ?? 0;
   const v0 = view[0]; const span = view[1] - view[0]; const minWidth = MIN_WIDTH; const gutter = GUTTER; const maxX = width - minWidth; const rowTop = lane * ROW_HEIGHT - scroll;
+  const realSubsetDrawn = width >= gutter + plot;
   const { realCover, cover, off, ivOffset, ivFrom, ivTo, found } = sc;
   const { codeId, neutralId, rankOutlineId, outlineCount, rankOutline } = style; const fallback = itemAt(style.paletteIds, lane % style.paletteIds.length);
   const offsets = groupByDepth(depthCol, window, stats); const n = offsets.length;
@@ -187,21 +208,35 @@ function bucketLane(style: LaneStyle, lane: number, window: number[], frame: { v
     const inset = laneRowInset(depth, rowInset); const y = rowTop + inset; const h = ROW_HEIGHT - inset * 2;
     let lo = columns; let hi = -1;
     for (let k = from; k < to; k++) {
-      const o = itemAt(offsets, k);
-      const x = gutter + Math.max(0, (itemAt(start, o) - v0) / span * plot);
-      const endX = gutter + Math.min(plot, (itemAt(end, o) - v0) / span * plot);
+      const o = offsets[k];
+      if (o === undefined) continue;
+      const sVal = start[o]; const eVal = end[o];
+      if (sVal === undefined || eVal === undefined) continue;
+      const x = gutter + Math.max(0, (sVal - v0) / span * plot);
+      const endX = gutter + Math.min(plot, (eVal - v0) / span * plot);
       const x0 = Math.min(x, maxX); const x1 = x0 + Math.max(minWidth, endX - x);
       const c0 = Math.max(0, Math.floor(x0)); const c1 = Math.min(columns, Math.ceil(x1));
       if (c0 < lo) lo = c0; if (c1 - 1 > hi) hi = c1 - 1;
-      for (let c = c0; c < c1; c++) {
-        const real = columnOverlap(x, endX, c);
-        const bestReal = itemAt(realCover, c);
-        if (real < bestReal) continue;
-        const covered = columnOverlap(x0, x1, c);
-        if (real > bestReal || covered > itemAt(cover, c) || (covered === itemAt(cover, c) && o > itemAt(off, c))) {
-          realCover[c] = real; cover[c] = covered; off[c] = o;
+      // Columns wholly inside both `[x, endX]` and `[x0, x1]` have realCover = drawnCover = 1; only input order decides.
+      if (realSubsetDrawn && endX - x >= 1) {
+        const f0 = Math.max(c0, Math.ceil(x));
+        const f1 = Math.min(c1, Math.floor(endX));
+        if (f0 < f1) {
+          if (c0 < f0) updatePartial(realCover, cover, off, c0, f0, x, endX, x0, x1, o);
+          for (let c = f0; c < f1; c++) {
+            const bestReal = realCover[c];
+            if (bestReal === undefined) continue;
+            if (bestReal < 1) { realCover[c] = 1; cover[c] = 1; off[c] = o; }
+            else {
+              const bestOff = off[c];
+              if (bestOff !== undefined && o > bestOff) off[c] = o;
+            }
+          }
+          if (f1 < c1) updatePartial(realCover, cover, off, f1, c1, x, endX, x0, x1, o);
+          continue;
         }
       }
+      updatePartial(realCover, cover, off, c0, c1, x, endX, x0, x1, o);
     }
     from = to;
     let pass = passes.get(depth); if (!pass) { pass = { runs: [], colors: [], deco: [], clips: [] }; passes.set(depth, pass); }
