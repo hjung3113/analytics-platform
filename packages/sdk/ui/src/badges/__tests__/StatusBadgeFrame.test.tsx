@@ -104,3 +104,33 @@ describe('StatusBadgeFrame leading dot', () => {
     expect(Array.from(frame.children, (child) => child.textContent)).toEqual(indicator ? ['Custom'] : []);
   });
 });
+
+describe('StatusBadgeFrame plain appearance (#4765)', () => {
+  const FILLED = {
+    reporter: 'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold',
+    task: 'inline-flex items-center gap-1 rounded-sm px-2.5 py-0.5 text-xs font-semibold',
+    severity: "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold before:invisible before:-mr-1.5 before:w-0 before:self-baseline before:content-['x']",
+    compact: 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium',
+    'compact-identity': 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium leading-none tracking-kind-label shadow-subtle',
+    'compact-outline': 'inline-flex h-5 shrink-0 items-center gap-1 rounded px-1.5 text-tiny font-medium leading-none tracking-kind-label shadow-subtle',
+    link: 'inline-flex h-5 items-center rounded px-1.5 text-tiny font-medium leading-none',
+  } as const;
+
+  it.each(Object.entries(FILLED) as [keyof typeof FILLED, string][])('keeps the %s classes exactly as they were', (appearance, base) => {
+    const { getByText } = render(<StatusBadgeFrame appearance={appearance} tone="danger" dot>x</StatusBadgeFrame>);
+    expect(getByText('x').className).toBe(`${base} text-text-danger-label bg-(--status-badge-tint)`);
+  });
+
+  it.each([
+    { name: 'a tone and a dot', props: { tone: 'danger', dot: true } },
+    { name: 'a tone and a token', props: { tone: 'danger', token: '--example-token', dot: true } },
+    { name: 'a tint class', props: { tone: 'danger', tintClassName: 'bg-surface-card', dot: true } },
+  ] as const)('draws the dot and the word without a background, given $name', ({ props }) => {
+    const { getByText } = render(<StatusBadgeFrame appearance="plain" {...props}>x</StatusBadgeFrame>);
+    const frame = getByText('x');
+    expect(frame.className).not.toMatch(/(^| )bg-/);
+    expect(frame.style.getPropertyValue('--status-badge-tint')).toBe('');
+    expect(frame).toHaveClass('text-text-secondary');
+    expect(frame.firstElementChild).toHaveClass('bg-accent-danger');
+  });
+});
