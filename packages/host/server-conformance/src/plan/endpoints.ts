@@ -211,21 +211,33 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
             if (r.assessments.length > 0 || r.trust !== null) return 'an explicit empty set is answered without reading a source (06 §19): no assessments, null trust';
             return null;
           };
+          // A request whose answer alone does not decide is compared with its control, the same request with the sample's own value in the set.
+          // A refusal is the server's fault only when the control is answered; without a declared kind an ordinary answer with no rows looks the
+          // same as an explicit empty one, so a pass needs a control with rows.
           const value = base.context[emptySet]?.length ? base.context[emptySet] : null;
-          const r = await ask(context);
-          if (alone && r.outcome === 'error' && !(value && isAnswered((await ask({ ...context, [emptySet]: value })).outcome))) {
-            // The sample itself is refused without its other alternatives (params that name them), so only the set beside them can be judged.
-            return judge(await ask(withOnlySetEmpty(base.context)))
-              ?? { skipped: `the sample is not accepted with ${emptySet} as its only alternative: ${describeResponse(r)}` };
+          let refused: string | undefined;
+          let reason = '';
+          for (const sole of alone ? [true, false] : [false]) {
+            const sent = sole ? context : withOnlySetEmpty(base.context);
+            const answer = await ask(sent);
+            const problem = judge(answer);
+            const decided = () => problem ?? (refused ? { skipped: refused } : null);
+            if (problem ? isAnswered(answer.outcome) : spec.kinds.length > 0) return decided();
+            const cleared = otherEmpty.filter(key => sent[key] === null);
+            const shape = sole ? `with ${emptySet} as its only alternative` : `with ${cleared.length > 0 ? `${cleared.join(', ')} cleared` : 'its own values'}`;
+            // With every other alternative cleared, a set without a value has no valid control.
+            if (sole && !value) reason = `the sample has no ${emptySet} value to compare ${shape}`;
+            else {
+              const filled = { ...sent, [emptySet]: value };
+              clearOrphanedBasis(filled);
+              const control = await ask(filled);
+              if (problem ? isAnswered(control.outcome) : control.outcome === 'ok') return decided();
+              reason = control.outcome === 'empty' ? `the sample has no rows to tell an ignored empty ${emptySet} by`
+                : `the sample is not accepted ${shape}: ${describeResponse(control)}`;
+            }
+            if (problem) refused ??= reason;
           }
-          const problem = judge(r);
-          if (problem || spec.kinds.length > 0) return problem;
-          // Without a declared kind an ordinary answer with no rows looks the same, so only a sample with rows shows a server that ignores the set.
-          const withoutEmptySet = { ...context, [emptySet]: value };
-          clearOrphanedBasis(withoutEmptySet);
-          const ordinary = await ask(withoutEmptySet);
-          return ordinary.outcome === 'ok' ? null
-            : { skipped: `the sample has no rows to tell an ignored empty ${emptySet} by: ${describeResponse(ordinary)}` };
+          return { skipped: refused ?? reason };
         },
       });
     }
