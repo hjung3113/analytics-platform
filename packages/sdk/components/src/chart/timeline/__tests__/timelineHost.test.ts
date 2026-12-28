@@ -29,7 +29,7 @@ function timeline(brush: TimelineBrush | null = null, more: Partial<TimelineScen
   let domain: [number, number] = [0, 1000]; const frames: TimelineFrame[] = [], pressed = vi.fn();
   const scene: TimelineScene = {
     gutter: 112,
-    domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
+    domain: () => domain, contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: (_, frame) => { frames.push(frame); return false; }, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {},
     hoverAt: () => ({ text: null, ofFrame: false }), press: pressed, onHover: () => {}, ...more,
   };
@@ -110,7 +110,7 @@ function analysisTimeline(gestureOf: GestureOf = analysisGesture, leastSpan?: nu
   const host = createTimelineHost({ root: document.createElement('section'), scroll: document.createElement('div'), canvas, overlay: document.createElement('canvas'), axis, spacer: document.createElement('div'), tooltip: document.createElement('div') }, {
     gutter: 112, gestureOf, leastSpan: () => leastSpan,
     analysis: { onRange: range => { ranges.push(range); }, rowHeight: () => high, resizeRows: next => { high = next; }, holdRows: () => { held++; const was = high; return () => { high = was; }; }, onMoving: phase => { moves.push(phase); } },
-    domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, tickSpacing: () => undefined, formatTick: time => String(time), restyle: () => {},
+    domain: () => [0, 1000], contentHeight: () => 240, boxHeight: () => 200, ticks: () => [{ time: 0, text: '0' }], restyle: () => {},
     drawHeader: () => {}, drawRows: () => false, drawnNothing: () => {}, drawMarks: () => {}, drawSelection: () => {}, hoverAt: () => ({ text: null, ofFrame: false }), press: () => {}, onHover: () => {},
   }, null);
   flush();
@@ -178,6 +178,14 @@ it('zooms no closer than the shortest time it is given', () => {
   const { host } = analysisTimeline(undefined, 50); for (let i = 0; i < 40; i++) host.zoom(0.5);
   expect(span(host.view())).toBeCloseTo(50);
   const plain = timeline(); for (let i = 0; i < 40; i++) plain.host.zoom(0.5); expect(span(plain.host.view())).toBeCloseTo(1);
+});
+
+it('goes to no shorter time than that by a view given to it either', () => {
+  const { host } = analysisTimeline(undefined, 50);
+  host.setView([500, 510]); expect(host.view()).toEqual([480, 530]);
+  host.setView([0, 10]); expect(host.view()).toEqual([0, 50]);
+  host.restart([990, 1000]); expect(host.view()).toEqual([950, 1000]);
+  const plain = timeline(); plain.host.setView([500, 510]); expect(plain.host.view()).toEqual([500, 510]);
 });
 
 it('stays coarse after the last move until the sharp frame is made, part by part', () => {

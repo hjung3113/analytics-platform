@@ -1,11 +1,13 @@
 import { readColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { paintRangeBand } from '../chartMarks';
-import { clampView, HEADER_HEIGHT, laneTickLabel, niceTicks } from '../laneTimelineGeometry';
+import { clampView, HEADER_HEIGHT } from '../laneTimelineGeometry';
 import { RANGE_BRUSH_DRAG_THRESHOLD, type AxisRange } from '../useRangeBrush';
 import { plainGesture, type GestureOf, type TimelineGesture, type TimelinePart } from './timelineGestures';
 
 /** The time, size and scroll one frame is drawn with. */
 export type TimelineFrame = { view: [number, number]; /** Width of the row names, left of the plot. */ gutter: number; width: number; plotWidth: number; height: number; scroll: number; /** Canvas px per CSS px. */ ratio: number };
+/** A tick of the time axis. */
+export type AxisTick = { time: number; text: string };
 export type TimelineElements = {
   root: HTMLElement; scroll: HTMLDivElement; canvas: HTMLCanvasElement; overlay: HTMLCanvasElement; axis: HTMLCanvasElement;
   spacer: HTMLDivElement; tooltip: HTMLDivElement;
@@ -36,7 +38,7 @@ export type TimelineScene = {
     /** A gesture or a held key began or ended to move the view. Turns of the wheel that follow each other are one. */
     onMoving: (phase: 'start' | 'end') => void;
   };
-  /** The shortest time a zoom goes to, 1 ms when omitted. */
+  /** The shortest time the view goes to, 1 ms when omitted. A shorter one is widened around its middle. */
   leastSpan?: () => number | undefined;
   /** Whether a frame is so full that it is drawn with one canvas px per CSS px while the view moves, and sharp once it rests. Omitted, always sharp. */
   coarse?: () => boolean;
@@ -47,8 +49,8 @@ export type TimelineScene = {
   contentHeight: () => number;
   /** Height asked for, header included. */
   boxHeight: () => number | undefined;
-  tickSpacing: () => number | undefined;
-  formatTick: (time: number) => string | undefined;
+  /** The ticks for this time over this width, from the left. One that has no room is left out. */
+  ticks: (view: [number, number], plotWidth: number) => readonly AxisTick[];
   /** Drops what was made from resolved colours or the size. */
   restyle: () => void;
   /** Draws in the axis band under the tick labels; null when the axis has no 2d context. */
@@ -170,16 +172,20 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   function frame() {
     raf = null; if (destroyed) return;
     if (dataDirty) { dataDirty = false; overlayDirty = false; drawData(); drawOverlay(); }
-    else if (overlayDirty) { overlayDirty = false; drawOverlay(); }
+    else {
+      if (axisDirty) drawAxis(nextFrame());
+      if (overlayDirty) { overlayDirty = false; drawOverlay(); }
+    }
+  }
+  function drawAxis(next: TimelineFrame) {
+    axisDirty = false; const header = setup(axis, HEADER_HEIGHT, sharp());
+    if (header) drawTicks(header, next);
+    scene.drawHeader(header, next);
   }
   function drawData() {
     const next = nextFrame(); const ctx = setup(canvas, height, next.ratio, scene.ground);
     const style = getComputedStyle(root);
-    if (axisDirty) {
-      axisDirty = false; const header = setup(axis, HEADER_HEIGHT, sharp());
-      if (header) drawTicks(header, next);
-      scene.drawHeader(header, next);
-    }
+    if (axisDirty) drawAxis(next);
     if (!ctx) {
       drawn = null; scene.drawnNothing();
       if (hoverOfFrame) dropHover();
@@ -197,8 +203,8 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
     header.fillStyle = color('text-secondary'); header.textBaseline = 'middle';
     let previousEnd = gutter;
-    for (const [index, tick] of niceTicks(next.view, plotWidth, scene.tickSpacing()).entries()) {
-      const text = scene.formatTick(tick) ?? laneTickLabel(tick, index === 0); const textWidth = Math.min(plotWidth, header.measureText(text).width);
+    for (const { time: tick, text } of scene.ticks(next.view, plotWidth)) {
+      const textWidth = Math.min(plotWidth, header.measureText(text).width);
       const left = Math.max(gutter, Math.min(width - textWidth, x(tick) - textWidth / 2));
       if (left < previousEnd) continue;
       header.fillText(text, left, 14, plotWidth); previousEnd = left + textWidth + 12;
@@ -219,7 +225,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   }
   function clearHover() { tooltip.hidden = true; lastHover = null; hoverOfFrame = false; }
   function dropHover() { clearHover(); scene.onHover(null); }
-  function setView(next: [number, number]) { view = clampView(next, whole()); tooltip.hidden = true; moved(); schedule(); }
+  function inBounds([from, to]: readonly [number, number]): [number, number] {
+    const least = scene.leastSpan?.() ?? 0, missing = Math.max(0, least - (to - from)) / 2;
+    return clampView([from - missing, to + missing], whole());
+  }
+  function setView(next: [number, number]) { view = inBounds(next); tooltip.hidden = true; moved(); schedule(); }
   function zoom(factor: number, anchor = 0.5, from: readonly [number, number] = view) {
     const [start, end] = scene.domain(); const span = from[1] - from[0]; const next = Math.min(end - start, Math.max(Math.min(scene.leastSpan?.() ?? 1, end - start), span * factor));
     const at = from[0] + span * anchor - next * anchor; setView([at, at + next]);
@@ -357,7 +367,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   const observer = new ResizeObserver(resize); observer.observe(scroll);
   const theme = new MutationObserver(restyle);
   // Observe the cascade roots (including caller-owned containers), not the canvas mutations.
-  for (let element: HTMLElement | null = root; element; element = element.parentElement) theme.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
+  for (let element: HTMLElement | null = root; element; element = element.parentElement) theme.observe(element, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-theme-scope'] });
   canvas.addEventListener('wheel', wheel, { passive: false });
   const drags = [['pointerdown', pointerDown], ['pointermove', pointerMove], ['pointerup', endDrag], ['pointercancel', endDrag], ['lostpointercapture', endDrag]] as const;
   for (const on of [canvas, axis]) for (const [type, run] of drags) on.addEventListener(type, run);
@@ -366,7 +376,10 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
   window.addEventListener('blur', blur);
   resize();
   return {
-    color, font, schedule, resize, setView, zoom, clearHover, dropDrag, letDragGo, startMoving, stopMoving,
+    color, font, schedule,
+    /** The texts of the ticks are others: the rows stay as they are. */
+    redrawAxis() { axisDirty = true; request(); },
+    resize, setView, zoom, clearHover, dropDrag, letDragGo, startMoving, stopMoving,
     /** The visible time. */
     view: (): AxisRange => [view[0], view[1]],
     /** Whether a drag is under way. */
@@ -379,7 +392,7 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
     },
     /** Other data: shows all of it and ends every gesture. Hits stay closed until it is painted, so they never mix it with the old view. */
     restart(at = whole()) {
-      letDragGo(); view = clampView(at, whole()); dropHover();
+      letDragGo(); view = inBounds(at); dropHover();
       drawn = null; sizeKey = ''; resize();
     },
     /** Scrolls the least that shows a row of this height at this place, and centres the view on a time. */

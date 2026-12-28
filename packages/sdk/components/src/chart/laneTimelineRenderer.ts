@@ -2,7 +2,7 @@ import { isThemeColorToken, type ThemeColorToken } from '@ap/ui/theme';
 import { itemAt } from '../itemAt';
 import type { LaneTimelineProps } from './LaneTimeline';
 import { drawOverlays, resolveOverlays, type OverlayBox, type ResolvedOverlays, type ValidOverlay } from './laneTimelineOverlays';
-import { densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, utcTick, type LaneModel } from './laneTimelineGeometry';
+import { densityBins, GUTTER, HEADER_HEIGHT, hitTest, laneDiagnostic, laneTickLabel, niceTicks, RectBuffer, ROW_HEIGHT, segmentRect, segmentText, utcTick, type LaneModel } from './laneTimelineGeometry';
 import { createLaneStyle, paintFrame, type LaneStyle } from './laneTimelineLod';
 import type { AxisRange } from './useRangeBrush';
 import { canvasFont, createTimelineHost, inPlot, timelineX, type TimelineBrush, type TimelineElements, type TimelineFrame, type TimelineHover } from './timeline/timelineHost';
@@ -268,7 +268,7 @@ export function createLaneRenderer(input: RendererInput) {
   const host = createTimelineHost(input, {
     gutter: GUTTER,
     domain: () => model.domain, contentHeight: () => model.lanes.length * ROW_HEIGHT, boxHeight: () => props.height,
-    tickSpacing: () => props.tickSpacing, formatTick: time => props.formatTick?.(time),
+    ticks: (view, width) => niceTicks(view, width, props.tickSpacing).map((time, index) => ({ time, text: props.formatTick?.(time) ?? laneTickLabel(time, index === 0) })),
     restyle: () => { styleCache = null; },
     drawHeader, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, press, onHover: text => onHover(text),
   }, input.brush ?? null);

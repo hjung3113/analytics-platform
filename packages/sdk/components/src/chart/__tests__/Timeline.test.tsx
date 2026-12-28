@@ -227,10 +227,36 @@ describe('time without bars', () => {
     const over = (second: number) => { fireEvent.pointerMove(canvas(), point(second)); return screen.queryByRole('tooltip')?.textContent ?? ''; };
     expect(over(45)).toBe(''); expect(over(95)).toContain('데이터 없음 · '); expect(over(150)).toContain('불러오는 중 · '); expect(over(250)).toContain('읽지 못함 · ');
   });
-  it('is drawn in four ways that differ without their colours', () => {
-    shown({ data: partial, rows: placed }); const ops = itemAt([...logs.entries()].filter(([of]) => of === canvas()), 0)[1].map(op => op.join('|'));
-    expect(ops.some(op => op.startsWith('setLineDash|'))).toBe(true);
-    const legend = region().textContent; expect(legend).toContain('데이터 없음'); expect(legend).toContain('읽지 못함');
+  it('says and shows the later of two at one place: no data over a time still loading', () => {
+    shown({ data: { ...partial, gaps: [{ from: 120 * S, to: 140 * S }] }, rows: placed });
+    const over = (second: number) => { fireEvent.pointerMove(canvas(), point(second)); return screen.queryByRole('tooltip')?.textContent ?? ''; };
+    expect(over(130)).toContain('데이터 없음 · '); expect(over(150)).toContain('불러오는 중 · ');
+  });
+  // Each alone, so no look stands in for another.
+  const whole = { from: 100 * S, to: 424 * S }, filled: TimelineChunk = { ...part, key: 'l', from: 100 * S, to: 424 * S, start: new Float64Array(), end: new Float64Array() };
+  const both: TimelineRows = { ...rows, placements: new Map([...placed.placements, ['l', { row: new Uint32Array() }]]) };
+  it.each([
+    ['불러오는 중', { ...data, chunks: [part] }, { dots: true, lines: false, frame: false }],
+    ['읽지 못함', { ...data, chunks: [part], failed: [whole] }, { dots: false, lines: false, frame: true }],
+    ['데이터 없음', { ...data, chunks: [part, filled], gaps: [whole] }, { dots: false, lines: true, frame: false }],
+  ])('draws «%s» in its own way without its colour, and names it in the legend', (name, of, look) => {
+    shown({ data: of, rows: both });
+    const drawn = itemAt([...logs.entries()].filter(([on]) => on === canvas()), 0)[1], sheets = [...logs.entries()].filter(([on]) => !on.isConnected).map(([, ops]) => ops);
+    const has = (ops: Op[], what: string, least: number) => ops.filter(op => op[0] === what).length > least;
+    expect({ dots: sheets.some(ops => has(ops, 'rect', 100)), lines: sheets.some(ops => has(ops, 'moveTo', 10)), frame: has(drawn, 'setLineDash', 0) }).toEqual(look);
+    const names = ['불러오는 중', '읽지 못함', '데이터 없음'];
+    expect(names.filter(each => within(region()).queryAllByText(each).length > 0)).toEqual([name]);
+  });
+  it('is in the table with the bars, by start', () => {
+    shown({ data: { ...partial, gaps: [{ from: 92 * S, to: 98 * S, rowIds: ['r1', 'r2'] }] }, rows: placed });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent ?? '');
+    expect(lines.map(line => /Rest|Late|데이터 없음|불러오는 중|읽지 못함/.exec(line)?.[0])).toEqual(['Rest', 'Late', '데이터 없음', '불러오는 중', '읽지 못함', '불러오는 중']);
+    expect(lines[2]).toContain('Row 1, Row 2'); expect(lines[3]).toContain('모든 행');
+  });
+  it('is not called no data where it could not be read', () => {
+    shown({ data: { ...data, chunks: [], failed: [{ from: 0, to: 424 * S }] }, rows: { rows: [], placements: new Map() } });
+    expect(region().textContent).toContain('읽지 못함'); expect(region().textContent).not.toContain('데이터 없음');
   });
 });
 
@@ -238,6 +264,15 @@ it('lists each bar once as a table, however many rows it is on', () => {
   shown(); fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
   const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1).map(row => row.textContent);
   expect(lines).toHaveLength(3); expect(lines[1]).toContain('Row 0, Row 2');
+});
+
+it('tells two bars of one second apart, and gives a long range without the milliseconds a drag ends at', () => {
+  const near: TimelineChunk = { ...chunk, start: Float64Array.of(10 * S + 5, 10 * S + 250, 200 * S), end: Float64Array.of(10 * S + 200, 10 * S + 900, 300 * S) };
+  shown({ data: { ...data, chunks: [near] }, range: [100 * S + 123, 300 * S + 456] });
+  expect(summary()).not.toContain('.123'); cleanup();
+  shown({ data: { ...data, chunks: [near] }, range: [100 * S + 123, 101 * S] }); expect(summary()).toContain('.123');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const table = screen.getByRole('table').textContent; expect(table).toContain('10.005'); expect(table).toContain('10.250');
 });
 
 it('gives the whole name of a row to a screen reader', () => {
@@ -254,4 +289,24 @@ it('draws the lines over missing data anew in another theme', async () => {
   document.documentElement.dataset.theme = 'violet'; await act(async () => { await Promise.resolve(); }); flush();
   delete document.documentElement.dataset.theme;
   expect(logs.size).toBe(before + 1);
+});
+
+it('reads the colours anew when a part of the theme is scoped', async () => {
+  shown({ data: { ...data, gaps: [{ from: 100 * S, to: 150 * S }] } }); const before = logs.size;
+  document.documentElement.dataset.themeScope = 'charts'; await act(async () => { await Promise.resolve(); }); flush();
+  delete document.documentElement.dataset.themeScope;
+  expect(logs.size).toBe(before + 1);
+});
+
+it('writes the axis anew, and not the rows, when the screen writes its ticks in another way', () => {
+  const { rerender } = shown({ formatTick: () => 'before' }), axis = region().querySelector('canvas[aria-hidden]');
+  const ops = (on: Element | null) => itemAt([...logs.entries()].filter(([of]) => of === on), 0)[1];
+  ops(axis).length = 0; ops(canvas()).length = 0;
+  rerender(tree({ formatTick: () => 'after' })); flush();
+  expect(ops(axis).some(op => op[0] === 'fillText' && op[1] === 'after')).toBe(true); expect(ops(canvas())).toHaveLength(0);
+});
+
+it('shows the colours of the bars in the legend', () => {
+  shown(); const samples = [...region().querySelectorAll('[data-legend-sample="rect"]')].map(sample => sample.getAttribute('style'));
+  expect(samples).toHaveLength(2); expect(samples[1]).toContain('var(--chart-series-1)');
 });

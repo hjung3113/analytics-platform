@@ -8,6 +8,8 @@ import { analysisGesture, type ScreenGestureOf } from './timelineGestures';
 import { createTimelineHost, inPlot, plotHeight, ROW_STEP, timelineX, type TimelineElements, type TimelineFrame, type TimelineHover } from './timelineHost';
 import { findBars, placesOf, type BarPlaces, type TimelineLayout } from './timelineLayout';
 import { bandsOf, barAt, barBox, drawStrip, LEAST_LINE, type BarPlace, type Strip, type StripFrame } from './timelineStrip';
+import { emptyTimeAt, type EmptyTime } from './timelineTimes';
+import { timelineTicks } from './timelineTicks';
 import type { TimelineData, TimelinePaint } from '../timelineTypes';
 import { DEFAULT_ROW, LEAST_HAND_ROW, LEAST_ROW, MOST_ROW, type MovedBy, type TimelineViewState, type TimelineViewStore } from './timelineView';
 
@@ -20,6 +22,8 @@ const LEAST_MARK = 6;
 /** Along x, as the lines of `surface-hatched` stand 8 px apart across themselves. */
 const HATCH = 8 * Math.SQRT2;
 const FAILED_DASH = [4, 3];
+/** The dots of a time that is loading: this far apart in a line, every other line moved by half. */
+const DOTS = { pitch: 8, size: 1.5 };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
@@ -30,8 +34,8 @@ export type TimelineState = {
   /** The name of a row as it fits the gutter; another function when the names are fitted anew. */
   nameOf: (row: number) => string;
   selectedId: string | null; range: AxisRange | null; overlays: readonly ValidOverlay[]; height: number | undefined; leastSpan: number | undefined;
-  noData: string; loading: string; failed: string;
-  describe: (place: BarPlace) => string; formatTick: (time: number) => string | undefined; describeTimes: (from: number, to: number) => string;
+  /** In the order they are drawn. */ emptyTimes: readonly EmptyTime[]; emptyNames: Readonly<Record<EmptyTime['kind'], string>>;
+  describe: (place: BarPlace) => string; formatTick: ((time: number) => string) | undefined; describeTimes: (from: number, to: number) => string;
   gestureOf: ScreenGestureOf | undefined;
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
@@ -115,47 +119,51 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     ctx.restore();
   }
 
-  /** The look of missing data over the whole canvas, drawn once: long slanted lines are what takes a frame without a graphics card longest. */
-  let hatched: HTMLCanvasElement | null = null;
-  function hatchSheet({ width, height, ratio }: TimelineFrame) {
-    const wide = Math.round(width * ratio), high = Math.round(height * ratio);
-    if (hatched?.width === wide && hatched.height === high) return hatched;
-    hatched = document.createElement('canvas'); hatched.width = wide; hatched.height = high;
-    const ctx = hatched.getContext('2d', { alpha: false }); if (!ctx) return hatched;
+  /** A pattern over the whole canvas, drawn once: many small marks are what takes a frame without a graphics card longest. */
+  const sheets = new Map<'lines' | 'dots', HTMLCanvasElement>();
+  function patternSheet(pattern: 'lines' | 'dots', { width, height, ratio }: TimelineFrame) {
+    const wide = Math.round(width * ratio), high = Math.round(height * ratio), kept = sheets.get(pattern);
+    if (kept?.width === wide && kept.height === high) return kept;
+    const sheet = document.createElement('canvas'); sheet.width = wide; sheet.height = high; sheets.set(pattern, sheet);
+    const ctx = sheet.getContext('2d', { alpha: false }); if (!ctx) return sheet;
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(0, 0, width, height); ctx.beginPath();
+    if (pattern === 'lines') {
+      // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
+      ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1;
+      for (let at = 0; at < width + height; at += HATCH) { ctx.moveTo(at, 0); ctx.lineTo(at - height, height); }
+      ctx.stroke(); return sheet;
+    }
+    const { pitch, size } = DOTS;
+    for (let line = 0; line * pitch / 2 < height; line++) for (let x = line % 2 * pitch / 2; x < width; x += pitch) ctx.rect(x, line * pitch / 2, size, size);
     // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-    ctx.strokeStyle = host.color('border-subtle'); ctx.lineWidth = 1; ctx.beginPath();
-    for (let at = 0; at < width + height; at += HATCH) { ctx.moveTo(at, 0); ctx.lineTo(at - height, height); }
-    ctx.stroke(); return hatched;
+    ctx.fillStyle = host.color('text-muted'); ctx.fill(); return sheet;
   }
-  /** Lines at 45° over a sunken ground, the look of missing data everywhere else. They stand still while the edge of the gap moves, and join from row to row. */
-  function hatch(ctx: CanvasRenderingContext2D, frame: TimelineFrame, x: number, y: number, width: number, height: number) {
+  /** A pattern stands still while the edge of its time moves, and joins from row to row. */
+  function fillWith(pattern: 'lines' | 'dots', ctx: CanvasRenderingContext2D, frame: TimelineFrame, x: number, y: number, width: number, height: number) {
     ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
-    ctx.setTransform(1, 0, 0, 1, 0, 0); const from = Math.floor(x * frame.ratio), top = Math.max(0, Math.floor(y * frame.ratio)), on = hatchSheet(frame);
+    ctx.setTransform(1, 0, 0, 1, 0, 0); const from = Math.floor(x * frame.ratio), top = Math.max(0, Math.floor(y * frame.ratio)), on = patternSheet(pattern, frame);
     const wide = Math.min(on.width, Math.ceil((x + width) * frame.ratio)) - from, high = Math.min(on.height, Math.ceil((y + height) * frame.ratio)) - top;
     if (wide > 0 && high > 0) ctx.drawImage(on, from, top, wide, high, from, top, wide, high);
     ctx.restore();
   }
+  /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
     const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [], under: { left: number; right: number }[] = [];
-    const span = (from: number, to: number) => { const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)); if (right <= left) return null; const box = { left, right }; under.push(box); return box; };
-    for (const [from, to] of state.layout.loading) {
-      const box = span(from, to); if (!box) continue;
-      ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.loading, from: box.left, to: box.right });
-    }
-    for (const [from, to] of state.layout.failed) {
-      const box = span(from, to); if (!box) continue;
-      ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(box.left, 0, box.right - box.left, height); words.push({ text: state.failed, from: box.left, to: box.right });
-      // A dashed frame: loading has none and missing data has lines across, so the three differ without their colours.
-      // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
-      ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(box.left + 0.5, 0.5, Math.max(0, box.right - box.left - 1), height - 1); ctx.restore();
-    }
-    for (const { from, to, rowIds } of state.data.gaps ?? []) {
-      const box = span(from, to); if (!box) continue;
-      if (!rowIds) { hatch(ctx, frame, box.left, 0, box.right - box.left, height); words.push({ text: state.noData, from: box.left, to: box.right }); continue; }
-      const high = rowHeight();
-      for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) hatch(ctx, frame, box.left, y, box.right - box.left, high); }
+    for (const { kind, from, to, rowIds } of state.emptyTimes) {
+      const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)), width = right - left; if (width <= 0) continue;
+      under.push({ left, right });
+      if (rowIds) {
+        const high = rowHeight();
+        for (const id of rowIds) { const row = rowNumber(id); if (row === undefined) continue; const y = row * high - frame.scroll; if (y + high > 0 && y < height) fillWith('lines', ctx, frame, left, y, width, high); }
+        continue;
+      }
+      if (kind === 'failed') {
+        ctx.fillStyle = host.color('surface-sunken'); ctx.fillRect(left, 0, width, height);
+        // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
+        ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(left + 0.5, 0.5, Math.max(0, width - 1), height - 1); ctx.restore();
+      } else fillWith(kind === 'gap' ? 'lines' : 'dots', ctx, frame, left, 0, width, height);
+      words.push({ text: state.emptyNames[kind], from: left, to: right });
     }
     const write = () => {
       if (!words.length) return;
@@ -266,9 +274,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     const place = placeAt(x, y); if (place) return { text: state.describe(place), ofFrame: false };
     if (!drawn || x < NAME_GUTTER) return { text: null, ofFrame: false };
     const { strip } = drawn, time = strip.view[0] + (x - NAME_GUTTER) / strip.width * (strip.view[1] - strip.view[0]), row = state.layout.rows[Math.floor((y + strip.scroll) / strip.rowHeight)];
-    const within = ([from, to]: readonly [number, number]) => time >= from && time < to;
-    const waiting = state.layout.loading.find(within), lost = state.layout.failed.find(within), gap = state.data.gaps?.find(({ from, to, rowIds }) => time >= from && time < to && (!rowIds || (row && rowIds.includes(row.id))));
-    return { text: waiting ? `${state.loading} · ${state.describeTimes(waiting[0], waiting[1])}` : lost ? `${state.failed} · ${state.describeTimes(lost[0], lost[1])}` : gap ? `${state.noData} · ${state.describeTimes(gap.from, gap.to)}` : null, ofFrame: true };
+    const empty = emptyTimeAt(state.emptyTimes, time, row?.id);
+    return { text: empty ? `${state.emptyNames[empty.kind]} · ${state.describeTimes(empty.from, empty.to)}` : null, ofFrame: true };
   }
 
   /** Puts a row, and a part of it, at the top. */
@@ -326,7 +333,7 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     gutter: NAME_GUTTER, ground: GROUND, gestureOf: (event, part) => { const asked = state.gestureOf?.(event, part); return asked === undefined ? analysisGesture(event, part) : asked; }, leastSpan: () => state.leastSpan,
     analysis: { onRange: range => { state.onRange(range); }, rowHeight, resizeRows, holdRows, onMoving: phase => { view.moving(phase, 'person', read()); } }, coarse: () => rowHeight() < LEAST_HAND_ROW, sharpen,
     domain: () => state.data.domain, contentHeight: () => state.layout.rows.length * rowHeight(), boxHeight: () => state.height,
-    tickSpacing: () => undefined, formatTick: time => state.formatTick(time), restyle: () => { colors = null; hatched = null; },
+    ticks: (time, width) => timelineTicks(time, width, state.formatTick), restyle: () => { colors = null; sheets.clear(); },
     drawHeader: () => {}, drawRows, drawnNothing: () => { drawn = null; }, drawMarks, drawSelection, hoverAt, marked: () => state.overlays.length > 0 || state.selectedId !== null || focus !== null,
     press: (x, y) => { focus = null; sayFocus(); const place = placeAt(x, y); state.onSelect(place ? place.chunk.barId(place.bar) : null); host.schedule(false); },
     onFrame, onHover: text => { state.onHover(text); },
@@ -364,10 +371,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         host.schedule();
       }
       if (next.data.domain[0] !== last.data.domain[0] || next.data.domain[1] !== last.data.domain[1]) host.setView([...host.view()]);
-      if (next.data.gaps !== last.data.gaps || next.nameOf !== last.nameOf) host.schedule();
+      if (next.emptyTimes !== last.emptyTimes || next.nameOf !== last.nameOf) host.schedule();
       if (next.height !== last.height) host.resize();
     }
     if (next.paint !== last.paint) { colors = null; host.schedule(); }
+    if (next.formatTick !== last.formatTick) host.redrawAxis();
     if (next.selectedId !== last.selectedId || next.overlays !== last.overlays) host.schedule(false);
     host.setBrush({ mode: false, range: next.range, onSelect: () => {} });
     // It follows its bar and its row, whose name can be another, and may be gone.

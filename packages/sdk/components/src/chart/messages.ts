@@ -264,6 +264,7 @@ export const CHART_MESSAGES = {
   timelineClearRange: { ko: '구간 지우기', en: 'Clear range' },
   /** A time whose data could not be read; the menu offers to read it again. */
   timelineFailed: { ko: '읽지 못함', en: 'Could not be read' },
+  timelineEveryRow: { ko: '모든 행', en: 'All rows' },
   timelineBars: { ko: '막대 목록', en: 'Bar list' },
   timelineRow: { ko: '행', en: 'Row' },
   timelineCategory: { ko: '구분', en: 'Category' },

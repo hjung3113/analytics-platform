@@ -11,20 +11,22 @@ import { ChartCardHeader, ChartTrustFooter, ChartZoomButton } from './analysisCh
 import { BodyTooltipPortal } from './bodyTooltipPortal';
 import { formatDurationMs, IntervalTable } from './canvasChartTable';
 import { chartToolVariant } from './chartChrome';
+import { MINUTE_MS, utcTick } from './chartTimeLabels';
 import { ChartTableToggle } from './ChartInteractionToolbar';
-import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW } from './ChartStatusLegend';
+import { CHART_MARKS } from './chartMarks';
+import { CHART_LEGEND_ITEM, CHART_LEGEND_ROW, ChartLegendSample } from './ChartStatusLegend';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { clearGutterName, showGutterName } from './gutterName';
-import { utcTick } from './laneTimelineGeometry';
 import { overlaySummaries, validateOverlays } from './laneTimelineOverlays';
 import type { TimelineOverlay } from './laneTimelineTypes';
 import { CHART_MESSAGES } from './messages';
-import { StateSwatch } from './StateSwatch';
 import type { TimelineData, TimelinePaint, TimelineRows } from './timelineTypes';
 import type { ScreenGestureOf } from './timeline/timelineGestures';
 import { isFocusKey } from './timeline/timelineFocus';
 import { barsIn, colorAt, layoutTimeline, placesOf, rowsOf, type TimelineBar } from './timeline/timelineLayout';
 import { createTimelineRenderer, NAME_GUTTER, type TimelineState } from './timeline/timelineRenderer';
+import { exactTime } from './timeline/timelineTicks';
+import { emptyTimes, type EmptyTime } from './timeline/timelineTimes';
 import { DEFAULT_ROW, storeOf, useTimelineView, type TimelineView } from './timeline/timelineView';
 import { useRowNames } from './timeline/useRowNames';
 import { useRangeBrush, type AxisRange } from './useRangeBrush';
@@ -66,7 +68,13 @@ export type TimelineProps = {
   assessments?: Assessment[];
 };
 const noOverlays: TimelineOverlay[] = [];
-const noBars: TimelineBar[] = [];
+const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : itemAt(line.chunk.start, line.bar);
+/** The legend of the times without bars, as they are drawn. */
+const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
+  gap: <span aria-hidden className="surface-hatched size-3" />,
+  failed: <span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />,
+  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [1, 9], [9, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="1.5" height="1.5" fill="currentColor" />)}</svg>,
+};
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
 /** A row name inside its padding. */
@@ -88,6 +96,8 @@ export function Timeline(props: TimelineProps) {
   const handHeight = useRef(DEFAULT_ROW);
 
   const layout = useMemo(() => layoutTimeline(data, rows), [data, rows]);
+  const empty = useMemo(() => emptyTimes(layout, data.gaps), [layout, data.gaps]);
+  const emptyNames: Record<EmptyTime['kind'], string> = { loading: m('intervalLoading'), failed: m('timelineFailed'), gap: m('chartNoData') };
   const nameOf = useRowNames(rows.rows, NAME_ROOM.width, NAME_ROOM.height);
   const overlays = useMemo(() => validateOverlays(props.overlays ?? noOverlays), [props.overlays]);
   const overlayLines = useMemo(() => overlaySummaries(overlays), [overlays]);
@@ -105,8 +115,10 @@ export function Timeline(props: TimelineProps) {
   const summaryId = useId(), helpId = useId();
   useDockChartHead(summaryId, { acceptsHead: false });
 
-  const timeText = (time: number) => props.formatTick?.(time) ?? utcTick(time);
+  const timeText = (time: number) => props.formatTick?.(time) ?? exactTime(time);
   const timesText = (from: number, to: number) => `${timeText(from)} – ${timeText(to)}`;
+  // A drag ends at any millisecond, which says something only where the range is short.
+  const rangeText = ([from, to]: AxisRange) => props.formatTick || to - from < MINUTE_MS ? timesText(from, to) : `${utcTick(from)} – ${utcTick(to)}`;
   function describe({ chunk, bar }: TimelineBar, onRows: readonly number[]) {
     const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const line = [onRows.map(row => rows.rows[row]?.label).join(', '), timesText(start, end), formatDurationMs(end - start, lang), paint.palette[colorAt(paint, chunk, bar)]?.label].filter(Boolean).join(' · ');
@@ -116,8 +128,8 @@ export function Timeline(props: TimelineProps) {
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
-    noData: m('chartNoData'), loading: m('intervalLoading'), failed: m('timelineFailed'),
-    describe: place => describe(place, [place.row]), formatTick: time => props.formatTick?.(time), describeTimes: timesText,
+    emptyTimes: empty, emptyNames,
+    describe: place => describe(place, [place.row]), formatTick: props.formatTick, describeTimes: timesText,
     gestureOf: props.gestureOf,
     onSelect: select, onFocus: setFocusText, onRange: range => { if (range) brush.select(range[0], range[1]); else brush.clear(); }, onHover: setHover,
   };
@@ -177,9 +189,15 @@ export function Timeline(props: TimelineProps) {
     if (place && point) { event.preventDefault(); at.clearHover(); setHover(null); onBarMenu(place.chunk.barId(place.bar), point); }
   }
 
-  const bars = useMemo(() => table ? barsIn(layout, -Infinity, Infinity) : noBars, [table, layout]);
+  // The bars and the times without them, by start: what the picture shows is all in here.
+  const lines = useMemo(() => {
+    const found: (TimelineBar | EmptyTime)[] = table ? barsIn(layout, -Infinity, Infinity) : [];
+    return table && empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
+  }, [table, layout, empty]);
   const columns = [{ label: m('timelineRow') }, { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true }, { label: m('timelineCategory') }, { label: m('intervalColLength'), numeric: true, nowrap: true }];
-  const tableRows = (from: number, to: number) => bars.slice(from, to).map(({ chunk, bar }) => {
+  const tableRows = (from: number, to: number) => lines.slice(from, to).map((line, place) => {
+    if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), timeText(line.from), timeText(line.to), emptyNames[line.kind], formatDurationMs(line.to - line.from, lang)] };
+    const { chunk, bar } = line;
     const id = chunk.barId(bar), start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
     const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id)].filter(Boolean).join(' · ');
     return { key: id, selected: id === selectedId, cells: [rowsOf(layout, chunk, bar).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
@@ -198,9 +216,8 @@ export function Timeline(props: TimelineProps) {
         <ChartTableToggle compact shown={table} toggle={() => { setTable(shown => !shown); }} />
       </>} />
     <div className={cn(CHART_LEGEND_ROW, 'px-4 py-2 t-caption text-text-secondary')}>
-      {paint.palette.map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><StateSwatch kind="rect" colorToken={colorToken} />{label}</span>)}
-      {Boolean(data.gaps?.length) && <span className={CHART_LEGEND_ITEM}><span aria-hidden className="surface-hatched size-3" />{m('chartNoData')}</span>}
-      {layout.failed.length > 0 && <span className={CHART_LEGEND_ITEM}><span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />{m('timelineFailed')}</span>}
+      {paint.palette.map(({ colorToken, label }, i) => <span key={i} className={CHART_LEGEND_ITEM}><ChartLegendSample kind="rect" rx={CHART_MARKS.legendSwatchRadius} fill={`rgb(var(--${colorToken}))`} />{label}</span>)}
+      {(['gap', 'failed', 'loading'] as const).filter(kind => empty.some(time => time.kind === kind)).map(kind => <span key={kind} className={CHART_LEGEND_ITEM}>{EMPTY_SAMPLES[kind]}{emptyNames[kind]}</span>)}
     </div>
     <p id={helpId} className="sr-only">{m('timelineHelp')}</p>
     {unavailable ? <ChartUnavailable /> : <div className="scrollbar-panel overflow-x-auto">
@@ -217,16 +234,16 @@ export function Timeline(props: TimelineProps) {
         </div>
       </div>
     </div>}
-    {!rows.rows.length && !layout.loading.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
+    {!rows.rows.length && !layout.loading.length && !layout.failed.length && <p className="px-4 py-3 text-text-secondary">{m('chartNoData')}</p>}
     <section aria-label={m('chartSelectionSummaryRegion')} className="flex min-h-10 flex-wrap items-center gap-x-4 gap-y-1 bg-surface-sunken px-4 py-1 text-text-secondary">
       {range && <span className="flex flex-wrap items-center gap-1">
-        <span>{t('selectedRange')}: {timesText(range[0], range[1])} · {formatDurationMs(range[1] - range[0], lang)}</span>
+        <span>{t('selectedRange')}: {rangeText(range)} · {formatDurationMs(range[1] - range[0], lang)}</span>
         <Button type="button" size="toolbar" variant="ghost" onClick={() => engine.current?.showRange(range)}><span className="t-chart-tool">{m('intervalZoomToSelection')}</span></Button>
         <Button type="button" size="toolbar" variant="ghost" onClick={clearRange}><span className="t-chart-tool">{m('timelineClearRange')}</span></Button>
       </span>}
       {chosenText ? <span className="min-w-0 break-words">{chosenText}</span> : !range && m('chartNoSelection')}
     </section>
-    {table && <IntervalTable title={m('timelineBars')} columns={columns} count={bars.length} rows={tableRows} page={pageOf.page} onPage={page => { setPageOf({ revision: data.revision, page }); }} />}
+    {table && <IntervalTable title={m('timelineBars')} columns={columns} count={lines.length} rows={tableRows} page={pageOf.page} onPage={page => { setPageOf({ revision: data.revision, page }); }} />}
     {overlayLines.length > 0 && <ul aria-label={m('laneMarkedTimes')} className="sr-only">{overlayLines.map((line, i) => <li key={i}>{line}</li>)}</ul>}
     <p id={summaryId} role="status" aria-live="polite" className="sr-only">{focusText}</p>
     <ChartTrustFooter trust={props.trust} assessments={props.assessments} />
