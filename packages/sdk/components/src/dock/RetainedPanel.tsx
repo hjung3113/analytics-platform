@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { programmaticFocus } from './programmaticFocus';
 
 type Offset = { top: number; left: number };
+type ReadyOffset = { element: Element; offset?: Offset };
 type Container = { node: HTMLElement; needsRestore: boolean };
 type Props = {
   structure: string;
@@ -14,6 +15,7 @@ type State = { containers: Map<string, Container> };
 
 const heldOffsets = new WeakMap<Element, Offset>();
 const blockedSlot = '[data-dock-parking], [hidden]';
+let holdObserver: ResizeObserver | undefined;
 
 function hasLayout(element: Element) {
   return !element.closest(blockedSlot) && element.getClientRects().length > 0;
@@ -21,24 +23,37 @@ function hasLayout(element: Element) {
 
 function readOffsets(node: HTMLElement) {
   for (const element of [node, ...node.querySelectorAll('*')]) {
-    if (heldOffsets.has(element)) continue;
     const top = element.scrollTop;
     const left = element.scrollLeft;
     if ((top || left) && hasLayout(element)) heldOffsets.set(element, { top, left });
   }
 }
 
-function restoreOffsets(node: HTMLElement) {
-  for (const element of [node, ...node.querySelectorAll('*')]) {
-    const offset = heldOffsets.get(element);
-    if (!offset || !hasLayout(element)) continue;
+function endHolds(ready: ReadyOffset[]) {
+  for (const { element, offset } of ready) {
+    heldOffsets.delete(element);
+    holdObserver?.unobserve(element);
+    if (!offset) continue;
     if (typeof element.scrollTo === 'function') element.scrollTo({ ...offset, behavior: 'instant' });
     else {
       element.scrollTop = offset.top;
       element.scrollLeft = offset.left;
     }
-    heldOffsets.delete(element);
   }
+}
+
+function watchHold(element: Element) {
+  if (typeof ResizeObserver === 'undefined') return;
+  holdObserver ??= new ResizeObserver(entries => {
+    const ready: ReadyOffset[] = [];
+    for (const { target } of entries) {
+      const offset = heldOffsets.get(target);
+      if (!offset || !hasLayout(target)) continue;
+      ready.push({ element: target, offset: target.scrollTop || target.scrollLeft ? undefined : offset });
+    }
+    endHolds(ready);
+  });
+  holdObserver.observe(element);
 }
 
 function supportsMoveBefore(target: HTMLElement): target is HTMLElement & { moveBefore(node: Node, before: Node | null): void } {
@@ -75,8 +90,10 @@ export class RetainedPanels extends Component<Props, State> {
       const { node } = container;
       if (!node.isConnected || node.parentElement === parking) continue;
       if (structureChanged) moving.push(container);
-      const willHide = this.props.panels.get(id)?.groupHidden && !previous.panels.get(id)?.groupHidden;
-      if (structureChanged || willHide) {
+      const wasHidden = previous.panels.get(id)?.groupHidden;
+      const groupHidden = this.props.panels.get(id)?.groupHidden;
+      if (wasHidden && !groupHidden) container.needsRestore = true;
+      if (structureChanged || (groupHidden && !wasHidden)) {
         // Even if this panel had no offset to save, it can reveal one held by a nested box.
         container.needsRestore = true;
         if (hasLayout(node)) readOffsets(node);
@@ -106,14 +123,25 @@ export class RetainedPanels extends Component<Props, State> {
         node.inert = hidden;
       }
       const destination = target ?? parking.current;
-      if (destination && node.parentElement !== destination) move(node, destination);
+      if (destination && node.parentElement !== destination) {
+        if (node.isConnected) container.needsRestore = true;
+        move(node, destination);
+      }
     }
 
+    const ready: ReadyOffset[] = [];
     for (const container of containers.values()) {
-      if (!container.needsRestore || !hasLayout(container.node)) continue;
-      restoreOffsets(container.node);
+      if (!container.needsRestore) continue;
+      const { node } = container;
       container.needsRestore = false;
+      for (const element of [node, ...node.querySelectorAll('*')]) {
+        const offset = heldOffsets.get(element);
+        if (!offset) continue;
+        if (hasLayout(element)) ready.push({ element, offset });
+        else watchHold(element);
+      }
     }
+    endHolds(ready);
     const focus = this.focus;
     this.focus = undefined;
     if (focus?.isConnected && !focus.closest('[inert], [hidden]') && focus.ownerDocument.activeElement === focus.ownerDocument.body) {

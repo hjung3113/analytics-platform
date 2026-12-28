@@ -29,7 +29,8 @@ Collapse unmounts like hide. Queries and zoom/legend state that must survive col
 
 With `moveBefore`, mounted dock panels stay connected during layout moves. A body that stays visible also keeps focus, caret, iframe documents and animation or playback state. Browsers without `moveBefore` keep input text and scroll offsets. An iframe reloads, animation or playback can restart, and the dock recovers lost focus when focus has not moved elsewhere.
 
-Switching tabs, converting a peek to a float in the same group, and maximizing or restoring with the same groups in the same order leave bodies in their slots. Before moving a body or hiding its group during maximize, the dock saves scroll offsets from boxes that have layout, including those in inactive tabs and nested docks. Each offset is restored when its box reaches a slot with layout, before the body's layout effects run. If a nested dock still has to place the box, that dock restores the offset.
+탭을 전환하거나 피크를 같은 그룹에서 띄울 때, 또는 그룹과 순서가 같은 상태에서 최대화하거나 원래 크기로 돌아갈 때는 본문이 같은 슬롯에 남는다. 도크는 본문을 옮기거나 최대화로 그룹을 가리기 전에 배치 공간이 있는 스크롤 상자의 위치를 읽는다. 비활성 탭과 중첩 도크의 상자도 포함한다.
+상자가 배치 공간을 되찾으면 저장값의 수명이 끝난다. 도크가 상자를 배치하거나 다시 드러낸 경우에는 본문의 레이아웃 효과 전에 저장한 위치를 복원한다. 본문이나 바깥 요소가 상자를 다시 드러낸 경우에는 가로나 세로 위치가 이미 0이 아니면 현재 위치를 유지하고, 둘 다 0이면 첫 프레임을 그리기 전에 저장한 위치를 복원한다. 어느 경우든 저장값은 바로 지운다.
 
 The workspace writes its `version: 2` local preference to the v2 key ([ADR-0067 decision 20](../../adr/0067-dockview-layout-engine-board-v2.md)). It reads only the v2 key and opens the declared default layout if the v2 preference is missing or unreadable. Per-panel `panels` entries carry placement and edge memory, including float boxes and remembered edges for panels in the free area. The reader repairs primary placement and clamps float boxes to the container on load.
 Menus use `awayPanels` to preserve placement and intent for temporarily absent panels under the [step switch rules](../layout/12-08-toolbar-and-panel-removal.md#도구줄-또는-호스트-명령).

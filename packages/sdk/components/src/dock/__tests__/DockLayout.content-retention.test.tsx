@@ -1,6 +1,6 @@
-import { Component, createContext, Fragment, memo, StrictMode, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Component, createContext, memo, StrictMode, useContext, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { DockLayoutBase } from '../DockLayout';
 import { RetainedPanels } from '../RetainedPanel';
@@ -36,19 +36,20 @@ function mount({ inner, ids = ['a', 'b'], ...options }: Partial<Draw> & { inner?
 
 type Draw = { tree: typeof wide; narrow: boolean; floating: DockFloating; maximizedPanelId: string | null; renderGroupActions: () => ReactNode; revise: boolean };
 
-let restoreObserver: () => void;
+let sizes: ReturnType<typeof installResizeObserver>;
+beforeAll(() => { sizes = installResizeObserver(); });
+afterAll(() => sizes.restore());
 beforeEach(() => {
-  restoreObserver = installResizeObserver().restore;
   const rects = Element.prototype.getClientRects;
   vi.spyOn(Element.prototype, 'getClientRects').mockImplementation(function (this: Element) {
     // jsdom has no layout. An inactive tab still has a box, unlike a group hidden by maximize.
-    if (this.closest('.dv-render-overlay') && this.isConnected && !this.closest('[hidden]')) {
+    if (this.closest('.dv-render-overlay') && this.isConnected && !this.closest('[hidden], .test-no-layout')) {
       return [new DOMRect()] as unknown as DOMRectList;
     }
     return rects.call(this);
   });
 });
-afterEach(() => { cleanup(); restoreObserver(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 type Move = { panel: string | undefined; destination: 'surface' | 'slot'; connected: boolean };
 
@@ -83,6 +84,147 @@ function simulateMoveBefore(onMove?: (destination: Move['destination']) => void,
 
 const panel = (id: string) => screen.getByTestId(id).closest<HTMLElement>('[data-dock-panel]')!;
 const parked = () => [...document.querySelectorAll('[data-dock-parking] > .dv-render-overlay')];
+
+function reportBoxLayout() {
+  sizes.touch(target => target.isConnected && target.hasAttribute('data-test-scroll'), 180);
+}
+
+it.each(['body', 'shell screen', 'board', 'plain CSS'] as const)('ends a hold on reveal by %s', async revealer => {
+  const move = simulateMoveBefore();
+  function Body() {
+    const hidden = useContext(BodyRevision);
+    return <div hidden={hidden} data-testid="scroll-box" data-test-scroll="" />;
+  }
+  const panels = ['a', 'b'].map(id => ({
+    id, title: id, render: () => id === 'a' ? <Body /> : <div />,
+  }));
+  const Dock = memo(function Dock({ tree, maximized }: { tree: typeof wide; maximized: boolean }) {
+    return <DockLayoutBase panels={panels} layout={fitFixture(tree)} maximizedPanelId={maximized ? 'b' : null}
+      onEdit={() => {}} label="Test dock" separatorLabel={() => 'Separator'} />;
+  });
+  const draw = (tree = wide, maximized = false, hidden = false) => withDock(
+    <main hidden={revealer === 'shell screen' && hidden} data-testid="screen">
+      <section hidden={revealer === 'board' && hidden}>
+        <BodyRevision.Provider value={revealer === 'body' && hidden}>
+          <Dock tree={tree} maximized={maximized} />
+        </BodyRevision.Provider>
+      </section>
+    </main>,
+  );
+  try {
+    const view = render(draw());
+    const box = await screen.findByTestId('scroll-box');
+    const screenElement = screen.getByTestId('screen');
+    const read = () => [box.scrollTop, box.scrollLeft];
+    [box.scrollTop, box.scrollLeft] = [81, -19];
+    if (revealer === 'body') {
+      view.rerender(draw(swapped, false, true));
+    } else {
+      view.rerender(draw(wide, true));
+      if (revealer === 'plain CSS') screenElement.classList.add('test-no-layout');
+      else view.rerender(draw(wide, true, true));
+      view.rerender(draw(swapped, false, true));
+    }
+    reportBoxLayout();
+    expect(read()).toEqual([0, 0]);
+    if (revealer === 'plain CSS') screenElement.classList.remove('test-no-layout');
+    else view.rerender(draw(swapped));
+    reportBoxLayout();
+    const revealed = read();
+    [box.scrollTop, box.scrollLeft] = [36, -11];
+    view.rerender(draw(wide));
+    expect({ revealed, moved: read() }).toEqual({ revealed: [81, -19], moved: [36, -11] });
+    expect(sizes.observed(box)).toBe(false);
+  } finally {
+    move.restore();
+  }
+});
+
+it.each(['observer delivery', 'move before delivery'] as const)('keeps a new scroll on reveal through %s', async end => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    const box = await screen.findByTestId('a');
+    box.setAttribute('data-test-scroll', '');
+    box.scrollTop = 81;
+    box.scrollLeft = -19;
+    view.draw({ maximizedPanelId: 'b' });
+    box.scrollTop = 0;
+    box.scrollLeft = 0;
+    // The revealing code supplies an offset before the observer gets its turn.
+    const group = box.closest<HTMLElement>('[data-dock-group][hidden]')!;
+    group.hidden = false;
+    box.scrollLeft = -11;
+    if (end === 'observer delivery') {
+      expect(sizes.observed(box)).toBe(true);
+      reportBoxLayout();
+      expect([box.scrollTop, box.scrollLeft]).toEqual([0, -11]);
+      expect(sizes.observed(box)).toBe(false);
+    }
+    view.draw({ tree: swapped });
+    expect([box.scrollTop, box.scrollLeft]).toEqual([0, -11]);
+    box.scrollLeft = 0;
+    view.draw({ tree: wide });
+    expect([box.scrollTop, box.scrollLeft]).toEqual([0, 0]);
+  } finally {
+    move.restore();
+  }
+});
+
+it('leaves an external reveal to the observer during an unrelated dock commit', () => {
+  function Draw({ moved, revision }: { moved: boolean; revision: number }) {
+    const parking = useRef<HTMLDivElement>(null);
+    const slot = useRef<HTMLDivElement>(null);
+    return <div className={moved ? 'test-no-layout' : undefined} data-testid="wrapper">
+      <div ref={parking} data-dock-parking />
+      <div key={String(moved)} ref={slot} data-dock-slot />
+      <RetainedPanels structure={String(moved)} parking={parking} slot={() => slot.current ?? undefined}
+        panels={new Map([['box', { slot: 'test', body: <div data-testid="box" data-test-scroll="" data-revision={revision} /> }]])} />
+    </div>;
+  }
+  const move = simulateMoveBefore();
+  try {
+    const view = render(<Draw moved={false} revision={0} />);
+    const box = screen.getByTestId('box');
+    box.scrollTop = 81;
+    view.rerender(<Draw moved revision={0} />);
+    screen.getByTestId('wrapper').classList.remove('test-no-layout');
+    box.scrollTop = 36;
+    const overlay = box.closest('.dv-render-overlay')!;
+    const scan = vi.spyOn(overlay, 'querySelectorAll');
+    view.rerender(<Draw moved revision={1} />);
+    reportBoxLayout();
+    expect(box.scrollTop).toBe(36);
+    expect(scan).not.toHaveBeenCalled();
+    expect(sizes.observed(box)).toBe(false);
+  } finally {
+    move.restore();
+  }
+});
+
+it('reads both scroll box rects before starting the restore writes', async () => {
+  const trace: string[] = [];
+  const move = simulateMoveBefore(destination => trace.push(destination));
+  try {
+    const view = mount();
+    for (const id of ['a', 'b']) {
+      const box = await screen.findByTestId(id);
+      Object.defineProperty(box, 'getClientRects', { value: () => {
+        trace.push('rect');
+        return Element.prototype.getClientRects.call(box);
+      } });
+      let top = 52;
+      Object.defineProperty(box, 'scrollTop', {
+        get: () => top,
+        set(value: number) { if (value) trace.push('write'); top = value; },
+      });
+    }
+    view.draw({ tree: swapped });
+    expect(trace.slice(trace.lastIndexOf('slot') + 1)).toEqual(['rect', 'rect', 'write', 'write']);
+  } finally {
+    move.restore();
+  }
+});
 
 it('reads all panel offsets before parking and places all panels before writing', async () => {
   const ids = ['a', 'b', 'c', 'd'];
@@ -465,30 +607,31 @@ it('drops strong references to a closed inner box with its outer dock still maxi
   }
 });
 
-const actions = ['maximize', 'restore', 'move', 'switch tab', 'close'] as const;
-type Action = typeof actions[number];
-type Stage = { hidden: boolean; moved: boolean; selected: boolean; closed: boolean };
-const initialStage: Stage = { hidden: false, moved: false, selected: false, closed: false };
-
-function permutations(items: readonly Action[]): Action[][] {
-  if (!items.length) return [[]];
-  return items.flatMap(action => permutations(items.filter(other => other !== action)).map(rest => [action, ...rest]));
-}
+type Action = 'maximize' | 'restore' | 'move' | 'switch tab' | 'close' | 'hide body' | 'reveal body';
+type Stage = { hidden: boolean; moved: boolean; selected: boolean; closed: boolean; bodyHidden: boolean };
+const initialStage: Stage = { hidden: false, moved: false, selected: false, closed: false, bodyHidden: false };
+const orders: readonly (readonly Action[])[] = [
+  ['maximize', 'restore', 'move', 'switch tab', 'close'],
+  ['maximize', 'restore', 'move', 'close', 'switch tab'],
+  ['maximize', 'restore', 'switch tab', 'close', 'move'],
+];
 
 function advance(stage: Stage, action: Action): Stage {
   switch (action) {
     case 'maximize': return { ...stage, hidden: true };
     case 'restore': return stage.hidden ? { ...stage, hidden: false } : stage;
-    case 'move': return { ...stage, moved: true };
+    case 'move': return { ...stage, moved: !stage.moved };
     case 'switch tab': return { ...stage, selected: true };
     case 'close': return { ...stage, closed: true };
+    case 'hide body': return { ...stage, bodyHidden: true };
+    case 'reveal body': return { ...stage, bodyHidden: false };
   }
 }
 
 function scrollProbe(id: number) {
   let top = 0;
   let node: HTMLDivElement | null = null;
-  const hasLayout = () => node?.isConnected === true && !node.closest('[hidden], [data-dock-parking]');
+  const hasLayout = () => node?.isConnected === true && !node.closest('[hidden], [data-dock-parking], .test-no-layout');
   const probe = {
     ref(element: HTMLDivElement | null) {
       node = element;
@@ -517,17 +660,17 @@ function modelStage(): { stage: Stage; control: ModelControl } {
 }
 
 // Use the same slot and parking boundaries as DockEngine without measuring split geometry
-// on every permutation. The real engine is exercised by the regression cases above.
+// on every order. The real engine is exercised by the regression cases above.
 function ModelDock({ control, main, peer }: { control: ModelControl; main: ReactNode; peer: ReactNode }) {
   const [stage, setStage] = useState(initialStage);
   useImperativeHandle(control, () => action => setStage(previous => advance(previous, action)), []);
   const parking = useRef<HTMLDivElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const panels = new Map([['main', {
-    slot: 'test', groupHidden: stage.hidden, body: <div data-dock-visible={stage.selected}>{main}</div>,
+    slot: 'test', groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={stage.selected}>{main}</div>,
   }]]);
   if (!stage.closed) panels.set('peer', {
-    slot: 'test', groupHidden: stage.hidden, body: <div data-dock-visible={!stage.selected}>{peer}</div>,
+    slot: 'test', groupHidden: stage.hidden, body: <div hidden={stage.bodyHidden} data-dock-visible={!stage.selected}>{peer}</div>,
   });
   return <>
     <div ref={parking} data-dock-parking />
@@ -544,7 +687,7 @@ it.each([
   const move = simulateMoveBefore(undefined, '[data-test-scroll]');
   const view = render(null);
   try {
-    for (const [index, order] of permutations(actions).entries()) {
+    for (const [index, order] of ([...orders, 'body', 'ancestor'] as const).entries()) {
       const main = scrollProbe(0);
       const peer = scrollProbe(1);
       const boxes = [main, peer].map(probe => ({ probe, offset: probe.bodyOffset(0) }));
@@ -552,21 +695,25 @@ it.each([
       const inner = modelStage();
       const docks = depth === 2 ? [outer, inner] : [outer, modelStage(), inner];
       let revision = 0;
-      view.rerender(<Fragment key={index}>{docks.reduceRight<ReactNode>((child, dock) =>
+      view.rerender(<div key={index} data-testid="model-ancestor">{docks.reduceRight<ReactNode>((child, dock) =>
         <ModelDock control={dock.control} main={child ?? <div ref={main.ref} data-test-scroll="" />}
-          peer={dock === inner ? <div ref={peer.ref} data-test-scroll="" /> : null} />, null)}</Fragment>);
+          peer={dock === inner ? <div ref={peer.ref} data-test-scroll="" /> : null} />, null)}</div>);
+      const ancestor = screen.getByTestId('model-ancestor');
       for (const { probe, offset } of boxes) probe.write(offset);
       const observed: unknown[] = [];
       const predicted: unknown[] = [];
-      const commit = (transitions: readonly (readonly [ReturnType<typeof modelStage>, Action])[]) => {
+      type Transition = readonly [ReturnType<typeof modelStage>, Action];
+      const commit = (transitions: readonly Transition[], outside?: 'hide ancestor' | 'reveal ancestor') => {
+        if (outside) ancestor.classList.toggle('test-no-layout', outside === 'hide ancestor');
         act(() => {
           for (const [dock, action] of transitions) {
             dock.stage = advance(dock.stage, action);
             dock.control.current?.(action);
           }
         });
+        reportBoxLayout();
         revision++;
-        const hidden = docks.some(({ stage }) => stage.hidden);
+        const hidden = ancestor.classList.contains('test-no-layout') || docks.some(({ stage }) => stage.hidden || stage.bodyHidden);
         predicted.push(boxes.map(box => {
           const connected = box.probe === main || !inner.stage.closed;
           const laidOut = connected && !hidden;
@@ -581,12 +728,26 @@ it.each([
           return [probe.connected(), before, probe.read(), probe.blockedWrite];
         }));
       };
-      for (const [step, outerAction] of order.entries()) {
-        const transitions = [[outer, outerAction], [inner, order[order.length - 1 - step]!]] as const;
+      const moveBoth = (transitions: readonly Transition[]) => {
         if (batch) commit(transitions);
         else for (const transition of index % 2 ? [...transitions].reverse() : transitions) commit([transition]);
+      };
+      if (order === 'body') {
+        commit([[inner, 'move'], [inner, 'hide body']]);
+        commit([[inner, 'reveal body']]);
+        commit([[outer, 'move']]);
+      } else if (order === 'ancestor') {
+        commit([[outer, 'maximize']]);
+        commit([], 'hide ancestor');
+        moveBoth([[outer, 'restore'], [inner, 'move']]);
+        commit([], 'reveal ancestor');
+        commit([[outer, 'move']]);
+      } else {
+        for (const [step, outerAction] of order.entries()) {
+          moveBoth([[outer, outerAction], [inner, order[order.length - 1 - step]!]]);
+        }
       }
-      expect(observed, `order ${order.join(', ')}`).toEqual(predicted);
+      expect(observed, `order ${String(order)}`).toEqual(predicted);
       move.moves.length = 0;
     }
   } finally {

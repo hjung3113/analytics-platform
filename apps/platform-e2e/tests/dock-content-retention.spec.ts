@@ -39,7 +39,12 @@ async function contentProbe(body: Locator) {
         input.setSelectionRange(2, 5);
         blurs = 0;
       },
+      body,
       input,
+      scroll: (top: number, innerTop: number) => {
+        outer.scrollTop = top;
+        inner.scrollTop = innerTop;
+      },
       read: () => ({
         connected: body.isConnected && input.isConnected,
         scroll: [outer.scrollTop, inner.scrollTop],
@@ -181,6 +186,40 @@ for (const native of [true, false]) {
     await probe.dispose();
   });
 }
+
+test('a board body reveal restores held scroll in its first painted frame', async ({ page }, testInfo) => {
+  // Force a plain DOM insertion so the browser cannot preserve a hidden box’s scroll on its own.
+  await page.addInitScript(() => {
+    Object.defineProperty(Element.prototype, 'moveBefore', { value: undefined, configurable: true });
+  });
+  const { dock, tab, group, slot } = await board(page);
+  const probe = await contentProbe(dock.locator('[data-pane-index="1"] [data-pane-body]'));
+  try {
+    await group(1).getByRole('button', { name: '칸 1 최대화' }).click();
+    await expect(group(1).getByRole('button', { name: '원래 크기로' })).toBeVisible();
+    await probe.evaluate(({ body }) => { body.style.display = 'none'; });
+    await group(1).getByRole('button', { name: '원래 크기로' }).click();
+    await drop(tab(2), slot(1), 'left');
+    expect((await group(2).boundingBox())!.x).toBeLessThan((await group(1).boundingBox())!.x);
+    expect(await probe.evaluate(({ read }) => read().scroll)).toEqual([0, 0]);
+
+    const firstFrame = await probe.evaluate(({ body, read }) => new Promise<ReturnType<typeof read>>(resolve => {
+      requestAnimationFrame(() => {
+        body.style.removeProperty('display');
+        // The reveal frame's layout and ResizeObserver delivery occur between these callbacks.
+        requestAnimationFrame(() => resolve(read()));
+      });
+    }));
+    expect(firstFrame).toMatchObject({ connected: true, scroll: [45, 90] });
+    await evidence(page, testInfo, 'dock-body-revealed');
+    await probe.evaluate(({ scroll }) => scroll(31, 72));
+    await drop(tab(2), slot(1), 'right');
+    expect((await group(2).boundingBox())!.x).toBeGreaterThan((await group(1).boundingBox())!.x);
+    expect(await probe.evaluate(({ read }) => read().scroll)).toEqual([31, 72]);
+  } finally {
+    await probe.dispose();
+  }
+});
 
 test('moving a board pane keeps the nested workspace content in its own slot', async ({ page }, testInfo) => {
   const { dock, tab, group, slot } = await board(page, true);

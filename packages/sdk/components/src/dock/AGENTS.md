@@ -7,7 +7,7 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 
 - Derive group and separator positions from the tree in the first commit. Use observer sizes for keyboard limits and gesture calculations.
 - Keep panel hosts keyed by panel ID, park their portal containers in their own dock surface before React changes the drawing, and attach them to their slots with scroll restored before body layout effects. Maximize and restore use the same stored tree.
-- Use drawn group keys in order to decide when to park. Read offsets before moving content or taking away its layout. Each offset is held weakly by its scroll box. The dock that places or reveals the box restores its offset, including in nested docks and inactive tabs.
+- Use drawn group keys in order to decide when to park. Read offsets before moving content or taking away its layout. Each scroll box holds its offset weakly until it regains layout. The dock restores it before body layout effects for its own changes. One shared ResizeObserver watches held boxes for other reveals and honors a scroll already made on reveal. Both paths end the hold immediately.
 - Scope gestures and focus to the nearest dock. Test layout edits and mounted identities in jsdom, and check the resulting pixels in Chromium.
 
 ### `workspace/`
