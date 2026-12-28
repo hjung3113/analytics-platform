@@ -42,15 +42,22 @@ export type TimelineView = {
 };
 /** The view and what its timeline alone uses. */
 export class TimelineViewStore implements TimelineView {
-  #state: TimelineViewState; /** What the listeners know. */ #reported: TimelineViewState; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
+  #state: TimelineViewState; /** What the listeners know; `null` when the next frame has to tell them in any case. */ #reported: TimelineViewState | null; #target: ViewTarget | null = null; #timer: ReturnType<typeof setTimeout> | null = null;
   #listeners = { frame: new Set<Listener>(), settled: new Set<Listener>() };
   readonly #moves = new Set<(move: TimelineMove) => void>();
-  /** The query this place belongs to; another one starts again from the initial view. */
-  revision: string | null = null;
+  #revision: string | null = null;
   readonly initial: TimelineViewState;
   constructor(initial: Partial<TimelineViewState> = {}) {
     this.initial = { time: null, topRowId: null, rowHeight: DEFAULT_ROW, ...initial };
     this.#state = this.#reported = this.initial;
+  }
+  /** The query this place belongs to; another one starts again from the initial view. */
+  get revision(): string | null { return this.#revision; }
+  /** What waits to be settled belongs to the query before, so nobody hears of it any more. */
+  set revision(next: string | null) {
+    if (next === this.#revision) return;
+    this.#revision = next;
+    if (this.#timer !== null) { clearTimeout(this.#timer); this.#timer = null; this.#reported = null; }
   }
   get(): TimelineViewState { return this.#state; }
   set(next: Partial<TimelineViewState>, { by = 'code' }: { by?: MovedBy } = {}): void {
@@ -81,7 +88,7 @@ export class TimelineViewStore implements TimelineView {
   /** What the last frame showed. */
   report(state: TimelineViewState): void {
     const last = this.#reported; this.#state = state;
-    if (last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
+    if (last && last.time?.[0] === state.time?.[0] && last.time?.[1] === state.time?.[1] && last.topRowId === state.topRowId && last.rowHeight === state.rowHeight) return;
     this.#reported = state;
     for (const listener of [...this.#listeners.frame]) listener(state);
     if (this.#timer !== null) clearTimeout(this.#timer);

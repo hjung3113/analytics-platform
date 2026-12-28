@@ -151,6 +151,9 @@ it('takes a held key as one move, whatever other key is let go meanwhile', () =>
   fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start']);
   fireEvent.keyUp(region(), { key: '-', code: 'Minus' }); expect(moves).toEqual(['start', 'end']);
   fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.blur(region()); expect(moves).toEqual(['start', 'end', 'start', 'end']);
+  // Another key that moves the view is another move, and the first one, let go later, does not end it.
+  moves.length = 0; fireEvent.keyDown(region(), { key: '-', code: 'Minus' }); fireEvent.keyDown(region(), { key: '=', code: 'Equal' }); expect(moves).toEqual(['start', 'end', 'start']);
+  fireEvent.keyUp(region(), { key: '-', code: 'Minus' }); expect(moves).toHaveLength(3); fireEvent.keyUp(region(), { key: '=', code: 'Equal' }); expect(moves).toEqual(['start', 'end', 'start', 'end']);
 });
 
 it('widens the view when the screen asks for a longer shortest time', () => {
@@ -245,6 +248,15 @@ describe('what stays', () => {
     const again = shown({ view, rows: many }), scrolled = region().querySelector('.overflow-y-auto'); if (scrolled) scrolled.scrollTop = 20 * 24 * 1.15 + 1;
     again.unmount(); expect(view.get().topRowId).toBe('n20');
   });
+  it.each([['on screen', false], ['away', true]])('no settled view of a query that another one replaced while the timeline was %s', (_, away) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), settled: unknown[] = []; view.subscribe(({ time }) => { settled.push(time); }, { when: 'settled' });
+      const { rerender, unmount } = shown({ view }), next = { view, data: { ...data, revision: 'two', domain: [0, 300 * S] as [number, number] } }; vi.advanceTimersByTime(140);
+      if (away) { unmount(); render(tree(next)); } else rerender(tree(next));
+      vi.advanceTimersByTime(20); expect(settled).toEqual([]); flush(); vi.advanceTimersByTime(200); expect(settled).toEqual([[0, 300 * S]]);
+    } finally { vi.useRealTimers(); }
+  });
   it('the settled view, when another one was set and never drawn', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
@@ -295,10 +307,12 @@ describe('time without bars', () => {
     const [free] = texts([]); expect(free).toBeGreaterThan(GUTTER + 200);
     const [beside] = texts([{ from: 240 * S, to: 290 * S }]); expect(beside).toBeDefined(); expect(Math.abs((beside ?? 0) - (free ?? 0))).toBeGreaterThan(50);
     expect(texts([{ from: 105 * S, to: 420 * S }])).toEqual([]);
+    // The first of two leaves the right side the wider one, and the second takes it.
+    const [left] = texts([{ from: 230 * S, to: 240 * S }, { from: 240 * S, to: 424 * S }]); expect(left).toBeDefined(); expect(left).toBeLessThan(GUTTER + 230);
   });
   it('shows a dot in every place it can be, however narrow', () => {
     shown({ data: { ...data, chunks: [part] }, rows: both }); const dots = [...logs.entries()].filter(([on]) => !on.isConnected).flatMap(([, ops]) => ops.filter(op => op[0] === 'rect'));
-    const empty = Array.from({ length: 200 }, (_, x) => x).filter(x => !dots.some(([, left, , width]) => Number(left) < x + 1 && Number(left) + Number(width) > x));
+    const empty = Array.from({ length: 400 }, (_, x) => x / 2).filter(x => !dots.some(([, left, , width]) => Number(left) <= x && Number(left) + Number(width) >= x + 0.5));
     expect(dots.length).toBeGreaterThan(100); expect(empty).toEqual([]);
   });
   it('is in the table with the bars, by start', () => {

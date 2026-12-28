@@ -25,7 +25,7 @@ const FAILED_DASH = [4, 3];
 /** Where the name of a time without bars stands in the plot. */
 const WORDS = { top: 6, height: 20 };
 /** The dots of a time that is loading: `pitch` apart in a line, `step` from line to line, each line moved by its shift. Together the shifts put a dot in every px of the width, so the narrowest time has some. */
-const DOTS = { pitch: 8, step: 4, size: 1.5, shifts: [0, 4, 2, 6] };
+const DOTS = { pitch: 8, step: 4, size: 2, shifts: [0, 4, 2, 6] };
 /** How long the sharp strip is worked on at a time after the view came to rest. */
 const SHARPEN_MS = 6;
 const GROUND: ThemeColorToken = 'surface-card';
@@ -42,6 +42,16 @@ export type TimelineState = {
   /** What a screen reader says of the keyboard's place, empty without one. */ onFocus: (text: string) => void;
   onSelect: (id: string | null) => void; onRange: (range: AxisRange | null) => void; onHover: (text: string | null) => void;
 };
+
+/** The widest part of a stretch that none of these covers. */
+function widestFree({ from, to }: { from: number; to: number }, over: { left: number; right: number }[]) {
+  let best = { from, to: from }, at = from;
+  for (const { left, right } of [...over].sort((a, b) => a.left - b.left).concat({ left: to, right: to })) {
+    const end = Math.min(left, to); if (end - at > best.to - best.from) best = { from: at, to: end };
+    at = Math.max(at, right);
+  }
+  return best;
+}
 
 /** The canvas side of `Timeline`: draws the four layers on the shared host and keeps the view in its store. Created once per mount. */
 export function createTimelineRenderer(elements: TimelineElements, first: TimelineState, view: TimelineViewStore) {
@@ -151,14 +161,9 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Times without bars. The three differ without their colours and at any width: dots while loading, a dashed frame when it could not be read, slanted lines where there is no data. */
   function drawGround(ctx: CanvasRenderingContext2D, frame: TimelineFrame) {
-    const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number }[] = [], under: { left: number; right: number }[] = [];
-    // A name goes with the picture: what is drawn over a time leaves its name the wider side.
-    const coverWords = (left: number, right: number) => {
-      for (const word of words) {
-        if (left >= word.to || right <= word.from) continue;
-        if (left - word.from >= word.to - right) word.to = Math.max(word.from, left); else word.from = Math.min(word.to, right);
-      }
-    };
+    const x = timelineX(frame), { gutter, plotWidth, height } = frame, words: { text: string; from: number; to: number; over: { left: number; right: number }[] }[] = [], under: { left: number; right: number }[] = [];
+    // What is drawn over a time later also covers its name.
+    const coverWords = (left: number, right: number) => { for (const { over } of words) over.push({ left, right }); };
     for (const { kind, from, to, rowIds } of state.emptyTimes) {
       const left = Math.max(gutter, x(from)), right = Math.min(gutter + plotWidth, x(to)), width = right - left; if (width <= 0) continue;
       under.push({ left, right });
@@ -178,13 +183,13 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
         // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
         ctx.save(); ctx.strokeStyle = host.color('text-muted'); ctx.lineWidth = 1; ctx.setLineDash(FAILED_DASH); ctx.strokeRect(left + 0.5, 0.5, Math.max(0, width - 1), height - 1); ctx.restore();
       } else fillWith(kind === 'gap' ? 'lines' : 'dots', ctx, frame, left, 0, width, height);
-      words.push({ text: state.emptyNames[kind], from: left, to: right });
+      words.push({ text: state.emptyNames[kind], from: left, to: right, over: [] });
     }
     const write = () => {
       if (!words.length) return;
       ctx.font = host.font(); ctx.textBaseline = 'top';
-      for (const { text, from, to } of words) {
-        const wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
+      for (const { text, over, ...all } of words) {
+        const { from, to } = widestFree(all, over), wide = ctx.measureText(text).width; if (wide + 16 > to - from) continue;
         const at = (from + to - wide) / 2;
         ctx.fillStyle = host.color('surface-card'); ctx.fillRect(at - 6, WORDS.top, wide + 12, WORDS.height);
         // eslint-disable-next-line shadcn/no-raw-colors -- canvas reads a theme token by name (color()), not a class string
@@ -398,7 +403,11 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** The key whose repeats move the view. */
   let heldKey: string | null = null;
-  const hold = (key: string) => { heldKey = key; host.startMoving('key'); };
+  const hold = (key: string) => {
+    // Another key is another move.
+    if (heldKey !== null && heldKey !== key) host.stopMoving('key');
+    heldKey = key; host.startMoving('key');
+  };
   return {
     update, view: host.view,
     zoom: (factor: number) => { move('person', () => { host.zoom(factor); }); }, showAll: () => { move('person', host.showAll); },

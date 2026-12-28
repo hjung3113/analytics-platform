@@ -74,7 +74,7 @@ const startOf = (line: TimelineBar | EmptyTime) => 'kind' in line ? line.from : 
 const EMPTY_SAMPLES: Record<EmptyTime['kind'], ReactNode> = {
   gap: <span aria-hidden className="surface-hatched size-3" />,
   failed: <span aria-hidden className="size-3 border border-dashed border-text-muted bg-surface-sunken" />,
-  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="1.5" height="1.5" fill="currentColor" />)}</svg>,
+  loading: <svg aria-hidden width="12" height="12" className="bg-surface-sunken text-text-muted">{[[1, 1], [9, 1], [5, 5], [3, 9], [11, 9]].map(([x, y]) => <rect key={`${x} ${y}`} x={x} y={y} width="2" height="2" fill="currentColor" />)}</svg>,
 };
 /** The shortest range the keyboard makes. */
 const LEAST_RANGE_MS = 1_000;
