@@ -237,3 +237,27 @@ test('CLI --report keeps a moved rule original declaration date, ignores prose m
     rmSync(repo, { recursive: true, force: true });
   }
 });
+
+test('the report window starts at the second newest minor release, not at a patch', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-tags-'));
+  const release = (tag, date) => {
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    const git = (args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { cwd: repo, env });
+    git(['commit', '-q', '--allow-empty', '-m', tag]);
+    git(['tag', tag]);
+  };
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    mkdirSync(path.join(repo, '.agents', 'conductor'), { recursive: true });
+    mkdirSync(path.join(repo, 'reports'));
+    writeFileSync(path.join(repo, '.agents/conductor/hotspots.json'), render({ ref: 'abc', until: 'u', days: 1, minFixes: 4, files: [] }));
+    release('v0.8.0', '2026-12-10T00:00:00Z');
+    release('v0.9.0', '2026-12-20T00:00:00Z');
+    release('v0.9.10', '2026-12-21T00:00:00Z');
+    release('v0.9.11', '2026-12-21T01:00:00Z');
+    const out = execFileSync('node', [HOTSPOTS_CLI, '--report', '--reports', path.join(repo, 'reports')], { cwd: repo, encoding: 'utf8' });
+    assert.match(out, /cited since 2026-12-10 /, out);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

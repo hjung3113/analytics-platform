@@ -12,9 +12,9 @@
 //     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no rule of a folder guide
 //     (`AGENTS.md`), folder `rules.md` or `.agents/rules/common.md` covers (a rule covers its path and every file under it),
 //     and rules that no review report (`*REPORT*.md` under each <dir>, default `$AP_MAIN/.review` or `.review`, modified since
-//     <date>) cites. <date> defaults to the commit date of the second newest `v*` tag, so the list holds rules uncited for two
-//     releases; rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
-//     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
+//     <date>) cites. <date> defaults to the commit date of the second newest `vX.Y.0` tag, so the list holds rules uncited for
+//     two minor releases (two patches can come out on one day); rules added after <date> are not judged yet. A rule's added
+//     date is the first commit that brought its declaration (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
 //     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
 //
 // Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
@@ -208,9 +208,9 @@ function report({ out, reports, since }, root = resolveRoot()) {
   console.log(`## Hotspot files without a covering rule (${missing.length} of ${Object.keys(hot).length})\n`);
   for (const [file, entry] of missing) console.log(`- \`${file}\` · ${entry.fixes} fixes · last: ${entry.titles[0]}`);
 
-  const tags = git(['tag', '-l', 'v[0-9]*', '--sort=-creatordate'], root).split('\n').filter(Boolean);
+  const tags = git(['tag', '-l', 'v[0-9]*.0', '--sort=-creatordate'], root).split('\n').filter(Boolean);
   const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]], root).trim() : null;
-  if (!since && !tagged) throw new Error('no --since and fewer than two v* tags');
+  if (!since && !tagged) throw new Error('no --since and fewer than two vX.Y.0 tags');
   const from = since ?? new Date(tagged).toISOString();
   const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(root, '.review')];
   const start = Date.parse(from);
