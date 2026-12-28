@@ -34,8 +34,7 @@ it.each([false, true])('compares every place record after each seeded move (wind
     let shown: Address = main;
     const history: Address[] = [];
     const open = new Set(['a']), closed = new Set<string>();
-    /** The lists as they were told last, which can be older than the entry and than the lists themselves, and every tab told in this document. */
-    let told: { open: Set<string>; closed: Set<string> } | null = null;
+    /** Every tab told since the document was opened. */
     const ever = new Set<string>();
     let lagging = false;
     const transitions = new Map<string, number>();
@@ -56,23 +55,16 @@ it.each([false, true])('compares every place record after each seeded move (wind
       return { controller, openRecords, slotStore, memory: controller.of(generation, { userId, openRecords, slots: slotStore }) };
     }
     let { controller, openRecords, slotStore, memory } = document();
-    /** The rule: told before, in neither list as told last, and not the tab of the shown entry. */
-    const endTabs = () => {
-      for (const { at, records } of held.values()) {
-        if (told && ever.has(at.tab) && at.tab !== shown.tab && !told.open.has(at.tab) && !told.closed.has(at.tab)) Object.assign(records, NONE);
-      }
-    };
     const hold = () => {
       if (!listed) return;
-      told = { open: new Set(open), closed: new Set(closed) };
       for (const tab of [...open, ...closed]) ever.add(tab);
-      memory.hold(told);
-      endTabs();
+      memory.hold({ open, closed });
+      // The rule: told before, in neither list now, and not showing a menu.
+      for (const { at, records } of held.values()) if (ever.has(at.tab) && (shown.board || at.tab !== shown.tab) && !open.has(at.tab) && !closed.has(at.tab)) Object.assign(records, NONE);
     };
     /** The host tells its lists some time after they changed. */
     const tell = () => { if (!lagging || below(2) === 0) hold(); };
     function arrive(address: Address) {
-      for (const release of unmount.splice(0)) release();
       shown = address;
       const places = new Map<Place, ReturnType<typeof tagged>>();
       if (address.side) places.set(`side:${address.side.id}`, tagged(address.side.menu, null));
@@ -80,7 +72,8 @@ it.each([false, true])('compares every place record after each seeded move (wind
         ? { kind: 'none', tab: address.tab }
         : { kind: 'menu', tab: address.tab, main: tagged(address.menu, address.scope), sides: places };
       memory.arrive(entry);
-      endTabs();
+      // The entry is told before React takes the old screens down.
+      for (const release of unmount.splice(0)) release();
       // The board says nothing of the places of its tab, and does not list it.
       if (address.board) return;
       for (const { at, records } of held.values()) {
@@ -226,11 +219,12 @@ it.each([false, true])('compares every place record after each seeded move (wind
         }
         case 10: {
           ({ controller, openRecords, slotStore, memory } = document());
-          told = null;
           ever.clear();
           for (const { records } of held.values()) Object.assign(records, { ...NONE, selection: records.selection, version: records.version });
           late = undefined;
           expectedLate = undefined;
+          // Either effect can run first on mount.
+          if (below(2) === 0) hold();
           arrive(at);
           break;
         }

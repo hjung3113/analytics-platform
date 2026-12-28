@@ -9,7 +9,7 @@ const run = async (move: () => void) => { await act(async () => { move(); }); aw
 const card = (id: string) => cards().find(one => one.dataset.sheetId === id)!;
 const close = (id: string) => click(card(id).parentElement!.querySelector<HTMLElement>('[data-tab-close]')!);
 
-it('ends the records of a tab that left both lists under its own board, when the active tab of the list is shown again', async () => {
+it('ends the records of a tab that left both lists while its board is shown', async () => {
   await start('/mars/a');
   const home = main.tab;
   await open('b');
@@ -23,9 +23,10 @@ it('ends the records of a tab that left both lists under its own board, when the
   await click(card(home));
   await go(() => { window.history.go(-MAX_CLOSED - 3); });
   expect([main.tab, host.platformScreen]).toEqual([gone, 'board']);
-  for (const id of others) await close(id);
-  // Its board is still the entry on screen, and Back leads to it.
-  expect([cards().map(({ dataset }) => dataset.sheetId), sessionStorage.getItem(key)]).toEqual([[home, 'stays'], 'view']);
-  await click(card(home));
-  expect([main.tab, sessionStorage.getItem(key)]).toEqual([home, null]);
+  await close(others[0]!);
+  expect(sessionStorage.getItem(key)).toBe('view');
+  for (const id of others.slice(1)) await close(id);
+  expect([cards().map(({ dataset }) => dataset.sheetId), sessionStorage.getItem(key)]).toEqual([[home, 'stays'], null]);
+  await go(() => { window.history.back(); });
+  expect([main.tab, cards().map(({ dataset }) => dataset.sheetId).includes(gone), sessionStorage.getItem(key)]).toEqual([gone, true, null]);
 });

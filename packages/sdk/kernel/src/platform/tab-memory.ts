@@ -29,8 +29,6 @@ export type TabEntry =
 /** A place of a live tab and the screen in it. */
 export type WorkPlace = { readonly tab: string; readonly place: Place; readonly screen: string; readonly scopeId: string | null };
 type HeldTabs = { open: ReadonlySet<string>; closed: ReadonlySet<string> };
-/** A tab by the key of its records and its id. */
-type ListedTabs = ReadonlyMap<string, string>;
 /** The saved view that holds kept work, and whether a reload would lose something once that view is gone. */
 export type WorkHolder = { readonly viewId: string | null; readonly losesAlone: boolean };
 /**
@@ -69,15 +67,6 @@ const screenEnds = (entry: Extract<TabEntry, { kind: 'menu' }>, at: WorkPlace) =
   const target = targetAt(entry, at);
   return target !== undefined && !sameScreen(target, at);
 };
-/**
- * The tabs that are over, by key and id: listed before in this document, in neither list as it was reported last, and not the tab of the shown entry.
- * Asked when a list is reported and when an entry arrives, since either can come first. Nothing is over before both are known. A tab that was never
- * listed is not over: its list may still have to come.
- */
-export function tabsOver(listed: ListedTabs, lists: HeldTabs | null, current: string | null): ListedTabs {
-  if (lists === null || current === null) return new Map();
-  return new Map([...listed].filter(([key]) => key !== current && !lists.open.has(key) && !lists.closed.has(key)));
-}
 const displayKey = (at: WorkPlace, key: string) => JSON.stringify([at.tab, at.place, at.screen, at.scopeId, key]);
 
 /**
@@ -88,12 +77,8 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
   let current: TabGeneration | null = null;
   const seen = new Map<string, { drafts: ReturnType<typeof createTabDrafts>; recents: ReturnType<typeof createRecentPlaces>; display: Map<string, DisplayEntry>; displayOwners: Map<object, WorkPlace> }>();
   let works: readonly Work[] = [];
-  /** The lists as the host reported them last, by the key of the records. */
-  let lists: HeldTabs | null = null;
-  /** The tab of the shown entry, whatever that shows. */
-  let currentTab: string | null = null;
-  let over: ListedTabs = new Map();
-  /** Per person, the tabs ever listed in this document. */
+  let closed: ReadonlySet<string> = new Set();
+  /** Per person, the tabs listed since the document was opened: the key of their records and their id. */
   const listedTabs = new Map<string, Map<string, string>>();
   let shown: Extract<TabEntry, { kind: 'menu' }> | null = null;
   let release: (() => void) | null = null;
@@ -112,12 +97,12 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     const held = holder?.();
     return held !== undefined && held.viewId !== null && held.losesAlone && views.deleted.has(held.viewId);
   };
-  const retired = (at: WorkPlace) => over.has(at.tab) || shown !== null && screenEnds(shown, at);
+  const retired = (at: WorkPlace) => shown !== null && screenEnds(shown, at);
 
   /** A reload would lose open hidden tabs; a history move that loses work asks for closed tabs too. What is drawn asks by itself. */
   const sync = () => {
     const hidden = attached ? works.filter(work => !work.drawn && !work.givenUp && isUnsaved(work)) : [];
-    const open = hidden.some(work => !lists?.closed.has(work.tab));
+    const open = hidden.some(work => !closed.has(work.tab));
     const any = hidden.length > 0;
     guardMode = open ? 'both' : any ? 'nav' : 'none';
     // One registration while any work asks: an open question is about its own destination, so it outlives a change in other work.
@@ -140,7 +125,7 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
     /** The committed generation. It runs before the layout effects of the screens it draws, where the guard may not be told yet; `attach` follows. */
     enter(generation: TabGeneration) {
       if (current?.renewal !== generation.renewal) { works = []; forgetViews(); }
-      if (current?.session !== generation.session) { shown = null; lists = null; currentTab = null; over = new Map(); }
+      if (current?.session !== generation.session) { shown = null; closed = new Set(); }
       current = generation;
       for (const session of seen.keys()) if (session !== generation.session) seen.delete(session);
     },
@@ -188,11 +173,6 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
       }
       const listed = listedTabs.get(main?.userId ?? '') ?? new Map<string, string>();
       listedTabs.set(main?.userId ?? '', listed);
-      /** The one end of a tab, for both events that can bring it. */
-      function endTabs() {
-        over = tabsOver(listed, lists, currentTab);
-        if (over.size > 0) endPlaces(at => over.has(at.tab), { ids: new Set(over.values()) });
-      }
 
       return {
         /** Unapplied conditions. Lives for the `session`. */
@@ -302,14 +282,10 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         },
         /**
          * The address shows `entry` now. Only a menu arrival ends work whose screen or Scope is gone; unread addresses, the board, and address-only changes
-         * keep it in memory. An entry of another tab, whatever it shows, ends the tabs that only the entry before it kept.
+         * keep it in memory. Whole tabs end in `hold`.
          */
         arrive(entry: TabEntry) {
           if (!isCurrent()) return;
-          if (currentTab !== entry.tab) {
-            currentTab = entry.tab;
-            endTabs();
-          }
           if (entry.kind !== 'menu') {
             shown = null;
             sync();
@@ -335,12 +311,17 @@ export function createTabMemory(guard: Pick<NavigationGuard, 'register' | 'reche
         close(tab: string, keyOf = sameTabKey) {
           if (isCurrent()) endPlaces(at => at.tab === keyOf(tab), { closing: true, ids: new Set([tab]) });
         },
-        /** The person's lists as they are now. They can lag the shown entry, whose tab stays without being in them (`tabsOver`). */
+        /**
+         * The person's lists as they are now. A tab that was listed before and is in neither ends here, also while its board is the shown entry. The
+         * lists can be a step behind a menu entry, so the tab that shows one stays, as does a tab that was never listed.
+         */
         hold(next: HeldTabs, keyOf = sameTabKey) {
           if (!isCurrent()) return;
           for (const tab of [...next.open, ...next.closed]) listed.set(keyOf(tab), tab);
-          lists = { open: new Set([...next.open].map(keyOf)), closed: new Set([...next.closed].map(keyOf)) };
-          endTabs();
+          const open = new Set([...next.open].map(keyOf));
+          closed = new Set([...next.closed].map(keyOf));
+          const over = new Map([...listed].filter(([key]) => key !== shown?.tab && !open.has(key) && !closed.has(key)));
+          if (over.size > 0) endPlaces(at => over.has(at.tab), { ids: new Set(over.values()) });
           sync();
         },
       };
