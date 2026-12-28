@@ -35,7 +35,7 @@ function sharedNode(ids: string[], widths: Record<string, number> | undefined): 
   };
 }
 
-function indexAfter(rows: ReturnType<typeof layoutRows>, ids: ReadonlySet<string>, spec: WorkspaceSpec): number {
+function indexAfter(rows: StackRow[], ids: ReadonlySet<string>, spec: WorkspaceSpec): number {
   const lastPredecessor = rows.reduce((last, { node }, index) =>
     panelOrder(node).some((id) => ids.has(id) || spec.below?.includes(id)) ? index : last, -1);
   return lastPredecessor < 0 ? rows.length : lastPredecessor + 1;
