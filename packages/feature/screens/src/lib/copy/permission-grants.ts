@@ -78,6 +78,8 @@ export const PERMISSION_GRANTS_COPY = {
     revokeSuccess: 'Permission revoked.',
     liftSuccess: 'Deny lifted.',
     selfDenyLiftForbidden: 'Administrators cannot lift a deny on their own account.',
+    selfDenyLiftPolicyPending: 'Checking the self-approval policy.',
+    selfDenyLiftPolicyUnavailable: 'Could not verify the self-approval policy to lift your own deny.',
     workspaceAll: 'All',
     unknownUser: 'Unknown user',
     managedSystem: 'Managed System',

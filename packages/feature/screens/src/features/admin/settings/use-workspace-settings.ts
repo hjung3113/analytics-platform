@@ -1,9 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { CoverageThresholds, CoverageThresholdsPatch } from '@ap/feature-shared';
 
 import { apiClient, captureApiSession } from '../../../lib/api/client';
-import { ApiError, ApiParseError } from '../../../lib/api/types';
 import { withdrawOnRefusal } from '../../../lib/query/refused-read';
 
 export type PermissionSelfApproval = 'allowed' | 'forbidden';
@@ -23,6 +22,7 @@ export type UpdateWorkspaceSettings = Partial<Omit<WorkspaceSettings, 'coverage_
 };
 
 export const workspaceSettingsQueryKey = ['workspace-settings'] as const;
+export const workspaceSettingsMutationKey = ['workspace-settings', 'update'] as const;
 
 async function fetchWorkspaceSettings(signal?: AbortSignal): Promise<WorkspaceSettings> {
   const response = await apiClient<WorkspaceSettings>('GET', '/workspace/settings', {
@@ -45,20 +45,17 @@ export function useWorkspaceSettings() {
   });
 }
 
-function isUnknownWriteResult(error: unknown): boolean {
-  if (!(error instanceof ApiError)) return true;
-  if (error instanceof ApiParseError) return true;
-  return error.status === 408 || error.status === 502 || error.status === 504;
-}
-
 export function useUpdateWorkspaceSettings() {
   const queryClient = useQueryClient();
-  return useMutation<
+  const isMutating = useIsMutating({ mutationKey: workspaceSettingsMutationKey }) > 0;
+  const mutation = useMutation<
     WorkspaceSettings,
     Error,
     UpdateWorkspaceSettings,
     { isSessionCurrent: () => boolean }
   >({
+    mutationKey: workspaceSettingsMutationKey,
+    networkMode: 'always',
     mutationFn: patchWorkspaceSettings,
     onMutate: async () => {
       const isSessionCurrent = captureApiSession();
@@ -81,14 +78,20 @@ export function useUpdateWorkspaceSettings() {
       // invalidates the whole dashboard-summary family, not just one scope.
       void queryClient.invalidateQueries({ queryKey: ['dashboard-summary'] });
     },
-    onError: (error, _variables, context) => {
+    onError: (_error, _variables, context) => {
       if (context && !context.isSessionCurrent()) return;
-      if (
-        (error instanceof ApiError && error.code === 'validation.failed') ||
-        isUnknownWriteResult(error)
-      ) {
-        void queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
-      }
+      void queryClient.invalidateQueries({ queryKey: workspaceSettingsQueryKey, exact: true });
     },
   });
+  const mutateAsync: typeof mutation.mutateAsync = (variables, options) => {
+    if (queryClient.isMutating({ mutationKey: workspaceSettingsMutationKey }) > 0) {
+      return Promise.reject(new Error('Workspace settings save already in flight'));
+    }
+    return mutation.mutateAsync(variables, options);
+  };
+  return {
+    ...mutation,
+    mutateAsync,
+    isPending: mutation.isPending || isMutating,
+  };
 }

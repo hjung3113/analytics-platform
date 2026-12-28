@@ -1,0 +1,223 @@
+import { resolveCoverageThresholds } from '@ap/feature-shared';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { configureApiClient } from '../../../../lib/api/client';
+import { createFeatureQueryClient } from '../../../../lib/query/query-client';
+import { WorkspaceSettingsScreen } from '../../settings/WorkspaceSettingsScreen';
+import type { WorkspaceSettings } from '../../settings/use-workspace-settings';
+import { PermissionGrantActionForm } from '../permission-grant-action-form';
+
+const ADMIN_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const DENY_ID = '99999999-2222-4222-8222-222222222222';
+const VOC_TASK_EDIT_INDEX = 2;
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+function makeSettings(overrides: Partial<WorkspaceSettings> = {}): WorkspaceSettings {
+  return {
+    coverage_thresholds: resolveCoverageThresholds(),
+    voc_cluster_suggestions_enabled: false,
+    permission_self_approval: 'forbidden',
+    survey_anonymity_threshold: 5,
+    ...overrides,
+  };
+}
+
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+afterEach(() => {
+  cleanup();
+  configureApiClient({ basePath: '' });
+  vi.unstubAllGlobals();
+});
+
+describe('PermissionGrantActionForm self-deny policy gate (C8, #4989)', () => {
+  it('keeps self-deny lift disabled while the post-save settings GET is held or failed', async () => {
+    const initial = makeSettings({ permission_self_approval: 'forbidden' });
+    const afterSave = makeSettings({
+      permission_self_approval: 'forbidden',
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    const postSaveGet = createDeferred<Response>();
+    let holdPostSaveGet = false;
+    let postSaveGets = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') return pendingPatch.promise;
+          if (holdPostSaveGet) {
+            postSaveGets += 1;
+            return postSaveGet.promise;
+          }
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) {
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const settingsView = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    const vocTaskEdit = screen.getAllByRole('button', { name: '편집' })[VOC_TASK_EDIT_INDEX];
+    if (!vocTaskEdit) throw new Error('VOC task edit button missing');
+    fireEvent.click(vocTaskEdit);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    // Navigate away from settings to the Admin's own deny action form before PATCH answers.
+    settingsView.unmount();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(screen.getByTestId('permission-grants-submit')).toBeDisabled());
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
+    });
+
+    const submit = screen.getByTestId('permission-grants-submit');
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+      ),
+    );
+    expect(submit).toBeDisabled();
+
+    // Release PATCH while the next settings GET is held -> cache resets, policy is unknown/pending.
+    holdPostSaveGet = true;
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(postSaveGets).toBe(1));
+
+    // Must remain disabled while the shared policy read is pending.
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAccessibleDescription('직접 승인 정책을 확인하는 중입니다.');
+
+    // Release the next GET with forbidden -> stays disabled with the forbidden reason.
+    await act(async () => {
+      postSaveGet.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+      ),
+    );
+    expect(submit).toBeDisabled();
+  });
+
+  it('keeps self-deny lift disabled when the settings policy read fails, and enables when allowed', async () => {
+    let settingsResponse: () => Response = () =>
+      jsonResponse({ code: 'internal.unexpected', message: 'boom' }, 500);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) return settingsResponse();
+        if (url.includes('/me')) {
+          return jsonResponse({
+            workspace_id: 'ws-1',
+            actor: {
+              id: ADMIN_ID,
+              external_id: 'admin-1',
+              display_name: 'Admin One',
+              email: 'admin@example.test',
+              role_level: 'admin',
+            },
+          });
+        }
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <PermissionGrantActionForm
+          kind="denies"
+          id={DENY_ID}
+          actorId={ADMIN_ID}
+          impactText=""
+          onGrantRevoked={() => undefined}
+          onSuccess={() => undefined}
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('사유 · 필수'), {
+      target: { value: '차단 해제 사유를 입력합니다.' },
+    });
+    const submit = screen.getByTestId('permission-grants-submit');
+
+    await waitFor(() =>
+      expect(submit).toHaveAccessibleDescription(
+        '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
+      ),
+    );
+    expect(submit).toBeDisabled();
+
+    // Once policy read succeeds with 'allowed', self-deny lift becomes enabled.
+    settingsResponse = () => jsonResponse(makeSettings({ permission_self_approval: 'allowed' }));
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['workspace-settings'] });
+    });
+    await waitFor(() => expect(submit).toBeEnabled());
+  });
+});

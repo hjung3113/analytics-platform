@@ -39,13 +39,23 @@ export function PermissionGrantActionForm({
   const workspaceSettings = useWorkspaceSettings();
   const submitLabel =
     kind === 'grants' ? copy.revokeGrant : copy.liftDeny;
-  const selfDenyLiftBlocked =
-    kind === 'denies' &&
-    actorId === me.data?.actor.id &&
-    workspaceSettings.data?.permission_self_approval === 'forbidden';
+  const isSelfDeny = kind === 'denies' && actorId === me.data?.actor.id;
+  const selfApprovalPolicy = workspaceSettings.data?.permission_self_approval;
+  const selfDenyLiftBlocked = isSelfDeny && selfApprovalPolicy === 'forbidden';
+  const selfDenyLiftPolicyPending =
+    isSelfDeny &&
+    selfApprovalPolicy === undefined &&
+    (workspaceSettings.isPending || workspaceSettings.isFetching);
+  const selfDenyLiftPolicyUnavailable =
+    isSelfDeny &&
+    selfApprovalPolicy !== 'allowed' &&
+    !selfDenyLiftBlocked &&
+    !selfDenyLiftPolicyPending;
   // Why the action is disabled, named once under the button (#2574 variant b); the policy block first, as it outlasts any typing.
   const blockers: readonly [boolean, string][] = [
     [selfDenyLiftBlocked, copy.selfDenyLiftForbidden],
+    [selfDenyLiftPolicyPending, copy.selfDenyLiftPolicyPending],
+    [selfDenyLiftPolicyUnavailable, copy.selfDenyLiftPolicyUnavailable],
     [reason.trim().length === 0, copy.reasonRequired],
   ];
   const blockedReason = blockers.find(([blocking]) => blocking)?.[1];

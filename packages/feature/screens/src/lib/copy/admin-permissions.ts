@@ -68,6 +68,8 @@ export const ADMIN_PERMISSIONS_COPY = {
   revokeSuccess: '권한을 취소했습니다.',
   liftSuccess: '차단을 해제했습니다.',
   selfDenyLiftForbidden: '관리자는 본인에게 걸린 차단도 직접 해제할 수 없습니다.',
+  selfDenyLiftPolicyPending: '직접 승인 정책을 확인하는 중입니다.',
+  selfDenyLiftPolicyUnavailable: '직접 승인 정책을 확인할 수 없어 본인 차단을 해제할 수 없습니다.',
   selfApprovalCapture: {
     intro:
       '이 결정은 본인이 작성한 요청을 본인이 승인하는 직접 승인입니다. 감사 로그에 본인 승인으로 기록되고 다음 두 항목이 함께 저장됩니다.',

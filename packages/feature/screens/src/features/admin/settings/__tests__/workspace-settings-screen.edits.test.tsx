@@ -1,6 +1,6 @@
 import { resolveCoverageThresholds } from '@ap/feature-shared';
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider, onlineManager } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { configureApiClient } from '../../../../lib/api/client';
@@ -1611,18 +1611,32 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     });
     const postSaveRead = createDeferred<Response>();
     const retryRead = createDeferred<Response>();
+    const secondPatch = createDeferred<Response>();
+    const secondPostSaveRead = createDeferred<Response>();
+    const secondAfterSave = makeSettings({
+      coverage_thresholds: {
+        ...afterSave.coverage_thresholds,
+        'voc-task': { good_min_percent: 90, warn_min_percent: 40 },
+      },
+    });
     let reads = 0;
+    let patches = 0;
 
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('/workspace/settings')) {
-          if (init?.method === 'PATCH') return jsonResponse(afterSave);
+          if (init?.method === 'PATCH') {
+            patches += 1;
+            if (patches === 1) return jsonResponse(afterSave);
+            return secondPatch.promise;
+          }
           reads += 1;
           if (reads === 1) return jsonResponse(initial);
           if (reads === 2) return postSaveRead.promise;
-          return retryRead.promise;
+          if (reads === 3) return retryRead.promise;
+          return secondPostSaveRead.promise;
         }
         if (url.includes('/me')) return jsonResponse({ actor: null });
         return jsonResponse({ items: [] });
@@ -1686,10 +1700,360 @@ describe('WorkspaceSettingsScreen edits and re-read rules (#4989)', () => {
     expect(document.activeElement).toBe(container);
     expect(document.activeElement).not.toBe(document.body);
 
-    // If user moves focus outside before Save settles, focus is never stolen back (COM-04).
+    // C10: If user moves focus outside while PATCH and its follow-up GET are held,
+    // focus is never stolen back when either request settles (COM-04).
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '90' },
+    });
+    const secondSaveButton = screen.getByRole('button', { name: '변경사항 저장' });
+    secondSaveButton.focus();
+    fireEvent.click(secondSaveButton);
+    await waitFor(() => expect(patches).toBe(2));
+
     const outside = screen.getByTestId('outside-focus-target');
     outside.focus();
     expect(document.activeElement).toBe(outside);
+
+    // Release PATCH while follow-up GET is still held -> loading renders, focus stays on outside.
+    await act(async () => {
+      secondPatch.resolve(jsonResponse(secondAfterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(document.activeElement).toBe(outside);
+
+    // Release follow-up GET -> form renders updated value, focus still stays on outside.
+    await act(async () => {
+      secondPostSaveRead.resolve(jsonResponse(secondAfterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 90% · 주의 ≥ 40%',
+    );
+    expect(document.activeElement).toBe(outside);
+  });
+
+  it('C7: leaving and returning during a pending PATCH keeps editors locked, sends no second PATCH, and waits for the post-write GET', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    const postWriteRead = createDeferred<Response>();
+    let patchCount = 0;
+    let readsAfterPatch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patchCount += 1;
+            return pendingPatch.promise;
+          }
+          if (readsAfterPatch) return postWriteRead.promise;
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const firstMount = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patchCount).toBe(1));
+
+    // Leave settings and return while the first PATCH is still pending.
+    firstMount.unmount();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    // Every edit button on the returned screen must be locked so no draft can be started or erased and no second PATCH can fire.
+    const editButtons = await screen.findAllByRole('button', { name: '편집' });
+    expect(editButtons.length).toBeGreaterThan(VOC_TASK_EDIT_INDEX);
+    for (const button of editButtons) {
+      expect(button).toBeDisabled();
+    }
+    const vocTaskEdit = editButtons[VOC_TASK_EDIT_INDEX];
+    if (!vocTaskEdit) throw new Error('VOC task edit button missing');
+    fireEvent.click(vocTaskEdit);
+    expect(screen.queryByLabelText('VOC → Task 연결 양호 기준')).toBeNull();
+    expect(patchCount).toBe(1);
+
+    // Release PATCH while post-write GET is held -> returned screen shows loading (no editors).
+    readsAfterPatch = true;
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '편집' })).toBeNull();
+
+    // Release post-write GET -> fresh settings render and edit buttons unlock.
+    await act(async () => {
+      postWriteRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await screen.findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+    for (const button of screen.getAllByRole('button', { name: '편집' })) {
+      expect(button).toBeEnabled();
+    }
+    expect(patchCount).toBe(1);
+  });
+
+  it('C7: two concurrent mounts of settings both lock during a pending PATCH and wait for the post-write GET', async () => {
+    const initial = makeSettings();
+    const afterSave = makeSettings({
+      coverage_thresholds: {
+        ...initial.coverage_thresholds,
+        'voc-task': { good_min_percent: 85, warn_min_percent: 40 },
+      },
+    });
+    const pendingPatch = createDeferred<Response>();
+    const postWriteRead = createDeferred<Response>();
+    let patchCount = 0;
+    let readsAfterPatch = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patchCount += 1;
+            return pendingPatch.promise;
+          }
+          if (readsAfterPatch) return postWriteRead.promise;
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <div data-testid="mount-a">
+          <WorkspaceSettingsScreen />
+        </div>
+        <div data-testid="mount-b">
+          <WorkspaceSettingsScreen />
+        </div>
+      </QueryClientProvider>,
+    );
+
+    const mountA = screen.getByTestId('mount-a');
+    const mountB = screen.getByTestId('mount-b');
+    await waitFor(() =>
+      expect(within(mountA).getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    await waitFor(() =>
+      expect(within(mountB).getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+
+    // Open an editor in Mount B before Mount A saves so we also verify an already-open second mount locks.
+    const mountBAnonymityEdit = within(mountB).getAllByRole('button', { name: '편집' })[1];
+    if (!mountBAnonymityEdit) throw new Error('Mount B anonymity edit button missing');
+    fireEvent.click(mountBAnonymityEdit);
+    fireEvent.change(within(mountB).getByLabelText('익명성 임계값'), {
+      target: { value: '12' },
+    });
+
+    // Mount A edits Good 75 -> 85 and clicks Save.
+    const mountAVocTaskEdit = within(mountA).getAllByRole('button', { name: '편집' })[
+      VOC_TASK_EDIT_INDEX
+    ];
+    if (!mountAVocTaskEdit) throw new Error('Mount A VOC task edit button missing');
+    fireEvent.click(mountAVocTaskEdit);
+    fireEvent.change(within(mountA).getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(within(mountA).getByRole('button', { name: '변경사항 저장' }));
+    await waitFor(() => expect(patchCount).toBe(1));
+
+    // Both Mount A and Mount B are locked.
+    for (const button of within(mountA).getAllByRole('button', { name: '편집' })) {
+      expect(button).toBeDisabled();
+    }
+    for (const button of within(mountB).getAllByRole('button', { name: '편집' })) {
+      expect(button).toBeDisabled();
+    }
+    expect(within(mountB).getByLabelText('익명성 임계값')).toBeDisabled();
+    expect(within(mountB).getByRole('button', { name: '변경사항 저장' })).toBeDisabled();
+    expect(within(mountB).getByRole('button', { name: '버리기' })).toBeDisabled();
+    fireEvent.click(within(mountB).getByRole('button', { name: '변경사항 저장' }));
+    expect(patchCount).toBe(1);
+
+    // Release PATCH while post-write GET is held -> both mounts show loading.
+    readsAfterPatch = true;
+    await act(async () => {
+      pendingPatch.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await within(mountA).findByTestId('workspace-settings-loading')).toBeInTheDocument();
+    expect(await within(mountB).findByTestId('workspace-settings-loading')).toBeInTheDocument();
+
+    // Release post-write GET -> both mounts show updated settings and unlock.
+    await act(async () => {
+      postWriteRead.resolve(jsonResponse(afterSave));
+      await Promise.resolve();
+    });
+    expect(await within(mountA).findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+    expect(await within(mountB).findByTestId('coverage-band-value-voc-task')).toHaveTextContent(
+      '양호 ≥ 85% · 주의 ≥ 40%',
+    );
+    expect(patchCount).toBe(1);
+  });
+
+  it('Offline save fails at once (networkMode: always) instead of holding the lock forever', async () => {
+    const initial = makeSettings();
+    let patchCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            patchCount += 1;
+            throw new TypeError('Failed to fetch');
+          }
+          return jsonResponse(initial);
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const wasOnline = onlineManager.isOnline();
+    const client = createFeatureQueryClient();
+    try {
+      render(
+        <QueryClientProvider client={client}>
+          <WorkspaceSettingsScreen />
+        </QueryClientProvider>,
+      );
+
+      await waitFor(() =>
+        expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+          VOC_TASK_EDIT_INDEX,
+        ),
+      );
+      clickEdit(VOC_TASK_EDIT_INDEX);
+      fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+        target: { value: '85' },
+      });
+
+      onlineManager.setOnline(false);
+      fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+      await waitFor(() => expect(patchCount).toBe(1));
+      expect(await screen.findByRole('alert')).toHaveTextContent('플랫폼 설정 저장에 실패했습니다.');
+      expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toBeEnabled();
+      expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(85);
+      expect(screen.getByRole('button', { name: '변경사항 저장' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: '버리기' })).toBeEnabled();
+    } finally {
+      onlineManager.setOnline(wasOnline);
+    }
+  });
+
+  it('C9: HTTP 500 after commit re-reads settings, keeps typed input while re-reading, and shows no success notice', async () => {
+    let server = makeSettings();
+    const reread = createDeferred<Response>();
+    let reads = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/workspace/settings')) {
+          if (init?.method === 'PATCH') {
+            // Simulate DB connection drop after COMMIT: server committed Good 85.
+            server = makeSettings({
+              coverage_thresholds: {
+                ...server.coverage_thresholds,
+                'voc-task': { good_min_percent: 85, warn_min_percent: 50 },
+              },
+            });
+            return jsonResponse({ code: 'internal.unexpected', message: 'db connection lost' }, 500);
+          }
+          reads += 1;
+          if (reads === 1) return jsonResponse(server);
+          return reread.promise;
+        }
+        if (url.includes('/me')) return jsonResponse({ actor: null });
+        return jsonResponse({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <WorkspaceSettingsScreen />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: '편집' }).length).toBeGreaterThan(
+        VOC_TASK_EDIT_INDEX,
+      ),
+    );
+    clickEdit(VOC_TASK_EDIT_INDEX);
+    fireEvent.change(screen.getByLabelText('VOC → Task 연결 양호 기준'), {
+      target: { value: '85' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '변경사항 저장' }));
+
+    // Re-read starts automatically after 500; while it runs, typed input stays visible and kept.
+    await waitFor(() => expect(reads).toBe(2));
+    expect(await screen.findByRole('alert')).toHaveTextContent('플랫폼 설정 저장에 실패했습니다.');
+    expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(85);
+    expect(screen.queryByTestId('workspace-settings-saved')).toBeNull();
+
+    // Release re-read with committed server state -> shows 85 / 50, clears now-saved diff, still no success notice.
+    await act(async () => {
+      reread.resolve(jsonResponse(server));
+      await Promise.resolve();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText('VOC → Task 연결 주의 기준')).toHaveValue(50),
+    );
+    expect(screen.getByLabelText('VOC → Task 연결 양호 기준')).toHaveValue(85);
+    expect(screen.queryByTestId('workspace-settings-save-bar')).toBeNull();
+    expect(screen.queryByTestId('workspace-settings-saved')).toBeNull();
   });
 
   it.each([
