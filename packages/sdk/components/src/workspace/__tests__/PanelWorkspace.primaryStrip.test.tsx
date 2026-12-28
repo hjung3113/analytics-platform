@@ -783,5 +783,36 @@ describe('PanelWorkspace: the strip above a primary panel that has scrolled away
       expect(peek()).toHaveAttribute('data-dock-float-anchor', 'bottom');
       expect(peek().style.getPropertyValue('--dock-group-max-height')).toBe('');
     });
+
+    it('leaves the strip out where a bottom chip and the strip would leave a peek less than its header and 48px', async () => {
+      const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect');
+      const baseImpl = spy.getMockImplementation()!;
+      spy.mockImplementation(function (this: HTMLElement) {
+        if (this.matches('[data-workspace-edge-row="bottom"]')) return box(0, 800 - BOTTOM_ROW, 1200, BOTTOM_ROW);
+        return baseImpl.call(this);
+      });
+      const { main } = await mount({ primaryStrip: STRIP, edges: ['left', 'top', 'right', 'bottom'] });
+      const seen = async (visible: number) => {
+        Object.defineProperty(main, 'clientHeight', { configurable: true, value: COVER + visible });
+        await act(async () => { window.dispatchEvent(new Event('resize')); });
+        await frame();
+      };
+      const least = 42 + 48;
+      await seen(HEIGHT + least - 1);
+      await scrollTo(-900);
+      // Nothing is collapsed down, so only the half rule counts.
+      expect(strip()).not.toBeNull();
+      await userEvent.click(screen.getByRole('button', { name: '추가 동작' }));
+      await userEvent.click(await screen.findByRole('menuitem', { name: '아래로 접기' }));
+      await userEvent.click(document.querySelector<HTMLElement>('[data-workspace-edge-row="bottom"] [data-workspace-edge-panel="extra"]')!);
+      const cap = () => document.querySelector<HTMLElement>('[data-dock-floating="extra"]')!.style.getPropertyValue('--dock-group-max-height');
+      await seen(BOTTOM_ROW + HEIGHT + least);
+      expect(strip()).not.toBeNull();
+      expect(cap()).toBe(`${least}px`);
+      await seen(BOTTOM_ROW + HEIGHT + least - 1);
+      expect(strip()).toBeNull();
+      expect(main.style.scrollPaddingTop).toBe(`${COVER}px`);
+      expect(cap()).toBe(`${HEIGHT + least - 1}px`);
+    });
   });
 });

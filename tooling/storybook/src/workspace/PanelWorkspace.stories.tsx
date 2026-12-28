@@ -85,12 +85,12 @@ export const PrimaryStripInPane: Story = {
     </div>
   </div>,
 };
-/** 낮은 보드 칸의 `primaryStrip`과 네 가장자리: 320px 스크롤 영역에 160px 띠가 붙어도 아래 칩의 펼쳐 보기는 띠 아래로 들어가고 «고정해서 펼치기»를 누를 수 있다. */
+/** 낮은 보드 칸의 `primaryStrip`과 네 가장자리: 320px 스크롤 영역에 60px 띠가 붙어도 아래 칩의 펼쳐 보기는 띠 아래로 들어간다. 칸이 더 낮아 펼쳐 볼 자리가 남지 않으면 띠가 나오지 않는다. */
 export const PrimaryStripShortPane: Story = {
   args: { ...STRIP_ARGS, edges: ['left', 'top', 'right', 'bottom'], persistKey: 'storybook.strip-short-pane' },
-  render: args => <div data-strip-pane className="relative flex h-[320px] min-w-0 shrink-0 flex-col overflow-hidden bg-surface-card">
+  render: args => <div data-strip-pane className="relative flex h-(--pane-height,320px) min-w-0 shrink-0 flex-col overflow-hidden bg-surface-card">
     <div data-pane-body data-strip-port className="min-h-0 flex-1 overflow-auto">
-      <div data-platform-page className="flex flex-col"><StripWorkspace {...args} stripHeight={160} /></div>
+      <div data-platform-page className="flex flex-col"><StripWorkspace {...args} stripHeight={60} /></div>
     </div>
   </div>,
 };

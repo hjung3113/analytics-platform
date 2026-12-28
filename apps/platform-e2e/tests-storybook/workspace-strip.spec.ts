@@ -190,7 +190,7 @@ test('in a short board pane the shown strip never covers a bottom peek, and Pin 
   const edge = await port(page).evaluate(element => {
     const origin = element.getBoundingClientRect().top;
     const primary = element.querySelector('[role="tab"][data-tab-panel-id="util"]')!.closest('[data-dock-group]')!;
-    return Math.ceil(element.scrollTop + primary.getBoundingClientRect().bottom - origin - 160);
+    return Math.ceil(element.scrollTop + primary.getBoundingClientRect().bottom - origin - 60);
   });
   await scrollTo(page, edge + 20);
   await expect(strip(page)).toBeVisible();
@@ -207,4 +207,26 @@ test('in a short board pane the shown strip never covers a bottom peek, and Pin 
   await expect(peek).toHaveCount(0);
   await expect(chip).toHaveCount(0);
   await expect(page.locator('[data-dock-group]:not([data-dock-floating]) [role="tab"][data-tab-panel-id="alarms"]')).toBeAttached();
+});
+
+test('at the least height of a board pane the strip stays out and a bottom peek keeps its header and some body', async ({ page }, testInfo) => {
+  await open(page, 'primary-strip-short-pane');
+  await page.locator('[data-strip-pane]').evaluate((element: HTMLElement) => { element.style.setProperty('--pane-height', '120px'); });
+  await page.getByRole('button', { name: '설비별 알람 동작', exact: true }).click();
+  await page.getByRole('menuitem', { name: '아래로 접기', exact: true }).click();
+  const bottom = await port(page).evaluate(element => {
+    const primary = element.querySelector('[role="tab"][data-tab-panel-id="util"]')!.closest('[data-dock-group]')!;
+    return Math.ceil(element.scrollTop + primary.getBoundingClientRect().bottom - element.getBoundingClientRect().top);
+  });
+  await scrollTo(page, bottom + 20);
+  await expect(strip(page)).toHaveCount(0);
+  await page.locator('[data-workspace-edge-row="bottom"] [data-workspace-edge-panel="alarms"]').click();
+  const peek = page.locator('[data-dock-floating="alarms"]');
+  await expect(peek).toBeVisible();
+  const [view, box] = [(await settledBox(port(page)))!, (await settledBox(peek))!];
+  await evidence(page, testInfo, 'strip-least-pane-bottom-peek');
+  expect(box.y).toBeGreaterThanOrEqual(view.y - 0.5);
+  expect(box.height).toBeGreaterThanOrEqual(42 + 24);
+  await peek.getByRole('button', { name: '고정해서 펼치기', exact: true }).click();
+  await expect(peek).toHaveCount(0);
 });

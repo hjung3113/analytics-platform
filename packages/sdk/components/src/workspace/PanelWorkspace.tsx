@@ -283,7 +283,7 @@ export type PanelWorkspaceProps = {
   edges?: PanelEdge[];
   /**
    * Stays under the page's sticky head once no more than its own height of the primary panel's group is left below that head, in Stack only and never
-   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page; where that is more than half of the visible height there is no strip. The menu owns what it draws and the state of it, which must live above the
+   * while a panel is maximized. It covers `height` px, from 1 to 200, and adds none to the page; where that is more than half of the visible height, or leaves no room for a peek above the bottom chips, there is no strip. The menu owns what it draws and the state of it, which must live above the
    * workspace: the content is mounted only while the strip shows, and has no vertical scroll area of its own. `label` names the region.
    */
   primaryStrip?: { label: Text; height: number; render: () => ReactNode };
@@ -307,6 +307,8 @@ const PEEK_TOP = 48;
 /** Body fallback for fill-height content, plus the workspace's single panel header. */
 const PEEK_BODY_FLOOR = 200;
 const PEEK_HEADER_HEIGHT = 42;
+/** px: the least a bottom peek keeps between the strip and the bottom chips: its header and some body. */
+const PEEK_LEAST = PEEK_HEADER_HEIGHT + 48;
 const bottomRowOf = (workspace: HTMLElement | null) => workspace?.querySelector<HTMLElement>(':scope > [data-workspace-edge-row="bottom"]') ?? null;
 /** px the bottom chips take from the height of the workspace, with the gap above them; 0 without them. Reads layout. */
 const bottomRowRoom = (workspace: HTMLElement | null) => {
@@ -1157,8 +1159,9 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
     return alignment;
   };
 
-  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes.
-  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible ? primaryStrip.height : 0;
+  // In a short board pane the strip would cover the rows it stands over: at least as much stays free as it takes, and with bottom chips also room for a peek.
+  const stripHeight = primaryStrip && isStripHeight(primaryStrip.height) && visible !== null && primaryStrip.height * 2 <= visible
+    && (bottomRoom === 0 || clearRow - primaryStrip.height >= PEEK_LEAST) ? primaryStrip.height : 0;
   const display = stackActive ? layoutForDisplay(stored, { spec, viewport }, maxRow) : undefined;
   let rows: DockRows | undefined;
   if (display?.mode === 'stack') {
