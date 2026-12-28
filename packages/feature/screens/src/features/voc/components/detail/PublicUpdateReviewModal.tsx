@@ -176,7 +176,7 @@ export function PublicUpdateReviewModal({
         ) : reviewCandidates.length === 0 ? (
           <p className="text-sm text-text-muted">검토할 후보가 없습니다.</p>
         ) : (
-          <div className="grid gap-3">
+          <fieldset disabled={resolve.isPending} className="grid min-w-0 gap-3">
             <div className="text-sm">
               <label htmlFor="public-update-candidate">후보</label>
               <Select value={candidateId} onValueChange={setCandidateId}>
@@ -239,7 +239,7 @@ export function PublicUpdateReviewModal({
                 />
               )}
             </FormField>
-          </div>
+          </fieldset>
         )}
         <DialogFooter>
           <Button

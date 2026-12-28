@@ -49,10 +49,14 @@ export function useSurveyBuilderController(args: {
   outcomeTaskId: string | null;
   outcomeTask: { display_id: string; title: string } | null;
   hasOutcomeTask: boolean;
+  hasPendingOutcomeTaskChange: boolean;
+  canClearSavedOutcomeTask: boolean;
+  excludedOutcomeTaskIds: string[];
   outcomeTaskLoading: boolean;
   outcomeTaskLoadError: boolean;
   outcomeTaskError: string | undefined;
-  setOutcomeTask: (task: { id: string; display_id?: string; title?: string } | null) => void;
+  setOutcomeTask: (taskId: string) => void;
+  cancelOutcomeTaskChange: () => void;
   clearOutcomeTask: () => void;
   preview: boolean;
   setPreview: (open: boolean) => void;
@@ -81,7 +85,6 @@ export function useSurveyBuilderController(args: {
   const [description, setDescription] = React.useState(survey.description ?? '');
   const descriptionRef = React.useRef(description);
   const savedDescriptionRef = React.useRef(survey.description ?? '');
-  const savedOutcomeTaskIdRef = React.useRef<string | null>(null);
   type OutcomeTaskChoice =
     | { kind: 'unchanged' }
     | { kind: 'clear' }
@@ -121,11 +124,6 @@ export function useSurveyBuilderController(args: {
   const savedOutcomeTaskSummary = savedAllowedTask
     ? { display_id: savedAllowedTask.display_id, title: savedAllowedTask.title }
     : null;
-  React.useEffect(() => {
-    if (outcomeLinks.isSuccess) {
-      savedOutcomeTaskIdRef.current = savedOutcomeTaskId;
-    }
-  }, [outcomeLinks.isSuccess, savedOutcomeTaskId]);
   const savedQuestionsRef = React.useRef<SurveyQuestion[]>(survey.questions ?? []);
   const [selectedId, setSelectedId] = React.useState<string | null>(questions[0]?.id ?? null);
   const [dirty, setDirty] = React.useState(false);
@@ -172,16 +170,46 @@ export function useSurveyBuilderController(args: {
         : savedHasOutcomeTask;
   const outcomeTaskError =
     outcomeTaskChoice.kind === 'replace' ? selectedReplacement.errorMessage : undefined;
+  const hasPendingOutcomeTaskChange = outcomeTaskChoice.kind !== 'unchanged';
+  const canClearSavedOutcomeTask = savedHasOutcomeTask && outcomeTaskChoice.kind !== 'clear';
+  const excludedOutcomeTaskIds = [savedOutcomeTaskId, replacementTaskId].filter(
+    (id): id is string => id !== null,
+  );
   const selected = questions.find((question) => question.id === selectedId) ?? null;
   const updateDirty = (next: boolean) => {
     setDirty(next);
     args.onDirtyChange?.(next);
   };
-  const setOutcomeTask = (task: { id: string; display_id?: string; title?: string } | null) => {
-    const next: OutcomeTaskChoice = task ? { kind: 'replace', taskId: task.id } : { kind: 'clear' };
+  const isDraftClean = () => {
+    const savedQuestions = savedQuestionsRef.current;
+    const questionsAreSaved =
+      questionsRef.current.length === savedQuestions.length &&
+      questionsRef.current.every((question, index) => {
+        const savedQuestion = savedQuestions[index];
+        return (
+          savedQuestion?.id === question.id &&
+          questionSignature(savedQuestion) === questionSignature(question)
+        );
+      });
+    return (
+      titleRef.current === savedTitleRef.current &&
+      descriptionRef.current === savedDescriptionRef.current &&
+      outcomeTaskChoiceRef.current.kind === 'unchanged' &&
+      questionsAreSaved
+    );
+  };
+  const setOutcomeTask = (taskId: string) => {
+    const next: OutcomeTaskChoice = { kind: 'replace', taskId };
     outcomeTaskChoiceRef.current = next;
     setOutcomeTaskChoice(next);
     updateDirty(true);
+    clearSaveError();
+  };
+  const cancelOutcomeTaskChange = () => {
+    const next: OutcomeTaskChoice = { kind: 'unchanged' };
+    outcomeTaskChoiceRef.current = next;
+    setOutcomeTaskChoice(next);
+    updateDirty(!isDraftClean());
     clearSaveError();
   };
   const clearOutcomeTask = () => {
@@ -360,13 +388,14 @@ export function useSurveyBuilderController(args: {
     clearSaveError();
     try {
       const currentChoice = outcomeTaskChoiceRef.current;
-      const sendOutcomeTask =
-        currentChoice.kind === 'clear' ||
-        (currentChoice.kind === 'replace' &&
-          resolvedReplacement !== null &&
-          resolvedReplacement.id === currentChoice.taskId);
-      const sentOutcomeTaskId =
-        currentChoice.kind === 'clear' ? null : sendOutcomeTask ? currentChoice.taskId : null;
+      const outcomeTaskPatch: string | null | undefined =
+        currentChoice.kind === 'clear'
+          ? null
+          : currentChoice.kind === 'replace' &&
+              resolvedReplacement !== null &&
+              resolvedReplacement.id === currentChoice.taskId
+            ? currentChoice.taskId
+            : undefined;
       const savedAt = await saveSurveyDraft({
         creationAttempts: creationAttempts.current,
         questionsRef,
@@ -374,9 +403,7 @@ export function useSurveyBuilderController(args: {
         savedTitleRef,
         descriptionRef,
         savedDescriptionRef,
-        outcomeTaskId: sentOutcomeTaskId,
-        outcomeTaskTouched: sendOutcomeTask,
-        savedOutcomeTaskIdRef,
+        ...(outcomeTaskPatch !== undefined ? { outcomeTaskId: outcomeTaskPatch } : {}),
         onOutcomeTaskSaved: (savedId) => {
           const latestChoice = outcomeTaskChoiceRef.current;
           const matchesSent =
@@ -399,21 +426,7 @@ export function useSurveyBuilderController(args: {
         },
       });
       setSavedAt(savedAt);
-      const savedQuestions = savedQuestionsRef.current;
-      const questionsAreSaved =
-        questionsRef.current.length === savedQuestions.length &&
-        questionsRef.current.every((question, index) => {
-          const savedQuestion = savedQuestions[index];
-          return (
-            savedQuestion?.id === question.id &&
-            questionSignature(savedQuestion) === questionSignature(question)
-          );
-        });
-      const isClean =
-        titleRef.current === savedTitleRef.current &&
-        descriptionRef.current === savedDescriptionRef.current &&
-        outcomeTaskChoiceRef.current.kind === 'unchanged' &&
-        questionsAreSaved;
+      const isClean = isDraftClean();
       updateDirty(!isClean);
       return isClean;
     } catch (cause) {
@@ -451,10 +464,14 @@ export function useSurveyBuilderController(args: {
     outcomeTaskId,
     outcomeTask,
     hasOutcomeTask,
+    hasPendingOutcomeTaskChange,
+    canClearSavedOutcomeTask,
+    excludedOutcomeTaskIds,
     outcomeTaskLoading: outcomeLinks.isLoading || selectedReplacement.isFetching,
     outcomeTaskLoadError: outcomeLinks.isError,
     outcomeTaskError,
     setOutcomeTask,
+    cancelOutcomeTaskChange,
     clearOutcomeTask,
     preview,
     setPreview,

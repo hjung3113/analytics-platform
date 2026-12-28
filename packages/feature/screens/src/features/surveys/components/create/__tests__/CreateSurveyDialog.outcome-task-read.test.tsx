@@ -1,4 +1,4 @@
-import { focusManager, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -71,6 +71,7 @@ function deferred<T>() {
 
 afterEach(() => {
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.mocked(fetchCapabilityScope).mockImplementation(async () => ({ scope: { kind: 'all' } }));
@@ -344,6 +345,9 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     );
 
     const client = createFeatureQueryClient();
+    client.setQueryDefaults(['task', OUTCOME_TASK.id], {
+      placeholderData: () => OUTCOME_TASK,
+    });
     render(
       <QueryClientProvider client={client}>
         <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
@@ -490,12 +494,481 @@ describe('CreateSurveyDialog outcome Task exact-read contract (#4989)', () => {
     await waitFor(() => expect(client.isFetching()).toBe(0));
     expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
 
-    // Unchanged retry must send the exact same body and Idempotency-Key so the server judges.
+    // Retry sends what the screen shows now (without the refused Task) under the same Idempotency-Key (#4989).
     await user.click(screen.getByTestId('survey-create-submit'));
     await waitFor(() => expect(postAttempts).toHaveLength(2));
-    expect(postAttempts[1]?.body).toBe(postAttempts[0]?.body);
+    expect(JSON.parse(postAttempts[1]?.body ?? '{}')).not.toHaveProperty('outcome_task_id');
     expect(postAttempts[1]?.key).toBe(postAttempts[0]?.key);
     expect(postAttempts[1]?.key).toBeTruthy();
     expect(onCreated).toHaveBeenCalledWith(surveyVisualFixture.id);
+  });
+
+  it('T1: keeps the same idempotency key across lost response, Task refusal, 429 retry, and third retry', async () => {
+    const user = userEvent.setup();
+    let taskRefused = false;
+    const postAttempts: { body: Record<string, unknown>; key: string | null }[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postAttempts.push({
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+            key: new Headers(init.headers).get('Idempotency-Key'),
+          });
+          if (postAttempts.length === 1) throw new TypeError('network response lost');
+          if (postAttempts.length === 2) {
+            return json({ code: 'rate_limited.actor', message: 'Too many requests' }, 429);
+          }
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (taskRefused) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: taskRefused ? [] : [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(1));
+
+    taskRefused = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(2));
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(3));
+
+    expect(postAttempts[0]?.key).toBeTruthy();
+    expect(postAttempts[1]?.key).toBe(postAttempts[0]?.key);
+    expect(postAttempts[2]?.key).toBe(postAttempts[0]?.key);
+  });
+
+  it('T2: keeps the same key after editing title, shows 409 guidance, refreshes survey list, and preserves input', async () => {
+    const user = userEvent.setup();
+    const postAttempts: { body: Record<string, unknown>; key: string | null }[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postAttempts.push({
+            body: JSON.parse(String(init.body)) as Record<string, unknown>,
+            key: new Headers(init.headers).get('Idempotency-Key'),
+          });
+          if (postAttempts.length === 1) throw new TypeError('network response lost');
+          return json({ code: 'conflict.idempotency_key_reuse', message: 'Key reused' }, 409);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    client.setQueryData(['surveys'], { items: [], page: { has_more: false } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(1));
+
+    const titleInput = screen.getByLabelText('제목');
+    await user.type(titleInput, ' 수정됨');
+    const editedTitle = (titleInput as HTMLInputElement).value;
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(2));
+
+    expect(postAttempts[1]?.key).toBe(postAttempts[0]?.key);
+    expect(
+      await screen.findByText('이미 처리됐을 수 있습니다. 반영됐는지 먼저 확인해 주세요.'),
+    ).toBeVisible();
+    expect(client.getQueryState(['surveys'])?.isInvalidated).toBe(true);
+    expect(titleInput).toHaveValue(editedTitle);
+  });
+
+  it('T3: keeps the same key when changing start mode after a lost response', async () => {
+    const user = userEvent.setup();
+    const postAttempts: { key: string | null }[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postAttempts.push({ key: new Headers(init.headers).get('Idempotency-Key') });
+          if (postAttempts.length === 1) throw new TypeError('network response lost');
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(1));
+
+    await choose(user, '시작 방법', '빈 설문');
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(2));
+
+    expect(postAttempts[1]?.key).toBe(postAttempts[0]?.key);
+  });
+
+  it('T4: retries with the same body and key when nothing changed and opens the builder', async () => {
+    const user = userEvent.setup();
+    const postAttempts: { body: string; key: string | null }[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postAttempts.push({
+            body: String(init.body),
+            key: new Headers(init.headers).get('Idempotency-Key'),
+          });
+          if (postAttempts.length === 1) throw new TypeError('network response lost');
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const onCreated = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={onCreated} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(1));
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(2));
+
+    expect(postAttempts[1]?.body).toBe(postAttempts[0]?.body);
+    expect(postAttempts[1]?.key).toBe(postAttempts[0]?.key);
+    expect(onCreated).toHaveBeenCalledWith(surveyVisualFixture.id);
+  });
+
+  it('T5: mints a new key after closing and reopening the dialog', async () => {
+    const user = userEvent.setup();
+    const postAttempts: { key: string | null }[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postAttempts.push({ key: new Headers(init.headers).get('Idempotency-Key') });
+          if (postAttempts.length === 1) throw new TypeError('network response lost');
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const onClose = vi.fn();
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={onClose} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(1));
+
+    await user.click(screen.getByTestId('survey-create-cancel'));
+    rerender(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open={false} onClose={onClose} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    rerender(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={onClose} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postAttempts).toHaveLength(2));
+
+    expect(postAttempts[0]?.key).toBeTruthy();
+    expect(postAttempts[1]?.key).toBeTruthy();
+    expect(postAttempts[1]?.key).not.toBe(postAttempts[0]?.key);
+  });
+
+  it('T6 (Create): hides a refused Task from the open option list even when the list read fails and after clearing', async () => {
+    const user = userEvent.setup();
+    let refuseAndFailList = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (refuseAndFailList) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          if (refuseAndFailList) return json({ code: 'internal_error', message: 'list failed' }, 500);
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+
+    refuseAndFailList = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    await user.click(picker());
+    expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
+    await user.click(picker());
+    expect(screen.queryByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) })).not.toBeInTheDocument();
+  });
+
+  it('T7 (Create): shows one row with the newer exact-read title when the list has an older title', async () => {
+    const user = userEvent.setup();
+    const newerTitle = '정확 조회 최신 제목';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          return json({ ...OUTCOME_TASK, title: newerTitle });
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+    expect(picker()).toHaveTextContent(newerTitle);
+
+    await user.click(picker());
+    const matching = screen.getAllByRole('option', { name: new RegExp(OUTCOME_TASK.display_id) });
+    expect(matching).toHaveLength(1);
+    expect(matching[0]).toHaveTextContent(newerTitle);
+  });
+
+  it('T8 (Create): hides the cached Task and blocks Create on offline tab return', async () => {
+    const user = userEvent.setup();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) return json(OUTCOME_TASK);
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+
+    act(() => {
+      onlineManager.setOnline(false);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => {
+      expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
+      expect(screen.getByTestId('survey-create-submit')).toBeDisabled();
+    });
+  });
+
+  it('T9: pressing Create while offline fails immediately and sends no queued POST on reconnect', async () => {
+    const user = userEvent.setup();
+    let holdNextExact = false;
+    let heldExact = deferred<Response>();
+    let postCalls = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'POST' && url.endsWith('/surveys')) {
+          postCalls += 1;
+          if (!onlineManager.isOnline()) throw new TypeError('offline');
+          return json(surveyVisualFixture, 201);
+        }
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (holdNextExact) {
+            heldExact = deferred<Response>();
+            return heldExact.promise;
+          }
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) return json({ items: [OUTCOME_TASK], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await selectOutcomeTemplateAndTask(user);
+
+    act(() => {
+      onlineManager.setOnline(false);
+    });
+
+    await user.click(screen.getByTestId('survey-create-submit'));
+    await waitFor(() => expect(postCalls).toBe(1));
+    expect(await screen.findByText('설문을 만들지 못했습니다. 입력을 확인하고 다시 시도하세요.')).toBeVisible();
+
+    holdNextExact = true;
+    act(() => {
+      onlineManager.setOnline(true);
+    });
+
+    await waitFor(() => expect(screen.getByTestId('survey-create-submit')).toBeDisabled());
+    expect(postCalls).toBe(1);
+
+    heldExact.resolve(json({ code: 'permission.denied', message: 'Forbidden' }, 403));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(postCalls).toBe(1);
+  });
+
+  it('T12: after taking back a refused Task in Create, regaining access does not bring it back', async () => {
+    const user = userEvent.setup();
+    let refused = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/templates?')) return json(surveyTemplateVisualFixture);
+        if (url.includes(`/tasks/${OUTCOME_TASK.id}`)) {
+          if (refused) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(OUTCOME_TASK);
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: refused ? [] : [OUTCOME_TASK], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <CreateSurveyDialog open onClose={vi.fn()} onCreated={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await selectOutcomeTemplateAndTask(user);
+
+    refused = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: SURVEY_OUTCOME_LINK_COPY.clearTask }));
+    expect(picker()).toHaveFocus();
+
+    refused = false;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(picker()).not.toHaveTextContent(OUTCOME_TASK.display_id);
   });
 });

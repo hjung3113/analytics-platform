@@ -199,4 +199,81 @@ describe('PublicUpdateReviewModal draft preservation (C14)', () => {
       );
     },
   );
+
+  it.each(['apply', 'dismiss'] as const)(
+    'T15: disables fields while %s is pending and keeps typed text after failure',
+    async (action) => {
+      const client = createFeatureQueryClient();
+      client.setQueryData(
+        permissionCheckQueryKey({ capability: 'finding.read', managedSystemId: MS_ID }),
+        { state: 'approved', decision: { allow: true } },
+      );
+      client.setQueryData(
+        permissionCheckQueryKey({ capability: 'voc.triage', managedSystemId: MS_ID }),
+        { state: 'approved', decision: { allow: true } },
+      );
+
+      let resolvePost!: (res: Response) => void;
+      const postDeferred = new Promise<Response>((res) => {
+        resolvePost = res;
+      });
+      const candidate = {
+        id: uid(1),
+        source_type: 'task',
+        source_id: uid(51),
+        summary: 's',
+        created_at: '2026-07-22T01:00:00.000Z',
+      };
+      installFetch((url, init) => {
+        if (url === '/me') return json(SESSION);
+        if (url.startsWith('/me/permissions/check')) {
+          return json({ state: 'approved', decision: { allow: true } });
+        }
+        if (url === `/vocs/${VOC_ID}`) return json(makeDetail(OTHER_ACTOR_ID, []));
+        if (url.endsWith('/public-update-candidates')) return json({ items: [candidate] });
+        if (init?.method === 'POST' && url.includes('/apply-public-update-candidate')) {
+          return postDeferred;
+        }
+        return json({ items: [], page: { has_more: false } });
+      });
+
+      render(
+        <QueryClientProvider client={client}>
+          <HostSeamProvider value={HOST}>
+            <VocDetailPanel vocId={VOC_ID} onClose={() => undefined} />
+          </HostSeamProvider>
+        </QueryClientProvider>,
+      );
+
+      fireEvent.click(await screen.findByTestId('public-update-review-button'));
+      const replyBox = await screen.findByRole('textbox', { name: '담당자 답변' });
+      const reasonBox = screen.getByRole('textbox', { name: /사유/ });
+
+      if (action === 'apply') {
+        fireEvent.change(replyBox, { target: { value: '적용할 답변' } });
+        fireEvent.click(screen.getByRole('combobox', { name: '공개 상태' }));
+        fireEvent.click(await screen.findByRole('option', { name: '해결됨' }));
+        fireEvent.click(screen.getByRole('button', { name: '담당자 답변 적용' }));
+      } else {
+        fireEvent.change(reasonBox, { target: { value: '해제 사유' } });
+        fireEvent.click(screen.getByRole('button', { name: '기각' }));
+      }
+
+      await waitFor(() => {
+        expect(replyBox).toBeDisabled();
+        expect(reasonBox).toBeDisabled();
+        expect(screen.getByRole('combobox', { name: '후보' })).toBeDisabled();
+      });
+
+      resolvePost(json({ code: 'internal.unexpected', message: 'boom' }, 500));
+
+      await waitFor(() => expect(replyBox).toBeEnabled());
+      expect(reasonBox).toBeEnabled();
+      if (action === 'apply') {
+        expect(replyBox).toHaveValue('적용할 답변');
+      } else {
+        expect(reasonBox).toHaveValue('해제 사유');
+      }
+    },
+  );
 });

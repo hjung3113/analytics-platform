@@ -28,27 +28,27 @@ export function useSelectedOutcomeTask(
     behavior: withdrawOnRefusal<TaskDetailDto>(),
   });
 
-  const isFetching = active && (query.isFetching || query.isLoading);
-  const settled = active && !isFetching;
-  const matchesTask =
-    settled &&
+  const isIdle = !query.isFetching && !query.isPaused;
+  const confirmed =
+    active &&
     query.isSuccess &&
-    !query.isPlaceholderData &&
+    isIdle &&
     query.data !== undefined &&
     query.data.id === taskId &&
     query.data.primary_managed_system_id === options.systemId;
+  const settledError = active && query.isError && isIdle;
+  const settledMismatch = active && query.isSuccess && isIdle && !confirmed;
+  const isFetching = active && !(confirmed || settledError || settledMismatch);
 
-  const task = matchesTask ? query.data : null;
+  const task = confirmed ? query.data : null;
 
   let errorMessage: string | undefined;
-  if (settled && !matchesTask) {
-    if (query.isError) {
-      errorMessage = withdrawsRecord(query.error)
-        ? OUTCOME_LINK_COPY.taskRejected
-        : OUTCOME_LINK_COPY.taskLoadError;
-    } else if (query.isSuccess && !query.isPlaceholderData) {
-      errorMessage = OUTCOME_LINK_COPY.taskRejected;
-    }
+  if (settledError) {
+    errorMessage = withdrawsRecord(query.error)
+      ? OUTCOME_LINK_COPY.taskRejected
+      : OUTCOME_LINK_COPY.taskLoadError;
+  } else if (settledMismatch) {
+    errorMessage = OUTCOME_LINK_COPY.taskRejected;
   }
 
   return {

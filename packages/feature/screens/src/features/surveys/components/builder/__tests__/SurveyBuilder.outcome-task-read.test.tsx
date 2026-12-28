@@ -1,4 +1,4 @@
-import { focusManager, QueryClientProvider } from '@tanstack/react-query';
+import { focusManager, onlineManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -97,6 +97,7 @@ function makeOutcomeLink(task: typeof TASK_SAVED) {
 
 afterEach(() => {
   focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -293,5 +294,277 @@ describe('SurveyBuilder outcome Task replacement refusal and D3 (#4989)', () => 
     await user.click(screen.getByRole('button', { name: '초안 저장' }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toEqual({ outcome_task_id: TASK_T3.id });
+  });
+
+  it('T6 (Builder): hides a refused Task from the open list when the list read fails and after taking the change back', async () => {
+    const user = userEvent.setup();
+    let refuseAndFailList = false;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/entity-links')) return json({ items: [] });
+        if (url.includes(`/tasks/${TASK_T2.id}`)) {
+          if (refuseAndFailList) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(TASK_T2);
+        }
+        if (url.includes('/tasks')) {
+          if (refuseAndFailList) return json({ code: 'internal_error', message: 'list failed' }, 500);
+          return json({ items: [TASK_T2], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveyBuilder survey={outcomeSurvey} canManage onBack={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskHeading });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: new RegExp(TASK_T2.display_id) }));
+    await waitFor(() => expect(picker).toHaveTextContent(TASK_T2.display_id));
+
+    refuseAndFailList = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    await user.click(picker);
+    expect(screen.queryByRole('option', { name: new RegExp(TASK_T2.display_id) })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Task 변경 취소' }));
+    await user.click(picker);
+    expect(screen.queryByRole('option', { name: new RegExp(TASK_T2.display_id) })).not.toBeInTheDocument();
+  });
+
+  it('T7 (Builder): shows one row with the newer exact-read title when the list has an older title', async () => {
+    const user = userEvent.setup();
+    const newerTitle = '빌더 정확 조회 최신 제목';
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input) => {
+        const url = String(input);
+        if (url.includes('/entity-links')) return json({ items: [] });
+        if (url.includes(`/tasks/${TASK_T2.id}`)) {
+          return json({ ...TASK_T2, title: newerTitle });
+        }
+        if (url.includes('/tasks')) {
+          return json({ items: [TASK_T2], page: { has_more: false } });
+        }
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveyBuilder survey={outcomeSurvey} canManage onBack={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskHeading });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: new RegExp(TASK_T2.display_id) }));
+    await waitFor(() => expect(picker).toHaveTextContent(newerTitle));
+
+    await user.click(picker);
+    const matching = screen.getAllByRole('option', { name: new RegExp(TASK_T2.display_id) });
+    expect(matching).toHaveLength(1);
+    expect(matching[0]).toHaveTextContent(newerTitle);
+  });
+
+  it('T8 (Builder): hides the cached replacement on offline tab return and omits it from Save', async () => {
+    const user = userEvent.setup();
+    const patches: Record<string, unknown>[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'PATCH' && url.endsWith(`/surveys/${SURVEY_ID}`)) {
+          patches.push(JSON.parse(String(init.body)));
+          return json(outcomeSurvey);
+        }
+        if (url.includes('/entity-links')) return json({ items: [] });
+        if (url.includes(`/tasks/${TASK_T2.id}`)) return json(TASK_T2);
+        if (url.includes('/tasks')) return json({ items: [TASK_T2], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveyBuilder survey={outcomeSurvey} canManage onBack={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskHeading });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: new RegExp(TASK_T2.display_id) }));
+    await waitFor(() => expect(picker).toHaveTextContent(TASK_T2.display_id));
+
+    act(() => {
+      onlineManager.setOnline(false);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+
+    await waitFor(() => expect(picker).not.toHaveTextContent(TASK_T2.display_id));
+
+    fireEvent.change(screen.getByRole('textbox', { name: '설문 제목' }), {
+      target: { value: '오프라인 제목 수정' },
+    });
+    await user.click(screen.getByRole('button', { name: '초안 저장' }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ title: '오프라인 제목 수정' });
+    expect(patches[0]).not.toHaveProperty('outcome_task_id');
+  });
+
+  it('T10: unlinked builder lets the user take back a refused Task and start the Survey with no PATCH', async () => {
+    const user = userEvent.setup();
+    let refuseT2 = false;
+    const patches: unknown[] = [];
+    const opens: string[] = [];
+
+    const surveyWithQuestion: Survey = {
+      ...outcomeSurvey,
+      questions: [
+        {
+          id: '33333333-3333-4333-8333-333333333331',
+          survey_id: SURVEY_ID,
+          sort_order: 0,
+          kind: 'text',
+          prompt: '의견을 남겨 주세요.',
+          is_required: true,
+          options: null,
+          rating_min: null,
+          rating_max: null,
+          rating_low_label: null,
+          rating_high_label: null,
+          branch_depth: 0,
+          branch_parent_question_id: null,
+          branch_trigger_option_key: null,
+        },
+      ],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'PATCH' && url.endsWith(`/surveys/${SURVEY_ID}`)) {
+          patches.push(JSON.parse(String(init.body)));
+          return json(surveyWithQuestion);
+        }
+        if (init?.method === 'POST' && url.endsWith(`/surveys/${SURVEY_ID}/open`)) {
+          opens.push(url);
+          return json({ ...surveyWithQuestion, status: 'open' });
+        }
+        if (url.includes('/entity-links')) return json({ items: [] });
+        if (url.includes(`/tasks/${TASK_T2.id}`)) {
+          if (refuseT2) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(TASK_T2);
+        }
+        if (url.includes('/tasks')) return json({ items: [TASK_T2], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    const onBack = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveyBuilder survey={surveyWithQuestion} canManage onBack={onBack} />
+      </QueryClientProvider>,
+    );
+
+    const picker = await screen.findByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskHeading });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: new RegExp(TASK_T2.display_id) }));
+    await waitFor(() => expect(picker).toHaveTextContent(TASK_T2.display_id));
+
+    refuseT2 = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Task 변경 취소' }));
+    expect(picker).toHaveFocus();
+    expect(screen.queryByText('저장되지 않은 변경 사항')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '설문 시작' }));
+    await user.click(await screen.findByRole('button', { name: '설문 시작', hidden: false }));
+
+    await waitFor(() => expect(opens).toHaveLength(1));
+    expect(patches).toHaveLength(0);
+    expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it('T11: linked builder restores saved T1 with no unsaved mark and sends nothing when taking back refused T2', async () => {
+    const user = userEvent.setup();
+    let refuseT2 = false;
+    const patches: unknown[] = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = String(input);
+        if (init?.method === 'PATCH' && url.endsWith(`/surveys/${SURVEY_ID}`)) {
+          patches.push(JSON.parse(String(init.body)));
+          return json(outcomeSurvey);
+        }
+        if (url.includes('/entity-links')) return json({ items: [makeOutcomeLink(TASK_SAVED)] });
+        if (url.includes(`/tasks/${TASK_T2.id}`)) {
+          if (refuseT2) return json({ code: 'permission.denied', message: 'Forbidden' }, 403);
+          return json(TASK_T2);
+        }
+        if (url.includes('/tasks')) return json({ items: [TASK_T2], page: { has_more: false } });
+        return json({ items: [] });
+      }),
+    );
+
+    const client = createFeatureQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <SurveyBuilder survey={outcomeSurvey} canManage onBack={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByText(`${TASK_SAVED.display_id} · ${TASK_SAVED.title}`, { selector: 'p' }),
+    ).toBeVisible();
+
+    const picker = screen.getByRole('combobox', { name: SURVEY_OUTCOME_LINK_COPY.taskHeading });
+    await user.click(picker);
+    await user.click(await screen.findByRole('option', { name: new RegExp(TASK_T2.display_id) }));
+    await waitFor(() => expect(picker).toHaveTextContent(TASK_T2.display_id));
+
+    refuseT2 = true;
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText(SURVEY_OUTCOME_LINK_COPY.taskRejected)).toBeVisible();
+
+    await user.click(screen.getByRole('button', { name: 'Task 변경 취소' }));
+    expect(picker).toHaveFocus();
+    expect(
+      screen.getByText(`${TASK_SAVED.display_id} · ${TASK_SAVED.title}`, { selector: 'p' }),
+    ).toBeVisible();
+    expect(picker).toHaveTextContent(TASK_SAVED.display_id);
+    expect(screen.queryByText('저장되지 않은 변경 사항')).not.toBeInTheDocument();
+    expect(patches).toHaveLength(0);
   });
 });
