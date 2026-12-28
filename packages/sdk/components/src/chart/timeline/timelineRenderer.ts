@@ -419,8 +419,8 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
   }
   /** Moves the time only for a bar with too little in view. */
   function revealPlace({ chunk, bar, row }: BarPlace) {
-    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar), [from, to] = host.view();
-    host.reveal(row * rowHeight(), rowHeight(), enoughInView(start, end, [from, to]) ? (from + to) / 2 : (start + end) / 2);
+    const start = itemAt(chunk.start, bar), end = itemAt(chunk.end, bar);
+    host.reveal(row * rowHeight(), rowHeight(), enoughInView(start, end, host.view()) ? null : (start + end) / 2);
   }
   function revealBar(id: string) {
     const bar = placesOf(state.layout, id), top = scroll.scrollTop / rowHeight();

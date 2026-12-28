@@ -423,10 +423,11 @@ export function createTimelineHost({ root, canvas, overlay, axis, scroll, spacer
       letDragGo(); view = inBounds(at); dropHover();
       drawn = null; sizeKey = ''; resize();
     },
-    /** Scrolls the least that shows a row of this height at this place, and centres the view on a time. */
-    reveal(top: number, rowHeight: number, center: number) {
+    /** Scrolls the least that shows a row of this height at this place, and centres the view on a time; `null` leaves the time exactly as it is. */
+    reveal(top: number, rowHeight: number, center: number | null) {
       if (top < scroll.scrollTop) scroll.scrollTop = top;
       else if (top + rowHeight > scroll.scrollTop + height) scroll.scrollTop = top + rowHeight - height;
+      if (center === null) { schedule(); return; }
       const span = view[1] - view[0]; setView([center - span / 2, center + span / 2]);
     },
     destroy() {

@@ -832,6 +832,39 @@ it.each([
   expect(view.get().time?.map(Math.round)).toEqual(moved.map(second => Math.round(second * S)));
 });
 
+it.each(['reveal', 'first key', 'later key'])('leaves both ends of the view exactly as they are for a point on its right edge: %s', move => {
+  // The middle of these ends, less half their distance, is not the same number again.
+  const from = 1798502400000, to = 1798502450000.0002, later = move === 'later key';
+  const points: TimelineChunk = {
+    key: 'k', from: from - S, to: to + S, carried: 0, start: Float64Array.of(from + 10 * S, to), end: Float64Array.of(from + 20 * S, to), barId: bar => bar === 0 ? 'inside' : 'point',
+  };
+  const rows: TimelineRows = { rows: [{ id: 'r0', label: 'Row 0' }, { id: 'r1', label: 'Row 1' }], placements: new Map([['k', { row: Uint32Array.of(later ? 0 : 1, later ? 0 : 1) }]]) };
+  if (move === 'first key') { points.start = Float64Array.of(to); points.end = Float64Array.of(to); points.barId = () => 'point'; rows.placements = new Map([['k', { row: Uint32Array.of(0) }]]); }
+  const view = new TimelineViewStore({ time: [from, to] }), onBarMenu = vi.fn();
+  shown({ data: { ...data, domain: [from - S, to + S], chunks: [points] }, rows, view, onBarMenu, selectedBarId: move === 'reveal' ? 'point' : null, paint: { ...paint, colorOf: new Map() } });
+  if (move === 'reveal') act(() => { expect(view.revealBar('point')).toBe(true); });
+  else fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  if (later) fireEvent.keyDown(region(), { key: 'ArrowRight' });
+  flush();
+  expect(view.get().time).toEqual([from, to]);
+  fireEvent.contextMenu(region());
+  expect(onBarMenu).toHaveBeenLastCalledWith('point', { x: expect.any(Number), y: expect.any(Number) });
+});
+
+it.each([
+  { request: 'reveal', from: 0, to: 144 }, { request: 'key', from: 0, to: 144 }, { request: 'Home', from: 0, to: 144 }, { request: 'End', from: 0, to: 144 },
+  { request: 'reveal', from: 240, to: 192 }, { request: 'reveal', from: 168, to: 168 },
+])('scrolls the least that shows the row whole for $request from $from', ({ request, from, to }) => {
+  const rows = { ...many(15, 15), groups: undefined, placements: new Map([['k', { row: Uint32Array.of(8, 9, 10, 11) }]]) };
+  const view = new TimelineViewStore();
+  shown({ rows, view, height: 112 });
+  if (from) scrollTo(from);
+  if (request === 'reveal') act(() => { expect(view.revealBar('a')).toBe(true); });
+  else fireEvent.keyDown(region(), { key: request === 'key' ? 'ArrowRight' : request });
+  flush();
+  expect(scroller().scrollTop).toBe(to);
+});
+
 describe('C18: keyboard menu anchor', () => {
   it.each([
     { clip: 'at the top', scroll: 34, from: 0, bar: 'a', visible: { left: 186, right: 215, top: 0, bottom: 1 } },
