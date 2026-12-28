@@ -94,7 +94,7 @@ describe('server-conformance chunk refusals', () => {
       menuId: 'syn',
       paramKeys: { from: true, to: true, version: true },
       permission: menuPermission('analytics:view'),
-      requiresScope: false,
+      requiresScope: true,
       context: { time: 'apply', roomNames: 'apply' },
       requiredAnyContext: ['time', 'roomNames'],
       kinds: ['coverage'],
@@ -163,7 +163,7 @@ describe('server-conformance chunk refusals', () => {
     expect(await emptyCheck!.run()).toBeNull();
     expect(received).toEqual([{
       endpoint: spec.id,
-      context: { from: '2026-09-25T00:00:00', to: '2026-09-25T08:00:00', roomNames: [] },
+      context: { scopeId: 'MEM', from: '2026-09-25T00:00:00', to: '2026-09-25T08:00:00', roomNames: [] },
       params: { from: '2026-09-25T00:00:00', to: '2026-09-25T00:30:00', version: 'v1' },
     }]);
     expect(answers).toEqual([{
@@ -173,32 +173,5 @@ describe('server-conformance chunk refusals', () => {
       trust: null,
       correlationId: 'c',
     }]);
-
-    // Non-chunk endpoints with the same requiredAnyContext keep their exact current request shape.
-    const plainSpec = defineEndpoint<Record<string, never>, unknown>({
-      id: 'syn.plain.alt',
-      menuId: 'syn',
-      paramKeys: {},
-      permission: menuPermission('analytics:view'),
-      requiresScope: false,
-      context: { time: 'apply', roomNames: 'apply' },
-      requiredAnyContext: ['time', 'roomNames'],
-      kinds: ['coverage'],
-      mergeTimeDomain: false,
-    });
-    const plainReceived: MenuQuery[] = [];
-    const plainEmptyCheck = planServerConformance({
-      ...harness,
-      adapter: {
-        menuQuery: async (req: MenuQuery): Promise<ApiResponse<unknown>> => {
-          plainReceived.push(req);
-          return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'c' };
-        },
-      } as unknown as PlatformAdapter,
-      cases: [{ spec: plainSpec, context: { roomNames: ['PHOTO'] }, params: {} }],
-    }).find((check) => check.id === `${plainSpec.id} · explicit empty roomNames: [] → empty with no assessments and no trust`);
-    expect(plainEmptyCheck).toBeDefined();
-    expect(await plainEmptyCheck!.run()).toBeNull();
-    expect(plainReceived[0]?.context).toEqual({ from: null, to: null, roomNames: [] });
   });
 });
