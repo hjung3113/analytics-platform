@@ -297,6 +297,8 @@ describe('says «side by side» only where the list ends with exactly these two 
     ['another tab only', doc([sheet('t2', [pane('p0')], group('p0'))]), 's1', 'new'],
     ['a full list without this tab', doc(Array.from({ length: MAX_LIVE_TABS }, (_, i) => sheet(`o${i}`, [pane('p0')], group('p0')))), 's1', 'new'],
     ['a closed tab with this pair as a group', doc([sheet('t2', [pane('p0')], group('p0'))], { closed: [{ index: 0, sheet: one({ arrangements: [group('s1', 'p0')] }) }] }), 's1', 'dock'],
+    ['main kept the place of the closed side in a group', doc([sheet('t1', [pane('p0'), { ...pane('s1'), screen: null as never }], group('s1', 'p0'))]), 's1', 'dock'],
+    ['main kept two such places', doc([sheet('t1', [pane('p0'), { ...pane('s1'), screen: null as never }, { ...pane('s2'), screen: null as never }], three)]), 's1', null],
     ['text that is no JSON', '{', 's1', null],
     ['an older version', JSON.stringify({ v: 0, board: { v: 2, sheets: [] } }), 's1', null],
     ['a list without tabs', JSON.stringify({ v: 1, board: { v: 2 } }), 's1', null],

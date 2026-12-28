@@ -215,6 +215,21 @@ describe('one arrangement per set of screens (#4523)', () => {
   });
 
   describe('stored lists (legacy parked panes and unreadable arrangements)', () => {
+    it.each<[string, LayoutNode, readonly string[], readonly string[], LayoutNode]>([
+      ['the group of a closed side screen', group('s1', 'p0'), ['s1'], ['s1'], group('s1', 'p0')],
+      ['three screens after both side screens closed', branch('row', [30, 70], group('p0'), group('s2', 's1')), ['s1', 's2'], ['s1', 's2'], branch('row', [30, 70], group('p0'), group('s2', 's1'))],
+      ['one of two closed side screens', branch('column', [30, 70], group('p0'), group('s2', 's1')), ['s1', 's2'], ['s1'], branch('column', [30, 70], group('p0'), group('s1'))],
+    ])('gives back the arrangement that main kept with an empty pane: %s', (_name, tree, parked, back, expected) => {
+      const legacy: Sheet = {
+        id: 't1', name: '', selectedPaneId: 'p0', tree,
+        panes: [{ id: 'p0', screen: screen('a'), previous: null }, ...parked.map(id => ({ id, screen: null, previous: null }))],
+      };
+      const loaded = storeRaw({ board: { v: 2, activeSheetId: 't1', sheets: [legacy] }, closed: [] })!;
+      expect(loaded.board.sheets[0]!.panes.map(({ id }) => id)).toEqual(['p0']);
+      const entry = { tab: 't1', screens: [screen('a'), ...back.map(() => screen('b'))], sideIds: [...back] };
+      for (const list of [showTab(loaded, entry), startTabs(loaded, entry)]) expect(list.board.sheets[0]!.tree).toEqual(expected);
+    });
+
     it('drops parked empty panes on read for a plain pair (preserving its share), a dock sheet, and a closed tab', () => {
       const legacyPlainPair: Sheet = {
         id: 'pair',

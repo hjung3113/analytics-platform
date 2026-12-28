@@ -89,7 +89,7 @@ describe('the live tabs of a window (#4523)', () => {
     it.each([
       ['three screens', 3, 2],
       ['eight screens', 8, 3],
-    ] as const)('keeps a tab of %s across a reload, and drops empty side panes from a legacy three-pane sheet', (_label, count, v) => {
+    ] as const)('keeps a tab of %s across a reload, and turns the empty side panes of a legacy three-pane sheet into remembered arrangements', (_label, count, v) => {
       const sheet = wide('w', count);
       const saved = { board: { ...list.board, v, sheets: [...list.board.sheets, sheet] }, closed: [] };
       expect(stored(saved)?.board.sheets.find(({ id }) => id === 'w')).toEqual(sheet);
@@ -99,6 +99,8 @@ describe('the live tabs of a window (#4523)', () => {
           ...sheet,
           panes: [sheet.panes[0]],
           tree: { type: 'group', panes: ['p1'], active: 'p1' },
+          // Where they stood is kept for the way back to them.
+          arrangements: [['p1', 'p2'], ['p1', 'p3'], ['p1', 'p2', 'p3']].map(panes => ({ type: 'group', panes, active: 'p1' })),
         });
       }
     });
