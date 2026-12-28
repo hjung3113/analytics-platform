@@ -24,7 +24,11 @@ function readOffsets(node: HTMLElement) {
   for (const element of [node, ...node.querySelectorAll('*')]) {
     const top = element.scrollTop;
     const left = element.scrollLeft;
-    if ((top || left) && hasLayout(element)) heldOffsets.set(element, { top, left });
+    const scrolled = top !== 0 || left !== 0;
+    // What a box in sight shows is its place, the top too.
+    if (!(scrolled || heldOffsets.has(element)) || !hasLayout(element)) continue;
+    if (scrolled) heldOffsets.set(element, { top, left });
+    else heldOffsets.delete(element);
   }
 }
 

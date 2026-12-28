@@ -870,3 +870,42 @@ it('does not scan a clean panel when only its active tab changes', async () => {
   view.draw({ tree: group(['b', 'a'], 'b') });
   expect(scan).not.toHaveBeenCalled();
 });
+
+it('takes a shown box at the top for its place, though its group was shown by hand', async () => {
+  const move = simulateMoveBefore();
+  try {
+    const view = mount();
+    const box = await screen.findByTestId('a');
+    box.scrollTop = 81;
+    view.draw({ maximizedPanelId: 'b' });
+    box.scrollTop = 0;
+    box.closest<HTMLElement>('[data-dock-group][hidden]')!.hidden = false;
+    view.draw({ tree: swapped });
+    expect(box.scrollTop).toBe(0);
+  } finally {
+    move.restore();
+  }
+});
+
+it('takes a shown box at the top for its place, though another dock held an offset of it', () => {
+  const move = simulateMoveBefore();
+  const box = document.createElement('div');
+  function One({ name, tree, maximized }: { name: string; tree: typeof wide; maximized?: boolean }) {
+    const panels = ['a', 'b'].map(id => ({ id, title: id, render: () => <div data-testid={`${name}-${id}`} /> }));
+    return <DockLayoutBase panels={panels} layout={fitFixture(tree)} maximizedPanelId={maximized ? 'b' : null}
+      onEdit={() => {}} label={name} separatorLabel={() => 'Separator'} />;
+  }
+  try {
+    const view = render(withDock(<><One key="1" name="one" tree={wide} /><One key="2" name="two" tree={wide} /></>));
+    screen.getByTestId('one-a').append(box);
+    box.scrollTop = 81;
+    view.rerender(withDock(<><One key="1" name="one" tree={wide} maximized /><One key="2" name="two" tree={wide} /></>));
+    screen.getByTestId('two-a').append(box);
+    box.scrollTop = 0;
+    view.rerender(withDock(<><One key="2" name="two" tree={swapped} /></>));
+    expect(box.isConnected).toBe(true);
+    expect(box.scrollTop).toBe(0);
+  } finally {
+    move.restore();
+  }
+});
