@@ -6,6 +6,7 @@ import {
   Badge, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
   Input, Label, Popover, PopoverAnchor, PopoverContent, PopoverTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { SAVED_VIEW_MESSAGES } from './text';
 import { approvalText, failureText, kindText, panelBadgeText, summarizeContext, visibilityShort, visibilityText } from './text';
@@ -272,7 +273,7 @@ export function ViewSelector(props: ViewSelectorProps) {
           onCloseAutoFocus={event => {
             event.preventDefault();
             const active = document.activeElement;
-            if (interactedOutside.current && active?.isConnected && active !== document.body) return;
+            if (interactedOutside.current && active?.isConnected && !isFocusUnclaimed()) return;
             trigger.current?.focus();
           }}>
           {detail ? (

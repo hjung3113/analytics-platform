@@ -5,7 +5,7 @@ import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEve
 import { useI18n, useMenuQuery, usePlatform, type QueryState } from '@ap/kernel';
 import { DataTrustIndicator, PlatformPage, QueryView, type OrderedTrackLoadState } from '@ap/components';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
-import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { Button, cn, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed } from '@ap/ui';
 import { CHART_KINDS, chartCatalogEndpoint, isCatalogKind, type CatalogData } from '../../endpoints';
 import { BreakdownNodeRejection, invalidBreakdownNode } from './BreakdownBars';
 import { CatalogChart } from './CatalogChart';
@@ -30,7 +30,7 @@ function readPreference(): Preference {
 }
 
 function focusIsUnassigned(doc: Document) {
-  return doc.activeElement === doc.body || !doc.activeElement?.isConnected;
+  return isFocusUnclaimed(doc) || !doc.activeElement?.isConnected;
 }
 
 export default function ChartCatalog() {

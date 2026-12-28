@@ -18,7 +18,7 @@ import { createContext, isValidElement, useCallback, useContext, useId, useLayou
 import { errorGuidance, formatSummaryTime, type MenuEntry, PlatformLink, type QueryStatus, useConditionPreset, useI18n, useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { type HostPlatform, useAfterPress, useArrivalFocus, useHostPlatformSelector, useScreenIdentity, useScreenPlace } from '@ap/kernel/host';
-import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope } from '@ap/ui';
+import { Alert, AlertDescription, Button, cn, DetailPanelFullscreenContext, PermissionBlockedPanel, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { AccessRequestEntry, accessRequestBody, useScopeAccessRequest } from '../state/AccessRequestEntry';
 import { ReturnLink, ReturnRowShown, useReturnNavigation } from './DrillLayout';
 import { type HeaderYield, HeaderTrustYieldContext, nextHeaderYield, openHeaderYield, trustFoldOrder } from './headerYield';
@@ -322,7 +322,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         restoreDescriptionFocus.current = trigger != null && document.activeElement === trigger;
       }
       const active = document.activeElement;
-      yieldFocus.current = active instanceof HTMLElement && active !== document.body ? active : null;
+      yieldFocus.current = active instanceof HTMLElement && !isFocusUnclaimed() ? active : null;
       setHeaderYield(next.yielded);
     };
     measureRef.current = measure;
@@ -354,7 +354,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   useLayoutEffect(() => {
     const from = yieldFocus.current;
     yieldFocus.current = null;
-    if (from && !from.isConnected && document.activeElement === document.body) headerMenu.current?.focus({ preventScroll: true });
+    if (from && !from.isConnected && isFocusUnclaimed()) headerMenu.current?.focus({ preventScroll: true });
   }, [headerYield]);
   // Remeasure after stages change so overflow can close the next stage before paint.
   useLayoutEffect(() => {

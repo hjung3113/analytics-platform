@@ -4,6 +4,7 @@ import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
   Tabs, TabsContent, TabsList, TabsTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { Copy, Download, FileText, Quote } from 'lucide-react';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -343,8 +344,7 @@ function canHoldFocus(element: HTMLElement) {
 
 /** The dialog itself returns focus to a live opener. This covers only an opener that cannot take it. */
 function focusSurfaceOfLostOpener({ opener, surfaces }: FocusReturn) {
-  const { activeElement, body } = opener.ownerDocument;
-  if ((activeElement && activeElement !== body) || canHoldFocus(opener)) return;
+  if (!isFocusUnclaimed(opener.ownerDocument) || canHoldFocus(opener)) return;
   surfaces.find(canHoldFocus)?.focus({ preventScroll: true });
 }
 

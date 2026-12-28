@@ -20,7 +20,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, type DrillNavigationOptions, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
 import { DATE_SELECTION_DIMENSION, EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canClientSum, formatDateTime, parseDateTime, formatNumber, formatWallClock, isAnswered, normalizeSet, ContractError, type AnalysisSelectionShape, type Assessment, type Reaggregation } from '@ap/contracts';
-import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
+import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, isFocusUnclaimed } from '@ap/ui';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { CHART_MESSAGES } from './messages';
@@ -1640,7 +1640,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         onPointerDownOutside={event => { if (brushDrag.wasCancelled(event.detail.originalEvent)) event.preventDefault(); }}
         onOpenAutoFocus={onRangeEditorFocus} onCloseAutoFocus={event => {
           // The range action can move focus to a chip or another control before the overlay unmounts.
-          if (document.activeElement && document.activeElement !== document.body) event.preventDefault();
+          if (!isFocusUnclaimed()) event.preventDefault();
         }}>
         {rangeForm}
         {quickRanges}

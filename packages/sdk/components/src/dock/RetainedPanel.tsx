@@ -1,5 +1,6 @@
 import { memo, useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isFocusUnclaimed } from '@ap/ui';
 import { programmaticFocus } from './programmaticFocus';
 
 const pendingFocus = new WeakMap<HTMLElement, HTMLElement>();
@@ -46,7 +47,7 @@ function Attach({ node, slot }: { node: HTMLElement; slot: () => HTMLElement | u
     } else target.append(node);
     const focus = pendingFocus.get(node);
     pendingFocus.delete(node);
-    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && doc.activeElement === doc.body) {
+    if (focus?.isConnected && !focus.closest('[inert], [hidden]') && isFocusUnclaimed(doc)) {
       programmaticFocus(() => focus.focus({ preventScroll: true }), 'recovery');
     }
   });

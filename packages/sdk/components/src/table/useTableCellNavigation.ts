@@ -1,4 +1,5 @@
 import type { FocusEvent, KeyboardEvent, MouseEvent, RefObject } from 'react';
+import { isFocusUnclaimed } from '@ap/ui';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import type { TableCell } from './PlatformDataTable';
 import type { useTableContextState } from './useTableContextState';
@@ -69,8 +70,8 @@ export function useTableCellNavigation({ viewport, pending, focusedCell, enabled
     focusedCell.current = null;
     if (!reset) onFocusChange?.(null);
     if (!port) return;
-    const { activeElement, body } = port.ownerDocument;
-    if (activeElement && activeElement !== body && !(reset && element.contains(activeElement))) return;
+    const { activeElement } = port.ownerDocument;
+    if (!isFocusUnclaimed(port.ownerDocument) && !(reset && element.contains(activeElement))) return;
     if (!reset) pending.current = null;
 
     // The selected cell, when mounted and visible, already owns the roving tab stop.

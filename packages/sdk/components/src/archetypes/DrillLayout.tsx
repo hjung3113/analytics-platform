@@ -6,6 +6,7 @@ import { formatPeriod } from '@ap/contracts';
 import {
   Button, cn,
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  isFocusUnclaimed,
 } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, drillScopeOf, focusPageFallback, requestReturnFocus } from '../state/pageFocus';
@@ -281,7 +282,7 @@ function PathRow(props: DrillPathRowProps & { hasRecent?: boolean; keepsRecent?:
   useLayoutEffect(() => {
     const lost = lostChip.current;
     lostChip.current = null;
-    if (!lost || lost.active.isConnected || document.activeElement !== document.body) return;
+    if (!lost || lost.active.isConnected || !isFocusUnclaimed()) return;
     if (lost.portal && (lost.portal.isConnected || lost.trigger?.isConnected)) return;
     const source = nav.current?.isConnected ? nav.current : lost.scope;
     if (source?.isConnected) focusDrillDestination(source);

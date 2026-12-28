@@ -1,7 +1,7 @@
 import { COMMENT_BODY_MAX, type RowReference } from '@ap/contracts';
 import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
-import { richContentPlainText } from '@ap/ui';
+import { richContentPlainText, isFocusUnclaimed } from '@ap/ui';
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { LifecycleApi } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '../../endpoints';
@@ -151,7 +151,7 @@ export function IssueComposer({ issueId, comments, references, referenceChips, s
     }
     const restore = () => {
       // The drawer parks focus on itself when the protected region is hidden.
-      if (document.activeElement !== drawer && document.activeElement !== document.body) {
+      if (document.activeElement !== drawer && !isFocusUnclaimed()) {
         refreshFocus.current = null;
         observer.disconnect();
         return;

@@ -3,7 +3,7 @@ import type { GlobalContext, Pair } from '@ap/contracts';
 import { useI18n, useMessages, useQueryDraft } from '@ap/kernel';
 import { drillHistorySummary, useHostPlatformSelector, useQueryHistory, type QueryHistoryRow } from '@ap/kernel/host';
 import { formatQuerySummary, useQueryBarExtension } from '@ap/components';
-import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { Button, Popover, PopoverAnchor, PopoverContent, PopoverTrigger, isFocusUnclaimed } from '@ap/ui';
 import { CONDITION_MESSAGES } from './text';
 import { QueryBarTools } from './queryBarTools';
 
@@ -118,7 +118,7 @@ function HistorySession() {
         if (!external) return;
         event.preventDefault();
         const active = document.activeElement;
-        if (interactedOutside.current && active?.isConnected && active !== document.body) return;
+        if (interactedOutside.current && active?.isConnected && !isFocusUnclaimed()) return;
         focusTrigger();
       }}
       onEscapeKeyDown={() => { setOpen(false); focusTrigger(); }}>

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type RefObject } from 'react';
 import type { AccessRequestState, Lang } from '@ap/kernel';
 import { textFor } from '@ap/kernel/host';
+import { isFocusUnclaimed } from '@ap/ui';
 import { pageFallbackTarget } from './pageFocus';
 import { releaseFocusLater } from './releaseFocusLater';
 
@@ -88,7 +89,7 @@ export function useAccessRequestState(state: AccessRequestState, { lang, kind, c
     const previous = focusedControl.current;
     if (!previous || previous.isConnected) return;
     focusedControl.current = null;
-    if (document.activeElement && document.activeElement !== document.body) return;
+    if (!isFocusUnclaimed()) return;
     const first = container.current?.querySelector<HTMLElement>('a[href], button:not(:disabled)');
     const target = first ?? pageFallbackTarget(container.current ?? fallback?.current ?? null);
     target?.focus({ preventScroll: true });

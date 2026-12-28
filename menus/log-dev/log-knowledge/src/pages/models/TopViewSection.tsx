@@ -2,7 +2,7 @@ import { shortId, type FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, isFocusUnclaimed } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -138,7 +138,7 @@ function ManagerLinks({ modelId, software, links, onDone }: { modelId: string; s
     if (!focusAfter || links.some(l => l.linkId === focusAfter.removed)) return;
     const target = (focusAfter.to ? buttons.current.get(focusAfter.to) : null) ?? addButton.current;
     // The refresh may finish after the user has focused another control.
-    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus();
+    if (target && isFocusUnclaimed(target.ownerDocument)) target.focus();
     setFocusAfter(null);
   }, [links, focusAfter]);
   const afterUnlink = (item: TopViewLinkItem) => {

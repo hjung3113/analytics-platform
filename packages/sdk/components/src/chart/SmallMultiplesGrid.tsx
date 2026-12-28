@@ -3,7 +3,7 @@ import { TriangleAlert } from 'lucide-react';
 import { formatDateTime, formatNumber, formatWallClock, type Text } from '@ap/contracts';
 import { useI18n, useMessages } from '@ap/kernel';
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
-import { cn, InfoTip, RowSelectionBar, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { cn, InfoTip, RowSelectionBar, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, isFocusUnclaimed } from '@ap/ui';
 import { gridKeyTarget } from '../grid/gridKeyTarget';
 import { CHART_MESSAGES } from './messages';
 import { LocalPanelOptions } from '../workspace/PanelOptions';
@@ -210,7 +210,7 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
     if (!previous || previous.isConnected) return;
     focusedButton.current = null;
     const scroll = scrollRef.current;
-    if (!scroll || scroll.ownerDocument.activeElement !== scroll.ownerDocument.body) return;
+    if (!scroll || !isFocusUnclaimed(scroll.ownerDocument)) return;
     const tabStop = scroll.querySelector<HTMLButtonElement>('[data-tile-index][tabindex="0"]');
     if (tabStop) focusTile(scroll, tabStop);
   });

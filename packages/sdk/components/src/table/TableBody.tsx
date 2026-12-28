@@ -3,7 +3,7 @@ import { flexRender, type Column, type ColumnSizingState, type OnChangeFn, type 
 import type { VirtualItem } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronRight } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { cn, RowSelectionBar, Skeleton, TransientOverlayScope } from '@ap/ui';
+import { cn, RowSelectionBar, Skeleton, TransientOverlayScope, isFocusUnclaimed } from '@ap/ui';
 import { TABLE_MESSAGES } from './messages';
 import { MATRIX_TONE_CLASS } from '../matrix/tones';
 import { SCROLLPORT_LABEL } from '../scrollportLabel';
@@ -146,7 +146,7 @@ class TableHoldGeometry extends Component<TableHoldGeometryProps> {
     if (snapshot?.focused && current && (!owner || !current.closest('[hidden]'))) {
       const active = current.ownerDocument.activeElement;
       // A child, a native click or Tab may already have moved focus to a valid destination.
-      if (active === current.ownerDocument.body || (active === snapshot.focused && active.matches(':disabled'))) {
+      if (isFocusUnclaimed(current.ownerDocument) || (active === snapshot.focused && active.matches(':disabled'))) {
         current.focus({ preventScroll: true });
       }
     }

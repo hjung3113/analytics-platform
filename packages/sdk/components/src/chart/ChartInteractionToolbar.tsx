@@ -2,7 +2,7 @@ import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FocusEvent, ReactNode, Ref } from 'react';
 import { Download, MoreHorizontal, Table2 } from 'lucide-react';
 import { useI18n, useMessages } from '@ap/kernel';
-import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated } from '@ap/ui';
+import { Button, cn, Popover, PopoverContent, PopoverTrigger, TransientOverlayScope, useIsTruncated, isFocusUnclaimed } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { CHART_MESSAGES } from './messages';
 import { DockChartCloseMore, DockChartToolbarWidth, type DockChartLayoutActions } from '../dock/DockChartHead';
@@ -56,8 +56,7 @@ export function ChartInteractionToolbar(p: Props) {
   // The pane trigger this ⋯ replaced held focus: take it over unless the user already moved it elsewhere (#3095).
   useLayoutEffect(() => {
     if (!layoutActions?.claimFocus?.()) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
+    if (!isFocusUnclaimed()) return;
     programmaticFocus(() => { moreTrigger.current?.focus(); }, 'recovery');
   }, [layoutActions]);
   const exportMenu = p.exportCsv && <ChartExportMenu compact={p.compact} exportCsv={p.exportCsv} tools={p.exportTools} disabled={p.exportDisabled} />;
