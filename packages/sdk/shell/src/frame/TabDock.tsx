@@ -8,7 +8,7 @@ import { activateInTree, defaultTree, effectiveTree, fromDockTree, groupsOf, spl
 import type { LayoutNode, Sheet } from '../board/boardModel';
 import { GRID_GAP, PANE_BODY_MIN_HEIGHT, PANE_HEADER_HEIGHT, PANE_MIN_WIDTH, useElementWidth } from '../board/layout';
 import { SHELL_MESSAGES } from '../messages';
-import type { PanePlaces } from '../tabs/menuPick';
+import type { ArrangementToken, PanePlaces } from '../tabs/menuPick';
 import { PartName } from '../tabs/PartName';
 import { tabNames } from '../tabs/tabNames';
 import { tabsText } from '../tabs/text';
@@ -76,7 +76,7 @@ export function PaneSizeButton({ pane, on, onMaximized }: { pane: string; on: bo
  * The arrangement of a tab's panes: groups, tabs and the handles between them. The screens stand after it in the page and never move there: each card
  * follows the place that this gives its pane. `sheet` is null without a tab list, and the arrangement then lasts as long as this is drawn.
  */
-export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, requested, onPlaces, onCorner, onArrange, onWork, onClose }: {
+export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, requested, token, onPlaces, onCorner, onArrange, onWork, onClose }: {
   /** The tab this draws, for as long as it is mounted, and the one that the page has shown since its last commit. */
   tab: string | null; shownTab: RefObject<string | null>;
   /** The box that the panes share. */
@@ -87,7 +87,9 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
   working: string; hidden: boolean;
   /** The pane to be shown (`usePanes`): in front from now on, until the request for it ends. */
   requested: string | null;
-  onPlaces: (places: PanePlaces) => void;
+  /** Of this arrangement; each report of the places returns it. */
+  token: ArrangementToken;
+  onPlaces: (of: ArrangementToken, places: PanePlaces) => void;
   /** Tells what draws the maximize button at the end of a page's head, null while no pane can be maximized. */
   onCorner: (corner: ((pane: string) => ReactNode) | null) => void;
   /** Reports a dock tree for the tab of the sheet the dock drew (`sheet.id`). */
@@ -175,10 +177,10 @@ export function TabDock({ tab, shownTab, area, sheet, menus, working, hidden, re
           const box = { left: left + GAP, top: top + GAP, width, height };
           for (const [name, px] of Object.entries(box)) card.style.setProperty(`--pane-${name}`, `${px}px`);
         }
-        onPlaces(Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone }])));
+        onPlaces(token, Object.fromEntries(places.map(({ panelId, visible, lone }) => [paneOf(panelId), { visible, lone }])));
       },
     };
-  }, [first, hidden, onPlaces]);
+  }, [first, hidden, token, onPlaces]);
 
   const root = useRef<HTMLDivElement>(null);
   /** The pane that Delete on its tab has closed, from the write of its close until its focus is given on. A refused close never gets here. */

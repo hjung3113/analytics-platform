@@ -191,6 +191,7 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
     const dockSession = testSession(['platform:view']);
     const adapter = testAdapter({ session: () => dockSession });
     const noop = () => {};
+    const TOKEN = { ids: '' };
 
     function Harness({ sheet }: { sheet: Sheet }) {
       const area = useRef<HTMLDivElement>(null);
@@ -200,7 +201,7 @@ describe('TabDock reports nothing on its own when given another sheet (rule 5)',
       return <StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
         <div ref={area}>
           <TabDock tab={sheet.id} shownTab={shownTab} area={area} sheet={sheet} menus={menus} working={MAIN_PANE} hidden={false} requested={null}
-            onPlaces={noop} onCorner={noop} onArrange={onArrange} onWork={noop} onClose={noop} />
+            token={TOKEN} onPlaces={noop} onCorner={noop} onArrange={onArrange} onWork={noop} onClose={noop} />
         </div>
       </PlatformProvider></I18nProvider></StrictMode>;
     }

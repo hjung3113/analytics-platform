@@ -28,6 +28,8 @@ export type LiveTabsHandle = {
 /** What is known of a pane in a dock: whether it is in front, and whether it is alone in its group. */
 export type PanePlace = { visible: boolean; lone: boolean };
 export type PanePlaces = Readonly<Record<string, PanePlace>>;
+/** Stands for one arrangement handed to the dock. Two of them can hold the same screens, so only this tells which one a report is of. */
+export type ArrangementToken = { readonly ids: string };
 /**
  * How the shown tab is arranged: the width of its first screen in percent of a plain pair, and `dock`, the sheet that the dock draws, null where no dock is
  * needed. Its `places` are those of the sheet's tree, for the time before the dock is there to tell them.

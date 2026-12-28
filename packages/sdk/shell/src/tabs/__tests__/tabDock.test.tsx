@@ -666,20 +666,49 @@ describe('a request for the focus', () => {
   const BEHIND = layout(['a', 'b', 'a', 'c'], row([50, 50], group('p0'), group('p1', 'p2', 'p3')));
   const FIRST_BEHIND = layout(['a', 'b', 'c'], row([50, 50], group('p1', 'p0'), group('p2')));
   /** Closes `p1`, which stands in front in the saved arrangement, puts `at` in front and the focus on what `find` gives, and goes Back. */
-  const backToFront = async (saved: Sheet, at: string, find: () => HTMLElement | null) => {
+  let atEnd: unknown[] = [];
+  beforeEach(() => { atEnd = []; });
+  const backToFront = async (saved: Sheet, at: string, find: () => HTMLElement | null, step = () => go(() => { window.history.back(); })) => {
     await openLayout(saved);
     await click(closeOf('p1'));
     if (at !== '') await select(at);
     const target = find();
     act(() => { if (target) target.focus(); else (document.activeElement as HTMLElement).blur(); });
-    await go(() => { window.history.back(); });
+    const id = at === 'p0' ? '' : at;
+    // What the page shows at the very moment a request ends.
+    const stop = main.sideFocus.subscribe(() => { if (main.sideFocus.get() === null) atEnd.push([...isOff(id), tabOf(id || 'p0').getAttribute('aria-selected')]); });
+    await step();
     await settle();
+    stop();
     await waitFor(() => { expect(main.sides.some(({ id }) => id === 'p1')).toBe(true); });
     return target ?? document.body;
   };
   it.each<[string, Sheet, string]>([['a side screen', BEHIND, 'p3'], ['the first screen', FIRST_BEHIND, '']])('L29: Back to an arrangement that has another tab in front keeps %s with the focus in sight', async (_, saved, at) => {
     const target = await backToFront(saved, at, () => note(at));
     expect([isOff(at), document.activeElement === target, isOff('p1'), main.focusRequest]).toEqual([[false, false], true, [true, true], null]);
+    expect(atEnd).toEqual([[false, false, 'true']]);
+  });
+
+  it('L34: Back, Forward and Back before anything is drawn end the request only with that screen in front', async () => {
+    let before: unknown;
+    const target = await backToFront(BEHIND, 'p3', () => note('p3'), async () => {
+      const now = window.history.state;
+      await go(() => { window.history.back(); });
+      before = window.history.state;
+      await go(() => { window.history.forward(); });
+      await settle();
+      act(() => { note('p3').focus(); });
+      atEnd = [];
+      act(() => {
+        for (const state of [before, now, before]) {
+          window.history.replaceState(state, '');
+          window.dispatchEvent(new PopStateEvent('popstate', { state }));
+        }
+      });
+    });
+    expect([isOff('p3'), document.activeElement === target, main.focusRequest]).toEqual([[false, false], true, null]);
+    expect(atEnd.filter(one => JSON.stringify(one) !== JSON.stringify([false, false, 'true']))).toEqual([]);
+    expect(atEnd).not.toEqual([]);
   });
 
   it.each(['its close button', 'Forward'])('L30: the screen with the focus goes by %s, and the remembered front tab is shown', async way => {
@@ -694,7 +723,7 @@ describe('a request for the focus', () => {
     else await click(closeOf('p3'));
     await settle();
     await waitFor(() => { expect(seen()).toEqual(['p1', 'p2']); });
-    expect(main.focusRequest).toBeNull();
+    expect([main.focusRequest, focused()]).toEqual([null, 'p1']);
   });
 
   it('L31: where Back splits the maximized group, the maximize stays with the screen that has the focus', async () => {
@@ -717,6 +746,7 @@ describe('a request for the focus', () => {
     await backToFront(saved, at, find);
     // The dock can have drawn the tab anew.
     expect([isOff(at === 'p0' ? '' : at), document.activeElement === tabOf(at), isOff('p1')]).toEqual([[false, false], true, [true, true]]);
+    expect(atEnd).toEqual([[false, false, 'true']]);
   });
 
   it.each<[string, () => HTMLElement | null]>([['a link of the shell', () => skip()], ['nothing', () => null]])('L33: with the focus on %s, Back shows the remembered front tab and moves no focus', async (_, find) => {

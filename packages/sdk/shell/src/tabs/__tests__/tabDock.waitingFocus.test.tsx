@@ -9,15 +9,19 @@ let load: (panes?: number) => Promise<void>;
 let narrow: () => void;
 let fail: () => Promise<void>;
 let settleDownload: (ok: boolean) => void;
+/** The dock fails as it is drawn, not its code. */
+let broken = false;
 const reloadApp = vi.fn();
 beforeEach(async () => {
+  broken = false;
   vi.resetModules();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   let answer = (_ok: boolean) => {};
   const held = new Promise<boolean>(resolve => { answer = resolve; });
   vi.doMock('../../frame/TabDock', async () => {
     if (!await held) throw new TypeError('Failed to fetch dynamically imported module: /assets/fixture-chunk.js');
-    return vi.importActual('../../frame/TabDock');
+    const part = await vi.importActual<typeof import('../../frame/TabDock')>('../../frame/TabDock');
+    return broken ? { ...part, TabDock: () => { throw new Error('the dock failed'); } } : part;
   });
   vi.doMock('../../frame/reload', () => ({ reloadApp }));
   shell = await import('./test-support');
@@ -327,4 +331,73 @@ it.each<[string, () => Promise<void>, boolean]>([
   if (fails) { await act(async () => { settleDownload(false); }); await shell.settle(); }
   fireEvent.click(within(review).getByRole('button', { name: /닫기/ }));
   await waitFor(() => { expect(focused()).toBe('옆 화면 메뉴 b'); });
+});
+
+/** The screen `p1` goes with the focus inside while the dock for the others is on its way. */
+const leaves = async (...left: ReturnType<typeof beside>[]) => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'));
+  await show(beside('p1', 'b'), beside('p2', 'c'), beside('p3', 'c'));
+  act(() => { pane('p1').focus(); });
+  await show(...left);
+};
+const TWO = [beside('p2', 'c'), beside('p3', 'c')];
+const main = () => document.activeElement?.matches('#platform-main');
+
+it('L35: the screen with the focus goes, and the first screen has the focus once the dock is drawn, not before', async () => {
+  await leaves(...TWO);
+  expect(document.activeElement === document.body).toBe(true);
+  await load();
+  expect(main()).toBe(true);
+});
+
+it('L36: a focus put elsewhere meanwhile stays there', async () => {
+  await leaves(...TWO);
+  act(() => { link().focus(); });
+  await load();
+  expect(focused()).toBe('본문으로 건너뛰기');
+});
+
+it.each([['a press beside every control leaves it on nothing', true], ['a key does not', false]])('L36: %s', async (_, press) => {
+  await leaves(...TWO);
+  if (press) await userEvent.click(document.body); else fireEvent.keyDown(document.body, { key: 'ArrowDown' });
+  await load();
+  expect([document.activeElement === document.body, main()]).toEqual([press, !press]);
+});
+
+it.each(['its code', 'the dock itself'])('L37: %s fails, and the first screen has the focus', async what => {
+  broken = what === 'the dock itself';
+  await leaves(...TWO);
+  if (broken) await act(async () => { settleDownload(true); }); else await fail();
+  await shell.settle();
+  await waitFor(() => { expect(main()).toBe(true); });
+});
+
+it.each([['one', [TWO[0]!]], ['none', []]])('L38: with %s of the side screens left no dock is needed, and the first screen has the focus at once', async (_, left) => {
+  await leaves(...TWO);
+  await show(...left);
+  expect(main()).toBe(true);
+});
+
+it('L38: at an address without a menu, where no dock is drawn, the title of that page has the focus', async () => {
+  await leaves(...TWO);
+  await act(async () => {
+    const entry = window.history.state;
+    window.history.pushState({ ...entry, apIdx: entry.apIdx + 1 }, '', '/nowhere');
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+  });
+  await shell.settle();
+  expect([shell.main.sides.length, focused()]).toEqual([2, '없는 화면']);
+});
+
+it('L39: another tab shown meanwhile has the focus, and the dock does not take it later', async () => {
+  await leaves(...TWO);
+  await shell.search('news');
+  await waitFor(() => { expect(shell.cards()).toHaveLength(2); });
+  await shell.settle();
+  expect(document.activeElement === document.body).toBe(false);
+  act(() => { link().focus(); });
+  await act(async () => { settleDownload(true); });
+  await shell.settle();
+  expect(focused()).toBe('본문으로 건너뛰기');
 });

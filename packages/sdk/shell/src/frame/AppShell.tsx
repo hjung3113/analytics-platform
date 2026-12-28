@@ -11,7 +11,7 @@ import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { SideScreenCard } from './SideScreenCard';
 import { ScreenPartBody } from './screenPart';
-import { ShellBoundary } from './ShellBoundary';
+import { RegionRetry, ShellBoundary } from './ShellBoundary';
 import { MAIN_PANE, shownCard, SPLIT_AREA, SPLIT_CARD, SPLIT_GRIP, STACKED_CARD, useSideSplit } from './sideSplit';
 import { tabDockModule, usePanes } from './usePanes';
 import { useSideFocus } from './useSideFocus';
@@ -22,7 +22,7 @@ import { SettingsWindowHost } from '../settings/SettingsWindowHost';
 import { MotionPreferenceHost } from './MotionPreference';
 import { ThemePreferenceHost } from './ThemePreference';
 import { UndeclaredProvider } from './undeclared';
-import { MenuTabsProvider } from '../tabs/menuPick';
+import { MenuTabsProvider, type ArrangementToken } from '../tabs/menuPick';
 import { useMenuTabs } from '../tabs/menuTabs';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
 import { BoardRestoreChip } from '../board/BoardRestoreChip';
@@ -51,6 +51,11 @@ const SCOPE_CHIP = <PageScopeChip />;
 
 const NO_SIDES: NonNullable<ReturnType<typeof useMainTabOptional>>['sides'] = [];
 
+/** In place of a dock that fails as it is drawn. What waits for its arrangement goes on. */
+function DockGone({ token, onGone, onRetry }: { token: ArrangementToken; onGone: (token: ArrangementToken) => void; onRetry: () => void }) {
+  useLayoutEffect(() => { onGone(token); }, [token, onGone]);
+  return <RegionRetry onRetry={onRetry} />;
+}
 /**
  * Says that the code of the dock did not load, above the screens that are drawn without it. It comes with the first tab that needs the dock, so the
  * report names that menu, and stays hidden on the others: a boundary that came back would report the one failure again. A new user or server
@@ -236,7 +241,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
   }, [review, surfaceOpen, slotExpanded, toggleExpanded]);
   const mainArea = useRef<HTMLDivElement>(null);
   const expandedStyle = useExpandedDetailArea(mainArea, expanded);
-  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp });
+  const panes = usePanes({ mainTab, arranged: menuTabs.arranged, covered: review !== null, gaveUp: menuTabs.gaveUp, dockable: route !== null });
   useSideFocus({ mainTab, drawn, working });
   const split = panes.kind === 'pair' && !review;
   const docked = panes.kind === 'dock' && !review;
@@ -296,7 +301,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
       <div ref={mainArea} data-board-window-area style={{ '--split-basis': halves.basis, '--stacked-min-height': `${STACKED_PANE_MIN_HEIGHT}px` } as CSSProperties}
         className={cn('group/panes relative min-h-0 min-w-0 flex-1 [contain:paint]', several && SPLIT_AREA, split && halves.stacked && 'flex-col overflow-y-auto')}>
         {/* Before the cards, which stand over it. */}
-        {panes.dock && route && <ShellBoundary><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested}
+        {panes.dock && route && <ShellBoundary fallback={({ retry }) => <DockGone token={panes.token} onGone={panes.onDockFailed} onRetry={retry} />}><panes.dock.Dock key={tab} tab={tab} shownTab={drawnTab} area={mainArea} sheet={panes.dock.sheet} hidden={!!review} working={working} requested={panes.dock.requested} token={panes.token}
           menus={[{ pane: MAIN_PANE, menuId: route.menu.id }, ...sides.map(({ id, screen }) => ({ pane: id, menuId: screen.menuId }))]}
           onPlaces={panes.dock.onPlaces} onCorner={panes.dock.onCorner} onArrange={menuTabs.arrange} onWork={setWorking} onClose={closePane} /></ShellBoundary>}
         <main id="platform-main" ref={bindMain} tabIndex={-1} hidden={mainHidden} inert={mainHidden} aria-label={several && route ? m('mainScreen', { menu: tx(route.menu.label) }) : undefined} data-working={several ? working === MAIN_PANE : undefined}
@@ -320,7 +325,7 @@ function ShellLayout({ children }: { children: ReactNode }) {
         {mainTab && sides.map(({ id, screen }) => {
           const place = several ? panes.placeOf(id) : undefined;
           return <SideScreenCard key={id} id={id} screen={screen} tab={mainTab.tab} hidden={!place?.visible} working={working === id} corner={cornerOf(id)}
-            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} />;
+            className={docked ? panes.cardOf(id) : halves.stacked ? STACKED_CARD : 'min-h-0 flex-1'} onWork={setWorking} onClose={closePane} onFocusLeft={panes.onFocusLeft} />;
         })}
         {panes.loading && !review && <div data-pane-loading className="absolute inset-0 z-10 bg-surface-canvas"><ScreenLoading /></div>}
       </div>

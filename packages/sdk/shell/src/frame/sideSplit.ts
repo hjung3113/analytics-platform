@@ -8,6 +8,8 @@ export const paneElementId = (pane: string) => (pane === MAIN_PANE ? 'platform-m
 /** The first screen `main` if it is shown, else a screen beside it that is: where focus goes that would be lost otherwise. */
 export const shownCard = (main: HTMLElement | null) =>
   [main, ...main?.parentElement?.querySelectorAll<HTMLElement>('[data-side-screen]') ?? []].find(card => card !== null && card.closest('[hidden]') === null);
+/** Nobody has the focus. The one question of #4971, whose shared `isFocusUnclaimed` takes the place of this line. */
+export const isFocusUnclaimed = () => document.activeElement === null || document.activeElement === document.body;
 /**
  * The frame of every screen while a tab shows more than one. `data-working` alone turns on the accent, so a caller adds no colour. The accent's
  * second pixel is a ring outside the border and moves nothing inside. A card is no Tab stop: it gets focus only when a screen opens or closes, and
