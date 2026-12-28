@@ -60,7 +60,8 @@ export type TimelineRows = {
   rows: readonly { id: string; label: string; group?: string }[];
   /**
    * Names the groups of `rows[].group`, whose rows must follow each other. Each group then has a heading row (id `group:<id>`) that folds it.
-   * Omitted, a group is only marked by a line over it.
+   * Omitted, a group is only marked by a line over it. If a row names an unknown group, a group's rows are parted, or a heading id `group:<id>`
+   * that will be created clashes with an original row id, the timeline warns once in development and draws ungrouped.
    */
   groups?: readonly { id: string; label: string }[];
   /** Placement per chunk key; a missing key means that chunk is still loading. */

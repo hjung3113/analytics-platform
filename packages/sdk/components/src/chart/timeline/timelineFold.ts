@@ -16,7 +16,7 @@ export type RowFold = {
   /** Kept by placement, so that a chunk that arrives later leaves the others and their row indexes alone. */ placed: WeakMap<TimelinePlacement, TimelinePlacement>;
 };
 
-/** The groups as they lie in the rows, or `null` when a row names an unknown group or the rows of a group are parted. */
+/** The groups as they lie in the rows, or `null` when a row names an unknown group, the rows of a group are parted, or a heading id `group:<id>` clashes with a row id. */
 export function groupRuns(rows: Rows, groups: NonNullable<TimelineRows['groups']>): GroupRun[] | null {
   const labels = new Map(groups.map(({ id, label }) => [id, label])), met = new Set<string>(), runs: GroupRun[] = [];
   for (const [at, { group: id }] of rows.entries()) {
@@ -25,6 +25,8 @@ export function groupRuns(rows: Rows, groups: NonNullable<TimelineRows['groups']
     const label = labels.get(id); if (label === undefined || met.has(id)) return null;
     met.add(id); runs.push({ id, label, from: at, to: at + 1 });
   }
+  const rowIds = new Set(rows.map(({ id }) => id));
+  if (runs.some(({ id }) => rowIds.has(`group:${id}`))) return null;
   return runs;
 }
 

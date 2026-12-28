@@ -113,9 +113,16 @@ export function rowsOf({ rows, chunks }: TimelineLayout, chunk: TimelineChunk, b
 /** The same from a placement on `rowCount` rows. */
 export function placedRows(placement: TimelinePlacement | undefined, bar: number, rowCount: number): number[] {
   const places: number[] = []; if (!placement) return places;
-  if ('bar' in placement) placement.bar.forEach((other, place) => { if (other === bar) places.push(itemAt(placement.row, place)); });
-  else places.push(itemAt(placement.row, bar));
-  return places.filter(row => row < rowCount).sort((a, b) => a - b);
+  if ('bar' in placement) {
+    const { bar: bars, row } = placement;
+    let low = 0, high = bars.length;
+    while (low < high) { const mid = (low + high) >>> 1; if (itemAt(bars, mid) < bar) low = mid + 1; else high = mid; }
+    for (let i = low; i < bars.length && itemAt(bars, i) === bar; i++) { const on = itemAt(row, i); if (on < rowCount) places.push(on); }
+  } else {
+    const on = itemAt(placement.row, bar);
+    if (on < rowCount) places.push(on);
+  }
+  return places.sort((a, b) => a - b);
 }
 export type BarPlaces = TimelineBar & { rows: number[] };
 /** Where these bars are drawn. A bar that no chunk with rows has is left out; one on no row has no rows. One pass over the ids, however many are asked. */

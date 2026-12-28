@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barsIn, barsInRow, colorAt, layoutTimeline, placesOf } from '../timelineLayout';
+import { barsIn, barsInRow, colorAt, layoutTimeline, placedRows, placesOf } from '../timelineLayout';
 import { TIMELINE_NO_ROW, type TimelineChunk, type TimelineData, type TimelinePlacement, type TimelineRows } from '../../timelineTypes';
 
 type Bar = [id: string, start: number, end: number];
@@ -97,5 +97,16 @@ describe('a time that could not be read', () => {
   });
   it('gives way to a chunk that arrived after all, and stays inside the domain', () => {
     expect(missing([{ from: -50, to: 150 }, { from: 350, to: 900 }], early)).toEqual({ loading: [[150, 350]], failed: [[100, 150], [350, 400]] });
+  });
+});
+
+describe('placedRows', () => {
+  it('finds all valid rows of a bar in sorted order from list form via binary search', () => {
+    const p = list([0, 2], [0, 0], [2, 1], [2, TIMELINE_NO_ROW], [2, 0], [5, 2]);
+    expect(placedRows(p, 0, 3)).toEqual([0, 2]);
+    expect(placedRows(p, 1, 3)).toEqual([]);
+    expect(placedRows(p, 2, 3)).toEqual([0, 1]);
+    expect(placedRows(p, 5, 3)).toEqual([2]);
+    expect(placedRows(p, 6, 3)).toEqual([]);
   });
 });

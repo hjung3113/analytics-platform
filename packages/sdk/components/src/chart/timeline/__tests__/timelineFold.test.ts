@@ -23,6 +23,11 @@ describe('the heading rows', () => {
     expect(groupRuns([row('a', 'pm'), row('b'), row('c', 'pm')], groups)).toBeNull();
     expect(groupRuns([row('a')], groups)).toEqual([]);
   });
+  it('are none when a heading id that will be made clashes with a row id, but allow unused group ids', () => {
+    expect(groupRuns([row('group:pm'), row('pm1', 'pm')], groups)).toBeNull();
+    expect(groupRuns([row('pm1', 'pm'), row('group:pm', 'll')], groups)).toBeNull();
+    expect(groupRuns([row('group:none'), row('pm1', 'pm')], groups)).toEqual([{ id: 'pm', label: 'PM', from: 1, to: 2 }]);
+  });
 });
 
 describe('the bars of a folded group', () => {

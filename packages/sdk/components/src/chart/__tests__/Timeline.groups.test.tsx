@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -236,5 +237,230 @@ describe('low rows', () => {
     expect(names().map(({ name }) => name)).toEqual(['Group 0', 'Group 4', 'Group 8']); expect(screen.getByRole('button', { name: 'Group 4 그룹 펼치기' }).getAttribute('aria-expanded')).toBe('false');
     cleanup(); shown({ view: new TimelineViewStore({ rowHeight: 6 }), rows: { ...grouped, rows: grouped.rows.slice(0, 4) }, collapsedGroups: new Set(['ll']) });
     expect(names().filter(({ heading }) => heading).map(({ name }) => name)).toEqual(['PM']);
+  });
+});
+
+describe('review fixes C1-C9', () => {
+  it('C1: keeps the scrolled top row and part when folding or changing layout before a frame, and across two view.set calls', () => {
+    const view = new TimelineViewStore(), rows = many(60, 10), { rerender } = shown({ view, rows, collapsedGroups: new Set() });
+    // Scroll to row 25.5 (n22 + 0.5) WITHOUT flushing a frame, then fold g2.
+    scroller().scrollTop = 25.5 * 24;
+    rerender(tree({ view, rows, collapsedGroups: new Set(['g2']) })); flush();
+    expect(view.get().topRowId).toBe('group:g2'); expect(scroller().scrollTop).toBe(22 * 24);
+
+    // Same revision layout change where the scrolled row survives (before a frame).
+    rerender(tree({ view, rows, collapsedGroups: new Set() })); flush();
+    scroller().scrollTop = 25.5 * 24;
+    rerender(tree({ view, rows, collapsedGroups: new Set(['g3']) })); flush();
+    expect(view.get().topRowId).toBe('n22'); expect(scroller().scrollTop).toBe(25.5 * 24);
+
+    // Two view.set calls before a frame: time + rowHeight preserves fractional scroll, then fold g4 before a frame.
+    rerender(tree({ view, rows, collapsedGroups: new Set() })); flush();
+    scroller().scrollTop = 25.5 * 24;
+    view.set({ time: [50 * S, 200 * S] });
+    view.set({ rowHeight: 36 });
+    rerender(tree({ view, rows, collapsedGroups: new Set(['g4']) })); flush();
+    expect(view.get().topRowId).toBe('n22'); expect(scroller().scrollTop).toBe(25.5 * 36);
+
+    // Two view.set calls where the first sets topRowId: topPart resets to 0.
+    scroller().scrollTop = 25.5 * 36;
+    view.set({ topRowId: 'n10' });
+    view.set({ rowHeight: 24 });
+    rerender(tree({ view, rows, collapsedGroups: new Set(['g5']) })); flush();
+    expect(view.get().topRowId).toBe('n10'); expect(scroller().scrollTop).toBe(12 * 24);
+  });
+
+  it('C2: keeps hover, gap text and keyboard menu on the drawn frame, and drops stale bar tooltips on a new frame', () => {
+    const onBarMenu = vi.fn();
+    const gapped: TimelineData = { ...data, gaps: [{ from: 320 * S, to: 360 * S, rowIds: ['pm1'] }] };
+    const { rerender } = shown({ data: gapped, rows: grouped, collapsedGroups: new Set(), onBarMenu });
+
+    // Focus LL1's bar b (row 4 -> y = 4 * 24 + 12 = 108).
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 a
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1 b
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });  // PM2 b
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });  // LL1 b
+    expect(status()).toMatch(/^LL1 · /);
+
+    // Hover PM1's bar b (row 1).
+    fireEvent.pointerMove(canvas(), point(55, 1));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
+
+    // Fold PM WITHOUT flushing the new frame yet.
+    rerender(tree({ data: gapped, rows: grouped, collapsedGroups: new Set(['pm']), onBarMenu }));
+
+    // Between frames: pointer over PM1 bar still describes the drawn frame (PM1), not the new layout.
+    fireEvent.pointerMove(canvas(), point(55, 1));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
+
+    // Between frames: keyboard menu for LL1's b uses the drawn frame's y (108), not PM2's 54.
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 108 }));
+
+    // Between frames: pointer over PM1 gap still reads drawn frame's emptyTimes.
+    fireEvent.pointerMove(canvas(), point(340, 1));
+    expect(screen.getByRole('tooltip').textContent).toContain('데이터 없음');
+
+    // Re-open bar tooltip before flush, then flush: the new frame must close the stale bar tooltip.
+    fireEvent.pointerMove(canvas(), point(55, 1));
+    expect(screen.getByRole('tooltip').textContent).toMatch(/^PM1 · /);
+    flush();
+    expect(screen.queryByRole('tooltip')).toBeNull();
+
+    // After flush: keyboard menu uses LL1's new drawn y (row 2 -> 60).
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenLastCalledWith('b', expect.objectContaining({ y: 60 }));
+  });
+
+  it('C3: rejects a heading id clash with an original row id, warns once and draws ungrouped', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const view = new TimelineViewStore();
+    const clashing: TimelineRows = {
+      rows: [{ id: 'group:pm', label: 'Orig' }, { id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }],
+      groups: [{ id: 'pm', label: 'PM' }],
+      placements: new Map([['k', { row: Uint32Array.of(0, 1, 2, 1) }]]),
+    };
+    shown({ view, rows: clashing, collapsedGroups: new Set(['pm']) });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(names().map(({ name }) => name)).toEqual(['Orig', 'PM1', 'PM2']);
+    view.set({ topRowId: 'group:pm' }); flush();
+    expect(scroller().scrollTop).toBe(0);
+  });
+
+  it('C4: without groups does not re-read placements on hover, and with groups memoizes selected rows', () => {
+    const getSpy = vi.fn((key: string) => plain.placements.get(key));
+    const spyMap = new Map(plain.placements);
+    spyMap.get = getSpy;
+    const ungroupedRows: TimelineRows = { ...plain, placements: spyMap };
+    shown({ rows: ungroupedRows, selectedBarId: 'b' });
+    const callsAfterMount = getSpy.mock.calls.length;
+    fireEvent.pointerMove(canvas(), point(55, 1));
+    fireEvent.pointerMove(canvas(), point(15, 0));
+    expect(getSpy.mock.calls.length).toBe(callsAfterMount);
+
+    cleanup();
+    const getGrouped = vi.fn((key: string) => grouped.placements.get(key));
+    const groupedMap = new Map(grouped.placements);
+    groupedMap.get = getGrouped;
+    shown({ rows: { ...grouped, placements: groupedMap }, selectedBarId: 'b' });
+    const callsAfterGroupedMount = getGrouped.mock.calls.length;
+    // Hovering an open row triggers a React re-render for tooltip state, but must not re-scan selected bar's placements.
+    fireEvent.pointerMove(canvas(), point(15, 1));
+    expect(getGrouped.mock.calls.length).toBe(callsAfterGroupedMount);
+  });
+
+  it('C5: drops a fold button and returns focus to the timeline as soon as its own box leaves the visible area', () => {
+    // 24px rows: button box is [0, 24). Scrolling to 24px moves it completely out of [24, 344).
+    shown({ rows: many(60, 10) });
+    const btn0 = screen.getByRole('button', { name: /^Group 0 그룹/ });
+    btn0.focus(); expect(document.activeElement === btn0).toBe(true);
+    scrollTo(23); expect(document.activeElement === btn0).toBe(true);
+    scrollTo(24);
+    expect(screen.queryByRole('button', { name: /^Group 0 그룹/ })).toBeNull();
+    expect(document.activeElement === region()).toBe(true);
+
+    // 5px low rows: button box is [0, 16). Scroll 15 -> 16 stays in the same row bucket but crosses the button edge.
+    cleanup();
+    const lowView = new TimelineViewStore({ rowHeight: 5 });
+    shown({ view: lowView, rows: many(100, 10) });
+    const lowBtn0 = screen.getByRole('button', { name: /^Group 0 그룹/ });
+    lowBtn0.focus();
+    scrollTo(15); expect(document.activeElement === lowBtn0).toBe(true);
+    scrollTo(16);
+    expect(screen.queryByRole('button', { name: /^Group 0 그룹/ })).toBeNull();
+    expect(document.activeElement === region()).toBe(true);
+
+    // 48px tall rows: centered 24px button box is [12, 36). Scrolling to 36px leaves the button out of view.
+    cleanup();
+    const tallView = new TimelineViewStore({ rowHeight: 48 });
+    shown({ view: tallView, rows: many(40, 10) });
+    const tallBtn0 = screen.getByRole('button', { name: /^Group 0 그룹/ });
+    tallBtn0.focus();
+    scrollTo(35); expect(document.activeElement === tallBtn0).toBe(true);
+    scrollTo(36);
+    expect(screen.queryByRole('button', { name: /^Group 0 그룹/ })).toBeNull();
+    expect(document.activeElement === region()).toBe(true);
+  });
+
+  it('C6: low-row heading hover uses the drawn name box, including the pulled-up last heading', () => {
+    const view = new TimelineViewStore({ rowHeight: 5 });
+    const rows = many(12, 1);
+    shown({ view, rows, collapsedGroups: new Set(rows.groups?.map(({ id }) => id)) });
+    // First heading is drawn at [0, 16). Both y=2 and y=8 should show 'Group 0'.
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 2 }); expect(canvas().title).toBe('Group 0');
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 8 }); expect(canvas().title).toBe('Group 0');
+    // 10 rows at 5px = 50px total (g0 open: heading 0 + 8 rows, g1 folded: heading 9).
+    // Group 1 (row 9, logical 45..50) is pulled up to lowest = 50 - 16 = 34..50.
+    cleanup();
+    const rowsPulled = many(10, 8);
+    shown({ view: new TimelineViewStore({ rowHeight: 5 }), rows: rowsPulled, collapsedGroups: new Set(['g1']) });
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 36 }); expect(canvas().title).toBe('Group 1');
+    fireEvent.pointerMove(canvas(), { clientX: 60, clientY: 48 }); expect(canvas().title).toBe('Group 1');
+  });
+
+  it('C7: keeps equal-start table order stable across folding with groups, while preserving ungrouped order', () => {
+    const tiedChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 424 * S, carried: 0,
+      start: Float64Array.of(50 * S, 50 * S), end: Float64Array.of(80 * S, 90 * S), barId: i => (i === 0 ? 'A' : 'B'),
+    };
+    const tiedData: TimelineData = { revision: 't', domain: [0, 424 * S], chunks: [tiedChunk] };
+    const tiedPaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }], colorOf: new Map([['k', Uint8Array.of(0, 0)]]) };
+    // A (bar 0) is on PM2 (row 1), B (bar 1) is on PM1 (row 0).
+    const tiedPlain: TimelineRows = {
+      rows: [{ id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }],
+      placements: new Map([['k', { row: Uint32Array.of(1, 0) }]]),
+    };
+    const tiedGrouped: TimelineRows = { ...tiedPlain, groups: [{ id: 'pm', label: 'PM' }] };
+
+    // With groups: open order === folded order.
+    shown({ data: tiedData, rows: tiedGrouped, paint: tiedPaint });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const openOrder = tableLines();
+    press('PM');
+    expect(tableLines()).toEqual(openOrder);
+
+    // Without groups: order stays row order (PM1's B before PM2's A).
+    cleanup();
+    shown({ data: tiedData, rows: tiedPlain, paint: tiedPaint });
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    expect(tableLines().map(line => line?.split('1970')[0])).toEqual(['PM1', 'PM2']);
+  });
+
+  it('C8: warns once in StrictMode per valid-to-invalid transition, and re-arms after valid input', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const broken = { ...grouped, groups: [{ id: 'pm', label: 'PM' }] };
+    const { rerender } = render(<StrictMode>{tree({ rows: broken })}</StrictMode>);
+    flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    rerender(<StrictMode>{tree({ rows: grouped })}</StrictMode>);
+    flush();
+    expect(warn).toHaveBeenCalledTimes(1);
+
+    rerender(<StrictMode>{tree({ rows: { ...broken } })}</StrictMode>);
+    flush();
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it('C9: no-op arrow key on a folded heading preserves the remembered original row when unfolded', () => {
+    const singleChunk: TimelineChunk = {
+      key: 'k', from: 0, to: 424 * S, carried: 0,
+      start: Float64Array.of(50 * S), end: Float64Array.of(90 * S), barId: () => 'only',
+    };
+    const singleData: TimelineData = { revision: 's', domain: [0, 424 * S], chunks: [singleChunk] };
+    const singlePaint: TimelinePaint = { palette: [{ colorToken: 'chart-remainder', label: 'Rest' }], colorOf: new Map([['k', Uint8Array.of(0)]]) };
+    const singleRows: TimelineRows = {
+      rows: [{ id: 'pm1', label: 'PM1', group: 'pm' }, { id: 'pm2', label: 'PM2', group: 'pm' }],
+      groups: [{ id: 'pm', label: 'PM' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 1) }]]),
+    };
+    shown({ data: singleData, rows: singleRows, paint: singlePaint });
+    fireEvent.keyDown(region(), { key: 'ArrowRight' }); // PM1
+    fireEvent.keyDown(region(), { key: 'ArrowDown' });  // PM2
+    expect(status()).toMatch(/^PM2 · /);
+    press('PM');
+    fireEvent.keyDown(region(), { key: 'ArrowLeft' }); // no-op on folded heading
+    press('PM');
+    expect(status()).toMatch(/^PM2 · /);
   });
 });

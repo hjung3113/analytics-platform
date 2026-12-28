@@ -119,7 +119,13 @@ export function Timeline(props: TimelineProps) {
   }
   const runs = useMemo(() => rows.groups && groupRuns(rows.rows, rows.groups), [rows.rows, rows.groups]);
   const parted = runs === null;
-  useEffect(() => { if (parted && process.env.NODE_ENV !== 'production') console.warn('Timeline: `rows` are drawn without group headings, as a row names a group that is not in `groups` or the rows of a group do not follow each other'); }, [parted]);
+  const warnedParted = useRef(false);
+  useEffect(() => {
+    if (!parted) { warnedParted.current = false; return; }
+    if (warnedParted.current) return;
+    warnedParted.current = true;
+    if (process.env.NODE_ENV !== 'production') console.warn('Timeline: `rows` are drawn without group headings, as a row names a group that is not in `groups`, the rows of a group do not follow each other, or a heading id clashes with a row id');
+  }, [parted]);
   const fold = useMemo(() => runs?.length ? foldRows(rows.rows, runs, collapsed) : null, [rows.rows, runs, collapsed]);
   /** The rows of the picture. Texts name the rows as given: `rows`. */
   const pictured = useMemo((): TimelineRows => fold ? { rows: fold.rows, placements: foldPlacements(fold, rows.placements) } : rows, [fold, rows]);
@@ -159,6 +165,10 @@ export function Timeline(props: TimelineProps) {
     return more ? `${line}\n${more}` : line;
   }
   const chosen = useMemo(() => selectedId === null ? undefined : placesOf(layout, selectedId), [layout, selectedId]);
+  const chosenRows = useMemo(
+    () => !chosen ? undefined : !fold ? chosen.rows : placedRows(rows.placements.get(chosen.chunk.key), chosen.bar, rows.rows.length),
+    [chosen, fold, rows.placements, rows.rows.length],
+  );
   const state: TimelineState = {
     data, layout, paint, nameOf, selectedId, range: brush.range, overlays, height: props.height, leastSpan: props.leastSpan,
     headings: fold?.headings ?? noHeadings, headingTexts: heading => ({ count: countOf(heading), toggle: groupToggleName(heading.label, heading.folded, lang) }), onFold: toggleGroup,
@@ -227,9 +237,15 @@ export function Timeline(props: TimelineProps) {
 
   // The bars and the times without them, by start: what the picture shows is all in here.
   const lines = useMemo(() => {
-    const found: (TimelineBar | EmptyTime)[] = table ? barsIn(layout, -Infinity, Infinity) : [];
-    return table && empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
-  }, [table, layout, empty]);
+    if (!table) return [];
+    const bars = barsIn(layout, -Infinity, Infinity);
+    if (fold) {
+      const chunkOrder = new Map(layout.chunks.map(({ chunk }, i) => [chunk, i]));
+      bars.sort((a, b) => itemAt(a.chunk.start, a.bar) - itemAt(b.chunk.start, b.bar) || (chunkOrder.get(a.chunk) ?? 0) - (chunkOrder.get(b.chunk) ?? 0) || a.bar - b.bar);
+    }
+    const found: (TimelineBar | EmptyTime)[] = bars;
+    return empty.length ? [...found, ...empty].sort((a, b) => startOf(a) - startOf(b)) : found;
+  }, [table, layout, empty, fold]);
   const columns = [{ label: m('timelineRow') }, { label: m('chartStart'), nowrap: true }, { label: m('chartEnd'), nowrap: true }, { label: m('timelineCategory') }, { label: m('intervalColLength'), numeric: true, nowrap: true }];
   const tableRows = (from: number, to: number) => lines.slice(from, to).map((line, place) => {
     if ('kind' in line) return { key: `${line.kind} ${from + place}`, cells: [line.rowIds?.map(id => rows.rows.find(row => row.id === id)?.label ?? id).join(', ') ?? m('timelineEveryRow'), timeText(line.from), timeText(line.to), emptyNames[line.kind], formatDurationMs(line.to - line.from, lang)] };
@@ -238,7 +254,7 @@ export function Timeline(props: TimelineProps) {
     const about = [paint.palette[colorAt(paint, chunk, bar)]?.label, describeBar?.(id)].filter(Boolean).join(' · ');
     return { key: id, selected: id === selectedId, cells: [givenRows(line).map(row => rows.rows[row]?.label).join(', '), timeText(start), timeText(end), about || '—', formatDurationMs(end - start, lang)] };
   });
-  const chosenText = chosen && describe(chosen, givenRows(chosen)), { range } = brush;
+  const chosenText = chosen && chosenRows && describe(chosen, chosenRows), { range } = brush;
 
   return <section ref={root} role="region" aria-label={props.ariaLabel} aria-describedby={`${helpId} ${summaryId}`} tabIndex={0} onKeyDown={onKeyDown} onKeyUp={event => { engine.current?.letGo(event.code); }} onBlur={() => { engine.current?.letGo(); }} onContextMenu={onContextMenu}
     className="relative min-w-0 rounded-lg border border-border-subtle bg-surface-card text-xs text-text-primary elevation-panel">
