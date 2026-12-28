@@ -372,7 +372,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         )}
 
         {query?.isFetchNextPageError && (
-          <LoadFailure>
+          <LoadFailure listMovesFocus>
             <Button
               ref={this.retryNextPage}
               type="button"
@@ -450,7 +450,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     } else if (query?.isError) {
       // D5: failure line only — retry is fetchNextPage for a next-page error, else refetch
       body = query.isFetchNextPageError ? (
-        <LoadFailure>
+        <LoadFailure listMovesFocus>
           <Button
             ref={this.retryNextPage}
             type="button"
@@ -531,9 +531,18 @@ function EntryListBody({
   );
 }
 
-function LoadFailure({ children }: { children: React.ReactNode }): React.ReactElement {
+const LEFT_TO_THE_LIST = () => null;
+
+/** `listMovesFocus`: `EntryList` itself moves focus on from the next-page retry, so the notice must not move it first. */
+function LoadFailure({
+  listMovesFocus = false,
+  children,
+}: {
+  listMovesFocus?: boolean;
+  children: React.ReactNode;
+}): React.ReactElement {
   const ref = React.useRef<HTMLDivElement>(null);
-  useFocusHandOver(ref);
+  useFocusHandOver(ref, listMovesFocus ? LEFT_TO_THE_LIST : undefined);
   return (
     <div ref={ref} role="alert" className="flex items-center justify-center gap-2 py-2 text-sm text-text-muted">
       <span>대화를 불러오지 못했습니다.</span>
