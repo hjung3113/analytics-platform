@@ -544,21 +544,19 @@ export function createTimelineRenderer(elements: TimelineElements, first: Timeli
     pointOf(place: BarPlace) {
       const frame = drawn; if (!frame) return null;
       const id = place.chunk.barId(place.bar);
-      let on: BarPlace;
-      if (place === focus && frame.focus && frame.focus.chunk.barId(frame.focus.bar) === id) on = frame.focus;
-      else if (frame.layout === state.layout) on = place;
+      let places: readonly BarPlace[];
+      if (place === focus && frame.focus && frame.focus.chunk.barId(frame.focus.bar) === id) places = [frame.focus];
+      else if (frame.layout === state.layout) places = [place];
       else {
-        const same = placesOf(frame.layout, id);
-        if (!same?.rows.length) return null;
-        const asked = state.layout.rows[place.row], askedId = asked?.id;
-        const row = same.rows.find(r => frame.layout.rows[r]?.id === askedId)
-          ?? (asked?.heading ? same.rows.find(r => asked.heading?.rows.some(item => item.id === frame.layout.rows[r]?.id)) : undefined)
-          ?? (askedId !== undefined ? same.rows.find(r => frame.layout.rows[r]?.heading?.rows.some(item => item.id === askedId)) : undefined)
-          ?? itemAt(same.rows, 0);
-        on = { chunk: same.chunk, bar: same.bar, row };
+        const same = placesOf(frame.layout, id), asked = state.layout.rows[place.row], askedId = asked?.id;
+        const rank = (r: number) => frame.layout.rows[r]?.id === askedId ? 0 : asked?.heading?.rows.some(item => item.id === frame.layout.rows[r]?.id) ? 1 : askedId !== undefined && frame.layout.rows[r]?.heading?.rows.some(item => item.id === askedId) ? 2 : 3;
+        places = same ? [...same.rows].sort((a, b) => rank(a) - rank(b)).map(row => ({ chunk: same.chunk, bar: same.bar, row })) : [];
       }
-      const box = canvas.getBoundingClientRect(), bar = barBox(frame.layout, frame.strip, on);
-      return bar ? { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) } : null;
+      for (const on of places) {
+        const bar = barBox(frame.layout, frame.strip, on);
+        if (bar) { const box = canvas.getBoundingClientRect(); return { x: box.left + NAME_GUTTER + Math.max(0, bar.x) + 4, y: box.top + Math.max(0, bar.y + bar.height / 2) }; }
+      }
+      return null;
     },
     nameAt(clientY: number) {
       if (!drawn) return null;

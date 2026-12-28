@@ -730,4 +730,40 @@ describe('review fixes C12, C13, C14', () => {
     fireEvent.pointerMove(canvas(), { clientX: 196, clientY: 12, pointerId: 1, button: 0 });
     expect(screen.getByRole('tooltip').textContent).toMatch(/^Row 0 · /);
   });
+
+  it('C15: opens the keyboard menu at an in-frame copy when the asked row is off-screen, and skips when no copy is in the frame', () => {
+    const onBarMenu = vi.fn();
+    const initial: TimelineRows = {
+      rows: [{ id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }, { id: 'r3', label: 'R3' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 3) }]]),
+    };
+    const reordered: TimelineRows = {
+      rows: [{ id: 'r3', label: 'R3' }, { id: 'r0', label: 'R0' }, { id: 'r1', label: 'R1' }, { id: 'r2', label: 'R2' }],
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 1) }]]),
+    };
+    // Plot height 48 px (76 - 28 header): rows r0 (0..24) and r1 (24..48) are in the drawn frame; r2 and r3 are off-screen.
+    const { rerender, unmount } = shown({ rows: initial, selectedBarId: 'a', height: 76, onBarMenu });
+
+    // Reorder without flushing the next frame: asked row r3 is off-screen in the drawn frame, so fall back to r0's visible copy.
+    rerender(tree({ rows: reordered, selectedBarId: 'a', height: 76, onBarMenu }));
+    fireEvent.contextMenu(region());
+    expect(onBarMenu).toHaveBeenCalledTimes(1);
+    expect(onBarMenu).toHaveBeenLastCalledWith('a', { x: 190, y: 12 });
+    unmount();
+
+    // When no copy of the bar is in the drawn frame (both copies on r2 and r3, off-screen), the menu callback is not called.
+    const onHiddenMenu = vi.fn();
+    const offscreen: TimelineRows = {
+      rows: initial.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(2, 3) }]]),
+    };
+    const offscreenReordered: TimelineRows = {
+      rows: reordered.rows,
+      placements: new Map([['k', { bar: Uint32Array.of(0, 0), row: Uint32Array.of(0, 3) }]]),
+    };
+    const hiddenView = shown({ rows: offscreen, selectedBarId: 'a', height: 76, onBarMenu: onHiddenMenu });
+    hiddenView.rerender(tree({ rows: offscreenReordered, selectedBarId: 'a', height: 76, onBarMenu: onHiddenMenu }));
+    fireEvent.contextMenu(region());
+    expect(onHiddenMenu).not.toHaveBeenCalled();
+  });
 });
