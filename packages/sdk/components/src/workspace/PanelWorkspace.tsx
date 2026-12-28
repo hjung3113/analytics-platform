@@ -580,8 +580,7 @@ function WorkspaceBody({ persistKey, panels, primaryId, awayPanels, panelSplits,
       ? reconcileWorkspaceDeclaration(current, { followsDefault: followDefault, stepChanged: step !== seenPanels.step, seen: before.layout, rowMinimum: before.rowMinimum, rowPlacement: seenPanels.rowPlacement }, ctx) : { ...current, stores: false };
     const deletedChange = !sameRecord(storedState, afterDeletes);
     const memoryDeleteWrite = deletedChange && (edit !== null || opening.opened.hasStoredState);
-    // What «기본 배치» owes with steps names no panel, so it cleans the stored record already.
-    const storedDeleteWrite = !memoryDeleteWrite && !(edit !== null && afterDeletes.declared !== undefined) && deleteIds.length > 0 && writable
+    const storedDeleteWrite = !memoryDeleteWrite && deleteIds.length > 0 && writable
       && storedWorkspaceDeletesPanels(read().input, deleteIds, ctx);
     const shouldWrite = memoryDeleteWrite || storedDeleteWrite
       || (edit !== null && reconciled.stores);

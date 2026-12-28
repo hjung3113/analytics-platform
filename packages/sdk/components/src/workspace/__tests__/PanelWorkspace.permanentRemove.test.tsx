@@ -302,6 +302,19 @@ describe('#3466 permanent panel removal clears kept dock places', () => {
     expect(preference()).toEqual({ version: 2, preset: 'base', layout: { mode: 'fit' } });
   });
 
+  it('cleans a storage that takes the place of the one «기본 배치» was written to (#4748)', async () => {
+    const all = [basePanel('trend', '추세'), basePanel('chart', '차트'), basePanel('distribution', '분포')], other = memoryStorage();
+    seedWorkspacePreference({ panelIds: ['trend', 'chart', 'distribution'], primaryId: 'trend', presets: splitPreset, initialPreset: 'base' }, { mode: 'fit', commands: [{ type: 'hide', panelId: 'distribution' }] }, { key: KEY, storage: other });
+    const tree = (dropped: boolean) => <I18nProvider><PanelWorkspace {...workspaceProps('perm-swap')} persistence={{ key: KEY, storage }} panels={dropped ? all.slice(0, 2) : all} awayPanels={['later']} removedPanels={dropped ? { ids: ['distribution'], seq: 1 } : null} /></I18nProvider>;
+    const view = render(tree(false)); await ready();
+    fireEvent.keyDown(screen.getAllByRole('separator')[0]!, { key: 'ArrowRight' }); fireEvent.click(screen.getByRole('button', { name: '기본 배치' }));
+    expect(preference()?.layout).toEqual({ mode: 'fit' });
+    storage = other; expect(preference()?.panels?.distribution).toBeDefined();
+    view.rerender(tree(false)); view.rerender(tree(true)); await waitFor(() => { expect(screen.queryByRole('tab', { name: '분포' })).toBeNull(); });
+    assertNoKeptPlace(preference(), 'distribution'); view.unmount();
+    render(tree(false)); expect(await screen.findByRole('tab', { name: '분포' })).toBeInTheDocument();
+  });
+
   it('clears collapsed peek when removedPanels deletes the peeking id', async () => {
     function PeekHarness() {
       const [ids, setIds] = useState(['trend', 'chart', 'distribution']);
