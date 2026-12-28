@@ -39,13 +39,13 @@ export type MenuTabs = {
 const MenuTabsContext = createContext<MenuTabs | null>(null);
 export const MenuTabsProvider = MenuTabsContext.Provider;
 
-/** Opens a picked menu in the shown tab, as in a host without live tabs. */
+/** Opens a picked menu in the shown tab, as in a host without live tabs. `onAgreed` runs as it is about to, also when a question about unsaved input came first; not when that is the shown address. */
 export function usePickInPlace() {
   const readPlatform = useReadHostPlatform();
-  return useCallback(({ href, via }: MenuPick): PickOutcome => {
+  return useCallback(({ href, via }: MenuPick, onAgreed?: () => void): PickOutcome => {
     const { pathname, navigate } = readPlatform();
     const arrives = href.split('?')[0] !== pathname;
-    if (!navigate(href, arrives ? { focus: 'page', via } : { via })) return 'refused';
+    if (!navigate(href, { ...(arrives && { focus: 'page' as const }), ...(onAgreed && { run: () => { onAgreed(); return true; } }), via })) return 'refused';
     return arrives ? 'arrives' : 'stays';
   }, [readPlatform]);
 }

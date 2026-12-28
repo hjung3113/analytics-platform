@@ -1,9 +1,13 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useContext, type ContextType } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { PaneScreen } from '@ap/kernel/host';
+import { useHostPlatform, type PaneScreen } from '@ap/kernel/host';
+import { testSavedView } from '@ap/kernel/testing';
 import type { Board, LayoutNode, Sheet } from '../../board/boardModel';
-import { cards, click, eachTabsApp, go, host, main, search, session, settle, start, title } from './test-support';
+import { OpenApprovalReview } from '../../saved-view/approvalReview';
+import { REVIEW_PARTS } from '../../saved-view/reviewParts';
+import { beside, cards, click, eachTabsApp, go, host, inPage, main, mount, search, session, settle, start, title } from './test-support';
 
 /** A tab of three screens and more on the assembled shell (#4523): each screen stays the element it is while the dock moves its place. */
 eachTabsApp();
@@ -550,4 +554,300 @@ it('has each screen where it was left as the tab is shown again, one behind anot
   expect(scroller('p2').scrollTop).toBe(0);
   await select('p2');
   await waitFor(() => { expect(scroller('p2').scrollTop).toBe(90); });
+});
+
+/** Each request for the focus in each state a pane can be in, and what a maximize does with it (the table of #4523). */
+describe('a request for the focus', () => {
+  const button = (id: string) => pane(id).querySelector<HTMLElement>('[data-pane-maximize]')!;
+  /** Names, as a failed comparison of the elements prints the whole page. */
+  const focused = () => { const at = document.activeElement as HTMLElement | null; return ['', ...main.sides.map(({ id }) => id)].find(id => pane(id).contains(at)) ?? at?.dataset.tabPanelId ?? at?.textContent?.slice(0, 20); };
+  const maximized = () => seen().map(id => button(id)?.getAttribute('aria-label') === '원래 크기로');
+  const skip = () => screen.getByRole('link', { name: '본문으로 건너뛰기' });
+  const newest = () => main.sides.at(-1)!.id;
+  const narrow = async (px: number) => { width = px; act(() => { for (const { target } of [...observers]) notifyResize(target, width, 700); }); await settle(); };
+  /** Four groups, that of the first screen the largest: a fifth screen joins it behind the first one. */
+  const FOUR = layout(['a', 'b', 'b', 'b'], row([70, 30], group('p0'), column([33, 33, 34], group('p1'), group('p2'), group('p3'))));
+  const APART = layout(['a', 'b', 'b'], row([40, 60], group('p0'), column([50, 50], group('p1'), group('p2'))));
+  const PAIRED = layout(['a', 'b', 'c'], row([50, 50], group('p0', 'p1'), group('p2')));
+
+  it('A2: an opening gets a group of its own and the focus', async () => {
+    await openLayout(APART);
+    await beside('c');
+    expect([seen(), focused()]).toEqual([['', 'p1', 'p2', newest()], newest()]);
+  });
+
+  it('A3: an opening that joins a group behind another screen comes to its front, with the focus', async () => {
+    await openLayout(FOUR);
+    await beside('c');
+    expect(groupsNow()[0]).toEqual(['p0', newest()]);
+    expect([seen(), focused()]).toEqual([['p1', 'p2', 'p3', newest()], newest()]);
+  });
+
+  it('A4: an opening in another group ends the maximize', async () => {
+    await openLayout(APART);
+    await click(button(''));
+    expect(seen()).toEqual(['']);
+    await beside('c');
+    expect([seen(), focused()]).toEqual([['', 'p1', 'p2', newest()], newest()]);
+  });
+
+  it('A5: an opening in the enlarged group keeps the maximize', async () => {
+    await openLayout(FOUR);
+    await click(button(''));
+    await beside('c');
+    expect([seen(), focused(), maximized()]).toEqual([[newest()], newest(), [true]]);
+  });
+
+  it('A6: an opening in a narrow window is the one shown', async () => {
+    width = 500;
+    await openLayout(APART);
+    await beside('c');
+    expect([seen(), focused()]).toEqual([[newest()], newest()]);
+  });
+
+  it.each<[string, number, Sheet, string, string | null, string[]]>([
+    ['shown', 1200, layout(['a', 'c', 'b'], APART.tree), 'c', null, ['', 'p2']],
+    ['behind in its group', 1200, layout(['a', 'c', 'b'], row([50, 50], group('p0', 'p1'), group('p2'))), 'c', null, ['p2']],
+    ['behind in the enlarged group', 1200, layout(['a', 'c', 'b'], row([50, 50], group('p0', 'p1'), group('p2'))), 'c', '', []],
+    ['under the enlarged group', 1200, layout(['a', 'c', 'b'], row([50, 50], group('p0'), group('p2', 'p1'))), 'c', '', ['']],
+    ['behind in a narrow window', 500, layout(['a', 'c', 'b'], row([50, 50], group('p0'), group('p1', 'p2'))), 'c', null, []],
+  ])('A9: the same menu opened again, with its screen %s, is shown and has the focus', async (_, px, saved, menu, enlarge, others) => {
+    width = px;
+    await openLayout(saved);
+    if (enlarge !== null) await click(button(enlarge));
+    act(() => { note('').focus(); });
+    // Another range of the same menu, in the card it has.
+    await beside(menu, { from: '2026-09-25T06:00:00', to: '2026-09-25T12:00:00' });
+    expect([seen().sort(), focused()]).toEqual([[...others, 'p1'].sort(), 'p1']);
+  });
+
+  it('A10: a menu picked in a narrow window is the one shown', async () => {
+    width = 500;
+    await openLayout(THREE);
+    await search('c');
+    await waitFor(() => { expect([seen(), focused()]).toEqual([['p2'], 'p2']); });
+  });
+
+  it.each<[string, Sheet, string[]]>([
+    ['A16: with another screen in its group', PAIRED, ['', 'p1']],
+    ['A17: alone in its group', layout(['a', 'b', 'c'], row([30, 30, 40], group('p0'), group('p1'), group('p2'))), ['p1']],
+  ])('%s, the maximized screen gives its place to the earlier opening on Back, and the maximize stays', async (_, saved) => {
+    await openLayout(saved);
+    await again();
+    if (saved === PAIRED) await select('again');
+    await click(button('again'));
+    act(() => { note('again').focus(); });
+    expect(seen()).toEqual(['again']);
+    await back();
+    expect([seen(), focused(), maximized()]).toEqual([['p1'], 'p1', [true]]);
+  });
+
+  it('A18: Back with the focus on a link of the shell leaves the focus and the maximize', async () => {
+    await openLayout(PAIRED);
+    await again();
+    await click(button('p2'));
+    act(() => { skip().focus(); });
+    await back();
+    expect([seen(), focused()]).toEqual([['p2'], '본문으로 건너뛰기']);
+  });
+
+  it('N1: a closed screen that Back brings takes neither the focus nor the maximize', async () => {
+    await openLayout(FOUR);
+    await act(async () => { main.closeSide('p3'); });
+    await settle();
+    await click(button(''));
+    act(() => { skip().focus(); });
+    await go(() => { window.history.back(); });
+    await settle();
+    expect([main.sides.length, seen(), focused(), maximized()]).toEqual([3, [''], '본문으로 건너뛰기', [true]]);
+  });
+
+  it('N3: a link in a side screen to another menu keeps the focus in that card, and the maximize', async () => {
+    const Link = () => { const { navigate } = useHostPlatform(); return <button type="button" onClick={() => { navigate('/mars/c?v=1'); }}>go to c</button>; };
+    inPage.draw = name => name === 'b' && <Link />;
+    await openLayout(APART);
+    await click(button('p1'));
+    const link = within(pane('p1')).getByRole('button', { name: 'go to c' });
+    act(() => { link.focus(); });
+    await click(link);
+    await waitFor(() => { expect(pane('p1').querySelector('[data-platform-page-title]')?.textContent).toBe('메뉴 c'); });
+    expect([seen(), focused(), maximized()]).toEqual([['p1'], 'p1', [true]]);
+  });
+
+  it.each<[string, number, Sheet, string | null, string]>([
+    ['behind in its group', 1200, PAIRED, null, 'p1'],
+    ['under the enlarged group', 1200, PAIRED, 'p2', 'p2'],
+    ['behind in the enlarged group', 1200, PAIRED, 'p1', 'p1'],
+    ['behind in a narrow window', 500, THREE, null, 'p1'],
+  ])('N4: the menu of the first screen, %s, brings that screen', async (_, px, saved, enlarge, on) => {
+    width = px;
+    await openLayout(saved);
+    await select(on);
+    if (enlarge !== null) await click(button(enlarge));
+    expect(isOff('')).toEqual([true, true]);
+    await search('a');
+    await waitFor(() => { expect([isOff(''), focused()]).toEqual([[false, false], '']); });
+    if (enlarge === 'p1') expect(maximized()).toEqual([true]);
+  });
+
+  it('N4: also from another tab, where it stood behind', async () => {
+    await openLayout(layout(['c', 'b', 'a'], PAIRED.tree));
+    await select('p1');
+    await click(cards()[0]);
+    await waitFor(() => { expect(document.querySelector('[data-pane-dock]')).toBeNull(); });
+    await search('c');
+    await ready(3);
+    await waitFor(() => { expect([title(), isOff(''), focused()]).toEqual(['메뉴 c', [false, false], '']); });
+  });
+
+  it('N4: also where that menu has moved on from its start, with unsaved input that stays', async () => {
+    await openLayout(PAIRED);
+    type('', 'draft');
+    // The start of the menu is another address than the one shown.
+    await act(async () => { host.setPage({ part: 'x' }); });
+    await settle();
+    await select('p1');
+    expect(isOff('')).toEqual([true, true]);
+    await search('a');
+    await waitFor(() => { expect([isOff(''), focused(), note('').value]).toEqual([[false, false], '', 'draft']); });
+  });
+
+  it('B18: a reload gives no focus and no maximize', async () => {
+    await openLayout(APART);
+    cleanup();
+    mount();
+    await ready(3);
+    await settle();
+    expect([seen(), document.activeElement === document.body]).toEqual([['', 'p1', 'p2'], true]);
+  });
+
+  it('X1: Escape in the screen in front ends the maximize also when another one of its group was maximized', async () => {
+    await openLayout(PAIRED);
+    await click(button(''));
+    await select('p1');
+    expect([seen(), maximized()]).toEqual([['p1'], [true]]);
+    act(() => { note('p1').focus(); });
+    await act(async () => { fireEvent.keyDown(note('p1'), { key: 'Escape' }); });
+    await settle();
+    expect([seen(), document.activeElement === button('p1')]).toEqual([['p1', 'p2'], true]);
+  });
+
+  it('X3: the maximize stays on the group when one of its screens closes, the maximized one too', async () => {
+    await openLayout(layout(['a', 'b', 'c', 'c'], row([50, 50], group('p0', 'p1'), column([50, 50], group('p2'), group('p3')))));
+    await select('p1');
+    await click(button('p1'));
+    act(() => { closeOf('p1').focus(); });
+    await click(closeOf('p1'));
+    expect([seen(), maximized(), focused()]).toEqual([[''], [true], '']);
+  });
+
+  it('X4: the maximize ends as one group is left, and the focus stays where it is', async () => {
+    await openLayout(APART);
+    await click(button(''));
+    act(() => { note('').focus(); });
+    await arrange(row([50, 50], group('p0', 'p1'), group('p2')));
+    await act(async () => { main.closeSide('p2'); });
+    await settle();
+    expect([groupsNow().length, document.activeElement === note('')]).toEqual([1, true]);
+  });
+
+  it('X5: another tab of the enlarged group keeps the maximize', async () => {
+    await openLayout(PAIRED);
+    await click(button(''));
+    await select('p1');
+    await select('p0');
+    expect([seen(), maximized()]).toEqual([[''], [true]]);
+  });
+
+  it('N2: Back to another menu in the place of the maximized screen keeps the maximize', async () => {
+    await openLayout(layout(['a', 'b'], column([50, 50], group('p0'), group('p1'))));
+    await beside('c');
+    const opened = newest();
+    expect(main.sides).toHaveLength(1);
+    await click(button(opened));
+    act(() => { skip().focus(); });
+    await go(() => { window.history.back(); });
+    await settle();
+    expect([seen(), focused(), maximized()]).toEqual([['p1'], '본문으로 건너뛰기', [true]]);
+  });
+
+  it('B19: a screen opened in the place of one with unsaved input has the focus once the question is answered', async () => {
+    await openLayout(layout(['a', 'b'], column([50, 50], group('p0'), group('p1'))));
+    type('p1', 'draft');
+    act(() => { note('').focus(); });
+    await beside('c');
+    expect(main.sides.map(({ id }) => id)).toEqual(['p1']);
+    await click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '변경 버리고 이동' }));
+    await waitFor(() => { expect([seen(), focused()]).toEqual([['', newest()], newest()]); });
+    expect(newest()).not.toBe('p1');
+  });
+
+  it('X6: a narrow window ends the maximize, and the focus stays where it is', async () => {
+    await openLayout(THREE);
+    await click(button('p1'));
+    act(() => { note('p1').focus(); });
+    await narrow(500);
+    expect([seen(), document.activeElement === note('p1')]).toEqual([['p1'], true]);
+    await narrow(1200);
+    expect([seen(), document.activeElement === note('p1')]).toEqual([['', 'p1', 'p2'], true]);
+  });
+
+  describe('and an approval review over the screens', () => {
+    let openReview: ContextType<typeof OpenApprovalReview>;
+    const Reviewer = () => { openReview = useContext(OpenApprovalReview); return null; };
+    const review = async (saved: Sheet, before: () => Promise<void> = async () => {}) => {
+      inPage.draw = name => name === 'a' && <Reviewer />;
+      await openLayout(saved);
+      await before();
+      const view = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
+      act(() => {
+        openReview!({
+          proposal: { view, reason: '열 수 없는 뷰' }, requester: 'u9', origin: { visit: host.visit, entry: host.appliedUrl },
+          parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+        });
+      });
+      act(() => { closeButton().focus(); });
+    };
+    const closeButton = () => within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ });
+    const framed = async () => { await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); }); await settle(); };
+    /** A click without a press, as when the review closes by itself. */
+    const closes = async (meanwhile: () => void = () => {}) => {
+      fireEvent.click(closeButton());
+      meanwhile();
+      await framed();
+    };
+
+    it.each<[string, number]>([['wide', 1200], ['narrow', 500]])('A10, B6: a menu picked under it has the focus once it closes (%s)', async (_, px) => {
+      width = px;
+      await review(APART);
+      await search('b');
+      await closes();
+      expect([isOff('p1'), focused()]).toEqual([[false, false], 'p1']);
+    });
+
+    it('B7: without a request the first screen has it', async () => {
+      await review(APART);
+      await closes();
+      expect(focused()).toBe('');
+    });
+
+    it('B8: a focus that the person moved meanwhile stays', async () => {
+      await review(APART);
+      await closes(() => { act(() => { skip().focus(); }); });
+      expect(focused()).toBe('본문으로 건너뛰기');
+    });
+
+    it.each<[string, number, Sheet, () => Promise<void>, string]>([
+      ['narrow', 500, APART, async () => {}, ''],
+      ['narrow, with a side screen in front', 500, APART, async () => { await select('p2'); }, 'p2'],
+      ['in the enlarged group', 1200, PAIRED, async () => { await select('p1'); await click(button('p1')); }, 'p1'],
+    ])('B9: a press on its button after a pick ends the request, and the focus is in the screen that is shown (%s)', async (_, px, saved, before, front) => {
+      width = px;
+      await review(saved, before);
+      await search('b');
+      await userEvent.click(closeButton());
+      await framed();
+      expect([seen(), focused()]).toEqual([[front], front]);
+    });
+  });
 });

@@ -5,6 +5,7 @@ import { pathFor, UNDO_WINDOW_MS, useI18n } from '@ap/kernel';
 import { paneHref, useHostPlatformSelector, useMainTab } from '@ap/kernel/host';
 import { hasAddress } from '../board/boardMenus';
 import { moveSheet, newSheet, type Sheet } from '../board/boardModel';
+import { MAIN_PANE } from '../frame/sideSplit';
 import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
@@ -27,7 +28,7 @@ type Props = {
   /** The menu screens shown last. */
   last: RefObject<ShownTab | null>;
   attach: (handle: LiveTabsHandle | null) => void;
-  inPlace: (pick: MenuPick) => PickOutcome;
+  inPlace: (pick: MenuPick, onAgreed?: () => void) => PickOutcome;
   hidden: boolean;
   /** The two screens stand over each other and scroll together. */
   stacked: boolean;
@@ -35,7 +36,7 @@ type Props = {
   inFront: readonly string[];
   railHost: HTMLElement | null;
   onArranged: (arranged: Arranged) => void;
-  /** Brings the person to the side screen with this pane id. */
+  /** Brings the person to the screen with this pane id. */
   onSide: (pane: string) => void;
 };
 
@@ -127,7 +128,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   /** Carries out what `planMove` answers. `picked` is the menu for a write that leads to one; `onDone` runs once the write is accepted. */
   const act = (action: TabAction, { picked, callerGone = false, onDone }: { picked?: MenuPick; callerGone?: boolean; onDone?: () => void } = {}): PickOutcome => {
-    const { write, ...move } = planMove({ tabs, shown, last: last.current }, action, facts);
+    const { write, ...move } = planMove({ tabs, shown, last: last.current, firstBehind: !hidden && inFront.length > 0 && !inFront.includes(MAIN_PANE) }, action, facts);
     if (move.full) toast(text.full(MAX_LIVE_TABS), { tone: 'warning' });
     if (move.removed) toast(text.layouts.noneOpens, { tone: 'warning' });
     let gone = callerGone;
@@ -143,7 +144,20 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
       onDone?.();
     };
     switch (write.do) {
-      case 'here': return picked ? inPlace(picked) : outcome;
+      case 'here': {
+        if (!picked) return outcome;
+        const { focus } = landMove({ write, ...move }, tabs, shown.tab, gone);
+        if (!focus) return inPlace(picked);
+        const bring = () => { setLanding(focus); };
+        // A question about unsaved input refuses the move for now, and its answer runs `bring`. The address that is shown already is refused too, with no more to come.
+        const [first] = shown.screens;
+        if (inPlace(picked, bring) === 'refused') {
+          if (!first || facts.addressOf(first) !== placeOf(picked.href)) return 'refused';
+          bring();
+        }
+        // The screen comes to the front, so the focus is not for who asked.
+        return 'arrives';
+      }
       case 'open': {
         const id = newSheet('', new Set()).id;
         if (picked) main.open(id, picked.href, { via: picked.via, onWritten: () => { land(id); } });

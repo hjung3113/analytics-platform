@@ -1,21 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { StrictMode, useState, type ComponentType } from 'react';
+import { StrictMode, useState, type ComponentType, type ReactNode } from 'react';
 import { beforeEach, expect, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { I18nProvider, PlatformProvider, createRegistry, useUnsavedGuard } from '@ap/kernel';
-import { useHostPlatform, useMainTab, useRecentScreens } from '@ap/kernel/host';
+import { useHostPlatform, useMainTab, useOpenBeside, useRecentScreens } from '@ap/kernel/host';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
 import { RouteOutlet } from '../../routing/RouteOutlet';
 import { liveTabsKey, resetLiveTabsForTests } from '../liveTabsSession';
 
+/** What a test puts in the page of a menu, none by default. */
+export const inPage: { draw: ((name: string) => ReactNode) | null } = { draw: null };
 /** The shell with the live tabs over a few synthetic menus, in StrictMode as the app is. */
 function Page({ name }: { name: string }) {
   const [note, setNote] = useState('');
   useUnsavedGuard(note !== '');
-  return <PlatformPage><input aria-label={`${name} note`} value={note} onChange={event => { setNote(event.target.value); }} /></PlatformPage>;
+  return <PlatformPage><input aria-label={`${name} note`} value={note} onChange={event => { setNote(event.target.value); }} />{inPage.draw?.(name)}</PlatformPage>;
 }
 const entry = (id: string, extra: object = {}) => ({
   id, path: `/mars/${id}`, group: groupId('g'), label: { ko: `메뉴 ${id}`, en: id }, description: { ko: '', en: '' }, icon: House,
@@ -33,7 +35,10 @@ const registry = createRegistry({
 export let host: ReturnType<typeof useHostPlatform>;
 export let main: ReturnType<typeof useMainTab>;
 export let recent: ReturnType<typeof useRecentScreens>;
-function Probe() { host = useHostPlatform(); main = useMainTab(); recent = useRecentScreens(); return null; }
+let openBeside: ReturnType<typeof useOpenBeside>;
+/** «옆에 열기» of the first screen, whose menu is `id`: a real opening. Its answer. */
+export const beside = async (id: string, period: Parameters<NonNullable<typeof openBeside>['open']>[1] = null) => { let answer = false; await act(async () => { answer = openBeside!.open(id, period); }); await settle(); return answer; };
+function Probe() { host = useHostPlatform(); main = useMainTab(); recent = useRecentScreens(); openBeside = useOpenBeside(); return null; }
 export const session = testSession(['platform:view']);
 export const otherPerson = { ...session, user: { ...session.user, id: 'another-person' } };
 /** The errors that the app put on record. */
@@ -66,6 +71,7 @@ export const stored = () => (JSON.parse(sessionStorage.getItem(liveTabsKey(`${wi
 /** One tab and empty storage, until the function it gives is called. */
 export function setUpTabsApp() {
   reported.mockClear();
+  inPage.draw = null;
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
   Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
   vi.stubGlobal('localStorage', memoryStorage()); vi.stubGlobal('sessionStorage', memoryStorage()); vi.stubGlobal('innerWidth', 1440);

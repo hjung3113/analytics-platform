@@ -1,11 +1,12 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** A screen that is to have the focus waits for its place while the dock's code is on its way (#4523). Each test loads the shell anew, because loaded code stays. */
 let shell: typeof import('./test-support');
 let tidy: () => void;
-let load: () => Promise<void>;
+let load: (panes?: number) => Promise<void>;
+let narrow: () => void;
 let fail: () => Promise<void>;
 beforeEach(async () => {
   vi.resetModules();
@@ -19,9 +20,16 @@ beforeEach(async () => {
   shell = await import('./test-support');
   tidy = shell.setUpTabsApp();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
-  load = async () => {
+  narrow = () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly tell: ResizeObserverCallback) {}
+      observe(target: Element) { this.tell([{ target, contentRect: { width: 500, height: 700, top: 0, left: 0, right: 500, bottom: 700, x: 0, y: 0 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+      unobserve() {} disconnect() {}
+    });
+  };
+  load = async (panes = shell.main.sides.length + 1) => {
     await act(async () => { answer(true); await vi.importActual('../../frame/TabDock'); });
-    await waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [role="tab"]')).toHaveLength(3); });
+    await waitFor(() => { expect(document.querySelectorAll('[data-pane-dock] [role="tab"]')).toHaveLength(panes); });
     await shell.settle();
   };
   fail = async () => {
@@ -47,54 +55,184 @@ const link = () => screen.getByRole('link', { name: '본문으로 건너뛰기' 
 /** The name of what has the focus: a failed comparison of the elements themselves prints the whole page. */
 const focused = () => { const at = document.activeElement; return at?.getAttribute('aria-label') ?? at?.textContent?.slice(0, 20); };
 
-/** Each leaves the screen `p1` waiting for its place. */
+/** A real opening («옆에 열기»). */
+const opening = async (menuId: string) => { await shell.beside(menuId); return shell.main.sides.at(-1)!.id; };
+
+/** Each leaves the screen it names waiting for its place. */
 const waits = {
   'a screen opened': async () => {
-    await show(beside('p2', 'c'));
-    await show(beside('p1', 'b'), beside('p2', 'c'));
+    await show(beside('p2', 'c'), beside('p3', 'c'));
+    return opening('b');
   },
   Back: async () => {
     await show(beside('p1', 'b'), beside('p2', 'c'));
     await show(beside('again', 'b'));
     act(() => { pane('again').focus(); });
     await shell.go(() => { window.history.back(); });
+    return 'p1';
   },
   'a menu picked': async () => {
     await show(beside('p1', 'b'), beside('p2', 'c'));
     await shell.search('b');
     // The search is gone and its pick has landed.
-    await waitFor(() => { expect([link().hidden, pane('p1').dataset.working]).toEqual([false, 'true']); });
+    await waitFor(() => { expect(link().hidden).toBe(false); });
+    await shell.settle();
+    return 'p1';
   },
 };
 const each = it.each(Object.entries(waits));
+const has = (id: string) => [pane(id).hidden, focused()];
 
 each('%s: the screen has the focus once it has its place', async (_, wait) => {
   await shell.start('/mars/a?v=1');
-  await wait();
+  const id = await wait();
   await load();
-  expect([pane('p1').hidden, focused()]).toEqual([false, '옆 화면 메뉴 b']);
+  expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);
 });
 
-each('%s: the focus stays where the person moved it meanwhile', async (_, wait) => {
+each('%s, in a narrow window: the screen is the one shown and has the focus', async (_, wait) => {
+  narrow();
   await shell.start('/mars/a?v=1');
-  await wait();
+  const id = await wait();
+  await load();
+  expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);
+});
+
+each('%s: a part that gives the focus back late does not end the wait', async (_, wait) => {
+  await shell.start('/mars/a?v=1');
+  const id = await wait();
+  // As the menu that opened it, a dialog or the approval review do.
+  act(() => { within(screen.getByRole('main')).getByRole('textbox').focus(); });
+  await load();
+  expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);
+});
+
+each('%s, in a narrow window: nor does the first screen then stay in front', async (_, wait) => {
+  narrow();
+  await shell.start('/mars/a?v=1');
+  const id = await wait();
+  act(() => { within(screen.getByRole('main')).getByRole('textbox').focus(); });
+  await load();
+  expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);
+});
+
+each('%s: the focus stays where the person moved it with a key meanwhile', async (_, wait) => {
+  await shell.start('/mars/a?v=1');
+  const id = await wait();
+  await userEvent.tab();
   act(() => { link().focus(); });
   await load();
-  expect([pane('p1').hidden, focused()]).toEqual([false, '본문으로 건너뛰기']);
+  expect(has(id)).toEqual([false, '본문으로 건너뛰기']);
+});
+
+each('%s: typing in the first screen goes on', async (_, wait) => {
+  await shell.start('/mars/a?v=1');
+  await wait();
+  const note = within(screen.getByRole('main')).getByRole<HTMLInputElement>('textbox');
+  act(() => { note.focus(); });
+  await userEvent.keyboard('x');
+  await load();
+  expect([document.activeElement === note, note.value]).toEqual([true, 'x']);
+});
+
+each('%s: a modifier alone and a held key do not end the wait', async (_, wait) => {
+  await shell.start('/mars/a?v=1');
+  const id = await wait();
+  fireEvent.keyDown(document.body, { key: 'Shift' });
+  fireEvent.keyDown(document.body, { key: 'Enter', repeat: true });
+  await load();
+  expect(has(id)).toEqual([false, '옆 화면 메뉴 b']);
 });
 
 each('%s: a press beside every control ends the wait too', async (_, wait) => {
   await shell.start('/mars/a?v=1');
-  await wait();
+  const id = await wait();
   await userEvent.click(document.body);
   await load();
-  expect([pane('p1').hidden, document.activeElement === document.body]).toEqual([false, true]);
+  expect([pane(id).hidden, document.activeElement === document.body]).toEqual([false, true]);
 });
 
 each('%s: the wait ends when the dock’s code fails, and the screen does not take the focus as it is shown later', async (_, wait) => {
   await shell.start('/mars/a?v=1');
-  await wait();
+  const id = await wait();
   await fail();
-  await show(beside('p1', 'b'));
-  expect([pane('p1').hidden, pane('p1').contains(document.activeElement)]).toEqual([false, false]);
+  await show(beside(id, 'b'));
+  expect([pane(id).hidden, pane(id).contains(document.activeElement)]).toEqual([false, false]);
+});
+
+it('a later request takes the place of the one that waits', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'b'));
+  await opening('c');
+  await shell.search('b');
+  await load(4);
+  expect(focused()).toBe('옆 화면 메뉴 b');
+});
+
+it('a closed screen takes its request along', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'b'));
+  await opening('c');
+  act(() => { link().focus(); });
+  await shell.go(() => { window.history.back(); });
+  await load();
+  expect(focused()).toBe('본문으로 건너뛰기');
+});
+
+it('another tab takes the request along, and it does not come back with its tab', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await opening('b');
+  await shell.search('news');
+  await waitFor(() => { expect(shell.cards()).toHaveLength(2); });
+  await shell.click(shell.cards()[0]);
+  await waitFor(() => { expect(shell.main.sides).toHaveLength(2); });
+  act(() => { link().focus(); });
+  await load();
+  expect(focused()).toBe('본문으로 건너뛰기');
+});
+
+it('a screen picked from another tab has the focus once it has its place there', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await shell.search('news');
+  await waitFor(() => { expect(shell.cards()).toHaveLength(2); });
+  await shell.search('b');
+  await waitFor(() => { expect(shell.main.sides).toHaveLength(2); });
+  await load();
+  expect(has('p1')).toEqual([false, '옆 화면 메뉴 b']);
+});
+
+it('a screen that history brings asks for nothing', async () => {
+  await shell.start('/mars/a?v=1');
+  await show(beside('p2', 'c'));
+  act(() => { link().focus(); });
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  await load();
+  expect(focused()).toBe('본문으로 건너뛰기');
+});
+
+it('an approval review that closes by itself gives the first screen the focus, and the screen that was picked under it takes it once it has its place', async () => {
+  const { OpenApprovalReview } = await import('../../saved-view/approvalReview');
+  const { REVIEW_PARTS } = await import('../../saved-view/reviewParts');
+  const { testSavedView } = await import('@ap/kernel/testing');
+  const { useContext } = await import('react');
+  let openReview: import('react').ContextType<typeof OpenApprovalReview>;
+  const Reviewer = () => { openReview = useContext(OpenApprovalReview); return null; };
+  shell.inPage.draw = name => name === 'a' && <Reviewer />;
+  await shell.start('/mars/a?v=1');
+  await show(beside('p1', 'b'), beside('p2', 'c'));
+  const view = testSavedView({ id: 'v1', kind: 'menu-view', menuId: 'a', page: [], chartOptions: {}, layout: null, panels: [], context: {} } as never) as never;
+  act(() => {
+    openReview!({
+      proposal: { view, reason: '열 수 없는 뷰' }, requester: 'u9', origin: { visit: shell.host.visit, entry: shell.host.appliedUrl },
+      parts: REVIEW_PARTS, frame: { scope: 'MEM', canDecide: true, canApprove: true, canWithdraw: false, onAction: async () => ({ ok: true as const, value: null }) },
+    });
+  });
+  await shell.search('b');
+  fireEvent.click(within(screen.getByRole('region', { name: '승인 검토' })).getByRole('button', { name: /닫기/ }));
+  await act(async () => { await new Promise(done => { requestAnimationFrame(() => { setTimeout(done, 0); }); }); });
+  expect(document.activeElement?.id).toBe('platform-main');
+  await load();
+  expect(focused()).toBe('옆 화면 메뉴 b');
 });
