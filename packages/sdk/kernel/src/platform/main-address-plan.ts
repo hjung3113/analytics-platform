@@ -63,8 +63,8 @@ export type Acceptance = {
   /** Its `stamp`, `window`, `over` and `paired` are not used: the store holds what the browser's entry says. */
   entry: MainAddressEntry;
   memos: MemoChange[];
-  /** `stamp`: only the screens beside the first one or the window over it changed, so nothing arrives and nothing of the first one is touched. */
-  move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus } | { kind: 'stamp' };
+  /** `traversal`, and `stamp` by history: Back or Forward. `stamp`: only the screens beside the first one or the window over it changed, so nothing arrives and nothing of the first one is touched. */
+  move: { kind: 'write'; pick?: MyMenuPick; keepsPick: boolean; via?: MainUsageVia | null } | { kind: 'traversal'; focus: Focus } | { kind: 'stamp'; by: 'write' | 'history' };
 };
 /**
  * `changes`: what a write that is no arrival changes (ADR-0190, ADR-0191) — it brings a tab forward, or changes only the side screens or the window.
@@ -187,7 +187,7 @@ function changesStamp(from: TabStamp | undefined, to: TabStamp | undefined) {
   return from !== undefined && to !== undefined && (from.tab !== to.tab || !sameSide(from.side, to.side));
 }
 
-type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite' };
+type Refused = { kind: 'refused'; cancelFocus: boolean; report?: 'NavTargetRefused' | 'NavMovedUnderWrite'; /** The address is the one shown, so there is nothing to write. */ onSame?: () => void };
 type Held = { kind: 'held'; change: AddressChange; raw: string; stamp?: TabStamp; hidden?: readonly Pair[] };
 type WritePosition = { here: number | null; hereSeg: string | null };
 type Admitted = WritePosition & {
@@ -207,6 +207,8 @@ export type Plan =
   | {
     kind: 'ready';
     calls: HistoryWrite[];
+    /** The id of the side screen that this write opens. */
+    opened?: string;
     /** The request's `onWritten`, run once the write is accepted. */
     onWritten?: () => void;
     focus?: Focus;
@@ -252,7 +254,7 @@ export function planWrite(entry: MainAddressEntry, asked: WriteRequest, admissio
     scroll: request.how === 'push' && !target.changes && !request.options.keepsScroll, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The location adapter may normalize the written URL or state.
     nextEntry: (written, env) => dropped(written)
-      ? { entry: { ...entry, idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) }, memos: [], move: { kind: 'stamp' } }
+      ? { entry: { ...entry, idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) }, memos: [], move: { kind: 'stamp', by: 'write' } }
       : planWritten(entry, request, target, history, browser.url ?? '', written, { ...env, stamping }),
   };
 }
@@ -317,11 +319,13 @@ function planSideWrite(entry: MainAddressEntry, request: WriteRequest, target: W
     calls.push({ kind: 'push', url, keepFragment: true, state: numbered(state, next, stamping), window, ...(window && step !== undefined && { over: { step }, paired: true }) });
   }
   const dropped = judgeWrite(stamping, browser, calls);
+  // An edit keeps the items it leaves alone, so the opened screen is the one that was not there.
+  const opened = request.options.opens ? stamp?.side.find(item => !entry.stamp?.side.includes(item))?.id : undefined;
   return {
-    kind: 'ready', calls, memos: [], onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
+    kind: 'ready', calls, memos: [], opened, onWritten: request.options.onWritten, dropped, scroll: false, ...(giveUp && { giveUp }), shows: written => dropped(written) ? 'same' : SHOWS[request.options.kind],
     // The number is the one of the entry the browser is on: a number ahead of it would make the next Forward look like no move, and no input would be asked about.
     nextEntry: written => ({
-      entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp' },
+      entry: { ...entry, ...(dropped(written) ? { idx: readHistoryIdx(written.state), seg: readHistorySeg(written.state) } : position) }, memos: [], move: { kind: 'stamp', by: 'write' },
     }),
   };
 }
@@ -524,7 +528,7 @@ export function planPopArrival(entry: MainAddressEntry, browser: Position & Show
   const { url } = arrived;
   // The first screen is where it was, so its arrival and visit stay.
   if (isSideMove(entry, browser, arrived)) {
-    return { entry: { ...entry, idx: browser.idx, seg: browser.seg }, memos: [], move: { kind: 'stamp' } };
+    return { entry: { ...entry, idx: browser.idx, seg: browser.seg }, memos: [], move: { kind: 'stamp', by: 'history' } };
   }
   const from = env.originProofs.address(entry.arrival.url);
   const memos: MemoChange[] = [];

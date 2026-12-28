@@ -213,11 +213,11 @@ export function createViewSlotStore(generation?: string | object) {
     if (!slots) { slots = createScreenSlots(endedEdits); screens.set(key, slots); }
     return slots;
   },
-  /** Drops the slots of screens whose tab (as `useTabKey` says) is not in `tabs`: nothing opens it again. A drawn screen keeps its own. */
-  keepTabs(tabs: ReadonlySet<string>) {
+  /** Drops the slots of screens whose tab (as `useTabKey` says) has ended: nothing opens it again. A drawn screen keeps its own. */
+  dropTabs(ends: (tab: string) => boolean) {
     for (const [key, slots] of screens) {
       const { 3: tab = '' } = JSON.parse(key) as readonly (string | null | undefined)[];
-      if (!tabs.has(tab ?? '') && !slots.inUse()) screens.delete(key);
+      if (ends(tab ?? '') && !slots.inUse()) screens.delete(key);
     }
   } };
 }
