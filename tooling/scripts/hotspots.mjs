@@ -5,16 +5,17 @@
 //     Writes `.agents/conductor/hotspots.json`: every source file at <ref> that at least MIN_FIXES fix or revert commits of the
 //     <days> before <ref>'s commit date touched, with that count and the titles of its RECENT_TITLES most recent fix commits.
 //     The window ends at <ref>'s commit date, so the same <ref> always gives the same file. A renamed file keeps the fixes made
-//     under its old path. The engine's review-plan.py reads it (conductor.json `review_plan.hotspots`): a change that touches a
-//     hotspot never goes below tier `small`, and the review task lists the file's recent fix titles.
+//     under its old path. Reviewers look a changed file up in it for earlier defects (.agents/conductor/PROFILE.md §Review); it
+//     sets no review tier.
 //
 //   node tooling/scripts/hotspots.mjs --report [--reports <dir>]... [--since <date>]
 //     Slice-close lists for the lead (.agents/conductor/lead.md §Slice close): hotspot files that no rule of a folder guide
 //     (`AGENTS.md`), folder `rules.md` or `.agents/rules/common.md` covers (a rule covers its path and every file under it),
 //     and rules that no review report (`*REPORT*.md` under each <dir>, default `$AP_MAIN/.review` or `.review`, modified since
 //     <date>) cites. <date> defaults to the commit date of the second newest `vX.Y.0` tag, so the list holds rules uncited for
-//     two minor releases (two patches can come out on one day); rules added after <date> are not judged yet. A rule's added
-//     date is the first commit that brought its declaration (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
+//     two minor releases (two patches can come out on one day). Prereleases do not count; with fewer than two such tags --since is
+//     needed. Rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
+//     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
 //     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
 //
 // Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
@@ -208,7 +209,7 @@ function report({ out, reports, since }, root = resolveRoot()) {
   console.log(`## Hotspot files without a covering rule (${missing.length} of ${Object.keys(hot).length})\n`);
   for (const [file, entry] of missing) console.log(`- \`${file}\` · ${entry.fixes} fixes · last: ${entry.titles[0]}`);
 
-  const tags = git(['tag', '-l', 'v[0-9]*.0', '--sort=-creatordate'], root).split('\n').filter(Boolean);
+  const tags = git(['tag', '-l', 'v[0-9]*.0', '--sort=-creatordate'], root).split('\n').filter((tag) => /^v\d+\.\d+\.0$/.test(tag));
   const tagged = tags[1] ? git(['log', '-1', '--format=%cI', tags[1]], root).trim() : null;
   if (!since && !tagged) throw new Error('no --since and fewer than two vX.Y.0 tags');
   const from = since ?? new Date(tagged).toISOString();

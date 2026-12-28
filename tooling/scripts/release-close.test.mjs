@@ -130,7 +130,7 @@ test('an occupied output whose name ends in a newline is refused before any pnpm
   assert.deepEqual(result.calls, []);
 });
 
-// The lists for the lead (#422): `records` runs at every release that folds menu changes, so it refreshes them by itself.
+// The lists for the lead: `records` runs at every release that folds menu changes, so it refreshes them by itself.
 function setupLists(t) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'release-lists-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -141,7 +141,7 @@ function setupLists(t) {
   writeFileSync(join(main, 'tooling', 'scripts', 'package.json'), '{"type":"commonjs"}');
   writeFileSync(join(main, 'tooling', 'scripts', 'hotspots.mjs'), `import { appendFileSync } from 'node:fs';
 appendFileSync(process.env.CALL_LOG, JSON.stringify(['hotspots', ...process.argv.slice(2)]) + '\\n');
-if (process.env.LISTS_FAIL) process.exitCode = 2;
+if (process.env.LISTS_FAIL === (process.argv.includes('--report') ? 'report' : 'write')) process.exitCode = 2;
 `);
   writeFileSync(join(dir, 'pnpm'), `#!/usr/bin/env node\n${logCall('pnpm')}`, { mode: 0o755 });
   const git = (...args) => {
@@ -192,7 +192,10 @@ test('records folds nothing when the reports are missing or a list fails', (t) =
   assert.deepEqual(missing.calls, []);
   assert.match(missing.stderr, /expected a review directory: .*\.review/);
   mkdirSync(join(main, '.review'));
-  const failed = run(['records', '2026-12-29'], { LISTS_FAIL: '1' });
-  assert.notEqual(failed.status, 0);
-  assert.deepEqual(failed.calls, [['hotspots']]);
+  const lists = [['hotspots'], ['hotspots', '--report', '--reports', join(main, '.review')]];
+  for (const [step, calls] of [['write', lists.slice(0, 1)], ['report', lists]]) {
+    const failed = run(['records', '2026-12-29'], { LISTS_FAIL: step });
+    assert.notEqual(failed.status, 0, step);
+    assert.deepEqual(failed.calls, calls, `${step}: menu records stay unfolded`);
+  }
 });

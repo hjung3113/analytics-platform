@@ -63,7 +63,7 @@ Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matc
 
 ## scripts/hotspots.mjs (fix hotspots, #3747)
 
-- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). `release-close.sh records` or `hotspots` regenerates it at slice close; PR guard fails a release-docs PR without it. Never hand-edit it.
+- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. Reviewers look up a changed file's earlier fixes in it (`.agents/conductor/PROFILE.md` §Review); it sets no tier. `release-close.sh records` or `hotspots` regenerates it at slice close; PR guard fails a release-docs PR without it. Never hand-edit it.
 - `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two minor releases).
 
 ## changes/ (`pnpm menu:changelog`)
