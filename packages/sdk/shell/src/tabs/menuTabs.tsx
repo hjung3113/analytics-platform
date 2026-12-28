@@ -71,7 +71,7 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
   const handle = useRef<LiveTabsHandle | null>(null);
-  const [attached, setAttached] = useState(false);
+  const [Splitter, setSplitter] = useState<LiveTabsHandle['Splitter'] | null>(null);
   const standIn = useRef<HTMLButtonElement>(null);
   // Changed as it renders, not by an effect: a host that hides the shell stops its effects, and a person can change meanwhile.
   const [held, setHeld] = useState(() => forOwner(owner));
@@ -93,7 +93,7 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   }, [waiting]);
   const attach = useCallback((next: LiveTabsHandle | null) => {
     handle.current = next;
-    setAttached(next !== null);
+    setSplitter(() => next?.Splitter ?? null);
     if (!next) return;
     // The list draws the real button in this commit, and the one that stood for it is about to go.
     if (standIn.current && standIn.current === document.activeElement) next.focusLayouts();
@@ -127,15 +127,15 @@ export function useMenuTabs({ hidden }: { hidden: boolean }) {
   };
 
   const strip = (stacked: boolean, inFront: readonly string[]): ReactNode => enabled && <><KeepLastScreens key={owner} last={last} />
-    {!attached && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
+    {!Splitter && !several && !hidden && railHost && createPortal(<button ref={standIn} type="button" aria-label={m('tabLayouts')} title={m('tabLayouts')} aria-haspopup="dialog" onClick={openLayouts}
       className={RAIL_BUTTON}><PanelsTopLeft className="size-4" aria-hidden /></button>, railHost)}
     {(several || beside || asked || ready) && <ShellBoundary fallback={<GiveUp onGiveUp={giveUp} />}>
     <ScreenPartBody module={liveTabsModule} pending={several && !hidden && <div aria-hidden className={STRIP_HEIGHT} />}>
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
-  /** `resize` is null until there is a list to keep a width in. */
-  return { value, strip, arranged, resize: attached ? resize : null, arrange, gaveUp };
+  /** `resize` and `Splitter` are null until there is a list to keep a width in. */
+  return { value, strip, arranged, resize: Splitter ? resize : null, Splitter, arrange, gaveUp };
 }
 
 function GiveUp({ onGiveUp }: { onGiveUp: () => void }) {

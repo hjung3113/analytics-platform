@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, type MouseEvent } from 'react';
 import type { MainUsageVia } from '@ap/contracts';
 import { useReadHostPlatform } from '@ap/kernel/host';
 import type { LayoutNode, Sheet } from '../board/boardModel';
+import type { PaneSplitter } from '../board/PaneSplitter';
 
 // Apart from `menuTabs`, which loads the tab list: that code picks menus too, and would import its own loader.
 
@@ -24,6 +25,8 @@ export type LiveTabsHandle = {
   arrange: (tab: string, tree: LayoutNode) => void;
   openLayouts: () => void;
   focusLayouts: () => void;
+  /** Sets the width that `resize` keeps, so it comes with the code of the list and not with the start. */
+  Splitter: typeof PaneSplitter;
 };
 /** What is known of a pane: whether it is in front, whether it is alone in its group, and which group of the arrangement that is. */
 export type PanePlace = { visible: boolean; lone: boolean; group: number };

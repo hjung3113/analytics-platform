@@ -10,6 +10,7 @@ import { useForPerson } from './forPerson';
 import { dockSheetOf, MAX_LIVE_TABS, onTabs, placesOf, screensOf, shareOf, showTab, startTabs, withShare, withTree, type ShownTab } from './liveTabs';
 import { useLiveTabs } from './liveTabsSession';
 import { LayoutMenu } from './LayoutMenu';
+import { PaneSplitter } from '../board/PaneSplitter';
 import { setKeyOf, type Arranged, type LiveTabsHandle, type MenuPick, type PickOutcome } from './menuPick';
 import { TabList } from './TabList';
 import { landMove, planMove, type FocusSpot, type MenuFacts, type TabAction } from './tabMoves';
@@ -200,6 +201,7 @@ export function LiveTabs({ owner, last, attach, inPlace, hidden, stacked, inFron
 
   useLayoutEffect(() => {
     attach({
+      Splitter: PaneSplitter,
       pick: picked => actions.current.pick(picked),
       openLayouts: () => { actions.current.openLayouts(); },
       focusLayouts: () => { layoutMenu.current?.focus(); },
