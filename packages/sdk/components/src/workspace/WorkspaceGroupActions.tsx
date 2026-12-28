@@ -6,6 +6,7 @@ import { useAnalysisSelectionChips, useI18n, useMessages } from '@ap/kernel';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, cn } from '@ap/ui';
 import { DockChartLayoutActionsSlot, DockChartMaximizeTarget, type DockChartCloseFocus } from '../dock/DockChartHead';
 import type { DockLayoutMenu } from '../dock/layoutMenu';
+import { PANEL_EDGES, type PanelEdge } from '../dock/schema';
 import { DockMenuItem, DockMenuSeparator, FocusOnUnmount, MergedLayoutActions } from '../dock/DockMenuItem';
 import { analysisSelectionChipLabel } from '../filters/analysisSelectionChipLabel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -13,6 +14,10 @@ import type { PanelWorkspaceSelectionDrop } from './PanelWorkspace';
 import { useWorkspaceQueryHead, useWorkspaceQuerySlot } from './WorkspaceQueryHeads';
 
 const ICON = 'size-7';
+
+const COLLAPSE_LABEL = {
+  left: 'workspaceCollapseLeft', top: 'workspaceCollapseTop', right: 'workspaceCollapseRight', bottom: 'workspaceCollapseBottom',
+} as const satisfies Record<PanelEdge, string>;
 
 /**
  * Header-right content of a panel group (chrome C of the board's strip, ADR-0067 decision 16): the maximize toggle and one `⋯` menu for the
@@ -41,7 +46,9 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   /** The hide/delete action stays disabled and shows the reason while `PanelWorkspacePanel.keep` is set. */
   hideBlocked?: { reason: string };
   edgeActions?: {
-    left?: () => void; top?: () => void; float?: () => void;
+    /** Absent = the panel cannot be collapsed to that edge. */
+    collapse: Partial<Record<PanelEdge, () => void>>;
+    float?: () => void;
     overlay?: {
       pin: () => void;
       close: () => void;
@@ -76,8 +83,7 @@ export function WorkspaceGroupActions({ panelId, title, titleOf, menu, closeFocu
   const items = <>
     <WorkspaceQueryMenuItems panelId={panelId} closeFocus={closeFocus} />
     {edgeActions && <>
-      {edgeActions.left && <DockMenuItem onSelect={edgeActions.left}>{m('workspaceCollapseLeft')}</DockMenuItem>}
-      {edgeActions.top && <DockMenuItem onSelect={edgeActions.top}>{m('workspaceCollapseTop')}</DockMenuItem>}
+      {PANEL_EDGES.map(edge => { const collapse = edgeActions.collapse[edge]; return collapse && <DockMenuItem key={edge} onSelect={collapse}>{m(COLLAPSE_LABEL[edge])}</DockMenuItem>; })}
       {edgeActions.float && <DockMenuItem onSelect={edgeActions.float}>{m('workspaceFloat')}</DockMenuItem>}
       {edgeActions.overlay?.position && <>
         {separator}
