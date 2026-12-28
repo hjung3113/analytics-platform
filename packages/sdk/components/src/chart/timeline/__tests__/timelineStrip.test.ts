@@ -258,8 +258,9 @@ describe('bars that share a pixel', () => {
     expect(picture(packed, frame({ rowHeight: 4 }))[0]?.text.slice(49, 53)).toBe('.33.');
   });
   it('keep the higher number where a later bar with a lower one overlaps only a part', () => {
+    // The last pixel of `marked` is left free for a gap only where nobody competes for it: here both cover it whole.
     const partly = timeline(['marked', 10, 30, 3], ['later', 20, 50]);
-    expect(picture(partly, frame({ rowHeight: 4 }))[0]?.text.slice(9, 51)).toBe(`.${'3'.repeat(19)}${'0'.repeat(20)}..`);
+    expect(picture(partly, frame({ rowHeight: 4 }))[0]?.text.slice(9, 51)).toBe(`.${'3'.repeat(20)}${'0'.repeat(19)}..`);
   });
   it('are answered by the one whose colour is on top', () => {
     expect(idAt(packed, 50.5, 2, frame({ rowHeight: 4 }))).toBe('marked');
