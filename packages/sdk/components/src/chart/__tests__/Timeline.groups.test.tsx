@@ -818,7 +818,9 @@ it.each([
 
 it.each([
   { place: 'only touches the view', start: 99.9, end: 100, moved: [74.95, 124.95] },
+  { place: 'runs so little into the view that a narrow plot leaves it out', start: 80, end: 100.2, moved: [65.1, 115.1] },
   { place: 'runs into the view', start: 80, end: 110, moved: [100, 150] },
+  { place: 'starts in the view', start: 149.9, end: 180, moved: [100, 150] },
 ])('brings a bar into sight on request also before the width is known: one that $place', ({ start, end, moved }) => {
   const one: TimelineChunk = { key: 'k', from: 0, to: 200 * S, carried: 0, start: Float64Array.of(start * S), end: Float64Array.of(end * S), barId: () => 'left' };
   const view = new TimelineViewStore({ time: [100 * S, 150 * S] });
@@ -826,7 +828,7 @@ it.each([
   shown({ data: { ...data, chunks: [one] }, rows: { ...grouped, placements: new Map([['k', { row: Uint32Array.of(0) }]]) }, view });
   expect(view.revealBar('left')).toBe(true);
   flush();
-  expect(view.get().time).toEqual(moved.map(second => second * S));
+  expect(view.get().time?.map(Math.round)).toEqual(moved.map(second => Math.round(second * S)));
 });
 
 describe('C18: keyboard menu anchor', () => {
