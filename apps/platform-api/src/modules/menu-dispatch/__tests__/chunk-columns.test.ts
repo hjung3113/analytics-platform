@@ -729,6 +729,7 @@ describe('row cap and columns packing in runQuery and forwarder', () => {
     const plain = await runStandalone(false);
     expect(plain.outcome).toBe('ok');
     expect(plain.assessments).toEqual([
+      { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
       { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
     ]);
   });

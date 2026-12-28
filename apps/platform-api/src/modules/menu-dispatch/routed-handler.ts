@@ -108,8 +108,10 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
   const rooms = allowedRooms(endpoint.context.roomNames === 'apply', args);
   const selected = selectRoutes(owner, site, rooms);
   if (!selected.ok) return noData('error');
-  if (selected.legs.length === 0 && endpoint.chunk !== undefined) return noData('error');
-  if (selected.legs.length === 0) return { outcome: 'empty', data: null, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
+  if (selected.legs.length === 0) {
+    if (endpoint.chunk !== undefined) return noData('error');
+    return { outcome: 'empty', data: null, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
+  }
   const partial = owner.merge?.partial === 'coverage';
   const paged = endpoint.paramKeys.includes('page');
   if (selected.legs.length === 1 && (!partial && !paged || selected.legs.some((leg) => isEnvelope(routeCall(owner, leg.route))))) {
