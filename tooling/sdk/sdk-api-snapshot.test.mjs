@@ -108,6 +108,7 @@ test('declared: the fragment package cell declares packages in every form found 
   row(5, '@ap/component, @ap/comp, @ap/u');
   // A subpath declares its package; other text in the cell declares nothing and does not throw.
   row(6, '`@ap/ui/styles.css`, Kernel(호스트) 2.0');
+  writeFileSync(join(root, 'changes', '7-strip.md'), '| 다음 릴리스 (#7) | `@ap/shell` | 스트립 | 없음 |\n');
   try {
     assert.deepEqual(
       [...declaredFragmentPackages(root)].sort(),

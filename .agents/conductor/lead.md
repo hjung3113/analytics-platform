@@ -10,7 +10,7 @@ Lead-only. Root [AGENTS.md](../../AGENTS.md) wins on conflict.
 
 ## Release spec
 
-Keep decisions, open owner questions and approved issue numbers in `.planning/releases/<version>.md`. CI checks `## 범위` membership and additions; consult the decisions when they affect the change. Follow [approval and delegation](PROFILE.md#size-and-path) for `owner-ok:scope`.
+Approved issues are those with the release's GitHub milestone (`v<major>.<minor>.<patch>`). Keep decisions, order, limits and what was put off in `.planning/releases/<version>.md`; consult the decisions when they affect the change. Follow [scope and delegation](PROFILE.md#size-and-path) when setting or changing a milestone.
 
 Version numbers: a release whose scope only fixes defects in behaviour already shipped is a patch (`vX.Y.Z+1`, SDK `sdk-vX.Y.Z+1`). Bump the minor (`vX.Y+1.0`) when the scope adds a screen, route, capability or public SDK export, prop or default, or changes a stored or linkable state format without a read-compatible migration. Pick the number when opening the scope; if a patch release takes a minor-level change before its tag, rename its file and issue first. Reason: the number tells menu teams whether an upgrade needs adaptation.
 
@@ -28,7 +28,7 @@ Check one final matched set per visual PR at the [desktop viewport](../../AGENTS
 ## Slice close
 
 - The release-docs PR owns the release notes, changelog folds, API snapshot and [.planning board](../../.planning/README.md) update. `bash tooling/scripts/release-close.sh --help` lists the release commands. Add slice review only for [residual release risk](addenda/lens-quality.md#pre-go-live).
-- Tag the full SHA of the release-docs merge only after its **own main-push CI is green** and no `release-blocker` is open. Later merges belong to the next release; do not move the tag or hold those merges. An app `v0.x` tag also needs the owner's recorded yes on the release issue. Ask once about that tag, at slice start or when ready to tag if unanswered.
+- Tag the full SHA of the release-docs merge only after its **own main-push CI is green** and no `release-blocker` is open. At the close, move the milestone's open issues to the next milestone and close it. Later merges belong to the next release; do not move the tag or hold those merges. An app `v0.x` tag also needs the owner's recorded yes on the release issue. Ask once about that tag, at slice start or when ready to tag if unanswered.
 - Require a green SDK asset dry run before uploading. Assign app core images to the native amd64 lane. Once the SDK release is available, pin the SDK upgrade gate via `node tooling/sdk/sdk-upgrade-gate.mjs --pin X.Y.Z` in a separate PR. Lanes add SDK fragments; the lead releases pending SDK changes when main is green, promptly if they unblock a lane.
 - Record post-tag [real-server suite](../../apps/platform-e2e/AGENTS.md#procedure) results on the release issue before closing it; do not hold the tag for this run. Diagnose failures against [expected behavior](../../docs/product/expected-behavior/README.md#판단-기준): a product defect needs a patch release, a stale test needs an issue. Close tracked previews so they do not consume capacity.
 - Run weekly full cold CI on `main` with the Monday bot review and file failures. Keep intro site work and deployment paused until the owner resumes it; releasing does not deploy Pages.
