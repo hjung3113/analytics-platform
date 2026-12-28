@@ -8,7 +8,7 @@ import { TargetJudgmentTimeout, type Connector } from '../types.js';
 import { createConcurrencyGate } from './shared.js';
 
 type SqlTarget = Extract<Target, { kind: 'sql' }>;
-// pg 8.13 supports queryMode; the pinned older @types/pg omits that field.
+// pg supports queryMode; the pinned @types/pg omits that field.
 const extended = (text: string, values?: unknown[]): pg.QueryConfig & { queryMode: 'extended' } => ({ text, ...(values ? { values } : {}), queryMode: 'extended' });
 const templates = new Map<string, { text: string; names: string[] }>();
 /** Use the existing dialect lexer for both names and each candidate's lexical position. */
@@ -28,7 +28,20 @@ export function rewriteStatement(statement: string, params: Readonly<Record<stri
   return { text: template.text, values: template.names.map((name) => params[name]) };
 }
 
-/** Native DECLARE/FETCH is a server cursor; FETCH 1 bounds pulls without altering the source SQL. */
+const FIRST_FETCH_ROWS = 20; // Sample row widths before requesting a larger batch.
+const MAX_FETCH_ROWS = 500; // Keep round trips down without fetching too many thin rows at once.
+const FETCH_WIDTH_BUDGET = 4 * 1024 * 1024; // Keep batches small when rows are wide.
+const OTHER_VALUE_WIDTH = 8; // Use a fixed estimate for values without a string or Buffer length.
+
+function rowWidth(row: Record<string, unknown>): number {
+  let width = 0;
+  for (const value of Object.values(row)) {
+    width += typeof value === 'string' || Buffer.isBuffer(value) ? value.length : OTHER_VALUE_WIDTH;
+  }
+  return width;
+}
+
+/** Native DECLARE/FETCH cuts round trips with width-aware batches within rowCap, without altering the source SQL. */
 export function createPostgresConnector(target: SqlTarget, secrets: TargetSecrets | undefined): Connector {
   if (secrets?.kind !== 'sql') throw new MenuUpstreamError('unavailable');
   const connectionString = secrets.connection.reveal().trim();
@@ -69,6 +82,8 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
     query(leg, { signal, deadlineMs, rowCap }): AsyncIterableIterator<unknown> {
       let returning = false;
       let interrupt = () => {};
+      let checkDeadline = () => {};
+      let failure: Error | undefined;
       const rows = (async function* () {
       if (leg.site !== null && leg.rooms.length === 0) return;
       if (!('statement' in leg.call) || !Number.isSafeInteger(rowCap) || rowCap <= 0) throw new MenuUpstreamError('unavailable');
@@ -86,7 +101,6 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
       let completed = false;
       let release: (() => void) | undefined;
       const releaseCapacity = () => release?.();
-      let failure: Error | undefined;
       let cleaning: Promise<void> | undefined;
       let rejectStop: (error: Error) => void = () => {};
       const stopped = new Promise<never>((_resolve, reject) => { rejectStop = reject; });
@@ -159,8 +173,12 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
         return cleaning;
       };
       const stop = (error: Error) => {
-        failure ??= error; rejectStop(failure);
+        failure ??= error;
+        rejectStop(failure);
         void cleanup(true);
+      };
+      checkDeadline = () => {
+        if (!failure && Date.now() >= expires) stop(new TargetJudgmentTimeout());
       };
       interrupt = () => stop(new MenuUpstreamError('timeout'));
       const onAbort = () => stop(new MenuUpstreamError('timeout'));
@@ -190,12 +208,23 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
         await run(`SET LOCAL statement_timeout = ${remaining}`);
         const statement = rewriteStatement(leg.call.statement, leg.bindings.params ?? {});
         await run(`DECLARE ap_rows NO SCROLL CURSOR FOR ${statement.text}`, statement.values); cursor = true;
-        for (let count = 0; count < rowCap; count++) {
-          const result = await run('FETCH FORWARD 1 FROM ap_rows');
-          if (failure) throw failure;
-          if (!result.rows.length) break;
-          yield result.rows[0];
+        let widestRow = 1;
+        for (let received = 0; received < rowCap;) {
+          // A stretch of wide rows after thin rows can still fill one batch before the estimate catches up.
+          const batchLimit = received === 0
+            ? FIRST_FETCH_ROWS
+            : Math.max(1, Math.min(MAX_FETCH_ROWS, Math.floor(FETCH_WIDTH_BUDGET / widestRow)));
+          const batch = Math.min(rowCap - received, batchLimit);
+          const result = await run(`FETCH FORWARD ${batch} FROM ap_rows`);
+          for (const row of result.rows) {
+            if (failure) throw failure;
+            widestRow = Math.max(widestRow, rowWidth(row));
+            yield row;
+          }
+          received += result.rows.length;
+          if (result.rows.length < batch) break;
         }
+        checkDeadline();
         if (failure) throw failure;
         completed = true;
       } catch (error) {
@@ -218,7 +247,18 @@ export function createPostgresConnector(target: SqlTarget, secrets: TargetSecret
       })();
       return {
         [Symbol.asyncIterator]() { return this; },
-        next: () => rows.next(),
+        next: async () => {
+          const item = await rows.next();
+          if (item.done) return item;
+          checkDeadline();
+          if (!failure) return item;
+          // A stop can land after yield but before this pull reaches the caller.
+          const wasReturning = returning;
+          const error = signal.aborted ? new MenuUpstreamError('timeout') : failure;
+          const done = await rows.return(undefined);
+          if (wasReturning) return done;
+          throw error;
+        },
         return: async () => {
           returning = true;
           interrupt();
