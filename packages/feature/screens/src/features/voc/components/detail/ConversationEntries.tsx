@@ -10,13 +10,19 @@
 // - `oldest-first`: the staff detail. Runs from older to newer like `answer-first`, but shows every loaded entry.
 // Focus follows the SDK AuditTimeline, which reads audit events and so cannot draw these entries.
 
-import type { ConversationEntry } from '@ap/feature-shared';
+import type { ConversationEntry, ConversationPage } from '@ap/feature-shared';
 import { Button, EmptyState, SkeletonBlocks } from '@ap/ui';
 import * as React from 'react';
 import { useFocusHandOver } from '../../../../components/useFocusHandOver';
 import type { ActorDirectoryState } from '../../../../lib/cross-system/actorDirectoryState';
 import type { useVocConversation } from '../../hooks/useVocConversation';
-import { type ScrollAnchor, captureScrollAnchors, revealDeltaIfHidden, scrollerOf } from './conversationScroll';
+import {
+  type ScrollAnchor,
+  captureScrollAnchors,
+  revealDeltaIfHidden,
+  scrollerOf,
+  topInScrollView,
+} from './conversationScroll';
 import { type TimelineActor, TimelineEntry } from './TimelineEntry';
 
 export type ReadingOrder = 'newest-first' | 'answer-first' | 'oldest-first';
@@ -117,19 +123,17 @@ interface Snapshot {
   anchors: ScrollAnchor[];
 }
 
-interface PendingRequest {
-  id: number;
-  kind: 'reveal' | 'fetch';
-  settled: boolean;
-  userScrolled: boolean;
+interface ViewPosition {
+  element: Element;
   scroller: Element | null;
-  scrollTarget: EventTarget | null;
-  lastScrollTop: number;
-  refElement: Element | null;
-  refTop: number;
-  onScroll: (() => void) | null;
-  cleanupTimer: ReturnType<typeof setTimeout> | null;
+  top: number;
 }
+
+type Press =
+  | { kind: 'reveal' }
+  | { kind: 'page'; lastPage: ConversationPage; errorUpdateCount: number };
+
+type PendingPress = Press & { position: ViewPosition | null; moved: boolean };
 
 function topChromeSignature<E extends Entry>(props: EntryListProps<E>, state: EntryListState): string {
   const { merged, visible } = visibleNewestFirst(props, state.startId);
@@ -150,9 +154,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
   private readonly list = React.createRef<HTMLElement>();
   private readonly loadMore = React.createRef<HTMLButtonElement>();
   private readonly retryNextPage = React.createRef<HTMLButtonElement>();
-  private pendingRequest: PendingRequest | null = null;
-  private requestSeq = 0;
-  private programmaticScrollTop: number | null = null;
+  private pendingPress: PendingPress | null = null;
 
   // The start stays where it was when the list opened: a newer answer joins at the end and hides nothing.
   override state: EntryListState = {
@@ -170,102 +172,44 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     return (this.runsOldToNew ? list?.firstElementChild : list?.lastElementChild) ?? null;
   }
 
-  override componentWillUnmount(): void {
-    this.clearPendingRequest();
+  private anchorsFor(props: EntryListProps<E>, state: EntryListState, scroller: Element | null): ScrollAnchor[] {
+    const list = this.list.current;
+    if (!list?.firstElementChild || !scroller) return [];
+    const renderedIds = [...visibleNewestFirst(props, state.startId).visible].reverse().map((entry) => entry.id);
+    return captureScrollAnchors(list, renderedIds, scroller);
   }
 
-  private clearPendingRequest(): void {
-    const req = this.pendingRequest;
-    if (!req) return;
-    if (req.scrollTarget && req.onScroll) {
-      req.scrollTarget.removeEventListener('scroll', req.onScroll);
-    }
-    if (req.cleanupTimer !== null) {
-      clearTimeout(req.cleanupTimer);
-    }
-    this.pendingRequest = null;
+  private viewPosition(): ViewPosition | null {
+    const source = this.list.current ?? this.root.current;
+    if (!source) return null;
+    const scroller = scrollerOf(source);
+    const [anchor] = this.anchorsFor(this.props, this.state, scroller);
+    // Below the viewport, the first row still moves with the view. An empty list uses the conversation root.
+    const element = anchor?.element ?? this.list.current?.firstElementChild ?? source;
+    return { element, scroller, top: topInScrollView(element, scroller) };
   }
 
-  private scrollBy(scroller: Element, delta: number): void {
-    if (delta === 0) return;
-    scroller.scrollTop += delta;
-    const nextScrollTop = scroller.scrollTop;
-    this.programmaticScrollTop = nextScrollTop;
-    if (this.pendingRequest && this.pendingRequest.scroller === scroller) {
-      this.pendingRequest.lastScrollTop = nextScrollTop;
-      if (this.pendingRequest.refElement?.isConnected) {
-        this.pendingRequest.refTop = this.pendingRequest.refElement.getBoundingClientRect().top;
-      }
-    }
-  }
-
-  private startFetchRequest(query: NonNullable<EntryListProps<E>['query']>): void {
-    this.clearPendingRequest();
-    const id = ++this.requestSeq;
-    const anchorSource = this.list.current ?? this.root.current;
-    const scroller = anchorSource ? scrollerOf(anchorSource) : null;
-    const refElement = this.list.current?.firstElementChild ?? null;
-    const refTop = refElement ? refElement.getBoundingClientRect().top : 0;
-
-    const request: PendingRequest = {
-      id,
-      kind: 'fetch',
-      settled: false,
-      userScrolled: false,
-      scroller,
-      scrollTarget: null,
-      lastScrollTop: scroller?.scrollTop ?? 0,
-      refElement,
-      refTop,
-      onScroll: null,
-      cleanupTimer: null,
-    };
-
-    if (scroller) {
-      const checkUserScroll = (): void => {
-        if (this.pendingRequest?.id !== id || request.userScrolled) return;
-        const currentScrollTop = scroller.scrollTop;
-        if (this.programmaticScrollTop !== null && Math.abs(currentScrollTop - this.programmaticScrollTop) < 1) {
-          this.programmaticScrollTop = null;
-          request.lastScrollTop = currentScrollTop;
-          if (request.refElement?.isConnected) {
-            request.refTop = request.refElement.getBoundingClientRect().top;
-          }
-          return;
-        }
-        if (Math.abs(currentScrollTop - request.lastScrollTop) < 1) return;
-        // Ignore layout shifts (e.g. browser scroll anchoring) that adjust scrollTop without moving the
-        // reference entry's viewport position.
-        if (request.refElement?.isConnected) {
-          const rect = request.refElement.getBoundingClientRect();
-          const top = rect.top;
-          const height = (rect.bottom ?? top + (rect.height ?? 0)) - top;
-          const hasLayout = height > 0 || top !== 0 || request.refTop !== 0;
-          if (hasLayout && Math.abs(top - request.refTop) < 1) {
-            request.lastScrollTop = currentScrollTop;
-            return;
-          }
-        }
-        request.userScrolled = true;
-      };
-      const scrollTarget: EventTarget =
-        scroller === scroller.ownerDocument.scrollingElement ? scroller.ownerDocument : scroller;
-      scrollTarget.addEventListener('scroll', checkUserScroll, { passive: true });
-      request.scrollTarget = scrollTarget;
-      request.onScroll = checkUserScroll;
+  private pressArrived(previousState: EntryListState): boolean {
+    const press = this.pendingPress;
+    if (!press) return false;
+    if (press.kind === 'reveal') {
+      const revealed = previousState.startId !== null && this.state.startId === null;
+      if (revealed) this.pendingPress = null;
+      return revealed;
     }
 
-    this.pendingRequest = request;
-    void Promise.resolve(query.fetchNextPage()).finally(() => {
-      if (this.pendingRequest?.id !== id) return;
-      request.settled = true;
-      // Clear if no React commit follows (e.g. cancelled or no-op fetch) so the mark never leaks to a later read.
-      request.cleanupTimer = setTimeout(() => {
-        if (this.pendingRequest?.id === id) {
-          this.clearPendingRequest();
-        }
-      }, 0);
-    });
+    const { query } = this.props;
+    const pages = query?.data?.pages ?? [];
+    const index = pages.indexOf(press.lastPage);
+    if (index === -1) {
+      this.pendingPress = null;
+      return false;
+    }
+    const arrived = index < pages.length - 1;
+    // TanStack keeps the old error visible during a retry. Only a new next-page error ends this press.
+    const failed = query?.isFetchNextPageError && query.errorUpdateCount !== press.errorUpdateCount;
+    if (arrived || failed) this.pendingPress = null;
+    return arrived;
   }
 
   override getSnapshotBeforeUpdate(previousProps: EntryListProps<E>, previousState: EntryListState): Snapshot {
@@ -275,22 +219,15 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     if (!this.runsOldToNew) {
       return { control: control ?? undefined, anchors: [] };
     }
-    if (this.pendingRequest && !this.pendingRequest.userScrolled && this.pendingRequest.onScroll) {
-      this.pendingRequest.onScroll();
+    const press = this.pendingPress;
+    const position = press?.position;
+    if (press && !press.moved && position) {
+      press.moved = topInScrollView(position.element, position.scroller) !== position.top;
     }
     const list = this.list.current;
-    if (!list || list.children.length === 0) {
-      return { control: control ?? undefined, anchors: [] };
-    }
-    const scroller = scrollerOf(list);
-    if (!scroller) {
-      return { control: control ?? undefined, anchors: [] };
-    }
-    const previousVisible = visibleNewestFirst(previousProps, previousState.startId).visible;
-    const renderedIds = [...previousVisible].reverse().map((entry) => entry.id);
     return {
       control: control ?? undefined,
-      anchors: captureScrollAnchors(list, renderedIds, scroller),
+      anchors: this.anchorsFor(previousProps, previousState, list ? scrollerOf(list) : null),
     };
   }
 
@@ -325,31 +262,20 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
         controlLeft || topChromeSignature(previousProps, previousState) !== topChromeSignature(this.props, this.state);
       if (entriesChangedAbove || chromeChangedAbove) {
         const delta = anchor.element.getBoundingClientRect().top - anchor.top;
-        this.scrollBy(scroller, delta);
+        if (delta !== 0) scroller.scrollTop += delta;
       }
     }
 
-    // Consume the user-initiated request mark when its update commits (including failed or cancelled requests)
-    // so it never authorizes a later automatic read.
-    let userInitiated = false;
-    let userScrolled = false;
-    const pending = this.pendingRequest;
-    if (pending) {
-      if (pending.kind === 'reveal') {
-        userInitiated = true;
-        userScrolled = pending.userScrolled;
-        this.clearPendingRequest();
+    const press = this.pendingPress;
+    const canReveal = this.pressArrived(previousState) && !press?.moved;
+    const waiting = this.pendingPress;
+    if (waiting && !waiting.moved) {
+      // Measure after the list's changes and scroll correction so they never count as reader movement.
+      const position = waiting.position;
+      if (position?.element.isConnected) {
+        position.top = topInScrollView(position.element, position.scroller);
       } else {
-        const isFetchingNext = Boolean(this.props.query?.isFetchingNextPage);
-        const wasFetchingNext = Boolean(previousProps.query?.isFetchingNextPage);
-        const isFetching = Boolean(this.props.query?.isFetching);
-        const wasFetching = Boolean(previousProps.query?.isFetching);
-        const finished = !isFetchingNext && (pending.settled || wasFetchingNext || (wasFetching && !isFetching));
-        if (finished) {
-          userInitiated = !this.props.query?.isFetchNextPageError;
-          userScrolled = pending.userScrolled;
-          this.clearPendingRequest();
-        }
+        waiting.position = this.viewPosition();
       }
     }
 
@@ -374,38 +300,22 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
       return;
     }
 
-    const previousOldest = previousVisible[previousVisible.length - 1];
-    const previousOldestIndex = previousOldest
-      ? currentVisible.findIndex((entry) => entry.id === previousOldest.id)
-      : -1;
+    const oldestSurvivorIndex = currentVisible.findLastIndex((entry) => shownBefore.has(entry.id));
     const addedAbove =
-      previousOldestIndex !== -1 && previousOldestIndex + 1 < currentVisible.length
-        ? (list?.children[currentVisible.length - 1 - (previousOldestIndex + 1)] ?? null)
+      oldestSurvivorIndex !== -1 && oldestSurvivorIndex + 1 < currentVisible.length
+        ? list?.children[currentVisible.length - 2 - oldestSurvivorIndex]
         : null;
 
-    // Only a user-initiated paging request moves focus off a surviving control. If the person scrolled away while
-    // waiting, their scroll wins: keep focus on a surviving control without scrolling, or hand focus to the
-    // successor (nearest added entry when the control left) without scrolling.
-    if (userInitiated && !userScrolled && addedAbove instanceof HTMLElement) {
-      addedAbove.focus({ preventScroll: true });
-      const targetScroller = scroller ?? scrollerOf(addedAbove);
-      if (targetScroller) this.scrollBy(targetScroller, revealDeltaIfHidden(addedAbove, targetScroller));
-      return;
-    }
-
-    if (!controlLeft) return;
-    const target =
-      this.loadMore.current ??
-      (addedAbove instanceof HTMLElement ? addedAbove : null) ??
-      firstAddedElement ??
-      this.oldestShown() ??
-      this.root.current;
-    if (target instanceof HTMLElement) {
-      target.focus({ preventScroll: true });
-      if (userInitiated && !userScrolled && target !== this.root.current) {
-        const targetScroller = scroller ?? scrollerOf(target);
-        if (targetScroller) this.scrollBy(targetScroller, revealDeltaIfHidden(target, targetScroller));
-      }
+    // A surviving control hands over only for its own arrival or reveal while the reader stayed put.
+    // A removed control hands over to the nearest entry newly shown above, then to a surviving control or entry.
+    if (!controlLeft && !(canReveal && addedAbove)) return;
+    const target = addedAbove ?? this.loadMore.current ?? firstAddedElement ?? this.oldestShown() ?? this.root.current;
+    if (!(target instanceof HTMLElement)) return;
+    target.focus({ preventScroll: true });
+    if (canReveal && target !== this.root.current) {
+      const targetScroller = scroller ?? scrollerOf(target);
+      const delta = targetScroller ? revealDeltaIfHidden(target, targetScroller) : 0;
+      if (targetScroller && delta !== 0) targetScroller.scrollTop += delta;
     }
   }
 
@@ -413,20 +323,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     const { merged, visible } = visibleNewestFirst(this.props, this.state.startId);
     if (visible.length === merged.length) return this.fetchNextPage(event);
     event.currentTarget.focus({ preventScroll: true });
-    this.clearPendingRequest();
-    this.pendingRequest = {
-      id: ++this.requestSeq,
-      kind: 'reveal',
-      settled: true,
-      userScrolled: false,
-      scroller: null,
-      scrollTarget: null,
-      lastScrollTop: 0,
-      refElement: null,
-      refTop: 0,
-      onScroll: null,
-      cleanupTimer: null,
-    };
+    this.pendingPress = { kind: 'reveal', position: this.viewPosition(), moved: false };
     this.setState({ startId: null });
   };
 
@@ -436,11 +333,18 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
     // Some browsers do not focus a clicked button; without focus the entries it loads could not take it over.
     event.currentTarget.focus({ preventScroll: true });
     if (this.state.startId !== null) this.setState({ startId: null });
-    if (this.runsOldToNew) {
-      this.startFetchRequest(query);
-    } else {
-      void query.fetchNextPage();
-    }
+    const lastPage = query.data?.pages.at(-1);
+    this.pendingPress =
+      this.runsOldToNew && lastPage
+        ? {
+            kind: 'page',
+            lastPage,
+            errorUpdateCount: query.errorUpdateCount,
+            position: this.viewPosition(),
+            moved: false,
+          }
+        : null;
+    void query.fetchNextPage();
   };
 
   private renderControl(hasHidden: boolean): React.ReactElement {

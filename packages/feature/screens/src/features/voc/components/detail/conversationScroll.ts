@@ -24,6 +24,14 @@ export function scrollerOf(element: Element): Element | null {
   return element.ownerDocument.scrollingElement;
 }
 
+// Use CSS-pixel geometry without rounding. The document scrolls against the viewport origin.
+export function topInScrollView(element: Element, scroller: Element | null): number {
+  const top = element.getBoundingClientRect().top;
+  return scroller && scroller !== element.ownerDocument.scrollingElement
+    ? top - scroller.getBoundingClientRect().top
+    : top;
+}
+
 function stickyOffsetOf(target: HTMLElement, scroller: Element): number {
   const page = target.closest('[data-platform-page]');
   // A scroll pane inside `[data-platform-page]` sits below the page head, so the page's offset does not cover it.
