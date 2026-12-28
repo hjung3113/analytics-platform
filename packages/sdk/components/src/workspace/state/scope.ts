@@ -1,8 +1,9 @@
 import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
+import { arrangedOnly, sameRecord } from './declared';
 import { initializedWorkspace, normalizeWorkspace, readWorkspace, restoreWorkspace } from './read';
 import { awaitsViewport, limitOpenedRows, resolveRowLimits } from './rows';
-import { keepSameState, sameStored } from './sameState';
+import { keepSameState } from './sameState';
 import { serializePreference } from './storage';
 import type { Command, Ctx, RowPlacement, Viewport, WorkspaceSpec, WorkspaceState } from './types';
 
@@ -31,21 +32,28 @@ export function settleWaitingRows({ state, opened }: Opened, ctx: Ctx & { viewpo
  * default, and one that stands as declared since «기본 배치» opens anew at every step. `seen` is the layout the person was reading, drawn with the minimums `rowMinimum`. `stores` says whether that left something else to store, which a limit is not.
  */
 export function reconcileWorkspaceDeclaration({ state, opened }: Opened, { followsDefault, stepChanged = false, seen, rowMinimum, rowPlacement }: { followsDefault: boolean; stepChanged?: boolean; seen: Layout; rowMinimum: WorkspaceSpec['rowMinimum']; rowPlacement?: RowPlacement }, ctx: Ctx): Opened & { stores: boolean } {
-  const record: unknown = stepChanged && state.declared ? JSON.parse(serializePreference(state)) : undefined;
+  const record: unknown = stepChanged && state.declared !== undefined ? JSON.parse(serializePreference(state)) : undefined;
   const read = (viewport: Ctx['viewport']) => followsDefault ? readWorkspace(null, ctx.spec, { ...ctx, viewport })
     : record ? keepSameState(state, openScope({ ...ctx, viewport }, record).state) : normalizeWorkspace(state, { ...ctx, viewport, before: { layout: seen, rowMinimum, rowPlacement } }, 'live', seen);
   const next = read(ctx.viewport);
   // A declaration arriving with the first measurement owes only its own changes.
   const owed = ctx.viewport && state.layout.mode === 'stack' && state.layout.rows.some(({ px }) => px === undefined) ? read(null) : next;
-  return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameStored(state, owed) };
+  return { state: next, opened: followsDefault ? { ...opened, state: next } : opened, stores: !sameRecord(state, owed) };
 }
 
-/** `untouched`: nobody arranged anything here, now or before. Every step stands as declared then, so a reset that finds the declared rows changes nothing. */
-export function applyWorkspaceCommands(state: WorkspaceState, commands: readonly Command[], ctx: Ctx, untouched = false): WorkspaceState {
-  const next = commands.reduce((current, command) => applyCommand(current, command, ctx), state);
-  if (!untouched || !next.declared) return next;
-  const { declared: _declared, ...arranged } = next;
-  return sameStored(state, arranged) ? keepSameState(state, arranged) : next;
+export function applyWorkspaceCommands(state: WorkspaceState, commands: readonly Command[], ctx: Ctx): WorkspaceState {
+  return commands.reduce((current, command) => applyCommand(current, command, ctx), state);
+}
+/** «기본 배치» with steps where nobody arranged anything, now or before: every step stands as declared already, so it only takes the heights of the area and is no edit. A command beside it that changes nothing does not count. */
+export function resetUntouched({ state, opened }: Opened, edited: boolean, commands: readonly Command[], ctx: Ctx): Opened | null {
+  if (edited || opened.hasStoredState || !ctx.spec.awayIds || !commands.some(({ type }) => type === 'reset')) return null;
+  let next = state;
+  for (const command of commands) {
+    const after = applyCommand(next, command, ctx);
+    if (command.type !== 'reset' && after !== next) return null;
+    next = keepSameState(next, arrangedOnly(after));
+  }
+  return { state: next, opened: next === state ? opened : { ...opened, state: next } };
 }
 
 // A local command creates the first token for an opening. Declaration changes

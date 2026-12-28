@@ -1,5 +1,5 @@
 import { isRecord } from '@ap/contracts';
-import { sameStored } from './sameState';
+import { sameStored, sameValue } from './sameState';
 import type { Command, WorkspaceSpec, WorkspaceState } from './types';
 
 // «기본 배치» in a workspace with steps (#4748). One arrangement serves every step, so the declared rows of the step it is pressed at would open the other
@@ -11,23 +11,33 @@ export function rememberedEdges(panels: WorkspaceState['panels']): Pick<Workspac
   return edges.length ? { panels: Object.fromEntries(edges) } : {};
 }
 
-/** What is stored of `state`: without rows while every step stands as declared. */
+/** What is stored of `state`: without rows, and with the preset the reset was made with, while every step stands as declared. */
 export function recordOf({ declared, ...state }: WorkspaceState): object {
-  if (!declared) return state;
-  const { version, preset, layout: { mode }, shell, maximized } = state;
-  return { version, preset, layout: { mode }, ...rememberedEdges(state.panels), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}) };
+  if (declared === undefined) return state;
+  const { version, layout: { mode }, shell, maximized } = state;
+  return { version, preset: declared, layout: { mode }, ...rememberedEdges(state.panels), ...(shell ? { shell } : {}), ...(maximized ? { maximized } : {}) };
 }
+/** Whether both leave the same to store. Two that stand as declared can show different rows, each those of its step. */
+export const sameRecord = (left: WorkspaceState, right: WorkspaceState): boolean =>
+  left.declared !== undefined && right.declared !== undefined ? sameValue(recordOf(left), recordOf(right)) : sameStored(left, right);
 
-export type DeclaredRecord = Record<string, unknown> & { layout: Record<string, unknown> };
-/** Whether a stored record leaves the arrangement to the declaration of the step that opens it. */
+export type DeclaredRecord = Record<string, unknown> & { preset: string; layout: { mode: unknown } };
+const KEYS = new Set(['version', 'preset', 'layout', 'panels', 'shell', 'maximized']);
+/** Whether `input` is what `recordOf` writes for a reset. One that lost its rows but still puts a panel away is repaired as any other. */
 export const isDeclaredRecord = (input: unknown): input is DeclaredRecord =>
-  isRecord(input) && isRecord(input.layout) && !Object.hasOwn(input.layout, 'root') && !Object.hasOwn(input.layout, 'rows');
+  isRecord(input) && Object.keys(input).every(key => KEYS.has(key)) && typeof input.preset === 'string' && isRecord(input.layout) && Object.keys(input.layout).join() === 'mode'
+  && (input.panels === undefined || (isRecord(input.panels) && Object.values(input.panels).every(intent =>
+    isRecord(intent) && Object.keys(intent).length === 2 && typeof intent.edge === 'string' && isRecord(intent.place) && intent.place.at === 'free')));
 
-/** `next`, made of `state` by `command`: a reset gives every step its declaration, and the first change after it ends that. */
+export function arrangedOnly({ declared: _declared, ...state }: WorkspaceState): WorkspaceState { return state; }
+
+/**
+ * `next`, made of `state` by `command`: with steps, a reset gives every one of them its declaration, and the first change after it ends that.
+ * A panel that is deleted is no such change: the menu declares the steps without it.
+ */
 export function withDeclared(state: WorkspaceState, next: WorkspaceState, command: Command, spec: WorkspaceSpec): WorkspaceState {
-  if (command.type === 'reset') return next.declared || !(spec.awayIds || state.declared) ? next : { ...next, declared: true };
-  if (!next.declared || command.type === 'stage' || command.type === 'measure' || command.type === 'constraints' || command.type === 'restoreRows'
+  if (command.type === 'reset') return spec.awayIds ? next.declared === next.preset ? next : { ...next, declared: next.preset } : next.declared === undefined ? next : arrangedOnly(next);
+  if (next.declared === undefined || command.type === 'stage' || command.type === 'measure' || command.type === 'constraints' || command.type === 'restoreRows' || command.type === 'delete'
     || sameStored(state, next)) return next;
-  const { declared: _declared, ...changed } = next;
-  return changed;
+  return arrangedOnly(next);
 }

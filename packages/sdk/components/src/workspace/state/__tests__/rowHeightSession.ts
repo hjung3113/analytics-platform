@@ -4,7 +4,7 @@ import { layoutPanelOrder } from '../layoutPanels';
 import { panelOrder, type FreeNode, type Layout } from '../../../dock/engine/tree';
 import { automaticRows, layoutForDisplay } from '../rows';
 import { sameStored } from '../sameState';
-import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, settleWaitingRows, type ScopeOpening } from '../scope';
+import { applyWorkspaceCommands, openScope, owedPreference, reconcileWorkspaceDeclaration, resetUntouched, settleWaitingRows, type ScopeOpening } from '../scope';
 import { serializePreference } from '../storage';
 import { isRowResize } from '../store';
 import type { Command, Ctx, WorkspaceSpec, WorkspaceState } from '../types';
@@ -111,7 +111,9 @@ export function declare(s: Session, before: Declared, d: Declared, area: Area): 
 }
 
 export function dispatch(s: Session, commands: readonly Command[], d: Declared, area: Area): Session {
-  const state = applyWorkspaceCommands(s.state, commands, { ...ctxOf(d, area), lastFit: s.lastFit }, !s.edited && !s.opened.hasStoredState);
+  const ctx = { ...ctxOf(d, area), lastFit: s.lastFit }, untouched = resetUntouched(s, s.edited, commands, ctx);
+  if (untouched) return observe({ ...s, ...untouched }, d, area);
+  const state = applyWorkspaceCommands(s.state, commands, ctx);
   const storesOther = !sameStored(s.state, state);
   const dragged = !storesOther && state !== s.state && commands.some(isRowResize);
   return observe({ ...s, state, edited: s.edited || storesOther || dragged }, d, area);

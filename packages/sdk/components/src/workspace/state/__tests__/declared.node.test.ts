@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { FreeNode, Layout } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { initializedWorkspace, restoreWorkspace } from '../read';
-import { reconcileWorkspaceDeclaration } from '../scope';
+import { reconcileWorkspaceDeclaration, resetUntouched, type ScopeOpening } from '../scope';
 import { serializePreference } from '../storage';
 import type { Command, Ctx, WorkspaceState } from '../types';
 import { column, draw, group, row } from './steps.inputs';
@@ -44,7 +44,7 @@ describe.each(['fit', 'stack'] as const)('«기본 배치» with steps, %s', mod
     const together = step('together', ids, group('main', 'tree', 'other')), again = reset(applyCommand(initializedWorkspace(together, { mode }), { type: 'moveBelow', panelId: 'tree' }, together), together);
     const next = applyCommand(again, command, together);
     expect(stored(next).layout).toStrictEqual(JSON.parse(JSON.stringify(next.layout)));
-    expect(applyCommand(again, { type: 'measure' }, together).declared).toBe(true);
+    expect(applyCommand(again, { type: 'measure' }, together).declared).toBe('together');
   });
 
   it('opens anew at another step only, not when the menu changes a height', () => {
@@ -56,6 +56,52 @@ describe.each(['fit', 'stack'] as const)('«기본 배치» with steps, %s', mod
     if (mode === 'stack') expect(fresh(taller, mode)).not.toBe(draw(state.layout));
     expect(declare(false, taller).layout).toEqual(state.layout);
   });
+});
+
+describe('what «기본 배치» left for the other steps', () => {
+  const columns = (id: string, sizes: number[]) => step(id, ['main', 'tree'], row(sizes, group('tree'), group('main')));
+  const opened = (state: WorkspaceState): ScopeOpening => ({ state, hasStoredState: true });
+  const go = (state: WorkspaceState, ctx: Ctx) => reconcileWorkspaceDeclaration({ state, opened: opened(state) }, { followsDefault: false, stepChanged: true, seen: state.layout, rowMinimum: undefined }, ctx);
+  const moved = (ctx: Ctx) => applyCommand(initializedWorkspace(ctx, { mode: 'fit' }), { type: 'moveBelow', panelId: 'tree' }, ctx);
+
+  it('is nothing new to store when another step opens', () => {
+    expect(go(reset(moved(one), one), two).stores).toBe(false);
+  });
+  it('stays when a panel is removed for good, without the edge it was collapsed at', () => {
+    const here = columns('here', [20, 80]), there = columns('there', [52, 48]);
+    const collapsed = applyCommand(moved(one), { type: 'collapse', panelId: 'tree', edge: 'right' }, one), state = reset({ ...collapsed, panels: { ...collapsed.panels, other: { place: { at: 'free' }, edge: 'right' } } }, here);
+    expect(Object.keys(stored(state).panels ?? {})).toEqual(['tree', 'other']);
+    const gone = applyCommand(state, { type: 'delete', panelId: 'other', panelIds: [] }, { ...here, spec: { ...here.spec, awayIds: new Set() } });
+    expect(stored(gone)).toStrictEqual({ version: 2, preset: 'here', layout: { mode: 'fit' }, panels: { tree: { place: { at: 'free' }, edge: 'right' } } });
+    expect(draw(go(gone, there).state.layout)).toBe(fresh(there, 'fit'));
+  });
+  it('keeps the preset of the step it was pressed at, whichever steps are opened in between', () => {
+    const a = columns('a', [20, 80]), b = columns('b', [30, 70]), both = columns('a', [20, 80]);
+    both.spec.presets = [...both.spec.presets, ...b.spec.presets];
+    const state = reset(moved(a), a), between = go(state, b).state;
+    expect([between.preset, draw(between.layout)]).toEqual(['b', fresh(b, 'fit')]);
+    expect(stored(between)).toEqual(stored(state));
+    expect(draw(go(between, both).state.layout)).toBe(draw(go(state, both).state.layout));
+  });
+  it('is not read out of a record that lost its rows but still hides a panel', () => {
+    const record = { version: 2, preset: 'one', layout: { mode: 'fit' }, panels: { tree: { place: { at: 'hidden' } } } }, { state } = restoreWorkspace(record, one, 'opened');
+    expect(state.declared).toBeUndefined();
+    expect(go(state, two).state.panels?.tree?.place.at).toBe('hidden');
+  });
+  it('is not read out of a record in a workspace without steps', () => {
+    const { awayIds: _away, ...spec } = one.spec;
+    expect(restoreWorkspace({ version: 2, preset: 'one', layout: { mode: 'fit' } }, { ...one, spec }, 'opened').state.declared).toBeUndefined();
+  });
+});
+
+it('takes the heights of another area without an edit where nobody arranged anything', () => {
+  const taller = { ...two, viewport: { visible: 1000, fitBaseline: 900, oneRow: 300 } }, state = initializedWorkspace(two, { mode: 'stack' }), start = { state, opened: { state, hasStoredState: false } };
+  const next = resetUntouched(start, false, [{ type: 'reset' }], taller);
+  expect(draw(next!.state.layout)).toBe(fresh(taller, 'stack')); expect(next!.state.layout).not.toEqual(state.layout);
+  expect(next!.state.declared).toBeUndefined(); expect(next!.opened).toEqual({ state: next!.state, hasStoredState: false });
+  expect(resetUntouched(start, true, [{ type: 'reset' }], taller)).toBeNull();
+  expect(resetUntouched(start, false, [{ type: 'mode', mode: 'stack' }, { type: 'reset' }], taller)).toEqual(next);
+  expect(resetUntouched(start, false, [{ type: 'hide', panelId: 'tree' }, { type: 'reset' }], taller)).toBeNull();
 });
 
 it('starts a step from its own stack preset when the record names a preset of another step', () => {

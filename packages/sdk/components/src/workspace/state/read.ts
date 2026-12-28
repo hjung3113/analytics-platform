@@ -118,11 +118,11 @@ const withPresetHere = (record: DeclaredRecord, { presets, stackPreset }: Worksp
   stackPreset && record.layout.mode === 'stack' && !presets.some(({ id }) => id === record.preset) ? { ...record, preset: stackPreset } : record;
 
 export function restoreWorkspace(input: unknown, ctx: Ctx, origin: 'stored' | 'opened' = 'stored'): { state: WorkspaceState; hasStoredState: boolean } {
-  const declared = isDeclaredRecord(input);
-  const saved = parseStoredWorkspace(declared ? withPresetHere(input, ctx.spec) : input, ctx);
+  const declared = ctx.spec.awayIds && isDeclaredRecord(input) ? input : null;
+  const saved = parseStoredWorkspace(declared ? withPresetHere(declared, ctx.spec) : input, ctx);
   if (!saved) return { state: initializedWorkspace(ctx), hasStoredState: false };
   const state = normalizeWorkspace(saved, ctx, origin);
-  return { state: declared ? { ...state, declared: true } : state, hasStoredState: true };
+  return { state: declared ? { ...state, declared: declared.preset } : state, hasStoredState: true };
 }
 
 export function readWorkspace(input: unknown, spec: WorkspaceSpec, context: Ctx): WorkspaceState {

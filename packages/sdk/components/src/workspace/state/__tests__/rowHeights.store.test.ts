@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openScope, reconcileWorkspaceDeclaration, settleWaitingRows } from '../scope';
 import { WORKSPACE_WRITE_DELAY_MS } from '../storage';
 import { createMemoryHandle, createPaneOwner, holdWorkspace, type PaneView } from '../store';
-import type { Command, Viewport } from '../types';
+import type { Command, Viewport, WorkspaceSpec } from '../types';
 import { group, rowsIn, specOf, type Declared } from './rowHeightSession';
 
 const upper = group('main', 'tab');
@@ -401,5 +401,47 @@ describe.each([['without steps', false], ['with steps', true]] as const)('FIX6-A
     const reopened = openScope({ spec, viewport: { visible: 600, fitBaseline: 860, oneRow: 300 } }, storedAfter);
     // Single automatic row stays without px in storage (never reverts to 200px).
     expect(rowsIn(reopened.state.layout).map(({ px }) => px)).toEqual([undefined]);
+  });
+});
+
+describe('«기본 배치» with steps, in two panes and in an untouched one (#4748)', () => {
+  afterEach(() => { vi.useRealTimers(); });
+  const declared = (shown: Declared['shown']): Declared => ({ steps: true, shown, prefs: {}, minimum: 200, revision: 0 });
+  const declaredSpec = specOf;
+  // Rows take the heights of the preset, shared out over the area, when no panel asks for one.
+  const sharedOut = (d: Declared): WorkspaceSpec => { const { panelIds, primaryId, initialMode, initialPreset, presets, awayIds } = specOf(d); return { panelIds, primaryId, initialMode, initialPreset, presets, awayIds }; };
+  const area: Viewport = { visible: 600, fitBaseline: 860, oneRow: 300 };
+  function pane(map: Map<string, string>, d: Declared, specOf: (d: Declared) => WorkspaceSpec = declaredSpec) {
+    const storage = { getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => { map.set(key, value); } };
+    const keys = { current: 'test:4748-two-panes' }, reopened = vi.fn(), env = (now: Declared, viewport = area) => ({ spec: specOf(now), viewport, keys, writable: true });
+    const input = map.get(keys.current), opened = openScope({ spec: specOf(d), viewport: area }, input === undefined ? null : JSON.parse(input));
+    let view: PaneView = { rev: 1, opening: { scope: null, opened, at: 0 }, state: opened.state, edit: null, declaration: { identity: JSON.stringify(d), ids: specOf(d).panelIds }, removedSeq: null };
+    const handle = holdWorkspace(keys, storage, (next, again) => { view = next; if (again) reopened(); }, createPaneOwner());
+    handle.present(view, env(d));
+    return {
+      handle, reopened, view: () => view, dispatch: (command: Command, viewport = area) => { handle.dispatch([command], () => viewport); handle.present(view, env(d, viewport)); },
+      go(next: Declared) {
+        const { state, opened: opening, stores } = reconcileWorkspaceDeclaration({ state: view.state, opened: view.opening.opened }, { followsDefault: false, stepChanged: true, seen: view.state.layout, rowMinimum: specOf(d).rowMinimum }, { spec: specOf(next), viewport: area });
+        view = { ...view, state, opening: { ...view.opening, opened: opening }, edit: view.edit && stores ? { consumed: false } : view.edit, declaration: { identity: JSON.stringify(next), ids: specOf(next).panelIds } };
+        handle.present(view, env(next));
+      },
+    };
+  }
+  it.each([['is still owed', 0], ['was written', WORKSPACE_WRITE_DELAY_MS]])('leaves the other pane alone when this one goes to another step while the reset %s', (_, wait) => {
+    vi.useFakeTimers();
+    const map = new Map<string, string>(), here = pane(map, declared({ third: true })), other = pane(map, declared({ third: true }));
+    here.dispatch({ type: 'hide', panelId: 'third' }); here.dispatch({ type: 'reset' });
+    vi.advanceTimersByTime(wait); other.reopened.mockClear();
+    here.go(declared({ third: true, detail: true }));
+    vi.advanceTimersByTime(WORKSPACE_WRITE_DELAY_MS);
+    expect(other.reopened).not.toHaveBeenCalled();
+    expect([...map.values()]).toEqual([JSON.stringify({ version: 2, preset: 'base', layout: { mode: 'stack' } })]);
+    here.handle.release(); other.handle.release();
+  });
+  it('stores nothing for a reset in another area where nobody arranged anything', () => {
+    const map = new Map<string, string>(), { handle, view, dispatch } = pane(map, declared({ third: true }), sharedOut), before = view().state;
+    dispatch({ type: 'reset' }, { visible: 900, fitBaseline: 1100, oneRow: 500 });
+    expect(view().state.layout).not.toEqual(before.layout); expect(view().edit).toBeNull();
+    handle.release(); expect(map.size).toBe(0);
   });
 });
