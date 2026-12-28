@@ -257,6 +257,15 @@ describe('what stays', () => {
       vi.advanceTimersByTime(20); expect(settled).toEqual([]); flush(); vi.advanceTimersByTime(200); expect(settled).toEqual([[0, 300 * S]]);
     } finally { vi.useRealTimers(); }
   });
+  it('the news of the first view of another query, also when it is the same view', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const view = new TimelineViewStore(), told: string[] = []; view.subscribe(() => { told.push('frame'); }, { when: 'frame' }); view.subscribe(() => { told.push('settled'); }, { when: 'settled' });
+      const { rerender } = shown({ view }), before = view.get(); vi.advanceTimersByTime(140); told.length = 0;
+      rerender(tree({ view, data: { ...data, revision: 'two' } })); vi.advanceTimersByTime(20); expect(told).toEqual([]);
+      flush(); expect(told).toEqual(['frame']); vi.advanceTimersByTime(200); expect(told).toEqual(['frame', 'settled']); expect(view.get()).toEqual(before);
+    } finally { vi.useRealTimers(); }
+  });
   it('the settled view, when another one was set and never drawn', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
