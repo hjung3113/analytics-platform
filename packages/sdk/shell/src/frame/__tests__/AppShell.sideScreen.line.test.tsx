@@ -254,7 +254,7 @@ it('returns to the share the person set when Escape ends a drag begun while a na
   expect(held).toBeLessThan(60);
   split.setPointerCapture = vi.fn(); split.hasPointerCapture = () => false;
   const pointer = (type: string, clientX: number) => {
-    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX });
+    const event = new MouseEvent(type, { bubbles: true, button: 0, buttons: 1, clientX });
     Object.defineProperty(event, 'pointerId', { value: 7 }); fireEvent(split, event);
   };
   pointer('pointerdown', 400); pointer('pointermove', 360);

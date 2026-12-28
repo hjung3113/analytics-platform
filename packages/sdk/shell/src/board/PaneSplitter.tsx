@@ -58,7 +58,8 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
       change(event.key === 'Home' ? bounds.min : event.key === 'End' ? bounds.max : value + delta, true);
     }}
     onPointerDown={event => {
-      if (event.button !== 0 || extent <= 0) { finish(); return; }
+      // One drag at a time: another finger or button leaves it to the pointer that began it.
+      if (drag.current || event.button !== 0 || extent <= 0) return;
       event.preventDefault();
       event.currentTarget.focus({ preventScroll: true });
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -67,13 +68,16 @@ export function PaneSplitter({ horizontal, label, controls, value, kept, bounds,
     onPointerMove={event => {
       const active = drag.current;
       if (!active || active.pointerId !== event.pointerId) return;
+      // The first button can come up while another one is held: that is a move, not a pointerup.
+      if ((event.buttons & 1) === 0) { finish(); return; }
       active.last = change(active.value + ((horizontal ? event.clientY : event.clientX) - active.start) / active.extent * 100, false);
     }}
     onPointerUp={event => {
       if (drag.current?.pointerId !== event.pointerId) return;
       finish();
     }}
-    onPointerCancel={finish} onLostPointerCapture={finish}
+    onPointerCancel={event => { if (drag.current?.pointerId === event.pointerId) finish(); }}
+    onLostPointerCapture={finish} onBlur={finish}
     className={cn('absolute left-(--split-left) top-(--split-top) h-(--split-height) w-(--split-width) z-20 flex touch-none select-none items-center justify-center rounded-xs forced-focus-outline focus-visible:ring-2 focus-visible:ring-focus-ring', horizontal ? 'cursor-row-resize' : 'cursor-col-resize')}>
     <span aria-hidden className={cn('rounded-full', grip, horizontal ? 'h-0.5 w-8' : 'h-8 w-0.5')} />
   </div>;

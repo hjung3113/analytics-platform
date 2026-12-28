@@ -18,6 +18,15 @@ beforeEach(async () => {
   };
 });
 afterEach(() => { tidy(); vi.doUnmock('../WindowTabs'); });
+/** Wide enough for two screens side by side. */
+function wide() {
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 800 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
+    unobserve() {}
+    disconnect() {}
+  });
+}
 
 it('drops a pick of the person before when another one is there by the time the code comes', async () => {
   const { rerender } = await shell.start('/mars/a?v=1');
@@ -66,52 +75,40 @@ it('«탭 배치» pressed before its code is there opens once that has come, wi
 });
 
 it('keeps the focus on «탭 배치» when its code comes while a person is on it', async () => {
-  // Wide enough for the splitter, whose use asks for that code without going anywhere.
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 800 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
-    unobserve() {}
-    disconnect() {}
-  });
+  wide();
   await shell.start('/mars/a?v=1');
   const button = () => screen.getByRole('button', { name: /^탭 배치 저장 및 열기/ });
   const early = button();
   act(() => { early.focus(); });
   await act(async () => { shell.main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
-  fireEvent.keyDown(screen.getByRole('separator', { name: '두 화면 너비 조절' }), { key: 'ArrowLeft' });
+  // The screen beside asks for that code, and takes the focus as it opens.
   act(() => { early.focus(); });
   await arrive();
   expect([early.isConnected, document.activeElement === button()]).toEqual([false, true]);
 });
 
-it('keeps queued resizes per tab and set before the tab-list chunk arrives', async () => {
-  vi.stubGlobal('ResizeObserver', class {
-    constructor(private readonly callback: ResizeObserverCallback) {}
-    observe(target: Element) { this.callback([{ target, contentRect: { width: 1200, height: 800 } } as ResizeObserverEntry], this as unknown as ResizeObserver); }
-    unobserve() {}
-    disconnect() {}
-  });
-  await shell.start('/mars/a?v=1');
+it('offers no splitter until the list can keep a width, so a new side starts at the last ratio whenever the list came', async () => {
+  wide();
+  const { unmount } = await shell.start('/mars/a?v=1');
+  const splitter = () => screen.queryByRole('separator', { name: '두 화면 너비 조절' });
   await act(async () => { shell.main.setSide({ menuId: 'b', params: {}, query: '?v=1' }); });
-  const sideB = shell.main.sides[0].id;
-  const splitter = () => screen.getByRole('separator', { name: '두 화면 너비 조절' });
-  // Resize A/B from 50 to 65 by keyboard (3 x ArrowRight = +15).
-  for (let i = 0; i < 3; i += 1) fireEvent.keyDown(splitter(), { key: 'ArrowRight' });
-  // Replace B with C, then resize A/C from 50 to 40 by keyboard (2 x ArrowLeft = -10).
-  await act(async () => { shell.main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
-  const sideC = shell.main.sides[0].id;
-  expect(sideC).not.toBe(sideB);
-  for (let i = 0; i < 2; i += 1) fireEvent.keyDown(splitter(), { key: 'ArrowLeft' });
+  expect([shell.main.sides.length, splitter()]).toEqual([1, null]);
   await arrive();
-
-  const { liveTabsKey } = await import('../liveTabsSession');
-  const raw = sessionStorage.getItem(liveTabsKey(`${window.location.origin}/ ${shell.session.user.id}`));
-  expect(raw).not.toBeNull();
-  const saved = JSON.parse(raw!) as { board: { sheets: { tree: { sizes: number[] }; arrangements?: { sizes: number[]; children: { panes: string[] }[] }[] }[] } };
-  const [sheet] = saved.board.sheets;
-  expect(sheet.tree.sizes[0]).toBe(40);
-  const ab = sheet.arrangements?.find(tree => tree.children.some(child => child.panes.includes(sideB)));
-  expect(ab?.sizes[0]).toBe(65);
+  for (let i = 0; i < 3; i += 1) fireEvent.keyDown(splitter()!, { key: 'ArrowRight' });
+  await shell.settle();
+  await act(async () => { shell.main.closeSide(shell.main.sides[0].id); });
+  await act(async () => { shell.main.setSide({ menuId: 'c', params: {}, query: '?v=1' }); });
+  await shell.settle();
+  expect(splitter()!.getAttribute('aria-valuenow')).toBe('65');
+  // A host that takes the whole platform away in the middle of a drag.
+  const handle = splitter()!;
+  handle.setPointerCapture = () => {}; handle.hasPointerCapture = () => false;
+  for (const [name, clientX] of [['pointerdown', 700], ['pointermove', 640]] as const) {
+    const event = new MouseEvent(name, { bubbles: true, buttons: 1, clientX });
+    Object.defineProperty(event, 'pointerId', { value: 7 });
+    fireEvent(handle, event);
+  }
+  expect(() => { unmount(); }).not.toThrow();
 });
 
 it('draws «탭 배치» the same before and after its code comes, with a ring for the keyboard', async () => {

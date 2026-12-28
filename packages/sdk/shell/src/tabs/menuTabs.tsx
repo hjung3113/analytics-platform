@@ -21,7 +21,6 @@ const AHEAD_DELAY_MS = 2000;
 /** Before the list has told it of a tab. */
 const NOT_ARRANGED: Arranged = { tab: null, share: 50, dock: null };
 const STRIP_HEIGHT = 'h-10 shrink-0';
-const pairKey = (tab: string, side: string) => JSON.stringify([tab, side]);
 
 /** Remembers the menu screens shown last: a person with one tab has no list yet, and may ask for a second one from the board. */
 function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
@@ -48,13 +47,12 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   const [asked, setAsked] = useState(false);
   const [railHost, setRailHost] = useState<HTMLElement | null>(null);
   const [told, setTold] = useState<{ owner: string; arranged: Arranged }>({ owner, arranged: NOT_ARRANGED });
-  /** Per-(tab, side) shares reported before the tab list attaches, shown only while that pair is on screen. */
-  const [preview, setPreview] = useState<{ owner: string; shares: ReadonlyMap<string, number> }>(() => ({ owner, shares: new Map() }));
+  const arranged = told.owner === owner ? told.arranged : NOT_ARRANGED;
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
   const handle = useRef<LiveTabsHandle | null>(null);
-  /** What waits for that code: at most one resize per (tab, side), replayed in the order they were made. */
-  const waiting = useRef<{ pick?: () => void; resizes: Map<string, () => void>; layouts?: () => void }>({ resizes: new Map() });
+  /** What waits for that code. */
+  const waiting = useRef<{ pick?: () => void; layouts?: () => void }>({});
   const [attached, setAttached] = useState(false);
   const standIn = useRef<HTMLButtonElement>(null);
   const nextInNewTab = useRef(false);
@@ -62,16 +60,7 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   useLayoutEffect(() => () => {
     nextInNewTab.current = false;
     last.current = null;
-    waiting.current = { resizes: new Map() };
   }, [owner]);
-
-  const shownTab = main?.tab ?? null;
-  const shownSide = main?.sides.length === 1 ? main.sides[0].id : null;
-  const baseArranged = told.owner === owner ? told.arranged : NOT_ARRANGED;
-  const previewShare = !attached && preview.owner === owner && shownTab !== null && shownSide !== null
-    ? preview.shares.get(pairKey(shownTab, shownSide))
-    : undefined;
-  const arranged = previewShare !== undefined ? { ...baseArranged, share: previewShare } : baseArranged;
 
   useEffect(() => {
     if (!enabled || !downloadAhead) return;
@@ -80,9 +69,8 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   }, [enabled, downloadAhead]);
 
   const runWaiting = useCallback(() => {
-    const { pick, resizes, layouts } = waiting.current;
-    waiting.current = { resizes: new Map() };
-    for (const run of resizes.values()) run();
+    const { pick, layouts } = waiting.current;
+    waiting.current = {};
     pick?.();
     layouts?.();
   }, []);
@@ -106,20 +94,8 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
   } : null), [enabled, inPlace, forPerson]);
-  // Addressed to the tab and side the resize was made in so a late or queued report never lands on another set.
-  const resize = useCallback((tab: string, side: string, next: number) => {
-    if (handle.current) { handle.current.resize(tab, side, next); return; }
-    const key = pairKey(tab, side);
-    setPreview(now => {
-      const shares = new Map(now.owner === owner ? now.shares : []);
-      shares.set(key, next);
-      return { owner, shares };
-    });
-    const run = forPerson(() => { handle.current?.resize(tab, side, next); });
-    waiting.current.resizes.delete(key);
-    waiting.current.resizes.set(key, run);
-    setAsked(true);
-  }, [owner, forPerson]);
+  // A report made as the list goes away has no list to be kept in.
+  const resize = useCallback((tab: string, side: string, next: number) => { handle.current?.resize(tab, side, next); }, []);
   const arrange = useCallback((tab: string, tree: LayoutNode) => { handle.current?.arrange(tab, tree); }, []);
   const giveUp = useCallback(() => { setGaveUp(true); runWaiting(); }, [runWaiting]);
 
@@ -141,7 +117,8 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
       {({ LiveTabs }) => <LiveTabs key={owner} owner={owner} last={last} attach={attach} inPlace={inPlace} hidden={hidden} stacked={stacked} inFront={inFront} railHost={railHost} onArranged={onArranged} onSide={onSide} />}
     </ScreenPartBody>
   </ShellBoundary>}</>;
-  return { value, strip, arranged, resize, arrange, gaveUp };
+  /** `resize` is null until there is a list to keep a width in. */
+  return { value, strip, arranged, resize: attached ? resize : null, arrange, gaveUp };
 }
 
 function GiveUp({ onGiveUp }: { onGiveUp: () => void }) {

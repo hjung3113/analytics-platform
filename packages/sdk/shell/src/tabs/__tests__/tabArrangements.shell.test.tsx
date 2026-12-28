@@ -48,7 +48,7 @@ const attachPointerCapture = (element: HTMLElement) => {
 };
 
 const firePointer = (element: HTMLElement, name: string, clientX: number, pointerId = 7) => {
-  const event = new MouseEvent(name, { bubbles: true, button: 0, clientX });
+  const event = new MouseEvent(name, { bubbles: true, button: 0, buttons: name === 'pointerup' ? 0 : 1, clientX });
   Object.defineProperty(event, 'pointerId', { value: pointerId });
   fireEvent(element, event);
 };
@@ -62,7 +62,7 @@ describe('splitter drag and focus across Back/Forward in the real Shell and Kern
     await start('/mars/a?v=1');
     await act(async () => { main.setSide({ menuId: 'b', params: {}, query: '?v=1' }); });
     await settle();
-    const splitter = screen.getByRole('separator', { name: '두 화면 너비 조절' });
+    const splitter = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
     // Set A/B to 70% (50 + 4 * 5) and wait for WindowTabs to store it.
     for (let i = 0; i < 4; i += 1) fireEvent.keyDown(splitter, { key: 'ArrowRight' });
     await waitFor(() => { expect(readStoredSheet()?.tree).toMatchObject({ type: 'branch', sizes: [70, 30] }); });
@@ -106,7 +106,7 @@ describe('splitter drag and focus across Back/Forward in the real Shell and Kern
     // Two different path values of the same menu 'item' get distinct side ids, and Back between them is quiet for card focus.
     await act(async () => { main.setSide({ menuId: 'item', params: { itemId: '1' }, query: '?v=1' }); });
     await settle();
-    const splitter = screen.getByRole('separator', { name: '두 화면 너비 조절' });
+    const splitter = await screen.findByRole('separator', { name: '두 화면 너비 조절' });
     const side1 = main.sides[0].id;
     for (let i = 0; i < 4; i += 1) fireEvent.keyDown(splitter, { key: 'ArrowRight' });
     await waitFor(() => { expect(readStoredSheet()?.tree).toMatchObject({ type: 'branch', sizes: [70, 30] }); });
