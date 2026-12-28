@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { TransientOverlayScope } from '@ap/ui';
+import { TransientOverlayScope, useFocusHome } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import type { DockEdit, DockPanel } from './dockTypes';
 import { DockChartPaneEngaged, DockChartPaneId } from './DockChartHead';
@@ -32,7 +32,9 @@ export const PanelHost = memo(function PanelHost({
     setFocused(false);
   }, [mergeChartHead, trackEngagement]);
   const sourceHighlighted = useAnalysisSelectionSourceHighlighted(panel?.analysisSelectionSourceId ?? id);
-  const host = useRef<HTMLDivElement>(null);
+  // A panel keeps the focus of a control inside it that goes away, as when a reason turns into the panel's body.
+  const home = useFocusHome<HTMLDivElement>();
+  const host = home.ref;
   const content = useRef<HTMLDivElement>(null);
   const rest = useRef<PanelRestHandle>(null);
   const previous = useRef<{ shown: boolean; geometry: string } | undefined>(undefined);
@@ -128,10 +130,12 @@ export const PanelHost = memo(function PanelHost({
       if (event.currentTarget.contains(event.target as Node) && !(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setHovered(false);
     } : undefined}
     onBlur={event => {
+      home.onBlur(event);
       rest.current?.blurred();
       if (trackEngagement && event.currentTarget.contains(event.target) && !event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     }}
     onFocus={event => {
+      home.onFocus(event);
       rest.current?.focused(event.target);
       if (trackEngagement && event.currentTarget.contains(event.target)) setFocused(true);
       // Focus moving into the panel from outside it is the user choosing the panel. Not: focus the dock itself moved, or an event of a nested

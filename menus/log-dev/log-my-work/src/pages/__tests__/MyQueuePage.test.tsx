@@ -234,6 +234,19 @@ async function selectOption(ariaLabel: string, optionText: string) {
   click(option);
 }
 
+/** Chooses an option with the keyboard only: the focus is in the option list, outside the page, when the answer takes the select away. */
+async function selectByKeyboard(ariaLabel: string, optionText: string) {
+  const press = (node: HTMLElement, key: string) => act(() => { node.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
+  const trigger = element(`[role="combobox"][aria-label="${ariaLabel}"]`);
+  act(() => trigger.focus());
+  press(trigger, 'Enter');
+  await waitFor(() => expect(document.querySelector('[role="option"]')).not.toBeNull());
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(node => node.textContent?.trim() === optionText);
+  if (!option) throw new Error(`Missing option ${optionText}`);
+  act(() => option.focus());
+  press(option, 'Enter');
+}
+
 describe('MyQueuePage', () => {
 
   it('reserves authored and legacy request labels for each exact queue destination', async () => {
@@ -840,6 +853,79 @@ describe('MyQueuePage', () => {
       expect(document.body.textContent).not.toContain('VF-PROTECTED');
     } finally {
       network(true);
+    }
+  });
+});
+
+describe('focus after a select in the toolbar starts a new read (#4819)', () => {
+  const queue = () => element('[data-testid="vf-my-queue-frame"]');
+  const slowSecondRead = (answer: () => ApiResponse<never>) => {
+    let release: () => void = () => undefined;
+    let reads = 0;
+    const host = createHarness(() => {
+      reads += 1;
+      if (reads === 1) return ok(makeResponse({ rows: [makeRow()] }));
+      return new Promise<ApiResponse<never>>(resolve => { release = () => resolve(answer()); });
+    });
+    return { host, release: () => act(async () => { release(); }) };
+  };
+
+  it.each([{ label: '정렬', option: '대기 시작 최신순' }])('$label by keyboard and by mouse: the list holds the focus while it reads and after the answer', async ({ label, option }) => {
+    for (const choose of [selectByKeyboard, selectOption]) {
+      const read = slowSecondRead(() => ok(makeResponse({ rows: [makeRow()] })));
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      await choose(label, option);
+      await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      await read.release();
+      await waitFor(() => expect(document.querySelector(`[role="combobox"][aria-label="${label}"]`)).not.toBeNull());
+      expect(document.activeElement === queue()).toBe(true);
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
+  it('keeps the focus in the page when the new read is refused', async () => {
+    const read = slowSecondRead(() => forbidden);
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '대기 시작 최신순');
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).toBeNull());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="status"]')?.textContent ?? '').not.toContain('불러오는'));
+    expect(document.activeElement === queue()).toBe(true);
+  });
+
+  it('leaves the focus where the person moved it during the read', async () => {
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    const read = slowSecondRead(() => ok(makeResponse({ rows: [makeRow()] })));
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    await selectByKeyboard('정렬', '대기 시작 최신순');
+    act(() => outside.focus());
+    await read.release();
+    await waitFor(() => expect(document.querySelector('[role="combobox"]')).not.toBeNull());
+    expect(document.activeElement === outside).toBe(true);
+    outside.remove();
+  });
+});
+
+describe('focus after a button of the list starts a new read (#4971)', () => {
+  it('«다음» and «이전»: the list area holds it while the list reads and after the answer', async () => {
+    createHarness(q => ok(makeResponse({
+      rows: [makeRow({ itemId: q.params.cursor ? 'VF-012' : 'VF-011' })], total: 2, nextCursor: q.params.cursor ? null : 'page-2',
+    })));
+    const frame = () => element('[data-testid="vf-my-queue-frame"]');
+    await waitFor(() => expect(document.body.textContent).toContain('VF-011'));
+    for (const [name, id] of [['다음', 'VF-012'], ['이전', 'VF-011']] as const) {
+      const pressed = button(name);
+      act(() => pressed.focus());
+      expect(document.activeElement === pressed).toBe(true);
+      click(pressed);
+      expect(pressed.isConnected).toBe(false);
+      await act(async () => {});
+      expect(document.activeElement === frame()).toBe(true);
+      await waitFor(() => expect(document.body.textContent).toContain(id));
+      expect(document.activeElement === frame()).toBe(true);
     }
   });
 });

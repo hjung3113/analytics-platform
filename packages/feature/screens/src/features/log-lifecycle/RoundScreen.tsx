@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useEffectEvent, useLayoutEffect, us
 import { useHostIds } from '../../lib/host/host-seam';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { X } from 'lucide-react';
-import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem, isFocusUnclaimed } from '@ap/ui';
+import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, ToggleGroup, ToggleGroupItem, isFocusUnclaimed, useFocusHome } from '@ap/ui';
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionScale, type Page, type Project, type ProtectedLifecycleApi, type ProtectedPresentation, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, DiscardedIssueLink, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, useIssueTableRead, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
@@ -44,6 +44,8 @@ type WorkspaceRoundOptions = {
 };
 type RoundProject = Pick<Project, 'id' | 'model' | 'softwareLabel'>;
 
+/** No page that way. The button stays focusable: a native `disabled` would drop the focus of the person who just pressed it. Looks the same as `disabled`. */
+const pageEnd = (end: boolean) => end ? { 'aria-disabled': true, className: 'pointer-events-none opacity-50' } : {};
 function View({ active, embedded, className, ...parts }: ComponentProps<typeof TabsContent> & { active: boolean; embedded: boolean }) {
   if (!embedded) return <TabsContent {...parts} className={className} />;
   return active ? <TabsContent {...parts} className={className ?? 'grid min-w-0 gap-2'} /> : null;
@@ -56,9 +58,10 @@ function focusRoundSection(section: HTMLElement, onFocus?: () => void) {
   const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => {
     if (section.ownerDocument.activeElement === section) scroll();
   });
-  // The drawer can return focus on close. Wait until it has unmounted before taking focus for the new address.
+  // Focus in the commit of the new address, so no home of a part that left takes it in between. The scroll waits for the layout.
+  section.focus({ preventScroll: true });
   const frame = requestAnimationFrame(() => {
-    section.focus({ preventScroll: true });
+    if (section.ownerDocument.activeElement === section.ownerDocument.body) section.focus({ preventScroll: true });
     scroll();
     if (section.parentElement) observer?.observe(section.parentElement);
     onFocus?.();
@@ -524,13 +527,20 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
   const takeResultFocus = workspace?.takeResultFocus;
   const held = props.protectedSurface.subject.subject.isHeld;
   const diagnosticIntent = !!workspace && held && view === 'diagnostics' && !props.state?.rule && !props.state?.issue;
-  const diagnosticRule = props.state?.diagnosticRule;
   const diagnosticAttempt = props.state?.attempt;
   const diagnosticRequest = props.state?.request;
-  useEffect(() => {
-    if (diagnosticIntent && diagnosisRef.current) return focusRoundSection(diagnosisRef.current);
-  }, [diagnosticIntent, diagnosticRule, diagnosticAttempt, diagnosticRequest]);
-  useEffect(() => {
+  const diagnosticRule = props.state?.diagnosticRule;
+  // A rule filter that changes in place is no arrival: Diagnostics hands on the focus of the filter row and of the list it replaces.
+  // It does end the arrival before it, so nothing moves the focus or the scroll afterwards.
+  const endArrival = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => endArrival.current?.(), [diagnosticRule]);
+  useLayoutEffect(() => {
+    if (!diagnosticIntent || !diagnosisRef.current) return;
+    const end = focusRoundSection(diagnosisRef.current);
+    endArrival.current = end;
+    return end;
+  }, [diagnosticIntent, diagnosticAttempt, diagnosticRequest]);
+  useLayoutEffect(() => {
     if (held && takeResultFocus && combinedResults && resultsRef.current) return focusRoundSection(resultsRef.current, takeResultFocus);
   }, [takeResultFocus, combinedResults, held]);
   const roundWrites = useContext(RoundWriteHold);
@@ -670,23 +680,26 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     issueNo(row.displayNo) ? [[row.id, `${issueNo(row.displayNo)} ${row.title}`]] : [])), [currentIssueRows]);
   const canContribute = props.canContribute === true;
   const issueRegisterRef = useRef<HTMLButtonElement>(null);
+  // The card that loads and the table each draw this button, so the new one takes over the focus of the old one in the same commit.
+  const registerHeldFocus = useRef(false);
   const bindIssueRegister = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
     issueRegisterRef.current = button;
+    const { ownerDocument: doc } = button;
+    if (registerHeldFocus.current && isFocusUnclaimed(doc)) button.focus({ preventScroll: true });
+    registerHeldFocus.current = false;
     return () => {
       issueRegisterRef.current = null;
-      const doc = button.ownerDocument;
-      if (doc.activeElement !== button) return;
-      // React detaches the old ref before removing its button. Wait for the replacement to attach in this commit.
-      queueMicrotask(() => {
-        const replacement = issueRegisterRef.current;
-        if (replacement && !button.isConnected && isFocusUnclaimed(doc)) replacement.focus({ preventScroll: true });
-      });
+      registerHeldFocus.current = doc.activeElement === button;
+      queueMicrotask(() => { registerHeldFocus.current = false; });
     };
   }, []);
   const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => replaceDetail({ rule: undefined, issue: undefined }, () => setIssueComposing(true), () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
-  const defectsRef = useRef<HTMLDivElement | null>(null);
+  const defectsHome = useFocusHome<HTMLDivElement>();
+  const defectsRef = defectsHome.ref;
+  // The page buttons leave with the table while the other page is read.
+  const vfHome = useFocusHome<HTMLDivElement>();
   const [defectJump, setDefectJump] = useState(0);
   const lastDefectJump = useRef(0);
   useEffect(() => {
@@ -695,7 +708,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
       defectsRef.current.focus({ preventScroll: true });
       defectsRef.current.scrollIntoView({ block: 'start' });
     }
-  }, [defectJump, resultsOpen]);
+  }, [defectJump, resultsOpen, defectsRef]);
   const openSource = (order: number, line: number) => {
     const location = { view: 'source', sourceFocus: `${order}:${line}`, sourceDrawer: 'record' } as const;
     if (props.setState) props.setState({ ...location, sourceTab: undefined });
@@ -769,13 +782,17 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     : props.canGate;
 
   const overlay = props.historyForm !== null || issueComposing;
-  const vfReview = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
-    <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
+  const vfContent = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
+    <VfReviewPanel api={api} ui={ui} writes={vfWrites}
       projectId={r.projectId} target={vfTarget} itemId={vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay && (!workspace || !gateOpen)}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
-  const gatePanel = (controller = props.gateController) => <GatePanel key={String(props.canGate)} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
+  // A refused read takes the whole panel away, with the frame that holds its focus.
+  const vfReview = <div className="grid min-w-0 grid-cols-1 gap-2 outline-hidden" data-testid="vf-review-region" {...vfHome}>
+    <div key={`${vfScope}:${vfAccess.epoch}`} className="contents">{vfContent}</div>
+  </div>;
+  const gatePanel = (controller = props.gateController, inPage = false) => <GatePanel inPage={inPage} key={String(props.canGate)} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null} sharedBasis={sharedBasis}
     basisSurface={{ ui: props.protectedSurface.ui, subject: props.protectedSurface.subject.subject }}
     {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={controller}
     readOnly={workspace?.mode === 'gate' && (!props.canGate || r.status === 'closed')}
@@ -790,7 +807,7 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
     const surface = props.protectedSurface;
     return <>
       {surface.announce && <HeldRegion ui={surface.ui} subject={surface.subject.subject} outcome={surface.outcome}>{() => null}</HeldRegion>}
-      {gatePanel()}
+      {gatePanel(props.gateController, true)}
     </>;
   }
   let vfBody: ReactNode;
@@ -875,13 +892,13 @@ function RoundWorkbenchView(props: RoundWorkbenchProps & {
         </div>}
         {combinedResults && attempt && !attempt.manifestMatches && <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p>}
         {requestId ? <ReadView query={request}>{detail => !matchesRoundRequest(detail, r, requestId) ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} excerptLocator={excerptLocator} setExcerptLocator={setExcerptLocator} discussion={discussion} read={ruleRead} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
-        <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className={`grid min-w-0 grid-cols-1 gap-3 ${roundSectionFocus}`}>
+        <div role="region" aria-label={tx(roundText.issuesTitle)} className={`grid min-w-0 grid-cols-1 gap-3 ${roundSectionFocus}`} {...defectsHome}>
           <IssueTablePage query={issueRead} cursor={issueCursor} onRefresh={firstIssuePage} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
             const pagination = issueCursor || next ? <div className="flex items-center justify-end gap-2 text-xs">
               <span>{tx(roundText.pageNum(issueCursors.length + 1))}</span>
-              <Button variant="secondary" size="toolbar" disabled={!issueCursor} onClick={() => setIssueCursors(old => old.slice(0, -1))}>{tx(sharedText.previous)}</Button>
-              <Button variant="secondary" size="toolbar" disabled={!next} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
+              <Button variant="secondary" size="toolbar" {...pageEnd(!issueCursor)} onClick={() => { if (issueCursor) setIssueCursors(old => old.slice(0, -1)); }}>{tx(sharedText.previous)}</Button>
+              <Button variant="secondary" size="toolbar" {...pageEnd(!next)} onClick={() => { if (next) setIssueCursors(old => [...old, next]); }}>{tx(sharedText.next)}</Button>
             </div> : null;
             return ui.table({
               title: tx(roundText.issuesTitle), compact: true, compactDescription: issueDescription, pageControls: issueRegister,

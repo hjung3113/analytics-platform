@@ -1,6 +1,6 @@
 import type { MouseEventHandler, ReactNode } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
-import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger, type useFocusHome } from '@ap/ui';
 import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ProtectedPresentation, type ReadState, type WriteResult } from './contracts';
 import { assertSubject, type SubjectHandle } from './readAdmission';
 import { sharedText, writeErrorText } from './messages';
@@ -128,7 +128,7 @@ export function WriteError({ result, onRetry, retryDisabled = false, labels }: {
     {result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" aria-disabled={retryDisabled || undefined} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" onClick={event => { if (!retryDisabled) onRetry(event); }}>{tx(writeErrorText.recheck)}</Button> : null}
   </div>;
 }
-export function Section({ title, children }: { title: string; children: ReactNode }) { return <section className="grid min-w-0 grid-cols-1 gap-3"><h2 className="text-sm font-semibold">{title}</h2>{children}</section>; }
+export function Section({ title, children, ...home }: { title: string; children: ReactNode } & Partial<ReturnType<typeof useFocusHome<HTMLElement>>>) { return <section className="grid min-w-0 grid-cols-1 gap-3 outline-hidden" {...home}><h2 className="text-sm font-semibold">{title}</h2>{children}</section>; }
 
 
 /** Kernel rejects delivery on unmount/session change; that is supersession, not a failed server write. */

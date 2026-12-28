@@ -822,6 +822,46 @@ describe('respondent form', () => {
     expect(postCount).toBe(1);
   });
 
+  it.each([
+    ['conflict.survey_not_open', '이 설문은 현재 응답을 받을 수 없습니다.'],
+    ['conflict.survey_response_already_submitted', '이 설문에는 이미 응답을 제출했습니다.'],
+  ])('keeps the focus of the form around the notice that replaces it, one Tab before its link, on %s (#4819)', async (code, message) => {
+    let closed = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== `/surveys/${surveyId}/form`) return jsonResponse({ items: [], page: { has_more: false } });
+      return closed ? jsonResponse({ code, message: 'closed' }, 409) : jsonResponse(formDto);
+    }));
+    const { client } = renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);
+    await screen.findByText('사용하기 쉬웠나요?');
+    screen.getByRole('button', { name: '제출' }).focus();
+    closed = true;
+    await act(async () => { await client.refetchQueries(); });
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(message);
+    expect(screen.queryByRole('button', { name: '제출' })).toBeNull();
+    await waitFor(() => expect(document.activeElement === notice.parentElement).toBe(true));
+    await userEvent.tab();
+    expect(within(notice).getByRole('link')).toHaveFocus();
+  });
+
+  it('leaves the focus outside the survey alone when the notice replaces the form (#4819)', async () => {
+    let closed = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname !== `/surveys/${surveyId}/form`) return jsonResponse({ items: [], page: { has_more: false } });
+      return closed ? jsonResponse({ code: 'conflict.survey_not_open', message: 'closed' }, 409) : jsonResponse(formDto);
+    }));
+    const { client } = renderWithQuery(<><button type="button">바깥</button><RespondSurveyPage surveyId={surveyId} /></>);
+    await screen.findByText('사용하기 쉬웠나요?');
+    screen.getByRole('button', { name: '바깥' }).focus();
+    closed = true;
+    await act(async () => { await client.refetchQueries(); });
+    await screen.findByRole('alert');
+    expect(screen.getByRole('button', { name: '바깥' })).toHaveFocus();
+  });
+
   it('reuses the idempotency key when retrying an unchanged payload', async () => {
     const { requests } = installFetch({ postStatuses: [{ status: 500 }, { status: 201 }] });
     renderWithQuery(<RespondSurveyPage surveyId={surveyId} />);

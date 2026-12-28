@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Attempt, CursorPage, DiscussionComment, Project, ReadState, RequestDetail, RoundDetail, RuleResult, ScreenProps, Presentation, ValidationIssueRow, WriteResult } from '../contracts';
 import { fakeUi, RoundScreen } from './presentation';
 
@@ -127,10 +127,43 @@ it('shows the cursor pager only when the human-registered list can move to anoth
   } });
   await user.click(issues().getByRole('button', { name: '다음' }));
   expect(issues().getByText('둘째 항목')).toBeVisible();
-  expect(issues().getByRole('button', { name: '다음' })).toBeDisabled();
+  expect(issues().getByRole('button', { name: '다음' })).toHaveAttribute('aria-disabled', 'true');
   expect(calls.filter(call => call.name === 'validationIssues').at(-1)?.params).toHaveProperty('cursor', 'next');
   await user.click(issues().getByRole('button', { name: '이전' }));
   expect(issues().getByText('합성 관찰 항목')).toBeVisible();
+});
+it('gives the focus to the issue table when its page buttons leave for the next read (#4819)', async () => {
+  setup({ reads: {
+    validationIssues: params => params.cursor ? state({ status: 'loading', data: null }) : page([issueRow], 'next'),
+  } });
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  const user = userEvent.setup();
+  within(region).getByRole('button', { name: '다음' }).focus();
+  await user.keyboard('{Enter}');
+  expect(within(region).queryByRole('button', { name: '다음' })).toBeNull();
+  expect(region).toHaveFocus();
+});
+it('keeps the focus on the issue page button at the last and the first page when the answer is already there (#4819)', async () => {
+  const { calls } = setup({ reads: {
+    validationIssues: params => params.cursor ? page([issueRow]) : page([issueRow], 'next'),
+  } });
+  const issues = within(screen.getByRole('region', { name: '사람 등록 항목' }));
+  const user = userEvent.setup();
+  const pressed = async (name: string) => {
+    const pager = issues.getByRole('button', { name });
+    pager.focus();
+    await user.keyboard('{Enter}');
+    expect(pager).toHaveFocus();
+    // A native disabled button drops the focus in a browser.
+    expect(pager).not.toBeDisabled();
+    expect(pager).toHaveAttribute('aria-disabled', 'true');
+    const reads = calls.length;
+    await user.keyboard('{Enter}');
+    expect(calls).toHaveLength(reads);
+  };
+  await pressed('다음');
+  await pressed('이전');
+  await pressed('다음');
 });
 it('returns to the first issue page while the second read is still pending', async () => {
   const { calls } = setup({ reads: {
@@ -493,4 +526,119 @@ it('does not steal focus when the user moves away while WriteError retry is pend
   resolveRetry(ok({ id: 'comment-2' }));
   await waitFor(() => expect(within(form).queryByRole('button', { name: '같은 요청 다시 확인' })).toBeNull());
   expect(document.activeElement).toBe(otherTab);
+});
+
+it.each([
+  ['the read is refused', '같은 요청 다시 확인', state({ status: 'error', denied: true, data: null })],
+  ['the read is refused while the text has the focus', null, state({ status: 'error', denied: true, data: null })],
+])('hands focus to the round discussion when the whole comment form leaves because %s (#4819)', async (_when, name, refused) => {
+  let answer: unknown = page([comment('r1', 'Round 전체 의견')]);
+  const t = setup({
+    canContribute: true, reads: { roundDiscussion: () => answer },
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: () => new Promise<WriteResult>(() => {}) }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  const outer = form.closest('section');
+  expect(outer).not.toBeNull();
+  if (name) {
+    await user.type(within(form).getByRole('textbox'), '네 번째 댓글');
+    await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+    (await within(form).findByRole('button', { name })).focus();
+  } else within(form).getByRole('textbox').focus();
+  answer = refused;
+  t.refresh();
+  expect(form.isConnected).toBe(false);
+  await act(async () => {});
+  expect(document.activeElement === outer).toBe(true);
+  // The form coming back takes nothing from where the person went.
+  const other = screen.getByRole('tab', { name: '결과·결함' });
+  other.focus();
+  answer = page([comment('r1', 'Round 전체 의견')]);
+  t.refresh();
+  expect(document.activeElement === other).toBe(true);
+});
+
+it.each([
+  ['the same request succeeds', '같은 요청 다시 확인'],
+  ['the draft is unlocked for a new request', '초안 고쳐 새로 보내기'],
+])('hands focus to the comment form when %s and the pressed button leaves (#4819)', async (_when, name) => {
+  setup({
+    canContribute: true,
+    answers: {
+      roundDiscussionComment: () => Promise.resolve({ outcome: 'error', data: null, version: null, fieldErrors: [], retry: () => Promise.resolve(ok({ id: 'comment-3' })) }),
+    },
+  });
+  const user = userEvent.setup();
+  tab('차수 토론');
+  const form = screen.getByRole('form', { name: '차수 전체 댓글' });
+  await user.type(within(form).getByRole('textbox'), '세 번째 댓글');
+  await user.click(within(form).getByRole('button', { name: '댓글 남기기' }));
+  (await within(form).findByRole('button', { name })).focus();
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(within(form).queryByRole('button', { name })).toBeNull());
+  expect(document.activeElement === form).toBe(true);
+});
+
+it.each(['loading', 'error'] as const)('hands the focus of «처음부터 다시 보기» to the issue list when the next page is %s (#4971)', async status => {
+  setup({ reads: { validationIssues: params => params.cursor ? state({ status, data: null }) : page([issueRow], 'next') } });
+  const user = userEvent.setup();
+  const region = screen.getByRole('region', { name: '사람 등록 항목' });
+  await user.click(within(region).getByRole('button', { name: '다음' }));
+  const restart = within(region).getByRole('button', { name: '처음부터 다시 보기' });
+  restart.focus();
+  await user.keyboard('{Enter}');
+  expect(restart).not.toBeInTheDocument();
+  expect(region).toHaveFocus();
+});
+describe('focus in the comment feed (#4971)', () => {
+  const list = () => screen.getByRole('list', { name: '차수 전체 댓글' });
+  const press = async (name: string) => {
+    const pressed = within(list()).getByRole('button', { name });
+    pressed.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(pressed).not.toBeInTheDocument();
+    expect(list()).toHaveFocus();
+  };
+  const answered = (completedAt: number, id: string, next?: string) => state({ status: 'done', data: page([comment(id, `의견 ${id}`)], next), completedAt });
+
+  it('the list holds it after «더 보기» and «처음부터 다시 보기»', async () => {
+    setup({ reads: { roundDiscussion: params => params.cursor === 'c-3' ? state({ status: 'error', data: null })
+      : params.cursor ? page([comment('r2', '둘째 의견')], 'c-3') : page([comment('r1', '첫째 의견')], 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    expect(screen.getByText('둘째 의견')).toBeVisible();
+    await press('더 보기');
+    await press('처음부터 다시 보기');
+  });
+  it('the list keeps it when a write reads every page again', async () => {
+    let again = false;
+    const t = setup({ reads: { roundDiscussion: params => again ? state({ status: 'loading', data: null })
+      : params.cursor ? answered(1, 'r2') : answered(1, 'r1', 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    again = true;
+    t.refresh();
+    expect(screen.queryByText('의견 r1')).toBeNull();
+    expect(list()).toHaveFocus();
+  });
+  it('the list takes it from the last page when an earlier page fails late and the feed starts over', async () => {
+    let late = false;
+    const t = setup({ reads: { roundDiscussion: params => params.cursor === 'c-3' ? answered(1, 'r3', 'c-4')
+      : params.cursor ? late ? state({ status: 'error', data: null, completedAt: 2 }) : answered(1, 'r2', 'c-3') : answered(1, 'r1', 'c-2') } });
+    tab('차수 토론');
+    await press('더 보기');
+    await press('더 보기');
+    const more = within(list()).getByRole('button', { name: '더 보기' });
+    more.focus();
+    late = true;
+    t.refresh();
+    expect(screen.queryByText('의견 r3')).toBeNull();
+    expect(more).not.toBeInTheDocument();
+    await act(async () => {});
+    expect(list()).toHaveFocus();
+  });
 });

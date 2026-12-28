@@ -22,6 +22,7 @@ Set `ISSUE_DB_ENV` per [API verification](../apps/platform-api/AGENTS.md#verific
   - Config the app must inject into a menu goes through a separate subpath, not the index (for example `@ap/menu-<g>/mock`).
 - Cross-menu navigation goes through the Kernel link API only (06 §22): `linkTo(menuId)` for a destination the package owns or declares in `linkTargets.required`.
 - A link to another menu branches on `resolveLink(...).kind` (`none` = this assembly lacks it: draw no entry); never search `registry.menus` for it. The manifest may declare the target in `linkTargets` (06 §22, ADR-0158).
+- When a pressed control can leave the screen, as a pager or filter does while its list reads again, spread `useFocusHome()` (`@ap/ui`) last on the area that stays, so focus stays there. A workspace panel, a drawer and a dialog already do this for their content.
 - Take period math `periodHours` and `bucketStart` from `@ap/contracts` (`period.ts`); take display constants from the menu's own `src/endpoints.ts`.
 - Pure contracts shared by screen and server (codecs, metric-version resolution) live in `src/endpoints.ts`.
 - Reject malformed page keys (`sort`, `trend`, `row`, table `filter`, …) with SDK `usePageKeyRules` / `PageKeyWarning` (tables: `TableUrlWarning`). Do not silently repair them.

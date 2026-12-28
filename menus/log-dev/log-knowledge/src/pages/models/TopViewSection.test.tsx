@@ -295,6 +295,27 @@ describe('기준 SW stays in every state', () => {
     expect(await screen.findByText(appliedText(/^적용: /), {}, slow)).toBeTruthy();
   });
 
+  it.each(['keyboard', 'mouse'])('the section holds the focus while the chosen SW is read and after the answer, by %s (#4819)', async how => {
+    let release: () => void = () => undefined;
+    answer = p => p.softwareId === 's1' ? new Promise(resolve => { release = () => resolve(unlinked); }) : linked();
+    mount();
+    await screen.findByText(appliedText(/^적용: /), {}, slow);
+    if (how === 'mouse') await pick('v1.0');
+    else {
+      const trigger = screen.getByRole('combobox', { name: '기준 SW' });
+      trigger.focus();
+      fireEvent.keyDown(trigger, { key: 'Enter' });
+      const option = await screen.findByRole('option', { name: 'v1.0' }, slow);
+      option.focus();
+      fireEvent.keyDown(option, { key: 'Enter' });
+    }
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: '기준 SW' })).toBeNull(), slow);
+    const held = screen.getByTestId('model-top-view');
+    await waitFor(() => expect(document.activeElement === held).toBe(true));
+    await waitFor(() => { release(); expect(screen.queryByText('미연결')).not.toBeNull(); }, slow);
+    expect(document.activeElement === held).toBe(true);
+  });
+
   it('is absent only when the model has no SW option', async () => {
     answer = () => ({ ...linked(), softwareOptions: [] });
     mount();

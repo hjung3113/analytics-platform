@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  useFocusHome,
 } from '@ap/ui';
 import { APPLY_STATE_KEY, messages, ORDER_OPTION_KEY, PERIOD_OPTION_KEY } from '../messages';
 import {
@@ -171,6 +172,8 @@ export default function DefectsPage(_props: PageProps) {
   const m = useMessages(messages);
   const title = m('title');
   const [filters, setFilters] = useState(initialFilters);
+  // A new read takes the whole content away, with the control that started it.
+  const listHome = useFocusHome<HTMLDivElement>();
   const list = useProtectedCursorList(vfDefects, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
@@ -555,14 +558,16 @@ export default function DefectsPage(_props: PageProps) {
 
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
-      {list.status === 'denied' ? (
-        <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
-      ) : (
-        <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
-          {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
-          {renderContent()}
-        </div>
-      )}
+      <div className="min-w-0 outline-hidden" data-testid="vf-defects-frame" {...listHome}>
+        {list.status === 'denied' ? (
+          <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-defects-queue">
+            {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
+            {renderContent()}
+          </div>
+        )}
+      </div>
       {vfItem.view}
     </PlatformPage>
   );
