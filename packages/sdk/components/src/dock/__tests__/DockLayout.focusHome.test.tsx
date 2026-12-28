@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { isFocusUnclaimed } from '@ap/ui';
 import { keepFocusAfterPanelAdd } from '../focusTab';
+import { programmaticFocus } from '../programmaticFocus';
 import type { DockNode } from '../schema';
 import { group, installResizeObserver, mountDock, resetMounts, row } from './harness';
 
@@ -128,4 +129,72 @@ it('returns focus to a rebuilt trigger with the same data-focus-key after a pane
     expect(next).not.toBe(trigger);
     expect(document.activeElement === next).toBe(true);
   });
+});
+
+it('sends activate once when a person presses a control inside a held non-active panel', async () => {
+  let drop!: () => void;
+  function SplitBody({ id }: { id: string }) {
+    const [dropped, setDropped] = useState(false);
+    if (id === 'a') drop = () => { setDropped(true); };
+    return (
+      <>
+        {dropped ? null : <button type="button">control {id}</button>}
+        <input aria-label={`input ${id}`} />
+      </>
+    );
+  }
+  const { calls } = mountDock({ layout: apart, ids: ['a', 'b'], inner: id => <SplitBody id={id} /> });
+  const controlA = await screen.findByRole('button', { name: 'control a' });
+  const controlB = await screen.findByRole('button', { name: 'control b' });
+  const inputA = screen.getByLabelText('input a');
+
+  act(() => { controlB.focus(); });
+  expect(calls.activate).toEqual(['b']);
+
+  act(() => { programmaticFocus(() => { controlA.focus(); }); });
+  act(() => { drop(); });
+  await settle();
+  expect(document.activeElement === panel('a')).toBe(true);
+  expect(isFocusUnclaimed()).toBe(true);
+  expect(calls.activate).toEqual(['b']);
+
+  calls.activate.length = 0;
+  act(() => {
+    fireEvent.pointerDown(inputA);
+    fireEvent.mouseDown(inputA);
+    inputA.focus();
+    fireEvent.pointerUp(inputA);
+    fireEvent.click(inputA);
+  });
+  expect(document.activeElement === inputA).toBe(true);
+  expect(isFocusUnclaimed()).toBe(false);
+  expect(calls.activate).toEqual(['a']);
+});
+
+it('sends no activate edit when focus moves between two controls inside one panel', async () => {
+  function TwoControls({ id }: { id: string }) {
+    return (
+      <>
+        <button type="button">control {id}</button>
+        <input aria-label={`input ${id}`} />
+      </>
+    );
+  }
+  const { calls } = mountDock({ layout: apart, ids: ['a', 'b'], inner: id => <TwoControls id={id} /> });
+  const controlA = await screen.findByRole('button', { name: 'control a' });
+  const inputA = screen.getByLabelText('input a');
+
+  act(() => { controlA.focus(); });
+  await settle();
+  calls.activate.length = 0;
+
+  act(() => {
+    fireEvent.pointerDown(inputA);
+    fireEvent.mouseDown(inputA);
+    inputA.focus();
+    fireEvent.pointerUp(inputA);
+    fireEvent.click(inputA);
+  });
+  expect(document.activeElement === inputA).toBe(true);
+  expect(calls.activate).toEqual([]);
 });

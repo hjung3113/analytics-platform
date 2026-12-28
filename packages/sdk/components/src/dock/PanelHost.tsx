@@ -143,7 +143,8 @@ export const PanelHost = memo(function PanelHost({
       if (isProgrammaticFocus() || isFocusUnclaimed(event.currentTarget.ownerDocument)) return;
       const root = event.currentTarget.closest('[data-dock-layout]');
       if (event.target instanceof Element && event.target.closest('[data-dock-layout]') !== root) return;
-      if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });
+      // The frame holds unclaimed focus, not a control of the panel: leaving the frame for a control counts as entering from outside.
+      if (!(event.relatedTarget instanceof Node && event.relatedTarget !== event.currentTarget && event.currentTarget.contains(event.relatedTarget))) onEdit({ kind: 'activate', panelId: id, user: true });
     }}>
     {/* A panel is a page-flow boundary: a workspace stacked inside it scrolls inside the panel and never changes the page around the dock. */}
     <PageFlowContext.Provider value={null}><PageBoundContext.Provider value={null}><TransientOverlayScope active={visible}><WorkspacePanelVisibleContext.Provider value={parentVisible && visible}><div ref={content} data-dock-panel-content className="h-full min-w-0 w-full"><DockChartPaneId.Provider value={mergeChartHead ? id : null}><DockChartPaneEngaged.Provider value={trackEngagement && (hovered || focused)}><PanelRest ref={rest} host={host} shown={visible && parentVisible} geometry={geometry}><PanelBoundary render={panel?.render} /></PanelRest></DockChartPaneEngaged.Provider></DockChartPaneId.Provider></div></WorkspacePanelVisibleContext.Provider></TransientOverlayScope></PageBoundContext.Provider></PageFlowContext.Provider>
