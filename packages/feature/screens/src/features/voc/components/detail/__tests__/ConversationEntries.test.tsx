@@ -779,6 +779,170 @@ describe('conversation from the newest staff answer', () => {
       rect.mockRestore();
     }
   });
+
+  // C2: if the person scrolls away while a page is pending, do not pull them back with revealIfHidden.
+  it.each([
+    ['a nonfinal page', 'p3'],
+    ['the final page', undefined],
+  ])('respects a user scroll during %s in answer-first', async (_label, nextCursor) => {
+    const inline = [reply(8), reply(7), reply(6), answer(5)];
+    const next = held();
+    answers = { '': page(inline, 'p2'), p2: next.promise };
+    mount(inline, true);
+    await settled();
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1200 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = 30;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = index * 100 - scroller.scrollTop;
+      return { top, bottom: top + 100, height: 100 } as DOMRect;
+    });
+    try {
+      const control = screen.getByRole('button', { name: LOAD_MORE });
+      control.focus();
+      fireEvent.click(control);
+      await screen.findByRole('button', { name: LOADING });
+
+      // User wheels down to look at newer entries (entries 7 and 8) while leaving focus on the button.
+      scroller.scrollTop = 230;
+      fireEvent.scroll(scroller);
+
+      await next.release(page([reply(4), reply(3)], nextCursor));
+      await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6, 7, 8]));
+      // Entry 7 (index 2 -> 4) stays in place: 230 + 200 = 430; no reveal pull back to the top.
+      expect(scroller.scrollTop).toBe(430);
+      if (nextCursor) {
+        expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+      } else {
+        expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+        expectFocusOnEntry(4);
+      }
+    } finally {
+      rect.mockRestore();
+    }
+  });
+
+  // C3: an unpressed, surviving control keeps focus when an automatic read delivers earlier entries.
+  it('keeps focus on an unpressed surviving control when an automatic read arrives in answer-first', async () => {
+    const inline = [reply(6), answer(5), reply(4)];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    answers = { '': page(inline, 'p2') };
+    render(
+      <QueryClientProvider client={client}>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={true} order="answer-first" />
+        </div>
+      </QueryClientProvider>,
+    );
+    await settled();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    // Reveal the loaded earlier entry once so `startId` is cleared and the control remains for page 2.
+    press();
+    expect(shown()).toEqual([4, 5, 6]);
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    expect(control).toHaveFocus();
+
+    // An automatic background read brings an older entry while the control is focused but not pressed.
+    answers = { '': page([reply(6), answer(5), reply(4), reply(3)], 'p2') };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+    expect(control).toHaveFocus();
+  });
+
+  it('keeps focus on a surviving control when an automatic read arrives after an earlier failed request in answer-first', async () => {
+    const inline = [reply(6), answer(5)];
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    answers = { '': page(inline, 'p2'), p2: new Error('next page failed') };
+    render(
+      <QueryClientProvider client={client}>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PublicTimeline vocId={VOC_ID} inline={inline} hasMore={true} order="answer-first" />
+        </div>
+      </QueryClientProvider>,
+    );
+    await settled();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    await screen.findByRole('alert');
+    expect(control).toHaveFocus();
+
+    // Automatic background refetch delivers an older entry while the control still survives.
+    answers = { '': page([reply(6), answer(5), reply(4)], 'p2'), p2: new Error('still failing') };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    await waitFor(() => expect(shown()).toEqual([4, 5, 6]));
+    expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+  });
+
+  // C4: hold the topmost visible entry (or last entry if list is above view; none if below; none on pure append).
+  it('holds the topmost visible entry on a mixed insert in answer-first', async () => {
+    const inline = [reply(8), reply(6), answer(4), reply(2)];
+    answers = { '': page(inline) };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (current: ConversationEntry[]) => (
+      <QueryClientProvider client={client}>
+        <div data-testid="scroller" style={{ overflowY: 'auto' }}>
+          <PublicTimeline vocId={VOC_ID} inline={current} hasMore={false} order="answer-first" />
+        </div>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view(inline));
+    await settled();
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    // Reveal earlier loaded entry once so `startId` is cleared and entries [2, 4, 6, 8] are all shown.
+    press();
+    expect(shown()).toEqual([2, 4, 6, 8]);
+
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 1500 }, clientHeight: { value: 200 } });
+    let listTop = 0;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = listTop + index * 100 - scroller.scrollTop;
+      return { top, bottom: top + 100, height: 100 } as DOMRect;
+    });
+    try {
+      // 1. Middle row visible: [2, 4, 6, 8], scrollTop=230 -> entry 6 at [-30, 70] is topmost visible.
+      //    Mixed insert -> [1..9] moves entry 6 from index 2 to index 5 (+300px) -> scrollTop=530.
+      scroller.scrollTop = 230;
+      const mixed = [reply(9), reply(8), reply(7), reply(6), reply(5), answer(4), reply(3), reply(2), reply(1)];
+      rerender(view(mixed));
+      expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(scroller.scrollTop).toBe(530);
+
+      // 2. Pure append at the end causes no programmed scroll.
+      rerender(view([reply(10), ...mixed]));
+      expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(scroller.scrollTop).toBe(530);
+
+      // 3. Whole list above visible area (person is at the reply field): hold the last entry (10).
+      //    Entries 1..10 span [0, 1000]; scrollTop=1050 puts all entries above [0, 200].
+      scroller.scrollTop = 1050;
+      const withEarlier = [...[reply(10), ...mixed], reply(0)];
+      rerender(view(withEarlier));
+      expect(shown()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(scroller.scrollTop).toBe(1150);
+
+      // 4. Whole list below visible area: do not scroll at all.
+      listTop = 400;
+      scroller.scrollTop = 0;
+      rerender(view([...withEarlier, entry(-1, 'reporter_reply', '2026-04-30T23:59:00.000Z')]));
+      expect(scroller.scrollTop).toBe(0);
+    } finally {
+      rect.mockRestore();
+    }
+  });
 });
 
 // #4694: the staff detail reads from oldest to newest in both tabs and hides nothing behind the control.
@@ -787,7 +951,7 @@ describe.each([
   ['내부', 'internal_comment', 'internal_comment'],
 ] as const)('staff conversation, %s', (tab, kind, answerKind) => {
   const entries = (...numbers: number[]) => numbers.map((n) => entry(n, kind));
-  const mount = async (inline: ConversationEntry[], hasMore = true) => {
+  const mount = async (inline: ConversationEntry[], hasMore = true, waitForFirstPage = true) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = (timeline: ConversationEntry[]) => (
       <QueryClientProvider client={client}>
@@ -802,20 +966,22 @@ describe.each([
     const { rerender } = render(view(inline));
     if (tab === '내부') fireEvent.mouseDown(screen.getByRole('tab', { name: tab }));
     await settled();
-    // Let the first page land, so that a press reads the next one.
-    await waitFor(() => expect(client.isFetching()).toBe(0));
-    return { update: (timeline: ConversationEntry[]) => rerender(view(timeline)) };
+    if (waitForFirstPage) {
+      // Let the first page land, so that a press reads the next one.
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+    }
+    return { client, update: (timeline: ConversationEntry[]) => rerender(view(timeline)) };
   };
   const press = () => fireEvent.click(screen.getByRole('button', { name: LOAD_MORE }));
   /** jsdom has no layout: every entry is 100 px high, and the scroll offset moves them all. */
-  const withLayout = async (scrollTop: number, run: (scroller: HTMLElement) => Promise<void>) => {
+  const withLayout = async (scrollTop: number, run: (scroller: HTMLElement) => Promise<void>, listTop = 0) => {
     const scroller = screen.getByTestId('scroller');
-    Object.defineProperties(scroller, { scrollHeight: { value: 1000 }, clientHeight: { value: 200 } });
+    Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 200 } });
     scroller.scrollTop = scrollTop;
     const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
       if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
       const index = [...(this.parentElement?.children ?? [])].indexOf(this);
-      const top = index * 100 - scroller.scrollTop;
+      const top = listTop + index * 100 - scroller.scrollTop;
       return { top, bottom: top + 100, height: 100 } as DOMRect;
     });
     try {
@@ -909,6 +1075,169 @@ describe.each([
       expect(shown()).toEqual([5, 6, 7]);
       expect(scroller.scrollTop).toBe(30);
     });
+  });
+
+  // C2: the person's scroll during a pending page wins over revealIfHidden.
+  it.each([
+    ['a nonfinal page', 'p3'],
+    ['the final page', undefined],
+  ])('keeps the user scroll position when scrolling away during %s', async (_label, cursor) => {
+    const next = held();
+    const initial = entries(12, 11, 10, 9, 8, 7, 6, 5);
+    answers = { '': page(initial, 'p2'), p2: next.promise };
+    await mount(initial);
+    await withLayout(30, async (scroller) => {
+      const control = screen.getByRole('button', { name: LOAD_MORE });
+      control.focus();
+      fireEvent.click(control);
+      await screen.findByRole('button', { name: LOADING });
+
+      // User wheels down to offset 630 without clicking anything, leaving focus on the button.
+      scroller.scrollTop = 630;
+      fireEvent.scroll(scroller);
+
+      await next.release(page(entries(4, 3), cursor));
+      await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12]));
+      // Topmost visible entry (entry 11, index 6 -> 8) stays in place: 630 + 200 = 830.
+      expect(scroller.scrollTop).toBe(830);
+      if (cursor) {
+        expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+      } else {
+        expect(screen.queryByRole('button', { name: LOAD_MORE })).toBeNull();
+        expectFocusOnEntry(4);
+      }
+    });
+  });
+
+  // C3: focus moves only for a request the person made.
+  it('keeps focus on an unpressed surviving control when the first read brings older entries', async () => {
+    const first = held();
+    answers = { '': first.promise };
+    await mount(entries(6, 5), true, false);
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    expect(control).toHaveFocus();
+
+    await first.release(page(entries(6, 5, 4, 3), 'p2'));
+    await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+    expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+  });
+
+  it('keeps focus on a surviving control when an automatic read arrives after an earlier failed request', async () => {
+    answers = { '': page(entries(6, 5), 'p2'), p2: new Error('next page failed') };
+    const { client } = await mount(entries(6, 5));
+
+    const control = screen.getByRole('button', { name: LOAD_MORE });
+    control.focus();
+    fireEvent.click(control);
+    await screen.findByRole('alert');
+    expect(control).toHaveFocus();
+
+    // The failed request's mark ended; a later automatic read must not move focus off the surviving control.
+    answers = { '': page(entries(6, 5, 4, 3), 'p2'), p2: new Error('still failing') };
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ['voc-conversation', VOC_ID] });
+    });
+    await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+    expect(screen.getByRole('button', { name: LOAD_MORE })).toHaveFocus();
+  });
+
+  // C4: hold what is being looked at (middle visible row, list above view, list below view, pure append).
+  it('holds the topmost visible middle row through a mixed insert', async () => {
+    answers = { '': page(entries(8, 6, 4, 2)) };
+    const { update } = await mount(entries(8, 6, 4, 2), false);
+    await withLayout(230, async (scroller) => {
+      // [2, 4, 6, 8]: at scrollTop=230, entry 6 (index 2) is at [-30, 70], topmost visible in [0, 200].
+      // Mixed insert -> [1, 2, 3, 4, 5, 6, 7, 8, 9] moves entry 6 from index 2 to index 5 (+300px).
+      update(entries(9, 8, 7, 6, 5, 4, 3, 2, 1));
+      expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(scroller.scrollTop).toBe(530);
+    });
+  });
+
+  it('holds the last entry when the whole list is above the visible area (reply field in view)', async () => {
+    answers = { '': page(entries(8, 6, 4, 2)) };
+    const { update } = await mount(entries(8, 6, 4, 2), false);
+    await withLayout(420, async (scroller) => {
+      // [2, 4, 6, 8] spans [0, 400]; at scrollTop=420 all entries are above [0, 200] (reply field in view).
+      // Mixed insert -> [1..9] moves last entry 8 from index 3 to index 7 (+400px).
+      update(entries(9, 8, 7, 6, 5, 4, 3, 2, 1));
+      expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(scroller.scrollTop).toBe(820);
+    });
+  });
+
+  it('does not scroll when the whole list is below the visible area', async () => {
+    answers = { '': page(entries(8, 6, 4, 2)) };
+    const { update } = await mount(entries(8, 6, 4, 2), false);
+    await withLayout(
+      0,
+      async (scroller) => {
+        // List starts at y=400, wholly below [0, 200].
+        update(entries(9, 8, 7, 6, 5, 4, 3, 2, 1));
+        expect(shown()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+        expect(scroller.scrollTop).toBe(0);
+      },
+      400,
+    );
+  });
+
+  it('causes no programmed scroll on a pure append even when the list is above the view', async () => {
+    answers = { '': page(entries(8, 6, 4, 2)) };
+    const { update } = await mount(entries(8, 6, 4, 2), false);
+    await withLayout(420, async (scroller) => {
+      update(entries(9, 8, 6, 4, 2));
+      expect(shown()).toEqual([2, 4, 6, 8, 9]);
+      expect(scroller.scrollTop).toBe(420);
+    });
+  });
+
+  it('falls back to the nearest surviving visible entry when the held entry is removed', async () => {
+    const initial = entries(8, 6, 4, 2);
+    answers = { '': page([]) };
+    const { update } = await mount(initial, false);
+    await withLayout(230, async (scroller) => {
+      // [2, 4, 6, 8]: entry 6 (index 2) is topmost visible [-30, 70], entry 8 (index 3) is next visible [70, 170].
+      // Refresh removes entry 6 and inserts 1, 3, 5 above -> [1, 2, 3, 4, 5, 8]: entry 8 moves from index 3 to 5 (+200px).
+      update(entries(8, 5, 4, 3, 2, 1));
+      expect(shown()).toEqual([1, 2, 3, 4, 5, 8]);
+      expect(scroller.scrollTop).toBe(430);
+    });
+  });
+
+  it('does not mistake a layout shift (browser scroll anchoring) during a pending fetch for a user scroll', async () => {
+    const next = held();
+    answers = { '': page(entries(6, 5), 'p2'), p2: next.promise };
+    await mount(entries(6, 5));
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperties(scroller, { scrollHeight: { value: 2000 }, clientHeight: { value: 200 } });
+    scroller.scrollTop = 30;
+    let layoutShift = 0;
+    const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === scroller) return { top: 0, bottom: 200, height: 200 } as DOMRect;
+      const index = [...(this.parentElement?.children ?? [])].indexOf(this);
+      const top = layoutShift + index * 100 - scroller.scrollTop;
+      return { top, bottom: top + 100, height: 100 } as DOMRect;
+    });
+    try {
+      press();
+      await screen.findByRole('button', { name: LOADING });
+
+      // Simulate browser scroll anchoring compensating a +40px shift above the list: scrollTop moves 30 -> 70
+      // while the reference entry's viewport top stays unchanged.
+      layoutShift = 40;
+      scroller.scrollTop = 70;
+      fireEvent.scroll(scroller);
+
+      await next.release(page(entries(4, 3), 'p3'));
+      await waitFor(() => expect(shown()).toEqual([3, 4, 5, 6]));
+      // Minimal reveal still runs: anchor hold moves 70 -> 270, entry 4 is at [-130, -30], reveal moves up 130 -> 140.
+      expectFocusOnEntry(4);
+      expect(scroller.scrollTop).toBe(140);
+    } finally {
+      rect.mockRestore();
+    }
   });
 });
 
