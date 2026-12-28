@@ -1,4 +1,4 @@
-import { CONTEXT_FIELDS, emptyGlobal, missingRequiredContext, type GlobalContext, type MenuQuery, isAnswered, wallClockEpochMs } from '@ap/contracts';
+import { CONTEXT_FIELDS, emptyGlobal, missingRequiredContext, type ApiResponse, type GlobalContext, type MenuQuery, isAnswered, wallClockEpochMs } from '@ap/contracts';
 import type { ConformanceCheck, PortMethod, ServerConformanceHarness } from '../types';
 import { CONTEXT_KEYS, SET_KEYS, UNKNOWN_ENDPOINT, UNKNOWN_KEY, assessmentProblem, baseRequest, describeResponse, expectOutcome, missingEnvelopeKey, sameKinds, trustProblem } from '../helpers';
 import { planActionChecks } from './actions';
@@ -184,10 +184,14 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         || (spec.limits?.maxEquipment !== undefined && !EQUIPMENT_FIELDS.includes(emptySet) && equipmentBound.some(kept => kept === field)));
       // A set alternative is the sole present alternative unless another one must stay.
       const alone = alternativeFields.has(emptySet) && ![...alternativeFields].some(mustStay);
-      const context = { ...(alone ? withoutAlternatives : base.context), [emptySet]: [] };
-      const otherEmpty = SET_KEYS.filter(key => key !== emptySet && context[key]?.length === 0);
-      for (const key of otherEmpty) if (!mustStay(key)) context[key] = null;
-      clearOrphanedBasis(context);
+      const withOnlySetEmpty = (sample: Partial<GlobalContext>) => {
+        const context: Partial<GlobalContext> = { ...sample, [emptySet]: [] };
+        for (const key of SET_KEYS) if (key !== emptySet && context[key]?.length === 0 && !mustStay(key)) context[key] = null;
+        clearOrphanedBasis(context);
+        return context;
+      };
+      const context = withOnlySetEmpty(alone ? withoutAlternatives : base.context);
+      const otherEmpty = SET_KEYS.filter(key => key !== emptySet && base.context[key]?.length === 0);
       const masked = otherEmpty.find(mustStay)
         ?? (alternatives.length > 0 && missingRequiredContext(alternatives, context).length === alternatives.length ? otherEmpty[0] : undefined);
       const noRequest = emptySet === 'selection' && overMaxHours ? 'the sample period is over maxHours'
@@ -199,19 +203,29 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         mode: noRequest ? 'skipped' : 'granted',
         uses: ['menuQuery'],
         run: async () => {
-          const r = await harness.adapter.menuQuery({ ...base, context });
-          if (r.outcome !== 'empty') return `expected empty, got ${describeResponse(r)}`;
-          const missing = missingEnvelopeKey(r, 'assessments') ?? missingEnvelopeKey(r, 'trust');
-          if (missing) return missing;
-          if (r.assessments.length > 0 || r.trust !== null) return 'an explicit empty set is answered without reading a source (06 §19): no assessments, null trust';
-          if (spec.kinds.length === 0) {
-            // Without a declared kind an ordinary answer with no rows looks the same, so a server that ignores the set shows only on a sample with rows.
-            const withoutSet = { ...context, [emptySet]: null };
-            clearOrphanedBasis(withoutSet);
-            const ignored = await harness.adapter.menuQuery({ ...base, context: withoutSet });
-            if (ignored.outcome === 'empty') return { skipped: `the sample has no rows without ${emptySet}: an ignored empty set would answer the same` };
+          const ask = (sent: Partial<GlobalContext>) => harness.adapter.menuQuery({ ...base, context: sent });
+          const judge = (r: ApiResponse<unknown>) => {
+            if (r.outcome !== 'empty') return `expected empty, got ${describeResponse(r)}`;
+            const missing = missingEnvelopeKey(r, 'assessments') ?? missingEnvelopeKey(r, 'trust');
+            if (missing) return missing;
+            if (r.assessments.length > 0 || r.trust !== null) return 'an explicit empty set is answered without reading a source (06 §19): no assessments, null trust';
+            return null;
+          };
+          const value = base.context[emptySet]?.length ? base.context[emptySet] : null;
+          const r = await ask(context);
+          if (alone && r.outcome === 'error' && !(value && isAnswered((await ask({ ...context, [emptySet]: value })).outcome))) {
+            // The sample itself is refused without its other alternatives (params that name them), so only the set beside them can be judged.
+            return judge(await ask(withOnlySetEmpty(base.context)))
+              ?? { skipped: `the sample is not accepted with ${emptySet} as its only alternative: ${describeResponse(r)}` };
           }
-          return null;
+          const problem = judge(r);
+          if (problem || spec.kinds.length > 0) return problem;
+          // Without a declared kind an ordinary answer with no rows looks the same, so only a sample with rows shows a server that ignores the set.
+          const withoutEmptySet = { ...context, [emptySet]: value };
+          clearOrphanedBasis(withoutEmptySet);
+          const ordinary = await ask(withoutEmptySet);
+          return ordinary.outcome === 'ok' ? null
+            : { skipped: `the sample has no rows to tell an ignored empty ${emptySet} by: ${describeResponse(ordinary)}` };
         },
       });
     }

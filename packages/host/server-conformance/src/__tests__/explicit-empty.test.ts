@@ -31,7 +31,7 @@ function endpoint(over: Partial<Spec>): Spec {
 }
 
 /** Checklist §3 steps 1, 5 and 6, in that order. `ignored`: a set whose `[]` the server reads as no constraint. */
-function judge(spec: Spec, context: GlobalContext, ignored?: SetKey, rows = true): ApiResponse<unknown> {
+function judge(spec: Spec, context: GlobalContext, ignored?: SetKey, rows = true, refuses?: (context: GlobalContext) => boolean): ApiResponse<unknown> {
   const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) =>
     ({ outcome, data: outcome === 'ok' ? ['row'] : null, assessments: [], trust: null, correlationId: 'syn', ...(message ? { message } : {}) }) as ApiResponse<unknown>;
   if (context.from === null || context.to === null) return answer('error', 'time needs from and to');
@@ -39,6 +39,7 @@ function judge(spec: Spec, context: GlobalContext, ignored?: SetKey, rows = true
   const any = spec.requiredAnyContext ?? [];
   if (any.length > 0 && missingRequiredContext(any, context).length === any.length) return answer('error', 'one of');
   if (context.membershipBasis === 'asOf' && context.condition == null && context.prcGroups == null) return answer('error', 'orphaned asOf');
+  if (refuses?.(context)) return answer('error', 'params');
   const { maxHours, maxEquipment } = spec.limits ?? {};
   if (maxHours !== undefined && periodHours(context)! > maxHours && !context.selection?.length) return answer('too_large', 'hours');
   if (maxEquipment !== undefined && context.condition == null && EQUIPMENT_SETS.every(key => context[key] === null || key === ignored && context[key]!.length === 0)) return answer('too_large', 'equipment');
@@ -53,11 +54,11 @@ const PORTS = {
   clientError: { correlationId: 'syn', menuId: 'syn', spaceId: 'syn', path: '/syn', name: 'Error' },
 };
 
-function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}, rows = true) {
+function check(spec: Spec, target: SetKey, sample: Partial<GlobalContext> = {}, rows = true, refuses?: (context: GlobalContext) => boolean) {
   let ignored: SetKey | undefined;
   let sent: GlobalContext | undefined;
   const adapter = {
-    menuQuery: async (request: MenuQuery) => { sent = request.context as GlobalContext; return judge(spec, sent, ignored, rows); },
+    menuQuery: async (request: MenuQuery) => { sent = request.context as GlobalContext; return judge(spec, sent, ignored, rows, refuses); },
   } as unknown as PlatformAdapter;
   const harness = {
     adapter, context: { ...emptyGlobal, ...SAMPLE }, cases: [{ spec, params: {}, context: sample }], foreignScopeId: 'S2', ports: PORTS,
@@ -142,9 +143,29 @@ describe('an explicit empty set check', () => {
   it.each(SET_KEYS)('is no pass when an endpoint without kinds has no rows in the sample (%s)', async (target) => {
     const spec = endpoint({ kinds: [] });
     for (const server of [undefined, target]) {
-      expect((await check(spec, target, {}, false).run(server)).problem).toEqual({ skipped: expect.stringContaining(`no rows without ${target}`) });
+      expect((await check(spec, target, {}, false).run(server)).problem).toEqual({ skipped: expect.stringContaining(`no rows to tell an ignored empty ${target}`) });
     }
     expect((await check(spec, target).run()).problem).toBeNull();
+  });
+
+  it.each([
+    ['required', { requiredContext: ['lot'] }], ['the only alternative left', { requiredAnyContext: ['lot', 'roomNames'] }],
+  ] as const)('is no pass without rows when the set is %s', async (_name, over) => {
+    const probe = check(endpoint({ kinds: [], ...over } as Partial<Spec>), 'lotIds', {}, false);
+    expect((await probe.run('lotIds')).problem).toEqual({ skipped: expect.stringContaining('no rows to tell') });
+  });
+
+  it('judges the set beside the other alternatives when the params name one of them, and reports the rest as skipped', async () => {
+    const spec = endpoint({ requiredAnyContext: ['roomNames', 'selection'] });
+    const probe = check(spec, 'roomNames', {}, true, context => context.selection?.[0] !== 'E1');
+    expect((await probe.run()).problem).toEqual({ skipped: expect.stringContaining('not accepted with roomNames as its only alternative') });
+    expect((await probe.run('roomNames')).problem).toEqual(expect.stringContaining('expected empty, got ok'));
+  });
+
+  it('fails a server that refuses the empty set as the only alternative although it accepts a value there', async () => {
+    const spec = endpoint({ requiredAnyContext: ['roomNames', 'selection'] });
+    const probe = check(spec, 'roomNames', {}, true, context => context.selection === null && context.roomNames?.length === 0);
+    expect((await probe.run()).problem).toEqual(expect.stringContaining('expected empty, got error'));
   });
 
   it('sends the checked set as the only alternative when nothing else must stay', async () => {
