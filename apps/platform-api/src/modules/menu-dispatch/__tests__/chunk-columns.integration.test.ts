@@ -99,6 +99,9 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
     await migrate.pool.query(
       `CREATE TABLE ${schema}.records (site text NOT NULL, room text NOT NULL, seq integer NOT NULL, ts timestamp(6) NOT NULL, state text NOT NULL)`,
     );
+    await migrate.pool.query(
+      `CREATE TABLE ${schema}.spans (site text NOT NULL, room text NOT NULL, id text NOT NULL, start_ts timestamp(6) NOT NULL, end_ts timestamp(6) NOT NULL)`,
+    );
 
     await migrate.pool.query(
       `INSERT INTO ${schema}.part_versions (site, part_from, part_to, ver) VALUES ($1, $2, $3, $4), ($1, $5, $6, $4)`,
@@ -110,6 +113,14 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         ('SITE-A', 'RA1', 2, '2026-11-01 00:10:00.999900', 'IDLE'),
         ('SITE-A', 'RA1', 3, '2026-11-01 00:15:00.000000', 'RUN'),
         ('SITE-A', 'RA2', 4, '2026-11-01 00:20:00.500000', 'SECRET_OTHER_ROOM_STATE')`,
+    );
+    await migrate.pool.query(
+      `INSERT INTO ${schema}.spans (site, room, id, start_ts, end_ts) VALUES
+        ('SITE-A', 'RA1', 'at-from', '2026-11-01 00:00:00.000000', '2026-11-01 00:05:00.000000'),
+        ('SITE-A', 'RA1', 'inside', '2026-11-01 00:10:00.123456', '2026-11-01 00:15:00.654321'),
+        ('SITE-A', 'RA1', 'crossing', '2026-11-01 00:25:00.250000', '2026-11-01 00:40:00.750000'),
+        ('SITE-A', 'RA1', 'at-border', '2026-11-01 00:30:00.000000', '2026-11-01 00:45:00.000000'),
+        ('SITE-A', 'RA2', 'other-room', '2026-11-01 00:20:00.000000', '2026-11-01 00:50:00.000000')`,
     );
     await migrate.pool.query(`GRANT USAGE ON SCHEMA ${schema} TO ${readerRole}`);
     await migrate.pool.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${schema} TO ${readerRole}`);
@@ -135,6 +146,13 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         state: { from: '/state', type: 'string' },
       },
     };
+    const spanResponse = {
+      fields: {
+        id: { from: '/id', type: 'string' },
+        start: { from: '/start_ts', type: 'wallclockMs' },
+        end: { from: '/end_ts', type: 'wallclockMs' },
+      },
+    };
     const baseParams = { site: 'scope.site', rooms: 'scope.rooms', from: 'params.from', to: 'params.to' };
 
     const bundleFile = join(dir, 'bundle.json');
@@ -143,6 +161,7 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
         { ...endpoint('chunk'), kinds: ['collection', 'coverage'] },
         endpoint('chunkLocked'),
         endpoint('chunkUnfiltered'),
+        { ...endpoint('chunkSpans'), columns: { dictionary: [] } },
         {
           ...endpoint('chunkKeyLocked'),
           paramKeys: ['from', 'to', 'version', 'key'],
@@ -195,6 +214,16 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
             statement: `SELECT site, room, ts, state FROM ${schema}.records WHERE site = :site AND cardinality(:rooms::text[]) > 0 AND ts >= :from::timestamp AND ts < :to::timestamp ORDER BY seq`,
             params: baseParams,
             response,
+          },
+          scopeCheck,
+          versionCheck,
+        },
+        'syn.chunkSpans': {
+          routes: route,
+          call: {
+            statement: `SELECT site, room, id, start_ts, end_ts FROM ${schema}.spans WHERE site = :site AND room = ANY(:rooms::text[]) AND start_ts < :to::timestamp AND end_ts > :from::timestamp ORDER BY start_ts, id`,
+            params: baseParams,
+            response: spanResponse,
           },
           scopeCheck,
           versionCheck,
@@ -427,5 +456,73 @@ describe.skipIf(!runIntegration)('chunk and columns over postgres through produc
     expect(hit.json()).toMatchObject({ code: 'upstream.unavailable' });
     expect(hit.body + JSON.stringify(logs)).not.toContain('RA2');
     expect(hit.body + JSON.stringify(logs)).not.toContain('SECRET_OTHER_ROOM_STATE');
+  });
+
+  it('keeps every record starting in a chunk and preserves crossing spans across neighbouring chunks', async () => {
+    type SpanColumns = { id: string[]; start: number[]; end: number[] };
+    const first = await query('chunkSpans', { ...FILLED_PART, version: 'v1' });
+    const second = await query('chunkSpans', { ...EMPTY_PART, version: 'v1' });
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+
+    const firstBody = first.json<{ outcome: string; data: { count: number; columns: SpanColumns } }>();
+    const secondBody = second.json<{ outcome: string; data: { count: number; columns: SpanColumns } }>();
+
+    expect(firstBody).toMatchObject({
+      outcome: 'ok',
+      data: {
+        count: 3,
+        columns: {
+          id: ['at-from', 'inside', 'crossing'],
+          start: [
+            Date.UTC(2026, 10, 1, 0, 0, 0, 0),
+            Date.UTC(2026, 10, 1, 0, 10, 0, 123),
+            Date.UTC(2026, 10, 1, 0, 25, 0, 250),
+          ],
+          end: [
+            Date.UTC(2026, 10, 1, 0, 5, 0, 0),
+            Date.UTC(2026, 10, 1, 0, 15, 0, 654),
+            Date.UTC(2026, 10, 1, 0, 40, 0, 750),
+          ],
+        },
+      },
+    });
+    expect(firstBody.data.columns.id).not.toContain('at-border');
+
+    expect(secondBody).toMatchObject({
+      outcome: 'ok',
+      data: {
+        count: 2,
+        columns: {
+          id: ['crossing', 'at-border'],
+          start: [
+            Date.UTC(2026, 10, 1, 0, 25, 0, 250),
+            Date.UTC(2026, 10, 1, 0, 30, 0, 0),
+          ],
+          end: [
+            Date.UTC(2026, 10, 1, 0, 40, 0, 750),
+            Date.UTC(2026, 10, 1, 0, 45, 0, 0),
+          ],
+        },
+      },
+    });
+
+    const firstCross = firstBody.data.columns.id.indexOf('crossing');
+    const secondCross = secondBody.data.columns.id.indexOf('crossing');
+    expect(firstCross).toBeGreaterThanOrEqual(0);
+    expect(secondCross).toBeGreaterThanOrEqual(0);
+    expect({
+      id: secondBody.data.columns.id[secondCross],
+      start: secondBody.data.columns.start[secondCross],
+      end: secondBody.data.columns.end[secondCross],
+    }).toEqual({
+      id: firstBody.data.columns.id[firstCross],
+      start: firstBody.data.columns.start[firstCross],
+      end: firstBody.data.columns.end[firstCross],
+    });
+
+    expect(first.body).not.toContain('other-room');
+    expect(second.body).not.toContain('other-room');
   });
 });
