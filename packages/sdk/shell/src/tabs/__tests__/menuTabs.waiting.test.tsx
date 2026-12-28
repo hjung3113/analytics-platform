@@ -1,5 +1,5 @@
-import { Activity } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** What a pick does while the code of the tab list is still on its way (#4523). Each test loads the shell anew, because loaded code stays. */
@@ -56,18 +56,45 @@ it.each(PRESSED)('drops %s that waited when the person changed, also once the sa
   expect([shell.title(), shell.strip(), window.location.pathname, screen.queryByRole('dialog')]).toEqual(['메뉴 a', null, '/mars/a', null]);
 });
 
-it.each(PRESSED)('keeps %s that waits while the host hides the shell and shows it again', async (what, pressed) => {
-  window.history.replaceState(null, '', '/mars/a?v=1');
-  const hosted = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{shell.app()}</Activity>;
-  const { rerender } = render(hosted('visible'));
-  await screen.findAllByRole('heading', { level: 1 });
+it.each(PRESSED)('drops %s that waited when the person changed and came back while the host had the shell hidden', async (_, pressed) => {
+  const { rerender } = await shell.start('/mars/a?v=1');
   await shell.click(pressed());
-  for (const mode of ['hidden', 'visible'] as const) {
-    rerender(hosted(mode));
+  for (const [person, mode] of [[shell.session, 'hidden'], [shell.otherPerson, 'hidden'], [shell.session, 'hidden'], [shell.session, 'visible']] as const) {
+    rerender(shell.app(person, mode));
     await shell.settle();
   }
   await arrive();
-  await waitFor(() => { expect([shell.names().length > 1, screen.queryByRole('dialog') !== null]).toEqual(what === 'a menu pick' ? [true, false] : [false, true]); });
+  expect([shell.title(), shell.strip(), window.location.pathname, screen.queryByRole('dialog')]).toEqual(['메뉴 a', null, '/mars/a', null]);
+});
+
+/** The host hides the shell of one person and shows it again. */
+const hideAndShow = async (rerender: (app: ReactNode) => void) => {
+  for (const mode of ['hidden', 'visible'] as const) {
+    rerender(shell.app(shell.session, mode));
+    await shell.settle();
+  }
+};
+it('keeps a menu pick that waits while the host hides the shell and shows it again', async () => {
+  const { rerender } = await shell.start('/mars/a?v=1');
+  await shell.click(shell.row('b'));
+  await hideAndShow(rerender);
+  await arrive();
+  await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 b']); });
+});
+it('keeps «탭 배치» that waits while the host hides the shell and shows it again', async () => {
+  const { rerender } = await shell.start('/mars/a?v=1');
+  await shell.click(screen.getAllByRole('button', { name: /^탭 배치 저장 및 열기/, hidden: true })[0]);
+  await hideAndShow(rerender);
+  await arrive();
+  expect(await screen.findByRole('textbox', { name: '배치 이름' })).toBeTruthy();
+});
+it('keeps the only tab’s screen as a tab when the host hid the shell on the board and showed it again', async () => {
+  const { rerender } = await shell.start('/mars/a?v=1&part=x');
+  await act(async () => { shell.host.navigate('/board'); });
+  await shell.search('c');
+  await hideAndShow(rerender);
+  await arrive();
+  await waitFor(() => { expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']); });
 });
 
 it('does not close a menu search opened after the one the pick was made in', async () => {

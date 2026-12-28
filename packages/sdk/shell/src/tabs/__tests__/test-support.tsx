@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { House } from 'lucide-react';
-import { StrictMode, useState, type ComponentType } from 'react';
+import { Activity, StrictMode, useState, type ComponentType } from 'react';
 import { beforeEach, expect, vi } from 'vitest';
 import { contextCapabilities, groupId, spaceId } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
@@ -41,7 +41,8 @@ export const reported = vi.fn(async () => ({ accepted: true }));
 const listeners = new Set<() => void>();
 /** The server says that its data changed. */
 export const publish = () => { act(() => { for (const listener of listeners) listener(); }); };
-export const app = (person = session) => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person, reportClientError: reported, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={registry} mainTabs><Probe /><AppShell><RouteOutlet /></AppShell></PlatformProvider></I18nProvider></StrictMode>;
+/** `mode` is what a host does that hides the shell, with the provider left in place. */
+export const app = (person = session, mode: 'visible' | 'hidden' = 'visible') => <StrictMode><I18nProvider><PlatformProvider adapter={testAdapter({ session: () => person, reportClientError: reported, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } })} registry={registry} mainTabs><Probe /><Activity mode={mode}><AppShell><RouteOutlet /></AppShell></Activity></PlatformProvider></I18nProvider></StrictMode>;
 export const mount = () => render(app());
 export const start = async (address: string) => { window.history.replaceState(null, '', address); const view = mount(); await screen.findAllByRole('heading', { level: 1 }); return view; };
 /** Also while a question covers the page and hides it from the accessibility tree. */

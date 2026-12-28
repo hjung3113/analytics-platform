@@ -22,6 +22,16 @@ const AHEAD_DELAY_MS = 2000;
 const NOT_ARRANGED: Arranged = { tab: null, share: 50, dock: null };
 const STRIP_HEIGHT = 'h-10 shrink-0';
 
+/** What the tabs keep for one person between renders. Another person, or the same one back after another, starts with a new one. */
+const forOwner = (owner: string) => ({
+  owner,
+  /** The menu screens shown last. */
+  last: { current: null as ShownTab | null },
+  /** What waits for the code of the list. */
+  waiting: { current: {} as { pick?: () => void; layouts?: () => void } },
+  nextInNewTab: { current: false },
+});
+
 /** Remembers the menu screens shown last: a person with one tab has no list yet, and may ask for a second one from the board. */
 function KeepLastScreens({ last }: { last: RefObject<ShownTab | null> }) {
   const shown = useShownTab();
@@ -51,22 +61,13 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   const onArranged = useCallback((next: Arranged) => { setTold({ owner, arranged: next }); }, [owner]);
   const [gaveUp, setGaveUp] = useState(false);
   const handle = useRef<LiveTabsHandle | null>(null);
-  /** What waits for that code. */
-  const waiting = useRef<{ pick?: () => void; layouts?: () => void }>({});
   const [attached, setAttached] = useState(false);
   const standIn = useRef<HTMLButtonElement>(null);
-  const nextInNewTab = useRef(false);
-  const last = useRef<ShownTab | null>(null);
-  useLayoutEffect(() => () => {
-    nextInNewTab.current = false;
-    last.current = null;
-  }, [owner]);
-  // `forPerson` alone would let it run once the same person is back. Not in the cleanup above: a host that hides the shell runs that too.
-  const waitsFor = useRef(owner);
-  useLayoutEffect(() => {
-    if (waitsFor.current !== owner) waiting.current = {};
-    waitsFor.current = owner;
-  }, [owner]);
+  // Changed as it renders, not by an effect: a host that hides the shell stops its effects, and a person can change meanwhile.
+  const [held, setHeld] = useState(() => forOwner(owner));
+  const own = held.owner === owner ? held : forOwner(owner);
+  if (own !== held) setHeld(own);
+  const { last, waiting, nextInNewTab } = own;
 
   useEffect(() => {
     if (!enabled || !downloadAhead) return;
@@ -79,7 +80,7 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
     waiting.current = {};
     pick?.();
     layouts?.();
-  }, []);
+  }, [waiting]);
   const attach = useCallback((next: LiveTabsHandle | null) => {
     handle.current = next;
     setAttached(next !== null);
@@ -99,7 +100,7 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
     },
     setNextInNewTab: next => { nextInNewTab.current = next; },
     setRailHost,
-  } : null), [enabled, inPlace, forPerson]);
+  } : null), [enabled, inPlace, forPerson, waiting, nextInNewTab]);
   // A report made as the list goes away has no list to be kept in.
   const resize = useCallback((tab: string, side: string, next: number) => { handle.current?.resize(tab, side, next); }, []);
   const arrange = useCallback((tab: string, tree: LayoutNode) => { handle.current?.arrange(tab, tree); }, []);
