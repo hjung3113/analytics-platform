@@ -420,13 +420,16 @@ test('the report window starts at the second newest minor release, not at a patc
   }
 });
 
-test('CLI --out and --report ignore personal Git configuration from global file and env count', { concurrency: 4 }, async (t) => {
+test('CLI --out and --report ignore caller Git configuration and GIT_* environment variables', { concurrency: 4 }, async (t) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'hotspots-gitconfig-'));
   const repo = path.join(dir, 'repo');
   const key = path.join(dir, 'signing_key');
   const reports = path.join(dir, 'reports');
-  const cleanEnv = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '0' };
-  delete cleanEnv.GIT_CONFIG_PARAMETERS;
+  const cleanEnv = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
   const git = (args, date) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
     cwd: repo,
     encoding: 'utf8',
@@ -441,24 +444,29 @@ test('CLI --out and --report ignore personal Git configuration from global file 
   };
   const body = (label, version) => Array.from({ length: 12 }, (_, i) => `export const ${label}_${i} = ${i === 0 ? version : i};\n`).join('');
   try {
+    let signed = true;
     try {
       execFileSync('ssh-keygen', ['-t', 'ed25519', '-N', '', '-q', '-f', key], { stdio: 'pipe' });
     } catch (error) {
-      if (error.code === 'ENOENT') { t.skip('ssh-keygen is not installed'); return; }
-      throw error;
+      if (error.code === 'ENOENT') signed = false;
+      else throw error;
     }
+    const commitArgs = (message) => (signed
+      ? ['-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, 'commit', '-q', '-S', '-m', message]
+      : ['commit', '-q', '-m', message]);
     mkdirSync(path.join(repo, '.agents/conductor'), { recursive: true });
     mkdirSync(reports, { recursive: true });
     git(['init', '-q']);
 
-    // Signed root commit declaring a rule and initial source files.
+    // Signed root commit declaring a rule and initial source files, tagged as the older minor release.
     writeFiles({
       'packages/demo/a.ts': body('a', 0),
       'packages/demo/b.ts': body('b', 0),
       'packages/demo/rules.md': '# Demo\n\n- **TST-01** · `packages/demo/rules.md` · root rule · check: `pnpm test`\n',
     });
     git(['add', '-A']);
-    git(['-c', 'gpg.format=ssh', '-c', `user.signingkey=${key}`, 'commit', '-q', '-S', '-m', 'chore: signed root'], '2026-10-01T00:00:00Z');
+    git(commitArgs('chore: signed root'), '2026-10-01T00:00:00Z');
+    git(['tag', 'v0.1.0']);
 
     // Three Korean-titled fix commits on a.ts before it is renamed.
     for (let i = 1; i <= 3; i++) {
@@ -477,16 +485,21 @@ test('CLI --out and --report ignore personal Git configuration from global file 
     git(['add', '-A']);
     git(['commit', '-q', '-m', 'refactor: rename two source files with edits'], '2026-12-10T00:00:00Z');
 
-    // Fourth fix commit on the renamed file so it crosses MIN_FIXES only when the rename is followed.
+    // Signed fourth fix commit (HEAD) on the renamed file, tagged as the newer minor release.
     writeFiles({ 'packages/demo/a-renamed.ts': body('a', 101) });
     git(['add', '-A']);
-    git(['commit', '-q', '-m', 'fix: 이름 바꾼 뒤 한글 수정'], '2026-12-15T00:00:00Z');
+    git(commitArgs('fix: 이름 바꾼 뒤 한글 수정'), '2026-12-15T00:00:00Z');
+    git(['tag', 'v0.2.0']);
+
+    const headSha = git(['rev-parse', 'HEAD']).trim();
+    const shaFile = path.join(dir, 'head-sha');
+    writeFileSync(shaFile, `${headSha}\n`);
 
     const run = async (env, tag) => {
       const outFile = path.join(dir, `hotspots-${tag}.json`);
       await execFileAsync('node', [HOTSPOTS_CLI, '--out', outFile], { cwd: repo, env });
       const { stdout: reportOut } = await execFileAsync('node', [
-        HOTSPOTS_CLI, '--report', '--out', outFile, '--since', '2026-12-01T00:00:00Z', '--reports', reports,
+        HOTSPOTS_CLI, '--report', '--out', outFile, '--reports', reports,
       ], { cwd: repo, env, encoding: 'buffer' });
       return { json: readFileSync(outFile), report: reportOut };
     };
@@ -505,8 +518,8 @@ test('CLI --out and --report ignore personal Git configuration from global file 
       ['diff.renameLimit', '1'],
     ];
     const cases = [
-      ...entries.map(([k, v]) => ({ name: `${k}=${v}`, settings: [[k, v]] })),
-      { name: 'all settings combined', settings: entries },
+      ...entries.map(([k, v]) => ({ name: `${k}=${v}`, settings: [[k, v]], requiresSignature: k === 'log.showSignature' })),
+      { name: 'all settings combined', settings: entries, requiresSignature: false },
     ];
     const channels = [
       ['GIT_CONFIG_GLOBAL', (settings, idx) => {
@@ -529,20 +542,25 @@ test('CLI --out and --report ignore personal Git configuration from global file 
     ];
 
     let idx = 0;
-    const subtests = [];
-    for (const [channel, makeEnv] of channels) {
-      for (const { name, settings } of cases) {
-        const current = idx++;
-        const tag = `${channel}-${current}`;
-        const env = makeEnv(settings, current);
-        subtests.push(t.test(`${channel}: ${name}`, async () => {
-          const actual = await run(env, tag);
-          assert.deepEqual(actual.json, baseline.json, `--out bytes differ under ${channel} ${name}`);
-          assert.deepEqual(actual.report, baseline.report, `--report bytes differ under ${channel} ${name}`);
-        }));
-      }
-    }
-    await Promise.all(subtests);
+    const rows = [
+      ...channels.flatMap(([channel, makeEnv]) =>
+        cases.map(({ name, settings, requiresSignature }) => ({
+          label: `${channel}: ${name}`,
+          env: makeEnv(settings, idx++),
+          skip: Boolean(requiresSignature && !signed),
+        })),
+      ),
+      { label: 'GIT_* env: GIT_SHALLOW_FILE', env: { ...cleanEnv, GIT_SHALLOW_FILE: shaFile }, skip: false },
+      { label: 'GIT_* env: GIT_GRAFT_FILE', env: { ...cleanEnv, GIT_GRAFT_FILE: shaFile }, skip: false },
+      { label: 'GIT_* env: GIT_INDEX_FILE', env: { ...cleanEnv, GIT_INDEX_FILE: path.join(dir, 'missing-index') }, skip: false },
+    ];
+    await Promise.all(rows.map(({ label, env, skip }, i) =>
+      t.test(label, { skip: skip ? 'ssh-keygen is not installed' : false }, async () => {
+        const actual = await run(env, `row-${i}`);
+        assert.deepEqual(actual.json, baseline.json, `--out bytes differ under ${label}`);
+        assert.deepEqual(actual.report, baseline.report, `--report bytes differ under ${label}`);
+      }),
+    ));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

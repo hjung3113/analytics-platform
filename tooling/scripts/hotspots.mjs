@@ -45,10 +45,6 @@ const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
 const REASON_LENGTH = 200;
 const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
 const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
-const GIT_ENV_STRIP = [
-  'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_SYSTEM', 'GIT_EXTERNAL_DIFF', 'GIT_DIFF_OPTS', 'GIT_PRINT_SHA1_ELLIPSIS',
-  'GIT_LITERAL_PATHSPECS', 'GIT_GLOB_PATHSPECS', 'GIT_NOGLOB_PATHSPECS', 'GIT_ICASE_PATHSPECS',
-];
 
 export function isFixSubject(subject) {
   return FIX_SUBJECT.test(subject);
@@ -137,11 +133,14 @@ function resolveRoot() {
   }
 }
 
-// Read no system or personal Git config (the repository's own `.git/config` stays in force).
+// Pass git none of the caller's `GIT_*` variables and ignore system/global config (the repository's own `.git/config` stays in force).
 // `core.quotePath=false` is kept because Git's default octal-escapes non-ASCII paths in `--name-status`.
 function git(args, root = ROOT, options = {}) {
-  const env = { ...(options.env ?? process.env), GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: '0' };
-  for (const key of GIT_ENV_STRIP) delete env[key];
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
   return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...options, env });
 }
 
