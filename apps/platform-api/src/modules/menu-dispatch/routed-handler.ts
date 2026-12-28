@@ -20,7 +20,8 @@ export interface RoutedDependencies {
   timeoutMs: number;
   log?: (entry: RoutingLog) => void;
 }
-const noData = (outcome: 'error' | 'empty' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
+const noData = (outcome: 'error' | 'forbidden' | 'timeout'): UntypedEndpointResult => ({ outcome, data: null, assessments: [], trust: null });
+const coreUnknownAssessments = (kinds: DeclaredEndpoint['kinds']) => (kinds ?? []).map((kind) => ({ kind, state: 'unknown' as const, reason: 'source_unavailable' as const }));
 
 /** Final contract projection. Driver-specific precision/time handling belongs in the connector. */
 export function projectRow(row: unknown, call: Call): unknown {
@@ -98,7 +99,7 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
   const rooms = allowedRooms(endpoint.context.roomNames === 'apply', args);
   const selected = selectRoutes(owner, site, rooms);
   if (!selected.ok) return noData('error');
-  if (selected.legs.length === 0) return noData('empty');
+  if (selected.legs.length === 0) return { outcome: 'empty', data: null, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   const partial = owner.merge?.partial === 'coverage';
   const paged = endpoint.paramKeys.includes('page');
   if (selected.legs.length === 1 && (!partial && !paged || selected.legs.some((leg) => isEnvelope(routeCall(owner, leg.route))))) {
@@ -157,9 +158,14 @@ export async function handleRouted(endpoint: DeclaredEndpoint, owner: Routing, b
     const rows = mergeRows(legs, page?.sort ?? owner.merge?.sort);
     if (page) {
       const sliced = rows.slice(page.page * page.pageSize, (page.page + 1) * page.pageSize);
-      return { outcome: sliced.length ? 'ok' : 'empty', data: { rows: sliced, total: rows.length }, assessments: results[0]?.assessments ?? [], trust: null };
+      return { outcome: sliced.length ? 'ok' : 'empty', data: { rows: sliced, total: rows.length }, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
     }
-    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead: rows.length, assessments: partial ? (endpoint.kinds ?? []).map((kind) => kind === 'coverage' ? { kind, state: missing ? 'confirmed' : 'clear', statusSource: 'upstream-routing', observedAt: new Date().toISOString(), ...(missing ? { detail: String(missing) } : {}) } : { kind, state: 'unknown', reason: 'source_unavailable' }) : results[0]?.assessments ?? [], trust: null };
+    const assessments = partial
+      ? coreUnknownAssessments(endpoint.kinds).map((assessment) => assessment.kind === 'coverage'
+        ? { kind: assessment.kind, state: missing ? 'confirmed' : 'clear', statusSource: 'upstream-routing', observedAt: new Date().toISOString(), ...(missing ? { detail: String(missing) } : {}) }
+        : assessment)
+      : coreUnknownAssessments(endpoint.kinds);
+    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead: rows.length, assessments, trust: null };
   } finally {
     clearTimeout(timer);
     cancelSiblings();
@@ -220,7 +226,7 @@ async function handleLeg(endpoint: DeclaredEndpoint, owner: Routing, bundle: Dec
       if (allowed) rows.push(projectRow(row, call));
       if (rowsRead === rowCap) onOverflow?.();
     });
-    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: (endpoint.kinds ?? []).filter((kind) => kind !== 'coverage' || endpoint.paramKeys.includes('page')).map((kind) => ({ kind, state: 'unknown', reason: 'source_unavailable' })), trust: null };
+    return { outcome: rows.length ? 'ok' : 'empty', data: rows, rowsRead, assessments: coreUnknownAssessments(endpoint.kinds), trust: null };
   } catch (error) {
     if (error instanceof ScopeFailure) throw error;
     if (error instanceof InvalidHttpPath) return noData('error');
