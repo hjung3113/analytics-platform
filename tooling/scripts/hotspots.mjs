@@ -15,8 +15,9 @@
 //     <date>) cites. <date> defaults to the commit date of the second newest `vX.Y.0` tag, so the list holds rules uncited for
 //     two minor releases (two patches can come out on one day). Prereleases do not count; with fewer than two such tags --since is
 //     needed. Rules added after <date> are not judged yet. A rule's added date is the first commit that brought its declaration
-//     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date.
-//     Nothing is deleted: the lead adds rules from the first list and prunes from the second.
+//     (`- **<ID>** ·`) into any guide path, so moving a rule between files keeps its date. Then the rules a report names in its
+//     `Wrong rules:` line whose text has not changed since that report; the same <date> limits these reports.
+//     Nothing is deleted: the lead adds rules from the first list, prunes from the second, and corrects or answers the third.
 //
 // Limit: the walk keeps one name map for all branches, so in a merge whose discarded side deleted and re-added a file under a
 // name the kept side still uses, the kept file loses its older fixes. The 268 hotspots of the first run had no such case; a
@@ -40,7 +41,9 @@ export const RECENT_TITLES = 5;
 const FIX_SUBJECT = /^(?:fix|revert)(?:\([^)]*\))?!?:|^Revert "/i;
 const RECORD = '\x1e';
 const RULE_CITATION = new RegExp(`\\b${RULE_ID.source}\\b`, 'g');
-const RULE_DECLARATION_LINE = new RegExp(`^\\+- \\*\\*(${RULE_ID.source})\\*\\* ·`);
+const RULE_ID_LIST = new RegExp(`\\b${RULE_ID.source}(?:·\\d{2,})*`, 'g');
+const REASON_LENGTH = 200;
+const WRONG_RULES_LINE = /^[-* ]*Wrong rules:/i;
 const GUIDE_PATHSPECS = ['AGENTS.md', '*/AGENTS.md', 'rules.md', '*/rules.md', '.agents/rules/common.md'];
 
 export function isFixSubject(subject) {
@@ -124,34 +127,127 @@ export function uncited(rules, reportTexts, { since, addedAt }) {
 
 function resolveRoot() {
   try {
-    return execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd: process.cwd(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    return git(['rev-parse', '--show-toplevel'], process.cwd(), { stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   } catch {
     return ROOT;
   }
 }
 
-function git(args, root = ROOT) {
-  return execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024 });
+// Pass git none of the caller's `GIT_*` variables and ignore system/global config (the repository's own `.git/config` stays in force).
+// `core.quotePath=false` is kept because Git's default octal-escapes non-ASCII paths in `--name-status`.
+function git(args, root = ROOT, options = {}) {
+  const env = {
+    ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))),
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  };
+  return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', maxBuffer: 512 * 1024 * 1024, ...options, env });
 }
 
-/** First commit date (ISO) that brought each rule's declaration (`- **<ID>** ·`) into any guide path. */
-export function ruleAddedDates(root = ROOT) {
-  const out = git(['log', '--no-color', '--no-ext-diff', '--reverse', '--unified=0', '-p', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS], root);
-  const added = new Map();
-  for (const block of out.split(RECORD)) {
-    if (!block) continue;
-    const nl = block.indexOf('\n');
-    const rawDate = (nl === -1 ? block : block.slice(0, nl)).trim();
-    if (!rawDate) continue;
-    const iso = new Date(rawDate).toISOString();
-    for (const line of block.slice(nl + 1).split('\n')) {
-      const match = RULE_DECLARATION_LINE.exec(line);
-      if (!match) continue;
-      const id = match[1];
-      if (!added.has(id) || iso < added.get(id)) added.set(id, iso);
+/** The rules a report's `Wrong rules:` line names, ID → the line that names it (the reason), with its continuation up to a blank line, a heading or the next `Label:` line. A list may follow
+ * an empty line, `none` ends it, and `COM-02·04` names two. A rule named only as a comparison counts too: the lead reads the report. */
+export function wrongRules(text) {
+  const lines = text.split('\n');
+  let start = lines.findIndex((line) => WRONG_RULES_LINE.test(line));
+  if (start < 0) return new Map();
+  const value = lines[start].replace(WRONG_RULES_LINE, '').replaceAll('*', '').trim();
+  if (/^(?:none|없음)/i.test(value)) return new Map();
+  if (!value) {
+    const next = lines.findIndex((line, i) => i > start && line.trim());
+    if (next > 0 && /^\s*(?:[-*+]|\d+[.)])\s+/.test(lines[next])) start = next - 1;
+  }
+  const length = lines.slice(start + 1).findIndex((line) => !line.trim() || /^\s*#{1,6}(?:\s|$)/.test(line) || /^[-*]*\s*\**[A-Z][\w ,]*:/.test(line));
+  const named = new Map();
+  for (const line of lines.slice(start, length < 0 ? undefined : start + 1 + length)) {
+    const reason = line.replace(WRONG_RULES_LINE, '').replace(/^\s*(?:\d+[.)]\s+|[*+-]+\s*)/, '').trim();
+    for (const [list] of line.matchAll(RULE_ID_LIST)) {
+      const [first, ...rest] = list.split('·');
+      for (const id of [first, ...rest.map((number) => `${first.replace(/\d+$/, '')}${number}`)]) if (!named.has(id)) named.set(id, reason);
     }
   }
-  return added;
+  return named;
+}
+
+function readBlobs(oids, root) {
+  const blobs = new Map();
+  if (!oids.length) return blobs;
+  const raw = git(['cat-file', '--batch'], root, { encoding: null, input: `${oids.join('\n')}\n` });
+  let pos = 0;
+  while (pos < raw.length) {
+    const nl = raw.indexOf(10, pos);
+    if (nl < 0) break;
+    const [oid, type, sizeText] = raw.toString('utf8', pos, nl).split(' ');
+    pos = nl + 1;
+    if (type === 'missing') continue;
+    const size = Number(sizeText);
+    blobs.set(oid, raw.toString('utf8', pos, pos + size));
+    pos += size + 1;
+  }
+  return blobs;
+}
+
+/** Dates (ISO) of each rule's declaration in any guide path, read with `guideRules`: `added` = first commit where the ID is active,
+ * `changed` = last commit that gave it another declaration line. First-parent only: a text that a merge left out was never in force,
+ * and one written in the merge itself was. */
+export function ruleDates(root = ROOT) {
+  const out = git([
+    'log', '--first-parent', '--diff-merges=first-parent',
+    '--reverse', '--raw', '--no-abbrev', '--no-renames', '-z', `--format=${RECORD}%cI`, '--', ...GUIDE_PATHSPECS,
+  ], root);
+  const commits = [];
+  const oids = new Set();
+  for (const block of out.split(RECORD)) {
+    if (!block) continue;
+    const parts = block.split('\0');
+    const rawDate = parts[0]?.trim();
+    if (!rawDate) continue;
+    const iso = new Date(rawDate).toISOString();
+    const changes = [];
+    for (let i = 1; i + 1 < parts.length; i += 2) {
+      const meta = parts[i].trim();
+      const file = parts[i + 1];
+      if (!meta.startsWith(':') || !file || file === 'AGENTS.md') continue;
+      const [, newMode, , newOid, status] = meta.slice(1).split(' ');
+      const active = status !== 'D' && newMode.startsWith('100') && !/^0+$/.test(newOid);
+      if (active) oids.add(newOid);
+      changes.push({ file, oid: active ? newOid : null });
+    }
+    commits.push({ iso, changes });
+  }
+  const blobs = readBlobs([...oids], root);
+  const parsedCache = new Map();
+  const rulesOf = (file, oid) => {
+    const key = `${file}\0${oid}`;
+    let cached = parsedCache.get(key);
+    if (!cached) {
+      const text = blobs.get(oid) ?? '';
+      const lines = text.split(/\r?\n/);
+      cached = new Map();
+      for (const rule of guideRules([{ file, text }])) {
+        if (!cached.has(rule.id)) cached.set(rule.id, lines[rule.line - 1]);
+      }
+      parsedCache.set(key, cached);
+    }
+    return cached;
+  };
+  const byFile = new Map();
+  const dates = new Map();
+  for (const { iso, changes } of commits) {
+    for (const { file, oid } of changes) {
+      if (oid === null) byFile.delete(file);
+      else byFile.set(file, rulesOf(file, oid));
+    }
+    const active = new Map();
+    for (const fileRules of byFile.values()) {
+      for (const [id, line] of fileRules) if (!active.has(id)) active.set(id, line);
+    }
+    for (const [id, line] of active) {
+      const known = dates.get(id);
+      if (!known) dates.set(id, { added: iso, changed: iso, text: line });
+      else if (line !== known.text) Object.assign(known, { changed: iso, text: line });
+    }
+  }
+  return dates;
 }
 
 export function parseArgs(argv) {
@@ -179,7 +275,7 @@ function write({ ref, days, out }, root = resolveRoot()) {
   const since = new Date(Date.parse(until) - days * 86_400_000).toISOString();
   // --topo-order: children before parents, which the rename walk needs; --since-as-filter: no early stop on a skewed date. No
   // --until: a later-dated rename still has to carry older fixes to today's name, so tally() leaves it out of the counts only.
-  const log = git(['-c', 'core.quotePath=false', 'log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
+  const log = git(['log', sha, '--topo-order', `--since-as-filter=${since}`, '--no-merges', '-M', '--name-status', `--format=${RECORD}%cI%x09%s`], root);
   const tracked = new Set(git(['ls-tree', '-r', '--name-only', '-z', sha], root).split('\0').filter(Boolean));
   const files = tally(parseLog(log), { keep: (file) => tracked.has(file) && isHotspotCandidate(file), until });
   writeFileSync(path.resolve(root, out), render({ ref: sha, until: untilDay, days, minFixes: MIN_FIXES, files }));
@@ -217,11 +313,25 @@ function report({ out, reports, since }, root = resolveRoot()) {
   const from = since ?? new Date(tagged).toISOString();
   const dirs = reports.length ? reports : [process.env.AP_MAIN ? path.join(process.env.AP_MAIN, '.review') : path.join(root, '.review')];
   const start = Date.parse(from);
-  const texts = dirs.flatMap(reportFiles).filter((file) => statSync(file).mtimeMs >= start).map((file) => readFileSync(file, 'utf8'));
-  const added = ruleAddedDates(root);
-  const result = uncited(rules, texts, { since: from, addedAt: (rule) => added.get(rule.id) ?? null });
+  const cited = dirs.flatMap(reportFiles).map((file) => ({ file, at: statSync(file).mtimeMs })).filter(({ at }) => at >= start)
+    .map((entry) => ({ ...entry, text: readFileSync(entry.file, 'utf8') }));
+  const texts = cited.map(({ text }) => text);
+  const dates = ruleDates(root);
+  const result = uncited(rules, texts, { since: from, addedAt: (rule) => dates.get(rule.id)?.added ?? null });
   console.log(`\n## Rules no review report cited since ${from.slice(0, 10)} (${result.rules.length} of ${rules.length}; ${texts.length} report(s) in ${dirs.join(', ')}; ${result.tooNew} newer rule(s) not judged)\n`);
   for (const rule of result.rules) console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\``);
+
+  const wrong = cited.map((entry) => ({ ...entry, ids: wrongRules(entry.text) }));
+  const open = rules.map((rule) => ({ rule, by: wrong.filter(({ at, ids }) => ids.has(rule.id) && at > Date.parse(dates.get(rule.id)?.changed ?? 0)) }))
+    .filter(({ by }) => by.length);
+  console.log(`\n## Rules a review called wrong and nobody changed since (${open.length})\n`);
+  for (const { rule, by } of open) {
+    const last = by.reduce((a, b) => (b.at > a.at ? b : a));
+    const reason = last.ids.get(rule.id);
+    const chars = [...reason];
+    const summary = chars.length > REASON_LENGTH ? `${chars.slice(0, REASON_LENGTH).join('')}…` : reason;
+    console.log(`- **${rule.id}** · \`${rule.file}:${rule.line}\` · ${by.map(({ file }) => `\`${path.basename(file)}\``).join(', ')} · ${summary}`);
+  }
 }
 
 function main() {
