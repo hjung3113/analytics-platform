@@ -337,9 +337,10 @@ function CategoryChart(p: AnalysisChartProps & { spec: CategoryChartSpec }) {
   const brushType: 'rect' | false = brushMode ? 'rect' : false;
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, unit), [spec, lang, unit]);
-  // Top N's numeric ticks, fitted to the drawn plot (#3467). The key holds what moves the plot, the values and
-  // their texts, so equal rows in a new object keep the fitted ticks. Without a plot it is `null`: the next engine starts anew.
-  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown ? JSON.stringify([unit, extended?.csvValues, extended?.tableValues, spec.referenceMarks]) : null, [spec, expanded, panelShown, unit, extended]);
+  // Top N's numeric ticks, fitted to the drawn plot (#3467). The key is all that `topNData` places the plot
+  // by: the names and values on its axes, the unit and the reference marks. Equal rows in a new object keep the fitted ticks. Without a plot
+  // the key is `null`: the next engine starts anew.
+  const topNRows = useMemo(() => spec.kind === 'topNBar' && expanded && panelShown ? JSON.stringify([unit, rows.map(row => [row.label, row.value]), spec.referenceMarks]) : null, [spec, expanded, panelShown, unit, rows]);
   const [topNSplit, takeTopNSplit] = usePlotFit<FittedSplit>(null, topNRows, 'restart');
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
   const showLegend = !(empty && p.emptyContent != null);

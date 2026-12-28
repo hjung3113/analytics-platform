@@ -343,6 +343,24 @@ it('starts from the default ticks for other values that are written alike', asyn
   expect(splitOf()).toBe(anew);
 });
 
+it('starts from the default ticks when only the names on the axis differ from the rows before', async () => {
+  // The table names both last rows alike; the axis writes the grouped one shorter.
+  const grouped: TopNBarSpec = { ...shortNames, categoryTopN: { count: 3 }, reaggregation: 'sum',
+    items: [4e10, 3e10, 2e10, 6e9, 4e9].map((value, i) => ({ id: String(i), label: 'ABCDE'.charAt(i), value, colorToken: 'chart-series-1' as const })) };
+  const { csvValues } = topNData(grouped, 'ko', 's');
+  const plain: TopNBarSpec = { ...shortNames, items: shortNames.items.map((item, i) => ({ ...item, label: String(itemAt(itemAt(csvValues, i), 0)) })) };
+  expect(topNData(plain, 'ko', 's').csvValues).toEqual(csvValues);
+  const width = 280;
+  await mountAt(width, grouped);
+  const anew = splitOf();
+  cleanup();
+  const view = await mountAt(width, plain);
+  expect(splitOf()).not.toBe(anew);
+  view.rerender(chartOf(grouped));
+  await settle();
+  expect(splitOf()).toBe(anew);
+});
+
 const noRows: TopNBarSpec = { ...shortNames, items: [] };
 const donut: ChartSpec = { kind: 'donut', slices: [{ id: 'a', label: 'A', value: 1 }] };
 it.each([
