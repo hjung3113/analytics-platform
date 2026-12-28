@@ -300,7 +300,7 @@ export class EntryList<E extends Entry> extends React.Component<EntryListProps<E
       return;
     }
 
-    const oldestSurvivorIndex = currentVisible.findLastIndex((entry) => shownBefore.has(entry.id));
+    const oldestSurvivorIndex = currentVisible.map((entry) => shownBefore.has(entry.id)).lastIndexOf(true);
     const addedAbove =
       oldestSurvivorIndex !== -1 && oldestSurvivorIndex + 1 < currentVisible.length
         ? list?.children[currentVisible.length - 2 - oldestSurvivorIndex]
