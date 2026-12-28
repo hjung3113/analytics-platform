@@ -26,8 +26,8 @@ function dockChanged(dock: HTMLElement, { target, attributeName }: MutationRecor
 }
 
 /** `watchBox` for a dock: its own groups' boxes, active and visible panels, but not panel content. */
-export function watchDock(dock: HTMLElement, changed: () => void): GeometryWatch {
-  const box = watchBox(dock, changed, { changed: record => dockChanged(dock, record), attributes: ['data-dock-active', 'data-dock-visible'] });
+export function watchDock(dock: HTMLElement, changed: () => void, options: { scroll?: boolean } = {}): GeometryWatch {
+  const box = watchBox(dock, changed, { ...options, changed: record => dockChanged(dock, record), attributes: ['data-dock-active', 'data-dock-visible'] });
   const { resize } = box;
   const groups = new Set<HTMLElement>();
   const sync = () => {

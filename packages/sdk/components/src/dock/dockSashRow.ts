@@ -1,5 +1,5 @@
 import { motionScroll, prefersReducedMotion } from '@ap/ui';
-import { scrollContainerOf, stickyChromeHeight } from '../visibleArea';
+import { coveredAbove, scrollContainerOf, stickyChromeHeight } from '../visibleArea';
 import type { DragPoint } from '../workspace/usePointerDrag';
 import type { DockRows } from './dockTypes';
 import { DOCK_GAP } from './layoutGeometry';
@@ -137,7 +137,8 @@ export function bindRowGesture(params: {
         frame = requestAnimationFrame(tick);
         if (!container) return;
         const rect = container.getBoundingClientRect();
-        const top = rect.top + stickyChromeHeight(page);
+        // The edge being dragged is what has to stay in view.
+        const top = rect.top + coveredAbove(root, container, stickyChromeHeight(page), frames[index]?.getBoundingClientRect().bottom ?? rowState.lastY);
         const bottom = rect.top + container.clientHeight;
         const up = top + EDGE_SCROLL_ZONE - rowState.lastY;
         const down = rowState.lastY - (bottom - EDGE_SCROLL_ZONE);
