@@ -81,7 +81,7 @@ describe('clampRow', () => {
 });
 
 describe('enterRows (fit -> stack)', () => {
-  it.each<[string, DockNode, number, number, ReturnType<typeof drawnAndStored>]>([
+  it.each<[string, DockNode, number, number, number[] | { stored: number[]; drawn: number[] }]>([
     ['row share x the fit height', column([40, 60], group(['a']), group(['b'])), 1000, 2000, [400, 600]],
     ['a short fit height is raised to rows x 360 first', column([50, 50], group(['a']), group(['b'])), 500, 2000, [360, 360]],
     ['a non-column root is one row of the fit height', row([50, 50], group(['a']), group(['b'])), 800, 2000, [800]],
