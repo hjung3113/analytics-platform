@@ -8,10 +8,10 @@ export function focusRevealing(element: HTMLElement, layout: HTMLElement | null 
 }
 
 /** The workspace's own dock, not a standalone dock its toolbar actions may render first. */
-const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
+export const workspaceDock = (root: HTMLElement | null | undefined): Element | null | undefined =>
   (root?.querySelector('[data-workspace-dock]') ?? root)?.querySelector('[data-dock-layout]');
 
-const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
+export const workspaceTab = (root: HTMLElement | null | undefined, panelId: string): HTMLElement | undefined => {
   const layout = workspaceDock(root);
   return Array.from(layout?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-panel-id]') ?? [])
     .find(item => item.dataset.tabPanelId === panelId && item.closest('[data-dock-layout]') === layout);
@@ -89,6 +89,14 @@ export function focusGroupAfterLeave(root: () => HTMLElement | null | undefined,
       return left ? groupTabs(left).find(tab => tab.getAttribute('aria-selected') === 'true') : workspaceTab(root(), primaryId());
     });
   };
+}
+
+/** Focuses the tab of the first of `panelIds` that shows, without scrolling: what held focus went away and nobody asked to go there. */
+export function focusTabInPlace(root: () => HTMLElement | null | undefined, panelIds: () => readonly string[]): () => void {
+  return focusSoon(
+    () => panelIds().map(id => workspaceTab(root(), id)).find(tab => tab && !tab.closest('[inert], [hidden]')),
+    undefined, () => root()?.isConnected === true, undefined, { preventScroll: true },
+  );
 }
 
 /** Focuses the element `find` returns once it is rendered and visible, like `focusTabSoon` (a chip appears after the layout change). */

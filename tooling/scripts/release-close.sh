@@ -7,15 +7,18 @@ usage() {
 Usage: bash tooling/scripts/release-close.sh <command>
 
 Run from the slice head or release-docs checkout as appropriate.
-  hotspots <main-review-dir> [other-review-dir ...]
-    Regenerate hotspots.json, then report missing and unused rules. Preserve
-    report mtimes when copying another host's reports (rsync -t or scp -p).
-    Include hotspots.json in the release-docs PR. Apply the guide keep-test
-    to proposed rules and review unused rules before pruning.
+  hotspots [review-dir ...]
+    Regenerate hotspots.json, then report missing and unused rules. Without a
+    directory it reads .review of the main checkout. Name that one too when you
+    add another host's reports, copied with their mtimes (rsync -t or scp -p).
+    Include hotspots.json in the release-docs PR: PR guard fails without it.
+    Apply the guide keep-test to proposed rules and review unused rules before
+    pruning.
   quality <output-file>
     Run on the slice head and attach the complete report to the quality review brief.
-  records <release-day>
-    Fold menu change records for YYYY-MM-DD.
+  records <release-day> [review-dir ...]
+    Do what hotspots does, then fold menu change records for YYYY-MM-DD.
+    A release without menu records runs hotspots instead.
   sdk-records <version> <out-dir>
     Build tarballs and schemas, check the consumer, update the public API
     snapshot, then fold SDK change records. <out-dir> is resolved like the SDK
@@ -50,25 +53,33 @@ case "${1:-}" in
   '') usage >&2; exit 2 ;;
 esac
 
+refresh_lists() {
+  local directory main report_args=()
+  if (( $# == 0 )); then
+    main=$(git rev-parse --path-format=absolute --git-common-dir)
+    set -- "$(dirname "$main")/.review"
+  fi
+  for directory in "$@"; do
+    [[ -d "$directory" ]] || fail "expected a review directory: $directory"
+    report_args+=(--reports "$directory")
+  done
+  node tooling/scripts/hotspots.mjs
+  node tooling/scripts/hotspots.mjs --report "${report_args[@]}"
+}
+
 command=$1
 shift
 case "$command" in
   hotspots)
-    (( $# >= 1 )) || fail 'hotspots needs at least one review directory'
-    report_args=()
-    for directory in "$@"; do
-      [[ -d "$directory" ]] || fail "expected a review directory: $directory"
-      report_args+=(--reports "$directory")
-    done
-    node tooling/scripts/hotspots.mjs
-    node tooling/scripts/hotspots.mjs --report "${report_args[@]}"
+    refresh_lists "$@"
     ;;
   quality)
     (( $# == 1 )) || fail 'quality needs an output file'
     pnpm quality:report --out "$1"
     ;;
   records)
-    (( $# == 1 )) || fail 'records needs a release day'
+    (( $# >= 1 )) || fail 'records needs a release day'
+    refresh_lists "${@:2}"
     pnpm menu:changelog --release --date "$1"
     ;;
   sdk-records)

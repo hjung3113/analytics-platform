@@ -1,7 +1,5 @@
 # tooling/ — shared development tool configuration
 
-Configuration packages shared by workspace packages. No runtime code. Architecture gates: [architecture/](architecture/AGENTS.md).
-
 ## Invariants
 
 - **MSP-03** · `tooling/eslint/src/index.js` · A rule that guards a kind of code is declared once as a named block (`IME_ENTER_GUARD`, `BUILD_OUTPUT`) and listed in every preset that covers that code, SDK and consumer presets alike · a rule enabled preset by preset leaves one surface unguarded · check: `tooling/eslint/src/boundaries.test.ts`
@@ -21,10 +19,6 @@ Package-boundary and contract lint (ESLint flat config). Boundary rule source: [
 - Do not mix feature source presets with other presets. Mapping from the old Biome rules: [package boundary §6](../docs/integration/platform-packages.md#6-경계-강제와-도구).
   - The theme is read from the root `components.json` `tailwind.css` (the app `style.css`; packages have no Tailwind entry CSS, so without it platform utilities such as `t-mono` are unknown). Components are recognised by `@ap/ui` / `@ap/components` imports.
   - The platform contracts that features lack are the four accessibility floors (ADR-0023 amendment).
-
-## gen-menu/ (`@ap/gen-menu`, `pnpm gen:menu`)
-
-Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 
 ## sdk/ tools
 
@@ -63,12 +57,12 @@ Scripts: `&&` chains ending in `[prefix] vitest run [flags]`; loaded config matc
 
 ## scripts/hotspots.mjs (fix hotspots, #3747)
 
-- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. The engine's `review-plan.py` reads it for the tier floor and the reviewer's `Fix history` (`.agents/conductor/PROFILE.md` §Review). Only the lead regenerates it, at slice close; never hand-edit it.
-- `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two releases). Its unit test runs in the `ci.yml` static step like the quality report's.
+- Writes `.agents/conductor/hotspots.json`: source files (the quality report's `isSourceFile`, plus CSS) that at least `MIN_FIXES` fix or revert commits touched in the 90 days before the ref's commit date, with their recent fix titles; renames carry a file's fixes to its new path. Reviewers look up a changed file's earlier fixes in it (`.agents/conductor/PROFILE.md` §Review); it sets no tier. `release-close.sh records` or `hotspots` regenerates it at slice close; PR guard fails a release-docs PR without it. Never hand-edit it.
+- `--report` prints the slice-close lists (hotspots without a covering rule, rules uncited for two minor releases).
 
 ## changes/ (`pnpm menu:changelog`)
 
-- `fragments.mjs` owns the per-issue fragment file rules for the SDK and menu packages (name `<issue>.md`, non-empty, deleted after the release fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own their row formats. Change a file rule here once, not per caller.
+- `fragments.mjs` owns fragment file rules for SDK and menus (`<issue>.md` or `<issue>-<name>.md`, non-empty, deleted after fold); `sdk/sdk-changelog.mjs` and `menus.mjs` own row formats. Change file rules here once.
 
 ## scripts/static-report.mjs (CI job `static-report`)
 

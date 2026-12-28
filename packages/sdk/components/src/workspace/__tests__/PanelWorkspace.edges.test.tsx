@@ -9,8 +9,11 @@ import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@
 import { DrillLayout } from '../../archetypes/DrillLayout';
 import { WorkspaceQueryBarContext } from '../../archetypes/WorkspaceQueryBar';
 import { installResizeObserver } from '../../dock/__tests__/harness';
+import { DOCK_GAP } from '../../dock/layoutGeometry';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspaceProps } from '../PanelWorkspace';
-import type { Command } from '../state/types';
+import type { Edge } from '../../dock/engine/tree';
+import { workspaceStorageKeys } from '../state/storage';
+import type { Command, WorkspaceState } from '../state/types';
 import { WorkspaceEdges } from '../WorkspaceEdges';
 import { seedWorkspacePreference } from './workspacePreferenceSeed';
 
@@ -58,7 +61,7 @@ const mountSaved = async (edges: PanelWorkspaceProps['edges'], commands: Command
 };
 const chip = (id: string) => document.querySelector<HTMLElement>(`[data-workspace-edge-panel="${id}"]`);
 /** The panel's chip on one edge's strip. */
-const chipOn = (edge: 'left' | 'top', id: string) => document.querySelector(`[data-workspace-edge="${edge}"] [data-workspace-edge-panel="${id}"]`);
+const chipOn = (edge: Edge, id: string) => document.querySelector(`[data-workspace-edge="${edge}"] [data-workspace-edge-panel="${id}"]`);
 const floating = (id: string) => document.querySelector(`[data-dock-floating="${id}"]`);
 const hiddenList = () => screen.queryByRole('button', { name: /^숨긴 패널 \d+$/ });
 
@@ -734,5 +737,402 @@ describe('top edge row: mouse access to overflowing chips (#3697)', () => {
     geometry(30);
     mount(19, { edge: 'left' });
     expect(bar().querySelectorAll('button')).toHaveLength(19);
+  });
+});
+
+describe('all four edges take a collapsed panel (#4934)', () => {
+  const SIDES = [
+    { edge: 'left', item: '왼쪽으로 접기', en: 'Collapse to left', label: '왼쪽 접힌 패널', enLabel: 'Left collapsed panels', rail: true },
+    { edge: 'top', item: '위로 접기', en: 'Collapse to top', label: '위쪽 접힌 패널', enLabel: 'Top collapsed panels', rail: false },
+    { edge: 'right', item: '오른쪽으로 접기', en: 'Collapse to right', label: '오른쪽 접힌 패널', enLabel: 'Right collapsed panels', rail: true },
+    { edge: 'bottom', item: '아래로 접기', en: 'Collapse to bottom', label: '아래쪽 접힌 패널', enLabel: 'Bottom collapsed panels', rail: false },
+  ] as const;
+  const ALL = SIDES.map(side => side.edge);
+  const collapseTo = (edge: Edge, panelId = 'selector'): Command => ({ type: 'collapse', panelId, edge });
+  const shown: Command = { type: 'show', panelId: 'selector' };
+  const saved = () => JSON.parse(storage.getItem(workspaceStorageKeys('u1', 'home', 'edges').current)!) as WorkspaceState;
+  const settle = () => act(async () => { await vi.advanceTimersByTimeAsync(400); });
+  const openMenu = async (name = '선택기 동작') => {
+    await userEvent.click(document.querySelector<HTMLElement>('[role="tab"][data-tab-panel-id="selector"]')!);
+    await userEvent.click(screen.getByRole('button', { name }));
+    return screen.findByRole('menu');
+  };
+  const openPeek = async () => {
+    await userEvent.click(chip('selector')!);
+    await waitFor(() => expect(floating('selector')).not.toBeNull());
+    return floating('selector') as HTMLElement;
+  };
+  const bottomRow = () => document.querySelector<HTMLElement>('[data-workspace-edge-row="bottom"]');
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it.each(SIDES)('$edge: the menu item collapses to its own edge, keeps the edge and focuses the chip', async ({ edge, item, label, rail }) => {
+    await mountSaved([edge], [shown]);
+    const menu = await openMenu();
+    expect(within(menu).getAllByRole('menuitem').map(node => node.textContent).filter(text => text?.endsWith('접기'))).toEqual([item]);
+    await userEvent.click(within(menu).getByRole('menuitem', { name: item }));
+    await waitFor(() => expect(chipOn(edge, 'selector')).not.toBeNull());
+    expect(document.querySelectorAll('[data-workspace-edge]')).toHaveLength(1);
+    const bar = screen.getByRole('toolbar', { name: label });
+    expect(bar).toHaveAttribute('aria-orientation', rail ? 'vertical' : 'horizontal');
+    expect(bar.closest('[data-panel-workspace]')).not.toBeNull();
+    await waitFor(() => expect(chip('selector')).toHaveFocus());
+    expect(chip('selector')).toHaveAccessibleName('선택기');
+    await settle();
+    expect(saved().panels?.selector).toMatchObject({ edge, place: { at: 'edge' } });
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 0');
+  });
+
+  it('lists the enabled edges in one order, and none for the primary panel or collapse=false', async () => {
+    const panels = [...PROPS.panels, { id: 'fixed', title: { ko: '고정', en: 'Fixed' }, collapse: false as const, render: () => <div>fixed</div> }];
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels}
+      presets={[{ ...PROPS.presets[0]!, layout: { type: 'branch', dir: 'row', sizes: [40, 30, 30], children: [group(['trend']), group(['selector']), group(['fixed'])] } }]}
+      edges={['bottom', 'right', 'top', 'left']} /></PlatformProvider></I18nProvider>);
+    await screen.findAllByRole('tab');
+    const collapses = async (title: string) => {
+      await userEvent.click(screen.getByRole('button', { name: `${title} 동작` }));
+      const texts = within(await screen.findByRole('menu')).getAllByRole('menuitem').map(node => node.textContent).filter(text => text?.endsWith('접기'));
+      await userEvent.keyboard('{Escape}');
+      return texts;
+    };
+    expect(await collapses('선택기')).toEqual(SIDES.map(side => side.item));
+    expect(await collapses('추세')).toEqual([]);
+    expect(await collapses('고정')).toEqual([]);
+  });
+
+  it.each(SIDES)('$edge: names the item and the toolbar in English', async ({ edge, en, enLabel }) => {
+    storage.setItem('platform:lang', 'en');
+    await mountSaved([edge], [shown]);
+    await userEvent.click(within(await openMenu('Selector actions')).getByRole('menuitem', { name: en }));
+    expect(await screen.findByRole('toolbar', { name: enLabel })).toBeInTheDocument();
+  });
+
+  it.each(SIDES)('$edge: a disabled edge lists the panel, keeps the saved edge and brings the chip back', async ({ edge }) => {
+    const view = await mountSaved(ALL.filter(other => other !== edge), [collapseTo(edge)]);
+    expect(chip('selector')).toBeNull();
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+    await hiddenItems();
+    expect(saved().panels?.selector?.edge).toBe(edge);
+    await view.restyle([...ALL]);
+    await waitFor(() => expect(chipOn(edge, 'selector')).not.toBeNull());
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 0');
+  });
+
+  it.each(SIDES)('$edge: a peek ends for good with its edge, and focus goes to the hidden list', async ({ edge }) => {
+    const view = await mountSaved([edge], [collapseTo(edge)]);
+    await openPeek();
+    await view.restyle([]);
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    await waitFor(() => expect(hiddenList()).toHaveFocus());
+    await view.restyle([edge]);
+    await settle();
+    expect(chipOn(edge, 'selector')).not.toBeNull();
+    expect(floating('selector')).toBeNull();
+  });
+
+  it.each(SIDES)('$edge: strips are off below 692px', async ({ edge }) => {
+    await mountSaved([edge], [collapseTo(edge)]);
+    expect(chipOn(edge, 'selector')).not.toBeNull();
+    observer.resize(691, 600); await settle();
+    expect(chip('selector')).toBeNull();
+    expect(bottomRow()).toBeNull();
+    expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+  });
+
+  it.each(SIDES)('$edge: Escape closes the peek and returns focus to the chip', async ({ edge }) => {
+    await mountSaved([edge], [collapseTo(edge)]);
+    await openPeek();
+    screen.getByRole('button', { name: '고정해서 펼치기' }).focus();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    await waitFor(() => expect(chip('selector')).toHaveFocus());
+  });
+
+  it.each(SIDES.flatMap(({ edge }) => [
+    { edge, edges: ALL, lands: edge },
+    { edge, edges: ALL.filter(other => other !== edge), lands: edge === 'top' ? null : 'top' as const },
+    { edge, edges: ALL.filter(other => other !== edge && other !== 'top'), lands: null },
+  ]))('a float that remembers $edge closes to $lands with edges=$edges', async ({ edge, edges, lands }) => {
+    const view = await mountSaved([...ALL], [collapseTo(edge)]);
+    await openPeek();
+    await userEvent.click(screen.getByRole('button', { name: '고정해서 펼치기' }));
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    await floatSelector();
+    await view.restyle([...edges]);
+    await userEvent.click(screen.getByRole('button', { name: lands ? '접기' : '숨기기' }));
+    await waitFor(() => expect(floating('selector')).toBeNull());
+    if (lands) expect(chipOn(lands, 'selector')).not.toBeNull();
+    else expect(chip('selector')).toBeNull();
+    expect(hiddenList()).toHaveTextContent(`숨긴 패널 ${lands ? 0 : 1}`);
+  });
+
+  it.each(SIDES)('$edge: one Tab stop, arrow keys along the strip only', async ({ edge, rail }) => {
+    const items = ['a', 'b', 'c'].map(id => ({ id, title: id, summary: '' }));
+    render(<I18nProvider><WorkspaceEdges edge={edge} items={items} label="edge" peekId={null} onPeek={() => {}} onTooltipEscape={() => {}} /></I18nProvider>);
+    await userEvent.tab();
+    expect(chip('a')).toHaveFocus();
+    await userEvent.keyboard(rail ? '{ArrowRight}' : '{ArrowDown}');
+    expect(chip('a')).toHaveFocus();
+    await userEvent.keyboard(rail ? '{ArrowDown}' : '{ArrowRight}');
+    expect(chip('b')).toHaveFocus();
+    await userEvent.keyboard(rail ? '{ArrowUp}{ArrowUp}' : '{ArrowLeft}{ArrowLeft}');
+    expect(chip('c')).toHaveFocus();
+    await userEvent.keyboard('{Home}');
+    expect(chip('a')).toHaveFocus();
+    await userEvent.tab();
+    expect(document.body).toHaveFocus();
+  });
+
+  it('puts the right rail in the last grid column and the bottom row after the frame', async () => {
+    const view = await mountSaved(['right', 'bottom'], [collapseTo('right')]);
+    const grid = document.querySelector('[data-workspace-frame]')!.firstElementChild as HTMLElement;
+    const rail = document.querySelector<HTMLElement>('[data-workspace-edge="right"]')!;
+    expect(rail.parentElement).toBe(grid);
+    expect(rail).toHaveClass('col-start-3', 'border-l');
+    expect(rail.style.getPropertyValue('--workspace-rail-width')).toBe('36px');
+    expect(grid.style.getPropertyValue('--workspace-free-end')).toBe('36px');
+    expect(grid.style.getPropertyValue('--workspace-free-start')).toBe('0px');
+    view.unmount();
+    await mountSaved(['bottom'], [collapseTo('bottom')]);
+    expect(bottomRow()!.previousElementSibling).toHaveAttribute('data-workspace-frame');
+    expect(bottomRow()).toHaveClass('bg-surface-canvas');
+  });
+
+  it('keeps bottom chips in the workspace while top chips go to the drill path row', async () => {
+    seedWorkspacePreference({ ...SPEC, panelIds: ['trend', 'selector', 'extra'] }, { commands: [collapseTo('top'), collapseTo('bottom', 'extra')] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={drillRegistry}><DrillLayout>
+      <PanelWorkspace {...PROPS} edges={['top', 'bottom']} panels={[...PROPS.panels, { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> }]} />
+    </DrillLayout></PlatformProvider></I18nProvider>);
+    await waitFor(() => expect(chipOn('top', 'selector')).not.toBeNull());
+    expect(chip('selector')!.closest('[data-panel-workspace]')).toBeNull();
+    expect(chipOn('bottom', 'extra')!.closest('[data-panel-workspace]')).not.toBeNull();
+  });
+
+  it('anchors a right peek to the right end and a bottom peek to the chip, above the row', async () => {
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-dock-layout')) return new DOMRect(100, 0, 1100, 500);
+      if (this.dataset.workspaceEdgePanel) return new DOMRect(340, 510, 32, 32);
+      return rect.call(this);
+    });
+    const first = await mountSaved(['right'], [collapseTo('right')]);
+    const right = await openPeek();
+    expect(right.style.getPropertyValue('--dock-group-left')).toBe('max(0px, calc(100% - 560px))');
+    expect(right.style.getPropertyValue('--dock-group-top')).toBe('min(100%, 48px)');
+    expect(right).not.toHaveAttribute('data-dock-float-anchor');
+    first.unmount();
+    await mountSaved(['bottom'], [collapseTo('bottom')]);
+    const bottom = await openPeek();
+    expect(bottom.style.getPropertyValue('--dock-group-left')).toBe('clamp(0px, 240px, calc(100% - 560px))');
+    expect(bottom).toHaveAttribute('data-dock-float-anchor', 'bottom');
+    // Fit: the dock ends above the row, so the peek stands on its end.
+    expect(bottom.style.getPropertyValue('--dock-group-bottom')).toBe('0px');
+  });
+
+  describe('room for the bottom row in Stack', () => {
+    const ROW = 36;
+    const TOOLBAR = 40;
+    const rowsBox = () => Number.parseFloat(document.querySelector<HTMLElement>('[data-dock-rows]')!.style.getPropertyValue('--dock-rows-box'));
+    const heights = () => [...document.querySelectorAll('[data-dock-row-separator]')].map(sash => Number(sash.getAttribute('aria-valuenow')));
+    beforeEach(() => {
+      vi.stubGlobal('innerHeight', 800);
+      const rect = HTMLElement.prototype.getBoundingClientRect;
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.matches('[data-workspace-toolbar], [data-workspace-actions]')) return new DOMRect(0, 0, 1200, TOOLBAR);
+        return this.dataset.workspaceEdgeRow === 'bottom' ? new DOMRect(0, 764, 1200, ROW) : rect.call(this);
+      });
+    });
+    const panels = [...PROPS.panels, { id: 'extra', title: { ko: '추가', en: 'Extra' }, render: () => <div>extra</div> }];
+    const layout: PanelWorkspaceLayout = { type: 'branch', dir: 'column', sizes: [50, 50], children: [group(['trend']), group(['extra'])] };
+    const spec = { ...SPEC, panelIds: panels.map(panel => panel.id), presets: [{ ...PROPS.presets[0]!, layout }], initialMode: 'stack' as const };
+    const mountStack = async (seed: { edge: Edge; rows?: number[] }, props: Partial<PanelWorkspaceProps> = {}) => {
+      seedWorkspacePreference(spec, { commands: [collapseTo(seed.edge)], rows: seed.rows }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+      const element = (edges: Edge[]) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={panels} presets={spec.presets} initialMode="stack" edges={edges} {...props} /></PlatformProvider></I18nProvider>;
+      const view = render(element([...ALL]));
+      await waitFor(() => expect(heights().length).toBeGreaterThan(0));
+      return { restyle: (edges: Edge[]) => act(async () => { view.rerender(element(edges)); }) };
+    };
+
+    it('draws a row under a drawing limit at the same height with and without a bottom chip', async () => {
+      const view = await mountStack({ edge: 'bottom', rows: [2000, 300] });
+      const sash = () => document.querySelector('[data-dock-row-separator="1"]');
+      // The chips have been measured: a resize stops above them.
+      await waitFor(() => expect(sash()).toHaveAttribute('aria-valuemax', String(800 - ROW)));
+      expect(heights()).toEqual([800, 300]);
+      await settle();
+      expect(storedPx()).toEqual([2000, 300]);
+      await view.restyle(['left']);
+      await waitFor(() => expect(sash()).toHaveAttribute('aria-valuemax', '800'));
+      expect(heights()).toEqual([800, 300]);
+      await settle();
+      expect(storedPx()).toEqual([2000, 300]);
+    });
+
+    it('stores the drawn heights as the weights of a first switch from Stack to Fit', async () => {
+      await mountStack({ edge: 'bottom', rows: [2000, 300] });
+      await waitFor(() => expect(document.querySelector('[data-dock-row-separator="1"]')).toHaveAttribute('aria-valuemax', String(800 - ROW)));
+      const drawn = heights();
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '화면 맞춤' }));
+      await settle();
+      const { layout: kept } = saved();
+      expect(kept.mode === 'fit' && kept.root.type === 'branch' ? kept.root.sizes : null).toEqual(drawn);
+    });
+
+    it('gives a maximized panel the visible area less the toolbar and the chip row', async () => {
+      const view = await mountStack({ edge: 'bottom', rows: [500, 500] });
+      await userEvent.click(screen.getByRole('button', { name: '추세 최대화' }));
+      await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR - ROW));
+      await view.restyle(['left']);
+      await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR));
+    });
+
+    const storedPx = () => { const { layout: kept } = saved(); return kept.mode === 'stack' ? kept.rows.map(row => row.px) : null; };
+    /** Rows that were within the area when they opened, so no limit holds them, in a window that got lower since. */
+    const mountTall = async () => {
+      vi.stubGlobal('innerHeight', 1000);
+      const view = await mountStack({ edge: 'bottom', rows: [900, 300] });
+      await waitFor(() => expect(heights()).toEqual([900, 300]));
+      vi.stubGlobal('innerHeight', 800);
+      await act(async () => { window.dispatchEvent(new Event('resize')); });
+      await settle();
+      return view;
+    };
+    const drag = (type: string, target: EventTarget, clientY: number) => act(() => {
+      target.dispatchEvent(Object.assign(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientY }), { pointerId: 1, pointerType: 'mouse', isPrimary: true }));
+    });
+
+    it.each([
+      { by: 'an arrow key', resize: (sash: Element) => { fireEvent.keyDown(sash, { key: 'ArrowUp' }); } },
+      { by: 'a pointer drag', resize: (sash: Element) => { drag('pointerdown', sash, 400); drag('pointermove', document, 376); drag('pointerup', document, 376); } },
+    ])('draws a fixed row that reaches under the chips at the height $by stores', async ({ resize }) => {
+      await mountTall();
+      expect(heights()).toEqual([900, 300]);
+      resize(document.querySelector('[data-dock-row-separator="0"]')!);
+      await settle();
+      expect(storedPx()).toEqual([876, 300]);
+      expect(heights()).toEqual([876, 300]);
+    });
+
+    it('changes no fixed row and no stored value when the last chip goes and comes back', async () => {
+      const view = await mountTall();
+      const before = saved();
+      await view.restyle(['left']);
+      await settle();
+      expect(bottomRow()).toBeNull();
+      expect(heights()).toEqual([900, 300]);
+      await view.restyle(['bottom']);
+      await settle();
+      expect(bottomRow()).not.toBeNull();
+      expect(heights()).toEqual([900, 300]);
+      expect(saved()).toEqual(before);
+    });
+
+    it('sticks the chip row to the visible area in Stack only', async () => {
+      await mountStack({ edge: 'bottom', rows: [500, 500] });
+      const row = bottomRow()!;
+      expect(row).toHaveAttribute('data-workspace-sticky-row');
+      expect(row).toHaveClass('sticky', 'bottom-0', 'bg-surface-canvas');
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '화면 맞춤' }));
+      await waitFor(() => expect(row).not.toHaveAttribute('data-workspace-sticky-row'));
+      expect(bottomRow()).toBe(row);
+      expect(row).not.toHaveClass('sticky');
+      expect((await openPeek()).style.getPropertyValue('--dock-group-bottom')).toBe('0px');
+    });
+
+    it('keeps the chip row plain in the compact projection of a stacked workspace', async () => {
+      await mountStack({ edge: 'bottom', rows: [500, 500] });
+      observer.resize(800, 600); await settle();
+      expect(bottomRow()).not.toBeNull();
+      expect(bottomRow()).not.toHaveAttribute('data-workspace-sticky-row');
+      expect(bottomRow()).not.toHaveClass('sticky');
+    });
+
+    it.each(['left', 'top', 'right'] as const)('takes no room for chips on the %s', async edge => {
+      await mountStack({ edge, rows: [2000, 300] });
+      expect(chipOn(edge, 'selector')).not.toBeNull();
+      await waitFor(() => expect(heights()).toEqual([800, 300]));
+    });
+
+    it('gives a one-row workspace the page less the chip row', async () => {
+      const one = { presets: PROPS.presets, panels: PROPS.panels };
+      seedWorkspacePreference({ ...SPEC, initialMode: 'stack' }, { commands: [shown] }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} {...one} initialMode="stack" edges={['bottom']} /></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR));
+      await userEvent.click(within(await openMenu()).getByRole('menuitem', { name: '아래로 접기' }));
+      await waitFor(() => expect(rowsBox()).toBe(800 - TOOLBAR - ROW));
+    });
+
+    it('shares what the chip row leaves between an automatic pair, and an edit keeps the other row as it was drawn', async () => {
+      const pair = PROPS.panels.concat({ id: 'extra', title: { ko: '추가', en: 'Extra' }, placement: 'below', render: () => <div>extra</div> });
+      const half = (room: number) => { const total = 800 - TOOLBAR - room - DOCK_GAP; return [total / 2, total / 2]; };
+      render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} panels={pair} initialMode="stack" edges={['bottom']} /></PlatformProvider></I18nProvider>);
+      await waitFor(() => expect(heights()).toEqual(half(0)));
+      await userEvent.click(document.querySelector<HTMLElement>('[role="tab"][data-tab-panel-id="selector"]')!);
+      await userEvent.click(within(await openMenu()).getByRole('menuitem', { name: '아래로 접기' }));
+      await waitFor(() => expect(heights()).toEqual(half(ROW)));
+      await settle();
+      expect(storedPx()).toEqual([undefined, undefined]);
+      const [, companion] = heights();
+      fireEvent.keyDown(document.querySelector('[data-dock-row-separator="0"]')!, { key: 'Home' });
+      await waitFor(() => expect(heights()).toEqual([200, companion]));
+      await settle();
+      expect(storedPx()).toEqual([200, companion]);
+    });
+
+    it('holds the bottom peek and the drop band above the row', async () => {
+      await mountStack({ edge: 'bottom', rows: [500, 500] });
+      expect((await openPeek()).style.getPropertyValue('--dock-group-bottom')).toBe(`${ROW}px`);
+      await userEvent.keyboard('{Escape}');
+      fireEvent.dragStart(document.querySelector('[data-tab-panel-id="extra"]')!);
+      expect(document.querySelector<HTMLElement>('[data-dock-drop-below]')!.style.getPropertyValue('--dock-drop-bottom')).toBe(`${ROW}px`);
+    });
+  });
+
+  describe('a workspace that declares no edges', () => {
+    const mountDefault = async (props: Partial<PanelWorkspaceProps>, commands: Command[]) => {
+      storage = memoryStorage();
+      vi.stubGlobal('localStorage', storage);
+      seedWorkspacePreference(SPEC, { commands }, { storage, key: 'edges', platform: { user: 'u1', menu: 'home' } });
+      const view = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><PanelWorkspace {...PROPS} {...props} /></PlatformProvider></I18nProvider>);
+      await screen.findAllByRole('tab');
+      return view;
+    };
+    // React numbers its ids over the whole page.
+    const drawn = (view: { container: HTMLElement }) => view.container.innerHTML.replace(/_r_[0-9a-z]+_/g, 'id');
+
+    it('draws and saves what left and top draw and save', async () => {
+      const run = async (props: Partial<PanelWorkspaceProps>) => {
+        const view = await mountDefault(props, [shown]);
+        const menu = await openMenu();
+        const items = within(menu).getAllByRole('menuitem').map(node => node.textContent);
+        await userEvent.click(within(menu).getByRole('menuitem', { name: '왼쪽으로 접기' }));
+        await waitFor(() => expect(chip('selector')).toHaveFocus());
+        await settle();
+        const result = { items, dom: drawn(view), value: saved() };
+        view.unmount();
+        return result;
+      };
+      const omitted = await run({});
+      expect(omitted).toEqual(await run({ edges: ['left', 'top'] }));
+      expect(omitted.items).not.toContain('오른쪽으로 접기');
+      expect(omitted.dom).toContain('grid-cols-[var(--workspace-free-start)_minmax(0,1fr)] ');
+      expect(omitted.dom).not.toMatch(/workspace-free-end|data-workspace-sticky-row/);
+    });
+
+    it.each(['right', 'bottom'] as const)('lists a panel saved on the %s and writes the edge back unchanged', async edge => {
+      await mountDefault({}, [collapseTo(edge)]);
+      const before = saved().panels?.selector;
+      expect(before).toMatchObject({ edge, place: { at: 'edge' } });
+      expect(chip('selector')).toBeNull();
+      expect(hiddenList()).toHaveTextContent('숨긴 패널 1');
+      const writes = vi.spyOn(storage, 'setItem');
+      await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+      await userEvent.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
+      await settle();
+      expect(writes).toHaveBeenCalled();
+      expect(saved().layout.mode).toBe('stack');
+      expect(saved().panels?.selector).toMatchObject({ edge, place: { at: 'edge' } });
+    });
   });
 });

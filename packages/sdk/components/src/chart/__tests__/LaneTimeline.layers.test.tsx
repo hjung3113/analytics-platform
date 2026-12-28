@@ -1,7 +1,7 @@
 import { I18nProvider } from '@ap/kernel';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { LaneTimeline } from '../LaneTimeline';
+import { LaneTimeline, type TimelineLane } from '../LaneTimeline';
 import { recordingContext, type Op } from './laneTimelineLod.helpers';
 
 // Two canvases, two logs: the data canvas (role=img) and the overlay canvas (aria-hidden, no role).
@@ -113,4 +113,58 @@ it('keeps touching, clipped, open and orphan ends square across base paint, sele
   expect(overlayOps).toContainEqual(['roundRect', expect.any(Number), expect.closeTo(2.2), expect.any(Number), expect.closeTo(19.6), [0, 1, 1, 0]]);
   expect(overlayOps).toContainEqual(['roundRect', expect.any(Number), expect.closeTo(2.2), expect.any(Number), expect.closeTo(19.6), [1, 0, 0, 1]]);
   expect(overlayOps).toContainEqual(['strokeRect', expect.any(Number), expect.closeTo(2.2), expect.any(Number), expect.closeTo(19.6)]);
+});
+
+it('gives every LOD pixel column to the segment with the largest real-time cover (#4983)', () => {
+  const GUTTER = 112; const PLOT = 488; const MS_PER_PX = 10_000;
+  const LONG = 'chart-series-1' as const; const SHORT = 'chart-series-2' as const;
+  let seed = 4934;
+  const random = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  type Piece = TimelineLane['segments'][number] & { depth: number; colorToken: typeof LONG | typeof SHORT };
+  const segments: Piece[] = [];
+  for (let depth = 0; depth < 4; depth++) {
+    for (let at = 0, i = 0; at < PLOT * MS_PER_PX; i++) {
+      const longEnd = Math.min(PLOT * MS_PER_PX, at + 42_000 + random() * 16_000);
+      segments.push({ id: `d${depth}l${i}`, start: at, end: longEnd, depth, colorToken: LONG });
+      at = longEnd;
+      if (at >= PLOT * MS_PER_PX || i % 2 === 0) continue;
+      const shortEnd = Math.min(PLOT * MS_PER_PX, at + 500 + random() * 2_500);
+      segments.push({ id: `d${depth}s${i}`, start: at, end: shortEnd, depth, colorToken: SHORT });
+      at = shortEnd;
+    }
+  }
+  render(<I18nProvider><LaneTimeline lanes={[{ id: 'a', label: 'A', segments }]} ariaLabel="Timeline" /></I18nProvider>);
+  flush();
+  let fill = '';
+  const rects: { fill: string; x: number; y: number; w: number; h: number }[] = [];
+  for (const op of logs.get(dataCanvas())!) {
+    if (op[0] === '=fillStyle') fill = String(op[1]);
+    if (op[0] === 'fillRect') rects.push({ fill, x: op[1] as number, y: op[2] as number, w: op[3] as number, h: op[4] as number });
+  }
+  expect(rects.length).toBeGreaterThan(0);
+  expect(rects.every(r => Number.isInteger(r.x) && Number.isInteger(r.w))).toBe(true);
+  const longFill = rects.find(r => r.x <= GUTTER && r.x + r.w > GUTTER)?.fill;
+  expect(longFill).toBeTruthy();
+  let wrong = 0; let checked = 0;
+  for (let depth = 0; depth < 4; depth++) {
+    const mine = rects.filter(r => Math.abs(r.h - Math.max(2, 21.6 - depth * 4)) < 1e-6);
+    const level = segments.filter(s => s.depth === depth);
+    for (let c = 0; c < PLOT; c++) {
+      let longCover = 0; let shortCover = 0;
+      for (const s of level) {
+        const cov = Math.min(s.end / MS_PER_PX, c + 1) - Math.max(s.start / MS_PER_PX, c);
+        if (s.colorToken === LONG) longCover = Math.max(longCover, cov);
+        else shortCover = Math.max(shortCover, cov);
+      }
+      const painted = mine.find(r => r.x <= c + GUTTER && r.x + r.w > c + GUTTER);
+      if (!painted) continue;
+      checked++;
+      if (Math.abs(longCover - shortCover) <= 1e-6) continue;
+      const got = painted.fill === longFill ? LONG : SHORT;
+      const want = longCover > shortCover ? LONG : SHORT;
+      if (got !== want) wrong++;
+    }
+  }
+  expect(checked).toBeGreaterThan(1900);
+  expect(wrong).toBe(0);
 });

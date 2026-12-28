@@ -190,14 +190,21 @@ export function laneWindow(cols: LaneColumns, a: number, b: number, out: number[
   if (stats) stats.scanned += scanned + long.length;
 }
 
-const G = { x: 0, y: 0, width: 0, height: 0 };
+const G = { x: 0, y: 0, width: 0, height: 0, realStart: 0, realEnd: 0 };
 export const laneRowInset = (depth: number, rowInset: number) => Math.min(rowInset + depth * 2, 11);
+/** Overlap of pixel column `[column, column + 1]` with `[start, end]`, clamped at 0. Shared by LOD paint and pointer hit-testing. */
+export function columnOverlap(start: number, end: number, column: number): number {
+  const right = end < column + 1 ? end : column + 1;
+  const left = start > column ? start : column;
+  return right > left ? right - left : 0;
+}
 /** Painted geometry of one segment (same arithmetic as the old per-rect code). Writes into the shared scratch `G`. */
 function geometry(model: LaneModel, o: number, laneIndexValue: number, view: [number, number], width: number, plotWidth: number, scroll: number): typeof G {
   const cols = itemAt(model.cols, laneIndexValue);
   const inset = laneRowInset(itemAt(cols.depth, o), model.rowInset ?? 0);
   const x = GUTTER + Math.max(0, (itemAt(cols.start, o) - view[0]) / (view[1] - view[0]) * plotWidth);
   const endX = GUTTER + Math.min(plotWidth, (itemAt(cols.end, o) - view[0]) / (view[1] - view[0]) * plotWidth);
+  G.realStart = x; G.realEnd = endX;
   G.x = Math.min(x, width - MIN_WIDTH); G.y = laneIndexValue * ROW_HEIGHT - scroll + inset; G.width = Math.max(MIN_WIDTH, endX - x); G.height = ROW_HEIGHT - inset * 2;
   return G;
 }
@@ -331,7 +338,7 @@ export function hitTest(model: LaneModel, view: [number, number], width: number,
   // A hit rect spans at most 1.5 px beyond its time edges, so this window is a superset; the exact rect test decides.
   const delta = (MIN_WIDTH + (lodLanes?.size ? 1 : 0)) * span / plotWidth * 1.01 + Math.abs(time) * 1e-12 + 1e-9;
   const row = Math.floor((y + scroll) / ROW_HEIGHT);
-  let bestLane = -1; let bestFlat = -1; let bestDepth = -1; let bestCover = -1; let best: LaneRect | undefined;
+  let bestLane = -1; let bestFlat = -1; let bestDepth = -1; let bestRealCover = -1; let bestCover = -1; let best: LaneRect | undefined;
   const local: number[] = [];
   for (let laneIndexValue = row - 1; laneIndexValue <= row; laneIndexValue++) {
     if (laneIndexValue < first || laneIndexValue >= last) continue;
@@ -342,11 +349,21 @@ export function hitTest(model: LaneModel, view: [number, number], width: number,
       geometry(model, o, laneIndexValue, view, width, plotWidth, scroll);
       const lod = lodLanes?.has(laneIndexValue);
       const column = Math.floor(x);
-      const covered = lod ? Math.min(G.x + G.width, column + 1) - Math.max(G.x, column) : 0;
+      const covered = lod ? columnOverlap(G.x, G.x + G.width, column) : 0;
       if (!(y >= G.y && y <= G.y + G.height) || (lod ? covered <= 0 : !(x >= G.x && x <= G.x + G.width))) continue;
+      const realCover = lod ? columnOverlap(G.realStart, G.realEnd, column) : 0;
       const depth = itemAt(cols.depth, o); const flat = itemAt(model.offsets, laneIndexValue) + o;
-      if (depth > bestDepth || (depth === bestDepth && (laneIndexValue > bestLane || (laneIndexValue === bestLane && (covered > bestCover || (covered === bestCover && flat > bestFlat)))))) {
-        bestLane = laneIndexValue; bestDepth = depth; bestFlat = flat; bestCover = covered;
+      if (
+        depth > bestDepth ||
+        (depth === bestDepth && (
+          laneIndexValue > bestLane ||
+          (laneIndexValue === bestLane && (
+            realCover > bestRealCover ||
+            (realCover === bestRealCover && (covered > bestCover || (covered === bestCover && flat > bestFlat)))
+          ))
+        ))
+      ) {
+        bestLane = laneIndexValue; bestDepth = depth; bestFlat = flat; bestRealCover = realCover; bestCover = covered;
         best = { segment: itemAt(cols.segments, o), laneIndex: laneIndexValue, index: flat, offset: o, x: G.x, y: G.y, width: G.width, height: G.height };
       }
     }
