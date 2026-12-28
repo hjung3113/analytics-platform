@@ -44,6 +44,11 @@ export const onTabs = (tabs: LiveTabs, change: (board: Board) => Board): LiveTab
   return board === tabs.board ? tabs : { ...tabs, board };
 };
 
+function previousScreen(screen: PaneScreen | null): PaneScreen | null {
+  if (!screen?.home) return screen;
+  const { home: _home, ...previous } = screen;
+  return previous;
+}
 const sameScreen = (a: PaneScreen | null, b: PaneScreen | null) => JSON.stringify(a) === JSON.stringify(b);
 const blankTab = (id: string): Sheet => ({ ...newSheet('', new Set()), id });
 const roundTenth = (n: number) => Math.round(n * 10) / 10;
@@ -116,7 +121,7 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
       const panes = sheet.panes.map((pane, i) => ({
         id: i === 1 && renameId ? sideIds[0] : pane.id,
         screen: shown[i],
-        previous: pane.screen && pane.screen.menuId !== shown[i].menuId ? pane.screen : pane.previous ?? beside,
+        previous: pane.screen && pane.screen.menuId !== shown[i].menuId ? previousScreen(pane.screen) : pane.previous ?? previousScreen(beside),
       }));
       return {
         ...sheet,
@@ -139,14 +144,14 @@ function withScreens(board: Board, id: string, screens: readonly PaneScreen[], r
   const updatedFirst: PaneSlot = {
     ...firstPane,
     screen: shown[0],
-    previous: firstPane.screen && firstPane.screen.menuId !== shown[0].menuId ? firstPane.screen : firstPane.previous,
+    previous: firstPane.screen && firstPane.screen.menuId !== shown[0].menuId ? previousScreen(firstPane.screen) : firstPane.previous,
   };
   const kept: PaneSlot[] = [];
   const newlyEmpty: PaneSlot[] = [];
   for (const pane of current.panes.slice(1)) {
     const next = wanted.get(pane.id);
     if (next !== undefined) {
-      kept.push({ ...pane, screen: next, previous: pane.screen && pane.screen.menuId !== next.menuId ? pane.screen : pane.previous });
+      kept.push({ ...pane, screen: next, previous: pane.screen && pane.screen.menuId !== next.menuId ? previousScreen(pane.screen) : pane.previous });
     } else if (pane.screen !== null) {
       // Newly emptied panes move to the end so empty panes stand in oldest-to-newest order for eviction at `MAX_TABS`.
       newlyEmpty.push({ ...pane, screen: null, previous: null });
@@ -177,7 +182,7 @@ function withoutReturn(query: string): string {
 const cleanScreen = ({ menuId, params, query }: PaneScreen): PaneScreen => ({ menuId, params: { ...params }, query: withoutReturn(query) });
 
 /**
- * What a sheet holds. The period a side screen was opened over (`carried`) is left out: the saved Board does not keep it, and the period itself
+ * What a sheet holds. The period a side screen was opened over (`carried`) and its record pointer (`home`) are left out of the saved Board. The period itself
  * is in the query. The share is the one its tree gives; `tabProjection` is the reading of a tab.
  */
 export function projectionOf(sheet: Sheet): Projection {

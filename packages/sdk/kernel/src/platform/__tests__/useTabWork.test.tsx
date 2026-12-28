@@ -1,4 +1,4 @@
-import { StrictMode, useLayoutEffect, useState, useSyncExternalStore } from 'react';
+import { StrictMode, useContext, useLayoutEffect, useState, useSyncExternalStore } from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +6,9 @@ import { addressStateId, groupId, spaceId, type AddressStateStore, type MenuView
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, useTabWork, useUnsavedGuard } from '../../index';
 import { PaneScreenProvider, SideScreenProvider, useHostPlatform, useLeaveRequest, useMainTabOptional, useSavedViews, useShareArrival, type LeaveRequest, type PaneScreen } from '../../host';
 import { createFakeSavedViewStore, memoryStorage, noContext, testAdapter, testSavedView, testSession, testSpace } from '../../testing';
+
+import { AppContext, MainTabContext, type MainTabs } from '../contexts';
+import type { OpenRecords } from '../../saved-view/open-view';
 
 // What a live tab keeps of a screen while another tab is shown, and who is asked about it (#4523).
 const menu = (id: string, aliases?: readonly string[]) => ({
@@ -22,26 +25,40 @@ const SUPPORTS = Object.fromEntries(['first', 'second'].map((menuId): [string, S
 const chart: MenuViewPanels = { version: 1, instances: [{ id: 'chart-1', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] }] };
 const beside = (menuId: string): PaneScreen => ({ menuId, params: {}, query: '' });
 
-type Shown = { made: string | null; tab: boolean; make: (made: string | null) => void; type: (dirty: boolean) => void; navigate: (to: string) => void };
+type ReceiptWork = { made: string | null; lifetime: object; saved: boolean };
+let receiptProbe = false;
+type Shown = { keep?: (value: string | null, unsaved: boolean) => boolean; made: string | null; tab: boolean; make: (made: string | null) => void; type: (dirty: boolean) => void; navigate: (to: string) => void };
 type Place = 'main' | 'side' | 'pane';
 const shown: Partial<Record<Place, Shown>> = {};
 let tabs: NonNullable<ReturnType<typeof useMainTabOptional>>;
 let leave: LeaveRequest | null = null;
+let openRecords: OpenRecords;
+let mainTabsForProbe: MainTabs;
+const views: Partial<Record<Place, ReturnType<typeof useSavedViews>>> = {};
+const drafts: Partial<Record<Place, ReturnType<typeof useHostPlatform>['queryDraft']>> = {};
 
 /** A screen that keeps what was made in it with its tab, as `useWorkspacePanels` does, and which has an ordinary form. */
 function Page({ at }: { at: Place }) {
-  const { navigate, route } = useHostPlatform();
-  const work = useTabWork<string | null>();
-  const [made, make] = useState(work?.left ?? null);
+  const { navigate, route, queryDraft } = useHostPlatform();
+  drafts[at] = queryDraft;
+  const work = useTabWork<string | null | ReceiptWork>();
+  const kept = typeof work?.left === 'object' ? work.left : null;
+  const [made, make] = useState(typeof work?.left === 'string' ? work.left : kept?.made ?? null);
   const [dirty, type] = useState(false);
-  const [lifetime] = useState(() => ({}));
-  useLayoutEffect(() => { work?.keep(made, made !== null); });
+  const [lifetime] = useState(() => kept?.lifetime ?? {});
+  const [saved, setSaved] = useState(kept?.saved ?? false);
+  const costly = made !== null && !saved;
+  useLayoutEffect(() => { work?.keep(receiptProbe ? { made, lifetime, saved } : made, costly); });
   useSavedViewSupport(SUPPORTS[route!.menu.id]!);
-  useSavedViewPanels({ value: made ? chart : null, unsaved: made ? 'costly' : null, lifetime, staysInTab: work !== null, onOpen: () => {} });
+  useSavedViewPanels({
+    value: made ? chart : null, unsaved: costly ? 'costly' : null, lifetime, staysInTab: work !== null, onOpen: () => {},
+    ...(receiptProbe && { onViewIdChange: (_id, stored) => { if (stored) setSaved(true); } }),
+  });
   useUnsavedGuard(dirty);
-  useSavedViews();
-  shown[at] = { made, tab: work !== null, make, type, navigate };
-  return null;
+  views[at] = useSavedViews();
+  openRecords = useContext(AppContext)!.internal.openRecords;
+  shown[at] = { keep: work?.keep, made, tab: work !== null, make, type, navigate };
+  return receiptProbe ? <output data-testid={at}>{saved ? 'saved' : made ? 'unsaved' : 'empty'}</output> : null;
 }
 /** Another tab or menu is another screen, as in an outlet. */
 function Outlet({ at }: { at: Place }) {
@@ -50,6 +67,7 @@ function Outlet({ at }: { at: Place }) {
   return route ? <Page key={`${tab} ${route.menu.id}`} at={at} /> : null;
 }
 function Side() {
+  mainTabsForProbe = useContext(MainTabContext)!;
   tabs = useMainTabOptional()!;
   if (!tabs.side) delete shown.side;
   return <SideScreenProvider onLeave={() => {}}><Outlet at="side" /></SideScreenProvider>;
@@ -82,6 +100,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   leave = null;
+  receiptProbe = false;
   for (const at of ['main', 'side', 'pane'] as const) delete shown[at];
   vi.unstubAllGlobals();
   window.history.replaceState(null, '', '/');
@@ -654,4 +673,198 @@ it('keeps work per side screen id across board, tab return with ids, and ending 
   await settle(() => { tabs.activate('b', '/mars/first?v=1', []); });
   await settle(() => { tabs.activate('a', '/mars/first?v=1', [{ id: 'side', screen: beside('second') }, { id: 'b', screen: beside('first') }]); });
   expect([perId.side!.made, perId.b!.made]).toEqual([null, 'chart-b']);
+});
+
+it('a pane draws and writes the work of the main place named by its entry', async () => {
+  await mount();
+  const origin = 'origin-work-home', host = 'host-work-home';
+  await show(origin);
+  await settle(() => { shown.main!.make('chart from the origin'); });
+  await show(host, [{ ...beside('first'), home: { tab: origin, side: null } }]);
+  await settle(() => {
+    tabs.holdTabs([host], [origin], [
+      { tab: host, side: 'side', screen: { ...beside('first'), home: { tab: origin, side: null } } },
+      { tab: origin, side: null, screen: beside('first') },
+    ]);
+  });
+  expect([shown.main!.made, shown.side!.made, leave, reloadAsks()]).toEqual([null, 'chart from the origin', null, true]);
+  await settle(() => { shown.side!.make('edited in the pane'); });
+  await show(origin);
+  expect([shown.main!.made, leave]).toEqual(['edited in the pane', null]);
+});
+
+async function drawHome(source: string, host: string, held = true) {
+  const query = '?v=1&from=2026-09-01T00%3A00%3A00&to=2026-10-01T00%3A00%3A00';
+  const first = { ...beside('first'), query };
+  await settle(() => { tabs.activate(source, '/mars/first' + query); });
+  await settle(() => { shown.main!.make('source panels'); });
+  const sourceWriter = shown.main!.keep!;
+  const pane = { ...first, home: { tab: source, side: null } };
+  await show(host, [pane]);
+  await settle(() => {
+    tabs.holdTabs([host], held ? [source] : [], [
+      { tab: host, side: 'side', screen: pane },
+      ...(held ? [{ tab: source, side: null, screen: first }] : []),
+    ]);
+  });
+  expect(shown.side!.made).toBe('source panels');
+  return sourceWriter;
+}
+
+it('a pane with a home starts from its applied conditions, and what was typed at the source waits there', async () => {
+  await mount();
+  const source = 'draft-source', host = 'draft-host';
+  await drawHome(source, host);
+  const query = tabs.side!.query, pane = tabs.side!;
+  await settle(() => { tabs.activate(source, '/mars/first' + query); });
+  await settle(() => { drafts.main!.setDraftPage({ q: 'typed at the source' }); });
+  const sourceDraft = drafts.main!;
+  await show(host, [pane]);
+  expect(drafts.side!.draft.page).toEqual([]);
+  await settle(() => { drafts.side!.setDraftPage({ q: 'typed in the pane' }); });
+  await settle(() => { sourceDraft.setDraftPage({ q: 'late at the source' }); });
+  const paneDraft = drafts.side!;
+  expect(paneDraft.draft.page).toEqual([['q', 'typed in the pane']]);
+  await settle(() => { tabs.activate(source, '/mars/first' + query); });
+  await settle(() => { paneDraft.reset(); });
+  expect(drafts.main!.draft.page).toEqual([['q', 'late at the source']]);
+});
+
+it.each([
+  ['held', true, false, false],
+  ['unheld', false, false, true],
+  ['form', true, true, true],
+] as const)('closing a home pane asks only for work that ends (%s)', async (kind, held, dirty, asks) => {
+  await mount();
+  const source = `close-${kind}-source`;
+  await drawHome(source, `close-${kind}-host`, held);
+  const query = tabs.side!.query;
+  if (dirty) await settle(() => { shown.side!.type(true); });
+  await settle(() => { tabs.closeSide('side'); });
+  expect([leave !== null, tabs.side !== null]).toEqual([asks, asks]);
+  if (asks) await settle(() => { leave!.confirm(); });
+  expect(tabs.side).toBeNull();
+  await settle(() => { tabs.activate(source, '/mars/first' + query); });
+  expect(shown.main!.made).toBe(held ? 'source panels' : null);
+});
+
+it('closes the source open record while keeping its selection and permitting another overwrite', async () => {
+  store = createFakeSavedViewStore([testSavedView({ id: 'home-chart', kind: 'menu-view', menuId: 'first', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null })]);
+  await mount();
+  await drawHome('open-record-source', 'open-record-host');
+  const pane = tabs.side!;
+  await settle(() => { tabs.activate('open-record-source', '/mars/first' + pane.query); });
+  await act(async () => { expect(await views.main!.select('home-chart')).toMatchObject({ ok: true }); });
+  expect(openRecords.all().map(open => open.tab)).toContain('open-record-source');
+  await show('open-record-host', [pane]);
+  await settle(() => {
+    tabs.holdTabs(['open-record-host'], ['open-record-source'], [
+      { tab: 'open-record-host', side: 'side', screen: pane },
+      { tab: 'open-record-source', side: null, screen: beside('first') },
+    ]);
+    tabs.closeSide('side');
+  });
+  expect(openRecords.all().filter(open => open.tab === 'open-record-source')).toEqual([]);
+  await show('open-record-source');
+  expect(views.main!.selected?.view.id).toBe('home-chart');
+  await act(async () => { expect(await views.main!.select('home-chart')).toMatchObject({ ok: true }); });
+  const overwrite = views.main!.startSave().overwrite();
+  await act(async () => {
+    expect(await overwrite.save({ confirmedVersion: overwrite.loss?.newerCopy?.version })).toMatchObject({ ok: true });
+  });
+});
+
+it('follows the drawn pane through a second put, eviction, reopen and Back', async () => {
+  await mount();
+  const source = 'chain-source', host = 'chain-host', next = 'chain-next';
+  const oldSource = await drawHome(source, host);
+  const p1 = tabs.side!;
+  const p2 = { id: 'p2', screen: p1 };
+  const sourcePlace = { tab: source, side: null, screen: { ...p1, home: undefined } };
+  const hostPlace = { tab: host, side: 'side', screen: p1 };
+  const nextPlace = { tab: next, side: p2.id, screen: p2.screen };
+  const reads = (id: string) => [tabs.unsavedWork.read(`side:${id}`, 'made'), shown.side?.made];
+  const closeQuestion = async (id: string, asks: boolean) => {
+    // Cancel each probe before the address is written.
+    const stop = () => false;
+    await settle(() => { mainTabsForProbe.writeSide(tabs.screenKey, { do: 'close', id }, { kind: 'navigate', run: stop }); });
+    expect(leave !== null).toBe(asks);
+    if (leave) await settle(() => { leave!.cancel(); });
+  };
+
+  expect(reads('side')).toEqual([true, 'source panels']);
+  expect(oldSource('late source', true)).toBe(false);
+  await closeQuestion('side', false);
+  const oldP1 = shown.side!.keep!;
+  await settle(() => { tabs.activate(next, '/mars/first?v=1', [p2]); });
+  await settle(() => { tabs.holdTabs([next], [host, source], [nextPlace, hostPlace, sourcePlace]); });
+  expect(reads('p2')).toEqual([true, 'source panels']);
+  expect(oldP1('late P1', true)).toBe(false);
+  await closeQuestion('p2', false);
+
+  await settle(() => { tabs.holdTabs([next], [host], [nextPlace, hostPlace]); });
+  expect(reads('p2')).toEqual([true, 'source panels']);
+  expect(oldP1('late P1', true)).toBe(false);
+  await closeQuestion('p2', false);
+
+  const oldP2 = shown.side!.keep!;
+  await show(host, [p1]);
+  await settle(() => { tabs.holdTabs([host, next], [], [hostPlace]); });
+  expect(reads('side')).toEqual([true, 'source panels']);
+  expect(oldP2('late P2', true)).toBe(false);
+  await closeQuestion('side', true);
+
+  const reopened = shown.side!.keep!;
+  await settle(() => { window.history.back(); });
+  await settle(() => { tabs.holdTabs([next, host], [], [nextPlace]); });
+  expect(reads('p2')).toEqual([true, 'source panels']);
+  expect(reopened('late reopened H', true)).toBe(false);
+  await closeQuestion('p2', true);
+});
+
+it('marks the drawn home panels saved when the source overwrite returns, without selecting a view in the pane', async () => {
+  receiptProbe = true;
+  const id = 'receipt-chart';
+  store = createFakeSavedViewStore([testSavedView({
+    id, kind: 'menu-view', menuId: 'first', menuSchemaVersion: 1, page: [], chartOptions: {}, layout: null, panels: null,
+  })]);
+  const update = store.update.bind(store);
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const sent = vi.spyOn(store, 'update').mockImplementation(async (...args) => {
+    await pending;
+    return update(...args);
+  });
+  const view = await mount();
+  await show('receipt-source');
+  await act(async () => { expect(await views.main!.select(id)).toMatchObject({ ok: true }); });
+  await settle(() => { shown.main!.make('unsaved panels'); });
+  let save!: ReturnType<NonNullable<typeof views.main>['saveToSelected']>;
+  act(() => { save = views.main!.saveToSelected(); });
+  expect(sent).toHaveBeenCalledTimes(1);
+  const pane = { ...beside('first'), home: { tab: 'receipt-source', side: null } };
+  await show('receipt-host', [pane]);
+  await settle(() => {
+    tabs.holdTabs(['receipt-host'], ['receipt-source'], [
+      { tab: 'receipt-host', side: 'side', screen: pane },
+      { tab: 'receipt-source', side: null, screen: beside('first') },
+    ]);
+  });
+  expect(view.getByTestId('side').textContent).toBe('unsaved');
+  await act(async () => { release(); expect(await save).toMatchObject({ ok: true }); });
+  expect([view.getByTestId('side').textContent, views.side!.selected, tabs.unsavedWork.read('side:side', 'made')]).toEqual(['saved', null, false]);
+});
+
+it.each(['navigate', 'open'] as const)('keeps the source record when another screen replaces the pane through %s', async method => {
+  await mount();
+  const source = `replace-${method}-source`, host = `replace-${method}-host`;
+  await drawHome(source, host);
+  const query = tabs.side!.query;
+  await settle(() => {
+    if (method === 'navigate') shown.side!.navigate('/mars/second');
+    else tabs.setSide(beside('first'));
+  });
+  expect([leave, tabs.side?.home, shown.side?.made]).toEqual([null, undefined, null]);
+  await settle(() => { tabs.activate(source, '/mars/first' + query); });
+  expect(shown.main!.made).toBe('source panels');
 });
