@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered } from './hotspots.mjs';
+import { isFixSubject, isHotspotCandidate, MIN_FIXES, parseArgs, parseLog, RECENT_TITLES, render, reportFiles, tally, uncited, uncovered, wrongRuleIds } from './hotspots.mjs';
 
 const HOTSPOTS_CLI = fileURLToPath(new URL('./hotspots.mjs', import.meta.url));
 
@@ -235,6 +235,49 @@ test('CLI --report keeps a moved rule original declaration date, ignores prose m
     assert.doesNotMatch(out, /- \*\*TST-02\*\*/);
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('wrongRuleIds reads the IDs of the «Wrong rules» line only, short lists and Korean endings included', () => {
+  const ids = (text) => [...wrongRuleIds(text)];
+  assert.deepEqual(ids('Rules applied: AAA-01\nWrong rules: DCK-06의 시험 줄이 낡았다. CMP-23도.\nUpstream: BBB-02'), ['DCK-06', 'CMP-23']);
+  assert.deepEqual(ids('- **Wrong rules:** COM-02·04·05 (C6), CHT-17\n  and CHT-18\n\nCOM-09 holds'), ['COM-02', 'COM-04', 'COM-05', 'CHT-17', 'CHT-18']);
+  assert.deepEqual(ids('Wrong rules:\n- TST-01: old path\n- TST-02\n\n## Details\nTST-03'), ['TST-01', 'TST-02']);
+  assert.deepEqual(ids('Wrong rules: none\nRule proposal: TST-04'), []);
+  assert.deepEqual(ids('Wrong rules: DCK-06 at 2863–2907 and 12'), ['DCK-06'], 'a line number is no rule');
+});
+
+test('CLI --report lists a rule a review called wrong until its text changes, not when it only moves', () => {
+  const repo = mkdtempSync(path.join(tmpdir(), 'hotspots-wrong-'));
+  const commit = (files, date) => {
+    for (const [file, text] of Object.entries(files)) { mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); writeFileSync(path.join(repo, file), text); }
+    const env = { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+    execFileSync('git', ['add', '-A'], { cwd: repo });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-q', '-m', date], { cwd: repo, env });
+  };
+  const rule = (id, text) => `- **${id}** · \`packages/demo/a.ts\` · ${text} · check: \`pnpm test\`\n`;
+  const reports = mkdtempSync(path.join(tmpdir(), 'hotspots-wrong-reports-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    commit({
+      '.agents/conductor/hotspots.json': JSON.stringify({ files: {} }), 'packages/demo/a.ts': 'export const a = 1;\n',
+      'packages/demo/rules.md': `# Demo\n\n${rule('TST-01', 'moved later')}${rule('TST-02', 'corrected later')}${rule('TST-03', 'fine')}`,
+    }, '2026-12-01T00:00:00Z');
+    writeFileSync(path.join(reports, 'W-1-REPORT.md'), 'Wrong rules: TST-01, TST-02 and TST-99\n');
+    utimesSync(path.join(reports, 'W-1-REPORT.md'), new Date('2026-12-10'), new Date('2026-12-10'));
+    commit({
+      'packages/demo/rules.md': `# Demo\n\n${rule('TST-02', 'corrected')}${rule('TST-03', 'fine')}`,
+      'packages/demo/AGENTS.md': `# Demo\n\n## Invariants\n\n${rule('TST-01', 'moved later')}`,
+    }, '2026-12-20T00:00:00Z');
+    const list = () => execFileSync('node', [HOTSPOTS_CLI, '--report', '--since', '2026-11-01', '--reports', reports], { cwd: repo, encoding: 'utf8' }).split('## Rules a review called wrong')[1];
+    assert.match(list(), /\(1\)[^]*- \*\*TST-01\*\* · `packages\/demo\/AGENTS\.md:5` · `W-1-REPORT\.md`/);
+    assert.doesNotMatch(list(), /TST-02|TST-03|TST-99/, 'corrected, never called wrong, and deleted rules are not listed');
+    // Called wrong again after the correction.
+    writeFileSync(path.join(reports, 'W-2-REPORT.md'), 'Wrong rules: TST-02\n');
+    utimesSync(path.join(reports, 'W-2-REPORT.md'), new Date('2026-12-25'), new Date('2026-12-25'));
+    assert.match(list(), /\(2\)[^]*- \*\*TST-02\*\* · `packages\/demo\/rules\.md:3` · `W-2-REPORT\.md`/);
+  } finally {
+    for (const dir of [repo, reports]) rmSync(dir, { recursive: true, force: true });
   }
 });
 
