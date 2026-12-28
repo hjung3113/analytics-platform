@@ -24,21 +24,23 @@ function openDetailOverlayLayers(): readonly HTMLElement[] {
   return Array.from(document.querySelectorAll<HTMLElement>(DETAIL_LAYER_SELECTOR));
 }
 
-function focusIfVisible(target: HTMLElement | null | undefined): void {
-  if (!target || !target.isConnected) return;
-  if (getComputedStyle(target).display === 'none') return;
-  target.focus({ preventScroll: true });
+function canTakeFocus(target: HTMLElement | null | undefined): target is HTMLElement {
+  return target?.isConnected === true && getComputedStyle(target).display !== 'none';
 }
 
 /**
  * Watches one rendered state of a VOC reader detail (`VocReadingPane` or `ReporterVocDetail`) through `useDetachFocusFallback`.
  * The page that swaps one VOC for another uses it too: only the component that renders in the removing commit can act.
  * When that state unmounts while holding focus (or while a portaled layer it opened holds focus) and nothing else claims focus
- * in the same commit, moves focus to the nearest visible focusable detail region (`[tabindex="-1"]`).
+ * in the same commit, moves focus to the nearest visible focusable detail region (`[tabindex="-1"]`), or to
+ * `whenHidden` when that region is no longer shown.
  */
-export function useReaderDetailFocusFallback(): (node: HTMLElement | null) => void {
+export function useReaderDetailFocusFallback(whenHidden?: React.RefObject<HTMLElement | null>): (node: HTMLElement | null) => void {
   const regionRef = React.useRef<HTMLElement | null>(null);
-  const watch = useDetachFocusFallback(() => focusIfVisible(regionRef.current), openDetailOverlayLayers);
+  const watch = useDetachFocusFallback(() => {
+    const target = [regionRef.current, whenHidden?.current].find(canTakeFocus);
+    target?.focus({ preventScroll: true });
+  }, openDetailOverlayLayers);
   return React.useCallback(
     (node: HTMLElement | null) => {
       if (node) regionRef.current = node.parentElement?.closest<HTMLElement>('[tabindex="-1"]') ?? null;

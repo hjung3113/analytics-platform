@@ -44,7 +44,8 @@ export default function MyVoc() {
   const [clearedFocus, setClearedFocus] = useState<PublicVocInitialFocus | undefined>(undefined);
   const listPaneRef = useRef<HTMLDivElement>(null);
   const detailPaneRef = useRef<HTMLElement>(null);
-  const watchDetail = useReaderDetailFocusFallback();
+  // In a narrow container the list replaces the pane when the selection ends, also by browser back.
+  const watchDetail = useReaderDetailFocusFallback(listPaneRef);
   const listFocusRequested = useRef(false);
   const focusedAction = useRef(-1);
   // Set when a row is chosen: the list may be about to disappear under the user's focus.
