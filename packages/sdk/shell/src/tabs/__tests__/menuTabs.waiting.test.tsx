@@ -1,4 +1,5 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { Activity } from 'react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 /** What a pick does while the code of the tab list is still on its way (#4523). Each test loads the shell anew, because loaded code stays. */
@@ -40,10 +41,11 @@ it('drops a pick of the person before when another one is there by the time the 
   expect(shell.names()).toEqual(['메뉴 a', '*메뉴 c']);
 });
 
-it.each([
+const PRESSED: [string, () => HTMLElement][] = [
   ['a menu pick', () => shell.row('b')],
   ['«탭 배치»', () => screen.getAllByRole('button', { name: /^탭 배치 저장 및 열기/, hidden: true })[0]],
-])('drops %s that waited when the person changed, also once the same person is back', async (_, pressed) => {
+];
+it.each(PRESSED)('drops %s that waited when the person changed, also once the same person is back', async (_, pressed) => {
   const { rerender } = await shell.start('/mars/a?v=1');
   await shell.click(pressed());
   for (const person of [shell.otherPerson, shell.session]) {
@@ -52,6 +54,20 @@ it.each([
   }
   await arrive();
   expect([shell.title(), shell.strip(), window.location.pathname, screen.queryByRole('dialog')]).toEqual(['메뉴 a', null, '/mars/a', null]);
+});
+
+it.each(PRESSED)('keeps %s that waits while the host hides the shell and shows it again', async (what, pressed) => {
+  window.history.replaceState(null, '', '/mars/a?v=1');
+  const hosted = (mode: 'visible' | 'hidden') => <Activity mode={mode}>{shell.app()}</Activity>;
+  const { rerender } = render(hosted('visible'));
+  await screen.findAllByRole('heading', { level: 1 });
+  await shell.click(pressed());
+  for (const mode of ['hidden', 'visible'] as const) {
+    rerender(hosted(mode));
+    await shell.settle();
+  }
+  await arrive();
+  await waitFor(() => { expect([shell.names().length > 1, screen.queryByRole('dialog') !== null]).toEqual(what === 'a menu pick' ? [true, false] : [false, true]); });
 });
 
 it('does not close a menu search opened after the one the pick was made in', async () => {

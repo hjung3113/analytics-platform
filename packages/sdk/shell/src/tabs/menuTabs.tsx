@@ -60,8 +60,12 @@ export function useMenuTabs({ hidden, onSide }: { hidden: boolean; onSide: (pane
   useLayoutEffect(() => () => {
     nextInNewTab.current = false;
     last.current = null;
-    // `forPerson` alone would let it run once the same person is back.
-    waiting.current = {};
+  }, [owner]);
+  // `forPerson` alone would let it run once the same person is back. Not in the cleanup above: a host that hides the shell runs that too.
+  const waitsFor = useRef(owner);
+  useLayoutEffect(() => {
+    if (waitsFor.current !== owner) waiting.current = {};
+    waitsFor.current = owner;
   }, [owner]);
 
   useEffect(() => {
